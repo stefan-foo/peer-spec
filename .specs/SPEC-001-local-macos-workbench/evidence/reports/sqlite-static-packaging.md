@@ -99,8 +99,8 @@ controlled build step, and should add a platform packaging check where
 
 No repository Cargo lockfile, generated source, native probe, or repository
 file was changed; the native agent's generated Swift and build outputs remain
-under its disposable `/private/tmp/peer-spec-m0-rust` tree. GRDB verification
-remains pending as previously recorded. The
+under its disposable `/private/tmp/peer-spec-m0-rust` tree. GRDB verification was completed as historical feasibility evidence and
+superseded by the selected Rust core. The
 current prefix is sufficient to unblock the M0 packaging/runtime feasibility
 check; it is not a production release artifact.
 
