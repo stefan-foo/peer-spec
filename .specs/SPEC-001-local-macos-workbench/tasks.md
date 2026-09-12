@@ -1,0 +1,98 @@
+# SPEC-001 delivery increments
+
+Status: **V1 implementation authorized by the user, 2026-09-12. M0 in progress; all completion checkboxes remain evidence-gated.** Inputs: [requirements](requirements.md), [design](design.md), [project engineering rules](../../AGENTS.md). All v1 increments M0–M5 are authorized. Execute them in dependency order and report/demo each completed increment; do not bypass its required proof. This replaces the former monolithic M0–M8 checklist; it is not authority to build all three releases.
+
+## Implementation and review workflow
+
+User-selected workflow, 2026-09-13: keep this project in its own Git repository; commit completed tasks separately with plain, descriptive commit messages. Use independent Terra/high reviewers against committed changes while implementation continues on the next task. Review findings must be resolved in a focused follow-up commit before the affected increment is marked complete. Do not push.
+
+## M0 — Prove the selected local architecture
+
+- [ ] Complete
+- Current evidence: [M0 preflight](evidence/m0-preflight.md); native/renderer/CLI packaging and Rust bridge checks passed. A supported shell-preserving temporary-path configuration passed; final real-account integration isolation and scoped model turns remain in progress.
+- Outcome: reviewable macOS proof of native tree/rendering, storage/source recovery primitives and both Codex execution profiles.
+- Areas: approved disposable probe and recorded dependency/provider/CLI toolchain versions; no production project skeleton until this proof is accepted.
+- Work: verify the selected standalone Swift CLI toolchain and app-bundle packaging; resolve the proposed dependency set; render tables/code/Mermaid; prove UTF-8/UTF-16 anchors, actor/process cleanup and SQLite durability configuration. Verify restricted reads AND specification-only writes/exclusions on real macOS. Record source/byte fixtures, runtime schemas and actual failures.
+- Trace: REQ-002/007/014/017/021–023/032/037/038.
+- Acceptance: model tools cannot read/write outside their mode's grant; stop ends writers; renderer content has no privileged/network execution; native controls and database/file primitives function. Unsupported provider policy returns to design review, not broad access or claimed feature completion.
+- Owner: one integration owner. Sequential; dependency/build/schema choices are shared inputs. No Windows/LAN/bridge proof in this increment.
+
+### M0 execution progress
+
+The entries below record bounded subtask outcomes, not completion of M0 or an application requirement. Evidence: [M0 preflight](evidence/m0-preflight.md). Last updated: 2026-09-13.
+
+- [x] Confirm the target repository and full v1 authorization; remove the obsolete SDD-controller references from the invoked implementation skill. The skill frontmatter/reference checks passed; its bundled Python validator could not run because PyYAML is absent.
+- [x] Prove native CLI feasibility with the installed Swift 6.0.3/macOS SDK 15.2: compile/link/run SwiftUI navigation, native controls and nonpersistent WebKit static table/code rendering; observe cooperative cancellation and close owned processes. This does not verify interactive filtering or full Markdown/Mermaid rendering.
+- [x] Prove exact-source primitives in the disposable Swift fixture: preserve BOM/CRLF, reject invalid UTF-8, distinguish UTF-8/UTF-16 offsets, reject exclusive-create collision and classify same-content identity replacement as a third state.
+- [x] Prove system SQLite primitive behavior: WAL/FULL/foreign_keys/incremental-vacuum configuration, reopen and SIGKILL of an uncommitted child transaction. Record that FULL/foreign_keys must be configured per connection. This does not verify GRDB, final SQLite packaging or production recovery.
+- [x] Review commercial licenses and audit the exact JavaScript probe lock: reject the affected Mermaid 12 dependency tree; select Mermaid 11.17.2, DOMPurify 3.4.15 and highlight.js 11.12.0 with a compatible patched transitive dependency. Final audit: zero known vulnerabilities; 114 registry signatures verified. Distribution notices/source obligations remain an app-packaging task.
+- [x] Investigate the installed provider schema and run the sentinel matrix. This investigation completed with a failed acceptance result: Codex 0.154.0-alpha.6.2 allows outside-grant temporary-directory access. Ordinary-path restrictions and command-child cleanup passed; no model turn was run.
+- [x] Test the additional outer Seatbelt sandbox as a possible fix. It failed: the inner sandbox cannot initialize (exit 71). Explicit skill-disable configuration also left the bundled system skills enabled. Preserve this as rejected evidence, not accepted implementation.
+- [x] Record the user-selected Rust core/native UI boundary (2026-09-13) in requirements/design, ADR-002 and project instructions. Replace Swift core ownership; native renderer probes remain applicable and GRDB/Swift Markdown remain superseded feasibility evidence.
+- [x] Prove a shell-preserving fix for global temporary-path access on official Codex 0.154.0: retain platform runtime defaults, apply final deny globs to both canonical temporary trees, put scratch outside them and set TMPDIR. Shell and Python run while all four global temporary aliases reject listing/read/write. This bounded result does not replace final combined profile/model verification.
+- [x] Run both final shell/Python profile sentinel matrices with Codex 0.154.0: Ask rejects specification writes; Iterate permits specification/scratch writes while protecting code/skills/exclusions; both deny siblings/link escapes/global temp/network. Terminate returned exit 137 and the recorded descendant was absent. Actual-model integration-inventory verification remains separate.
+- [ ] Establish complete provider confinement. The outer macOS sandbox failed. The user rejected the [app-owned file-tools alternative](adrs/003-app-owned-agent-file-tools.md) because shell/Python/scripts must remain supported. Investigate the provider sandbox source and shell-preserving enforcement; review any material change before adoption. Recheck temporary paths, ordinary paths, in-root exclusions, link escapes, descendants, network, skill inventory and termination.
+- [x] Resolve/pin and build compatible Swift Markdown/GRDB packages and execute parser/source-span plus GRDB rollback/reopen fixture checks. Swift Markdown 0.7.1, swift-cmark 0.8.0 and GRDB 7.8.0 built with Swift 6.0.3; transitive licensing was inspected, and the unused DocC plugin was not built or executed. This proves the Swift candidate only; it does not select Swift storage over the pending Rust proposal or prove maintained SQLite packaging.
+- [x] Install and verify the official Rust 1.98.1 CLI toolchain (rustup 1.29.1 installer SHA256 verified), rustfmt and clippy; leave shell startup files/PATH unchanged.
+- [x] Resolve the Rust probe graph and query OSV for every exact registry package/version: 100 queries/results, zero known advisory matches; all registry packages have license expressions. Lock SHA256 `6756d3abf9ad5eaff814b83db789e2c28202f72a60e2be84755440b1e11b2d5c`. The separate UniFFI generator lock (`e25b9d7256fe37a4532458ab36c32f2e6d6a8a8775f53c4a8bfa37d6e46abf80`) also returned zero matches across 80 exact queries; checksums match and no package is yanked. Preserve required MPL/MIT/Apache/Unicode/Zlib notices; bundled SQLite patch-level review remains separate.
+- [x] Prove the selected Rust core boundary with compiled Swift bindings: typed values/errors, real source spans, SQLite transaction/reopen and cancellation/lifetime behavior. Pin audited Rust dependencies and record exact license notices. The generated Swift 6 client now passed Unicode source spans, typed errors, byte comparison, SQLite transaction/reopen and explicit Swift-to-Rust cancellation. The same actual client passed again with reviewed SQLite 3.53.4; neither Cargo lock changed.
+- [x] Verify the selected static SQLite 3.53.4 packaging through the actual Rust/Swift client: runtime version/source ID, WAL/FULL/foreign keys/incremental vacuum, transaction rollback and reopen all passed. Supported libsqlite3-sys build overrides select the reviewed private archive; binary linkage excludes system SQLite. Preserve these inputs in the production app bundle; this is M0 packaging feasibility, not the completed app.
+- [x] Exercise the bundled Mermaid 11.17.2/DOMPurify 3.4.15/highlight.js 11.12.0 renderer inside native WebKit. Valid labels and syntax highlighting are visibly present; invalid diagrams fail, source scripts/configuration remain inert, privileged handlers are absent, remote navigation is blocked, and a controlled loopback fetch records zero hits versus one positive-control hit. Image loading failed without an image-specific CSP event; that event is not claimed.
+- [x] Prove SwiftPM CLI app-bundle packaging, native launch, packaged resource loading and strict ad-hoc signature verification. Use a module-owned resource accessor under Contents/Resources: the synthesized SwiftPM accessor fell back to .build, and an app-root symlink failed strict signing. This does not prove Rust linking or distribution signing.
+- [ ] Exercise both complete supported profiles with actual scoped agent execution after confinement is established; record source/context fixtures and stop/reaping evidence.
+- [ ] Review the combined M0 evidence and confirm every M0 acceptance condition before creating the production project or starting M1.
+
+## M1 — Native projects, automatic discovery and reading
+
+- [ ] Complete
+- Outcome: open/add projects, automatically see specs from `.specs` and `specs`, filter the native tree and read a selected document.
+- Areas: `macOS/PeerSpecApp/App`, `Features/Projects`, `Features/Reader`; Rust `domain`, `files/catalog`, `rendering`, `storage` and typed FFI catalog/read operations.
+- Work: establish app/local-package targets and dependency direction; add root settings, canonical identity deduplication, bounded FSEvents refresh, cancellation generations, New spec exclusive creation, source inventory and controlled reader/source mapping.
+- Trace: REQ-001/002/007/014/016/017/028/035–038.
+- Verify: dual roots, missing/inaccessible root, add/rename/delete, overlapping-root rejection and repeated Open/scan deduplication, link rejection, scan limit/cancel, all three filter scopes, parent context/expansion restoration, active draft preservation, creation collision/restart and zero provider/network startup on navigation.
+- Depends: accepted M0. Owner: one Rust catalog/native shell integration owner; core identity, generated bridge and initial schema changes are ordered, not parallel churn.
+
+## M2 — Durable conversations and formatted agent-ready views
+
+- [ ] Complete
+- Outcome: named chats, anchored/detached discussions, persistent drafts, versioned replies, explicit resolve/reopen and formatted Markdown/Mermaid messages work without any provider.
+- Areas: Rust `storage/conversations`, `workbench/conversations`, domain anchors and typed FFI conversation operations; native `Features/Conversations` and transcript presentation.
+- Trace: REQ-003/004/009/010/013/016/025/031/032.
+- Verify: delayed callbacks preserve newer drafts, first message creates chat once, disk-full is unsaved, changed/duplicate anchors are unattached, Enter/menu/IME precedence, native multi-window focus, safe diagram errors, narrow/scaled/VoiceOver behavior and bounded history paging.
+- Depends: M1. Owner: conversation integration owner; schema/message/anchor changes are sequential. No agent launch or peer outbox.
+
+## M3 — Local Codex, skills and clarification
+
+- [ ] Complete
+- Outcome: explicit Ask/model/reasoning and captured skills return formatted grounded answers; local questions block the originating run until answered or cancelled.
+- Areas: Rust `agent`, `workbench/agent_runs`, `files/context_capture`, typed FFI run/question operations and run/capture persistence; native composer/agent settings/question UI.
+- Work: typed pinned stdio adapter, immutable selected repository/skill captures, profile validation, conversation binding, current request IDs, cancellation/reaping and unknown startup recovery. Implement read-only Ask first; the global profile is enabled only with M5 source reservation/baseline integration.
+- Trace: REQ-004/012/013/015/017/021–023/029/032.
+- Verify: real required sandbox profile; duplicate/pasted/replayed @ask remains inert, model/skill change preserves draft, no automatic restart, absent required skill files, context revision mismatch and stale/empty/late question responses.
+- Depends: M2 and M0 provider proof. Owner: provider integration owner; typed schema/configuration and runtime policy have one owner.
+
+## M4 — Exact proposals, source history and recovery
+
+- [ ] Complete
+- Outcome: accept independent/coherent proposals, inspect source history and perform checked restores/reversals with exact-byte recovery.
+- Areas: Rust domain proposal/group rules, `files/source_changes`, `workbench/review`, `storage/source_history` and typed FFI review operations; native `Features/Review`.
+- Trace: REQ-005–010/013/026/031.
+- Verify: dependency cycles and overlap, stale evidence, creates/deletes/renames, same-path new identity, encoding/line endings, external edit during apply, per-file/DB crash injection, all-after finalize once, third-state recovery, no-op restore and old-history paging. Compare views never become write authority.
+- Depends: M2/M3 contracts. One source integration owner controls journal/schema/apply/restore; no parallel edits to those contracts.
+
+## M5 — Direct iterations, Keep/Undo and local pilot
+
+- [ ] Complete
+- Outcome: broad prompts and Review comments edit canonical specs live, retain known partial outcomes and support manual/Automatic review with checked Undo. Complete the local pilot and scoped deletion/reclamation UI.
+- Areas: Rust `workbench/iterations`, file observation/baseline/inverse, iteration/reservation storage and global agent profile; typed FFI lifecycle operations, native Review/Settings and app lifecycle.
+- Trace: REQ-007/008/011/014/015/026/028–033/037/038.
+- Verify: baseline before writes, folder-granted new files, read-only code/skills, active source reservation, live observed bytes versus provider status, concurrent external changes, Keep without rewrite, checked Undo, Automatic across restart/projects, stopped partial/unknown writes, quitting child cleanup, deletion versus pending recovery/late callbacks.
+- Native pilot: run the documented corpus/resource targets and keyboard/VoiceOver/light/dark/narrow/text-size walkthrough on the declared macOS target. Record build and hardware; run the focused Rust core, Swift bridge, process/storage contract and native control interaction checks for this implementation, with CLI commands confirmed against the actual SwiftPM targets. Record any Accessibility permission prerequisite; never label view-model checks as UI interaction evidence.
+- Depends: M4. One iteration/source integration owner; no LAN listener, certificate, presence, Windows package or external bridge is introduced. Report passed/deferred checks and demonstrate the resulting workflow before another release is authorized.
+
+## Completion
+
+- [ ] Every v1 requirement has an implemented owning boundary and meaningful applicable evidence; no later-stage feature is claimed complete.
+- [ ] Type/contract documentation, naming, isolation and module dependencies satisfy AGENTS.md without line-by-line comment noise.
+- [ ] Native build, provider confinement, source recovery and pilot evidence identify their actual toolchain/artifacts. No document lint substitutes for them.
+- [ ] User reviews the demonstrated increment; later work remains separately authorized.

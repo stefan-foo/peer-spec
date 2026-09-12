@@ -1,0 +1,395 @@
+# Proposed behavior context; human review pending.
+---
+schema: openspec-gwt/v1
+capability: collaboration/durable-session-copies
+purpose: Preserve the selected revision, lifecycle and discovery boundaries before
+  native code exists. Proposed for human meaning review; requirements.md is authoritative.
+owners:
+- Peer Spec contributors
+scope:
+  paths:
+  - ".specs/SPEC-002-live-macos-collaboration/requirements.md"
+  - ".specs/SPEC-002-live-macos-collaboration/design.md"
+  keywords:
+  - lan collaboration
+  - shared cursor
+  - follow participant
+  - durable guest copies
+assumptions:
+- id: ASM-001
+  statement: One host owns shared source; leaving it does not elect a new authority.
+requirements:
+- id: REQ-013
+  title: Preserve each role's complete local copy
+  statement: Both roles SHALL retain the last complete verified local revision and
+    received history when hosting stops; project-copy failure SHALL NOT roll back
+    shared state.
+  invariants:
+  - id: INV-001
+    statement: A partial source download never replaces the active complete revision.
+  - id: INV-002
+    statement: A divergent project file is not silently overwritten by replication.
+  scenarios:
+  - id: SCN-038
+    title: Host departure preserves Viewer and Contributor copies
+    kind: example
+    given:
+    - A Viewer and a Contributor each have a fully downloaded revision A
+    when:
+    - The host stops sharing
+    then:
+    - Both retain A and received history for offline use; neither starts another authority
+      automatically
+    native_tests: []
+  - id: SCN-040
+    title: Local project divergence does not stop the app replica
+    kind: counterexample
+    given:
+    - Keep in project is enabled at revision A and a local file differs from its recorded
+      base
+    when:
+    - Revision B arrives
+    then:
+    - B becomes available in verified app storage, the project copy pauses for comparison,
+      and the local edit remains intact
+    native_tests: []
+  - id: SCN-042
+    title: Stopping a partial transfer leaves the previous revision active
+    kind: counterexample
+    given:
+    - A guest has complete revision A and a partial download of B
+    when:
+    - The host stops sharing
+    then:
+    - A remains the active offline revision, B is marked incomplete, and shutdown
+      needs no guest agreement
+    native_tests: []
+- id: REQ-019
+  title: Check current role at the host boundary
+  statement: The host SHALL deny Contributor-only commands from Viewers, including
+    commands queued before downgrade.
+  invariants:
+  - id: INV-003
+    statement: Downloaded content and prior authorship do not grant current source-edit
+      permission.
+  scenarios:
+  - id: SCN-039
+    title: A Viewer cannot accept a visible proposal
+    kind: counterexample
+    given:
+    - A Viewer has a reviewed proposal visible
+    when:
+    - Their client sends AcceptGroup
+    then:
+    - The host denies the operation and source/history outcomes remain unchanged
+    native_tests: []
+  - id: SCN-044
+    title: A queued proposal loses permission after downgrade
+    kind: counterexample
+    given:
+    - A Contributor's proposal publication is queued locally and the owner has downgraded
+      that member to Viewer
+    when:
+    - The queued command reaches the host
+    then:
+    - The host denies Contributor-only publication while preserving the member's local
+      input and prior history
+    native_tests: []
+  - id: SCN-050
+    title: Another CSR cannot redeem a bound invitation
+    kind: counterexample
+    given:
+    - An invitation is already bound to a guest CSR
+    when:
+    - A different device attempts to redeem it
+    then:
+    - Enrollment is denied and no source/history is released
+    native_tests: []
+- id: REQ-020
+  title: Distinguish host commitment from replica receipt
+  statement: A host SHALL acknowledge its durable result independently of guest receipt,
+    reconcile retries once and reject history rollback.
+  invariants:
+  - id: INV-004
+    statement: A slow member never becomes a quorum requirement for host commitment
+      or stop.
+  - id: INV-005
+    statement: Recovery and retry cannot finalize the same source operation twice.
+  scenarios:
+  - id: SCN-041
+    title: One slow guest does not delay the other members
+    kind: example
+    given:
+    - Four guests are connected and one stops receiving
+    when:
+    - The host commits a human message
+    then:
+    - The host acknowledges its durable record without that guest; other guests receive
+      it and the slow guest uses bounded catch-up
+    native_tests: []
+  - id: SCN-045
+    title: An old backup cannot silently become current authority
+    kind: counterexample
+    given:
+    - A normal host backup is older than a guest's acknowledged history
+    when:
+    - That restored host attempts reconnection
+    then:
+    - The guest detects history mismatch and preserves newer local data; restoring
+      authority requires a new session and admission
+    native_tests: []
+  - id: SCN-049
+    title: Lost pairing result does not create a second admission
+    kind: example
+    given:
+    - An invitation was bound to one CSR and its approval result was lost
+    when:
+    - The same device retries the same pairing operation and CSR
+    then:
+    - The host returns the same issued public certificate/membership result without
+      admitting another device
+    native_tests: []
+- id: REQ-026
+  title: Restore source while retaining attributed history
+  statement: A checked restoration SHALL append a new source revision and preserve
+    intervening review history; attribution SHALL distinguish acceptance from proposal
+    authorship.
+  invariants:
+  - id: INV-006
+    statement: Selecting or restoring a historical source revision never rewinds the
+      shared event sequence or removes later conversations.
+  - id: INV-007
+    statement: An externally detected file change does not establish the host or an
+      agent as its author.
+  scenarios:
+  - id: SCN-051
+    title: The acceptor differs from the agent proposal's submitter
+    kind: example
+    given:
+    - Alex published a Codex proposal changing three linked files
+    when:
+    - Bozidar Tosic accepts its exact group
+    then:
+    - One History step names Bozidar as acceptor and Alex/Codex as proposal provenance,
+      with all three file differences; it does not claim Bozidar manually authored
+      them
+    native_tests: []
+  - id: SCN-052
+    title: Restoring text and assets keeps later conversations
+    kind: example
+    given:
+    - Current revision C has later chats and a changed text file, added file and changed
+      diagram asset compared with retained revision A
+    when:
+    - A Contributor previews and accepts Restore A against C
+    then:
+    - New revision D contains A's specification file set/bytes, records the restoring
+      member and A, retains C and the later chats/permissions, and synchronizes normally
+      without an agent run
+    native_tests: []
+  - id: SCN-053
+    title: Intervening source acceptance invalidates restore consent
+    kind: counterexample
+    given:
+    - A restore preview targets A against current revision C
+    when:
+    - Another editor commits D before that restore is accepted
+    then:
+    - The old acceptance is rejected as stale with source D preserved; refreshing
+      the preview requires fresh consent
+    native_tests: []
+- id: REQ-016
+  title: Show recorded times without using clocks as authority
+  statement: Messages and revisions SHALL expose their recorded times while shared
+    ordering remains independent of clock values.
+  invariants:
+  - id: INV-008
+    statement: Device or host clock movement never resolves a source conflict or reorders
+      acknowledged events.
+  scenarios:
+  - id: SCN-057
+    title: Delayed delivery retains written and shared times
+    kind: example
+    given:
+    - A message was submitted locally at 09:42 while disconnected
+    when:
+    - It commits on the host at 10:16 after reconnect
+    then:
+    - Its shared row shows 10:16 and retains Written offline 09:42 in details; full
+      date/timezone and original identity remain available without a duplicate message
+    native_tests: []
+  - id: SCN-058
+    title: Host clock rollback does not reorder source history
+    kind: counterexample
+    given:
+    - Two revisions have increasing host sequences but the host clock moves backward
+      between them
+    when:
+    - Members view History in different timezones
+    then:
+    - Both see the same sequence order with locally formatted recorded times; clock
+      values do not overwrite source or reorder history
+    native_tests: []
+- id: REQ-029
+  title: A local captured skill selection owns execution intent
+  statement: Only explicit submission of a valid local skill selection SHALL invoke
+    the participant's provider; stored command text SHALL remain inert.
+  invariants:
+  - id: INV-012
+    statement: A received skill name or path never becomes a local invocation selection.
+  scenarios:
+  - id: SCN-069
+    title: Pasted and received commands remain text
+    kind: counterexample
+    given:
+    - A shared human message contains slash-command text originally pasted into Message
+      mode
+    when:
+    - The message is replayed during catch-up
+    then:
+    - The command remains text on every participant's device and no skill or model
+      turn starts
+    native_tests: []
+- id: REQ-030
+  title: Captured review outcomes preserve current discussion authority
+  statement: Review results SHALL remain tied to captured source/messages and SHALL
+    NOT bypass current publication, source acceptance or resolution checks.
+  invariants:
+  - id: INV-013
+    statement: Staging an external review result neither publishes a reply nor changes
+      shared source or resolution.
+  scenarios:
+  - id: SCN-073
+    title: A later human reply requires renewed publication review
+    kind: counterexample
+    given:
+    - A review result answers the captured version of D2 and another human has since
+      replied
+    when:
+    - The Contributor publishes that result
+    then:
+    - The result remains tied to its original capture and requires refreshed local
+      publication review; the newer reply stays visible/open and no stale resolution
+      or acceptance occurs
+    native_tests: []
+- id: REQ-033
+  title: Run and review host global iterations
+  statement: An explicit host global iteration SHALL apply only verified specification-folder
+    changes through the recorded run/review lifecycle, while ordinary inline proposals
+    remain separately accepted.
+  invariants:
+  - id: INV-015
+    statement: A global iteration cannot write before its host, baseline, effective
+      review mode and specification-folder scope are recorded.
+  - id: INV-016
+    statement: A verified global-iteration source revision is visible before Keep,
+      while an unverified or partial transfer never becomes a complete shared revision.
+  - id: INV-017
+    statement: A checked Undo never overwrites unrelated or externally changed source,
+      and a source-mutation reservation never replays a stale blocked action.
+  scenarios:
+  - id: SCN-085
+    title: A running host iteration publishes verified live revisions
+    kind: example
+    given:
+    - A host global iteration is running in manual mode with admitted teammates
+    when:
+    - The agent saves a permitted specification file
+    then:
+    - The actual saved change becomes a verified live revision labelled as running,
+      visible before Keep, with unchanged chat availability
+    native_tests: []
+  - id: SCN-089
+    title: Pending manual review reserves source mutation
+    kind: counterexample
+    given:
+    - The host's global iteration awaits its manual Keep/Undo decision and a guest
+      has an inline proposal
+    when:
+    - The guest requests acceptance
+    then:
+    - Source application is blocked with the proposal preserved; reading, discussion
+      and new proposal preparation remain available
+    native_tests: []
+- id: REQ-034
+  title: Show participant cursors and follow shared reading
+  statement: Presence and Follow SHALL remain transient, admitted-specification reader
+    behavior mapped to verified shared source content.
+  invariants:
+  - id: INV-018
+    statement: Presence never persists or discloses private drafts, local-only source,
+      other specifications, agent state or outside-application activity.
+  - id: INV-019
+    statement: Follow changes only the follower's same-spec reader location from a
+      verified source anchor and never controls their input, source or agent.
+  scenarios:
+  - id: SCN-096
+    title: Shared-reader cursors identify participants without a durable event
+    kind: example
+    given:
+    - A Viewer and a Contributor are reading the same admitted specification revision
+    when:
+    - One moves their pointer over shared content
+    then:
+    - The other sees that participant's identified cursor at the corresponding content
+      location, with no source edit, model turn or saved chat-history event
+    native_tests: []
+  - id: SCN-097
+    title: Follow preserves a draft and personal layout
+    kind: example
+    given:
+    - Alice follows Bob in specification A with an unsent reply retained locally
+    when:
+    - Bob navigates to another shared file within A and scrolls
+    then:
+    - Alice's reader follows the verified content position, retains her reply and
+      shows Following Bob without changing her text-size preference
+    native_tests: []
+  - id: SCN-098
+    title: Deliberate reader navigation ends Follow
+    kind: example
+    given:
+    - Alice is following Bob and has moved her pointer and typed into her reply without
+      leaving Follow
+    when:
+    - Alice scrolls the document herself
+    then:
+    - Following ends at Alice's chosen position and Follow again is available; her
+      draft remains intact
+    native_tests: []
+  - id: SCN-099
+    title: Unverified newer content has no invented cursor location
+    kind: counterexample
+    given:
+    - Bob's presence references a newer source revision that Alice has not fully downloaded
+    when:
+    - Alice's client receives his cursor/follow position
+    then:
+    - It reports the synchronizing location without drawing a cursor on old unrelated
+      text; only verified authorized content can restore that position
+    native_tests: []
+  - id: SCN-100
+    title: Follow cannot leave the shared specification boundary
+    kind: counterexample
+    given:
+    - Alice follows Bob in specification A
+    when:
+    - Bob opens another specification or a private local source view
+    then:
+    - Alice remains within A, receives no private document location or draft content,
+      and Follow does not resume across that boundary automatically
+    native_tests: []
+  - id: SCN-101
+    title: Disconnection expires presence without replay
+    kind: counterexample
+    given:
+    - Bob's live cursor is visible to an admitted participant
+    when:
+    - Bob disconnects or loses session access
+    then:
+    - His cursor is removed or expires and Follow becomes visibly unavailable; reconnect
+      does not replay old pointer movements or auto-follow him
+    native_tests: []
+references:
+  code: []
+  native_tests: []
