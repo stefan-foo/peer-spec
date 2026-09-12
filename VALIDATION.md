@@ -1,6 +1,6 @@
 # Implementation verification
 
-V1 M0–M5 was authorized on 2026-09-12. The current implementation evidence and unresolved gates are recorded in [M0 preflight](.specs/SPEC-001-local-macos-workbench/evidence/m0-preflight.md). As of 2026-09-13, M0 has passed native CLI startup/packaging, contained renderer checks, exact-source/storage primitives, the Rust/UniFFI/Swift runtime bridge with current static SQLite, and both shell/Python confinement matrices. Final provider integration-inventory verification and real scoped model turns remain pending. No application milestone is complete. The historical planning checks below do not prove implementation.
+V1 M0–M5 was authorized on 2026-09-12. The current implementation evidence and unresolved gates are recorded in [M0 preflight](.specs/SPEC-001-local-macos-workbench/evidence/m0-preflight.md). As of 2026-09-13, M0 has passed native CLI startup/packaging, contained renderer checks, exact-source/storage primitives, the Rust/UniFFI/Swift runtime bridge with current static SQLite, and both shell/Python confinement matrices. Final integration isolation and real Astra Ask/Iterate shell/Python execution passed on the matched bundled Codex/code-mode-host runtime. M0 is complete; M1 native GUI/core work is in progress. No M1–M5 application milestone is complete. The historical planning checks below do not prove implementation.
 
 # Planning verification
 
