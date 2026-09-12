@@ -1,0 +1,271 @@
+# Proposed behavior context; human review pending.
+---
+schema: openspec-gwt/v1
+capability: local-workbench/source-and-catalog
+purpose: Preserve the selected revision, lifecycle and discovery boundaries before
+  native code exists. Proposed for human meaning review; requirements.md is authoritative.
+owners:
+- Peer Spec contributors
+scope:
+  paths:
+  - ".specs/SPEC-001-local-macos-workbench/requirements.md"
+  - ".specs/SPEC-001-local-macos-workbench/design.md"
+  keywords:
+  - local macos workbench
+  - project discovery
+  - tree filtering
+  - checked undo
+assumptions:
+- id: ASM-001
+  statement: One local owner edits canonical project files; peer sessions are outside
+    this increment.
+requirements:
+- id: REQ-007
+  title: Recover local source operations exactly once
+  statement: The app SHALL reconcile prepared local source changes from actual file
+    evidence before acknowledging completion or allowing another mutation.
+  invariants:
+  - id: INV-005
+    statement: Recovery and retry cannot finalize the same source operation twice.
+  scenarios:
+  - id: SCN-043
+    title: Recovery finalizes a completed physical apply once
+    kind: example
+    given:
+    - A prepared source apply has all target files at its recorded after hashes but
+      no final DB outcome
+    when:
+    - The local app restarts
+    then:
+    - Recovery finalizes that operation once before allowing source mutations; no
+      duplicate file application occurs
+    native_tests: []
+- id: REQ-026
+  title: Restore source while retaining attributed history
+  statement: A checked restoration SHALL append a new source revision and preserve
+    intervening review history; attribution SHALL distinguish acceptance from proposal
+    authorship.
+  invariants:
+  - id: INV-006
+    statement: Selecting or restoring a historical source revision never rewinds the
+      local source sequence or removes later conversations.
+  - id: INV-007
+    statement: An externally detected file change does not establish the local owner
+      or an agent as its author.
+  scenarios:
+  - id: SCN-055
+    title: Observed external edits do not acquire an invented author
+    kind: counterexample
+    given:
+    - A saved specification file changes outside the application with no reliable
+      author evidence
+    when:
+    - The host captures a verified new revision
+    then:
+    - History shows External change with unknown author and the exact difference;
+      neither the host nor an agent is invented as its author
+    native_tests: []
+- id: REQ-028
+  title: New specifications do not inherit sharing from their project
+  statement: Creating a specification SHALL create canonical initial files in its
+    previewed project destination without changing another specification.
+  invariants:
+  - id: INV-011
+    statement: Local project organization does not change canonical source identity
+      or grant agent execution.
+  scenarios:
+  - id: SCN-066
+    title: A new sibling starts private without a provider
+    kind: example
+    given:
+    - Project A has an existing local spec and an unused previewed destination for
+      another spec
+    when:
+    - The user chooses New spec and Create
+    then:
+    - The new spec's initial canonical file exists immediately in the project folder
+      with private app history; no export, provider, listener or change to another
+      specification is required
+    native_tests: []
+- id: REQ-029
+  title: A local captured skill selection owns execution intent
+  statement: Only explicit submission of a valid local skill selection SHALL invoke
+    the participant's provider; stored command text SHALL remain inert.
+  invariants:
+  - id: INV-012
+    statement: A received skill name or path never becomes a local invocation selection.
+  scenarios:
+  - id: SCN-070
+    title: A changed selected package cannot silently execute
+    kind: counterexample
+    given:
+    - A selected skill changes on disk or loses a required resource before submission
+    when:
+    - The user submits its old draft selection
+    then:
+    - The draft remains, the changed/unavailable selection is explained, and no silent
+      replacement or broader access occurs
+    native_tests: []
+- id: REQ-031
+  title: Delete one local session without damaging retained work
+  statement: The product SHALL support retained-session browsing and explicit scoped
+    local deletion with recoverable cleanup.
+  invariants:
+  - id: INV-014
+    statement: A deleted session cannot be recreated by a late callback, and deleting
+      its references cannot remove content required by retained work.
+  scenarios:
+  - id: SCN-078
+    title: A late agent result cannot recreate a deleted local session
+    kind: counterexample
+    given:
+    - A local session contains private drafts, an active run and retained history
+    when:
+    - The user confirms its current Delete local session preview
+    then:
+    - Local work and retained records are deleted after owned activity stops; a late
+      result cannot recreate them; other sessions and project files remain intact
+    native_tests: []
+  - id: SCN-080
+    title: Another retained session still needs the same object
+    kind: counterexample
+    given:
+    - Sessions A and B reference the same immutable object
+    when:
+    - The user deletes local session A
+    then:
+    - A's records and exclusive objects are removed while B and the shared object
+      remain usable
+    native_tests: []
+  - id: SCN-081
+    title: Restart completes cleanup without restoring deleted history
+    kind: counterexample
+    given:
+    - Session records were deleted but disk cleanup is interrupted
+    when:
+    - The app restarts
+    then:
+    - Cleanup resumes from its durable state without resurrecting the session; freed
+      and pending space are reported separately
+    native_tests: []
+- id: REQ-033
+  title: Run and review host global iterations
+  statement: An explicit local global iteration SHALL record its grant and baseline
+    before direct edits, retain verified saved batches, and keep inline proposal acceptance
+    separate.
+  invariants:
+  - id: INV-015
+    statement: A global iteration cannot write before its local owner, baseline, effective
+      review mode and specification-folder scope are recorded.
+  - id: INV-016
+    statement: A verified saved iteration revision is visible before Keep, while an
+      incomplete inventory never becomes a complete local revision.
+  - id: INV-017
+    statement: A checked Undo never overwrites unrelated or externally changed source,
+      and a source-mutation reservation never replays a stale blocked action.
+  scenarios:
+  - id: SCN-087
+    title: Checked Undo preserves unrelated work
+    kind: example
+    given:
+    - A manual iteration awaits review and its files still match the verified run
+      result
+    when:
+    - The local owner chooses Undo iteration
+    then:
+    - The recorded iteration changes are reversed as a new source revision, while
+      messages, previous revisions and unrelated files remain intact
+    native_tests: []
+  - id: SCN-091
+    title: Stopping a run retains verified partial work for review
+    kind: counterexample
+    given:
+    - A manual global iteration has saved verified edits and is still running
+    when:
+    - The local owner stops the run
+    then:
+    - Partial files and run history remain visible with a stopped outcome and Keep/Undo
+      review; no automatic rollback or completed claim occurs
+    native_tests: []
+- id: REQ-035
+  title: Bound automatic project discovery
+  statement: The app SHALL discover specs from configured roots without losing prior
+    catalog/history on incomplete or stale scans.
+  invariants:
+  - id: INV-021
+    statement: A canonical specification has one catalog identity; invalid overlapping
+      discovery roots do not replace the active configuration.
+  - id: INV-022
+    statement: An incomplete or outdated scan cannot replace the current catalog with
+      an asserted complete empty result.
+  scenarios:
+  - id: SCN-102
+    title: Both default roots contribute specifications
+    kind: example
+    given:
+    - Project Alpha has specifications in both `.specs` and `specs`
+    when:
+    - The user adds Alpha
+    then:
+    - Both sets appear beneath Alpha automatically without manual per-spec registration,
+      source writes or a model turn
+    native_tests: []
+  - id: SCN-108
+    title: Overlapping roots preserve valid configuration
+    kind: counterexample
+    given:
+    - A project has configured root specs and a populated catalog
+    when:
+    - The user adds descendant discovery root specs/team
+    then:
+    - Configuration is rejected with the conflicting roots identified; prior catalog/history
+      stays intact without overlapping authorities
+    native_tests: []
+  - id: SCN-110
+    title: Failed scan preserves known history
+    kind: counterexample
+    given:
+    - A project retains known spec rows and one root becomes unreadable or exceeds
+      the scan limit
+    when:
+    - The next automatic scan runs
+    then:
+    - Successful roots update; the affected root reports its error/partial state and
+      known history is not erased as if a complete empty scan succeeded
+    native_tests: []
+  - id: SCN-112
+    title: Old scan cannot overwrite a new configuration
+    kind: counterexample
+    given:
+    - An old catalog scan is running while the user changes the configured roots and
+      search query
+    when:
+    - The old scan finishes after the newer generation
+    then:
+    - Its stale results are discarded; the tree reflects current configuration/query
+      and keeps current drafts and selection
+    native_tests: []
+- id: REQ-036
+  title: Filter catalog without navigating source
+  statement: The app SHALL filter project/spec rows while preserving the active document
+    and draft.
+  invariants:
+  - id: INV-023
+    statement: A tree search changes the visible catalog projection, not the active
+      source or draft.
+  scenarios:
+  - id: SCN-107
+    title: No tree match does not close the active document
+    kind: counterexample
+    given:
+    - Retry policy is open with an unsent reply and the tree has user-selected expansion
+      state
+    when:
+    - The user enters a query that matches nothing
+    then:
+    - The tree shows No matches and Clear; the open document/draft remain intact and
+      clearing restores prior expansion state
+    native_tests: []
+references:
+  code: []
+  native_tests: []

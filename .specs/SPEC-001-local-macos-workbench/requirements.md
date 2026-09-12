@@ -1,0 +1,275 @@
+# SPEC-001 — Local macOS specification workbench
+
+Status: **Selected for implementation by the user, 2026-09-12. V1 M0–M5 authorized; verification pending.** This is Peer Spec v1. It supersedes the local portion of the former combined specification. Existing requirement/scenario IDs are retained; [traceability](../../TRACEABILITY.md) assigns later collaboration and portability work.
+
+## Outcome and scope
+
+One person uses a native macOS app to find project specifications, read them, discuss them with their local agent, accept small suggestions and run broader specification iterations with checked rollback. Files are canonical in their project from creation. The local agent may contact its configured model service; **local-only** means no peer sessions, collaboration server, discovery advertisements or hosted cloud application.
+
+V1 includes projects/tree search, Markdown/Mermaid reading and messages, anchored discussions, local Chat/Review, Codex model/skill controls, clarification, proposals, direct global iterations, history and recovery. V2 adds shared review and cursors. V3 adds Windows, independently editable offline copies/reconciliation and the external review bridge. General human text coediting, automatic implementation and app-enforced specification phases are outside v1.
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| Project | A named local folder with configured specification discovery directories. It is not itself a specification or source-write grant. |
+| Specification | A canonical folder of specification documents/assets, with associated local chats, discussions and history. |
+| Discussion | An anchored thread about a passage or diagram. A Chat is a separately named conversation for the specification. |
+| Proposal | Immutable suggested source changes requiring explicit acceptance before files change. |
+| Iteration | An explicitly started local agent run allowed to edit one specification folder, reviewed afterward. |
+| Keep / Undo | Retain already-written iteration changes, or apply a checked inverse as a new revision. |
+
+## Requirements
+
+### REQ-001: Open and navigate a specification
+
+1. The app SHALL open existing local specification folders and present their supported documents/assets, outline and exact source without generating a website.
+2. Selecting another project, specification, file, chat or view SHALL preserve the original reading position, draft and run binding. Missing paths SHALL remain visible with a repair action rather than deleting local history.
+3. A folder SHALL have one canonical local specification identity. Opening the same folder through discovery or Open SHALL focus the existing record rather than create duplicate history.
+
+### REQ-002: Render documents with source access
+
+1. The reader SHALL support Markdown headings, links, lists, tables, code fences and Mermaid, and preserve inspectable original source. Unsupported or malformed content SHALL show a specific limitation and available source.
+2. Selection and diagram discussion anchors SHALL identify the exact file revision/source location, independently of screen coordinates or rendered line wrapping.
+3. Rendering SHALL not execute source-provided scripts, native commands or network requests. Local assets SHALL resolve only inside the specification's approved inventory.
+
+### REQ-003: Keep discussions and chats durable
+
+1. Users SHALL create named chats and anchored discussions, write/correct their own messages and retain attributed version history. Message mode SHALL never invoke an agent.
+2. Inline, docked and detached discussion views SHALL share one draft/thread identity. Restart, navigation and late replies SHALL not clear a newer draft or duplicate a submission.
+3. Starting a chat draft SHALL not create an empty stored conversation; its first submitted message and title SHALL commit together. Storage failure SHALL preserve visible input and report that it is unsaved.
+
+### REQ-004: Ground answers in captured context
+
+1. Ask SHALL capture its originating messages, selected source revision and permitted repository evidence. Replies SHALL retain references to that exact context.
+2. References SHALL distinguish verified correspondence to inspected bytes from the truth of an agent's explanation. Missing or mismatched evidence SHALL remain explicit.
+3. An answer SHALL change no source unless a separate proposal is accepted or the user explicitly started an iteration.
+
+### REQ-005: Present exact proposed changes
+
+1. A proposal SHALL show exact before/after source, rationale, affected files and discussion references. Rendered previews SHALL supplement the source diff.
+2. Proposal versions SHALL be immutable; revised suggestions SHALL create another identifiable version. Rejection SHALL preserve the discussion/history and change no files.
+
+### REQ-006: Accept independent or coherent changes
+
+1. Independent edits SHALL be separately acceptable; dependent edits, including cross-file dependency cycles, SHALL form one coherent acceptance group.
+2. Acceptance SHALL name the displayed version/group/digest and expected source revision. It SHALL apply exactly that group after current-file checks, never another unseen proposal version.
+3. Acceptance, source persistence and discussion resolution SHALL be separately observable. Failed/unknown application SHALL not be labelled Saved.
+
+### REQ-007: Enforce the source-write boundary
+
+1. Initial Create, explicit proposal acceptance and explicit Run iteration SHALL be distinct write authorizations. Ask, selecting a skill, replying or resolving SHALL not grant canonical file writes.
+2. Writes SHALL stay inside the chosen specification folder and exclusions. Path escapes, alias/link hazards, unrelated project/code changes and overwritten creation destinations SHALL be refused.
+3. The app SHALL use saved disk bytes as source authority, preserve encoding/line endings and retain recovery evidence. Unsaved external-editor buffers SHALL not be assumed saved.
+
+### REQ-008: Detect stale and conflicting edits
+
+1. The app SHALL recheck source/evidence identities immediately before applying a proposal, restore or inverse. Changed bases SHALL require fresh review with current/before/proposed content retained.
+2. Concurrent external edits SHALL not be overwritten by blind rollback, restore or inferred acceptance. An unresolved physical state SHALL block further application source mutations.
+
+### REQ-009: Preserve discussion anchors
+
+1. An anchor SHALL retain its source revision, range/diagram source and context. Relocation SHALL require a unique verified mapping.
+2. Duplicate quotes, uncertain renames or removed content SHALL produce an unattached discussion with its original evidence, never a guessed attachment. Explicit reattachment SHALL retain attribution/history.
+
+### REQ-010: Resolve discussions explicitly
+
+1. Resolve/reopen SHALL be separate, attributed actions against the latest observed message version. An agent outcome or Keep decision SHALL not resolve a discussion implicitly.
+2. A new human reply SHALL reopen a resolved discussion. A stale resolve command SHALL preserve the newer reply and report the conflict.
+
+### REQ-011: Run an iteration on request
+
+1. The local owner SHALL be able to start an iteration from a broad prompt or selected/all-open discussions. It SHALL use that person's chosen local agent/model and one captured scope.
+2. Later comments SHALL remain outside the capture and visible as newer work. Results SHALL explain actual changes, unanswered questions and partial outcomes.
+3. A global iteration SHALL use direct editing and post-edit review under REQ-033, without requiring every saved change to be an inline proposal.
+
+### REQ-012: Make agent continuity explicit
+
+1. Each chat/discussion SHALL have a separately bound product-owned agent context. The app SHALL distinguish continuing one such context from starting a new context with selected prior messages.
+2. Unavailable original Codex conversations SHALL not block local work or be silently substituted. Provider-private identifiers and histories SHALL not be exposed as document content.
+3. Context/profile changes SHALL be validated before another turn; cache reuse SHALL not be promised from merely retaining a conversation ID.
+
+### REQ-013: Preserve local work through interruption
+
+1. Available source/history and human messages SHALL remain usable without an agent connection. Pending drafts, outcomes and recovery records SHALL survive restart.
+2. An uncertain message/agent/file operation SHALL reconcile its existing identity before retry. Restart SHALL not automatically invoke an agent or repeat file changes.
+3. V1 SHALL use no peer replica or distributed outbox. Durable guest copies and catch-up are the explicit v2 extension.
+
+### REQ-014: Bound background work
+
+1. Discovery SHALL stay within configured project directories and use change notifications, bounded work and explicit refresh. Search SHALL filter the local catalog without scanning source bodies or invoking an agent.
+2. Inactive document renders, cancelled work and closed provider runs SHALL release owned resources. No global polling loop or automatically started model/network service SHALL run while idle.
+3. The v1 native verification fixture SHALL demonstrate responsive navigation/search and bounded parsing, source capture, history and provider output under the limits in the design.
+
+### REQ-015: Stop agent activity deliberately
+
+1. Stop SHALL cancel the originating run and terminate/reap its owned writer processes before the final source inventory is trusted.
+2. Closing the last application window/quitting SHALL stop owned provider activity and preserve pending review/recovery. No implicit background agent SHALL remain.
+
+### REQ-016: Keep desktop interaction concise
+
+1. Read, Chat and Review SHALL use concise native controls, keyboard navigation and accessible names. Document markers SHALL locate attached discussions without guessing unattached positions.
+2. Enter SHALL submit the displayed ready composer action once; open-picker selection/IME composition SHALL take precedence and Shift+Enter SHALL insert a newline. Escape SHALL close the focused transient interaction first.
+3. History order SHALL use recorded sequence/revision relationships, not wall-clock ordering. Displayed dates SHALL use local formatting with precise time/zone in details.
+
+### REQ-017: Use native appearance and local settings
+
+1. V1 SHALL use macOS-native windows, project sidebar, menus, settings, file panels, focus, contextual actions and accessibility. System appearance, semantic colors and readable text sizing SHALL be respected.
+2. Model/reasoning choices, appearance, discovery roots and Automatic SHALL be personal persistent settings. Empty model shortlists SHALL be valid for human-only use.
+3. Application state SHALL use OS application-support locations, credentials the provider's supported account flow/OS credential facilities, and canonical files their project folders.
+
+### REQ-021: Use the local Codex integration
+
+1. Ask, an explicitly selected @ask action and submitted skill/iteration actions SHALL invoke only the configured local provider. Quoted, pasted, replayed or merely displayed command text SHALL be inert.
+2. The app SHALL discover supported local models/reasoning on explicit setup/picker use, retain selected/effective settings per run and report unsupported choices without silent substitution.
+3. Read-only Ask and specification-scoped global write SHALL have separately enforced execution profiles. A provider whose required policy cannot be enforced SHALL remain unavailable, with the draft and human workflow preserved.
+
+### REQ-022: Keep repository context scoped
+
+1. Users SHALL explicitly select repository/path scope and a commit for code evidence. Capture SHALL include permitted ordinary file bytes from that commit; missing objects, dirty working files and excluded resources SHALL be identified without fetching or substitution.
+2. The specification input SHALL reflect its current captured files, independently of an older committed copy. Captured repository/skill evidence SHALL remain read-only in both run profiles.
+3. Adding another project, discovered specification or skill resource SHALL not silently expand a run's context. Private local contexts have no audience publication prompt in v1; v2 adds live-output sharing consent.
+
+### REQ-023: Treat content as untrusted
+
+1. Files, generated text, Markdown, Mermaid and skill instructions SHALL not gain application authority merely by being rendered or read. The renderer SHALL have no filesystem/shell/provider command bridge.
+2. Each run SHALL have verified path/read/write bounds and fixed supported tools. Required unavailable connectors/scripts SHALL be explicit; the app SHALL not install or enable them to satisfy an agent request.
+3. Logs and diagnostics SHALL omit credentials and document/private transcript contents. Local deletion SHALL not claim forensic erasure.
+
+### REQ-025: Review useful rounds
+
+1. Users SHALL filter open/unattached discussions, inspect unread activity and refer to existing discussions from chats without copying their history.
+2. A captured review round SHALL report handled/skipped/incomplete items and preserve later replies. A portable summary, if requested, SHALL be written only through accepted proposals or an authorized iteration.
+
+### REQ-026: Inspect history and checked restoration
+
+1. History SHALL retain initial source, accepted groups, stable external/iteration batches, checked inverses and restores with parent revision, action and reliable actor/provenance. Unknown external authors SHALL remain unknown.
+2. The first page SHALL show ten source steps with older pages available. Comparing/viewing history SHALL not change source, hide later discussions or truncate retained history.
+3. Restore SHALL preview one complete before/after file-set plan, recheck the current base and apply it as a new revision. No-op restore SHALL add no source step. Keep SHALL not duplicate a source write.
+
+### REQ-028: Organize projects and create files immediately
+
+1. **Add project** SHALL select a local folder and label, and **New spec** SHALL preview its exact configured destination and initial files. Git and Codex SHALL not be required for either action.
+2. Create SHALL exclusively create a new destination and a UTF-8 README with the supplied title; it SHALL not overwrite a folder. Those files SHALL be canonical immediately, without a later export step.
+3. A configured task-ID folder convention SHALL require that ID. Existing folders SHALL not be renamed to fit a convention. Project labels/catalog placement SHALL not move source directories.
+4. Skills and user instructions SHALL guide phases. The app SHALL not enforce requirements/design/tasks approvals or launch implementation; implementation can continue externally from the same files.
+
+### REQ-029: Discover skills and ask clarifying questions
+
+1. The native slash picker SHALL show locally discovered app/project/personal skills, origins, availability and focused descriptions. Duplicate names SHALL remain distinct, and selecting a row SHALL not execute it.
+2. Submission SHALL capture exact selected resources, origin, source/chat context and execution profile. Missing/disabled/changed resources SHALL preserve the draft and require refreshed selection.
+3. Skill turns SHALL obey the selected Ask/iteration boundary, with no promise that arbitrary installed skills are compatible. Dependencies outside the captured scope SHALL require an explicit scope change.
+4. A pending provider clarification SHALL appear in its originating chat and await explicit submitted answers. Timeout, restart or a preselected option SHALL not answer it or grant permissions; a dead request SHALL reject late answers.
+
+### REQ-030: Review comments inside the app
+
+1. Review comments SHALL run a local global iteration over selected/all-open captured discussions, classify clarification versus supported change and expose actual source changes and per-discussion outcomes.
+2. Latest-agent discussions SHALL be skipped as Awaiting reviewer unless explicitly continued. Replies SHALL append once against captured message versions; newer human replies SHALL remain newer work.
+3. Keep/Undo and explicit resolution SHALL retain their separate meanings. The external Codex review connection is a v3 extension; v1 SHALL not open that listener or depend on another app's private UI.
+
+### REQ-031: Manage retained local session data
+
+1. Users SHALL browse current/archived specifications and retained chats/runs. Archive SHALL keep data; Delete local session SHALL preview its precise application-data scope.
+2. Deletion SHALL stop owned activity, protect pending source recovery and data referenced by other retained sessions, and prevent late callbacks from recreating deleted records.
+3. Project source, provider-owned history/credentials and separately saved backups SHALL remain outside local session deletion. Cleanup/reclamation SHALL resume safely after interruption and report pending failures.
+
+### REQ-032: Format agent messages
+
+1. Chat and discussion agent messages SHALL render full Markdown, tables and syntax-highlighted fenced code, with source/copy access and retained attribution. Mermaid fences SHALL use the same constrained diagram renderer as documents.
+2. Invalid, incomplete or oversized diagrams SHALL show their source and a specific limitation while the rest of the reply remains usable. Rendering SHALL never run an agent or change specification files.
+3. Narrow windows, text scaling and keyboard access SHALL preserve readable content and accessible controls; overflow SHALL not clip essential actions.
+
+### REQ-033: Edit and review local global iterations
+
+1. Run iteration SHALL record its identity, baseline, folder grant/exclusions, context and effective review mode before enabling direct canonical writes. Allowed new/renamed/deleted files inside that scope SHALL need no per-filename prompt.
+2. Verified saved batches SHALL update the local reader/history during the run, visibly Running or Awaiting review. The app SHALL distinguish observed saves from a completed result and shall not infer authorship from watcher timing.
+3. Manual mode SHALL offer exact differences, Keep changes and checked Undo afterward. Stop/failure SHALL retain visible partial files and review; Undo SHALL append an inverse and preserve unrelated work/history.
+4. Initially-off personal Automatic SHALL persist across projects/restarts, apply only to subsequently explicitly started runs and omit the final Keep prompt for known verified terminal results. It SHALL not start runs, accept inline proposals, change phases or bypass unknown-state recovery.
+5. A persistent per-specification source-mutation reservation SHALL span run, manual review and recovery. Reading/messages/Ask/new proposals SHALL continue; acceptance/restores/another iteration SHALL require fresh submission after the reservation ends. Restart SHALL never silently choose Keep or restart the agent.
+
+### REQ-035: Discover specifications in a project tree
+
+1. V1 SHALL show a native expandable **Project → Specification** sidebar. Adding/reopening a project SHALL automatically scan its configured relative discovery directories, initially **`.specs` and `specs`**, and display eligible specifications without manual per-spec registration.
+2. Users SHALL be able to replace/add/remove discovery directories per project. Scans SHALL run on add/open, relevant filesystem change and explicit Refresh; missing directories SHALL remain uncreated and shall not prevent the other configured roots from being scanned.
+3. Candidate boundaries, deduplication and limits SHALL follow the design's deterministic discovery contract. Overlapping roots SHALL not create duplicate specs. An inaccessible root SHALL show an explicit per-root error; a failed/partial scan SHALL not erase known rows or their history.
+4. Discovery SHALL be read-only, bounded to the selected project and configured roots, and SHALL not follow escaping links, scan unrelated repositories or invoke a provider. Add/remove/rename on disk SHALL update the tree while preserving stable identity where verifiable.
+
+### REQ-036: Filter the project tree
+
+1. A native sidebar search field SHALL filter the discovered catalog with **All**, **Projects** and **Specifications** scopes. Matching SHALL be case/diacritic-insensitive against display names and project-relative spec paths, using the design's stated token rules.
+2. A matching specification SHALL retain its project parent for context. Project matches SHALL expose their specifications as defined for the selected scope. Filtering SHALL not open files, change the active document, start a scan/model or discard drafts.
+3. Matching parents SHALL expand while filtering; clearing search SHALL restore the previous expansion state. No matches SHALL show an empty result and Clear action. Keyboard selection and Enter SHALL open the chosen result without intercepting composer input.
+
+### REQ-037: Maintain understandable modular code
+
+1. Implementation SHALL follow the selected language's idioms with cohesive responsibilities, explicit state ownership and testable boundaries. Source/persistence/provider behavior SHALL not live in view code or generic helper containers.
+2. Production types SHALL have concise class/type-level documentation describing role, lifecycle, ownership and important contracts. Public/non-obvious methods SHALL document side effects/errors where needed; self-explanatory lines/accessors SHALL not receive narration.
+3. Each delivered increment SHALL meet the root [engineering instructions](../../AGENTS.md), focused behavioral checks and documented native verification. Speculative abstractions and unfinished future-platform code SHALL not be part of v1.
+
+### REQ-038: Deliver the native macOS baseline
+
+1. V1 SHALL be a SwiftUI/AppKit macOS application with a reusable Rust core, targeting macOS 14 or later on Apple Silicon for the first local pilot. A contained WebKit renderer SHALL not own application navigation or privileged behavior.
+2. Before a pilot, the built app SHALL demonstrate native keyboard/focus/accessibility, light/dark/text sizing, local project discovery, agent lifecycle and source recovery on the declared target. CLI checks or mockups SHALL not be reported as native proof.
+3. Windows support, cross-platform distribution and Intel validation SHALL not be implied by this first pilot. No peer listeners, mDNS, certificates, invitations, People/cursor UI or remote project copies SHALL be implemented in v1.
+
+## Acceptance scenarios
+
+These cases retain their existing IDs; local-only adaptations and deferred extensions are recorded in [traceability](../../TRACEABILITY.md).
+
+| ID | Given | When | Then |
+|---|---|---|---|
+| SCN-001 | A rendered requirement and an associated repository | The reviewer asks why a retry rule exists | An anchored answer cites inspected evidence, retains the question, and changes no source (REQ-003/004/007). |
+| SCN-002 | A wording proposal independent of other work | The reviewer accepts its exact version | Only its specification edits apply; other proposals remain pending and its discussion remains open (REQ-005/006/010). |
+| SCN-003 | One rule change also requires a design and YAML update | The reviewer reviews one member edit | The UI identifies all three edits and permits only acceptance of the whole group (REQ-006). |
+| SCN-004 | A proposal based on an earlier file revision | An external editor saves that file before acceptance | Acceptance is blocked, current/base/proposed content remains inspectable, and regeneration requires new acceptance (REQ-008). |
+| SCN-005 | Two matching passages exist after a rewrite | The original quote cannot be uniquely resolved | The original discussion is retained as unattached until explicitly reattached (REQ-009). |
+| SCN-006 | Three open discussions were captured for an iteration | A fourth comment arrives during that iteration | The result reports the original three; the fourth stays open and outside that capture (REQ-011). |
+| SCN-007 | The original Codex conversation is unavailable to the local integration | The reviewer starts the review | A clearly identified separate conversation is created with explicit context transfer (REQ-012). |
+| SCN-008 | A group contains a path outside the selected specification | The agent returns the proposal | The product rejects the proposal and applies no source edit (REQ-007). |
+| SCN-009 | A diagram has changed since it was discussed | The reviewer reopens its discussion | Both historical diagram source and current file remain available without a guessed node mapping (REQ-002/009). |
+| SCN-010 | A model connection fails during an answer | The reviewer retries | Saved messages and drafts survive; the UI prevents an unnoticed duplicate request (REQ-003/013). |
+| SCN-011 | Discovery is off | The app opens a local specification | No advertisement, LAN listener or Codex process starts (REQ-014/018). |
+| SCN-020 | A local document includes script markup and a command-like instruction | It renders and is supplied to an agent | Neither rendering nor received text gains native or agent authority (REQ-022/023). |
+| SCN-027 | Alice selects a passage and starts an inline discussion draft | She detaches it, returns to the passage through the Discussions window and sends | One anchored message is saved with the same draft/context identity; no text is lost, no duplicate is posted and no agent starts in Message mode (REQ-003/016/021). |
+| SCN-029 | A draft is visible and the local database cannot commit because storage is full | Alice sends a message | No durable local acknowledgement is issued; available text is retained with an unsaved/pending error, and retry cannot duplicate a later committed message (REQ-013/020). |
+| SCN-031 | Alice has different drafts in chats A and B | She switches to B while a reply for A arrives | Each history/draft/reading position remains separate; A gains unread activity without moving the reply or stealing focus in B (REQ-003/016/020). |
+| SCN-033 | A message contains @ask inside a quote, code block, pasted text or a received/replayed record | It is composed, rendered or edited without selecting a local Ask action | No agent runs; choosing the explicit local @ask mention and submitting is required for that shortcut (REQ-021/023). |
+| SCN-035 | A draft is using IME composition or has the @ask/model menu open | The user presses Enter, then completes selection and later presses Enter in the ready composer | The first Enter commits/selects without posting; the later Enter submits the displayed action once. Shift+Enter inserts a newline (REQ-016/021). |
+| SCN-037 | A draft selects a model that is then hidden or removed locally | The user saves the shortlist or refreshes the catalogue | The draft remains, a new run requires an explicit available choice, and a running request keeps its captured configuration. An empty shortlist does not block human messages (REQ-017/021). |
+| SCN-043 | A prepared source apply has all target files at its recorded after hashes but no final DB outcome | The local app restarts | Recovery finalizes that operation once before allowing source mutations; no duplicate file application occurs (REQ-006/013/020). |
+| SCN-046 | A repository clone has dirty files and the permitted full commit is locally available | The participant captures repository context for Ask | Only approved regular blobs at that commit enter the bounded context; dirty files are reported as excluded and no fetch occurs (REQ-022/023). |
+| SCN-047 | The configured Codex schema lacks restricted read roots | The user submits Ask | The draft is preserved and agent execution is unavailable with a compatibility diagnostic; human conversation still works (REQ-013/021/022/038). |
+| SCN-054 | Twelve source steps and their artifacts are retained | A member opens History and requests older entries | The first page shows the newest ten and the next page exposes the other two; opening an old entry changes no source and deletes no history (REQ-013/026). |
+| SCN-055 | A saved specification file changes outside the application with no reliable author evidence | The host captures a verified new revision | History shows External change with unknown author and the exact difference; neither the host nor an agent is invented as its author (REQ-026). |
+| SCN-066 | Project A has an existing local spec and an unused previewed destination for another spec | The user chooses New spec and Create | The new spec's initial canonical file exists immediately in the project folder with private app history; no export, provider, listener or change to another specification is required (REQ-001/028). |
+| SCN-067 | Another process occupies the previewed new-spec destination before creation commits | The user submits Create | Creation refuses the collision and preserves the existing directory, other specs and the user's draft; retry cannot manufacture duplicate specs (REQ-007/028). |
+| SCN-068 | Personal and Project skills have the same name | The user selects the Project entry and submits it | Only that captured local skill is invoked in the originating spec/chat with the chosen model; the personal skill and other local run contexts remain unused (REQ-021/029). |
+| SCN-070 | A selected skill changes on disk or loses a required resource before submission | The user submits its old draft selection | The draft remains, the changed/unavailable selection is explained, and no silent replacement or broader access occurs (REQ-022/029). |
+| SCN-071 | A skill run asks a clarification in Chat A | The user switches to Chat B and later answers the pending question | The answer resumes only the original live request in A, with no new source/tool permission; a canceled or superseded request cannot consume it (REQ-021/029). |
+| SCN-072 | Two open discussions exist and the latest reply on D1 is from an agent | The local owner starts global Review comments for All open without explicitly continuing D1 | D1 is reported as awaiting reviewer action without another reply; D2 is assessed against captured source and produces a reply, supported direct edits or an explicit blocker; neither discussion resolves automatically (REQ-011/030/033). |
+| SCN-077 | Several retained sessions include an archived local session with retained chats and an unavailable older source body | The user opens it from Session history while offline | Saved transcripts, times and positions are available; the missing body is labelled and no agent or network activity starts (REQ-031/013). |
+| SCN-078 | A local session contains private drafts, an active run and retained history | The user confirms its current Delete local session preview | Local work and retained records are deleted after owned activity stops; a late result cannot recreate them; other sessions and project files remain intact (REQ-031). |
+| SCN-079 | A local specification session has an unresolved prepared source application | Its owner requests deletion | Deletion waits for source recovery and a fresh scope confirmation; it cannot erase the recovery journal or report a completed source change (REQ-031/007). |
+| SCN-080 | Sessions A and B reference the same immutable object | The user deletes local session A | A's records and exclusive objects are removed while B and the shared object remain usable (REQ-031). |
+| SCN-081 | Session records were deleted but disk cleanup is interrupted | The app restarts | Cleanup resumes from its durable state without resurrecting the session; freed and pending space are reported separately (REQ-031/014). |
+| SCN-082 | An agent message contains a Markdown table, fenced code and valid supported Mermaid | A participant opens it in Chat or its inline discussion | The formatting and diagram render with original text/source available, preserving attribution and making no source edit or model request (REQ-032). |
+| SCN-083 | An agent message contains an invalid Mermaid block or executable markup | The app renders the message | The unsafe content executes nothing, the diagram limitation is visible with inspectable source, and the rest of the message remains usable (REQ-023/032). |
+| SCN-086 | A manual iteration has written and recorded its verified local changes and awaits review | The local owner chooses Keep changes | The review decision is recorded, source actions resume and no duplicate file write or source-history step is created (REQ-026/033). |
+| SCN-087 | A manual iteration awaits review and its files still match the verified run result | The local owner chooses Undo iteration | The recorded iteration changes are reversed as a new source revision, while messages, previous revisions and unrelated files remain intact (REQ-026/033). |
+| SCN-088 | A manual iteration awaits review and an external editor has changed an affected file | The local owner requests Undo iteration | The app preserves the external edit and presents comparison/recovery instead of restoring the old file blindly or claiming successful Undo (REQ-008/026/033). |
+| SCN-090 | The local owner enabled automatic mode, restarted the app and opened a different specification | The local owner explicitly starts and completes a global iteration | The remembered personal mode retains its changes without a final Keep prompt; history and checked rollback remain available (REQ-017/033). |
+| SCN-091 | A manual global iteration has saved verified edits and is still running | The local owner stops the run | Partial files and run history remain visible with a stopped outcome and Keep/Undo review; no automatic rollback or completed claim occurs (REQ-011/033). |
+| SCN-092 | A local iteration has a declared specification-folder grant and exclusions | The agent creates a new allowed requirements file inside it | The file is captured and shown live in the local reader/history without another filename approval; the grant still excludes escaping paths and repository implementation code (REQ-007/023/033). |
+| SCN-094 | Specification files exist in the project and no app phase-approval record exists | The user continues implementation from the separate Codex GUI | No app phase gate or export is required, and the app has neither launched nor authorized that implementation (REQ-028). |
+| SCN-095 | Personal automatic mode is enabled and an inline agent suggests a wording change | The reply appears in its discussion | The source remains unchanged and the suggestion awaits ordinary acceptance (REQ-006/007/033). |
+| SCN-102 | Project Alpha has specifications in both `.specs` and `specs` | The user adds Alpha | Both sets appear beneath Alpha automatically without manual per-spec registration, source writes or a model turn (REQ-028/035). |
+| SCN-103 | Alpha has a `.specs` directory and no `specs` directory | Its automatic scan runs | Existing specifications appear; the absent root remains uncreated and does not suppress the successful scan (REQ-035). |
+| SCN-104 | Alpha uses the default discovery roots and also has specs under `planning/features` | The user replaces Alpha’s roots with `planning/features` | Only the new configured scope is scanned; existing source/history is retained and no directory is moved (REQ-035). |
+| SCN-105 | The tree contains Payments → Retry policy and Accounts → Registration | The user filters Projects with `payments` | Payments and all its spec rows remain; Accounts is filtered out without changing the active content (REQ-036). |
+| SCN-106 | The tree contains Payments → Retry policy and Accounts → Registration | The user filters Specifications with `RETRY` | Retry policy and its Payments parent remain; matching ignores case and unrelated sibling/project rows are hidden (REQ-036). |
+| SCN-107 | Retry policy is open with an unsent reply and the tree has user-selected expansion state | The user enters a query that matches nothing | The tree shows No matches and Clear; the open document/draft remain intact and clearing restores prior expansion state (REQ-003/036). |
+| SCN-108 | A project has configured root `specs` and a populated catalog | The user also configures its descendant `specs/team` | Configuration is rejected with the conflicting roots identified; the previous catalog/history remains intact and no overlapping specification authorities are created (REQ-001/035). |
+| SCN-109 | Alpha is open with a watched configured root | An external editor creates or renames an eligible spec folder | A bounded automatic rescan updates the tree; a verified rename preserves identity/history and an unverifiable replacement does not inherit old authority (REQ-001/035). |
+| SCN-110 | A project retains known spec rows and one root becomes unreadable or exceeds the scan limit | The next automatic scan runs | Successful roots update; the affected root reports its error/partial state and known history is not erased as if a complete empty scan succeeded (REQ-014/035). |
+| SCN-111 | A configured discovery root contains a symlink to an unrelated project | Discovery examines the root | It does not follow the link or include unrelated specs, and no broader agent/context grant is created (REQ-023/035). |
+| SCN-112 | An old catalog scan is running while the user changes the configured roots and search query | The old scan finishes after the newer generation | Its stale results are discarded; the tree reflects current configuration/query and keeps current drafts and selection (REQ-035/036). |
