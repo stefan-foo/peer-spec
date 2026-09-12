@@ -1,6 +1,6 @@
 # SPEC-001 delivery increments
 
-Status: **V1 implementation authorized by the user, 2026-09-12. M0 in progress; all completion checkboxes remain evidence-gated.** Inputs: [requirements](requirements.md), [design](design.md), [project engineering rules](../../AGENTS.md). All v1 increments M0–M5 are authorized. Execute them in dependency order and report/demo each completed increment; do not bypass its required proof. This replaces the former monolithic M0–M8 checklist; it is not authority to build all three releases.
+Status: **V1 implementation authorized by the user, 2026-09-12. M0 passed; M1 native GUI/core implementation is in progress. Completion remains evidence-gated.** Inputs: [requirements](requirements.md), [design](design.md), [project engineering rules](../../AGENTS.md). All v1 increments M0–M5 are authorized. The user further authorized starting the native GUI immediately while core/provider verification continues in parallel (2026-09-13). This explicitly supersedes the earlier no-production-until-M0 sequencing gate. Preserve each required proof and do not mark incomplete behavior passed. This replaces the former monolithic M0–M8 checklist; it is not authority to build all three releases.
 
 ## Implementation and review workflow
 
@@ -8,10 +8,10 @@ User-selected workflow, 2026-09-13: keep this project in its own Git repository;
 
 ## M0 — Prove the selected local architecture
 
-- [ ] Complete
-- Current evidence: [M0 preflight](evidence/m0-preflight.md); native/renderer/CLI packaging and Rust bridge checks passed. A supported shell-preserving temporary-path configuration passed; final real-account integration isolation and scoped model turns remain in progress.
+- [x] Complete
+- Current evidence: [M0 preflight](evidence/m0-preflight.md); native/renderer/CLI packaging and Rust bridge checks passed. A supported shell-preserving temporary-path configuration passed; matched Codex/code-mode-host Astra Ask/Iterate execution and cleanup also passed. M0 is complete; product workflows remain M1–M5.
 - Outcome: reviewable macOS proof of native tree/rendering, storage/source recovery primitives and both Codex execution profiles.
-- Areas: approved disposable probe and recorded dependency/provider/CLI toolchain versions; no production project skeleton until this proof is accepted.
+- Areas: approved disposable probe and recorded dependency/provider/CLI toolchain versions; native GUI/core production work may now proceed in parallel under the user’s explicit 2026-09-13 instruction; required proof remains tracked.
 - Work: verify the selected standalone Swift CLI toolchain and app-bundle packaging; resolve the proposed dependency set; render tables/code/Mermaid; prove UTF-8/UTF-16 anchors, actor/process cleanup and SQLite durability configuration. Verify restricted reads AND specification-only writes/exclusions on real macOS. Record source/byte fixtures, runtime schemas and actual failures.
 - Trace: REQ-002/007/014/017/021–023/032/037/038.
 - Acceptance: model tools cannot read/write outside their mode's grant; stop ends writers; renderer content has no privileged/network execution; native controls and database/file primitives function. Unsupported provider policy returns to design review, not broad access or claimed feature completion.
@@ -39,9 +39,9 @@ The entries below record bounded subtask outcomes, not completion of M0 or an ap
 - [x] Verify the selected static SQLite 3.53.4 packaging through the actual Rust/Swift client: runtime version/source ID, WAL/FULL/foreign keys/incremental vacuum, transaction rollback and reopen all passed. Supported libsqlite3-sys build overrides select the reviewed private archive; binary linkage excludes system SQLite. Preserve these inputs in the production app bundle; this is M0 packaging feasibility, not the completed app.
 - [x] Exercise the bundled Mermaid 11.17.2/DOMPurify 3.4.15/highlight.js 11.12.0 renderer inside native WebKit. Valid labels and syntax highlighting are visibly present; invalid diagrams fail, source scripts/configuration remain inert, privileged handlers are absent, remote navigation is blocked, and a controlled loopback fetch records zero hits versus one positive-control hit. Image loading failed without an image-specific CSP event; that event is not claimed.
 - [x] Prove SwiftPM CLI app-bundle packaging, native launch, packaged resource loading and strict ad-hoc signature verification. Use a module-owned resource accessor under Contents/Resources: the synthesized SwiftPM accessor fell back to .build, and an app-root symlink failed strict signing. This does not prove Rust linking or distribution signing.
-- [x] Address Terra/high review of baseline `cdf431c`: combine the Rust/UniFFI/SQLite runtime with the signed native .app, prove bundled library loading without DYLD_LIBRARY_PATH/build-directory fallback, and verify the current SQLite source ID after launch. The combined native app passed Launch Services startup, actual Rust parsing/current SQLite source ID, strict nested/outer signing and owned-process cleanup.
-- [ ] Exercise both complete supported profiles with actual scoped agent execution after confinement is established; record source/context fixtures and stop/reaping evidence.
-- [ ] Review the combined M0 evidence and confirm every M0 acceptance condition before creating the production project or starting M1.
+- [x] Address Terra/high review of baseline `cdf431c`: combine the Rust/UniFFI/SQLite runtime with the signed native .app, prove bundled library loading without DYLD_LIBRARY_PATH/build-directory fallback, and verify the current SQLite source ID after launch. The combined native app passed Launch Services startup, actual Rust parsing/current SQLite source ID, strict nested/outer signing and owned-process cleanup. Terra/high reviewed fix commit `7c9eb2d` and confirmed the finding closed, with no remaining defect in that scope.
+- [x] Exercise both complete profiles with real `gpt-6-astra`/low on the pinned bundled Codex 0.154.0-alpha.6.2 plus matched code-mode host: each ran the captured Python command, persisted exit-0 evidence and passed exact-byte/sentinel checks. Selected global instructions remained stable; no project documents or unrelated integrations were enabled. Provider/host/descendant cleanup passed.
+- [x] Review the combined M0 evidence: native signed Rust app, renderer/source/storage/bridge proofs, real Astra profiles and lifetime cleanup satisfy M0. Terra independently closed the packaging finding. This does not claim M1–M5 behavior.
 
 ## M1 — Native projects, automatic discovery and reading
 
@@ -51,7 +51,14 @@ The entries below record bounded subtask outcomes, not completion of M0 or an ap
 - Work: establish app/local-package targets and dependency direction; add root settings, canonical identity deduplication, bounded FSEvents refresh, cancellation generations, New spec exclusive creation, source inventory and controlled reader/source mapping.
 - Trace: REQ-001/002/007/014/016/017/028/035–038.
 - Verify: dual roots, missing/inaccessible root, add/rename/delete, overlapping-root rejection and repeated Open/scan deduplication, link rejection, scan limit/cancel, all three filter scopes, parent context/expansion restoration, active draft preservation, creation collision/restart and zero provider/network startup on navigation.
-- Depends: accepted M0. Owner: one Rust catalog/native shell integration owner; core identity, generated bridge and initial schema changes are ordered, not parallel churn.
+- Sequencing exception: user authorized native GUI/core work immediately while final M0 checks continue. Owner: one Rust catalog/native shell integration owner; core identity, generated bridge and initial schema changes are ordered, not parallel churn.
+
+### M1 execution progress
+
+- [ ] Build the native SwiftUI/AppKit shell with project/specification navigation, search scopes, file selection, reader/source view and native add/open/create actions.
+- [ ] Implement the Rust catalog/files/storage operations and generated Swift bridge for real project discovery and document reading.
+- [ ] Package/link the production app with the verified Rust/SQLite/resources layout; exercise real native and filesystem workflows.
+- [ ] Commit and independently review completed tasks; resolve material findings before marking M1 complete.
 
 ## M2 — Durable conversations and formatted agent-ready views
 

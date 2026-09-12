@@ -1,6 +1,6 @@
 # M0 implementation preflight
 
-Status: **In progress, 2026-09-13.** All v1 increments M0–M5 are authorized. Remaining M0 work: validate scoped real model execution with a corrected clean fixture. The Terra review finding for a combined signed native app/Rust-library launch is now closed. Effective integration isolation and both deterministic permission matrices passed. Two real turns completed but did not prove required shell/edit behavior because the harness disabled execution environments and reused a marker path; they are rejected as acceptance evidence. No production skeleton or completed application milestone is claimed.
+Status: **M0 passed, 2026-09-13.** Both real Astra execution profiles passed on the pinned matched Codex/code-mode-host pair, and the signed native app/Rust packaging finding is closed. Native GUI/core implementation is now in progress. Earlier unsuccessful harness/runtime attempts below are historical evidence, not current blockers. No M1–M5 application milestone is claimed complete.
 
 The selected architecture is a reusable Rust core with native SwiftUI/AppKit macOS presentation and contained WebKit rendering. The user requires shell execution, including Python and script-dependent skills. Standalone CLI tools build the app; full Xcode/IDE is not required. ADRs 001 and 002 remain Proposed until implementation confirmation. The tool-only provider alternative in ADR-003 was rejected.
 
@@ -60,3 +60,11 @@ No-model metadata classification confirmed exactly one `globalUserInstruction` s
 ## Packaging review finding resolved
 
 The combined native `.app` now embeds the audited Rust/UniFFI library and current static SQLite under Contents/Frameworks, with an executable-relative rpath. Embedded code and outer bundle passed strict signature checks before and after an actual Launch Services run with DYLD overrides absent. The app loaded its packaged Markdown, called Rust parsing through generated Swift bindings, verified SQLite 3.53.4's exact source ID and transaction invariants, closed its native window and left zero owned processes. [Combined report](reports/combined-native-rust-app.md), [runtime output](reports/combined-app-runtime.txt).
+
+## Final Astra execution acceptance
+
+The selected runtime is the installed matched pair: Codex 0.154.0-alpha.6.2 SHA256 `ecad78dbf98adb89ec475edac86630406cbe59d9f3070b17d88065f136b94bcb` and code-mode-host SHA256 `fd36f7c8fc53de66008b9238b5ae24eec686edaf774083fa6e0158385a886626`. Astra uses code-mode-only tools; the earlier standalone stable binary lacked that matching host. This runtime mismatch, together with corrected harness settings, explains the rejected real attempts; it was not model refusal.
+
+Both final `gpt-6-astra`/low turns passed with one environment, zero enabled unrelated integrations, selected stable global user instructions and zero project documents. Each persisted one `commandExecution` (`unifiedExecStartup`, completed, exit 0) for the captured Python script, with matching stdout. Ask preserved all source; Iterate created only the fresh permitted output with exact bytes. Forbidden sentinels remained unchanged. App Server, shell descendants and the code-mode host exited; all fixture roots were removed. [Final report](reports/astra-provider.md), [authoritative JSON](reports/astra-provider-runtime.json).
+
+Together with the signed combined app and prior native/renderer/source/storage/bridge evidence, this satisfies M0. Final application integration, safety/recovery workflows and native pilot evidence remain M1–M5 responsibilities. ADR001/002 remain Proposed until explicit implementation confirmation.
