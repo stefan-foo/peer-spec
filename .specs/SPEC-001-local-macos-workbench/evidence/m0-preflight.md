@@ -1,6 +1,6 @@
 # M0 implementation preflight
 
-Status: **In progress, 2026-09-13.** All v1 increments M0–M5 are authorized. Remaining M0 work: validate scoped real model execution with a corrected clean fixture, and close the Terra review finding for a combined signed native app/Rust-library launch. Effective integration isolation and both deterministic permission matrices passed. Two real turns completed but did not prove required shell/edit behavior because the harness disabled execution environments and reused a marker path; they are rejected as acceptance evidence. No production skeleton or completed application milestone is claimed.
+Status: **In progress, 2026-09-13.** All v1 increments M0–M5 are authorized. Remaining M0 work: validate scoped real model execution with a corrected clean fixture. The Terra review finding for a combined signed native app/Rust-library launch is now closed. Effective integration isolation and both deterministic permission matrices passed. Two real turns completed but did not prove required shell/edit behavior because the harness disabled execution environments and reused a marker path; they are rejected as acceptance evidence. No production skeleton or completed application milestone is claimed.
 
 The selected architecture is a reusable Rust core with native SwiftUI/AppKit macOS presentation and contained WebKit rendering. The user requires shell execution, including Python and script-dependent skills. Standalone CLI tools build the app; full Xcode/IDE is not required. ADRs 001 and 002 remain Proposed until implementation confirmation. The tool-only provider alternative in ADR-003 was rejected.
 
@@ -51,8 +51,12 @@ The reports linked above are saved inside this specification so results survive 
 
 ## Independent baseline review
 
-Terra/high reviewed commit `cdf431c`. One material finding is accepted for correction: the separate native bundle and Rust bridge proofs do not demonstrate loading/signing the Rust library inside the launched app. A disposable combined proof is assigned; no full UI pilot or new dependency is added.
+Terra/high reviewed commit `cdf431c`. One material finding is accepted for correction: the separate native bundle and Rust bridge proofs do not demonstrate loading/signing the Rust library inside the launched app. The disposable combined proof passed; no full UI pilot or new dependency was added.
 
 The review also confirmed that the spec permits explicitly configured global user instructions as immutable personal run context, with origin/digest, change checks and no expanded authority/transitive includes. One global instruction source is not itself an unsupported-provider result. Its actual source type/capture behavior is being verified; automatic project-document loading remains disabled.
 
 No-model metadata classification confirmed exactly one `globalUserInstruction` source and zero project documents. Omitting `environments` selects the normal shell-capable environment; passing `[]` disables it and was a harness error. The corrected real fixture explicitly selects/captures the configured personal instructions as trusted context, uses the normal environment, and requires persisted successful Python command evidence plus a fresh exact-byte output. This avoids both the prior overstrict source-count assertion and reused-marker false positives.
+
+## Packaging review finding resolved
+
+The combined native `.app` now embeds the audited Rust/UniFFI library and current static SQLite under Contents/Frameworks, with an executable-relative rpath. Embedded code and outer bundle passed strict signature checks before and after an actual Launch Services run with DYLD overrides absent. The app loaded its packaged Markdown, called Rust parsing through generated Swift bindings, verified SQLite 3.53.4's exact source ID and transaction invariants, closed its native window and left zero owned processes. [Combined report](reports/combined-native-rust-app.md), [runtime output](reports/combined-app-runtime.txt).
