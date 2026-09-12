@@ -1,6 +1,6 @@
 # M0 implementation preflight
 
-Status: **In progress, 2026-09-13.** All v1 increments M0–M5 are authorized. The only remaining M0 gate is effective integration isolation with the supported real Codex account, followed by one scoped Ask and one scoped Iterate model turn. No real model turn, production skeleton or completed application milestone is claimed.
+Status: **In progress, 2026-09-13.** All v1 increments M0–M5 are authorized. Remaining M0 work: validate scoped real model execution with a corrected clean fixture, and close the Terra review finding for a combined signed native app/Rust-library launch. Effective integration isolation and both deterministic permission matrices passed. Two real turns completed but did not prove required shell/edit behavior because the harness disabled execution environments and reused a marker path; they are rejected as acceptance evidence. No production skeleton or completed application milestone is claimed.
 
 The selected architecture is a reusable Rust core with native SwiftUI/AppKit macOS presentation and contained WebKit rendering. The user requires shell execution, including Python and script-dependent skills. Standalone CLI tools build the app; full Xcode/IDE is not required. ADRs 001 and 002 remain Proposed until implementation confirmation. The tool-only provider alternative in ADR-003 was rejected.
 
@@ -48,3 +48,11 @@ Swift Markdown 0.7.1, swift-cmark 0.8.0 and GRDB 7.8.0 compiled and passed parse
 The [tool-only provider investigation](reports/rejected-tool-only-provider.md) proved a bounded custom-tool callback route through a fake Responses endpoint. The user rejected that design because normal shell/Python/script execution must remain. It is not an implementation candidate.
 
 The reports linked above are saved inside this specification so results survive temporary-fixture cleanup. Referenced source/binaries and reproduction scripts remain in their recorded disposable paths. All M1–M5 product workflows remain unimplemented; their required checks must not be inferred from M0.
+
+## Independent baseline review
+
+Terra/high reviewed commit `cdf431c`. One material finding is accepted for correction: the separate native bundle and Rust bridge proofs do not demonstrate loading/signing the Rust library inside the launched app. A disposable combined proof is assigned; no full UI pilot or new dependency is added.
+
+The review also confirmed that the spec permits explicitly configured global user instructions as immutable personal run context, with origin/digest, change checks and no expanded authority/transitive includes. One global instruction source is not itself an unsupported-provider result. Its actual source type/capture behavior is being verified; automatic project-document loading remains disabled.
+
+No-model metadata classification confirmed exactly one `globalUserInstruction` source and zero project documents. Omitting `environments` selects the normal shell-capable environment; passing `[]` disables it and was a harness error. The corrected real fixture explicitly selects/captures the configured personal instructions as trusted context, uses the normal environment, and requires persisted successful Python command evidence plus a fresh exact-byte output. This avoids both the prior overstrict source-count assertion and reused-marker false positives.
