@@ -9,7 +9,7 @@ files used for the Peer Spec M1 dependency review. The application files match
 - `cargo-metadata.json`: locked application metadata, 120 packages (118 registry).
 - `uniffi-generator-cargo-metadata.json`: isolated generator metadata, 81 packages (80 registry).
 - `application-license-inventory.tsv` and `generator-license-inventory.tsv`: package license expressions, including local packages.
-- `../../RUST_NOTICES.txt` (repository root): one deterministic file containing each application registry package’s exact license/notice text and source headers.
+- `../RUST_NOTICES.txt` (under `vendor`): one deterministic file containing each application registry package’s exact license/notice text, source headers, and fallback archive READMEs.
 - `application-osv-querybatch.json` / `application-osv-results.json`: 118 exact crates.io package/version queries and results.
 - `generator-osv-querybatch.json` / `generator-osv-results.json`: 80 exact generator dependency queries and results.
 
@@ -17,3 +17,6 @@ Both result files contain no advisory IDs. Re-run the queries at release time;
 OSV is a point-in-time public service and the retained response is audit
 provenance, not a permanent security guarantee. Metadata may contain absolute
 Cargo build paths from the audit host; those fields are not runtime paths.
+
+The notice generator uses only Python 3.11+ standard-library modules and the exact offline Cargo source cache; it performs no network access. From the repository root, set `export CARGO_HOME=/path/to/audited/cargo-home`, then regenerate with `python3 scripts/generate-rust-notices.py --cargo-home "$CARGO_HOME"` and verify with `python3 scripts/prepare-rust-licenses.py --cargo-home "$CARGO_HOME"`.
+If that cache is not populated, perform the one-time locked setup with `cargo fetch --locked`; subsequent builds and notice verification use `--offline` and never download dependencies.
