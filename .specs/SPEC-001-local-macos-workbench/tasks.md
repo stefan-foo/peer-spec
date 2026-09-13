@@ -79,6 +79,19 @@ The entries below record bounded subtask outcomes, not completion of M0 or an ap
 - Verify: delayed callbacks preserve newer drafts, first message creates chat once, disk-full is unsaved, changed/duplicate anchors are unattached, Enter/menu/IME precedence, native multi-window focus, safe diagram errors, narrow/scaled/VoiceOver behavior and bounded history paging.
 - Depends: M1. Owner: conversation integration owner; schema/message/anchor changes are sequential. No agent launch or peer outbox.
 
+### M2 execution plan
+
+These bounded tasks implement the authorized M2 behavior while the remaining native M1 checks proceed. M1 and M2 remain incomplete until their respective acceptance evidence passes.
+
+- [ ] Implement core-owned source anchors and a checked UTF-16/UTF-8 selection map. Retain original revision/range/context, return attachment separately, and refuse duplicate, removed or unverified-renamed text. A bounded Rust implementation is in progress; it grants no UI/provider source authority.
+- [ ] Add an additive backed-up conversation schema migration and explicit Rust records for drafts, conversations, message versions and resolution events. Inspect and preserve the current v2 catalog/creation records; unknown future schemas remain read-only rejected.
+- [ ] Implement persistent draft identities and compare-and-set revisions. First submit creates the named conversation and first message in one transaction. A stable submission identity reconciles retries; an older acknowledgement cannot clear a newer draft. Failed commits issue no saved acknowledgement.
+- [ ] Implement human replies/corrections with retained attribution and ordered versions, latest-message checks for explicit Resolve/Reopen, and reopening on a new human reply. Use independent resolution and message versions to detect stale actions.
+- [ ] Add bounded conversation/transcript/history paging with stable sequence cursors, typed async FFI and cancellation/lifecycle handling. Provider runs remain absent from Message mode.
+- [ ] Build native Chat/Discussion composition and transcript presentation using one shared draft/thread identity across docked and detached views; preserve selection, drafts, reading position and origin on navigation.
+- [ ] Exercise first-submit retry/restart, failed commit and newer draft races, correction/resolve ordering, unique/unattached anchors and transcript page boundaries through public app commands. Run actual native Enter/IME/picker/focus and formatted-transcript checks; distinguish permission-blocked interaction from model/renderer validation.
+- [ ] Commit completed tasks and resolve independent review findings before marking M2 complete.
+
 ## M3 — Local Codex, skills and clarification
 
 - [ ] Complete
