@@ -1,6 +1,6 @@
 # Peer Spec Rust registry license notices
-# Generated from Cargo.lock and vendor/build-metadata/cargo-metadata.json.
-# This file consolidates exact license/notice files from the audited crate archives.
+# Generated from Cargo.lock, audited metadata, and the offline Cargo source cache.
+# Exact archive license/notice files are consolidated here; fallback sections retain canonical SPDX text plus the archive README.
 # Application lock SHA-256: 1f03731c0d36880cc29cefcf3597eb125e9c9035303f4d1bbbe65a2bcc88866f
 
 ===== BEGIN PACKAGE anyhow 1.0.104 =====
@@ -9,7 +9,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/anyhow/1.0.104
 Repository: https://github.com/dtolnay/anyhow
 Documentation: https://docs.rs/anyhow
+Description: Flexible concrete Error type built on std::error::Error
+Authors: ["David Tolnay <dtolnay@gmail.com>"]
 Crate checksum (SHA-256): 330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a -----
@@ -224,7 +227,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/askama/0.16.1
 Repository: https://github.com/askama-rs/askama
 Documentation: 
+Description: Type-safe, compiled Jinja-like templates for Rust
+Authors: []
 Crate checksum (SHA-256): 6024d73179f43f15ccd2b881bfea6fee7f3a46ec53f33b52210dea749ebebaa4
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=87cb0d734c723c083e51c825930ff42bce28596b52dee15567f6b28f19c195e3 -----
@@ -466,7 +472,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/askama_derive/0.16.1
 Repository: https://github.com/askama-rs/askama
 Documentation: 
+Description: Code generator of Askama templating engine
+Authors: []
 Crate checksum (SHA-256): 071ee5ebf2138e3ad180e0aacf6940c2cab5e6d8333741d9925c7bee2b153f39
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=87cb0d734c723c083e51c825930ff42bce28596b52dee15567f6b28f19c195e3 -----
@@ -708,7 +717,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/askama_macros/0.16.1
 Repository: https://github.com/askama-rs/askama
 Documentation: 
+Description: Procedural macro package for Askama
+Authors: []
 Crate checksum (SHA-256): 643e1c7cbb6aec1d920332fe51a7c0d8219e273dcb8602db03f5263e4d16487b
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=87cb0d734c723c083e51c825930ff42bce28596b52dee15567f6b28f19c195e3 -----
@@ -950,7 +962,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/askama_parser/0.16.1
 Repository: https://github.com/askama-rs/askama
 Documentation: https://docs.rs/askama
+Description: Parser for Askama templates
+Authors: []
 Crate checksum (SHA-256): 2c5ae75772275d268b03ab8bdccdd12117b6169ee23256942b34e46c9f476583
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=87cb0d734c723c083e51c825930ff42bce28596b52dee15567f6b28f19c195e3 -----
@@ -1192,7 +1207,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/autocfg/1.5.1
 Repository: https://github.com/cuviper/autocfg
 Documentation: https://docs.rs/autocfg/
+Description: Automatic cfg for Rust compiler features
+Authors: ["Josh Stone <cuviper@gmail.com>"]
 Crate checksum (SHA-256): f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -1434,7 +1452,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/basic-toml/0.1.10
 Repository: https://github.com/dtolnay/basic-toml
 Documentation: https://docs.rs/basic-toml
+Description: Minimal TOML library with few dependencies
+Authors: ["Alex Crichton <alex@alexcrichton.com>","David Tolnay <dtolnay@gmail.com>"]
 Crate checksum (SHA-256): ba62675e8242a4c4e806d12f11d136e626e6c8361d6b829310732241652a178a
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a -----
@@ -1649,7 +1670,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/bitflags/2.13.2
 Repository: https://github.com/bitflags/bitflags
 Documentation: https://docs.rs/bitflags
+Description: A macro to generate structures which behave like bitflags.
+Authors: ["The Rust Project Developers"]
 Crate checksum (SHA-256): 3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -1891,7 +1915,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/block-buffer/0.12.1
 Repository: https://github.com/RustCrypto/utils
 Documentation: https://docs.rs/block-buffer
+Description: Buffer types for block processing of data
+Authors: ["RustCrypto Developers"]
 Crate checksum (SHA-256): d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5 -----
@@ -2133,7 +2160,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/bumpalo/3.20.3
 Repository: https://github.com/fitzgen/bumpalo
 Documentation: https://docs.rs/bumpalo
+Description: A fast bump allocation arena for Rust.
+Authors: ["Nick Fitzgerald <fitzgen@gmail.com>"]
 Crate checksum (SHA-256): 72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -2375,7 +2405,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/bytes/1.12.1
 Repository: https://github.com/tokio-rs/bytes
 Documentation: 
+Description: Types and traits for working with bytes
+Authors: ["Carl Lerche <me@carllerche.com>","Sean McArthur <sean@seanmonstar.com>"]
 Crate checksum (SHA-256): fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04
+License provenance: crate archive license/notice files
 License files: LICENSE
 
 ----- BEGIN LICENSE LICENSE sha256=45f522cacecb1023856e46df79ca625dfc550c94910078bd8aec6e02880b3d42 -----
@@ -2413,7 +2446,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/camino/1.2.5
 Repository: https://github.com/camino-rs/camino
 Documentation: https://docs.rs/camino
+Description: UTF-8 paths
+Authors: ["Without Boats <saoirse@without.boats>","Ashley Williams <ashley666ashley@gmail.com>","Steve Klabnik <steve@steveklabnik.com>","Rain <rain@sunshowers.io>"]
 Crate checksum (SHA-256): bb1307f12aa967b5a58416e87b3653360e0fd614a016b6e970db08fecbb1b80d
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -2653,7 +2689,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/cargo-platform/0.3.3
 Repository: https://github.com/rust-lang/cargo
 Documentation: https://docs.rs/cargo-platform
+Description: Cargo's representation of a target platform.
+Authors: []
 Crate checksum (SHA-256): dd0061da739915fae12ea00e16397555ed4371a6bb285431aab930f61b0aa4ba
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb -----
@@ -2893,7 +2932,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/cargo_metadata/0.23.1
 Repository: https://github.com/oli-obk/cargo_metadata
 Documentation: 
+Description: structured access to the output of `cargo metadata`
+Authors: ["Oliver Schneider <git-spam-no-reply9815368754983@oli-obk.de>"]
 Crate checksum (SHA-256): ef987d17b0a113becdd19d3d0022d04d7ef41f9efe4f3fb63ac44ba61df3ade9
+License provenance: crate archive license/notice files
 License files: LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-MIT sha256=23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3 -----
@@ -2929,7 +2971,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/cc/1.4.5
 Repository: https://github.com/rust-lang/cc-rs
 Documentation: https://docs.rs/cc
+Description: A build-time dependency for Cargo build scripts to assist in invoking the native C compiler to compile native C code into a static archive to be linked into Rust code.
+Authors: []
 Crate checksum (SHA-256): 005ec2760ca554fae18df7a11195552ec576cd665632a881bc011d5bb2fd4d80
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -3171,7 +3216,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/cfg-if/1.0.4
 Repository: https://github.com/rust-lang/cfg-if
 Documentation: 
+Description: A macro to ergonomically define an item depending on a large number of #[cfg] parameters. Structured like an if-else chain, the first matching branch is the item that gets emitted.
+Authors: ["Alex Crichton <alex@alexcrichton.com>"]
 Crate checksum (SHA-256): 9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -3413,7 +3461,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/const-oid/0.10.2
 Repository: https://github.com/RustCrypto/formats
 Documentation: https://docs.rs/const-oid
+Description: Const-friendly implementation of the ISO/IEC Object Identifier (OID) standard as defined in ITU X.660, with support for BER/DER encoding/decoding as well as heapless no_std (i.e. embedded) support
+Authors: ["RustCrypto Developers"]
 Crate checksum (SHA-256): a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5 -----
@@ -3655,7 +3706,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/cpufeatures/0.3.1
 Repository: https://github.com/RustCrypto/utils
 Documentation: https://docs.rs/cpufeatures
+Description: Lightweight runtime CPU feature detection for aarch64, loongarch64, and x86/x86_64 targets, with no_std support and support for mobile targets including Android and iOS
+Authors: ["RustCrypto Developers"]
 Crate checksum (SHA-256): 5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5 -----
@@ -3897,7 +3951,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/crypto-common/0.2.2
 Repository: https://github.com/RustCrypto/traits
 Documentation: https://docs.rs/crypto-common
+Description: Common traits used by cryptographic algorithms
+Authors: ["RustCrypto Developers"]
 Crate checksum (SHA-256): ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5 -----
@@ -4139,7 +4196,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/digest/0.11.3
 Repository: https://github.com/RustCrypto/traits
 Documentation: https://docs.rs/digest
+Description: Traits for cryptographic hash functions and message authentication codes
+Authors: ["RustCrypto Developers"]
 Crate checksum (SHA-256): f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5 -----
@@ -4382,7 +4442,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/equivalent/1.0.2
 Repository: https://github.com/indexmap-rs/equivalent
 Documentation: 
+Description: Traits for key comparison in maps.
+Authors: []
 Crate checksum (SHA-256): 877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -4624,7 +4687,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/errno/0.3.14
 Repository: https://github.com/lambda-fairy/rust-errno
 Documentation: https://docs.rs/errno
+Description: Cross-platform interface to the `errno` variable.
+Authors: ["Chris Wong <lambda.fairy@gmail.com>","Dan Gohman <dev@sunfishcode.online>"]
 Crate checksum (SHA-256): 39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -4866,7 +4932,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/fallible-iterator/0.3.0
 Repository: https://github.com/sfackler/rust-fallible-iterator
 Documentation: 
+Description: Fallible iterator traits
+Authors: ["Steven Fackler <sfackler@gmail.com>"]
 Crate checksum (SHA-256): 2acce4a10f12dc2fb14a218589d4f1f62ef011b2d0cc4b3cb1bba8e94da14649
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1 -----
@@ -5102,7 +5171,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/fallible-streaming-iterator/0.1.9
 Repository: https://github.com/sfackler/fallible-streaming-iterator
 Documentation: 
+Description: Fallible streaming iteration
+Authors: ["Steven Fackler <sfackler@gmail.com>"]
 Crate checksum (SHA-256): 7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1 -----
@@ -5338,7 +5410,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/fastrand/2.5.0
 Repository: https://github.com/smol-rs/fastrand
 Documentation: 
+Description: A simple and fast random number generator
+Authors: ["Stjepan Glavina <stjepang@gmail.com>"]
 Crate checksum (SHA-256): da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -5578,7 +5653,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/find-msvc-tools/0.1.12
 Repository: https://github.com/rust-lang/cc-rs
 Documentation: https://docs.rs/find-msvc-tools
+Description: Find windows-specific tools, read MSVC versions from the registry and from COM interfaces
+Authors: []
 Crate checksum (SHA-256): 3e0f1c7c3a72c66fd80abe965175f7523475c0489a87d3ff9d6e8c87d87a9d2d
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -5820,7 +5898,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/foldhash/0.2.0
 Repository: https://github.com/orlp/foldhash
 Documentation: 
+Description: A fast, non-cryptographic, minimally DoS-resistant hashing algorithm.
+Authors: ["Orson Peters <orsonpeters@gmail.com>"]
 Crate checksum (SHA-256): 77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb
+License provenance: crate archive license/notice files
 License files: LICENSE
 
 ----- BEGIN LICENSE LICENSE sha256=1d4c38d56650edc2c673cadbec74bec14db1fe8f2f10f4e3477dcbb49563be40 -----
@@ -5852,7 +5933,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/fs-err/3.3.1
 Repository: https://github.com/andrewhickman/fs-err
 Documentation: https://docs.rs/fs-err
+Description: A drop-in replacement for std::fs with more helpful error messages.
+Authors: ["Andrew Hickman <andrew.hickman1@sky.com>"]
 Crate checksum (SHA-256): b91aa448ca50d7e79433bdf3ee8d99215430d2ec02ade5aefab2a073a1822e8a
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -6092,7 +6176,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/futures-core/0.3.34
 Repository: https://github.com/rust-lang/futures-rs
 Documentation: 
+Description: The core traits and types in for the `futures` library.
+Authors: []
 Crate checksum (SHA-256): 92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427 -----
@@ -6336,7 +6423,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/futures-task/0.3.34
 Repository: https://github.com/rust-lang/futures-rs
 Documentation: 
+Description: Tools for working with tasks.
+Authors: []
 Crate checksum (SHA-256): cd417de3d1d015fc3bfd2b1ea46dfc7bab72ef86f1cc7cc9c78e728b34a6d1fd
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427 -----
@@ -6580,7 +6670,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/futures-util/0.3.34
 Repository: https://github.com/rust-lang/futures-rs
 Documentation: 
+Description: Common utilities and extension traits for the futures-rs library.
+Authors: []
 Crate checksum (SHA-256): 0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427 -----
@@ -6824,7 +6917,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/getopts/0.2.24
 Repository: https://github.com/rust-lang/getopts
 Documentation: 
+Description: getopts-like option parsing
+Authors: ["The Rust Project Developers"]
 Crate checksum (SHA-256): cfe4fbac503b8d1f88e6676011885f34b7174f46e59956bba534ba83abded4df
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -7066,7 +7162,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/getrandom/0.4.3
 Repository: https://github.com/rust-random/getrandom
 Documentation: https://docs.rs/getrandom
+Description: A small cross-platform library for retrieving random data from system source
+Authors: ["The Rand Project Developers"]
 Crate checksum (SHA-256): 300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=aaff376532ea30a0cd5330b9502ad4a4c8bf769c539c87ffe78819d188a18ebf -----
@@ -7309,7 +7408,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/glob/0.3.4
 Repository: https://github.com/rust-lang/glob
 Documentation: https://docs.rs/glob
+Description: Support for matching file paths against Unix shell style patterns.
+Authors: ["The Rust Project Developers"]
 Crate checksum (SHA-256): e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -7551,7 +7653,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/goblin/0.8.2
 Repository: https://github.com/m4b/goblin
 Documentation: https://docs.rs/goblin
+Description: An impish, cross-platform, ELF, Mach-o, and PE binary parsing and loading crate
+Authors: ["m4b <m4b.github.io@gmail.com>","seu <seu@panopticon.re>","Will Glynn <will@willglynn.com>","Philip Craig <philipjcraig@gmail.com>","Lzu Tao <taolzu@gmail.com>"]
 Crate checksum (SHA-256): 1b363a30c165f666402fe6a3024d3bec7ebc898f96a4a23bd1c99f8dbf3f4f47
+License provenance: crate archive license/notice files
 License files: LICENSE
 
 ----- BEGIN LICENSE LICENSE sha256=655e3ee7a4c27430774962e62a6d37d7348e5f2f292010ad674ce1bebefd24bc -----
@@ -7585,7 +7690,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/hashbrown/0.16.1
 Repository: https://github.com/rust-lang/hashbrown
 Documentation: 
+Description: A Rust port of Google's SwissTable hash map
+Authors: ["Amanieu d'Antras <amanieu@gmail.com>"]
 Crate checksum (SHA-256): 841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -7827,7 +7935,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/hashbrown/0.17.1
 Repository: https://github.com/rust-lang/hashbrown
 Documentation: 
+Description: A Rust port of Google's SwissTable hash map
+Authors: []
 Crate checksum (SHA-256): ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -8069,7 +8180,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/hashlink/0.12.2
 Repository: https://github.com/djc/hashlink
 Documentation: https://docs.rs/hashlink
+Description: HashMap-like containers that hold their key-value pairs in a user controllable order
+Authors: []
 Crate checksum (SHA-256): a596f1b20ed2cc5ecac41a164aaebc7258057060f06c0cf7a2ba3991ee7990fb
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90 -----
@@ -8312,7 +8426,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/heck/0.5.0
 Repository: https://github.com/withoutboats/heck
 Documentation: 
+Description: heck is a case conversion library.
+Authors: []
 Crate checksum (SHA-256): 2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -8554,7 +8671,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/hybrid-array/0.4.15
 Repository: https://github.com/RustCrypto/hybrid-array
 Documentation: https://docs.rs/hybrid-array
+Description: Hybrid typenum-based and const generic array types designed to provide the flexibility of typenum-based expressions while also allowing interoperability and a transition path to const generics
+Authors: ["RustCrypto Developers"]
 Crate checksum (SHA-256): 27f864f10dfb56725ce5ce5472bc52252c8f93a4ab86327122cebf62c5f59a17
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5 -----
@@ -8796,7 +8916,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/indexmap/2.14.2
 Repository: https://github.com/indexmap-rs/indexmap
 Documentation: https://docs.rs/indexmap/
+Description: A hash table with consistent order and fast iteration.
+Authors: []
 Crate checksum (SHA-256): cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -9038,7 +9161,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/itoa/1.0.18
 Repository: https://github.com/dtolnay/itoa
 Documentation: https://docs.rs/itoa
+Description: Fast integer primitive to string conversion
+Authors: ["David Tolnay <dtolnay@gmail.com>"]
 Crate checksum (SHA-256): 8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a -----
@@ -9253,7 +9379,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/js-sys/0.3.105
 Repository: https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys
 Documentation: https://docs.rs/js-sys
+Description: Bindings for all JS global objects and functions in all JS environments like Node.js and browsers, built on `#[wasm_bindgen]` using the `wasm-bindgen` crate.
+Authors: ["The wasm-bindgen Developers"]
 Crate checksum (SHA-256): ce57d20d1ea864ce2ac172ab472d409214f4fd359f0b2a2775abdf522e2af99e
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -9495,7 +9624,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/libc/0.2.189
 Repository: https://github.com/rust-lang/libc
 Documentation: 
+Description: Raw FFI bindings to platform libraries like libc.
+Authors: []
 Crate checksum (SHA-256): 3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a -----
@@ -9712,7 +9844,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/libsqlite3-sys/0.38.2
 Repository: https://github.com/rusqlite/rusqlite
 Documentation: 
+Description: Native bindings to the libsqlite3 library
+Authors: ["The rusqlite developers"]
 Crate checksum (SHA-256): f1d20bef17f513b9b3004532233187769cd072d790971f4e4da0e346eb6401e8
+License provenance: crate archive license/notice files
 License files: LICENSE
 
 ----- BEGIN LICENSE LICENSE sha256=c10c1f27337546471e5f7e4e97fdd398b35b9d4e126115dcd22de8d8e65abf6f -----
@@ -9744,7 +9879,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/linux-raw-sys/0.12.1
 Repository: https://github.com/sunfishcode/linux-raw-sys
 Documentation: https://docs.rs/linux-raw-sys
+Description: Generated bindings for Linux's userspace API
+Authors: ["Dan Gohman <dev@sunfishcode.online>"]
 Crate checksum (SHA-256): 32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-Apache-2.0_WITH_LLVM-exception, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -10206,7 +10344,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/log/0.4.34
 Repository: https://github.com/rust-lang/log
 Documentation: https://docs.rs/log
+Description: A lightweight logging facade for Rust
+Authors: ["The Rust Project Developers"]
 Crate checksum (SHA-256): f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -10448,7 +10589,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/memchr/2.8.3
 Repository: https://github.com/BurntSushi/memchr
 Documentation: https://docs.rs/memchr/
+Description: Provides extremely fast (uses SIMD on x86_64, aarch64 and wasm32) routines for 1, 2 or 3 byte search and single substring search.
+Authors: ["Andrew Gallant <jamslam@gmail.com>","bluss"]
 Crate checksum (SHA-256): cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98
+License provenance: crate archive license/notice files
 License files: COPYING, LICENSE-MIT, UNLICENSE
 
 ----- BEGIN LICENSE COPYING sha256=01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f -----
@@ -10515,7 +10659,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/minimal-lexical/0.2.1
 Repository: https://github.com/Alexhuszagh/minimal-lexical
 Documentation: https://docs.rs/minimal-lexical
+Description: Fast float parsing conversion routines.
+Authors: ["Alex Huszagh <ahuszagh@gmail.com>"]
 Crate checksum (SHA-256): 68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT, LICENSE.md
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90 -----
@@ -10795,7 +10942,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/nom/7.1.3
 Repository: https://github.com/Geal/nom
 Documentation: https://docs.rs/nom
+Description: A byte-oriented, zero-copy, parser combinators library
+Authors: ["contact@geoffroycouprie.com"]
 Crate checksum (SHA-256): d273983c5a657a70a3e8f2a01329822f3b8c8172b73826411a55751e404a0a4a
+License provenance: crate archive license/notice files
 License files: LICENSE
 
 ----- BEGIN LICENSE LICENSE sha256=4dbda04344456f09a7a588140455413a9ac59b6b26a1ef7cdf9c800c012d87f0 -----
@@ -10828,7 +10978,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/once_cell/1.21.4
 Repository: https://github.com/matklad/once_cell
 Documentation: https://docs.rs/once_cell
+Description: Single assignment cells and lazy values.
+Authors: ["Aleksey Kladov <aleksey.kladov@gmail.com>"]
 Crate checksum (SHA-256): 9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -11068,7 +11221,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/percent-encoding/2.3.2
 Repository: https://github.com/servo/rust-url/
 Documentation: 
+Description: Percent encoding and decoding
+Authors: ["The rust-url developers"]
 Crate checksum (SHA-256): 9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -11310,7 +11466,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/pin-project-lite/0.2.17
 Repository: https://github.com/taiki-e/pin-project-lite
 Documentation: 
+Description: A lightweight version of pin-project written with declarative macros.
+Authors: []
 Crate checksum (SHA-256): a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594 -----
@@ -11526,7 +11685,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/pkg-config/0.3.34
 Repository: https://github.com/rust-lang/pkg-config-rs
 Documentation: https://docs.rs/pkg-config
+Description: A library to run the pkg-config system tool at build time in order to be used in Cargo build scripts.
+Authors: ["Alex Crichton <alex@alexcrichton.com>"]
 Crate checksum (SHA-256): f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -11768,7 +11930,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/plain/0.2.3
 Repository: https://github.com/randomites/plain
 Documentation: https://docs.rs/plain
+Description: A small Rust library that allows users to reinterpret data of certain types safely.
+Authors: ["jzr"]
 Crate checksum (SHA-256): b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -12010,7 +12175,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/proc-macro2/1.0.107
 Repository: https://github.com/dtolnay/proc-macro2
 Documentation: https://docs.rs/proc-macro2
+Description: A substitute implementation of the compiler's `proc_macro` API to decouple token-based libraries from the procedural macro use case.
+Authors: ["David Tolnay <dtolnay@gmail.com>","Alex Crichton <alex@alexcrichton.com>"]
 Crate checksum (SHA-256): 985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a -----
@@ -12225,7 +12393,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/pulldown-cmark/0.13.4
 Repository: https://github.com/raphlinus/pulldown-cmark
 Documentation: 
+Description: A pull parser for CommonMark
+Authors: ["Raph Levien <raph.levien@gmail.com>","Marcus Klaas de Vries <mail@marcusklaas.nl>"]
 Crate checksum (SHA-256): e9f068eba8e7071c5f9511831b44f32c740d5adf574e990f946ddb53db2f314e
+License provenance: crate archive license/notice files
 License files: LICENSE
 
 ----- BEGIN LICENSE LICENSE sha256=c4f10f55904bdb9f27d3fbf94c354926d6cfe8b982276e556238c258941b243b -----
@@ -12259,7 +12430,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/pulldown-cmark-escape/0.11.0
 Repository: https://github.com/raphlinus/pulldown-cmark
 Documentation: 
+Description: An escape library for HTML created in the pulldown-cmark project
+Authors: ["Raph Levien <raph.levien@gmail.com>","Marcus Klaas de Vries <mail@marcusklaas.nl>"]
 Crate checksum (SHA-256): 007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae
+License provenance: crate archive license/notice files
 License files: LICENSE
 
 ----- BEGIN LICENSE LICENSE sha256=c4f10f55904bdb9f27d3fbf94c354926d6cfe8b982276e556238c258941b243b -----
@@ -12293,7 +12467,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/quote/1.0.47
 Repository: https://github.com/dtolnay/quote
 Documentation: https://docs.rs/quote/
+Description: Quasi-quoting macro quote!(...)
+Authors: ["David Tolnay <dtolnay@gmail.com>"]
 Crate checksum (SHA-256): 1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a -----
@@ -12508,8 +12685,12 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/r-efi/6.0.0
 Repository: https://github.com/r-efi/r-efi
 Documentation: 
+Description: UEFI Reference Specification Protocol Constants and Definitions
+Authors: []
 Crate checksum (SHA-256): f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf
+License provenance: canonical SPDX text; crate archive omitted license/notice files
 License files: LICENSE-APACHE, LICENSE-LGPL-2.1-or-later, LICENSE-MIT
+Package README file: README.md
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff -----
 Apache License
@@ -12787,6 +12968,108 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTI
 USE OR OTHER DEALINGS IN THE SOFTWARE.
 ----- END LICENSE LICENSE-MIT -----
 
+----- BEGIN PACKAGE README README.md sha256=420f65fec3ba2e89d49da51b222d2881d26959037a7b7d3794143db4bd4627b1 -----
+r-efi
+=====
+
+UEFI Reference Specification Protocol Constants and Definitions
+
+The r-efi project provides the protocol constants and definitions of the
+UEFI Reference Specification as native rust code. The scope of this project is
+limited to those protocol definitions. The protocols are not actually
+implemented. As such, this project serves as base for any UEFI application that
+needs to interact with UEFI, or implement (parts of) the UEFI specification.
+
+### Project
+
+ * **Website**: <https://github.com/r-efi/r-efi/wiki>
+ * **Bug Tracker**: <https://github.com/r-efi/r-efi/issues>
+
+### Requirements
+
+The requirements for this project are:
+
+ * `rustc >= 1.68.0`
+
+### Build
+
+To build this project, run:
+
+```sh
+cargo build
+```
+
+Available configuration options are:
+
+ * **native**: This feature-selector enables compilation of modules and
+               examples that require native UEFI targets. Those will not
+               compile on foreign targets and thus are guarded by this flag.
+
+##### Build via: official toolchains
+
+Starting with rust-version 1.68, rustup distributes pre-compiled toolchains for
+many UEFI targets. You can enumerate and install them via `rustup`. This
+example shows how to enumerate all available targets for your stable toolchain
+and then install the UEFI target for the `x86_64` architecture:
+
+```sh
+rustup target list --toolchain=stable
+rustup target add --toolchain=stable x86_64-unknown-uefi
+```
+
+This project can then be compiled directly for the selected target:
+
+```sh
+cargo +stable build \
+    --examples \
+    --features native \
+    --lib \
+    --target x86_64-unknown-uefi
+```
+
+##### Build via: cargo/rustc nightly with -Zbuild-std
+
+If no pre-compiled toolchains are available for your selected target, you can
+compile the project and the required parts of the standard library via the
+experimental `-Zbuild-std` feature of rustc. This requires a nightly compiler:
+
+```sh
+cargo +nightly build \
+    -Zbuild-std=core,compiler_builtins,alloc \
+    -Zbuild-std-features=compiler-builtins-mem \
+    --examples \
+    --features native \
+    --lib \
+    --target x86_64-unknown-uefi
+```
+
+##### Build via: foreign target
+
+The project can be built for non-UEFI targets via the standard rust toolchains.
+This allows non-UEFI targets to interact with UEFI systems or otherwise host
+UEFI operations. Furthermore, this allows running the foreign test-suite of
+this project as long as the target supports the full standard library:
+
+```sh
+cargo +stable build --all-targets
+cargo +stable test --all-targets
+```
+
+Note that the `native` feature must not be enabled for foreign targets as it
+will not compile on non-UEFI systems.
+
+### Repository:
+
+ - **web**:   <https://github.com/r-efi/r-efi>
+ - **https**: `https://github.com/r-efi/r-efi.git`
+ - **ssh**:   `git@github.com:r-efi/r-efi.git`
+
+### License:
+
+ - **MIT** OR **Apache-2.0** OR **LGPL-2.1-or-later**
+ - See AUTHORS file for details.
+----- END PACKAGE README README.md -----
+
 ===== END PACKAGE r-efi 6.0.0 =====
 ===== BEGIN PACKAGE rsqlite-vfs 0.1.1 =====
 License expression: MIT
@@ -12794,8 +13077,12 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/rsqlite-vfs/0.1.1
 Repository: 
 Documentation: 
+Description: Helping to implement SQLite VFS.
+Authors: []
 Crate checksum (SHA-256): c51c9ae4df8a7fba42103df5c621fa3c37eccf3a3c650879e90fc48b11cc192c
+License provenance: canonical SPDX text; crate archive omitted license/notice files
 License files: LICENSE-MIT
+Package README file: README.md
 
 ----- BEGIN LICENSE LICENSE-MIT sha256=b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5 -----
 MIT License
@@ -12818,6 +13105,109 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTI
 USE OR OTHER DEALINGS IN THE SOFTWARE.
 ----- END LICENSE LICENSE-MIT -----
 
+----- BEGIN PACKAGE README README.md sha256=37e5e5e00bc401f2fb0a60c52458bfa7bb8aea794abfacf0d159c04b0e2472f3 -----
+[![Crates.io](https://img.shields.io/crates/v/sqlite-wasm-rs.svg)](https://crates.io/crates/sqlite-wasm-rs)
+
+`wasm32-unknown-unknown` bindings to the libsqlite3 library.
+
+## Usage
+
+```toml
+[dependencies]
+sqlite-wasm-rs = "0.5"
+```
+
+```toml
+[dependencies]
+# Encryption is supported by SQLite3MultipleCiphers
+# See <https://utelle.github.io/SQLite3MultipleCiphers>
+sqlite-wasm-rs = { version = "0.5", features = ["sqlite3mc"] }
+```
+
+```rust
+use sqlite_wasm_rs as ffi;
+
+fn open_db() {
+    // open with memory vfs
+    let mut db = std::ptr::null_mut();
+    let ret = unsafe {
+        ffi::sqlite3_open_v2(
+            c"mem.db".as_ptr().cast(),
+            &mut db as *mut _,
+            ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE,
+            std::ptr::null()
+        )
+    };
+    assert_eq!(ffi::SQLITE_OK, ret);
+}
+```
+
+## About VFS
+
+```toml
+[dependencies]
+# It requires sqlite-wasm-rs 0.5.2 or higher to be used,
+# for version 0.5.1, use version 0.1 instead.
+sqlite-wasm-vfs = "0.2"
+```
+
+The following vfs have been implemented:
+
+* [`memory`](./crates/rsqlite-vfs/src/memvfs.rs): as the default vfs, no additional conditions are required, store the database in memory.
+* [`sahpool`](./crates/sqlite-wasm-vfs/src/sahpool.rs): ported from sqlite-wasm, store the database in opfs.
+* [`relaxed-idb`](./crates/sqlite-wasm-vfs/src/relaxed_idb.rs): store the database in blocks in indexed db.
+
+### VFS Comparison
+
+||MemoryVFS|SyncAccessHandlePoolVFS|RelaxedIdbVFS|
+|-|-|-|-|
+|Storage|RAM|OPFS|IndexedDB|
+|Contexts|All|Dedicated Worker|All|
+|Multiple connections|:x:|:x:|:x:|
+|Full durability|✅|✅|:x:|
+|Relaxed durability|:x:|:x:|✅|
+|Multi-database transactions|✅|✅|✅|
+|No COOP/COEP requirements|✅|✅|✅|
+
+### How to implement a VFS
+
+Here is an example showing how to use `sqlite-wasm-rs` to implement a simple in-memory VFS, see [`implement-a-vfs`](./examples/implement-a-vfs) example.
+
+## About multithreading
+
+This library is not thread-safe:
+
+* `JsValue` is not cross-threaded, see <https://github.com/rustwasm/wasm-bindgen/pull/955> for details.
+* sqlite is compiled with `-DSQLITE_THREADSAFE=0`.
+
+## Use prebuild libsqlite3.a
+
+We provide the ability to use prebuild `libsqlite3.a`, cargo provides a [`links`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-links-field) field that can be used to specify which library to link to. With the help of [overriding build scripts](https://doc.rust-lang.org/cargo/reference/build-scripts.html#overriding-build-scripts), you can overriding its configuration in your crate and link sqlite to your prebuild `libsqlite3.a`.
+
+More see [`use-prebuild-lib`](./examples/use-prebuild-lib) example.
+
+## Minimum supported Rust version (MSRV)
+
+The minimal officially supported rustc version is 1.81.0.
+
+## Extensions
+
+|Extension|About|
+|-|-|
+|[sqlite-vec](./extensions/sqlite-vec)|A vector search SQLite extension that runs anywhere!|
+
+Contributions are welcome!
+
+## Related Project
+
+* [`diesel`](https://github.com/diesel-rs/diesel): A safe, extensible ORM and Query Builder for Rust.
+* [`rusqlite`](https://github.com/rusqlite/rusqlite): Ergonomic bindings to SQLite for Rust.
+* [`sqlite-wasm`](https://github.com/sqlite/sqlite-wasm): SQLite Wasm conveniently wrapped as an ES Module.
+* [`sqlite-web-rs`](https://github.com/xmtp/sqlite-web-rs): A SQLite WebAssembly backend for Diesel.
+* [`wa-sqlite`](https://github.com/rhashimoto/wa-sqlite): WebAssembly SQLite with support for browser storage extensions.
+* [`SQLite3MultipleCiphers`](https://github.com/utelle/SQLite3MultipleCiphers): SQLite3 encryption extension with support for multiple ciphers.
+----- END PACKAGE README README.md -----
+
 ===== END PACKAGE rsqlite-vfs 0.1.1 =====
 ===== BEGIN PACKAGE rusqlite 0.40.2 =====
 License expression: MIT
@@ -12825,7 +13215,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/rusqlite/0.40.2
 Repository: https://github.com/rusqlite/rusqlite
 Documentation: https://docs.rs/rusqlite/
+Description: Ergonomic wrapper for SQLite
+Authors: ["The rusqlite developers"]
 Crate checksum (SHA-256): 23f2a97da3e3873c73cb2a2e71b35c40ff95e0b1eefa8d72d8499a6928c3b5b3
+License provenance: crate archive license/notice files
 License files: LICENSE
 
 ----- BEGIN LICENSE LICENSE sha256=c10c1f27337546471e5f7e4e97fdd398b35b9d4e126115dcd22de8d8e65abf6f -----
@@ -12857,7 +13250,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/rustc-hash/2.1.3
 Repository: https://github.com/rust-lang/rustc-hash
 Documentation: 
+Description: A speedy, non-cryptographic hashing algorithm used by rustc
+Authors: ["The Rust Project Developers"]
 Crate checksum (SHA-256): 6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a -----
@@ -13072,7 +13468,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/rustix/1.1.4
 Repository: https://github.com/bytecodealliance/rustix
 Documentation: https://docs.rs/rustix
+Description: Safe Rust bindings to POSIX/Unix/Linux/Winsock-like syscalls
+Authors: ["Dan Gohman <dev@sunfishcode.online>","Jakub Konka <kubkon@jakubkonka.com>"]
 Crate checksum (SHA-256): b6fe4565b9518b83ef4f91bb47ce29620ca828bd32cb7e408f0062e9930ba190
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-Apache-2.0_WITH_LLVM-exception, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -13534,7 +13933,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/rustversion/1.0.23
 Repository: https://github.com/dtolnay/rustversion
 Documentation: https://docs.rs/rustversion
+Description: Conditional compilation according to rustc compiler version
+Authors: ["David Tolnay <dtolnay@gmail.com>"]
 Crate checksum (SHA-256): cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a -----
@@ -13749,7 +14151,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/scroll/0.12.0
 Repository: https://github.com/m4b/scroll
 Documentation: https://docs.rs/scroll
+Description: A suite of powerful, extensible, generic, endian-aware Read/Write traits for byte buffers
+Authors: ["m4b <m4b.github.io@gmail.com>","Ted Mielczarek <ted@mielczarek.org>"]
 Crate checksum (SHA-256): 6ab8598aa408498679922eff7fa985c25d58a90771bd6be794434c5277eab1a6
+License provenance: crate archive license/notice files
 License files: LICENSE
 
 ----- BEGIN LICENSE LICENSE sha256=6e24b7455f0b9afefdf4f3efd59a56ce76a3020c2dc4371937e281fc5e587fd7 -----
@@ -13783,7 +14188,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/scroll_derive/0.12.1
 Repository: https://github.com/m4b/scroll
 Documentation: https://docs.rs/scroll_derive
+Description: A macros 1.1 derive implementation for Pread and Pwrite traits from the scroll crate
+Authors: ["m4b <m4b.github.io@gmail.com>","Ted Mielczarek <ted@mielczarek.org>","Systemcluster <me@systemcluster.me>"]
 Crate checksum (SHA-256): 1783eabc414609e28a5ba76aee5ddd52199f7107a0b24c2e9746a1ecc34a683d
+License provenance: crate archive license/notice files
 License files: LICENSE
 
 ----- BEGIN LICENSE LICENSE sha256=afb11426e09da40a1ae4f8fa17ddcc6b6a52d14df04c29bc5bcd06eb8730624d -----
@@ -13817,7 +14225,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/semver/1.0.28
 Repository: https://github.com/dtolnay/semver
 Documentation: https://docs.rs/semver
+Description: Parser and evaluator for Cargo's flavor of Semantic Versioning
+Authors: ["David Tolnay <dtolnay@gmail.com>"]
 Crate checksum (SHA-256): 8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a -----
@@ -14032,7 +14443,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/serde/1.0.229
 Repository: https://github.com/serde-rs/serde
 Documentation: https://docs.rs/serde
+Description: A generic serialization/deserialization framework
+Authors: ["Erick Tryzelaar <erick.tryzelaar@gmail.com>","David Tolnay <dtolnay@gmail.com>"]
 Crate checksum (SHA-256): 4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a -----
@@ -14247,7 +14661,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/serde_core/1.0.229
 Repository: https://github.com/serde-rs/serde
 Documentation: https://docs.rs/serde_core
+Description: Serde traits only, with no support for derive -- use the `serde` crate instead
+Authors: ["Erick Tryzelaar <erick.tryzelaar@gmail.com>","David Tolnay <dtolnay@gmail.com>"]
 Crate checksum (SHA-256): 67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a -----
@@ -14462,7 +14879,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/serde_derive/1.0.229
 Repository: https://github.com/serde-rs/serde
 Documentation: https://serde.rs/derive.html
+Description: Macros 1.1 implementation of #[derive(Serialize, Deserialize)]
+Authors: ["Erick Tryzelaar <erick.tryzelaar@gmail.com>","David Tolnay <dtolnay@gmail.com>"]
 Crate checksum (SHA-256): e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a -----
@@ -14677,7 +15097,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/serde_json/1.0.151
 Repository: https://github.com/serde-rs/json
 Documentation: https://docs.rs/serde_json
+Description: A JSON serialization file format
+Authors: ["Erick Tryzelaar <erick.tryzelaar@gmail.com>","David Tolnay <dtolnay@gmail.com>"]
 Crate checksum (SHA-256): c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a -----
@@ -14892,7 +15315,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/serde_spanned/1.1.1
 Repository: https://github.com/toml-rs/toml
 Documentation: 
+Description: Serde-compatible spanned Value
+Authors: []
 Crate checksum (SHA-256): 6662b5879511e06e8999a8a235d848113e942c9124f211511b16466ee2995f26
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1 -----
@@ -15128,7 +15554,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/sha2/0.11.0
 Repository: https://github.com/RustCrypto/hashes
 Documentation: https://docs.rs/sha2
+Description: Pure Rust implementation of the SHA-2 hash function family including SHA-224, SHA-256, SHA-384, and SHA-512.
+Authors: ["RustCrypto Developers"]
 Crate checksum (SHA-256): 446ba717509524cb3f22f17ecc096f10f4822d76ab5c0b9822c5f9c284e825f4
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5 -----
@@ -15373,7 +15802,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/shlex/2.0.1
 Repository: https://github.com/comex/rust-shlex
 Documentation: 
+Description: Split a string into shell words, like Python's shlex.
+Authors: ["comex <comexk@gmail.com>","Fenhl <fenhl@fenhl.net>","Adrian Taylor <adetaylor@chromium.org>","Alex Touchet <alextouchet@outlook.com>","Daniel Parks <dp+git@oxidized.org>","Garrett Berg <googberg@gmail.com>"]
 Crate checksum (SHA-256): f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=553fffcd9b1cb158bc3e9edc35da85ca5c3b3d7d2e61c883ebcfa8a65814b583 -----
@@ -15423,7 +15855,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/siphasher/1.0.3
 Repository: https://github.com/jedisct1/rust-siphash
 Documentation: https://docs.rs/siphasher
+Description: SipHash-2-4, SipHash-1-3 and 128-bit variants in pure Rust
+Authors: ["Frank Denis <github@pureftpd.org>"]
 Crate checksum (SHA-256): 8ee5873ec9cce0195efcb7a4e9507a04cd49aec9c83d0389df45b1ef7ba2e649
+License provenance: crate archive license/notice files
 License files: COPYING
 
 ----- BEGIN LICENSE COPYING sha256=c962ee4d1d05ddc138b202b2540219ebc57893fcf97b364852094a9a94ce1365 -----
@@ -15443,7 +15878,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/slab/0.4.12
 Repository: https://github.com/tokio-rs/slab
 Documentation: 
+Description: Pre-allocated storage for a uniform data type
+Authors: ["Carl Lerche <me@carllerche.com>"]
 Crate checksum (SHA-256): 0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5
+License provenance: crate archive license/notice files
 License files: LICENSE
 
 ----- BEGIN LICENSE LICENSE sha256=8ce0830173fdac609dfb4ea603fdc002c2f4af0dc9b1a005653f5da9cf534b18 -----
@@ -15481,7 +15919,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/smallvec/1.16.1
 Repository: https://github.com/servo/rust-smallvec
 Documentation: https://docs.rs/smallvec/
+Description: 'Small vector' optimization: store up to a small number of items on the stack
+Authors: ["The Servo Project Developers"]
 Crate checksum (SHA-256): ba467056f1b547ed52077911161fc86985becbc60e8e1857c8a144dab0def891
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -15723,7 +16164,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/smawk/0.3.3
 Repository: https://github.com/mgeisler/smawk
 Documentation: 
+Description: Functions for finding row-minima in a totally monotone matrix.
+Authors: ["Martin Geisler <martin@geisler.net>"]
 Crate checksum (SHA-256): e8e2fb0f499abb4d162f2bedad68f5ef91a1682b5a03596ddb67efd37768d100
+License provenance: crate archive license/notice files
 License files: LICENSE
 
 ----- BEGIN LICENSE LICENSE sha256=0173035e025d60b1d19197840a93a887f6da8b075c01dd10601fcb6414a0043b -----
@@ -15757,7 +16201,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/sqlite-wasm-rs/0.5.5
 Repository: https://github.com/Spxg/sqlite-wasm-rs
 Documentation: 
+Description: `wasm32-unknown-unknown` bindings to the libsqlite3 library.
+Authors: ["Spxg <unsafe@outlook.es>"]
 Crate checksum (SHA-256): dc3efc0da82635d7e1ced0053bbbfa8c7ab9645d0bf36ceb4f7127bb85315d75
+License provenance: crate archive license/notice files
 License files: LICENSE
 
 ----- BEGIN LICENSE LICENSE sha256=e1c1975c3474cce31722836f101a40ffaf1cc784e4d2f38ce3e77b9712934e78 -----
@@ -15791,7 +16238,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/static_assertions/1.1.0
 Repository: https://github.com/nvzqz/static-assertions-rs
 Documentation: https://docs.rs/static_assertions/
+Description: Compile-time assertions to ensure that invariants are met.
+Authors: ["Nikolai Vazquez"]
 Crate checksum (SHA-256): a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 -----
@@ -16030,7 +16480,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/syn/2.0.119
 Repository: https://github.com/dtolnay/syn
 Documentation: https://docs.rs/syn
+Description: Parser for Rust source code
+Authors: ["David Tolnay <dtolnay@gmail.com>"]
 Crate checksum (SHA-256): 872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a -----
@@ -16245,7 +16698,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/syn/3.0.5
 Repository: https://github.com/dtolnay/syn
 Documentation: https://docs.rs/syn
+Description: Parser for Rust source code
+Authors: ["David Tolnay <dtolnay@gmail.com>"]
 Crate checksum (SHA-256): 12df2e0110f65b775f769bb17ef989067a1d931b2eb822bd4346631eeada89f9
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a -----
@@ -16460,7 +16916,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/tempfile/3.27.0
 Repository: https://github.com/Stebalien/tempfile
 Documentation: https://docs.rs/tempfile
+Description: A library for managing temporary files and directories.
+Authors: ["Steven Allen <steven@stebalien.com>","The Rust Project Developers","Ashley Mannix <ashleymannix@live.com.au>","Jason White <me@jasonwhite.io>"]
 Crate checksum (SHA-256): 32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -16702,7 +17161,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/textwrap/0.16.3
 Repository: https://github.com/mgeisler/textwrap
 Documentation: https://docs.rs/textwrap/
+Description: Library for word wrapping, indenting, and dedenting strings. Has optional support for Unicode and emojis as well as machine hyphenation.
+Authors: ["Martin Geisler <martin@geisler.net>"]
 Crate checksum (SHA-256): b81c0cb5fce14f53e49c1d4da0c508334ff12040221bb8ab01b2dabd91d04b6e
+License provenance: crate archive license/notice files
 License files: LICENSE
 
 ----- BEGIN LICENSE LICENSE sha256=ce93600c49fbb3e14df32efe752264644f6a2f8e08a735ba981725799e5309ef -----
@@ -16736,7 +17198,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/thiserror/2.0.20
 Repository: https://github.com/dtolnay/thiserror
 Documentation: https://docs.rs/thiserror
+Description: derive(Error)
+Authors: ["David Tolnay <dtolnay@gmail.com>"]
 Crate checksum (SHA-256): ec86235f5fcc2a73650310756d2ac5b138a5780bbbdfae3eeccec992c435ba4f
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a -----
@@ -16951,7 +17416,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/thiserror-impl/2.0.20
 Repository: https://github.com/dtolnay/thiserror
 Documentation: 
+Description: Implementation detail of the `thiserror` crate
+Authors: ["David Tolnay <dtolnay@gmail.com>"]
 Crate checksum (SHA-256): bc04cd3e1236dd4a98afca4569f2deb3f120e5422a4023be2cb683f8486292af
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a -----
@@ -17166,7 +17634,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/tinyvec/1.13.2
 Repository: https://github.com/Lokathor/tinyvec
 Documentation: 
+Description: `tinyvec` provides 100% safe vec-like data structures.
+Authors: ["Lokathor <zefria@gmail.com>"]
 Crate checksum (SHA-256): 4cf0ded5c4e56918d8f8a339e1bb67d038d3bc6d144ac407904015ba2e4cde9b
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE.md, LICENSE-MIT.md, LICENSE-ZLIB.md
 
 ----- BEGIN LICENSE LICENSE-APACHE.md sha256=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 -----
@@ -17403,7 +17874,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/tinyvec_macros/0.1.1
 Repository: https://github.com/Soveu/tinyvec_macros
 Documentation: 
+Description: Some macros for tiny containers
+Authors: ["Soveu <marx.tomasz@gmail.com>"]
 Crate checksum (SHA-256): 1f3ccbac311fea05f86f61904b462b55fb3df8837a366dfc601a0161d0532f20
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE.md, LICENSE-MIT.md, LICENSE-ZLIB.md
 
 ----- BEGIN LICENSE LICENSE-APACHE.md sha256=1cdc81fa44119bd4ea2c08ae5c635df952bafacd0e5e4dba002c62d1c4c6fb1b -----
@@ -17663,7 +18137,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/toml/1.1.6+spec-1.1.0
 Repository: https://github.com/toml-rs/toml
 Documentation: 
+Description: A native Rust encoder and decoder of TOML-formatted files and streams. Provides implementations of the standard Serialize/Deserialize traits for TOML data to facilitate deserializing and serializing Rust structures.
+Authors: []
 Crate checksum (SHA-256): 920602543f0911ab71da12c50d59701da54c196d1a2bf5cb4b75667f137a406a
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1 -----
@@ -17899,7 +18376,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/toml_datetime/1.1.1+spec-1.1.0
 Repository: https://github.com/toml-rs/toml
 Documentation: 
+Description: A TOML-compatible datetime type
+Authors: []
 Crate checksum (SHA-256): 3165f65f62e28e0115a00b2ebdd37eb6f3b641855f9d636d3cd4103767159ad7
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1 -----
@@ -18135,7 +18615,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/toml_parser/1.1.3+spec-1.1.0
 Repository: https://github.com/toml-rs/toml
 Documentation: 
+Description: Yet another format-preserving TOML parser.
+Authors: []
 Crate checksum (SHA-256): 1d38ac1cf9b95face32296c0a3ede1fdc270627c9d9c02a7274dd6d960dc4d56
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1 -----
@@ -18371,7 +18854,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/toml_writer/1.1.2+spec-1.1.0
 Repository: https://github.com/toml-rs/toml
 Documentation: 
+Description: A low-level interface for writing out TOML
+Authors: []
 Crate checksum (SHA-256): 7d56353a2a665ad0f41a421187180aab746c8c325620617ad883a99a1cbe66d2
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1 -----
@@ -18607,7 +19093,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/typenum/1.20.1
 Repository: https://github.com/paholg/typenum
 Documentation: https://docs.rs/typenum
+Description: Typenum is a Rust library for type-level numbers evaluated at compile time. It currently supports bits, unsigned integers, and signed integers. It also provides a type-level array of type-level numbers, but its implementation is incomplete.
+Authors: []
 Crate checksum (SHA-256): b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20
+License provenance: crate archive license/notice files
 License files: LICENSE, LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE sha256=36bb253818ac13761081556ff5c457d626da9df1eb4f56194d9ad3926c418a68 -----
@@ -18849,7 +19338,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/unicase/2.9.0
 Repository: https://github.com/seanmonstar/unicase
 Documentation: https://docs.rs/unicase
+Description: A case-insensitive wrapper around strings.
+Authors: ["Sean McArthur <sean@seanmonstar.com>"]
 Crate checksum (SHA-256): dbc4bc3a9f746d862c45cb89d705aa10f187bb96c76001afab07a0d35ce60142
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -19085,8 +19577,12 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/unicode-casefold/0.2.0
 Repository: https://github.com/lfairy/unicode-casefold
 Documentation: https://docs.rs/unicode-casefold
+Description: Unicode-aware case folding.
+Authors: ["Chris Wong <lambda.fairy@gmail.com>"]
 Crate checksum (SHA-256): b7f66b1c8f8caa2ab31dc6d3f35386f16efdab89668f93411e565ac368908e8f
+License provenance: canonical SPDX text; crate archive omitted license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
+Package README file: README.md
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff -----
 Apache License
@@ -19185,6 +19681,29 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTI
 USE OR OTHER DEALINGS IN THE SOFTWARE.
 ----- END LICENSE LICENSE-MIT -----
 
+----- BEGIN PACKAGE README README.md sha256=c26ccaea5dd9f651a6642e015dfe2e8a3612f14129844d2479c19b86fb8f19ea -----
+# unicode-casefold
+
+Iterators for case folding text. Provides "simple" and "full" algorithms, with Turkic language options on both.
+
+See [this W3C article][1] for how case folding differs from `.to_lowercase()`.
+
+[1]: https://www.w3.org/International/wiki/Case_folding
+
+
+## Updating the Unicode data tables
+
+The tables used by this library are generated from official Unicode Consortium data. To update them, run the following commands:
+
+```sh
+curl -O http://www.unicode.org/Public/UNIDATA/CaseFolding.txt
+python3 scripts/generate.py < CaseFolding.txt > src/tables.rs
+rm CaseFolding.txt
+```
+
+Then check in any changes.
+----- END PACKAGE README README.md -----
+
 ===== END PACKAGE unicode-casefold 0.2.0 =====
 ===== BEGIN PACKAGE unicode-ident 1.0.24 =====
 License expression: (MIT OR Apache-2.0) AND Unicode-3.0
@@ -19192,7 +19711,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/unicode-ident/1.0.24
 Repository: https://github.com/dtolnay/unicode-ident
 Documentation: https://docs.rs/unicode-ident
+Description: Determine whether characters have the XID_Start or XID_Continue properties according to Unicode Standard Annex #31
+Authors: ["David Tolnay <dtolnay@gmail.com>"]
 Crate checksum (SHA-256): e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT, LICENSE-UNICODE
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a -----
@@ -19449,7 +19971,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/unicode-normalization/0.1.25
 Repository: https://github.com/unicode-rs/unicode-normalization
 Documentation: https://docs.rs/unicode-normalization/
+Description: This crate provides functions for normalization of Unicode strings, including Canonical and Compatible Decomposition and Recomposition, as described in Unicode Standard Annex #15.
+Authors: ["kwantam <kwantam@gmail.com>","Manish Goregaokar <manishsmail@gmail.com>"]
 Crate checksum (SHA-256): 5fd4f6878c9cb28d874b009da9e8d183b5abc80117c40bbd187a1fde336be6e8
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -19691,7 +20216,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/unicode-width/0.2.2
 Repository: https://github.com/unicode-rs/unicode-width
 Documentation: 
+Description: Determine displayed width of `char` and `str` types according to Unicode Standard Annex #11 rules.
+Authors: ["kwantam <kwantam@gmail.com>","Manish Goregaokar <manishsmail@gmail.com>"]
 Crate checksum (SHA-256): b4ac048d71ede7ee76d585517add45da530660ef4390e49b098733c6e897f254
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -19933,8 +20461,12 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/uniffi/0.32.1
 Repository: https://github.com/mozilla/uniffi-rs
 Documentation: https://mozilla.github.io/uniffi-rs
+Description: a multi-language bindings generator for rust
+Authors: []
 Crate checksum (SHA-256): edf78ecfb9bb8d7c4f8da11e8eb2ab6304e8ec0adb3ab32d8fc77c21a5bb0b86
+License provenance: canonical SPDX text; crate archive omitted license/notice files
 License files: LICENSE-MPL-2.0
+Package README file: README.md
 
 ----- BEGIN LICENSE LICENSE-MPL-2.0 sha256=66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172 -----
 Mozilla Public License Version 2.0
@@ -20311,6 +20843,93 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
 ----- END LICENSE LICENSE-MPL-2.0 -----
+
+----- BEGIN PACKAGE README README.md sha256=7591602ce4b7af689de0e0e83412815827063ba7e7b47da2d8e3151b1149c23a -----
+# UniFFI - a multi-language bindings generator for Rust
+
+UniFFI is a toolkit for building cross-platform software components in Rust.
+
+For the impatient, see [**the UniFFI user guide**](https://mozilla.github.io/uniffi-rs/)
+or [**the UniFFI examples**](https://github.com/mozilla/uniffi-rs/tree/main/examples#example-uniffi-components).
+
+By writing your core business logic in Rust and describing its interface in an "object model",
+you can use UniFFI to help you:
+
+* Compile your Rust code into a shared library for use on different target platforms.
+* Generate bindings to load and use the library from different target languages.
+
+You can describe your object model in an [interface definition file](https://mozilla.github.io/uniffi-rs/udl_file_spec.html)
+or [by using proc-macros](https://mozilla.github.io/uniffi-rs/proc_macro/index.html).
+
+UniFFI is currently used extensively by Mozilla in Firefox mobile and desktop browsers;
+written once in Rust, auto-generated bindings allow that functionality to be called
+from both Kotlin (for Android apps) and Swift (for iOS apps).
+It also has a growing community of users shipping various cool things to many users.
+
+UniFFI comes with support for **Kotlin**, **Swift**, **Python** and **Ruby** with 3rd party bindings available for **C#** and **Golang**.
+Additional foreign language bindings can be developed externally and we welcome contributions to list them here.
+See [Third-party foreign language bindings](#third-party-foreign-language-bindings).
+
+## User Guide
+
+You can read more about using the tool in [**the UniFFI user guide**](https://mozilla.github.io/uniffi-rs/).
+
+We consider it ready for production use, but UniFFI is a long way from a 1.0 release with lots of internal work still going on.
+We try hard to avoid breaking simple consumers, but more advanced things might break as you upgrade over time.
+
+### Etymology and Pronunciation
+
+ˈjuːnɪfaɪ. Pronounced to rhyme with "unify".
+
+A portmanteau word that also puns with "unify", to signify the joining of one codebase accessed from many languages.
+
+uni - [Latin ūni-, from ūnus, one]
+FFI - [Abbreviation, Foreign Function Interface]
+
+## Alternative tools
+
+Other tools we know of which try and solve a similarly shaped problem are:
+
+* [Diplomat](https://github.com/rust-diplomat/diplomat/), which is focused more on C/C++ interop.
+* [Interoptopus](https://github.com/ralfbiedert/interoptopus/)
+
+(Please open a PR if you think other tools should be listed!)
+
+## Third-party foreign language bindings
+
+* [Javascript bindings](https://github.com/jhugman/uniffi-bindgen-react-native): running in a web page, targeting WASM; and React Native targeting Android, iOS. The repository contains tooling to generate bindings for [Hermes](https://github.com/facebook/hermes), [creating Turbo Modules](https://reactnative.dev/blog/2024/10/23/the-new-architecture-is-here#new-native-modules), and for creating a [`wasm-bindgen` bindings crate](https://rustwasm.github.io/wasm-bindgen).
+* [Kotlin Multiplatform support (Gobley)](https://github.com/gobley/gobley). The repository contains Kotlin Multiplatform bindings generation for UniFFI, letting you target both JVM and Native.
+* [Go bindings](https://github.com/NordSecurity/uniffi-bindgen-go)
+* [C# bindings](https://github.com/NordSecurity/uniffi-bindgen-cs)
+* [Dart bindings](https://github.com/NiallBunting/uniffi-rs-dart)
+* [Java bindings](https://github.com/IronCoreLabs/uniffi-bindgen-java)
+* [Node bindings](https://github.com/livekit/uniffi-bindgen-node) (early development)
+* [Node bindings](https://github.com/criccomini/uniffi-bindgen-node-js)
+
+### External resources
+
+There are a few third-party resources that make it easier to work with UniFFI:
+
+* [Plugin support for `.udl` files](https://github.com/Lonami/uniffi-dl) for the IDEA platform ([*uniffi-dl* in the JetBrains marketplace](https://plugins.jetbrains.com/plugin/20527-uniffi-dl)). It provides syntax highlighting, code folding, code completion, reference resolution and navigation (among others features) for the [UniFFI Definition Language (UDL)](https://mozilla.github.io/uniffi-rs/).
+* [cargo swift](https://github.com/antoniusnaumann/cargo-swift), a cargo plugin to build a Swift Package from Rust code. It provides an init command for setting up a UniFFI crate and a package command for building a Swift package from Rust code - without the need for additional configuration or build scripts.
+* [Cargo NDK Gradle Plugin](https://github.com/willir/cargo-ndk-android-gradle) allows you to build Rust code using [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk), which generally makes Android library builds less painful.
+* [`uniffi-starter`](https://github.com/ianthetechie/uniffi-starter) is a minimal project demonstrates a wide range of UniFFI in a complete project in a compact manner. It includes a full Android library build process, an XCFramework generation script, and example Swift package structure. 
+
+(Please open a PR if you think other resources should be listed!)
+
+## Contributing
+
+If this tool sounds interesting to you, please help us develop it! You can:
+
+* View the [contributor guidelines](./docs/contributing.md).
+* File or work on [issues](https://github.com/mozilla/uniffi-rs/issues) here in GitHub.
+* Join discussions in the [#uniffi:mozilla.org](https://matrix.to/#/#uniffi:mozilla.org)
+  room on Matrix.
+
+## Code of Conduct
+
+This project is governed by Mozilla's [Community Participation Guidelines](./CODE_OF_CONDUCT.md).
+----- END PACKAGE README README.md -----
 
 ===== END PACKAGE uniffi 0.32.1 =====
 ===== BEGIN PACKAGE uniffi_bindgen 0.32.1 =====
@@ -20319,8 +20938,12 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/uniffi_bindgen/0.32.1
 Repository: https://github.com/mozilla/uniffi-rs
 Documentation: https://mozilla.github.io/uniffi-rs
+Description: a multi-language bindings generator for rust (codegen and cli tooling)
+Authors: []
 Crate checksum (SHA-256): cdea7c4574723928bef87dfc04b203d96321d0bf34ab295a56379e633be579f3
+License provenance: canonical SPDX text; crate archive omitted license/notice files
 License files: LICENSE-MPL-2.0
+Package README file: README.md
 
 ----- BEGIN LICENSE LICENSE-MPL-2.0 sha256=66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172 -----
 Mozilla Public License Version 2.0
@@ -20697,6 +21320,93 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
 ----- END LICENSE LICENSE-MPL-2.0 -----
+
+----- BEGIN PACKAGE README README.md sha256=7591602ce4b7af689de0e0e83412815827063ba7e7b47da2d8e3151b1149c23a -----
+# UniFFI - a multi-language bindings generator for Rust
+
+UniFFI is a toolkit for building cross-platform software components in Rust.
+
+For the impatient, see [**the UniFFI user guide**](https://mozilla.github.io/uniffi-rs/)
+or [**the UniFFI examples**](https://github.com/mozilla/uniffi-rs/tree/main/examples#example-uniffi-components).
+
+By writing your core business logic in Rust and describing its interface in an "object model",
+you can use UniFFI to help you:
+
+* Compile your Rust code into a shared library for use on different target platforms.
+* Generate bindings to load and use the library from different target languages.
+
+You can describe your object model in an [interface definition file](https://mozilla.github.io/uniffi-rs/udl_file_spec.html)
+or [by using proc-macros](https://mozilla.github.io/uniffi-rs/proc_macro/index.html).
+
+UniFFI is currently used extensively by Mozilla in Firefox mobile and desktop browsers;
+written once in Rust, auto-generated bindings allow that functionality to be called
+from both Kotlin (for Android apps) and Swift (for iOS apps).
+It also has a growing community of users shipping various cool things to many users.
+
+UniFFI comes with support for **Kotlin**, **Swift**, **Python** and **Ruby** with 3rd party bindings available for **C#** and **Golang**.
+Additional foreign language bindings can be developed externally and we welcome contributions to list them here.
+See [Third-party foreign language bindings](#third-party-foreign-language-bindings).
+
+## User Guide
+
+You can read more about using the tool in [**the UniFFI user guide**](https://mozilla.github.io/uniffi-rs/).
+
+We consider it ready for production use, but UniFFI is a long way from a 1.0 release with lots of internal work still going on.
+We try hard to avoid breaking simple consumers, but more advanced things might break as you upgrade over time.
+
+### Etymology and Pronunciation
+
+ˈjuːnɪfaɪ. Pronounced to rhyme with "unify".
+
+A portmanteau word that also puns with "unify", to signify the joining of one codebase accessed from many languages.
+
+uni - [Latin ūni-, from ūnus, one]
+FFI - [Abbreviation, Foreign Function Interface]
+
+## Alternative tools
+
+Other tools we know of which try and solve a similarly shaped problem are:
+
+* [Diplomat](https://github.com/rust-diplomat/diplomat/), which is focused more on C/C++ interop.
+* [Interoptopus](https://github.com/ralfbiedert/interoptopus/)
+
+(Please open a PR if you think other tools should be listed!)
+
+## Third-party foreign language bindings
+
+* [Javascript bindings](https://github.com/jhugman/uniffi-bindgen-react-native): running in a web page, targeting WASM; and React Native targeting Android, iOS. The repository contains tooling to generate bindings for [Hermes](https://github.com/facebook/hermes), [creating Turbo Modules](https://reactnative.dev/blog/2024/10/23/the-new-architecture-is-here#new-native-modules), and for creating a [`wasm-bindgen` bindings crate](https://rustwasm.github.io/wasm-bindgen).
+* [Kotlin Multiplatform support (Gobley)](https://github.com/gobley/gobley). The repository contains Kotlin Multiplatform bindings generation for UniFFI, letting you target both JVM and Native.
+* [Go bindings](https://github.com/NordSecurity/uniffi-bindgen-go)
+* [C# bindings](https://github.com/NordSecurity/uniffi-bindgen-cs)
+* [Dart bindings](https://github.com/NiallBunting/uniffi-rs-dart)
+* [Java bindings](https://github.com/IronCoreLabs/uniffi-bindgen-java)
+* [Node bindings](https://github.com/livekit/uniffi-bindgen-node) (early development)
+* [Node bindings](https://github.com/criccomini/uniffi-bindgen-node-js)
+
+### External resources
+
+There are a few third-party resources that make it easier to work with UniFFI:
+
+* [Plugin support for `.udl` files](https://github.com/Lonami/uniffi-dl) for the IDEA platform ([*uniffi-dl* in the JetBrains marketplace](https://plugins.jetbrains.com/plugin/20527-uniffi-dl)). It provides syntax highlighting, code folding, code completion, reference resolution and navigation (among others features) for the [UniFFI Definition Language (UDL)](https://mozilla.github.io/uniffi-rs/).
+* [cargo swift](https://github.com/antoniusnaumann/cargo-swift), a cargo plugin to build a Swift Package from Rust code. It provides an init command for setting up a UniFFI crate and a package command for building a Swift package from Rust code - without the need for additional configuration or build scripts.
+* [Cargo NDK Gradle Plugin](https://github.com/willir/cargo-ndk-android-gradle) allows you to build Rust code using [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk), which generally makes Android library builds less painful.
+* [`uniffi-starter`](https://github.com/ianthetechie/uniffi-starter) is a minimal project demonstrates a wide range of UniFFI in a complete project in a compact manner. It includes a full Android library build process, an XCFramework generation script, and example Swift package structure. 
+
+(Please open a PR if you think other resources should be listed!)
+
+## Contributing
+
+If this tool sounds interesting to you, please help us develop it! You can:
+
+* View the [contributor guidelines](./docs/contributing.md).
+* File or work on [issues](https://github.com/mozilla/uniffi-rs/issues) here in GitHub.
+* Join discussions in the [#uniffi:mozilla.org](https://matrix.to/#/#uniffi:mozilla.org)
+  room on Matrix.
+
+## Code of Conduct
+
+This project is governed by Mozilla's [Community Participation Guidelines](./CODE_OF_CONDUCT.md).
+----- END PACKAGE README README.md -----
 
 ===== END PACKAGE uniffi_bindgen 0.32.1 =====
 ===== BEGIN PACKAGE uniffi_core 0.32.1 =====
@@ -20705,8 +21415,12 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/uniffi_core/0.32.1
 Repository: https://github.com/mozilla/uniffi-rs
 Documentation: https://mozilla.github.io/uniffi-rs
+Description: a multi-language bindings generator for rust (runtime support code)
+Authors: []
 Crate checksum (SHA-256): f8b1c62ee415b805f063c82e8ef6bbcaa1b87f8eed360cf217537b7724e05601
+License provenance: canonical SPDX text; crate archive omitted license/notice files
 License files: LICENSE-MPL-2.0
+Package README file: README.md
 
 ----- BEGIN LICENSE LICENSE-MPL-2.0 sha256=66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172 -----
 Mozilla Public License Version 2.0
@@ -21083,6 +21797,93 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
 ----- END LICENSE LICENSE-MPL-2.0 -----
+
+----- BEGIN PACKAGE README README.md sha256=7591602ce4b7af689de0e0e83412815827063ba7e7b47da2d8e3151b1149c23a -----
+# UniFFI - a multi-language bindings generator for Rust
+
+UniFFI is a toolkit for building cross-platform software components in Rust.
+
+For the impatient, see [**the UniFFI user guide**](https://mozilla.github.io/uniffi-rs/)
+or [**the UniFFI examples**](https://github.com/mozilla/uniffi-rs/tree/main/examples#example-uniffi-components).
+
+By writing your core business logic in Rust and describing its interface in an "object model",
+you can use UniFFI to help you:
+
+* Compile your Rust code into a shared library for use on different target platforms.
+* Generate bindings to load and use the library from different target languages.
+
+You can describe your object model in an [interface definition file](https://mozilla.github.io/uniffi-rs/udl_file_spec.html)
+or [by using proc-macros](https://mozilla.github.io/uniffi-rs/proc_macro/index.html).
+
+UniFFI is currently used extensively by Mozilla in Firefox mobile and desktop browsers;
+written once in Rust, auto-generated bindings allow that functionality to be called
+from both Kotlin (for Android apps) and Swift (for iOS apps).
+It also has a growing community of users shipping various cool things to many users.
+
+UniFFI comes with support for **Kotlin**, **Swift**, **Python** and **Ruby** with 3rd party bindings available for **C#** and **Golang**.
+Additional foreign language bindings can be developed externally and we welcome contributions to list them here.
+See [Third-party foreign language bindings](#third-party-foreign-language-bindings).
+
+## User Guide
+
+You can read more about using the tool in [**the UniFFI user guide**](https://mozilla.github.io/uniffi-rs/).
+
+We consider it ready for production use, but UniFFI is a long way from a 1.0 release with lots of internal work still going on.
+We try hard to avoid breaking simple consumers, but more advanced things might break as you upgrade over time.
+
+### Etymology and Pronunciation
+
+ˈjuːnɪfaɪ. Pronounced to rhyme with "unify".
+
+A portmanteau word that also puns with "unify", to signify the joining of one codebase accessed from many languages.
+
+uni - [Latin ūni-, from ūnus, one]
+FFI - [Abbreviation, Foreign Function Interface]
+
+## Alternative tools
+
+Other tools we know of which try and solve a similarly shaped problem are:
+
+* [Diplomat](https://github.com/rust-diplomat/diplomat/), which is focused more on C/C++ interop.
+* [Interoptopus](https://github.com/ralfbiedert/interoptopus/)
+
+(Please open a PR if you think other tools should be listed!)
+
+## Third-party foreign language bindings
+
+* [Javascript bindings](https://github.com/jhugman/uniffi-bindgen-react-native): running in a web page, targeting WASM; and React Native targeting Android, iOS. The repository contains tooling to generate bindings for [Hermes](https://github.com/facebook/hermes), [creating Turbo Modules](https://reactnative.dev/blog/2024/10/23/the-new-architecture-is-here#new-native-modules), and for creating a [`wasm-bindgen` bindings crate](https://rustwasm.github.io/wasm-bindgen).
+* [Kotlin Multiplatform support (Gobley)](https://github.com/gobley/gobley). The repository contains Kotlin Multiplatform bindings generation for UniFFI, letting you target both JVM and Native.
+* [Go bindings](https://github.com/NordSecurity/uniffi-bindgen-go)
+* [C# bindings](https://github.com/NordSecurity/uniffi-bindgen-cs)
+* [Dart bindings](https://github.com/NiallBunting/uniffi-rs-dart)
+* [Java bindings](https://github.com/IronCoreLabs/uniffi-bindgen-java)
+* [Node bindings](https://github.com/livekit/uniffi-bindgen-node) (early development)
+* [Node bindings](https://github.com/criccomini/uniffi-bindgen-node-js)
+
+### External resources
+
+There are a few third-party resources that make it easier to work with UniFFI:
+
+* [Plugin support for `.udl` files](https://github.com/Lonami/uniffi-dl) for the IDEA platform ([*uniffi-dl* in the JetBrains marketplace](https://plugins.jetbrains.com/plugin/20527-uniffi-dl)). It provides syntax highlighting, code folding, code completion, reference resolution and navigation (among others features) for the [UniFFI Definition Language (UDL)](https://mozilla.github.io/uniffi-rs/).
+* [cargo swift](https://github.com/antoniusnaumann/cargo-swift), a cargo plugin to build a Swift Package from Rust code. It provides an init command for setting up a UniFFI crate and a package command for building a Swift package from Rust code - without the need for additional configuration or build scripts.
+* [Cargo NDK Gradle Plugin](https://github.com/willir/cargo-ndk-android-gradle) allows you to build Rust code using [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk), which generally makes Android library builds less painful.
+* [`uniffi-starter`](https://github.com/ianthetechie/uniffi-starter) is a minimal project demonstrates a wide range of UniFFI in a complete project in a compact manner. It includes a full Android library build process, an XCFramework generation script, and example Swift package structure. 
+
+(Please open a PR if you think other resources should be listed!)
+
+## Contributing
+
+If this tool sounds interesting to you, please help us develop it! You can:
+
+* View the [contributor guidelines](./docs/contributing.md).
+* File or work on [issues](https://github.com/mozilla/uniffi-rs/issues) here in GitHub.
+* Join discussions in the [#uniffi:mozilla.org](https://matrix.to/#/#uniffi:mozilla.org)
+  room on Matrix.
+
+## Code of Conduct
+
+This project is governed by Mozilla's [Community Participation Guidelines](./CODE_OF_CONDUCT.md).
+----- END PACKAGE README README.md -----
 
 ===== END PACKAGE uniffi_core 0.32.1 =====
 ===== BEGIN PACKAGE uniffi_internal_macros 0.32.1 =====
@@ -21091,8 +21892,12 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/uniffi_internal_macros/0.32.1
 Repository: https://github.com/mozilla/uniffi-rs
 Documentation: https://mozilla.github.io/uniffi-rs
+Description: a multi-language bindings generator for rust (interal macro crate)
+Authors: []
 Crate checksum (SHA-256): c79d4a3129d6c2c15e367d3954886a0533dd3e85d445ce4d93379f62c6949d7b
+License provenance: canonical SPDX text; crate archive omitted license/notice files
 License files: LICENSE-MPL-2.0
+Package README file: README.md
 
 ----- BEGIN LICENSE LICENSE-MPL-2.0 sha256=66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172 -----
 Mozilla Public License Version 2.0
@@ -21469,6 +22274,93 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
 ----- END LICENSE LICENSE-MPL-2.0 -----
+
+----- BEGIN PACKAGE README README.md sha256=7591602ce4b7af689de0e0e83412815827063ba7e7b47da2d8e3151b1149c23a -----
+# UniFFI - a multi-language bindings generator for Rust
+
+UniFFI is a toolkit for building cross-platform software components in Rust.
+
+For the impatient, see [**the UniFFI user guide**](https://mozilla.github.io/uniffi-rs/)
+or [**the UniFFI examples**](https://github.com/mozilla/uniffi-rs/tree/main/examples#example-uniffi-components).
+
+By writing your core business logic in Rust and describing its interface in an "object model",
+you can use UniFFI to help you:
+
+* Compile your Rust code into a shared library for use on different target platforms.
+* Generate bindings to load and use the library from different target languages.
+
+You can describe your object model in an [interface definition file](https://mozilla.github.io/uniffi-rs/udl_file_spec.html)
+or [by using proc-macros](https://mozilla.github.io/uniffi-rs/proc_macro/index.html).
+
+UniFFI is currently used extensively by Mozilla in Firefox mobile and desktop browsers;
+written once in Rust, auto-generated bindings allow that functionality to be called
+from both Kotlin (for Android apps) and Swift (for iOS apps).
+It also has a growing community of users shipping various cool things to many users.
+
+UniFFI comes with support for **Kotlin**, **Swift**, **Python** and **Ruby** with 3rd party bindings available for **C#** and **Golang**.
+Additional foreign language bindings can be developed externally and we welcome contributions to list them here.
+See [Third-party foreign language bindings](#third-party-foreign-language-bindings).
+
+## User Guide
+
+You can read more about using the tool in [**the UniFFI user guide**](https://mozilla.github.io/uniffi-rs/).
+
+We consider it ready for production use, but UniFFI is a long way from a 1.0 release with lots of internal work still going on.
+We try hard to avoid breaking simple consumers, but more advanced things might break as you upgrade over time.
+
+### Etymology and Pronunciation
+
+ˈjuːnɪfaɪ. Pronounced to rhyme with "unify".
+
+A portmanteau word that also puns with "unify", to signify the joining of one codebase accessed from many languages.
+
+uni - [Latin ūni-, from ūnus, one]
+FFI - [Abbreviation, Foreign Function Interface]
+
+## Alternative tools
+
+Other tools we know of which try and solve a similarly shaped problem are:
+
+* [Diplomat](https://github.com/rust-diplomat/diplomat/), which is focused more on C/C++ interop.
+* [Interoptopus](https://github.com/ralfbiedert/interoptopus/)
+
+(Please open a PR if you think other tools should be listed!)
+
+## Third-party foreign language bindings
+
+* [Javascript bindings](https://github.com/jhugman/uniffi-bindgen-react-native): running in a web page, targeting WASM; and React Native targeting Android, iOS. The repository contains tooling to generate bindings for [Hermes](https://github.com/facebook/hermes), [creating Turbo Modules](https://reactnative.dev/blog/2024/10/23/the-new-architecture-is-here#new-native-modules), and for creating a [`wasm-bindgen` bindings crate](https://rustwasm.github.io/wasm-bindgen).
+* [Kotlin Multiplatform support (Gobley)](https://github.com/gobley/gobley). The repository contains Kotlin Multiplatform bindings generation for UniFFI, letting you target both JVM and Native.
+* [Go bindings](https://github.com/NordSecurity/uniffi-bindgen-go)
+* [C# bindings](https://github.com/NordSecurity/uniffi-bindgen-cs)
+* [Dart bindings](https://github.com/NiallBunting/uniffi-rs-dart)
+* [Java bindings](https://github.com/IronCoreLabs/uniffi-bindgen-java)
+* [Node bindings](https://github.com/livekit/uniffi-bindgen-node) (early development)
+* [Node bindings](https://github.com/criccomini/uniffi-bindgen-node-js)
+
+### External resources
+
+There are a few third-party resources that make it easier to work with UniFFI:
+
+* [Plugin support for `.udl` files](https://github.com/Lonami/uniffi-dl) for the IDEA platform ([*uniffi-dl* in the JetBrains marketplace](https://plugins.jetbrains.com/plugin/20527-uniffi-dl)). It provides syntax highlighting, code folding, code completion, reference resolution and navigation (among others features) for the [UniFFI Definition Language (UDL)](https://mozilla.github.io/uniffi-rs/).
+* [cargo swift](https://github.com/antoniusnaumann/cargo-swift), a cargo plugin to build a Swift Package from Rust code. It provides an init command for setting up a UniFFI crate and a package command for building a Swift package from Rust code - without the need for additional configuration or build scripts.
+* [Cargo NDK Gradle Plugin](https://github.com/willir/cargo-ndk-android-gradle) allows you to build Rust code using [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk), which generally makes Android library builds less painful.
+* [`uniffi-starter`](https://github.com/ianthetechie/uniffi-starter) is a minimal project demonstrates a wide range of UniFFI in a complete project in a compact manner. It includes a full Android library build process, an XCFramework generation script, and example Swift package structure. 
+
+(Please open a PR if you think other resources should be listed!)
+
+## Contributing
+
+If this tool sounds interesting to you, please help us develop it! You can:
+
+* View the [contributor guidelines](./docs/contributing.md).
+* File or work on [issues](https://github.com/mozilla/uniffi-rs/issues) here in GitHub.
+* Join discussions in the [#uniffi:mozilla.org](https://matrix.to/#/#uniffi:mozilla.org)
+  room on Matrix.
+
+## Code of Conduct
+
+This project is governed by Mozilla's [Community Participation Guidelines](./CODE_OF_CONDUCT.md).
+----- END PACKAGE README README.md -----
 
 ===== END PACKAGE uniffi_internal_macros 0.32.1 =====
 ===== BEGIN PACKAGE uniffi_macros 0.32.1 =====
@@ -21477,8 +22369,12 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/uniffi_macros/0.32.1
 Repository: https://github.com/mozilla/uniffi-rs
 Documentation: https://mozilla.github.io/uniffi-rs
+Description: a multi-language bindings generator for rust (convenience macros)
+Authors: []
 Crate checksum (SHA-256): 2f6a9826a83f1140b2ec67c7944f562e1ef616e6eaf40e76247adccbd5b8a091
+License provenance: canonical SPDX text; crate archive omitted license/notice files
 License files: LICENSE-MPL-2.0
+Package README file: README.md
 
 ----- BEGIN LICENSE LICENSE-MPL-2.0 sha256=66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172 -----
 Mozilla Public License Version 2.0
@@ -21855,6 +22751,93 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
 ----- END LICENSE LICENSE-MPL-2.0 -----
+
+----- BEGIN PACKAGE README README.md sha256=7591602ce4b7af689de0e0e83412815827063ba7e7b47da2d8e3151b1149c23a -----
+# UniFFI - a multi-language bindings generator for Rust
+
+UniFFI is a toolkit for building cross-platform software components in Rust.
+
+For the impatient, see [**the UniFFI user guide**](https://mozilla.github.io/uniffi-rs/)
+or [**the UniFFI examples**](https://github.com/mozilla/uniffi-rs/tree/main/examples#example-uniffi-components).
+
+By writing your core business logic in Rust and describing its interface in an "object model",
+you can use UniFFI to help you:
+
+* Compile your Rust code into a shared library for use on different target platforms.
+* Generate bindings to load and use the library from different target languages.
+
+You can describe your object model in an [interface definition file](https://mozilla.github.io/uniffi-rs/udl_file_spec.html)
+or [by using proc-macros](https://mozilla.github.io/uniffi-rs/proc_macro/index.html).
+
+UniFFI is currently used extensively by Mozilla in Firefox mobile and desktop browsers;
+written once in Rust, auto-generated bindings allow that functionality to be called
+from both Kotlin (for Android apps) and Swift (for iOS apps).
+It also has a growing community of users shipping various cool things to many users.
+
+UniFFI comes with support for **Kotlin**, **Swift**, **Python** and **Ruby** with 3rd party bindings available for **C#** and **Golang**.
+Additional foreign language bindings can be developed externally and we welcome contributions to list them here.
+See [Third-party foreign language bindings](#third-party-foreign-language-bindings).
+
+## User Guide
+
+You can read more about using the tool in [**the UniFFI user guide**](https://mozilla.github.io/uniffi-rs/).
+
+We consider it ready for production use, but UniFFI is a long way from a 1.0 release with lots of internal work still going on.
+We try hard to avoid breaking simple consumers, but more advanced things might break as you upgrade over time.
+
+### Etymology and Pronunciation
+
+ˈjuːnɪfaɪ. Pronounced to rhyme with "unify".
+
+A portmanteau word that also puns with "unify", to signify the joining of one codebase accessed from many languages.
+
+uni - [Latin ūni-, from ūnus, one]
+FFI - [Abbreviation, Foreign Function Interface]
+
+## Alternative tools
+
+Other tools we know of which try and solve a similarly shaped problem are:
+
+* [Diplomat](https://github.com/rust-diplomat/diplomat/), which is focused more on C/C++ interop.
+* [Interoptopus](https://github.com/ralfbiedert/interoptopus/)
+
+(Please open a PR if you think other tools should be listed!)
+
+## Third-party foreign language bindings
+
+* [Javascript bindings](https://github.com/jhugman/uniffi-bindgen-react-native): running in a web page, targeting WASM; and React Native targeting Android, iOS. The repository contains tooling to generate bindings for [Hermes](https://github.com/facebook/hermes), [creating Turbo Modules](https://reactnative.dev/blog/2024/10/23/the-new-architecture-is-here#new-native-modules), and for creating a [`wasm-bindgen` bindings crate](https://rustwasm.github.io/wasm-bindgen).
+* [Kotlin Multiplatform support (Gobley)](https://github.com/gobley/gobley). The repository contains Kotlin Multiplatform bindings generation for UniFFI, letting you target both JVM and Native.
+* [Go bindings](https://github.com/NordSecurity/uniffi-bindgen-go)
+* [C# bindings](https://github.com/NordSecurity/uniffi-bindgen-cs)
+* [Dart bindings](https://github.com/NiallBunting/uniffi-rs-dart)
+* [Java bindings](https://github.com/IronCoreLabs/uniffi-bindgen-java)
+* [Node bindings](https://github.com/livekit/uniffi-bindgen-node) (early development)
+* [Node bindings](https://github.com/criccomini/uniffi-bindgen-node-js)
+
+### External resources
+
+There are a few third-party resources that make it easier to work with UniFFI:
+
+* [Plugin support for `.udl` files](https://github.com/Lonami/uniffi-dl) for the IDEA platform ([*uniffi-dl* in the JetBrains marketplace](https://plugins.jetbrains.com/plugin/20527-uniffi-dl)). It provides syntax highlighting, code folding, code completion, reference resolution and navigation (among others features) for the [UniFFI Definition Language (UDL)](https://mozilla.github.io/uniffi-rs/).
+* [cargo swift](https://github.com/antoniusnaumann/cargo-swift), a cargo plugin to build a Swift Package from Rust code. It provides an init command for setting up a UniFFI crate and a package command for building a Swift package from Rust code - without the need for additional configuration or build scripts.
+* [Cargo NDK Gradle Plugin](https://github.com/willir/cargo-ndk-android-gradle) allows you to build Rust code using [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk), which generally makes Android library builds less painful.
+* [`uniffi-starter`](https://github.com/ianthetechie/uniffi-starter) is a minimal project demonstrates a wide range of UniFFI in a complete project in a compact manner. It includes a full Android library build process, an XCFramework generation script, and example Swift package structure. 
+
+(Please open a PR if you think other resources should be listed!)
+
+## Contributing
+
+If this tool sounds interesting to you, please help us develop it! You can:
+
+* View the [contributor guidelines](./docs/contributing.md).
+* File or work on [issues](https://github.com/mozilla/uniffi-rs/issues) here in GitHub.
+* Join discussions in the [#uniffi:mozilla.org](https://matrix.to/#/#uniffi:mozilla.org)
+  room on Matrix.
+
+## Code of Conduct
+
+This project is governed by Mozilla's [Community Participation Guidelines](./CODE_OF_CONDUCT.md).
+----- END PACKAGE README README.md -----
 
 ===== END PACKAGE uniffi_macros 0.32.1 =====
 ===== BEGIN PACKAGE uniffi_meta 0.32.1 =====
@@ -21863,8 +22846,12 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/uniffi_meta/0.32.1
 Repository: https://github.com/mozilla/uniffi-rs
 Documentation: 
+Description: uniffi_meta
+Authors: []
 Crate checksum (SHA-256): cf233eb014b595e8997c98df4ac6863b486a4ac6d54bd00230c7700753d7ef13
+License provenance: canonical SPDX text; crate archive omitted license/notice files
 License files: LICENSE-MPL-2.0
+Package README file: README.md
 
 ----- BEGIN LICENSE LICENSE-MPL-2.0 sha256=66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172 -----
 Mozilla Public License Version 2.0
@@ -22241,6 +23228,93 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
 ----- END LICENSE LICENSE-MPL-2.0 -----
+
+----- BEGIN PACKAGE README README.md sha256=7591602ce4b7af689de0e0e83412815827063ba7e7b47da2d8e3151b1149c23a -----
+# UniFFI - a multi-language bindings generator for Rust
+
+UniFFI is a toolkit for building cross-platform software components in Rust.
+
+For the impatient, see [**the UniFFI user guide**](https://mozilla.github.io/uniffi-rs/)
+or [**the UniFFI examples**](https://github.com/mozilla/uniffi-rs/tree/main/examples#example-uniffi-components).
+
+By writing your core business logic in Rust and describing its interface in an "object model",
+you can use UniFFI to help you:
+
+* Compile your Rust code into a shared library for use on different target platforms.
+* Generate bindings to load and use the library from different target languages.
+
+You can describe your object model in an [interface definition file](https://mozilla.github.io/uniffi-rs/udl_file_spec.html)
+or [by using proc-macros](https://mozilla.github.io/uniffi-rs/proc_macro/index.html).
+
+UniFFI is currently used extensively by Mozilla in Firefox mobile and desktop browsers;
+written once in Rust, auto-generated bindings allow that functionality to be called
+from both Kotlin (for Android apps) and Swift (for iOS apps).
+It also has a growing community of users shipping various cool things to many users.
+
+UniFFI comes with support for **Kotlin**, **Swift**, **Python** and **Ruby** with 3rd party bindings available for **C#** and **Golang**.
+Additional foreign language bindings can be developed externally and we welcome contributions to list them here.
+See [Third-party foreign language bindings](#third-party-foreign-language-bindings).
+
+## User Guide
+
+You can read more about using the tool in [**the UniFFI user guide**](https://mozilla.github.io/uniffi-rs/).
+
+We consider it ready for production use, but UniFFI is a long way from a 1.0 release with lots of internal work still going on.
+We try hard to avoid breaking simple consumers, but more advanced things might break as you upgrade over time.
+
+### Etymology and Pronunciation
+
+ˈjuːnɪfaɪ. Pronounced to rhyme with "unify".
+
+A portmanteau word that also puns with "unify", to signify the joining of one codebase accessed from many languages.
+
+uni - [Latin ūni-, from ūnus, one]
+FFI - [Abbreviation, Foreign Function Interface]
+
+## Alternative tools
+
+Other tools we know of which try and solve a similarly shaped problem are:
+
+* [Diplomat](https://github.com/rust-diplomat/diplomat/), which is focused more on C/C++ interop.
+* [Interoptopus](https://github.com/ralfbiedert/interoptopus/)
+
+(Please open a PR if you think other tools should be listed!)
+
+## Third-party foreign language bindings
+
+* [Javascript bindings](https://github.com/jhugman/uniffi-bindgen-react-native): running in a web page, targeting WASM; and React Native targeting Android, iOS. The repository contains tooling to generate bindings for [Hermes](https://github.com/facebook/hermes), [creating Turbo Modules](https://reactnative.dev/blog/2024/10/23/the-new-architecture-is-here#new-native-modules), and for creating a [`wasm-bindgen` bindings crate](https://rustwasm.github.io/wasm-bindgen).
+* [Kotlin Multiplatform support (Gobley)](https://github.com/gobley/gobley). The repository contains Kotlin Multiplatform bindings generation for UniFFI, letting you target both JVM and Native.
+* [Go bindings](https://github.com/NordSecurity/uniffi-bindgen-go)
+* [C# bindings](https://github.com/NordSecurity/uniffi-bindgen-cs)
+* [Dart bindings](https://github.com/NiallBunting/uniffi-rs-dart)
+* [Java bindings](https://github.com/IronCoreLabs/uniffi-bindgen-java)
+* [Node bindings](https://github.com/livekit/uniffi-bindgen-node) (early development)
+* [Node bindings](https://github.com/criccomini/uniffi-bindgen-node-js)
+
+### External resources
+
+There are a few third-party resources that make it easier to work with UniFFI:
+
+* [Plugin support for `.udl` files](https://github.com/Lonami/uniffi-dl) for the IDEA platform ([*uniffi-dl* in the JetBrains marketplace](https://plugins.jetbrains.com/plugin/20527-uniffi-dl)). It provides syntax highlighting, code folding, code completion, reference resolution and navigation (among others features) for the [UniFFI Definition Language (UDL)](https://mozilla.github.io/uniffi-rs/).
+* [cargo swift](https://github.com/antoniusnaumann/cargo-swift), a cargo plugin to build a Swift Package from Rust code. It provides an init command for setting up a UniFFI crate and a package command for building a Swift package from Rust code - without the need for additional configuration or build scripts.
+* [Cargo NDK Gradle Plugin](https://github.com/willir/cargo-ndk-android-gradle) allows you to build Rust code using [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk), which generally makes Android library builds less painful.
+* [`uniffi-starter`](https://github.com/ianthetechie/uniffi-starter) is a minimal project demonstrates a wide range of UniFFI in a complete project in a compact manner. It includes a full Android library build process, an XCFramework generation script, and example Swift package structure. 
+
+(Please open a PR if you think other resources should be listed!)
+
+## Contributing
+
+If this tool sounds interesting to you, please help us develop it! You can:
+
+* View the [contributor guidelines](./docs/contributing.md).
+* File or work on [issues](https://github.com/mozilla/uniffi-rs/issues) here in GitHub.
+* Join discussions in the [#uniffi:mozilla.org](https://matrix.to/#/#uniffi:mozilla.org)
+  room on Matrix.
+
+## Code of Conduct
+
+This project is governed by Mozilla's [Community Participation Guidelines](./CODE_OF_CONDUCT.md).
+----- END PACKAGE README README.md -----
 
 ===== END PACKAGE uniffi_meta 0.32.1 =====
 ===== BEGIN PACKAGE uniffi_pipeline 0.32.1 =====
@@ -22249,8 +23323,12 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/uniffi_pipeline/0.32.1
 Repository: https://github.com/mozilla/uniffi-rs
 Documentation: https://mozilla.github.io/uniffi-rs
+Description: a multi-language bindings generator for rust (codegen and cli tooling)
+Authors: []
 Crate checksum (SHA-256): 55179706fbb6e7a23e729780d2c6165e6afe1ce725fa63754bcf217b440afc04
+License provenance: canonical SPDX text; crate archive omitted license/notice files
 License files: LICENSE-MPL-2.0
+Package README file: README.md
 
 ----- BEGIN LICENSE LICENSE-MPL-2.0 sha256=66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172 -----
 Mozilla Public License Version 2.0
@@ -22627,6 +23705,93 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
 ----- END LICENSE LICENSE-MPL-2.0 -----
+
+----- BEGIN PACKAGE README README.md sha256=7591602ce4b7af689de0e0e83412815827063ba7e7b47da2d8e3151b1149c23a -----
+# UniFFI - a multi-language bindings generator for Rust
+
+UniFFI is a toolkit for building cross-platform software components in Rust.
+
+For the impatient, see [**the UniFFI user guide**](https://mozilla.github.io/uniffi-rs/)
+or [**the UniFFI examples**](https://github.com/mozilla/uniffi-rs/tree/main/examples#example-uniffi-components).
+
+By writing your core business logic in Rust and describing its interface in an "object model",
+you can use UniFFI to help you:
+
+* Compile your Rust code into a shared library for use on different target platforms.
+* Generate bindings to load and use the library from different target languages.
+
+You can describe your object model in an [interface definition file](https://mozilla.github.io/uniffi-rs/udl_file_spec.html)
+or [by using proc-macros](https://mozilla.github.io/uniffi-rs/proc_macro/index.html).
+
+UniFFI is currently used extensively by Mozilla in Firefox mobile and desktop browsers;
+written once in Rust, auto-generated bindings allow that functionality to be called
+from both Kotlin (for Android apps) and Swift (for iOS apps).
+It also has a growing community of users shipping various cool things to many users.
+
+UniFFI comes with support for **Kotlin**, **Swift**, **Python** and **Ruby** with 3rd party bindings available for **C#** and **Golang**.
+Additional foreign language bindings can be developed externally and we welcome contributions to list them here.
+See [Third-party foreign language bindings](#third-party-foreign-language-bindings).
+
+## User Guide
+
+You can read more about using the tool in [**the UniFFI user guide**](https://mozilla.github.io/uniffi-rs/).
+
+We consider it ready for production use, but UniFFI is a long way from a 1.0 release with lots of internal work still going on.
+We try hard to avoid breaking simple consumers, but more advanced things might break as you upgrade over time.
+
+### Etymology and Pronunciation
+
+ˈjuːnɪfaɪ. Pronounced to rhyme with "unify".
+
+A portmanteau word that also puns with "unify", to signify the joining of one codebase accessed from many languages.
+
+uni - [Latin ūni-, from ūnus, one]
+FFI - [Abbreviation, Foreign Function Interface]
+
+## Alternative tools
+
+Other tools we know of which try and solve a similarly shaped problem are:
+
+* [Diplomat](https://github.com/rust-diplomat/diplomat/), which is focused more on C/C++ interop.
+* [Interoptopus](https://github.com/ralfbiedert/interoptopus/)
+
+(Please open a PR if you think other tools should be listed!)
+
+## Third-party foreign language bindings
+
+* [Javascript bindings](https://github.com/jhugman/uniffi-bindgen-react-native): running in a web page, targeting WASM; and React Native targeting Android, iOS. The repository contains tooling to generate bindings for [Hermes](https://github.com/facebook/hermes), [creating Turbo Modules](https://reactnative.dev/blog/2024/10/23/the-new-architecture-is-here#new-native-modules), and for creating a [`wasm-bindgen` bindings crate](https://rustwasm.github.io/wasm-bindgen).
+* [Kotlin Multiplatform support (Gobley)](https://github.com/gobley/gobley). The repository contains Kotlin Multiplatform bindings generation for UniFFI, letting you target both JVM and Native.
+* [Go bindings](https://github.com/NordSecurity/uniffi-bindgen-go)
+* [C# bindings](https://github.com/NordSecurity/uniffi-bindgen-cs)
+* [Dart bindings](https://github.com/NiallBunting/uniffi-rs-dart)
+* [Java bindings](https://github.com/IronCoreLabs/uniffi-bindgen-java)
+* [Node bindings](https://github.com/livekit/uniffi-bindgen-node) (early development)
+* [Node bindings](https://github.com/criccomini/uniffi-bindgen-node-js)
+
+### External resources
+
+There are a few third-party resources that make it easier to work with UniFFI:
+
+* [Plugin support for `.udl` files](https://github.com/Lonami/uniffi-dl) for the IDEA platform ([*uniffi-dl* in the JetBrains marketplace](https://plugins.jetbrains.com/plugin/20527-uniffi-dl)). It provides syntax highlighting, code folding, code completion, reference resolution and navigation (among others features) for the [UniFFI Definition Language (UDL)](https://mozilla.github.io/uniffi-rs/).
+* [cargo swift](https://github.com/antoniusnaumann/cargo-swift), a cargo plugin to build a Swift Package from Rust code. It provides an init command for setting up a UniFFI crate and a package command for building a Swift package from Rust code - without the need for additional configuration or build scripts.
+* [Cargo NDK Gradle Plugin](https://github.com/willir/cargo-ndk-android-gradle) allows you to build Rust code using [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk), which generally makes Android library builds less painful.
+* [`uniffi-starter`](https://github.com/ianthetechie/uniffi-starter) is a minimal project demonstrates a wide range of UniFFI in a complete project in a compact manner. It includes a full Android library build process, an XCFramework generation script, and example Swift package structure. 
+
+(Please open a PR if you think other resources should be listed!)
+
+## Contributing
+
+If this tool sounds interesting to you, please help us develop it! You can:
+
+* View the [contributor guidelines](./docs/contributing.md).
+* File or work on [issues](https://github.com/mozilla/uniffi-rs/issues) here in GitHub.
+* Join discussions in the [#uniffi:mozilla.org](https://matrix.to/#/#uniffi:mozilla.org)
+  room on Matrix.
+
+## Code of Conduct
+
+This project is governed by Mozilla's [Community Participation Guidelines](./CODE_OF_CONDUCT.md).
+----- END PACKAGE README README.md -----
 
 ===== END PACKAGE uniffi_pipeline 0.32.1 =====
 ===== BEGIN PACKAGE uniffi_udl 0.32.1 =====
@@ -22635,8 +23800,12 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/uniffi_udl/0.32.1
 Repository: https://github.com/mozilla/uniffi-rs
 Documentation: https://mozilla.github.io/uniffi-rs
+Description: udl parsing for the uniffi project
+Authors: []
 Crate checksum (SHA-256): 421a9add7a19c5a264a2aba760514125ef3840a8b246ec88237fc91e3f2f79b1
+License provenance: canonical SPDX text; crate archive omitted license/notice files
 License files: LICENSE-MPL-2.0
+Package README file: README.md
 
 ----- BEGIN LICENSE LICENSE-MPL-2.0 sha256=66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172 -----
 Mozilla Public License Version 2.0
@@ -23014,6 +24183,93 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ----- END LICENSE LICENSE-MPL-2.0 -----
 
+----- BEGIN PACKAGE README README.md sha256=7591602ce4b7af689de0e0e83412815827063ba7e7b47da2d8e3151b1149c23a -----
+# UniFFI - a multi-language bindings generator for Rust
+
+UniFFI is a toolkit for building cross-platform software components in Rust.
+
+For the impatient, see [**the UniFFI user guide**](https://mozilla.github.io/uniffi-rs/)
+or [**the UniFFI examples**](https://github.com/mozilla/uniffi-rs/tree/main/examples#example-uniffi-components).
+
+By writing your core business logic in Rust and describing its interface in an "object model",
+you can use UniFFI to help you:
+
+* Compile your Rust code into a shared library for use on different target platforms.
+* Generate bindings to load and use the library from different target languages.
+
+You can describe your object model in an [interface definition file](https://mozilla.github.io/uniffi-rs/udl_file_spec.html)
+or [by using proc-macros](https://mozilla.github.io/uniffi-rs/proc_macro/index.html).
+
+UniFFI is currently used extensively by Mozilla in Firefox mobile and desktop browsers;
+written once in Rust, auto-generated bindings allow that functionality to be called
+from both Kotlin (for Android apps) and Swift (for iOS apps).
+It also has a growing community of users shipping various cool things to many users.
+
+UniFFI comes with support for **Kotlin**, **Swift**, **Python** and **Ruby** with 3rd party bindings available for **C#** and **Golang**.
+Additional foreign language bindings can be developed externally and we welcome contributions to list them here.
+See [Third-party foreign language bindings](#third-party-foreign-language-bindings).
+
+## User Guide
+
+You can read more about using the tool in [**the UniFFI user guide**](https://mozilla.github.io/uniffi-rs/).
+
+We consider it ready for production use, but UniFFI is a long way from a 1.0 release with lots of internal work still going on.
+We try hard to avoid breaking simple consumers, but more advanced things might break as you upgrade over time.
+
+### Etymology and Pronunciation
+
+ˈjuːnɪfaɪ. Pronounced to rhyme with "unify".
+
+A portmanteau word that also puns with "unify", to signify the joining of one codebase accessed from many languages.
+
+uni - [Latin ūni-, from ūnus, one]
+FFI - [Abbreviation, Foreign Function Interface]
+
+## Alternative tools
+
+Other tools we know of which try and solve a similarly shaped problem are:
+
+* [Diplomat](https://github.com/rust-diplomat/diplomat/), which is focused more on C/C++ interop.
+* [Interoptopus](https://github.com/ralfbiedert/interoptopus/)
+
+(Please open a PR if you think other tools should be listed!)
+
+## Third-party foreign language bindings
+
+* [Javascript bindings](https://github.com/jhugman/uniffi-bindgen-react-native): running in a web page, targeting WASM; and React Native targeting Android, iOS. The repository contains tooling to generate bindings for [Hermes](https://github.com/facebook/hermes), [creating Turbo Modules](https://reactnative.dev/blog/2024/10/23/the-new-architecture-is-here#new-native-modules), and for creating a [`wasm-bindgen` bindings crate](https://rustwasm.github.io/wasm-bindgen).
+* [Kotlin Multiplatform support (Gobley)](https://github.com/gobley/gobley). The repository contains Kotlin Multiplatform bindings generation for UniFFI, letting you target both JVM and Native.
+* [Go bindings](https://github.com/NordSecurity/uniffi-bindgen-go)
+* [C# bindings](https://github.com/NordSecurity/uniffi-bindgen-cs)
+* [Dart bindings](https://github.com/NiallBunting/uniffi-rs-dart)
+* [Java bindings](https://github.com/IronCoreLabs/uniffi-bindgen-java)
+* [Node bindings](https://github.com/livekit/uniffi-bindgen-node) (early development)
+* [Node bindings](https://github.com/criccomini/uniffi-bindgen-node-js)
+
+### External resources
+
+There are a few third-party resources that make it easier to work with UniFFI:
+
+* [Plugin support for `.udl` files](https://github.com/Lonami/uniffi-dl) for the IDEA platform ([*uniffi-dl* in the JetBrains marketplace](https://plugins.jetbrains.com/plugin/20527-uniffi-dl)). It provides syntax highlighting, code folding, code completion, reference resolution and navigation (among others features) for the [UniFFI Definition Language (UDL)](https://mozilla.github.io/uniffi-rs/).
+* [cargo swift](https://github.com/antoniusnaumann/cargo-swift), a cargo plugin to build a Swift Package from Rust code. It provides an init command for setting up a UniFFI crate and a package command for building a Swift package from Rust code - without the need for additional configuration or build scripts.
+* [Cargo NDK Gradle Plugin](https://github.com/willir/cargo-ndk-android-gradle) allows you to build Rust code using [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk), which generally makes Android library builds less painful.
+* [`uniffi-starter`](https://github.com/ianthetechie/uniffi-starter) is a minimal project demonstrates a wide range of UniFFI in a complete project in a compact manner. It includes a full Android library build process, an XCFramework generation script, and example Swift package structure. 
+
+(Please open a PR if you think other resources should be listed!)
+
+## Contributing
+
+If this tool sounds interesting to you, please help us develop it! You can:
+
+* View the [contributor guidelines](./docs/contributing.md).
+* File or work on [issues](https://github.com/mozilla/uniffi-rs/issues) here in GitHub.
+* Join discussions in the [#uniffi:mozilla.org](https://matrix.to/#/#uniffi:mozilla.org)
+  room on Matrix.
+
+## Code of Conduct
+
+This project is governed by Mozilla's [Community Participation Guidelines](./CODE_OF_CONDUCT.md).
+----- END PACKAGE README README.md -----
+
 ===== END PACKAGE uniffi_udl 0.32.1 =====
 ===== BEGIN PACKAGE uuid 1.26.1 =====
 License expression: Apache-2.0 OR MIT
@@ -23021,7 +24277,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/uuid/1.26.1
 Repository: https://github.com/uuid-rs/uuid
 Documentation: https://docs.rs/uuid
+Description: A library to generate and parse UUIDs.
+Authors: ["Ashley Mannix<ashleymannix@live.com.au>","Dylan DPC<dylan.dpc@gmail.com>","Hunar Roop Kahlon<hunar.roop@gmail.com>"]
 Crate checksum (SHA-256): 2ef6dac1e96601b4fb3acccccff2139741fcb757cb9a36089bf5be91cfb285ce
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -23264,7 +24523,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/vcpkg/0.2.15
 Repository: https://github.com/mcgoo/vcpkg-rs
 Documentation: https://docs.rs/vcpkg
+Description: A library to find native dependencies in a vcpkg tree at build time in order to be used in Cargo build scripts.
+Authors: ["Jim McGrath <jimmc2@gmail.com>"]
 Crate checksum (SHA-256): accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -23506,7 +24768,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/wasm-bindgen/0.2.128
 Repository: https://github.com/wasm-bindgen/wasm-bindgen
 Documentation: https://docs.rs/wasm-bindgen
+Description: Easy support for interacting between JS and Rust.
+Authors: ["The wasm-bindgen Developers"]
 Crate checksum (SHA-256): aecb87a33d3b0c5e3b7aa46336eaf486cffafbd281b195e4c8b80d50df2351bf
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -23748,7 +25013,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/wasm-bindgen-macro/0.2.128
 Repository: https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro
 Documentation: https://docs.rs/wasm-bindgen
+Description: Definition of the `#[wasm_bindgen]` attribute, an internal dependency
+Authors: ["The wasm-bindgen Developers"]
 Crate checksum (SHA-256): a690d511e3c1a8b3a55e33511e3c2c00c78415cd23650f32b808627f5696b9ed
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -23990,7 +25258,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/wasm-bindgen-macro-support/0.2.128
 Repository: https://github.com/wasm-bindgen/wasm-bindgen/tree/main/crates/macro-support
 Documentation: https://docs.rs/wasm-bindgen
+Description: Implementation APIs for the `#[wasm_bindgen]` attribute
+Authors: ["The wasm-bindgen Developers"]
 Crate checksum (SHA-256): 411e4887f0071ef2d2164a9d5fdf2d20efbef78fccd3a78b0c10a1dc5295e48a
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -24232,7 +25503,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/wasm-bindgen-shared/0.2.128
 Repository: https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/shared
 Documentation: https://docs.rs/wasm-bindgen-shared
+Description: Shared support between wasm-bindgen and wasm-bindgen cli, an internal dependency.
+Authors: ["The wasm-bindgen Developers"]
 Crate checksum (SHA-256): 81941cd78d0c92026c33e5e01312845a4cb1e9af3407f9134b100dd03144103e
+License provenance: crate archive license/notice files
 License files: LICENSE-APACHE, LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-APACHE sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 -----
@@ -24474,7 +25748,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/weedle2/5.0.0
 Repository: https://github.com/mozilla/uniffi-rs
 Documentation: https://docs.rs/weedle2
+Description: A WebIDL Parser
+Authors: ["Sharad Chand <sharad.d.chand@gmail.com>","Jan-Erik Rediger <jrediger@mozilla.com>"]
 Crate checksum (SHA-256): 998d2c24ec099a87daf9467808859f9d82b61f1d9c9701251aea037f514eae0e
+License provenance: crate archive license/notice files
 License files: LICENSE.md
 
 ----- BEGIN LICENSE LICENSE.md sha256=467e2e44913e850ca4fb6760fa3b78ffefda2a21688a6b1e26a8b706963669eb -----
@@ -24503,7 +25780,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/windows-link/0.2.1
 Repository: https://github.com/microsoft/windows-rs
 Documentation: 
+Description: Linking for Windows
+Authors: []
 Crate checksum (SHA-256): f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5
+License provenance: crate archive license/notice files
 License files: license-apache-2.0, license-mit
 
 ----- BEGIN LICENSE license-apache-2.0 sha256=c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b -----
@@ -24741,7 +26021,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/windows-sys/0.61.2
 Repository: https://github.com/microsoft/windows-rs
 Documentation: 
+Description: Rust for Windows
+Authors: []
 Crate checksum (SHA-256): ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc
+License provenance: crate archive license/notice files
 License files: license-apache-2.0, license-mit
 
 ----- BEGIN LICENSE license-apache-2.0 sha256=c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b -----
@@ -24979,7 +26262,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/winnow/1.0.4
 Repository: https://github.com/winnow-rs/winnow
 Documentation: 
+Description: A byte-oriented, zero-copy, parser combinators library
+Authors: []
 Crate checksum (SHA-256): 23b97319f7b8343df12cc98938e5c3eb436064524c8d2b4e30a1d3a36eecdf81
+License provenance: crate archive license/notice files
 License files: LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-MIT sha256=cb5aedb296c5246d1f22e9099f925a65146f9f0d6b4eebba97fd27a6cdbbab2d -----
@@ -25010,7 +26296,10 @@ Source: registry+https://github.com/rust-lang/crates.io-index
 Source URL: https://crates.io/crates/zmij/1.0.23
 Repository: https://github.com/dtolnay/zmij
 Documentation: https://docs.rs/zmij
+Description: A double-to-string conversion algorithm based on Schubfach and xjb
+Authors: ["David Tolnay <dtolnay@gmail.com>"]
 Crate checksum (SHA-256): 29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b
+License provenance: crate archive license/notice files
 License files: LICENSE-MIT
 
 ----- BEGIN LICENSE LICENSE-MIT sha256=23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3 -----
