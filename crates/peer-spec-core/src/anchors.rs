@@ -1,0 +1,639 @@
+//! Immutable source evidence and conservative relocation for discussions.
+//!
+//! This module consumes snapshots already verified by the core file reader. It
+//! never reads the filesystem and never treats a UI/provider buffer as saved
+//! source authority. An anchor keeps its original evidence; a later attachment
+//! is a separate value and can be absent when correspondence is uncertain.
+use sha2::{Digest, Sha256};
+use std::fmt;
+use std::path::{Component, Path};
+use std::str;
+
+/// Maximum bytes retained on either side of an anchored selection.
+pub const SOURCE_ANCHOR_CONTEXT_BYTES: usize = 256;
+/// Maximum selected source retained in one anchor.
+pub const SOURCE_ANCHOR_SELECTION_BYTES: usize = 256 * 1024;
+
+/// A UTF-8 half-open byte range in the exact saved source bytes.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Utf8Range {
+    start: u64,
+    end: u64,
+}
+impl Utf8Range {
+    /// Creates a range; source-boundary and ordering checks happen when it is used.
+    pub const fn new(start: u64, end: u64) -> Self {
+        Self { start, end }
+    }
+    /// Returns the first byte offset.
+    pub const fn start(self) -> u64 {
+        self.start
+    }
+    /// Returns the exclusive final byte offset.
+    pub const fn end(self) -> u64 {
+        self.end
+    }
+    /// Returns the byte length when the range is ordered.
+    pub const fn len(self) -> Option<u64> {
+        self.end.checked_sub(self.start)
+    }
+}
+
+/// A UTF-16 half-open code-unit range as delivered by Swift/WebKit selection APIs.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Utf16Range {
+    start: u64,
+    end: u64,
+}
+impl Utf16Range {
+    /// Creates a UTF-16 range; source-boundary and ordering checks happen during mapping.
+    pub const fn new(start: u64, end: u64) -> Self {
+        Self { start, end }
+    }
+    /// Returns the first UTF-16 code-unit offset.
+    pub const fn start(self) -> u64 {
+        self.start
+    }
+    /// Returns the exclusive final UTF-16 code-unit offset.
+    pub const fn end(self) -> u64 {
+        self.end
+    }
+}
+
+/// Converts a Swift/WebKit UTF-16 range to exact UTF-8 byte offsets.
+///
+/// The input must be the exact saved UTF-8 bytes. A range inside a non-BMP
+/// character's surrogate pair or outside the source is rejected instead of
+/// being rounded to a nearby character boundary.
+pub fn utf16_range_to_utf8(source: &[u8], range: Utf16Range) -> Result<Utf8Range, AnchorError> {
+    let text = str::from_utf8(source).map_err(|_| AnchorError::InvalidUtf8)?;
+    if range.start > range.end {
+        return Err(AnchorError::Utf16RangeReversed);
+    }
+    let start = utf16_offset_to_byte(text, range.start)?;
+    let end = utf16_offset_to_byte(text, range.end)?;
+    Ok(Utf8Range::new(start as u64, end as u64))
+}
+
+/// Converts an NSRange-style UTF-16 location and length to UTF-8 byte offsets.
+pub fn utf16_selection_to_utf8(
+    source: &[u8],
+    location: u64,
+    length: u64,
+) -> Result<Utf8Range, AnchorError> {
+    let end = location
+        .checked_add(length)
+        .ok_or(AnchorError::Utf16OutOfBounds)?;
+    utf16_range_to_utf8(source, Utf16Range::new(location, end))
+}
+
+/// A saved source snapshot supplied by the core file reader.
+///
+/// Construction verifies the expected SHA-256 revision and UTF-8 validity. The
+/// identity is present only when the owning Files operation verified the saved
+/// file. External callers cannot promote arbitrary bytes to verified evidence.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct SourceSnapshot {
+    relative_path: String,
+    revision: String,
+    source: Vec<u8>,
+    file_identity: Option<String>,
+}
+impl SourceSnapshot {
+    fn checked(
+        relative_path: &str,
+        expected_revision: &str,
+        source: &[u8],
+        file_identity: Option<String>,
+    ) -> Result<Self, AnchorError> {
+        let relative_path = validate_relative_locator(relative_path)?;
+        str::from_utf8(source).map_err(|_| AnchorError::InvalidUtf8)?;
+        let revision = revision_digest(source);
+        if revision != expected_revision {
+            return Err(AnchorError::RevisionDigestMismatch {
+                expected: expected_revision.to_owned(),
+                actual: revision,
+            });
+        }
+        Ok(Self {
+            relative_path,
+            revision,
+            source: source.to_vec(),
+            file_identity,
+        })
+    }
+
+    /// Accepts verified evidence only from the core Files boundary.
+    pub(crate) fn verified(
+        relative_path: &str,
+        expected_revision: &str,
+        source: &[u8],
+        file_identity: String,
+    ) -> Result<Self, AnchorError> {
+        Self::checked(
+            relative_path,
+            expected_revision,
+            source,
+            Some(file_identity),
+        )
+    }
+
+    #[cfg(test)]
+    fn unverified(
+        relative_path: &str,
+        expected_revision: &str,
+        source: &[u8],
+    ) -> Result<Self, AnchorError> {
+        Self::checked(relative_path, expected_revision, source, None)
+    }
+
+    fn source(&self) -> &[u8] {
+        &self.source
+    }
+
+    pub(crate) fn require_revision(&self, expected: &str) -> Result<(), AnchorError> {
+        if self.revision != expected {
+            return Err(AnchorError::RevisionDigestMismatch {
+                expected: expected.to_owned(),
+                actual: self.revision.clone(),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Returns the lowercase SHA-256 digest used as a source revision identity.
+pub(crate) fn revision_digest(source: &[u8]) -> String {
+    Sha256::digest(source)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The source selected by a discussion: a passage or one complete diagram block.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AnchorKind {
+    Passage,
+    WholeDiagram,
+}
+
+/// Bounded source immediately before and after the original selection.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SourceContext {
+    before: String,
+    after: String,
+}
+impl SourceContext {
+    /// Returns the exact retained source immediately before the selection.
+    pub fn before(&self) -> &str {
+        &self.before
+    }
+    /// Returns the exact retained source immediately after the selection.
+    pub fn after(&self) -> &str {
+        &self.after
+    }
+}
+
+/// Immutable original discussion evidence captured from one verified snapshot.
+///
+/// Resolution never mutates this value. If a later source cannot be verified as
+/// the same evidence, callers retain this anchor and its original selection/context
+/// while handling an explicit unattached result.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SourceAnchor {
+    relative_path: String,
+    original_revision: String,
+    range: Utf8Range,
+    kind: AnchorKind,
+    selected_source: String,
+    context: SourceContext,
+    original_file_identity: String,
+}
+impl SourceAnchor {
+    /// Captures exact selection bytes and bounded context from a verified snapshot.
+    pub(crate) fn capture(
+        snapshot: &SourceSnapshot,
+        range: Utf8Range,
+        kind: AnchorKind,
+    ) -> Result<Self, AnchorError> {
+        let file_identity = snapshot
+            .file_identity
+            .as_ref()
+            .ok_or(AnchorError::UnverifiedSnapshot)?;
+        let text = str::from_utf8(&snapshot.source).map_err(|_| AnchorError::InvalidUtf8)?;
+        let (start, end) = checked_nonempty_range(text, range)?;
+        let selected_source = text[start..end].to_owned();
+        if selected_source.len() > SOURCE_ANCHOR_SELECTION_BYTES {
+            return Err(AnchorError::SelectionTooLarge {
+                bytes: selected_source.len(),
+                limit: SOURCE_ANCHOR_SELECTION_BYTES,
+            });
+        }
+        let context = source_context(text, start, end);
+        Ok(Self {
+            relative_path: snapshot.relative_path.clone(),
+            original_revision: snapshot.revision.clone(),
+            range,
+            kind,
+            selected_source,
+            context,
+            original_file_identity: file_identity.clone(),
+        })
+    }
+
+    /// Captures a selection delivered as a checked UTF-16 WebKit range.
+    pub(crate) fn capture_utf16(
+        snapshot: &SourceSnapshot,
+        range: Utf16Range,
+        kind: AnchorKind,
+    ) -> Result<Self, AnchorError> {
+        Self::capture(
+            snapshot,
+            utf16_range_to_utf8(snapshot.source(), range)?,
+            kind,
+        )
+    }
+
+    /// Returns the original specification-relative file locator.
+    pub fn relative_path(&self) -> &str {
+        &self.relative_path
+    }
+    /// Returns the immutable revision digest from capture time.
+    pub fn original_revision(&self) -> &str {
+        &self.original_revision
+    }
+    /// Returns the exact original UTF-8 byte range.
+    pub const fn range(&self) -> Utf8Range {
+        self.range
+    }
+    /// Returns whether this anchor addresses a passage or complete diagram source.
+    pub const fn kind(&self) -> AnchorKind {
+        self.kind
+    }
+    /// Returns the exact selected source retained as original evidence.
+    pub fn selected_source(&self) -> &str {
+        &self.selected_source
+    }
+    /// Returns bounded original source context.
+    pub fn context(&self) -> &SourceContext {
+        &self.context
+    }
+
+    /// Resolves this anchor against a newly verified saved snapshot.
+    ///
+    /// Same-revision snapshots validate the original byte range directly. A
+    /// changed revision is searched for the exact selected bytes; more than one
+    /// match is always unattached, even when context differs. A single match must
+    /// retain both bounded context slices before it can attach.
+    pub(crate) fn resolve(&self, current: &SourceSnapshot) -> AnchorResolution {
+        let Some(file_identity) = current.file_identity.as_ref() else {
+            return AnchorResolution::Unattached(UnattachedReason::UnverifiedFileIdentity);
+        };
+        if file_identity != &self.original_file_identity {
+            return AnchorResolution::Unattached(UnattachedReason::DifferentFileIdentity);
+        }
+        let text = match str::from_utf8(&current.source) {
+            Ok(text) => text,
+            Err(_) => return AnchorResolution::Unattached(UnattachedReason::InvalidCurrentSource),
+        };
+        if current.revision == self.original_revision {
+            return match checked_nonempty_range(text, self.range) {
+                Ok((start, end))
+                    if &text.as_bytes()[start..end] == self.selected_source.as_bytes() =>
+                {
+                    AnchorResolution::Attached(AnchorAttachment {
+                        relative_path: current.relative_path.clone(),
+                        range: self.range,
+                        basis: AttachmentBasis::SameRevision,
+                    })
+                }
+                _ => AnchorResolution::Unattached(UnattachedReason::OriginalRangeInvalid),
+            };
+        }
+
+        let candidates = matching_ranges(text, self.selected_source.as_bytes());
+        match candidates.as_slice() {
+            [] => AnchorResolution::Unattached(UnattachedReason::RemovedContent),
+            [_first, _second, rest @ ..] => {
+                AnchorResolution::Unattached(UnattachedReason::DuplicateMatch {
+                    occurrences: rest.len() + 2,
+                })
+            }
+            [candidate] if !context_matches(text, *candidate, &self.context) => {
+                AnchorResolution::Unattached(UnattachedReason::ContextMismatch)
+            }
+            [candidate] => AnchorResolution::Attached(AnchorAttachment {
+                relative_path: current.relative_path.clone(),
+                range: *candidate,
+                basis: AttachmentBasis::UniqueChangedRevision,
+            }),
+        }
+    }
+}
+
+/// A conservative current attachment result that preserves the original anchor either way.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AnchorResolution {
+    Attached(AnchorAttachment),
+    Unattached(UnattachedReason),
+}
+
+/// A separately returned current attachment; it never replaces original anchor evidence.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AnchorAttachment {
+    relative_path: String,
+    range: Utf8Range,
+    basis: AttachmentBasis,
+}
+impl AnchorAttachment {
+    /// Returns the current verified relative file locator.
+    pub fn relative_path(&self) -> &str {
+        &self.relative_path
+    }
+    /// Returns the current verified UTF-8 byte range.
+    pub const fn range(&self) -> Utf8Range {
+        self.range
+    }
+    /// Returns the evidence basis used for this attachment.
+    pub const fn basis(&self) -> AttachmentBasis {
+        self.basis
+    }
+}
+
+/// Why a returned attachment refers to the current snapshot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AttachmentBasis {
+    SameRevision,
+    UniqueChangedRevision,
+}
+
+/// Explicit absence of a safe current attachment.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UnattachedReason {
+    UnverifiedFileIdentity,
+    DifferentFileIdentity,
+    InvalidCurrentSource,
+    OriginalRangeInvalid,
+    RemovedContent,
+    DuplicateMatch { occurrences: usize },
+    ContextMismatch,
+}
+
+/// Validation failures while constructing a source snapshot, range or anchor.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AnchorError {
+    InvalidRelativeLocator,
+    InvalidUtf8,
+    RevisionDigestMismatch { expected: String, actual: String },
+    UnverifiedSnapshot,
+    RangeReversed,
+    RangeOutOfBounds,
+    SplitUtf8Boundary,
+    EmptySelection,
+    SelectionTooLarge { bytes: usize, limit: usize },
+    Utf16RangeReversed,
+    Utf16OutOfBounds,
+    Utf16SurrogateBoundary,
+}
+impl fmt::Display for AnchorError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidRelativeLocator => {
+                formatter.write_str("invalid specification-relative source locator")
+            }
+            Self::InvalidUtf8 => formatter.write_str("source is not valid UTF-8"),
+            Self::RevisionDigestMismatch { expected, actual } => write!(
+                formatter,
+                "source revision digest mismatch: expected {expected}, got {actual}"
+            ),
+            Self::UnverifiedSnapshot => {
+                formatter.write_str("source snapshot identity is unverified")
+            }
+            Self::RangeReversed => formatter.write_str("UTF-8 range is reversed"),
+            Self::RangeOutOfBounds => formatter.write_str("UTF-8 range is outside the source"),
+            Self::SplitUtf8Boundary => formatter.write_str("UTF-8 range splits a character"),
+            Self::EmptySelection => formatter.write_str("source selection is empty"),
+            Self::SelectionTooLarge { bytes, limit } => {
+                write!(
+                    formatter,
+                    "source selection is {bytes} bytes; limit is {limit}"
+                )
+            }
+            Self::Utf16RangeReversed => formatter.write_str("UTF-16 range is reversed"),
+            Self::Utf16OutOfBounds => formatter.write_str("UTF-16 range is outside the source"),
+            Self::Utf16SurrogateBoundary => {
+                formatter.write_str("UTF-16 range splits a surrogate pair")
+            }
+        }
+    }
+}
+impl std::error::Error for AnchorError {}
+
+fn validate_relative_locator(value: &str) -> Result<String, AnchorError> {
+    if value.is_empty() || value.contains('\0') || value.contains('\\') {
+        return Err(AnchorError::InvalidRelativeLocator);
+    }
+    let path = Path::new(value);
+    if path.is_absolute()
+        || path
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err(AnchorError::InvalidRelativeLocator);
+    }
+    Ok(value.to_owned())
+}
+
+fn checked_nonempty_range(text: &str, range: Utf8Range) -> Result<(usize, usize), AnchorError> {
+    if range.start > range.end {
+        return Err(AnchorError::RangeReversed);
+    }
+    let start = usize::try_from(range.start).map_err(|_| AnchorError::RangeOutOfBounds)?;
+    let end = usize::try_from(range.end).map_err(|_| AnchorError::RangeOutOfBounds)?;
+    if end > text.len() {
+        return Err(AnchorError::RangeOutOfBounds);
+    }
+    if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+        return Err(AnchorError::SplitUtf8Boundary);
+    }
+    if start == end {
+        return Err(AnchorError::EmptySelection);
+    }
+    Ok((start, end))
+}
+
+fn source_context(text: &str, start: usize, end: usize) -> SourceContext {
+    let mut before_start = start.saturating_sub(SOURCE_ANCHOR_CONTEXT_BYTES);
+    while before_start < start && !text.is_char_boundary(before_start) {
+        before_start += 1;
+    }
+    let mut after_end = (end + SOURCE_ANCHOR_CONTEXT_BYTES).min(text.len());
+    while after_end > end && !text.is_char_boundary(after_end) {
+        after_end -= 1;
+    }
+    SourceContext {
+        before: text[before_start..start].to_owned(),
+        after: text[end..after_end].to_owned(),
+    }
+}
+
+fn matching_ranges(text: &str, selected: &[u8]) -> Vec<Utf8Range> {
+    if selected.is_empty() || selected.len() > text.len() {
+        return Vec::new();
+    }
+    let source = text.as_bytes();
+    let mut result = Vec::new();
+    for start in 0..=source.len() - selected.len() {
+        let end = start + selected.len();
+        if &source[start..end] == selected
+            && text.is_char_boundary(start)
+            && text.is_char_boundary(end)
+        {
+            result.push(Utf8Range::new(start as u64, end as u64));
+        }
+    }
+    result
+}
+
+fn context_matches(text: &str, candidate: Utf8Range, context: &SourceContext) -> bool {
+    let start = candidate.start as usize;
+    let end = candidate.end as usize;
+    let source = text.as_bytes();
+    let before = context.before.as_bytes();
+    let after = context.after.as_bytes();
+    start >= before.len()
+        && end
+            .checked_add(after.len())
+            .is_some_and(|limit| limit <= source.len())
+        && &source[start - before.len()..start] == before
+        && &source[end..end + after.len()] == after
+}
+
+fn utf16_offset_to_byte(text: &str, offset: u64) -> Result<usize, AnchorError> {
+    let mut units = 0_u64;
+    for (byte_index, character) in text.char_indices() {
+        if offset == units {
+            return Ok(byte_index);
+        }
+        let next = units
+            .checked_add(character.len_utf16() as u64)
+            .ok_or(AnchorError::Utf16OutOfBounds)?;
+        if offset < next {
+            return Err(if character.len_utf16() == 2 {
+                AnchorError::Utf16SurrogateBoundary
+            } else {
+                AnchorError::Utf16OutOfBounds
+            });
+        }
+        units = next;
+    }
+    if offset == units {
+        Ok(text.len())
+    } else {
+        Err(AnchorError::Utf16OutOfBounds)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn verified(path: &str, source: &str, identity: &str) -> SourceSnapshot {
+        SourceSnapshot::verified(
+            path,
+            &revision_digest(source.as_bytes()),
+            source.as_bytes(),
+            identity.to_owned(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn maps_utf16_without_rounding_surrogate_or_utf8_boundaries() {
+        let source = "a🚀é".as_bytes();
+
+        assert_eq!(
+            utf16_range_to_utf8(source, Utf16Range::new(1, 3)).unwrap(),
+            Utf8Range::new(1, 5)
+        );
+        assert_eq!(
+            utf16_range_to_utf8(source, Utf16Range::new(2, 3)),
+            Err(AnchorError::Utf16SurrogateBoundary)
+        );
+        assert_eq!(
+            utf16_range_to_utf8(source, Utf16Range::new(4, 5)),
+            Err(AnchorError::Utf16OutOfBounds)
+        );
+    }
+
+    #[test]
+    fn retains_original_evidence_and_attaches_only_one_identity_checked_match() {
+        let original_text = format!("{}selected{}", "a".repeat(300), "b".repeat(300));
+        let original = verified("requirements.md", &original_text, "7:11");
+        let start = original_text.find("selected").unwrap();
+        let anchor = SourceAnchor::capture(
+            &original,
+            Utf8Range::new(start as u64, (start + "selected".len()) as u64),
+            AnchorKind::Passage,
+        )
+        .unwrap();
+        let changed_text = format!("x{}selected{}y", "a".repeat(299), "b".repeat(299));
+        let changed = verified("renamed.md", &changed_text, "7:11");
+
+        let AnchorResolution::Attached(attachment) = anchor.resolve(&changed) else {
+            panic!("the unique identity-checked selection should remain attached")
+        };
+        assert_eq!(attachment.relative_path(), "renamed.md");
+        assert_eq!(attachment.basis(), AttachmentBasis::UniqueChangedRevision);
+        assert_eq!(anchor.relative_path(), "requirements.md");
+        assert_eq!(anchor.selected_source(), "selected");
+    }
+
+    #[test]
+    fn refuses_unverified_changed_identity_duplicate_and_removed_content() {
+        let source = "before selected after";
+        let original = verified("requirements.md", source, "7:11");
+        let start = source.find("selected").unwrap();
+        let anchor = SourceAnchor::capture(
+            &original,
+            Utf8Range::new(start as u64, (start + "selected".len()) as u64),
+            AnchorKind::Passage,
+        )
+        .unwrap();
+
+        let unverified = SourceSnapshot::unverified(
+            "requirements.md",
+            &revision_digest(source.as_bytes()),
+            source.as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(
+            anchor.resolve(&unverified),
+            AnchorResolution::Unattached(UnattachedReason::UnverifiedFileIdentity)
+        );
+        assert_eq!(
+            anchor.resolve(&verified("requirements.md", source, "8:12")),
+            AnchorResolution::Unattached(UnattachedReason::DifferentFileIdentity)
+        );
+        assert_eq!(
+            anchor.resolve(&verified(
+                "requirements.md",
+                "before selected after selected",
+                "7:11"
+            )),
+            AnchorResolution::Unattached(UnattachedReason::DuplicateMatch { occurrences: 2 })
+        );
+        assert_eq!(
+            anchor.resolve(&verified("requirements.md", "before removed after", "7:11")),
+            AnchorResolution::Unattached(UnattachedReason::RemovedContent)
+        );
+        assert_eq!(
+            SourceAnchor::capture(
+                &unverified,
+                Utf8Range::new(start as u64, (start + "selected".len()) as u64),
+                AnchorKind::Passage,
+            ),
+            Err(AnchorError::UnverifiedSnapshot)
+        );
+    }
+}

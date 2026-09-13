@@ -23,6 +23,7 @@ struct AddProjectSheet: View {
                         .focused($focusedField, equals: .path)
                         .accessibilityIdentifier("add-project-path")
                     Button("Choose…") { model.chooseProjectDirectory() }
+                        .buttonStyle(.bordered)
                 }
             }
             .formStyle(.grouped)
@@ -39,10 +40,12 @@ struct AddProjectSheet: View {
                 Button("Cancel", role: .cancel) {
                     dismiss()
                 }
+                .buttonStyle(.bordered)
                 .keyboardShortcut(.cancelAction)
                 Button("Add") {
                     Task { await model.addProject() }
                 }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(
                     model.isAddingProject
@@ -66,32 +69,37 @@ struct RootSettingsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Discovery Roots")
+            Text("Specification Locations")
                 .font(.title2.bold())
             if let draft = model.rootSettingsDraft {
-                Text("Peer Spec searches these folders inside **\(draft.projectLabel)**. Existing catalog entries remain visible if a scan fails.")
+                Text(draft.roots.isEmpty
+                     ? "Automatic discovery is disabled for **\(draft.projectLabel)**. Add a relative location to enable it."
+                     : "Peer Spec searches these locations inside **\(draft.projectLabel)**. Existing catalog entries remain visible if a scan fails.")
                     .foregroundStyle(.secondary)
 
                 List {
                     ForEach(draft.roots.indices, id: \.self) { index in
                         HStack {
-                            TextField("Relative folder", text: rootBinding(index))
+                            TextField("Relative location", text: rootBinding(index))
                                 .accessibilityIdentifier("discovery-root-\(index)")
                             Button {
                                 model.rootSettingsDraft?.roots.remove(at: index)
                             } label: {
                                 Image(systemName: "minus.circle")
                             }
-                            .buttonStyle(.plain)
-                            .help("Remove Root")
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help("Remove Location")
                             .accessibilityLabel("Remove \(draft.roots[index])")
                         }
                     }
                     Button {
                         model.rootSettingsDraft?.roots.append("")
                     } label: {
-                        Label("Add Root", systemImage: "plus")
+                        Label("Add Location", systemImage: "plus")
                     }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
                 .frame(minHeight: 180)
             }
@@ -106,8 +114,10 @@ struct RootSettingsSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
                 Button("Save") { Task { await model.saveRootSettings() } }
+                    .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(model.isSavingRoots || !hasValidRoots)
                     .accessibilityIdentifier("save-discovery-roots")
@@ -120,7 +130,7 @@ struct RootSettingsSheet: View {
 
     private var hasValidRoots: Bool {
         guard let roots = model.rootSettingsDraft?.roots else { return false }
-        return !roots.isEmpty && roots.allSatisfy {
+        return roots.allSatisfy {
             !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
@@ -144,12 +154,12 @@ struct NewSpecificationSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("New Specification")
+            Text("Add Specification")
                 .font(.title2.bold())
 
             Form {
                 Picker("Project", selection: creationBinding(\.projectID)) {
-                    ForEach(model.catalog?.projects ?? [], id: \.id) { project in
+                    ForEach(model.catalog?.projects.filter { !$0.roots.isEmpty } ?? [], id: \.id) { project in
                         Text(project.label).tag(project.id)
                     }
                 }
@@ -160,7 +170,7 @@ struct NewSpecificationSheet: View {
                     }
                 }
 
-                Picker("Discovery Root", selection: creationBinding(\.root)) {
+                Picker("Location", selection: creationBinding(\.root)) {
                     ForEach(model.rootsForCreationProject(), id: \.self) { root in
                         Text(root).tag(root)
                     }
@@ -170,7 +180,7 @@ struct NewSpecificationSheet: View {
                     .focused($focusedField, equals: .title)
                     .accessibilityIdentifier("new-specification-title")
 
-                TextField("Folder", text: creationBinding(\.folder))
+                TextField("Name", text: creationBinding(\.folder))
                     .focused($focusedField, equals: .folder)
                     .accessibilityIdentifier("new-specification-folder")
             }
@@ -197,7 +207,7 @@ struct NewSpecificationSheet: View {
                             }
                         }
                     } else {
-                        Text("Enter a folder name to preview the exact destination before creating files.")
+                        Text("Enter a name to preview the exact destination before creating the specification.")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -215,8 +225,10 @@ struct NewSpecificationSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
                 Button("Create") { Task { await model.createSpecification() } }
+                    .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!model.canCreateSpecification)
                     .accessibilityIdentifier("new-specification-submit")

@@ -101,7 +101,7 @@ aside[role="note"], .diagram-error, .diagram-limit {
   overflow: auto;
   border: 1px solid color-mix(in srgb, CanvasText 16%, transparent);
   border-radius: 7px;
-  background: #ffffff;
+  background: Canvas;
 }
 
 .mermaid-diagram svg {
