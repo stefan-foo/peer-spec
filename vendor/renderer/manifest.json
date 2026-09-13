@@ -1,0 +1,23 @@
+{
+  "purpose": "Peer Spec packaged WKWebView presentation resources",
+  "source": "Audited M0 dependency tree at /private/tmp/peer-spec-m0-dependencies and packaged resources at /private/tmp/peer-spec-m0-renderer",
+  "versions": {
+    "mermaid": "11.17.2",
+    "dompurify": "3.4.15",
+    "highlight.js": "11.12.0"
+  },
+  "resources": {
+    "vendor/dompurify.js": "979b6c28df92881a36009de0bda1e866bee043ad69d36e54509e7210723d9af4",
+    "vendor/highlight.css": "603240e9a7c78cbb006986228155c433b14ac61236805eaa79bfeb96d3c73f75",
+    "vendor/highlight.swift.bundle.js": "5c94980e4b4fe4a96d1aba6911d65c0ce72ac8fa5c3113f152fa4c6a3e9863df",
+    "vendor/mermaid.js": "cd38f56d0c20c6616970b40d2089d3cbd3879dcc5b6e313d69b9bd20ea58dad6"
+  },
+  "licenses": {
+    "mermaid": "licenses/mermaid-LICENSE",
+    "dompurify": ["licenses/dompurify-LICENSE", "licenses/dompurify-LICENSE-MPL"],
+    "highlight.js": "licenses/highlight.js-LICENSE",
+    "mermaid-transitive-elkjs": "licenses/elkjs-LICENSE",
+    "mermaid-transitive-khroma": "licenses/khroma-license"
+  },
+  "network": "All runtime resources are local; the build does not download Node packages or run a Node sidecar."
+}
