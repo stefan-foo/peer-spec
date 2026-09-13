@@ -142,15 +142,22 @@ pub(crate) fn add_project(
     label: &str,
 ) -> Result<String, WorkbenchError> {
     let (path, identity) = files::canonical_directory(Path::new(path))?;
-    if let Some(id) = store
+    let path_text = files::path_string(&path)?;
+    if let Some((id, recorded_path)) = store
         .connection
         .query_row(
-            "SELECT id FROM projects WHERE identity=?",
+            "SELECT id,path FROM projects WHERE identity=?",
             [&identity],
-            |r| r.get::<_, String>(0),
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
         )
         .optional()?
     {
+        if recorded_path != path_text {
+            store.connection.execute(
+                "UPDATE projects SET path=?1 WHERE id=?2",
+                params![path_text, id],
+            )?;
+        }
         return Ok(id);
     }
     let count: i64 = store
@@ -168,7 +175,7 @@ pub(crate) fn add_project(
         ));
     }
     let id = uuid::Uuid::new_v4().to_string();
-    store.connection.execute("INSERT INTO projects(id,identity,path,label,roots,ordinal) VALUES(?1,?2,?3,?4,?5,COALESCE((SELECT MAX(ordinal)+1 FROM projects),0))",params![id,identity,files::path_string(&path)?,label,"[\".specs\",\"specs\"]"])?;
+    store.connection.execute("INSERT INTO projects(id,identity,path,label,roots,ordinal) VALUES(?1,?2,?3,?4,?5,COALESCE((SELECT MAX(ordinal)+1 FROM projects),0))",params![id,identity,path_text,label,"[\".specs\",\"specs\"]"])?;
     Ok(id)
 }
 /// A completed discovery pass that has not changed durable catalog state yet.
