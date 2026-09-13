@@ -1,0 +1,5 @@
+isolated UniFFI generator Cargo.lock
+registry_packages=80
+queries_returned=80
+packages_with_advisories=[]
+missing_license_expressions=[]
