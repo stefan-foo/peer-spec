@@ -1,18 +1,20 @@
 import SwiftUI
 
-/// Hosts the native project tree, document list and active reader in one window.
+/// Hosts the native project tree and active reader in one window.
 struct WorkbenchView: View {
     @ObservedObject var model: WorkbenchViewModel
 
     var body: some View {
         NavigationSplitView {
             CatalogSidebar(model: model)
-                .navigationSplitViewColumnWidth(min: 230, ideal: 290, max: 420)
-        } content: {
-            DocumentColumn(model: model)
-                .navigationSplitViewColumnWidth(min: 220, ideal: 280, max: 420)
+                .navigationSplitViewColumnWidth(min: 250, ideal: 310, max: 440)
         } detail: {
-            ReaderDetail(model: model)
+            if model.isChatVisible, let specification = model.selectedSpecification,
+               let conversations = model.conversations {
+                ConversationsView(workspace: conversations, specificationID: specification.id)
+            } else {
+                WorkbenchDetail(model: model)
+            }
         }
         .toolbar { toolbar }
         .sheet(isPresented: $model.isShowingAddProject) {
@@ -36,6 +38,10 @@ struct WorkbenchView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
+            Toggle("Chat", isOn: $model.isChatVisible)
+                .disabled(model.selectedSpecification == nil)
+                .help("Show saved chats for this specification")
+
             Button {
                 model.showAddProject()
             } label: {
@@ -55,10 +61,10 @@ struct WorkbenchView: View {
             Button {
                 model.showCreation()
             } label: {
-                Label("New Specification", systemImage: "doc.badge.plus")
+                Label("Add Specification", systemImage: "doc.badge.plus")
             }
-            .help("New Specification")
-            .disabled(model.catalog?.projects.isEmpty != false)
+            .help("Add Specification")
+            .disabled(!model.canStartCreation)
             .accessibilityIdentifier("new-specification")
 
             Button {
@@ -119,11 +125,15 @@ private struct CatalogSidebar: View {
                     Label(model.query.isEmpty ? "No Projects" : "No Matches", systemImage: "folder")
                 } description: {
                     Text(model.query.isEmpty
-                         ? "Add a project or open a specification folder to begin."
+                         ? "Add a project or open a specification to begin."
                          : "The current scope has no matching projects or specifications.")
                 } actions: {
                     if model.query.isEmpty {
                         Button("Add Project…") { model.showAddProject() }
+                            .buttonStyle(.borderedProminent)
+                    } else {
+                        Button("Clear Search") { model.setSearchQuery("") }
+                            .buttonStyle(.bordered)
                     }
                 }
             } else {
@@ -140,8 +150,7 @@ private struct CatalogSidebar: View {
                         if !catalog.standaloneSpecs.isEmpty {
                             Section("Opened Specifications") {
                                 ForEach(catalog.standaloneSpecs, id: \.id) { specification in
-                                    SpecificationLabel(specification: specification)
-                                        .tag(CatalogSelection.specification(specification.id))
+                                    SpecificationTreeRow(model: model, specification: specification)
                                 }
                             }
                         }
@@ -176,8 +185,7 @@ private struct ProjectTreeRow: View {
     var body: some View {
         DisclosureGroup(isExpanded: isExpanded) {
             ForEach(project.specifications, id: \.id) { specification in
-                SpecificationLabel(specification: specification)
-                    .tag(CatalogSelection.specification(specification.id))
+                SpecificationTreeRow(model: model, specification: specification)
             }
             ForEach(Array(project.warnings.enumerated()), id: \.offset) { _, warning in
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
@@ -188,13 +196,91 @@ private struct ProjectTreeRow: View {
         } label: {
             Label(project.label, systemImage: "folder")
                 .contextMenu {
-                    Button("New Specification…") { model.showCreation(for: project) }
-                    Button("Discovery Roots…") { model.showRootSettings(for: project) }
+                    Button("Add Specification…") { model.showCreation(for: project) }
+                        .disabled(project.roots.isEmpty)
+                    Button(project.roots.isEmpty ? "Configure Specification Locations…" : "Specification Locations…") {
+                        model.showRootSettings(for: project)
+                    }
                     Divider()
                     Button("Refresh") { model.select(.project(project.id)); model.refreshSelectedProject() }
                 }
         }
         .tag(CatalogSelection.project(project.id))
+    }
+}
+
+/// Expands the active specification's files directly below its catalog row.
+private struct SpecificationTreeRow: View {
+    @ObservedObject var model: WorkbenchViewModel
+    let specification: SpecificationRow
+
+    private var isExpanded: Binding<Bool> {
+        Binding(
+            get: { model.expandedSpecificationIDs.contains(specification.id) },
+            set: { expanded in
+                model.setSpecificationExpanded(specification.id, expanded: expanded)
+            }
+        )
+    }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: isExpanded) {
+            if model.selectedSpecification?.id == specification.id {
+                if model.isLoadingDocuments && model.documents.isEmpty {
+                    ProgressView("Loading files…")
+                        .controlSize(.small)
+                } else if model.documents.isEmpty {
+                    Label(
+                        model.documentFailure ?? "No supported files",
+                        systemImage: "doc"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                } else {
+                    ForEach(model.documents, id: \.relativePath) { document in
+                        DocumentTreeLabel(document: document)
+                            .tag(CatalogSelection.document(
+                                specificationID: specification.id,
+                                relativePath: document.relativePath
+                            ))
+                    }
+                }
+            }
+        } label: {
+            SpecificationLabel(specification: specification)
+        }
+        .tag(CatalogSelection.specification(specification.id))
+    }
+}
+
+/// Presents one source inventory entry as a native sidebar row.
+private struct DocumentTreeLabel: View {
+    let document: DocumentEntry
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(document.title)
+                if document.title != document.relativePath {
+                    Text(document.relativePath)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        } icon: {
+            Image(systemName: icon)
+                .foregroundStyle(.secondary)
+        }
+        .help("\(document.relativePath) · \(ByteCountFormatter.string(fromByteCount: Int64(document.size), countStyle: .file))")
+    }
+
+    private var icon: String {
+        switch document.kind {
+        case .markdown: "doc.richtext"
+        case .image: "photo"
+        case .unsupported: "questionmark.square.dashed"
+        }
     }
 }
 

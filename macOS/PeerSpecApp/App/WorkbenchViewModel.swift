@@ -5,6 +5,7 @@ import Foundation
 enum CatalogSelection: Hashable {
     case project(String)
     case specification(String)
+    case document(specificationID: String, relativePath: String)
 }
 
 /// Selects the catalog field searched by the Rust workbench.
@@ -42,6 +43,33 @@ struct DocumentKey: Hashable {
 struct ReaderPositionKey: Hashable {
     let document: DocumentKey
     let mode: ReaderMode
+}
+
+/// Carries a validated DOM target and a unique identity so repeated outline actions remain observable.
+struct OutlineRequest: Equatable {
+    let id: UInt64
+    let anchor: String
+
+    init?(id: UInt64, anchor: String) {
+        guard Self.isValid(anchor) else { return nil }
+        self.id = id
+        self.anchor = anchor
+    }
+
+    private static func isValid(_ anchor: String) -> Bool {
+        if anchor.hasPrefix("h-") {
+            let offset = anchor.dropFirst(2)
+            return !offset.isEmpty
+                && offset.count <= 20
+                && offset.allSatisfy { $0.isASCII && $0.isNumber }
+        }
+        guard anchor.hasPrefix("md-") else { return false }
+        let slug = anchor.dropFirst(3)
+        guard !slug.isEmpty, slug.utf8.count <= 4_096 else { return false }
+        return slug.unicodeScalars.allSatisfy {
+            CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-"
+        }
+    }
 }
 
 /// User-editable Add project input, retained if validation or persistence fails.
@@ -132,8 +160,9 @@ final class WorkbenchViewModel: ObservableObject {
     @Published var searchScope: CatalogSearchScope = .all
     @Published var readerMode: ReaderMode = .read
     @Published var expandedProjectIDs: Set<String> = []
-    @Published var isOutlineVisible = true
-    @Published var requestedOutlineAnchor: String?
+    @Published var expandedSpecificationIDs: Set<String> = []
+    @Published var isOutlineVisible = false
+    @Published var requestedOutline: OutlineRequest?
     @Published var alert: WorkbenchAlert?
 
     @Published var isShowingAddProject = false
@@ -152,6 +181,8 @@ final class WorkbenchViewModel: ObservableObject {
     @Published private(set) var isPreviewingCreation = false
     @Published private(set) var isCreatingSpecification = false
 
+    @Published private(set) var conversations: ConversationWorkspace?
+    @Published var isChatVisible = false
     private var workbench: Workbench?
     private let dataDirectoryPath: String?
     private var isStarting = false
@@ -163,6 +194,7 @@ final class WorkbenchViewModel: ObservableObject {
     private var documentListGeneration: UInt64 = 0
     private(set) var documentGeneration: UInt64 = 0
     private var creationGeneration: UInt64 = 0
+    private var outlineRequestID: UInt64 = 0
     private var selectedDocumentBySpecification: [String: String] = [:]
     private var readerModeByDocument: [DocumentKey: ReaderMode] = [:]
     private var readingPositions: [ReaderPositionKey: CGPoint] = [:]
@@ -171,6 +203,9 @@ final class WorkbenchViewModel: ObservableObject {
 
     private lazy var projectWatches = ProjectWatchSet { [weak self] projectID in
         self?.refreshProjectAfterFileEvent(projectID: projectID)
+    }
+    private lazy var standaloneSpecificationWatch = StandaloneSpecificationWatchSet { [weak self] specificationID in
+        self?.refreshStandaloneSpecificationAfterFileEvent(specificationID: specificationID)
     }
 
     init(
@@ -206,13 +241,21 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     var selectedSpecification: SpecificationRow? {
-        guard case let .specification(id) = selection else { return nil }
-        return specification(id: id)
+        switch selection {
+        case let .specification(id), let .document(id, _):
+            return specification(id: id)
+        case .project, .none:
+            return nil
+        }
     }
 
     var selectedDocument: DocumentEntry? {
         guard let selectedDocumentPath else { return nil }
         return documents.first { $0.relativePath == selectedDocumentPath }
+    }
+
+    var canStartCreation: Bool {
+        catalog?.projects.contains(where: { !$0.roots.isEmpty }) == true
     }
 
     var canCreateSpecification: Bool {
@@ -233,6 +276,7 @@ final class WorkbenchViewModel: ObservableObject {
             let startedWorkbench = try await Workbench(dataDirectory: dataDirectoryPath)
             try Task.checkCancellation()
             workbench = startedWorkbench
+            conversations = ConversationWorkspace(workbench: startedWorkbench)
             await reloadCatalog()
             await refreshRegisteredProjects()
         } catch is CancellationError {
@@ -273,14 +317,30 @@ final class WorkbenchViewModel: ObservableObject {
 
     func select(_ newSelection: CatalogSelection?) {
         guard selection != newSelection else { return }
+        let previousSpecificationID = selectedSpecification?.id
         selection = newSelection
-        requestedOutlineAnchor = nil
+        standaloneSpecificationWatch.replaceSpecification(selectedSpecification)
+        requestedOutline = nil
         switch newSelection {
         case let .specification(id):
-            loadDocuments(specificationID: id)
+            expandedSpecificationIDs.insert(id)
+            if previousSpecificationID != id {
+                loadDocuments(specificationID: id)
+            }
+        case let .document(specificationID, relativePath):
+            expandedSpecificationIDs.insert(specificationID)
+            selectedDocumentBySpecification[specificationID] = relativePath
+            if previousSpecificationID == specificationID,
+               documents.contains(where: { $0.relativePath == relativePath }) {
+                activateDocument(specificationID: specificationID, relativePath: relativePath)
+            } else {
+                loadDocuments(specificationID: specificationID)
+            }
         case .project, .none:
             documentListTask?.cancel()
             documentTask?.cancel()
+            documentListGeneration &+= 1
+            documentGeneration &+= 1
             documents = []
             selectedDocumentPath = nil
             documentSnapshot = nil
@@ -292,13 +352,18 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     func selectDocument(path: String?) {
+        guard let specification = selectedSpecification else { return }
+        if let path {
+            selection = .document(specificationID: specification.id, relativePath: path)
+            expandedSpecificationIDs.insert(specification.id)
+        }
         guard selectedDocumentPath != path else { return }
         selectedDocumentPath = path
         documentSnapshot = nil
         selectedAsset = nil
         documentFailure = nil
-        requestedOutlineAnchor = nil
-        guard let specification = selectedSpecification, let path else {
+        requestedOutline = nil
+        guard let path else {
             documentTask?.cancel()
             documentGeneration &+= 1
             isLoadingDocument = false
@@ -308,6 +373,17 @@ final class WorkbenchViewModel: ObservableObject {
         let key = DocumentKey(specificationID: specification.id, relativePath: path)
         readerMode = readerModeByDocument[key] ?? .read
         loadDocument(specificationID: specification.id, relativePath: path)
+    }
+
+    func setSpecificationExpanded(_ specificationID: String, expanded: Bool) {
+        if expanded {
+            expandedSpecificationIDs.insert(specificationID)
+            if selectedSpecification?.id != specificationID {
+                select(.specification(specificationID))
+            }
+        } else {
+            expandedSpecificationIDs.remove(specificationID)
+        }
     }
 
     func setReaderMode(_ mode: ReaderMode) {
@@ -454,11 +530,20 @@ final class WorkbenchViewModel: ObservableObject {
         isSavingRoots = false
     }
 
-    func showCreation(for project: ProjectRow? = nil) {
-        guard let chosenProject = project ?? selectedProject ?? catalog?.projects.first else {
+    func showCreation(for preferredProject: ProjectRow? = nil) {
+        let selectedSpecificationProject = selectedSpecification?.projectId.flatMap { project(id: $0) }
+        if let selected = preferredProject ?? selectedProject ?? selectedSpecificationProject,
+           selected.roots.isEmpty {
+            showRootSettings(for: selected)
+            return
+        }
+        guard let chosenProject = preferredProject
+            ?? selectedProject
+            ?? selectedSpecificationProject
+            ?? catalog?.projects.first(where: { !$0.roots.isEmpty }) else {
             alert = WorkbenchAlert(
-                title: "Add a Project First",
-                message: "A new specification needs a project and one configured discovery root."
+                title: "Configure Specification Locations",
+                message: "Add Specification is unavailable while every project has discovery disabled. Open Specification remains available."
             )
             return
         }
@@ -516,6 +601,7 @@ final class WorkbenchViewModel: ObservableObject {
         switch selection {
         case let .project(id): projectID = id
         case let .specification(id): projectID = specification(id: id)?.projectId
+        case let .document(specificationID, _): projectID = specification(id: specificationID)?.projectId
         case .none: projectID = nil
         }
         guard let projectID else { return }
@@ -523,8 +609,15 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     func requestOutline(_ entry: OutlineEntry) {
+        guard documentSnapshot?.outline.contains(where: { $0.anchor == entry.anchor }) == true else {
+            alert = WorkbenchAlert(
+                title: "Outline Location Unavailable",
+                message: "The selected heading no longer belongs to the active document."
+            )
+            return
+        }
         setReaderMode(.read)
-        requestedOutlineAnchor = entry.anchor
+        issueOutlineRequest(anchor: entry.anchor)
     }
 
     func openDocumentLink(relativePath: String, fragment: String?, generation: UInt64) {
@@ -538,8 +631,20 @@ final class WorkbenchViewModel: ObservableObject {
         }
         selectDocument(path: relativePath)
         if let fragment, !fragment.isEmpty {
-            requestedOutlineAnchor = fragment
+            issueOutlineRequest(anchor: fragment)
         }
+    }
+
+    private func issueOutlineRequest(anchor: String) {
+        outlineRequestID &+= 1
+        guard let request = OutlineRequest(id: outlineRequestID, anchor: anchor) else {
+            alert = WorkbenchAlert(
+                title: "Outline Location Unavailable",
+                message: "The document link contains an invalid heading location."
+            )
+            return
+        }
+        requestedOutline = request
     }
 
     func loadCapturedAsset(resourceID: String, generation: UInt64) async throws -> AssetData {
@@ -567,6 +672,7 @@ final class WorkbenchViewModel: ObservableObject {
             expandedProjectIDs.formUnion(snapshot.projects.map(\.id))
         }
         projectWatches.replaceProjects(snapshot.projects)
+        standaloneSpecificationWatch.replaceSpecification(selectedSpecification)
         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             visibleCatalog = snapshot
         } else {
@@ -613,6 +719,7 @@ final class WorkbenchViewModel: ObservableObject {
         documentListTask?.cancel()
         documentTask?.cancel()
         documentListGeneration &+= 1
+        documentGeneration &+= 1
         let generation = documentListGeneration
         documents = []
         selectedDocumentPath = selectedDocumentBySpecification[specificationID]
@@ -620,6 +727,7 @@ final class WorkbenchViewModel: ObservableObject {
         selectedAsset = nil
         documentFailure = nil
         isLoadingDocuments = true
+        isLoadingDocument = false
         guard let workbench else { return }
         documentListTask = Task {
             do {
@@ -629,8 +737,8 @@ final class WorkbenchViewModel: ObservableObject {
                 isLoadingDocuments = false
                 let preferred = selectedDocumentBySpecification[specificationID]
                 if let preferred, entries.contains(where: { $0.relativePath == preferred }) {
-                    selectedDocumentPath = preferred
-                    loadDocument(specificationID: specificationID, relativePath: preferred)
+                    selection = .document(specificationID: specificationID, relativePath: preferred)
+                    activateDocument(specificationID: specificationID, relativePath: preferred)
                 } else if let preferred {
                     selectedDocumentPath = preferred
                     documentFailure = "The selected document is no longer available at \(preferred)."
@@ -645,6 +753,21 @@ final class WorkbenchViewModel: ObservableObject {
                 documentFailure = Self.describe(error)
             }
         }
+    }
+
+    private func activateDocument(specificationID: String, relativePath: String) {
+        guard selectedDocumentPath != relativePath || documentSnapshot == nil && selectedAsset == nil else {
+            return
+        }
+        selectedDocumentPath = relativePath
+        documentSnapshot = nil
+        selectedAsset = nil
+        documentFailure = nil
+        requestedOutline = nil
+        selectedDocumentBySpecification[specificationID] = relativePath
+        let key = DocumentKey(specificationID: specificationID, relativePath: relativePath)
+        readerMode = readerModeByDocument[key] ?? .read
+        loadDocument(specificationID: specificationID, relativePath: relativePath)
     }
 
     private func loadDocument(specificationID: String, relativePath: String) {
@@ -738,8 +861,9 @@ final class WorkbenchViewModel: ObservableObject {
                 let snapshot = try await workbench.refreshProject(projectId: projectID)
                 guard refreshGenerations[projectID] == generation, !Task.isCancelled else { return }
                 acceptCatalog(snapshot)
-                if case let .specification(specificationID) = selection,
-                   specification(id: specificationID)?.projectId == projectID {
+                if let selectedSpecification,
+                   selectedSpecification.projectId == projectID {
+                    let specificationID = selectedSpecification.id
                     loadDocuments(specificationID: specificationID)
                 }
             } catch is CancellationError {
@@ -755,6 +879,11 @@ final class WorkbenchViewModel: ObservableObject {
 
     private func refreshProjectAfterFileEvent(projectID: String) {
         startProjectRefresh(projectID: projectID)
+    }
+
+    private func refreshStandaloneSpecificationAfterFileEvent(specificationID: String) {
+        guard selectedSpecification?.id == specificationID else { return }
+        loadDocuments(specificationID: specificationID)
     }
 
     private func project(id: String) -> ProjectRow? {

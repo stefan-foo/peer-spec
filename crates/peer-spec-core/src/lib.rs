@@ -1,7 +1,9 @@
 //! Peer Spec's reusable workbench: catalog, exact files, persistence and document presentation.
 //! Native clients own view state. Serialized commands own all durable/catalog state in this crate.
+pub mod anchors;
 mod cancellation;
 mod catalog;
+pub mod conversations;
 mod creation;
 pub mod domain;
 mod files;
@@ -333,6 +335,102 @@ impl Workbench {
             cancellation,
         )
     }
+    /// Captures immutable evidence only if saved bytes still match the displayed revision.
+    pub fn capture_source_anchor(
+        &self,
+        specification_id: &str,
+        relative_path: &str,
+        expected_revision: &str,
+        range: anchors::Utf8Range,
+        kind: anchors::AnchorKind,
+    ) -> Result<anchors::SourceAnchor, WorkbenchError> {
+        let snapshot = self.source_snapshot_with_cancellation(
+            specification_id,
+            relative_path,
+            &Cancellation::new(),
+        )?;
+        snapshot
+            .require_revision(expected_revision)
+            .map_err(anchor_error)?;
+        anchors::SourceAnchor::capture(&snapshot, range, kind).map_err(anchor_error)
+    }
+    /// Converts UTF-16 coordinates in the exact displayed source after checking its saved revision.
+    pub fn capture_source_anchor_utf16(
+        &self,
+        specification_id: &str,
+        relative_path: &str,
+        expected_revision: &str,
+        range: anchors::Utf16Range,
+        kind: anchors::AnchorKind,
+    ) -> Result<anchors::SourceAnchor, WorkbenchError> {
+        let snapshot = self.source_snapshot_with_cancellation(
+            specification_id,
+            relative_path,
+            &Cancellation::new(),
+        )?;
+        snapshot
+            .require_revision(expected_revision)
+            .map_err(anchor_error)?;
+        anchors::SourceAnchor::capture_utf16(&snapshot, range, kind).map_err(anchor_error)
+    }
+    /// Resolves an anchor only against a current saved file with the original filesystem identity.
+    pub fn resolve_source_anchor(
+        &self,
+        specification_id: &str,
+        current_relative_path: &str,
+        anchor: &anchors::SourceAnchor,
+    ) -> Result<anchors::AnchorResolution, WorkbenchError> {
+        let snapshot = self.source_snapshot_with_cancellation(
+            specification_id,
+            current_relative_path,
+            &Cancellation::new(),
+        )?;
+        Ok(anchor.resolve(&snapshot))
+    }
+    fn source_snapshot_with_cancellation(
+        &self,
+        specification_id: &str,
+        relative_path: &str,
+        cancellation: &Cancellation,
+    ) -> Result<anchors::SourceSnapshot, WorkbenchError> {
+        cancellation.check()?;
+        if !matches!(files::kind(relative_path), DocumentKind::Markdown) {
+            return Err(WorkbenchError::InvalidInput(
+                "Discussion anchors require a supported Markdown source file.".into(),
+            ));
+        }
+        let (row, expected) = {
+            let state = self.state()?;
+            (
+                specification(&state, specification_id)?,
+                state.store.spec_identity(specification_id)?,
+            )
+        };
+        let root = files::open_root(Path::new(&row.path), Some(&expected))?;
+        let path = files::relative_path(relative_path)?;
+        if !files::inventory_with_cancellation(&root, cancellation)?
+            .iter()
+            .any(|entry| entry.relative == relative_path)
+        {
+            return Err(WorkbenchError::Unavailable(
+                "The anchor source is outside this specification inventory.".into(),
+            ));
+        }
+        let verified = files::read_verified_file_with_cancellation(
+            &root,
+            &path,
+            files::TEXT_LIMIT,
+            cancellation,
+        )?;
+        let revision = files::digest(&verified.bytes);
+        anchors::SourceSnapshot::verified(
+            relative_path,
+            &revision,
+            &verified.bytes,
+            verified.identity,
+        )
+        .map_err(anchor_error)
+    }
     pub fn read_asset(
         &self,
         specification_id: &str,
@@ -394,6 +492,15 @@ fn specification(state: &State, id: &str) -> Result<SpecificationRow, WorkbenchE
         .ok_or_else(|| {
             WorkbenchError::Unavailable("The specification is no longer registered.".into())
         })
+}
+
+fn anchor_error(error: anchors::AnchorError) -> WorkbenchError {
+    match error {
+        anchors::AnchorError::RevisionDigestMismatch { .. } => {
+            WorkbenchError::Conflict(error.to_string())
+        }
+        _ => WorkbenchError::InvalidInput(error.to_string()),
+    }
 }
 fn reload(state: &mut State) -> Result<(), WorkbenchError> {
     let previous: HashMap<_, _> = state

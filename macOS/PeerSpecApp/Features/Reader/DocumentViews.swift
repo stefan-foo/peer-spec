@@ -1,38 +1,47 @@
 import AppKit
 import SwiftUI
 
-/// Shows the active specification's supported document inventory in the middle column.
-struct DocumentColumn: View {
+/// Chooses the native project summary, unavailable-spec repair, or active reader detail.
+struct WorkbenchDetail: View {
     @ObservedObject var model: WorkbenchViewModel
 
     var body: some View {
-        Group {
-            if let project = model.selectedProject {
-                projectOverview(project)
-            } else if let specification = model.selectedSpecification {
-                documentList(specification)
-            } else {
-                ContentUnavailableView(
-                    "Choose a Project or Specification",
-                    systemImage: "sidebar.left",
-                    description: Text("Select a specification to browse its files.")
-                )
-            }
+        if let project = model.selectedProject {
+            ProjectOverview(model: model, project: project)
+        } else if let specification = model.selectedSpecification,
+                  !specification.available {
+            UnavailableSpecificationDetail(model: model, specification: specification)
+        } else {
+            ReaderDetail(model: model)
         }
-        .navigationTitle(model.selectedSpecification?.title ?? model.selectedProject?.label ?? "Documents")
     }
+}
 
-    private func projectOverview(_ project: ProjectRow) -> some View {
+/// Summarizes the selected project without occupying a permanent navigation column.
+private struct ProjectOverview: View {
+    @ObservedObject var model: WorkbenchViewModel
+    let project: ProjectRow
+
+    var body: some View {
         List {
             Section("Project") {
                 LabeledContent("Folder", value: project.path)
                 LabeledContent("Specifications", value: String(project.specifications.count))
             }
-            Section("Discovery Roots") {
-                ForEach(project.roots, id: \.self) { root in
-                    Label(root, systemImage: "folder")
+            Section("Specification Locations") {
+                if project.roots.isEmpty {
+                    Label("Automatic discovery is off", systemImage: "pause.circle")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(project.roots, id: \.self) { root in
+                        Label(root, systemImage: "folder")
+                    }
                 }
-                Button("Edit Roots…") { model.showRootSettings(for: project) }
+                Button(project.roots.isEmpty ? "Configure Locations…" : "Edit Locations…") {
+                    model.showRootSettings(for: project)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
             if !project.warnings.isEmpty {
                 Section("Needs Attention") {
@@ -44,65 +53,33 @@ struct DocumentColumn: View {
                 }
             }
         }
+        .navigationTitle(project.label)
         .accessibilityIdentifier("project-overview")
     }
+}
 
-    @ViewBuilder
-    private func documentList(_ specification: SpecificationRow) -> some View {
-        if !specification.available {
-            ContentUnavailableView {
-                Label("Specification Unavailable", systemImage: "doc.badge.ellipsis")
-            } description: {
-                Text(specification.path)
-                    .textSelection(.enabled)
-            } actions: {
-                Button("Locate…") { model.chooseAndRepairSpecification(specification) }
-                    .accessibilityIdentifier("locate-specification")
-                if let projectID = specification.projectId,
-                   let project = model.catalog?.projects.first(where: { $0.id == projectID }) {
-                    Button("Review Discovery Roots…") { model.showRootSettings(for: project) }
-                }
-            }
-        } else if model.isLoadingDocuments && model.documents.isEmpty {
-            ProgressView("Loading documents…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if model.documents.isEmpty {
-            ContentUnavailableView(
-                "No Supported Documents",
-                systemImage: "doc",
-                description: Text(model.documentFailure ?? "This specification has no supported files.")
-            )
-        } else {
-            List(selection: Binding(
-                get: { model.selectedDocumentPath },
-                set: { value in model.selectDocument(path: value) }
-            )) {
-                ForEach(model.documents, id: \.relativePath) { document in
-                    Label {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(document.title)
-                            Text(document.relativePath)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    } icon: {
-                        Image(systemName: icon(for: document.kind))
-                    }
-                    .tag(document.relativePath)
-                    .help("\(document.relativePath) · \(ByteCountFormatter.string(fromByteCount: Int64(document.size), countStyle: .file))")
-                }
-            }
-            .accessibilityIdentifier("document-list")
-        }
-    }
+/// Keeps locate and discovery repair actions available for retained missing specifications.
+private struct UnavailableSpecificationDetail: View {
+    @ObservedObject var model: WorkbenchViewModel
+    let specification: SpecificationRow
 
-    private func icon(for kind: DocumentKind) -> String {
-        switch kind {
-        case .markdown: "doc.richtext"
-        case .image: "photo"
-        case .unsupported: "questionmark.square.dashed"
+    var body: some View {
+        ContentUnavailableView {
+            Label("Specification Unavailable", systemImage: "doc.badge.ellipsis")
+        } description: {
+            Text(specification.path)
+                .textSelection(.enabled)
+        } actions: {
+            Button("Locate…") { model.chooseAndRepairSpecification(specification) }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("locate-specification")
+            if let projectID = specification.projectId,
+               let project = model.catalog?.projects.first(where: { $0.id == projectID }) {
+                Button("Review Specification Locations…") { model.showRootSettings(for: project) }
+                    .buttonStyle(.bordered)
+            }
         }
+        .navigationTitle(specification.title)
     }
 }
 
@@ -112,7 +89,15 @@ struct ReaderDetail: View {
 
     var body: some View {
         Group {
-            if model.isLoadingDocument {
+            if model.isLoadingDocuments && model.documents.isEmpty {
+                ProgressView("Loading files…")
+            } else if model.documents.isEmpty, let specification = model.selectedSpecification {
+                ContentUnavailableView(
+                    "No Supported Documents",
+                    systemImage: "doc",
+                    description: Text(model.documentFailure ?? "\(specification.title) has no supported files.")
+                )
+            } else if model.isLoadingDocument {
                 ProgressView("Loading document…")
             } else if let failure = model.documentFailure {
                 ContentUnavailableView {
@@ -179,7 +164,7 @@ struct ReaderDetail: View {
                     RenderedDocumentView(
                         html: snapshot.html,
                         revision: snapshot.revision,
-                        requestedAnchor: model.requestedOutlineAnchor,
+                        requestedOutline: model.requestedOutline,
                         generation: model.documentGeneration,
                         position: Binding(
                             get: { model.readingPosition(for: key, mode: .read) },
@@ -213,18 +198,23 @@ struct ReaderDetail: View {
             .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
 
             if model.isOutlineVisible, !snapshot.outline.isEmpty {
-                List(snapshot.outline, id: \.anchor) { entry in
-                    Button {
+                List(selection: Binding<String?>(
+                    get: { nil },
+                    set: { anchor in
+                        guard let anchor,
+                              let entry = snapshot.outline.first(where: { $0.anchor == anchor }) else { return }
                         model.requestOutline(entry)
-                    } label: {
+                    }
+                )) {
+                    ForEach(snapshot.outline, id: \.anchor) { entry in
                         Text(entry.title)
                             .lineLimit(2)
                             .padding(.leading, CGFloat(max(0, Int(entry.level) - 1)) * 10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .tag(entry.anchor)
+                            .help("Source byte \(entry.startUtf8)")
                     }
-                    .buttonStyle(.plain)
-                    .help("Source byte \(entry.startUtf8)")
                 }
+                .listStyle(.sidebar)
                 .frame(minWidth: 170, idealWidth: 220, maxWidth: 300)
                 .accessibilityLabel("Document Outline")
                 .accessibilityIdentifier("document-outline")

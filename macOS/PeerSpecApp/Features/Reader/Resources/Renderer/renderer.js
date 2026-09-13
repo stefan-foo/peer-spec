@@ -7,7 +7,9 @@
   const mermaidConfiguration = /^\s*%%\s*\{\s*(?:init|config)\s*:/im;
   const maximumDiagrams = 20;
   const maximumDiagramCharacters = 100000;
+  const appearance = window.matchMedia("(prefers-color-scheme: dark)");
   let renderGeneration = 0;
+  let renderedMarkup = null;
 
   if (!documentRoot || typeof DOMPurify === "undefined" || typeof mermaid === "undefined") {
     throw new Error("Packaged renderer dependencies are unavailable.");
@@ -30,24 +32,31 @@
     }
   });
 
-  mermaid.initialize({
-    startOnLoad: false,
-    securityLevel: "strict",
-    htmlLabels: false,
-    suppressErrorRendering: true,
-    maxTextSize: maximumDiagramCharacters,
-    flowchart: { useMaxWidth: true, htmlLabels: false },
-    theme: "base",
-    themeVariables: {
-      background: "#ffffff",
-      primaryColor: "#e7f0ff",
-      primaryTextColor: "#111827",
-      primaryBorderColor: "#2563eb",
-      lineColor: "#111827",
-      tertiaryColor: "#ffffff",
-      fontFamily: "-apple-system, BlinkMacSystemFont, sans-serif"
+  function configureMermaid() {
+    const configuration = {
+      startOnLoad: false,
+      securityLevel: "strict",
+      htmlLabels: false,
+      suppressErrorRendering: true,
+      maxTextSize: maximumDiagramCharacters,
+      flowchart: { useMaxWidth: true, htmlLabels: false },
+      theme: appearance.matches ? "dark" : "base"
+    };
+    if (!appearance.matches) {
+      configuration.themeVariables = {
+        background: "#ffffff",
+        primaryColor: "#e7f0ff",
+        primaryTextColor: "#111827",
+        primaryBorderColor: "#2563eb",
+        lineColor: "#111827",
+        tertiaryColor: "#ffffff",
+        fontFamily: "-apple-system, BlinkMacSystemFont, sans-serif"
+      };
     }
-  });
+    mermaid.initialize(configuration);
+  }
+
+  configureMermaid();
 
   function sanitizeDocument(markup) {
     return DOMPurify.sanitize(markup, {
@@ -149,9 +158,11 @@
   }
 
   window.peerSpecRender = async function (markup) {
+    renderedMarkup = String(markup);
     renderGeneration += 1;
     const generation = renderGeneration;
-    const cleanMarkup = sanitizeDocument(String(markup));
+    configureMermaid();
+    const cleanMarkup = sanitizeDocument(renderedMarkup);
     documentRoot.innerHTML = cleanMarkup;
     documentRoot.querySelectorAll("a").forEach(function (link) {
       link.removeAttribute("target");
@@ -164,7 +175,7 @@
   };
 
   window.peerSpecRevealAnchor = function (anchor) {
-    if (!/^h-[0-9]+$/.test(anchor)) {
+    if (!/^(?:h-[0-9]+|md-[\p{L}\p{N}_-]{1,4096})$/u.test(anchor)) {
       return false;
     }
     const target = document.getElementById(anchor);
@@ -174,4 +185,10 @@
     target.scrollIntoView({ block: "start", inline: "nearest" });
     return true;
   };
+
+  appearance.addEventListener("change", function () {
+    if (renderedMarkup !== null) {
+      void window.peerSpecRender(renderedMarkup);
+    }
+  });
 }());

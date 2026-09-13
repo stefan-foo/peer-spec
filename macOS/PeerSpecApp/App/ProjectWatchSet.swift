@@ -1,10 +1,10 @@
 import CoreServices
 import Foundation
 
-/// Owns the FSEvents stream for one project and coalesces changes before requesting a scan.
+/// Owns one FSEvents stream and coalesces changes before notifying its native owner.
 @MainActor
-private final class ProjectDirectoryWatcher {
-    let projectID: String
+private final class DirectoryWatcher {
+    let ownerID: String
     let paths: [String]
 
     private let onChange: (String) -> Void
@@ -12,9 +12,9 @@ private final class ProjectDirectoryWatcher {
     private var streamAddress: UInt?
     private var coalescingTask: Task<Void, Never>?
 
-    init?(projectID: String, paths: [String], onChange: @escaping (String) -> Void) {
+    init?(ownerID: String, paths: [String], onChange: @escaping (String) -> Void) {
         guard !paths.isEmpty else { return nil }
-        self.projectID = projectID
+        self.ownerID = ownerID
         self.paths = paths
         self.onChange = onChange
 
@@ -29,7 +29,7 @@ private final class ProjectDirectoryWatcher {
             guard let info else { return }
             // The stream is bound to the main dispatch queue below, so this actor assertion is guaranteed.
             MainActor.assumeIsolated {
-                Unmanaged<ProjectDirectoryWatcher>.fromOpaque(info)
+                Unmanaged<DirectoryWatcher>.fromOpaque(info)
                     .takeUnretainedValue()
                     .observedChange()
             }
@@ -69,11 +69,11 @@ private final class ProjectDirectoryWatcher {
 
     private func observedChange() {
         coalescingTask?.cancel()
-        coalescingTask = Task { [projectID, onChange] in
+        coalescingTask = Task { [ownerID, onChange] in
             do {
                 try await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled else { return }
-                onChange(projectID)
+                onChange(ownerID)
             } catch {
                 return
             }
@@ -84,7 +84,7 @@ private final class ProjectDirectoryWatcher {
 /// Replaces per-project native watches whenever the authoritative catalog root configuration changes.
 @MainActor
 final class ProjectWatchSet {
-    private var watchers: [String: ProjectDirectoryWatcher] = [:]
+    private var watchers: [String: DirectoryWatcher] = [:]
     private let onChange: (String) -> Void
     private let fileManager: FileManager
 
@@ -101,38 +101,123 @@ final class ProjectWatchSet {
         for project in projects {
             let paths = watchPaths(for: project)
             if watchers[project.id]?.paths == paths { continue }
-            watchers[project.id] = ProjectDirectoryWatcher(
-                projectID: project.id,
+            watchers[project.id] = DirectoryWatcher(
+                ownerID: project.id,
                 paths: paths,
                 onChange: onChange
             )
         }
     }
 
-    private func watchPaths(for project: ProjectRow) -> [String] {
-        let projectURL = URL(fileURLWithPath: project.path, isDirectory: true).standardizedFileURL
-        let configured = project.roots.map {
-            projectURL.appendingPathComponent($0, isDirectory: true).standardizedFileURL
+    func watchPaths(for project: ProjectRow) -> [String] {
+        guard let projectPath = verifiedDirectoryPath(project.path, fileManager: fileManager) else {
+            return []
         }
-        let existing = configured.compactMap { url in
-            nearestExistingDirectory(url)
+        let projectURL = URL(fileURLWithPath: projectPath, isDirectory: true)
+        let existing = project.roots.compactMap { root -> String? in
+            guard let components = relativeComponents(root) else { return nil }
+            return nearestExistingDirectory(
+                below: projectURL,
+                components: components
+            )
         }
         return Array(Set(existing)).sorted()
     }
 
-    private func nearestExistingDirectory(_ requestedURL: URL) -> String? {
-        var candidate = requestedURL
-        while true {
-            var isDirectory: ObjCBool = false
-            if fileManager.fileExists(atPath: candidate.path, isDirectory: &isDirectory), isDirectory.boolValue {
-                if let values = try? candidate.resourceValues(forKeys: [.isSymbolicLinkKey]),
-                   values.isSymbolicLink != true {
-                    return candidate.standardizedFileURL.path
-                }
-            }
-            let parent = candidate.deletingLastPathComponent()
-            if parent.path == candidate.path { return nil }
-            candidate = parent
+    private func relativeComponents(_ root: String) -> [String]? {
+        let path = NSString(string: root)
+        guard !path.isAbsolutePath else { return nil }
+        let components = path.pathComponents
+        guard !components.isEmpty,
+              components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && $0 != "/" }) else {
+            return nil
         }
+        return components
     }
+
+    private func nearestExistingDirectory(below projectURL: URL, components: [String]) -> String? {
+        var current = projectURL
+        for component in components {
+            let candidate = current
+                .appendingPathComponent(component, isDirectory: true)
+                .standardizedFileURL
+            guard isWithinProject(candidate, projectURL: projectURL) else { return nil }
+
+            do {
+                let attributes = try fileManager.attributesOfItem(atPath: candidate.path)
+                guard attributes[.type] as? FileAttributeType == .typeDirectory else { return nil }
+                let resolved = candidate.resolvingSymlinksInPath().standardizedFileURL
+                guard resolved.path == candidate.path,
+                      isWithinProject(resolved, projectURL: projectURL) else { return nil }
+                current = candidate
+            } catch {
+                let error = error as NSError
+                if (error.domain == NSCocoaErrorDomain
+                    && (error.code == NSFileNoSuchFileError
+                        || error.code == NSFileReadNoSuchFileError))
+                    || (error.domain == NSPOSIXErrorDomain && error.code == 2) {
+                    return current.path
+                }
+                return nil
+            }
+        }
+        return current.path
+    }
+
+    private func isWithinProject(_ candidate: URL, projectURL: URL) -> Bool {
+        let root = projectURL.standardizedFileURL.path
+        let path = candidate.standardizedFileURL.path
+        return path == root || path.hasPrefix(root == "/" ? "/" : root + "/")
+    }
+
+}
+
+/// Watches the one open standalone specification so external file saves refresh its reader.
+@MainActor
+final class StandaloneSpecificationWatchSet {
+    private var watcher: DirectoryWatcher?
+    private let onChange: (String) -> Void
+    private let fileManager: FileManager
+
+    init(fileManager: FileManager = .default, onChange: @escaping (String) -> Void) {
+        self.fileManager = fileManager
+        self.onChange = onChange
+    }
+
+    func replaceSpecification(_ specification: SpecificationRow?) {
+        guard let specification else {
+            watcher = nil
+            return
+        }
+        let paths = watchPaths(for: specification)
+        guard !paths.isEmpty else {
+            watcher = nil
+            return
+        }
+        if watcher?.ownerID == specification.id, watcher?.paths == paths { return }
+        watcher = DirectoryWatcher(
+            ownerID: specification.id,
+            paths: paths,
+            onChange: onChange
+        )
+    }
+
+    func watchPaths(for specification: SpecificationRow) -> [String] {
+        guard specification.projectId == nil,
+              specification.available,
+              let path = verifiedDirectoryPath(specification.path, fileManager: fileManager) else {
+            return []
+        }
+        return [path]
+    }
+}
+
+private func verifiedDirectoryPath(_ path: String, fileManager: FileManager) -> String? {
+    guard NSString(string: path).isAbsolutePath else { return nil }
+    let url = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+    guard let attributes = try? fileManager.attributesOfItem(atPath: url.path),
+          attributes[.type] as? FileAttributeType == .typeDirectory else { return nil }
+    let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+    guard resolved.path == url.path else { return nil }
+    return url.path
 }

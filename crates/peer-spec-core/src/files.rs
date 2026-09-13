@@ -18,6 +18,11 @@ pub(crate) struct InventoryFile {
     pub relative: String,
     pub metadata: Metadata,
 }
+/// Stable bytes and the filesystem identity verified by the same bounded read.
+pub(crate) struct VerifiedFile {
+    pub bytes: Vec<u8>,
+    pub identity: String,
+}
 /// A directory stream owns its duplicated POSIX descriptor until it closes.
 struct DirectoryStream(*mut libc::DIR);
 impl Drop for DirectoryStream {
@@ -323,6 +328,15 @@ pub(crate) fn read_verified_with_cancellation(
     limit: u64,
     cancellation: &Cancellation,
 ) -> Result<Vec<u8>, WorkbenchError> {
+    Ok(read_verified_file_with_cancellation(root, relative, limit, cancellation)?.bytes)
+}
+
+pub(crate) fn read_verified_file_with_cancellation(
+    root: &File,
+    relative: &Path,
+    limit: u64,
+    cancellation: &Cancellation,
+) -> Result<VerifiedFile, WorkbenchError> {
     cancellation.check()?;
     let file = open_relative(root, relative, false)?;
     let before = file.metadata()?;
@@ -364,5 +378,8 @@ pub(crate) fn read_verified_with_cancellation(
             "The source changed while it was being read. Refresh to read a stable version.".into(),
         ));
     }
-    Ok(bytes)
+    Ok(VerifiedFile {
+        bytes,
+        identity: identity(&current),
+    })
 }

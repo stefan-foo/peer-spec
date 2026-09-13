@@ -31,6 +31,8 @@ The app stores local state in `~/Library/Application Support/PeerSpec`; specific
 open -n ".build/Peer Spec.app" --args --data-directory "$PWD/.build/demo-data"
 ```
 
-This increment provides native project/specification navigation, scoped tree filtering, root settings, exclusive New Specification creation, Markdown/Mermaid reading and exact source access. Conversations, local Codex runs, proposals and Keep/Undo are still being implemented; see the [current task checklist](.specs/SPEC-001-local-macos-workbench/tasks.md). The local app is ad-hoc signed for testing; distribution signing is not claimed.
+This increment provides native project/specification navigation, scoped tree filtering, specification-location settings, exclusive Add Specification creation, Markdown/Mermaid reading and exact source access. Human chats now include autosaved drafts, formatted/source transcripts and shared detached composers. Anchored discussions, local Codex runs, proposals and Keep/Undo are still being implemented; see the [current task checklist](.specs/SPEC-001-local-macos-workbench/tasks.md). The local app is ad-hoc signed for testing; distribution signing is not claimed.
 
 [Traceability](TRACEABILITY.md) maps all former requirements/scenarios to the three deliveries and identifies intentional scope changes. [Validation](VALIDATION.md) records the planning checks and remaining execution prerequisites. Old framework/plugin material was removed from the active project after a verified recovery copy outside it; no sibling project or installed skill was modified.
+
+The native conversation state/bridge regression runs with `./scripts/test-native-conversations.sh` after building the app. It uses disposable local data and does not substitute for keyboard or Accessibility acceptance.
