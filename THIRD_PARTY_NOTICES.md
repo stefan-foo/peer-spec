@@ -34,7 +34,7 @@ The application directly pins these crates in `Cargo.toml`:
 | `serde_json` | 1.0.151 | MIT OR Apache-2.0 | JSON values at owned boundaries. |
 | `sha2` | 0.11.0 | MIT OR Apache-2.0 | SHA-256 source/object identities. |
 | `uuid` | 1.26.1 | Apache-2.0 OR MIT | Stable record identities, feature `v4` (and `serde`). |
-| `unicode-normalization` | 0.1.25 | MIT OR Apache-2.0 | NFC/diacritic normalization. |
+| `unicode-normalization` | 0.1.25 | MIT OR Apache-2.0 | NFD/diacritic normalization. |
 | `unicode-casefold` | 0.2.0 | MIT/Apache-2.0 | Unicode case folding. Its API is verified, but its generated tables target Unicode 9.0; review that staleness before relying on it for current Unicode behavior. |
 | `libc` | 0.2.189 | MIT OR Apache-2.0 | Narrow platform FFI where a concrete boundary requires it. |
 | `uniffi` | 0.32.1 | MPL-2.0 | Generated Swift bridge runtime. |
@@ -48,7 +48,7 @@ The packaged resources under `vendor/renderer/vendor` are copied from the
 reviewed M0 tree and are pinned by SHA-256 in `vendor/renderer/manifest.json`:
 
 - Mermaid 11.17.2, MIT (`vendor/renderer/licenses/mermaid-LICENSE`). Its reviewed dependency obligations include ELK.js EPL-2.0 and khroma 2.1.0 MIT; corresponding source/license references are retained in `elkjs-LICENSE` and `khroma-license`.
-- DOMPurify 3.4.15, Apache-2.0 and MPL-2.0 (`dompurify-LICENSE`, `dompurify-LICENSE-MPL`).
+- DOMPurify 3.4.15, Apache-2.0 or MPL-2.0 (`dompurify-LICENSE`, `dompurify-LICENSE-MPL`).
 - highlight.js 11.12.0, BSD-3-Clause (`highlight.js-LICENSE`).
 
 The build copies only these audited local resources into the app bundle. HTML,
@@ -74,6 +74,12 @@ older bundled amalgamation or a host SQLite library.
 
 The source license files in this tree are distributed with the packaged
 resources and are included in the app's `Contents/Resources/THIRD_PARTY_NOTICES`
-copy. Cargo package license expressions and exact checksums remain tied to the
-committed lockfiles and inventory; a release process must keep this notice and
-inventory synchronized whenever a dependency lock changes.
+copy. Eleven audited registry archives omitted license/notice files, so
+`vendor/RUST_NOTICES.txt` carries canonical SPDX text for `r-efi 6.0.0`,
+`rsqlite-vfs 0.1.1`, `unicode-casefold 0.2.0`, and the eight UniFFI 0.32.1
+packages (`uniffi`, `uniffi_bindgen`, `uniffi_core`,
+`uniffi_internal_macros`, `uniffi_macros`, `uniffi_meta`, `uniffi_pipeline`,
+and `uniffi_udl`) together with each exact archived README. Cargo package
+license expressions and exact checksums remain tied to the committed lockfiles
+and inventory; a release process must keep this notice and inventory
+synchronized whenever a dependency lock changes.
