@@ -1,0 +1,5 @@
+[build]
+target-dir = ".build/cargo"
+
+[term]
+color = "never"

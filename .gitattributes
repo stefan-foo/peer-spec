@@ -1,0 +1,2 @@
+# Preserve verified third-party inputs exactly, including upstream whitespace.
+vendor/** -text -whitespace linguist-vendored

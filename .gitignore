@@ -7,3 +7,5 @@ xcuserdata/
 node_modules/
 target/
 .local/
+macOS/PeerSpecApp/Generated/
+macOS/PeerSpecApp/GeneratedFFI/
