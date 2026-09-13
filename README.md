@@ -16,4 +16,21 @@ The application interface uses native windows, project navigation, menus, contro
 
 The v1 design defines six reviewable increments, M0–M5. M0 first proves the native dependencies, provider confinement and source/storage primitives. The user selected a CLI-only SwiftPM build. A compatible CLI toolchain, native runtime checks and a proven Codex execution policy remain prerequisites. A design document or unsupported CLI schema is not evidence that the agent workbench functions. The user authorized all v1 increments (M0–M5); each prerequisite proof still must pass before dependent implementation. Later specifications are not included.
 
+## Build and run the native app
+
+The current M1 build targets Apple Silicon macOS 14 or later and has been exercised on macOS 15.1. It uses Rust 1.98.1, Swift 6, Python 3.11+ and Apple's Command Line Tools; a full Xcode installation is not required. The checked-in locks and vendored renderer/SQLite inputs define the build. Cargo dependencies must already be available locally; the build runs offline.
+
+```sh
+CARGO_BIN="$HOME/.cargo/bin/cargo" ./scripts/build-app.sh
+open ".build/Peer Spec.app"
+```
+
+The app stores local state in `~/Library/Application Support/PeerSpec`; specification files stay in the folders you select. To try the app with separate disposable local state:
+
+```sh
+open -n ".build/Peer Spec.app" --args --data-directory "$PWD/.build/demo-data"
+```
+
+This increment provides native project/specification navigation, scoped tree filtering, root settings, exclusive New Specification creation, Markdown/Mermaid reading and exact source access. Conversations, local Codex runs, proposals and Keep/Undo are still being implemented; see the [current task checklist](.specs/SPEC-001-local-macos-workbench/tasks.md). The local app is ad-hoc signed for testing; distribution signing is not claimed.
+
 [Traceability](TRACEABILITY.md) maps all former requirements/scenarios to the three deliveries and identifies intentional scope changes. [Validation](VALIDATION.md) records the planning checks and remaining execution prerequisites. Old framework/plugin material was removed from the active project after a verified recovery copy outside it; no sibling project or installed skill was modified.
