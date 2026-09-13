@@ -11,17 +11,26 @@ swift_scratch="$build_root/swift"
 swift_module_cache="$build_root/swift-module-cache"
 app_output=${PEER_SPEC_APP_OUTPUT:-"$build_root/Peer Spec.app"}
 
-case "$app_output" in
-  "$build_root"/*) ;;
-  *) printf 'Refusing app output outside .build: %s\n' "$app_output" >&2; exit 2 ;;
-esac
-
 for command_name in clang swift swiftc codesign install_name_tool otool openssl python3; do
   command -v "$command_name" >/dev/null 2>&1 || {
     printf '%s is required; install the macOS Command Line Tools.\n' "$command_name" >&2
     exit 2
   }
 done
+
+# Resolve parent traversals and symlinks before the later replacement of an
+# existing app bundle. A lexical .build prefix does not establish containment.
+app_output=$(python3 - "$build_root" "$app_output" <<'PY_OUTPUT'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1]).resolve()
+output = Path(sys.argv[2]).resolve()
+if output == root or root not in output.parents or output.suffix != ".app":
+    raise SystemExit("App output must be an .app bundle inside .build: " + str(output))
+print(output)
+PY_OUTPUT
+)
 
 cargo_bin=${CARGO_BIN:-}
 if test -z "$cargo_bin"; then
