@@ -151,7 +151,7 @@ V1 includes projects/tree search, Markdown/Mermaid reading and messages, anchore
 
 1. **Add project** SHALL select a local folder and label, and **New spec** SHALL preview its exact configured destination and initial files. Git and Codex SHALL not be required for either action.
 2. Create SHALL exclusively create a new destination and a UTF-8 README with the supplied title; it SHALL not overwrite a folder. Those files SHALL be canonical immediately, without a later export step.
-3. A configured task-ID folder convention SHALL require that ID. Existing folders SHALL not be renamed to fit a convention. Project labels/catalog placement SHALL not move source directories.
+3. New specification SHALL use an explicit title and folder name without requiring a task ID or a task-ID convention. Existing folders SHALL not be renamed. Project labels/catalog placement SHALL not move source directories. (User clarification, 2026-09-13.)
 4. Skills and user instructions SHALL guide phases. The app SHALL not enforce requirements/design/tasks approvals or launch implementation; implementation can continue externally from the same files.
 
 ### REQ-029: Discover skills and ask clarifying questions
