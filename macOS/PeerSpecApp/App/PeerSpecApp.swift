@@ -89,9 +89,11 @@ private extension FocusedValues {
 private final class PeerSpecLifecycle: NSObject, NSApplicationDelegate {
     var model: WorkbenchViewModel?
     private var isTerminating = false
+    private var didPrepareTermination = false
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard !isTerminating else { return .terminateLater }
+        if didPrepareTermination { return .terminateNow }
+        guard !isTerminating else { return .terminateCancel }
         guard let conversations = model?.conversations else { return .terminateNow }
         isTerminating = true
         Task {
@@ -107,8 +109,13 @@ private final class PeerSpecLifecycle: NSObject, NSApplicationDelegate {
             }
             if !shouldQuit { conversations.cancelClose() }
             isTerminating = false
-            sender.reply(toApplicationShouldTerminate: shouldQuit)
+            if shouldQuit {
+                didPrepareTermination = true
+                DispatchQueue.main.async { sender.terminate(nil) }
+            }
         }
-        return .terminateLater
+        // Return to the normal run loop while Swift tasks flush pending writes.
+        // AppKit's terminate-later loop can stall the originating MainActor task.
+        return .terminateCancel
     }
 }

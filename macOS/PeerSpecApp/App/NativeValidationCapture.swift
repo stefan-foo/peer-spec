@@ -16,6 +16,8 @@ enum NativeValidationCapture {
             return
         }
 
+        let requestedDraftID = argumentValue("--validation-chat-draft-id", arguments: arguments)
+        if requestedDraftID != nil { model.isChatVisible = true }
         if model.selection == nil {
             let available = model.catalog?.projects
                 .lazy
@@ -41,6 +43,17 @@ enum NativeValidationCapture {
                     try? await Task.sleep(for: .milliseconds(50))
                 }
             }
+        }
+
+        if let requestedDraftID, let specification = model.selectedSpecification,
+           let conversations = model.conversations {
+            await conversations.load(specificationID: specification.id)
+            guard let session = conversations.sessions[requestedDraftID] else {
+                print("PEER_SPEC_VALIDATION_SNAPSHOT_ERROR=requested chat draft is unavailable")
+                return
+            }
+            await session.loadMessages(after: 0)
+            conversations.selectedDraftIDs[specification.id] = requestedDraftID
         }
 
         NSApp.activate()

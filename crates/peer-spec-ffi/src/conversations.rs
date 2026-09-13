@@ -251,3 +251,104 @@ impl Workbench {
         Ok(result.into())
     }
 }
+
+/// Exact original evidence and an explicit current location state for a native discussion.
+#[derive(uniffi::Record)]
+pub struct DiscussionAnchor {
+    pub relative_path: String,
+    pub original_revision: String,
+    pub selected_source: String,
+    pub before: String,
+    pub after: String,
+    pub original_start_utf8: u64,
+    pub original_end_utf8: u64,
+    pub attachment: DiscussionAttachment,
+}
+
+/// Current verified attachment or an explicit reason why the original evidence remains unattached.
+#[derive(uniffi::Enum)]
+pub enum DiscussionAttachment {
+    Attached {
+        relative_path: String,
+        start_utf8: u64,
+        end_utf8: u64,
+    },
+    Unattached {
+        reason: String,
+    },
+    SourceUnavailable {
+        reason: String,
+    },
+}
+
+impl From<peer_spec_core::discussions::DiscussionAnchor> for DiscussionAnchor {
+    fn from(value: peer_spec_core::discussions::DiscussionAnchor) -> Self {
+        use peer_spec_core::anchors::AnchorResolution;
+        use peer_spec_core::discussions::DiscussionAttachment as CoreAttachment;
+        let attachment = match value.current {
+            CoreAttachment::Located(AnchorResolution::Attached(current)) => {
+                DiscussionAttachment::Attached {
+                    relative_path: current.relative_path().to_owned(),
+                    start_utf8: current.range().start(),
+                    end_utf8: current.range().end(),
+                }
+            }
+            CoreAttachment::Located(AnchorResolution::Unattached(reason)) => {
+                DiscussionAttachment::Unattached {
+                    reason: format!("{reason:?}"),
+                }
+            }
+            CoreAttachment::SourceUnavailable(reason) => {
+                DiscussionAttachment::SourceUnavailable { reason }
+            }
+        };
+        Self {
+            relative_path: value.original.relative_path().to_owned(),
+            original_revision: value.original.original_revision().to_owned(),
+            selected_source: value.original.selected_source().to_owned(),
+            before: value.original.context().before().to_owned(),
+            after: value.original.context().after().to_owned(),
+            original_start_utf8: value.original.range().start(),
+            original_end_utf8: value.original.range().end(),
+            attachment,
+        }
+    }
+}
+
+#[uniffi::export]
+impl Workbench {
+    pub async fn start_discussion_draft(
+        &self,
+        specification_id: String,
+        draft_id: String,
+        relative_path: String,
+        expected_revision: String,
+        start_utf16: u64,
+        end_utf16: u64,
+    ) -> Result<Draft, WorkbenchError> {
+        let inner = self.inner.clone();
+        let result = dispatch(Cancellation::new(), move |_| {
+            Ok(inner.start_discussion_draft(
+                &specification_id,
+                &draft_id,
+                &relative_path,
+                &expected_revision,
+                peer_spec_core::anchors::Utf16Range::new(start_utf16, end_utf16),
+            )?)
+        })?
+        .await?;
+        Ok(result.into())
+    }
+    pub async fn read_discussion_anchor(
+        &self,
+        draft_id: String,
+        current_path: Option<String>,
+    ) -> Result<Option<DiscussionAnchor>, WorkbenchError> {
+        let inner = self.inner.clone();
+        let result = dispatch(Cancellation::new(), move |_| {
+            Ok(inner.read_discussion_anchor(&draft_id, current_path.as_deref())?)
+        })?
+        .await?;
+        Ok(result.map(Into::into))
+    }
+}

@@ -295,7 +295,7 @@ fn v2_upgrade_keeps_catalog_and_a_consistent_database_object_backup() {
         .unwrap();
     drop(app);
     let connection = fixture.database();
-    connection.execute_batch("DROP TABLE resolution_events; DROP TABLE submissions; DROP TABLE message_versions; DROP TABLE messages; DROP TABLE draft_versions; DROP TABLE drafts; DROP TABLE conversations; PRAGMA user_version=2;").unwrap();
+    connection.execute_batch("DROP TABLE discussion_anchors; DROP TABLE resolution_events; DROP TABLE submissions; DROP TABLE message_versions; DROP TABLE messages; DROP TABLE draft_versions; DROP TABLE drafts; DROP TABLE conversations; PRAGMA user_version=2;").unwrap();
     drop(connection);
     let upgraded = fixture.app();
     assert_eq!(
@@ -324,7 +324,7 @@ fn v2_upgrade_keeps_catalog_and_a_consistent_database_object_backup() {
             .database()
             .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
-        3
+        4
     );
 }
 
@@ -360,5 +360,147 @@ fn message_rendering_preserves_source_without_activating_markup_links_or_command
             &"x".repeat(64 * 1024 + 1)
         ),
         Err(WorkbenchError::Limit(_))
+    ));
+}
+
+#[test]
+fn anchored_draft_retains_original_source_across_restart_changes_and_missing_files() {
+    use peer_spec_core::anchors::{AnchorResolution, UnattachedReason, Utf16Range};
+    use peer_spec_core::discussions::DiscussionAttachment;
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let source = app
+        .read_document(&fixture.specification_id, "README.md")
+        .unwrap();
+    let draft_id = id();
+    let draft = app
+        .start_discussion_draft(
+            &fixture.specification_id,
+            &draft_id,
+            "README.md",
+            &source.revision,
+            Utf16Range::new(2, 11),
+        )
+        .unwrap();
+    let draft = app
+        .save_draft(
+            &draft.id,
+            draft.revision,
+            "Original passage",
+            "Discuss this",
+        )
+        .unwrap();
+    let receipt = app
+        .submit_message(&draft.id, draft.revision, &id())
+        .unwrap();
+    drop(app);
+    let restarted = fixture.app();
+    let retained = restarted
+        .read_discussion_anchor(&draft_id, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained.original.selected_source(), "Unchanged");
+    assert!(matches!(
+        retained.current,
+        DiscussionAttachment::Located(AnchorResolution::Attached(_))
+    ));
+    std::fs::write(
+        fixture.root.join("spec/README.md"),
+        "# Unchanged\n\nUnchanged\n",
+    )
+    .unwrap();
+    let duplicate = restarted
+        .read_discussion_anchor(&draft_id, None)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        duplicate.current,
+        DiscussionAttachment::Located(AnchorResolution::Unattached(
+            UnattachedReason::DuplicateMatch { .. }
+        ))
+    ));
+    let retry = restarted
+        .start_discussion_draft(
+            &fixture.specification_id,
+            &draft_id,
+            "README.md",
+            &source.revision,
+            Utf16Range::new(2, 11),
+        )
+        .unwrap();
+    assert_eq!(
+        retry.conversation_id.as_deref(),
+        Some(receipt.conversation_id.as_str())
+    );
+    assert!(
+        restarted
+            .start_discussion_draft(
+                &fixture.specification_id,
+                &id(),
+                "README.md",
+                &source.revision,
+                Utf16Range::new(2, 11)
+            )
+            .is_err()
+    );
+    std::fs::remove_file(fixture.root.join("spec/README.md")).unwrap();
+    let missing = restarted
+        .read_discussion_anchor(&draft_id, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(missing.original, retained.original);
+    assert!(matches!(
+        missing.current,
+        DiscussionAttachment::SourceUnavailable(_)
+    ));
+    assert_eq!(
+        restarted
+            .list_messages(&receipt.conversation_id, 0)
+            .unwrap()[0]
+            .body,
+        "Discuss this"
+    );
+}
+
+#[test]
+fn anchor_migration_preserves_existing_chats_and_rejects_corrupt_evidence() {
+    use peer_spec_core::anchors::Utf16Range;
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let draft = app
+        .start_chat_draft(&fixture.specification_id, &id())
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, "Existing chat", "Keep me")
+        .unwrap();
+    let receipt = app
+        .submit_message(&draft.id, draft.revision, &id())
+        .unwrap();
+    drop(app);
+    let db = fixture.database();
+    db.execute_batch("DROP TABLE discussion_anchors; PRAGMA user_version=3;")
+        .unwrap();
+    drop(db);
+    let upgraded = fixture.app();
+    assert_eq!(
+        upgraded.list_messages(&receipt.conversation_id, 0).unwrap()[0].body,
+        "Keep me"
+    );
+    let source = upgraded
+        .read_document(&fixture.specification_id, "README.md")
+        .unwrap();
+    let anchored = upgraded
+        .start_discussion_draft(
+            &fixture.specification_id,
+            &id(),
+            "README.md",
+            &source.revision,
+            Utf16Range::new(2, 11),
+        )
+        .unwrap();
+    fixture.database().execute("UPDATE discussion_anchors SET original_evidence=replace(original_evidence,'Unchanged','Corrupted') WHERE draft_id=?1",[&anchored.id]).unwrap();
+    assert!(matches!(
+        upgraded.read_discussion_anchor(&anchored.id, None),
+        Err(WorkbenchError::RecoveryRequired(_))
     ));
 }
