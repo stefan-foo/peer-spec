@@ -69,6 +69,22 @@ struct ConversationEditor: View {
                         .buttonStyle(.bordered)
                 }
             }
+            if let anchor = session.anchor {
+                DisclosureGroup("Source: \(anchor.relativePath)") {
+                    Text(anchor.selectedSource).font(.system(.body, design: .monospaced))
+                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Original revision: \(anchor.originalRevision)")
+                        .font(.caption).textSelection(.enabled)
+                    switch anchor.attachment {
+                    case .attached:
+                        Label("Attached to current source", systemImage: "link")
+                    case let .unattached(reason):
+                        Label("Unattached: \(reason)", systemImage: "link.badge.plus")
+                    case let .sourceUnavailable(reason):
+                        Label("Source unavailable: \(reason)", systemImage: "exclamationmark.triangle")
+                    }
+                }
+            }
             if session.messages.isEmpty {
                 ContentUnavailableView("No Messages Yet", systemImage: "bubble.left")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -94,6 +110,15 @@ struct ConversationEditor: View {
                 )
             }
             HStack {
+                Menu("Message Actions") {
+                    ForEach(session.messages, id: \.id) { message in
+                        Menu(String(message.body.prefix(45))) {
+                            Button("Correct Message…") { session.edit(message) }
+                            Button("Version History…") { session.loadHistory(messageID: message.id) }
+                        }
+                    }
+                }
+                .disabled(session.messages.isEmpty)
                 Button("First Messages") { Task { await session.loadMessages(after: 0) } }
                     .disabled(session.pageAfter == 0)
                 Spacer()
@@ -124,6 +149,39 @@ struct ConversationEditor: View {
             }
         }
         .task { await session.loadMessages(after: session.pageAfter) }
+        .sheet(isPresented: Binding(get: { session.editingMessage != nil }, set: { if !$0 { session.editingMessage = nil } })) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Correct Your Message").font(.headline)
+                TextEditor(text: $session.correctionText).frame(minWidth: 500, minHeight: 220)
+                    .disabled(session.isCorrecting)
+                if let failure = session.failure { Text(failure).foregroundStyle(.red) }
+                HStack {
+                    Button("Cancel") { session.editingMessage = nil }.disabled(session.isCorrecting)
+                    Spacer()
+                    Button("Save Correction") { session.saveCorrection() }
+                        .buttonStyle(.borderedProminent).disabled(session.isCorrecting)
+                }
+            }.padding()
+        }
+        .sheet(isPresented: Binding(get: { session.historyMessageID != nil }, set: { if !$0 { session.historyMessageID = nil } })) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Message Version History").font(.headline)
+                List(session.history, id: \.version) { version in
+                    VStack(alignment: .leading) {
+                        Text("You · version \(version.version)").font(.headline)
+                        Text(version.recordedAt).font(.caption).textSelection(.enabled)
+                        Text(version.body).textSelection(.enabled)
+                    }
+                }.frame(minWidth: 500, minHeight: 300)
+                HStack {
+                    if session.history.count == 50, let last = session.history.last {
+                        Button("Next Versions") { session.loadHistory(messageID: last.id, after: last.version) }
+                    }
+                    Spacer()
+                    Button("Done") { session.historyMessageID = nil }
+                }
+            }.padding()
+        }
     }
 }
 

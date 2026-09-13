@@ -49,11 +49,37 @@ struct ConversationSessionDriver {
                 fatalError("concurrent initial listing must retain both existing and newly created chats")
             }
         }
+        let snapshot = try await reopened.readDocument(specificationId: specification.id, relativePath: "README.md")
+        guard let discussionID = await workspace.newDiscussion(snapshot: snapshot, range: NSRange(location: 2, length: 6)),
+              let discussion = workspace.sessions[discussionID] else {
+            fatalError("source selection must create an anchored shared composer")
+        }
+        await discussion.loadMessages(after: 0)
+        guard discussion.anchor?.selectedSource == "Native" else { fatalError("source evidence must use exact selected bytes") }
+        discussion.body = "An anchored question"
+        try await waitUntil { !discussion.isSaving }
+        discussion.send()
+        try await waitUntil { !discussion.isSending }
+        guard discussion.messages.count == 1 else { fatalError("anchored first submit failed") }
+        discussion.edit(discussion.messages[0])
+        discussion.correctionText = "A corrected anchored question"
+        discussion.saveCorrection()
+        try await waitUntil { !discussion.isCorrecting }
+        guard discussion.messages.first?.version == 2,
+              discussion.messages.first?.body == "A corrected anchored question" else {
+            fatalError("native correction must refresh the current version")
+        }
+        discussion.loadHistory(messageID: discussion.messages[0].id)
+        try await waitUntil { discussion.history.count == 2 }
+        guard discussion.history[0].body == "An anchored question" else { fatalError("correction history lost original text") }
+        discussion.historyMessageID = nil
+        let retainedAnchor = try await reopened.readDiscussionAnchor(draftId: discussionID, currentPath: nil)
+        guard retainedAnchor?.selectedSource == "Native" else { fatalError("anchored submission lost evidence") }
         session.body = "Last keystroke immediately before quit"
         guard await session.prepareToClose() else { fatalError("termination must await unsaved input") }
         let afterClose = try await reopened.readDraft(draftId: draft.id)
         guard afterClose.body == session.body else { fatalError("immediate termination must retain the last edit") }
-        print("NATIVE_CHAT_AUTOSAVE_SUBMIT_RESTART=PASS IMMEDIATE_CLOSE_FLUSH=PASS CONCURRENT_CHAT_LIST=PASS")
+        print("NATIVE_CHAT_AUTOSAVE_SUBMIT_RESTART=PASS IMMEDIATE_CLOSE_FLUSH=PASS CONCURRENT_CHAT_LIST=PASS SOURCE_DISCUSSION=PASS CORRECTION_HISTORY=PASS")
     }
 
     @MainActor

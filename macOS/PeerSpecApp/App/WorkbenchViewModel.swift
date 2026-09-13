@@ -608,6 +608,19 @@ final class WorkbenchViewModel: ObservableObject {
         refreshProjectAfterFileEvent(projectID: projectID)
     }
 
+    func startSourceDiscussion(snapshot: DocumentSnapshot, range: NSRange) {
+        guard range.location != NSNotFound, range.length > 0, let conversations else { return }
+        let specificationID = snapshot.specificationId
+        Task {
+            if let draftID = await conversations.newDiscussion(snapshot: snapshot, range: range) {
+                conversations.selectedDraftIDs[specificationID] = draftID
+                if selectedSpecification?.id == specificationID { isChatVisible = true }
+            } else if let failure = conversations.failure {
+                alert = WorkbenchAlert(title: "Discussion Not Created", message: failure)
+            }
+        }
+    }
+
     func requestOutline(_ entry: OutlineEntry) {
         guard documentSnapshot?.outline.contains(where: { $0.anchor == entry.anchor }) == true else {
             alert = WorkbenchAlert(

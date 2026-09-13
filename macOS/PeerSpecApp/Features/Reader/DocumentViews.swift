@@ -86,6 +86,7 @@ private struct UnavailableSpecificationDetail: View {
 /// Presents formatted content, exact source and a native outline for the active document.
 struct ReaderDetail: View {
     @ObservedObject var model: WorkbenchViewModel
+    @State private var sourceSelection: NSRange?
 
     var body: some View {
         Group {
@@ -143,6 +144,13 @@ struct ReaderDetail: View {
                 .disabled(model.documentSnapshot == nil)
                 .accessibilityIdentifier("reader-mode")
 
+                if model.readerMode == .source {
+                    Button("Discuss Selection") {
+                        guard let range = sourceSelection, let snapshot = model.documentSnapshot else { return }
+                        model.startSourceDiscussion(snapshot: snapshot, range: range)
+                    }
+                    .disabled(sourceSelection?.length == nil || sourceSelection?.length == 0)
+                }
                 Button {
                     model.isOutlineVisible.toggle()
                 } label: {
@@ -191,7 +199,8 @@ struct ReaderDetail: View {
                         position: Binding(
                             get: { model.readingPosition(for: key, mode: .source) },
                             set: { model.setReadingPosition($0, for: key, mode: .source) }
-                        )
+                        ),
+                        selectionChanged: { sourceSelection = $0 }
                     )
                 }
             }
@@ -254,9 +263,10 @@ struct SourceDocumentView: NSViewRepresentable {
     let source: String
     let revision: String
     @Binding var position: CGPoint
+    let selectionChanged: @MainActor (NSRange?) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(position: $position)
+        Coordinator(position: $position, selectionChanged: selectionChanged)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -268,6 +278,7 @@ struct SourceDocumentView: NSViewRepresentable {
         scrollView.backgroundColor = .textBackgroundColor
 
         let textView = NSTextView()
+        textView.delegate = context.coordinator
         textView.isEditable = false
         textView.isSelectable = true
         textView.isRichText = false
@@ -288,13 +299,16 @@ struct SourceDocumentView: NSViewRepresentable {
         context.coordinator.observe(scrollView.contentView)
         textView.string = source
         context.coordinator.revision = revision
+        selectionChanged(nil)
         DispatchQueue.main.async { scrollView.contentView.scroll(to: position) }
         return scrollView
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? NSTextView else { return }
+        context.coordinator.selectionChanged = selectionChanged
         if context.coordinator.revision != revision {
+            selectionChanged(nil)
             context.coordinator.revision = revision
             textView.string = source
             scrollView.contentView.scroll(to: position)
@@ -308,13 +322,20 @@ struct SourceDocumentView: NSViewRepresentable {
 
     /// Records native source scrolling for the represented document lifetime.
     @MainActor
-    final class Coordinator {
+    final class Coordinator: NSObject, NSTextViewDelegate {
         var position: Binding<CGPoint>
         var revision = ""
         private var observer: NSObjectProtocol?
 
-        init(position: Binding<CGPoint>) {
+        var selectionChanged: @MainActor (NSRange?) -> Void
+        init(position: Binding<CGPoint>, selectionChanged: @escaping @MainActor (NSRange?) -> Void) {
             self.position = position
+            self.selectionChanged = selectionChanged
+        }
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let view = notification.object as? NSTextView else { return }
+            let range = view.selectedRange()
+            selectionChanged(range.location == NSNotFound || range.length == 0 ? nil : range)
         }
 
         func observe(_ clipView: NSClipView) {

@@ -18,7 +18,7 @@ impl Store {
             let inspection =
                 Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let version: i64 = inspection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            if version > 3 {
+            if version > 4 {
                 return Err(WorkbenchError::Storage(
                     "This database needs a newer version of Peer Spec.".into(),
                 ));
@@ -26,7 +26,7 @@ impl Store {
         }
         let connection = Connection::open(&database)?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > 3 {
+        if version > 4 {
             return Err(WorkbenchError::Storage(
                 "This database needs a newer version of Peer Spec.".into(),
             ));
@@ -64,7 +64,7 @@ impl Store {
                 PRAGMA user_version=2; COMMIT;",
             )?;
         }
-        if version == 1 || version == 2 {
+        if (1..4).contains(&version) {
             backup_before_migration(&connection, directory, version)?;
         }
         if version == 1 {
@@ -80,6 +80,12 @@ impl Store {
             let transaction = connection.unchecked_transaction()?;
             transaction.execute_batch(crate::conversations::SCHEMA)?;
             transaction.pragma_update(None, "user_version", 3)?;
+            transaction.commit()?;
+        }
+        if version < 4 {
+            let transaction = connection.unchecked_transaction()?;
+            transaction.execute_batch(crate::discussions::SCHEMA)?;
+            transaction.pragma_update(None, "user_version", 4)?;
             transaction.commit()?;
         }
         std::fs::create_dir_all(directory.join("objects"))?;
