@@ -1,0 +1,119 @@
+:root {
+  color-scheme: light dark;
+  font: -apple-system-body;
+  line-height: 1.55;
+  overflow-wrap: break-word;
+}
+
+body {
+  box-sizing: border-box;
+  margin: 0;
+  color: CanvasText;
+  background: Canvas;
+}
+
+#document {
+  box-sizing: border-box;
+  width: min(100%, 980px);
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 28px clamp(24px, 5vw, 64px) 80px;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  line-height: 1.22;
+  scroll-margin-top: 24px;
+}
+
+h1, h2 {
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
+}
+
+a {
+  color: LinkText;
+  text-decoration-thickness: from-font;
+}
+
+blockquote {
+  margin-inline: 0;
+  padding: 0.25em 1em;
+  color: color-mix(in srgb, CanvasText 72%, transparent);
+  border-inline-start: 3px solid color-mix(in srgb, CanvasText 28%, transparent);
+}
+
+table {
+  display: block;
+  max-width: 100%;
+  margin-block: 1em;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+th, td {
+  padding: 0.45em 0.7em;
+  border: 1px solid color-mix(in srgb, CanvasText 24%, transparent);
+  text-align: start;
+}
+
+th {
+  background: color-mix(in srgb, CanvasText 7%, Canvas);
+}
+
+pre {
+  max-width: 100%;
+  padding: 14px;
+  overflow: auto;
+  border: 1px solid color-mix(in srgb, CanvasText 14%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, CanvasText 6%, Canvas);
+}
+
+code, pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:not(pre) > code {
+  padding: 0.12em 0.32em;
+  border-radius: 4px;
+  background: color-mix(in srgb, CanvasText 7%, Canvas);
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-block: 1em;
+}
+
+aside[role="note"], .diagram-error, .diagram-limit {
+  margin-block: 1em;
+  padding: 0.75em 1em;
+  border-inline-start: 3px solid #b36b00;
+  border-radius: 4px;
+  background: color-mix(in srgb, #b36b00 10%, Canvas);
+}
+
+.mermaid-diagram {
+  max-width: 100%;
+  margin-block: 1em;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid color-mix(in srgb, CanvasText 16%, transparent);
+  border-radius: 7px;
+  background: #ffffff;
+}
+
+.mermaid-diagram svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: auto;
+}
+
+@media (prefers-color-scheme: dark) {
+  .hljs {
+    color: #e8e8e8;
+    background: transparent;
+  }
+}
