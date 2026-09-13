@@ -501,7 +501,7 @@ fn load_draft(connection: &Connection, id: &str) -> Result<Option<Draft>, Workbe
         |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)? }),
     ).optional()?)
 }
-fn required_draft(connection: &Connection, id: &str) -> Result<Draft, WorkbenchError> {
+pub(crate) fn required_draft(connection: &Connection, id: &str) -> Result<Draft, WorkbenchError> {
     load_draft(connection, id)?
         .ok_or_else(|| WorkbenchError::Unavailable("The saved draft does not exist.".into()))
 }
@@ -546,7 +546,7 @@ fn submission_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Submission> {
         conversation_id: r.get(4)?,
     })
 }
-fn valid_id(id: &str) -> Result<(), WorkbenchError> {
+pub(crate) fn valid_id(id: &str) -> Result<(), WorkbenchError> {
     if uuid::Uuid::parse_str(id).is_err() {
         return Err(WorkbenchError::InvalidInput(
             "A stable UUID is required.".into(),

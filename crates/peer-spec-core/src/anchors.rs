@@ -4,6 +4,7 @@
 //! never reads the filesystem and never treats a UI/provider buffer as saved
 //! source authority. An anchor keeps its original evidence; a later attachment
 //! is a separate value and can be absent when correspondence is uncertain.
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
 use std::path::{Component, Path};
@@ -15,7 +16,7 @@ pub const SOURCE_ANCHOR_CONTEXT_BYTES: usize = 256;
 pub const SOURCE_ANCHOR_SELECTION_BYTES: usize = 256 * 1024;
 
 /// A UTF-8 half-open byte range in the exact saved source bytes.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 pub struct Utf8Range {
     start: u64,
     end: u64,
@@ -147,7 +148,7 @@ impl SourceSnapshot {
         Self::checked(relative_path, expected_revision, source, None)
     }
 
-    fn source(&self) -> &[u8] {
+    pub(crate) fn source(&self) -> &[u8] {
         &self.source
     }
 
@@ -171,14 +172,14 @@ pub(crate) fn revision_digest(source: &[u8]) -> String {
 }
 
 /// The source selected by a discussion: a passage or one complete diagram block.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum AnchorKind {
     Passage,
     WholeDiagram,
 }
 
 /// Bounded source immediately before and after the original selection.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SourceContext {
     before: String,
     after: String,
@@ -199,7 +200,7 @@ impl SourceContext {
 /// Resolution never mutates this value. If a later source cannot be verified as
 /// the same evidence, callers retain this anchor and its original selection/context
 /// while handling an explicit unattached result.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SourceAnchor {
     relative_path: String,
     original_revision: String,
@@ -210,6 +211,30 @@ pub struct SourceAnchor {
     original_file_identity: String,
 }
 impl SourceAnchor {
+    pub(crate) fn encode(&self) -> Result<String, crate::WorkbenchError> {
+        Ok(serde_json::to_string(self)?)
+    }
+
+    /// Stored anchor fields are checked against retained original bytes before use.
+    pub(crate) fn decode(encoded: &str, source: &[u8]) -> Result<Self, crate::WorkbenchError> {
+        let anchor: Self = serde_json::from_str(encoded)?;
+        let snapshot = SourceSnapshot::verified(
+            &anchor.relative_path,
+            &anchor.original_revision,
+            source,
+            anchor.original_file_identity.clone(),
+        )
+        .map_err(crate::anchor_error)?;
+        let checked =
+            Self::capture(&snapshot, anchor.range, anchor.kind).map_err(crate::anchor_error)?;
+        if checked != anchor {
+            return Err(crate::WorkbenchError::RecoveryRequired(
+                "Stored discussion evidence failed validation.".into(),
+            ));
+        }
+        Ok(anchor)
+    }
+
     /// Captures exact selection bytes and bounded context from a verified snapshot.
     pub(crate) fn capture(
         snapshot: &SourceSnapshot,

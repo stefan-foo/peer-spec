@@ -5,6 +5,7 @@ mod cancellation;
 mod catalog;
 pub mod conversations;
 mod creation;
+pub mod discussions;
 pub mod domain;
 mod files;
 mod reader;

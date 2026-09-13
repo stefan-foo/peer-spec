@@ -11,16 +11,23 @@ final class ConversationSession: ObservableObject, Identifiable {
     @Published var body: String { didSet { scheduleSave() } }
     @Published private(set) var messages: [Message] = []
     @Published private(set) var conversation: Conversation?
+    @Published private(set) var anchor: DiscussionAnchor?
     @Published private(set) var isSaving = false
     @Published private(set) var isSending = false
     @Published private(set) var isClosing = false
     @Published var failure: String?
     @Published var position = CGPoint.zero
     @Published var showSource = false
+    @Published var editingMessage: Message?
+    @Published var correctionText = ""
+    @Published var history: [Message] = []
+    @Published var historyMessageID: String?
+    @Published var isCorrecting = false
     @Published private(set) var pageAfter: Int64 = 0
     @Published private(set) var hasNextPage = false
     private var saveTask: Task<Void, Never>?
     private var submissionTask: Task<Void, Never>?
+    private var correctionTask: Task<Void, Never>?
     private var pendingSubmission: (id: String, revision: Int64)?
     private var loadGeneration: UInt64 = 0
     @Published private(set) var transcriptGeneration: UInt64 = 0
@@ -54,9 +61,10 @@ final class ConversationSession: ObservableObject, Identifiable {
     func prepareToClose() async -> Bool {
         isClosing = true
         await submissionTask?.value
+        await correctionTask?.value
         await saveTask?.value
         await persistInput()
-        return !hasUnsavedInput
+        return !hasUnsavedInput && (editingMessage == nil || editingMessage?.body == correctionText)
     }
 
     func beginClosing() { isClosing = true }
@@ -136,6 +144,8 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
 
     func loadMessages(after: Int64) async {
+        do { anchor = try await workbench.readDiscussionAnchor(draftId: id, currentPath: nil) }
+        catch { failure = error.localizedDescription }
         guard let conversationID = saved.conversationId else { return }
         loadGeneration &+= 1
         let generation = loadGeneration
@@ -151,6 +161,38 @@ final class ConversationSession: ObservableObject, Identifiable {
         } catch {
             guard loadGeneration == generation else { return }
             failure = error.localizedDescription
+        }
+    }
+
+    func edit(_ message: Message) {
+        editingMessage = message
+        correctionText = message.body
+    }
+
+    func saveCorrection() {
+        guard let message = editingMessage, !isCorrecting, !isClosing else { return }
+        isCorrecting = true
+        let text = correctionText
+        correctionTask = Task {
+            defer { isCorrecting = false; correctionTask = nil }
+            do {
+                _ = try await workbench.correctMessage(messageId: message.id, expectedVersion: message.version, body: text)
+                editingMessage = nil
+                failure = nil
+                await loadMessages(after: pageAfter)
+            } catch { failure = error.localizedDescription }
+        }
+    }
+
+    func loadHistory(messageID: String, after: Int64 = 0) {
+        historyMessageID = messageID
+        history = []
+        Task {
+            do {
+                let page = try await workbench.messageHistory(messageId: messageID, afterVersion: after)
+                guard historyMessageID == messageID else { return }
+                history = page
+            } catch { failure = error.localizedDescription }
         }
     }
 
@@ -234,6 +276,23 @@ final class ConversationWorkspace: ObservableObject {
             if let last = page.last { draftCursors[specificationID] = last.id }
             if selectedDraftIDs[specificationID] == nil { selectedDraftIDs[specificationID] = page.first?.id }
         } catch { failure = error.localizedDescription }
+    }
+
+    func newDiscussion(snapshot: DocumentSnapshot, range: NSRange) async -> String? {
+        guard !isClosing else { return nil }
+        do {
+            let draft = try await workbench.startDiscussionDraft(
+                specificationId: snapshot.specificationId, draftId: UUID().uuidString,
+                relativePath: snapshot.relativePath, expectedRevision: snapshot.revision,
+                startUtf16: UInt64(range.location), endUtf16: UInt64(NSMaxRange(range))
+            )
+            sessions[draft.id] = ConversationSession(workbench: workbench, draft: draft)
+            draftIDs[snapshot.specificationId, default: []].append(draft.id)
+            return draft.id
+        } catch {
+            failure = error.localizedDescription
+            return nil
+        }
     }
 
     func newChat(specificationID: String) async -> String? {
