@@ -149,9 +149,9 @@ V1 includes projects/tree search, Markdown/Mermaid reading and messages, anchore
 
 ### REQ-028: Organize projects and create files immediately
 
-1. **Add project** SHALL select a local folder and label, and **New spec** SHALL preview its exact configured destination and initial files. Git and Codex SHALL not be required for either action.
+1. **Add project** SHALL select a local folder and label, and **Add specification** SHALL preview its exact configured destination and initial files. Git and Codex SHALL not be required for either action.
 2. Create SHALL exclusively create a new destination and a UTF-8 README with the supplied title; it SHALL not overwrite a folder. Those files SHALL be canonical immediately, without a later export step.
-3. New specification SHALL use an explicit title and folder name without requiring a task ID or a task-ID convention. Existing folders SHALL not be renamed. Project labels/catalog placement SHALL not move source directories. (User clarification, 2026-09-13.)
+3. Add specification SHALL use an explicit title and name without requiring a task ID or a task-ID convention. The specification is created as its canonical folder-backed unit. Existing folders SHALL not be renamed. Project labels/catalog placement SHALL not move source directories. (User clarifications, 2026-09-13.)
 4. Skills and user instructions SHALL guide phases. The app SHALL not enforce requirements/design/tasks approvals or launch implementation; implementation can continue externally from the same files.
 
 ### REQ-029: Discover skills and ask clarifying questions
@@ -241,7 +241,7 @@ These cases retain their existing IDs; local-only adaptations and deferred exten
 | SCN-047 | The configured Codex schema lacks restricted read roots | The user submits Ask | The draft is preserved and agent execution is unavailable with a compatibility diagnostic; human conversation still works (REQ-013/021/022/038). |
 | SCN-054 | Twelve source steps and their artifacts are retained | A member opens History and requests older entries | The first page shows the newest ten and the next page exposes the other two; opening an old entry changes no source and deletes no history (REQ-013/026). |
 | SCN-055 | A saved specification file changes outside the application with no reliable author evidence | The host captures a verified new revision | History shows External change with unknown author and the exact difference; neither the host nor an agent is invented as its author (REQ-026). |
-| SCN-066 | Project A has an existing local spec and an unused previewed destination for another spec | The user chooses New spec and Create | The new spec's initial canonical file exists immediately in the project folder with private app history; no export, provider, listener or change to another specification is required (REQ-001/028). |
+| SCN-066 | Project A has an existing local spec and an unused previewed destination for another spec | The user chooses Add specification and Create | The new spec's initial canonical file exists immediately in the project folder with private app history; no export, provider, listener or change to another specification is required (REQ-001/028). |
 | SCN-067 | Another process occupies the previewed new-spec destination before creation commits | The user submits Create | Creation refuses the collision and preserves the existing directory, other specs and the user's draft; retry cannot manufacture duplicate specs (REQ-007/028). |
 | SCN-068 | Personal and Project skills have the same name | The user selects the Project entry and submits it | Only that captured local skill is invoked in the originating spec/chat with the chosen model; the personal skill and other local run contexts remain unused (REQ-021/029). |
 | SCN-070 | A selected skill changes on disk or loses a required resource before submission | The user submits its old draft selection | The draft remains, the changed/unavailable selection is explained, and no silent replacement or broader access occurs (REQ-022/029). |

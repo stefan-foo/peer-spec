@@ -1,4 +1,5 @@
 //! Generated native-language boundary. Rust definitions own this contract; generated Swift is never edited.
+mod conversations;
 use peer_spec_core as core;
 use std::collections::HashMap;
 use std::future::Future;

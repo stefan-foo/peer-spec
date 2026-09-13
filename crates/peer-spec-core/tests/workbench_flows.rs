@@ -1,5 +1,8 @@
 //! Behavioral checks exercise the same persisted commands exposed to the native application.
-use peer_spec_core::{SearchScope, Workbench, WorkbenchError};
+use peer_spec_core::{
+    SearchScope, Workbench, WorkbenchError,
+    anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason, Utf16Range},
+};
 use std::path::{Path, PathBuf};
 
 struct Fixture {
@@ -88,6 +91,106 @@ fn discovers_both_roots_filters_cached_catalog_and_reopens_exact_source() {
             .unwrap()
             .revision,
         read.revision
+    );
+}
+
+#[test]
+fn renders_collision_safe_heading_aliases_and_rewrites_authored_fragments_once() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "spec/README.md",
+        b"# Overview\n\n[Again](#Overview)\n\n# Overview\n\n# Caf\xC3\xA9 \xF0\x9F\x9A\x80\n\n[Unicode](#Caf%C3%A9%20%F0%9F%9A%80)\n\n# h-3\n\n[Offset-like title](#h-3)\n\n[Details](details.md#More%20Details)\n",
+    );
+    fixture.write("spec/details.md", b"# More Details\n");
+    let app = fixture.app();
+    let specification = app.open_specification(text(&fixture.path("spec"))).unwrap();
+
+    let document = app.read_document(&specification.id, "README.md").unwrap();
+
+    assert!(document.html.contains("id=\"md-overview\""));
+    assert!(document.html.contains("id=\"md-overview-2\""));
+    assert!(document.html.contains("id=\"md-café\""));
+    assert!(document.html.contains("id=\"md-h-3\""));
+    assert!(document.html.contains("href=\"#md-overview\""));
+    assert!(document.html.contains("href=\"#md-caf%C3%A9\""));
+    assert!(document.html.contains("href=\"#md-h-3\""));
+    assert!(
+        document
+            .html
+            .contains("href=\"peerspec-document:///details.md#md-more-details\"")
+    );
+    assert!(
+        document
+            .outline
+            .iter()
+            .all(|entry| entry.anchor.starts_with("h-"))
+    );
+}
+
+#[test]
+fn captures_and_resolves_anchors_only_with_verified_file_identity() {
+    let fixture = Fixture::new();
+    let source = "🚀 before selected after";
+    fixture.write("spec/requirements.md", source.as_bytes());
+    let app = fixture.app();
+    let specification = app.open_specification(text(&fixture.path("spec"))).unwrap();
+    let revision = app
+        .read_document(&specification.id, "requirements.md")
+        .unwrap()
+        .revision;
+    let start = source[..source.find("selected").unwrap()]
+        .encode_utf16()
+        .count();
+    let anchor = app
+        .capture_source_anchor_utf16(
+            &specification.id,
+            "requirements.md",
+            &revision,
+            Utf16Range::new(start as u64, (start + "selected".len()) as u64),
+            AnchorKind::Passage,
+        )
+        .unwrap();
+    assert_eq!(anchor.selected_source(), "selected");
+    assert!(
+        app.capture_source_anchor_utf16(
+            &specification.id,
+            "requirements.md",
+            "stale-rendered-revision",
+            Utf16Range::new(start as u64, (start + "selected".len()) as u64),
+            AnchorKind::Passage,
+        )
+        .is_err()
+    );
+
+    assert!(matches!(
+        app.resolve_source_anchor(&specification.id, "requirements.md", &anchor)
+            .unwrap(),
+        AnchorResolution::Attached(attachment)
+            if attachment.basis() == AttachmentBasis::SameRevision
+    ));
+
+    std::fs::rename(
+        fixture.path("spec/requirements.md"),
+        fixture.path("spec/renamed.md"),
+    )
+    .unwrap();
+    assert!(matches!(
+        app.resolve_source_anchor(&specification.id, "renamed.md", &anchor)
+            .unwrap(),
+        AnchorResolution::Attached(attachment)
+            if attachment.relative_path() == "renamed.md"
+    ));
+
+    std::fs::rename(
+        fixture.path("spec/renamed.md"),
+        fixture.path("original-source"),
+    )
+    .unwrap();
+    fixture.write("spec/renamed.md", source.as_bytes());
+    assert_eq!(
+        app.resolve_source_anchor(&specification.id, "renamed.md", &anchor)
+            .unwrap(),
+        AnchorResolution::Unattached(UnattachedReason::DifferentFileIdentity)
     );
 }
 
@@ -197,6 +300,33 @@ fn creation_requires_current_parent_preview_and_never_overwrites() {
 }
 
 #[test]
+fn empty_specification_locations_disable_discovery_without_blocking_open() {
+    let fixture = Fixture::new();
+    fixture.write("project/specs/Discovered/README.md", b"# Discovered\n");
+    fixture.write("standalone/README.md", b"# Standalone\n");
+    let app = fixture.app();
+    let project = app
+        .add_project(text(&fixture.path("project")), "Project")
+        .unwrap();
+    assert_eq!(project.catalog.projects[0].specifications.len(), 1);
+
+    let disabled = app.set_project_roots(&project.project_id, vec![]).unwrap();
+
+    assert!(disabled.projects[0].roots.is_empty());
+    assert!(disabled.projects[0].specifications.is_empty());
+    assert!(
+        disabled
+            .standalone_specs
+            .iter()
+            .any(|specification| specification.title == "Discovered")
+    );
+    assert!(
+        app.open_specification(text(&fixture.path("standalone")))
+            .is_ok()
+    );
+}
+
+#[test]
 fn captures_asset_bytes_and_rejects_invalid_source_without_modifying_it() {
     let fixture = Fixture::new();
     fixture.write("spec/README.md", b"# Image\n\n![Original](image.png)\n");
@@ -241,7 +371,14 @@ fn upgrades_existing_catalog_with_recoverable_backup_and_rejects_future_schema()
     // Reconstruct the previous table shape while retaining actual catalog and objects.
     connection
         .execute_batch(
-            "ALTER TABLE creation_operations DROP COLUMN title;
+            "DROP TABLE resolution_events;
+        DROP TABLE submissions;
+        DROP TABLE message_versions;
+        DROP TABLE messages;
+        DROP TABLE draft_versions;
+        DROP TABLE drafts;
+        DROP TABLE conversations;
+        ALTER TABLE creation_operations DROP COLUMN title;
         ALTER TABLE creation_operations DROP COLUMN readme_digest;
         PRAGMA user_version=1;",
         )

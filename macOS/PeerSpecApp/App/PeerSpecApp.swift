@@ -3,18 +3,22 @@ import SwiftUI
 /// Native macOS entry point for the local Peer Spec workbench.
 @main
 struct PeerSpecApp: App {
+    @StateObject private var model = WorkbenchViewModel()
+    @NSApplicationDelegateAdaptor(PeerSpecLifecycle.self) private var lifecycle
+
     var body: some Scene {
         Window("Peer Spec", id: "workbench") {
-            WorkbenchWindow()
+            WorkbenchWindow(model: model)
+                .onAppear { lifecycle.model = model }
         }
         .defaultSize(width: 1280, height: 820)
         .commands { PeerSpecCommands() }
     }
 }
 
-/// Gives the main native window sole ownership of its observable state and filesystem watches.
+/// Presents the application-owned model so pending draft writes survive window teardown.
 private struct WorkbenchWindow: View {
-    @StateObject private var model = WorkbenchViewModel()
+    @ObservedObject var model: WorkbenchViewModel
 
     var body: some View {
         WorkbenchView(model: model)
@@ -36,9 +40,9 @@ private struct PeerSpecCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Specification…") { model?.showCreation() }
+            Button("Add Specification…") { model?.showCreation() }
                 .keyboardShortcut("n", modifiers: .command)
-                .disabled(model == nil)
+                .disabled(model?.canStartCreation != true)
             Button("Open Specification…") { model?.chooseAndOpenSpecification() }
                 .keyboardShortcut("o", modifiers: .command)
                 .disabled(model == nil)
@@ -77,5 +81,34 @@ private extension FocusedValues {
     var workbenchModel: WorkbenchViewModel? {
         get { self[WorkbenchModelFocusKey.self] }
         set { self[WorkbenchModelFocusKey.self] = newValue }
+    }
+}
+
+/// Main-actor termination gate awaits durable composer writes before ending the app.
+@MainActor
+private final class PeerSpecLifecycle: NSObject, NSApplicationDelegate {
+    var model: WorkbenchViewModel?
+    private var isTerminating = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !isTerminating else { return .terminateLater }
+        guard let conversations = model?.conversations else { return .terminateNow }
+        isTerminating = true
+        Task {
+            let saved = await conversations.prepareToClose()
+            var shouldQuit = saved
+            if !saved {
+                let alert = NSAlert()
+                alert.messageText = "Some draft text could not be saved."
+                alert.informativeText = "Keep Peer Spec open to retry saving. Quitting now discards unsaved changes."
+                alert.addButton(withTitle: "Keep Working")
+                alert.addButton(withTitle: "Quit Without Saving")
+                shouldQuit = alert.runModal() == .alertSecondButtonReturn
+            }
+            if !shouldQuit { conversations.cancelClose() }
+            isTerminating = false
+            sender.reply(toApplicationShouldTerminate: shouldQuit)
+        }
+        return .terminateLater
     }
 }

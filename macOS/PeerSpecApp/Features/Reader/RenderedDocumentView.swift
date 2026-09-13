@@ -6,7 +6,7 @@ import SwiftUI
 struct RenderedDocumentView: View {
     let html: String
     let revision: String
-    let requestedAnchor: String?
+    let requestedOutline: OutlineRequest?
     let generation: UInt64
     @Binding var position: CGPoint
     let assetLoader: @MainActor (String, UInt64) async throws -> AssetData
@@ -21,7 +21,7 @@ struct RenderedDocumentView: View {
                     rendererURL: rendererURL,
                     html: html,
                     revision: revision,
-                    requestedAnchor: requestedAnchor,
+                    requestedOutline: requestedOutline,
                     generation: generation,
                     position: $position,
                     assetLoader: assetLoader,
@@ -60,7 +60,7 @@ private struct ContainedWebReader: NSViewRepresentable {
     let rendererURL: URL
     let html: String
     let revision: String
-    let requestedAnchor: String?
+    let requestedOutline: OutlineRequest?
     let generation: UInt64
     @Binding var position: CGPoint
     let assetLoader: @MainActor (String, UInt64) async throws -> AssetData
@@ -92,7 +92,7 @@ private struct ContainedWebReader: NSViewRepresentable {
             rendererURL: rendererURL,
             html: html,
             revision: revision,
-            requestedAnchor: requestedAnchor,
+            requestedOutline: requestedOutline,
             generation: generation
         )
         return webView
@@ -108,7 +108,7 @@ private struct ContainedWebReader: NSViewRepresentable {
             rendererURL: rendererURL,
             html: html,
             revision: revision,
-            requestedAnchor: requestedAnchor,
+            requestedOutline: requestedOutline,
             generation: generation
         )
     }
@@ -134,7 +134,7 @@ private struct ContainedWebReader: NSViewRepresentable {
         private var revision = ""
         private var html = ""
         private var generation: UInt64 = 0
-        private var requestedAnchor: String?
+        private var requestedOutline: OutlineRequest?
         private var didLoadShell = false
         private var didCaptureValidationReader = false
         private var observer: NSObjectProtocol?
@@ -157,13 +157,13 @@ private struct ContainedWebReader: NSViewRepresentable {
             rendererURL: URL,
             html: String,
             revision: String,
-            requestedAnchor: String?,
+            requestedOutline: OutlineRequest?,
             generation: UInt64
         ) {
             self.rendererURL = rendererURL
             self.html = html
             self.revision = revision
-            self.requestedAnchor = requestedAnchor
+            self.requestedOutline = requestedOutline
             self.generation = generation
             assetHandler.update(generation: generation, load: assetLoader)
             webView.loadFileURL(rendererURL, allowingReadAccessTo: rendererURL.deletingLastPathComponent())
@@ -174,7 +174,7 @@ private struct ContainedWebReader: NSViewRepresentable {
             rendererURL: URL,
             html: String,
             revision: String,
-            requestedAnchor: String?,
+            requestedOutline: OutlineRequest?,
             generation: UInt64
         ) {
             assetHandler.update(generation: generation, load: assetLoader)
@@ -185,7 +185,7 @@ private struct ContainedWebReader: NSViewRepresentable {
                     rendererURL: rendererURL,
                     html: html,
                     revision: revision,
-                    requestedAnchor: requestedAnchor,
+                    requestedOutline: requestedOutline,
                     generation: generation
                 )
                 return
@@ -194,11 +194,11 @@ private struct ContainedWebReader: NSViewRepresentable {
                 self.revision = revision
                 self.html = html
                 self.generation = generation
-                self.requestedAnchor = requestedAnchor
+                self.requestedOutline = requestedOutline
                 if didLoadShell { render(html: html, in: webView) }
-            } else if self.requestedAnchor != requestedAnchor {
-                self.requestedAnchor = requestedAnchor
-                reveal(anchor: requestedAnchor, in: webView)
+            } else if self.requestedOutline != requestedOutline {
+                self.requestedOutline = requestedOutline
+                reveal(request: requestedOutline, in: webView)
             }
         }
 
@@ -231,7 +231,7 @@ private struct ContainedWebReader: NSViewRepresentable {
                     onFailure("The document link has no inventory path.")
                     return .cancel
                 }
-                documentLink(path, url.fragment, generation)
+                documentLink(path, url.fragment(percentEncoded: false), generation)
                 return .cancel
             }
             if navigationAction.navigationType == .linkActivated {
@@ -289,7 +289,7 @@ private struct ContainedWebReader: NSViewRepresentable {
                         in: nil,
                         contentWorld: .page
                     )
-                    self.reveal(anchor: self.requestedAnchor, in: webView)
+                    self.reveal(request: self.requestedOutline, in: webView)
                     await self.captureValidationReaderIfRequested(
                         from: webView,
                         generation: requestedGeneration
@@ -360,15 +360,15 @@ private struct ContainedWebReader: NSViewRepresentable {
             return arguments[valueIndex]
         }
 
-        private func reveal(anchor: String?, in webView: WKWebView) {
-            guard let anchor, !anchor.isEmpty, didLoadShell else { return }
+        private func reveal(request: OutlineRequest?, in webView: WKWebView) {
+            guard let request, didLoadShell else { return }
             let requestedGeneration = generation
             Task { @MainActor [weak self, weak webView] in
                 guard let self, let webView, self.generation == requestedGeneration else { return }
                 do {
                     _ = try await webView.callAsyncJavaScript(
                         "return window.peerSpecRevealAnchor(anchor)",
-                        arguments: ["anchor": anchor],
+                        arguments: ["anchor": request.anchor],
                         in: nil,
                         contentWorld: .page
                     )
