@@ -23,7 +23,7 @@ private struct WorkbenchWindow: View {
     var body: some View {
         WorkbenchView(model: model)
             .frame(minWidth: 900, minHeight: 600)
-            .focusedSceneValue(\.workbenchModel, model)
+            .focusedSceneObject(model)
             .task {
                 await model.start()
                 await NativeValidationCapture.captureIfRequested(
@@ -36,7 +36,7 @@ private struct WorkbenchWindow: View {
 
 /// Exposes menu commands to the currently focused workbench window.
 private struct PeerSpecCommands: Commands {
-    @FocusedValue(\.workbenchModel) private var model
+    @FocusedObject private var model: WorkbenchViewModel?
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -69,18 +69,20 @@ private struct PeerSpecCommands: Commands {
                 .keyboardShortcut("2", modifiers: .command)
                 .disabled(model?.selectedDocumentPath == nil)
         }
-    }
-}
-
-/// Makes the current window model available to app-level menu commands without sharing it across windows.
-private struct WorkbenchModelFocusKey: FocusedValueKey {
-    typealias Value = WorkbenchViewModel
-}
-
-private extension FocusedValues {
-    var workbenchModel: WorkbenchViewModel? {
-        get { self[WorkbenchModelFocusKey.self] }
-        set { self[WorkbenchModelFocusKey.self] = newValue }
+        CommandMenu("Project") {
+            Button("Rename…") {
+                if let project = model?.selectedProject { model?.showRenameProject(project) }
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .disabled(model?.selectedProject == nil)
+            Button("Remove from Opened Projects") {
+                if let model, let project = model.selectedProject {
+                    Task { await model.removeProject(project) }
+                }
+            }
+            .keyboardShortcut(.delete, modifiers: [.command, .shift])
+            .disabled(model?.selectedProject == nil)
+        }
     }
 }
 

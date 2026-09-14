@@ -87,6 +87,13 @@ struct RootSettingsDraft: Identifiable {
     var id: String { projectID }
 }
 
+/// Captures the displayed catalog version while a native rename form is edited.
+struct RenameProjectDraft: Identifiable {
+    let project: ProjectRow
+    var label: String
+    var id: String { project.id }
+}
+
 /// User-editable creation input and the core-produced destination preview.
 struct CreationDraft: Equatable {
     var projectID = ""
@@ -100,6 +107,7 @@ struct WorkbenchAlert: Identifiable {
     let id = UUID()
     let title: String
     let message: String
+    var dismissTitle = "OK"
 }
 
 /// Resolves the app-owned database directory, including an explicit isolated CLI location for native validation.
@@ -169,6 +177,10 @@ final class WorkbenchViewModel: ObservableObject {
     @Published var addProjectDraft = AddProjectDraft()
     @Published var addProjectFailure: String?
     @Published private(set) var isAddingProject = false
+    @Published var renameProjectDraft: RenameProjectDraft?
+    @Published private(set) var renameProjectFailure: String?
+    @Published private(set) var isRenamingProject = false
+    @Published private(set) var removingProjectIDs: Set<String> = []
 
     @Published var rootSettingsDraft: RootSettingsDraft?
     @Published var rootSettingsFailure: String?
@@ -186,6 +198,10 @@ final class WorkbenchViewModel: ObservableObject {
     private var workbench: Workbench?
     private let dataDirectoryPath: String?
     private var isStarting = false
+    private var isOpeningSpecification = false
+    private var savingRootsProjectID: String?
+    private var creatingSpecificationProjectID: String?
+    private var catalogLifecycle: UInt64 = 0
     private var searchTask: Task<Void, Never>?
     private var documentListTask: Task<Void, Never>?
     private var documentTask: Task<Void, Never>?
@@ -316,6 +332,13 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     func select(_ newSelection: CatalogSelection?) {
+        switch newSelection {
+        case let .project(id):
+            guard project(id: id) != nil else { return }
+        case let .specification(id), let .document(id, _):
+            guard specification(id: id) != nil else { return }
+        case .none: break
+        }
         guard selection != newSelection else { return }
         let previousSpecificationID = selectedSpecification?.id
         selection = newSelection
@@ -408,6 +431,103 @@ final class WorkbenchViewModel: ObservableObject {
         isShowingAddProject = true
     }
 
+    func showRenameProject(_ project: ProjectRow) {
+        guard !removingProjectIDs.contains(project.id), !isRenamingProject else { return }
+        renameProjectFailure = nil
+        renameProjectDraft = RenameProjectDraft(project: project, label: project.label)
+    }
+
+    func renameProject() async {
+        guard let workbench, let draft = renameProjectDraft, !isRenamingProject,
+              !removingProjectIDs.contains(draft.project.id) else { return }
+        isRenamingProject = true
+        renameProjectFailure = nil
+        defer { isRenamingProject = false }
+        do {
+            _ = try await workbench.renameProject(
+                projectId: draft.project.id, label: draft.label,
+                expectedGeneration: draft.project.catalogGeneration
+            )
+            invalidateCatalogRequests()
+            await reloadCatalog()
+            renameProjectDraft = nil
+        } catch {
+            renameProjectFailure = Self.describe(error)
+        }
+    }
+
+    /// Removal freezes only this project's composers, then asks Rust to commit
+    /// visibility. Source identity, saved drafts and reading positions are retained.
+    @discardableResult
+    func removeProject(_ project: ProjectRow) async -> Bool {
+        guard let workbench, let conversations,
+              let currentProject = self.project(id: project.id),
+              !removingProjectIDs.contains(project.id) else { return false }
+        guard !isAddingProject, !isOpeningSpecification,
+              renameProjectDraft?.project.id != project.id,
+              rootSettingsDraft?.projectID != project.id,
+              savingRootsProjectID != project.id,
+              creatingSpecificationProjectID != project.id,
+              !(isShowingCreation && creationDraft.projectID == project.id) else {
+            alert = WorkbenchAlert(
+                title: "Project Is in Use",
+                message: "Finish or dismiss the project or specification form, then choose Remove from Opened Projects again.",
+                dismissTitle: "Return to Work"
+            )
+            return false
+        }
+
+        let specificationIDs = Set(currentProject.specifications.map(\.id))
+        removingProjectIDs.insert(project.id)
+        invalidateCatalogRequests()
+        refreshTasks[project.id]?.cancel()
+        refreshTasks[project.id] = nil
+        refreshGenerations[project.id, default: 0] &+= 1
+        var removed = false
+        defer {
+            removingProjectIDs.remove(project.id)
+            if !removed { conversations.cancelRemoval(specificationIDs: specificationIDs) }
+        }
+
+        guard await conversations.prepareToRemove(specificationIDs: specificationIDs) else {
+            alert = WorkbenchAlert(
+                title: "Project Has Unsaved Work",
+                message: "Return to the affected chat to save or cancel its correction, retry an unsaved draft, or confirm its pending message. Then choose Remove from Opened Projects again. Your input has been retained.",
+                dismissTitle: "Return to Work"
+            )
+            return false
+        }
+        do {
+            _ = try await workbench.removeProject(
+                projectId: project.id, expectedGeneration: project.catalogGeneration
+            )
+            removed = true
+            invalidateCatalogRequests()
+            if selectedProject?.id == project.id || selectedSpecification?.projectId == project.id {
+                select(nil)
+            }
+            conversations.completeRemoval(specificationIDs: specificationIDs)
+            expandedProjectIDs.remove(project.id)
+            // A command's snapshot can predate another project's removal. Remove
+            // this row from the latest presentation before reading current state.
+            if let catalog {
+                acceptCatalog(CatalogSnapshot(
+                    projects: catalog.projects.filter { $0.id != project.id },
+                    standaloneSpecs: catalog.standaloneSpecs
+                ))
+            }
+            await reloadCatalog()
+            return true
+        } catch {
+            alert = WorkbenchAlert(
+                title: "Couldn’t Remove Project", message: Self.describe(error),
+                dismissTitle: "Return to Work"
+            )
+            await reloadCatalog()
+            return false
+        }
+    }
+
     func chooseProjectDirectory() {
         let panel = NSOpenPanel()
         panel.title = "Choose a Project Folder"
@@ -423,7 +543,7 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     func addProject() async {
-        guard let workbench else { return }
+        guard let workbench, !isAddingProject, removingProjectIDs.isEmpty else { return }
         isAddingProject = true
         addProjectFailure = nil
         do {
@@ -431,7 +551,8 @@ final class WorkbenchViewModel: ObservableObject {
                 path: addProjectDraft.path,
                 label: addProjectDraft.label
             )
-            acceptCatalog(result.catalog)
+            invalidateCatalogRequests()
+            await reloadCatalog()
             expandedProjectIDs.insert(result.projectId)
             select(.project(result.projectId))
             addProjectDraft = AddProjectDraft()
@@ -468,14 +589,18 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     func repairSpecification(specificationID: String, path: String) async {
-        guard let workbench else { return }
+        guard let workbench, !isOpeningSpecification,
+              let specification = specification(id: specificationID),
+              specification.projectId.map({ !removingProjectIDs.contains($0) }) ?? true else { return }
+        isOpeningSpecification = true
+        defer { isOpeningSpecification = false }
         do {
             let row = try await workbench.repairSpecification(
                 specificationId: specificationID,
                 path: path
             )
-            let snapshot = try await workbench.listCatalog()
-            acceptCatalog(snapshot)
+            invalidateCatalogRequests()
+            await reloadCatalog()
             select(.specification(row.id))
         } catch is CancellationError {
             return
@@ -485,11 +610,13 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     func openSpecification(path: String) async {
-        guard let workbench else { return }
+        guard let workbench, !isOpeningSpecification, removingProjectIDs.isEmpty else { return }
+        isOpeningSpecification = true
+        defer { isOpeningSpecification = false }
         do {
             let row = try await workbench.openSpecification(path: path)
-            let snapshot = try await workbench.listCatalog()
-            acceptCatalog(snapshot)
+            invalidateCatalogRequests()
+            await reloadCatalog()
             select(.specification(row.id))
         } catch is CancellationError {
             return
@@ -499,6 +626,7 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     func showRootSettings(for project: ProjectRow) {
+        guard !removingProjectIDs.contains(project.id) else { return }
         rootSettingsFailure = nil
         rootSettingsDraft = RootSettingsDraft(
             projectID: project.id,
@@ -508,18 +636,22 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     func saveRootSettings() async {
-        guard let workbench, let draft = rootSettingsDraft else { return }
+        guard let workbench, let draft = rootSettingsDraft, !isSavingRoots,
+              !removingProjectIDs.contains(draft.projectID) else { return }
         isSavingRoots = true
+        savingRootsProjectID = draft.projectID
+        defer { savingRootsProjectID = nil }
         rootSettingsFailure = nil
         refreshTasks[draft.projectID]?.cancel()
         refreshTasks[draft.projectID] = nil
         refreshGenerations[draft.projectID] = (refreshGenerations[draft.projectID] ?? 0) &+ 1
         do {
-            let snapshot = try await workbench.setProjectRoots(
+            _ = try await workbench.setProjectRoots(
                 projectId: draft.projectID,
                 roots: draft.roots
             )
-            acceptCatalog(snapshot)
+            invalidateCatalogRequests()
+            await reloadCatalog()
             rootSettingsDraft = nil
         } catch is CancellationError {
             isSavingRoots = false
@@ -547,6 +679,7 @@ final class WorkbenchViewModel: ObservableObject {
             )
             return
         }
+        guard !removingProjectIDs.contains(chosenProject.id) else { return }
         creationDraft = CreationDraft(
             projectID: chosenProject.id,
             root: chosenProject.roots.first ?? "",
@@ -571,8 +704,11 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     func createSpecification() async {
-        guard canCreateSpecification, let workbench, let plan = creationPlan else { return }
+        guard canCreateSpecification, let workbench, let plan = creationPlan,
+              !removingProjectIDs.contains(creationDraft.projectID) else { return }
         isCreatingSpecification = true
+        creatingSpecificationProjectID = creationDraft.projectID
+        defer { creatingSpecificationProjectID = nil }
         creationFailure = nil
         do {
             let row = try await workbench.createSpecification(
@@ -582,8 +718,8 @@ final class WorkbenchViewModel: ObservableObject {
                 folder: creationDraft.folder,
                 planId: plan.planId
             )
-            let snapshot = try await workbench.listCatalog()
-            acceptCatalog(snapshot)
+            invalidateCatalogRequests()
+            await reloadCatalog()
             isShowingCreation = false
             select(.specification(row.id))
         } catch is CancellationError {
@@ -678,6 +814,9 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     private func acceptCatalog(_ snapshot: CatalogSnapshot) {
+        searchTask?.cancel()
+        catalogGeneration &+= 1
+        isLoadingCatalog = false
         let isInitialCatalog = catalog == nil
         catalogFailure = nil
         catalog = snapshot
@@ -685,12 +824,26 @@ final class WorkbenchViewModel: ObservableObject {
             expandedProjectIDs.formUnion(snapshot.projects.map(\.id))
         }
         projectWatches.replaceProjects(snapshot.projects)
+        let openedSpecificationIDs = Set(snapshot.projects
+            .filter { !removingProjectIDs.contains($0.id) }
+            .flatMap(\.specifications).map(\.id) + snapshot.standaloneSpecs.map(\.id))
+        conversations?.resumeOpenedSpecifications(openedSpecificationIDs)
         standaloneSpecificationWatch.replaceSpecification(selectedSpecification)
         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             visibleCatalog = snapshot
         } else {
+            visibleCatalog = nil
             scheduleFilter()
         }
+    }
+
+    /// Separates catalog lifetimes so a pre-mutation scan/filter cannot restore
+    /// a removed row, including after that same project identity is reopened.
+    private func invalidateCatalogRequests() {
+        catalogLifecycle &+= 1
+        catalogGeneration &+= 1
+        searchTask?.cancel()
+        isLoadingCatalog = false
     }
 
     private func scheduleFilter() {
@@ -861,10 +1014,12 @@ final class WorkbenchViewModel: ObservableObject {
         projectID: String,
         failureTitle: String = "Refresh Failed"
     ) -> Task<Void, Never>? {
-        guard let workbench else { return nil }
+        guard let workbench, project(id: projectID) != nil,
+              !removingProjectIDs.contains(projectID) else { return nil }
         refreshTasks[projectID]?.cancel()
         let generation = (refreshGenerations[projectID] ?? 0) &+ 1
         refreshGenerations[projectID] = generation
+        let lifecycle = catalogLifecycle
         let task = Task { [weak self] in
             guard let self else { return }
             defer {
@@ -872,7 +1027,8 @@ final class WorkbenchViewModel: ObservableObject {
             }
             do {
                 let snapshot = try await workbench.refreshProject(projectId: projectID)
-                guard refreshGenerations[projectID] == generation, !Task.isCancelled else { return }
+                guard refreshGenerations[projectID] == generation,
+                      lifecycle == catalogLifecycle, !Task.isCancelled else { return }
                 acceptCatalog(snapshot)
                 if let selectedSpecification,
                    selectedSpecification.projectId == projectID {
@@ -882,7 +1038,8 @@ final class WorkbenchViewModel: ObservableObject {
             } catch is CancellationError {
                 return
             } catch {
-                guard refreshGenerations[projectID] == generation, !Task.isCancelled else { return }
+                guard refreshGenerations[projectID] == generation,
+                      lifecycle == catalogLifecycle, !Task.isCancelled else { return }
                 alert = WorkbenchAlert(title: failureTitle, message: Self.describe(error))
             }
         }
