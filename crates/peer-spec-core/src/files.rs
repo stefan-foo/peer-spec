@@ -1,4 +1,5 @@
 //! macOS/POSIX file capabilities. Descendants are opened relative to held directory descriptors.
+pub(crate) mod identity;
 use crate::{cancellation::Cancellation, domain::*};
 use sha2::{Digest, Sha256};
 use std::ffi::{CStr, CString};
@@ -39,8 +40,8 @@ pub(crate) fn digest(bytes: &[u8]) -> String {
         .map(|byte| format!("{byte:02x}"))
         .collect()
 }
-pub(crate) fn identity(metadata: &Metadata) -> String {
-    format!("{}:{}", metadata.dev(), metadata.ino())
+pub(crate) fn identity(file: &File) -> Result<String, WorkbenchError> {
+    identity::read(file)
 }
 pub(crate) fn path_string(path: &Path) -> Result<String, WorkbenchError> {
     path.to_str().map(str::to_owned).ok_or_else(|| {
@@ -64,15 +65,18 @@ pub(crate) fn relative_path(value: &str) -> Result<PathBuf, WorkbenchError> {
 pub(crate) fn canonical_directory(path: &Path) -> Result<(PathBuf, String), WorkbenchError> {
     let path = std::fs::canonicalize(path)?;
     let file = open_root(&path, None)?;
-    Ok((path, identity(&file.metadata()?)))
+    Ok((path, identity(&file)?))
 }
 pub(crate) fn open_root(path: &Path, expected: Option<&str>) -> Result<File, WorkbenchError> {
+    let expected = expected
+        .map(identity::RecordedIdentity::require_stable)
+        .transpose()?;
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(path)?;
-    let actual_identity = identity(&file.metadata()?);
-    if expected.is_some_and(|id| actual_identity != id) {
+    let actual_identity = identity(&file)?;
+    if expected.is_some_and(|id| actual_identity != id.to_string()) {
         return Err(WorkbenchError::Conflict(
             "The registered folder was replaced. Locate it again before continuing.".into(),
         ));
@@ -340,6 +344,7 @@ pub(crate) fn read_verified_file_with_cancellation(
     cancellation.check()?;
     let file = open_relative(root, relative, false)?;
     let before = file.metadata()?;
+    let before_identity = identity(&file)?;
     if !before.is_file() {
         return Err(WorkbenchError::InvalidInput(
             "Only ordinary files can be read.".into(),
@@ -363,9 +368,11 @@ pub(crate) fn read_verified_file_with_cancellation(
         bytes.extend_from_slice(&chunk[..read]);
     }
     let after = file.metadata()?;
-    let current = open_relative(root, relative, false)?.metadata()?;
+    let current_file = open_relative(root, relative, false)?;
+    let current = current_file.metadata()?;
+    let current_identity = identity(&current_file)?;
     if bytes.len() as u64 > limit
-        || identity(&before) != identity(&current)
+        || before_identity != current_identity
         || after.len() != current.len()
         || after.mtime() != current.mtime()
         || after.mtime_nsec() != current.mtime_nsec()
@@ -380,6 +387,6 @@ pub(crate) fn read_verified_file_with_cancellation(
     }
     Ok(VerifiedFile {
         bytes,
-        identity: identity(&current),
+        identity: current_identity,
     })
 }

@@ -101,7 +101,7 @@ impl Workbench {
                     }
                 }
                 if let Ok(directory) = files::open_relative(&root, Path::new(relative), true) {
-                    let identity = files::identity(&directory.metadata()?);
+                    let identity = files::identity(&directory)?;
                     if existing_identities.contains(&identity) {
                         return Err(WorkbenchError::InvalidInput(
                             "Two discovery paths identify the same folder.".into(),
