@@ -2,6 +2,28 @@
 
 Status: **V1 implementation authorized by the user, 2026-09-12. M0 passed; M1 native GUI/core implementation is in progress. Completion remains evidence-gated.** Inputs: [requirements](requirements.md), [design](design.md), [project engineering rules](../../AGENTS.md). All v1 increments M0–M5 are authorized. The user further authorized starting the native GUI immediately while core/provider verification continues in parallel (2026-09-13). This explicitly supersedes the earlier no-production-until-M0 sequencing gate. Preserve each required proof and do not mark incomplete behavior passed. This replaces the former monolithic M0–M8 checklist; it is not authority to build all three releases.
 
+## Current direction — user clarification, 2026-09-13
+
+The user requested this requirements/task update before further implementation. This update changes the worklist; it does not claim that the clarified workflows exist. Existing core/storage/native evidence remains valid only for its stated scope. Human-only chat, source-mode anchoring and a detached composer do not complete the requested MR-comment-style agent review experience.
+
+The target has two first-class conversation scopes: inline threads on rendered passages/diagrams and global discussions for the whole specification. Both support continuing agent conversations and reviewable proposals. Global discussions also initiate explicit whole-spec iterations, optionally using selected/all-open inline and global discussions. See REQ-003–006/011/028/030/039 and SCN-113–122 in [requirements](requirements.md).
+
+### Required alignment before resuming implementation
+
+- [x] Reconcile `design.md` with the clarified requirements: source-context inline review, separately discoverable global discussions, proposal presentation/approval from either scope, global-discussion iteration entry and result linkage, and the project three-dot menu. Preserve Rust source/provider/persistence ownership and native controls. Identify affected schema/FFI/UI contracts and migration needs before changing them; requirements and tasks alone are not a resolved implementation design. The 2026-09-14 reconciliation specifies these boundaries and additive migration sequencing; the user then authorized implementation with refinement and code review.
+- [x] Reconcile the existing `gwt.yaml` behavior manifest with REQ-039 and SCN-113–122 after review of this requirements update, preserving existing IDs, then run the manifest lint/gap checks. Draft reconciliation completed on 2026-09-14: REQ-039 and SCN-113–122 are included with existing IDs retained. Lint reports no issues; gaps reports 24 scenarios without native-test references. The user authorized continuing implementation after this reconciliation; the manifest remains proposed behavior context and these checks do not prove implemented behavior.
+- [ ] Audit the existing human-chat/source-anchor implementation against these workflows. Reuse verified persistence and identity handling, but replace the document-replacing generic chat presentation where it blocks inline review. Preserve all existing saved conversations, source evidence and drafts during migration. The 2026-09-14 source audit is recorded in design.md under Compatibility with the current implementation: schema v4, draft-owned anchors, first-submit conversation binding, draft-keyed native sessions and existing persisted project labels. Implementation and migration validation remain pending.
+
+### Delivery priority and end-to-end acceptance
+
+Technical dependencies in M0–M5 still apply. Deliver connected review workflows across those areas rather than polishing a human-only chat surface as the product outcome. All tasks below remain open until the complete stated user flow has evidence.
+
+- [ ] **Project controls:** visible three-dot menu → rename label or remove from opened projects → restart/reopen with files and histories preserved (M1; REQ-028; SCN-120–122).
+- [ ] **Inline agent discussion:** rendered passage/diagram → open native inline thread with document visible → explicit Ask → real agent answer → follow-up in the same thread → dock/detach/return with one identity (M2/M3; REQ-003/004/009/012/039; SCN-113/119).
+- [ ] **Proposal approval:** agent turn in an inline or global thread → exact versioned diff → accept/reject/request revision → verify saved source and retained proposal/thread history, including stale-base refusal (M3/M4; REQ-005–008/010; SCN-114/115).
+- [ ] **Global discussion:** open a specification-level thread without selecting a passage → ask the agent specification-wide questions → continue replies and review proposals in that thread (M2/M3/M4; REQ-003/004/039; SCN-116).
+- [ ] **Iteration from discussion:** global thread → review instruction, target spec and selected/all-open discussion versions → explicitly Run iteration → inspect verified changes and per-thread outcomes → Keep/Undo → continue the thread or explicitly start the next iteration (M3/M4/M5; REQ-007/011/025/030/033/039; SCN-117/118).
+
 ## Implementation and review workflow
 
 User-selected workflow, 2026-09-13: keep this project in its own Git repository; commit completed tasks separately with plain, descriptive commit messages. Use independent Terra/high reviewers against committed changes while implementation continues on the next task. Review findings must be resolved in a focused follow-up commit before the affected increment is marked complete. Do not push.
@@ -53,6 +75,13 @@ The entries below record bounded subtask outcomes, not completion of M0 or an ap
 - Verify: dual roots, missing/inaccessible root, add/rename/delete, overlapping-root rejection and repeated Open/scan deduplication, link rejection, scan limit/cancel, all three filter scopes, parent context/expansion restoration, active draft preservation, creation collision/restart and zero provider/network startup on navigation.
 - Sequencing exception: user authorized native GUI/core work immediately while final M0 checks continue. Owner: one Rust catalog/native shell integration owner; core identity, generated bridge and initial schema changes are ordered, not parallel churn.
 
+### M1 project-menu work — required, not implemented
+
+- [ ] Add a visible three-dot menu to each project row with Rename and Remove from Opened Projects; provide equivalent keyboard/context-menu actions and accessible labels.
+- [ ] Implement persisted label changes in the catalog owner. Verify unchanged canonical project/spec identities, paths, settings, source bytes and discussion history, including restart and filtering by the new name.
+- [ ] Implement removal as an opened-project catalog operation with retained history/settings, not source/session deletion. Stop discovery watches, cancel/invalidate pending scans and prevent late callbacks from restoring the row. Preserve or visibly block on unsaved input and retain active-run/recovery ownership.
+- [ ] Reopen the same verified folder without duplicating projects/specifications/conversations. Verify removal across restart, explicit reopen, concurrent scans and isolation from other projects; implement the additive opened-state/catalog-generation migration and verify retained-record recovery independently of tree visibility. Include a remove/reopen cycle with identical roots while an old scan completes.
+
 ### M1 execution progress
 
 - [x] Exercise real Rust catalog/source commands: dual-root discovery, cached scoped filtering, alias/replacement identities, UTF-8/CRLF and escaped Markdown, immutable asset capture, exclusive creation and stale-parent rejection. The first four persisted workflow tests passed against the reviewed SQLite 3.53.4 archive.
@@ -75,11 +104,18 @@ The entries below record bounded subtask outcomes, not completion of M0 or an ap
 ## M2 — Durable conversations and formatted agent-ready views
 
 - [ ] Complete
-- Outcome: named chats, anchored/detached discussions, persistent drafts, versioned replies, explicit resolve/reopen and formatted Markdown/Mermaid messages work without any provider.
+- Outcome: inline passage/diagram discussions and separately named global specification discussions share durable drafts, versioned replies, resolve/reopen and formatted messages. Their native composition works without a provider; the complete agent-review experience additionally requires M3–M5.
 - Areas: Rust `storage/conversations`, `workbench/conversations`, domain anchors and typed FFI conversation operations; native `Features/Conversations` and transcript presentation.
 - Trace: REQ-003/004/009/010/013/016/025/031/032.
 - Verify: delayed callbacks preserve newer drafts, first message creates chat once, disk-full is unsaved, changed/duplicate anchors are unattached, Enter/menu/IME precedence, native multi-window focus, safe diagram errors, narrow/scaled/VoiceOver behavior and bounded history paging.
 - Depends: M1. Owner: conversation integration owner; schema/message/anchor changes are sequential. No agent launch or peer outbox.
+
+### M2 interaction alignment — required, not implemented
+
+- [ ] Model inline and global discussion scope explicitly. Keep a global thread usable without a document selection; retain existing named chats as global conversations and existing anchored threads as inline discussions without losing IDs/history.
+- [ ] Start/reopen threads from rendered passages and whole diagrams; keep source context and native thread controls visible together. Add discoverable markers, attached/open/unattached discussion navigation, and verified reveal/reattachment behavior. Source mode remains available but is not the required entry path.
+- [ ] Preserve one thread/draft/agent binding through inline, docked and detached presentation. Verify selection/navigation, concurrent replies and recovery without redirecting late results or replacing the document with a generic chat screen.
+- [ ] Expose named global discussions at specification scope and keep them distinct from inline threads. Provide references to inline discussions without copying their histories; preserve drafts and independent agent bindings when switching scopes.
 
 ### M2 execution plan
 
@@ -104,6 +140,12 @@ These bounded tasks implement the authorized M2 behavior while the remaining nat
 - Verify: real required sandbox profile; duplicate/pasted/replayed @ask remains inert, model/skill change preserves draft, no automatic restart, absent required skill files, context revision mismatch and stale/empty/late question responses.
 - Depends: M2 and M0 provider proof. Owner: provider integration owner; typed schema/configuration and runtime policy have one owner.
 
+### M3 conversation integration
+
+- [ ] Wire explicit Ask and follow-up turns into the actual inline and global composers. Return answers, streaming/failure/stop state and clarification questions to the originating thread. Human Message remains available and never invokes an agent.
+- [ ] Capture inline anchor/source evidence or permitted global specification context, the originating message versions, model/reasoning and selected resources. Do not fabricate a source anchor for global discussion or broaden context to other projects.
+- [ ] Exercise real provider turns in both scopes, including a multi-turn inline conversation while the document stays visible, a global question with no selection, navigation during a run, retries and unavailable-provider behavior. Provider preflight or a human transcript is not acceptance evidence for this task.
+
 ## M4 — Exact proposals, source history and recovery
 
 - [ ] Complete
@@ -112,6 +154,12 @@ These bounded tasks implement the authorized M2 behavior while the remaining nat
 - Trace: REQ-005–010/013/026/031.
 - Verify: dependency cycles and overlap, stale evidence, creates/deletes/renames, same-path new identity, encoding/line endings, external edit during apply, per-file/DB crash injection, all-after finalize once, third-state recovery, no-op restore and old-history paging. Compare views never become write authority.
 - Depends: M2/M3 contracts. One source integration owner controls journal/schema/apply/restore; no parallel edits to those contracts.
+
+### M4 proposal review in discussions
+
+- [ ] Attach immutable agent proposals to their originating inline/global thread. Show rationale, affected files and exact before/after diff with status; a revised suggestion must retain earlier versions.
+- [ ] Provide explicit accept/reject from the discussion workflow, backed by the checked source-application owner. Update the reader only from verified saved bytes. Preserve proposal history and keep thread resolution separate.
+- [ ] Demonstrate question → agent proposal → inspect → accept/reject/request revision for both discussion scopes, including stale source between preview and acceptance and persistence failure. A diff-only UI or a proposed patch with no working acceptance does not complete this task.
 
 ## M5 — Direct iterations, Keep/Undo and local pilot
 
@@ -123,8 +171,17 @@ These bounded tasks implement the authorized M2 behavior while the remaining nat
 - Native pilot: run the documented corpus/resource targets and keyboard/VoiceOver/light/dark/narrow/text-size walkthrough on the declared macOS target. Record build and hardware; run the focused Rust core, Swift bridge, process/storage contract and native control interaction checks for this implementation, with CLI commands confirmed against the actual SwiftPM targets. Record any Accessibility permission prerequisite; never label view-model checks as UI interaction evidence.
 - Depends: M4. One iteration/source integration owner; no LAN listener, certificate, presence, Windows package or external bridge is introduced. Report passed/deferred checks and demonstrate the resulting workflow before another release is authorized.
 
+### M5 global discussion and iteration integration
+
+- [ ] Add explicit Run iteration in global discussions. Review the instruction, one target specification, current source base and chosen inline/global discussion versions before enabling the write profile; ordinary discussion text cannot start a run.
+- [ ] Support a broad prompt alone, selected discussions, or all open discussions of that specification. Preserve the existing latest-agent skip/explicit-continue policy, captured-version limits and later-reply handling.
+- [ ] Bind run identity, progress, partial/failure outcomes, verified source diff and Keep/Undo to the originating global thread. Link outcomes back to each captured discussion without resolving it implicitly.
+- [ ] Continue the global thread after a result and start a subsequent iteration only through a new explicit request and fresh context/baseline capture.
+- [ ] Demonstrate a mixed inline/global captured review, a later reply excluded from the active run, manual Keep/Undo with external-edit conflict, restart during pending review and a second iteration from the same global conversation.
+
 ## Completion
 
+- [ ] The five end-to-end workflows in Delivery priority and end-to-end acceptance have actual native/provider/source evidence; no human-only chat or isolated module test substitutes for the complete review workflow.
 - [ ] Every v1 requirement has an implemented owning boundary and meaningful applicable evidence; no later-stage feature is claimed complete.
 - [ ] Type/contract documentation, naming, isolation and module dependencies satisfy AGENTS.md without line-by-line comment noise.
 - [ ] Native build, provider confinement, source recovery and pilot evidence identify their actual toolchain/artifacts. No document lint substitutes for them.
