@@ -19,7 +19,7 @@ struct SpecificationRow {
 @main
 struct ProjectWatchSetDriver {
     @MainActor
-    static func main() throws {
+    static func main() async throws {
         let fileManager = FileManager.default
         let fixture = fileManager.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("peer-spec-watch-\(UUID().uuidString)", isDirectory: true)
@@ -62,7 +62,7 @@ struct ProjectWatchSetDriver {
             path: standalone.path,
             available: true
         )
-        guard standaloneWatches.watchPaths(for: standaloneRow) == [standalone.path] else {
+        guard standaloneWatches.watchPaths(for: standaloneRow) == [standalone.deletingLastPathComponent().path] else {
             fatalError("an open standalone specification must register its source path")
         }
         let projectOwnedRow = SpecificationRow(
@@ -75,6 +75,22 @@ struct ProjectWatchSetDriver {
             fatalError("project-owned specifications must not duplicate project watches")
         }
 
-        print("PROJECT_WATCH_SCOPE=PASS STANDALONE_SOURCE_WATCH=PASS")
+        try fileManager.removeItem(at: missing)
+        var events = 0
+        let activeWatch = ProjectWatchSet(fileManager: fileManager) { _ in events += 1 }
+        activeWatch.replaceProjects([row])
+        try await Task.sleep(for: .seconds(1))
+        events = 0
+        try Data("unrelated".utf8).write(to: project.appendingPathComponent("unrelated.swift"))
+        try await Task.sleep(for: .seconds(1))
+        guard events == 0 else { fatalError("ancestor watch must filter unrelated repository files") }
+        try fileManager.createDirectory(at: missing.appendingPathComponent("specs"), withIntermediateDirectories: true)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while events == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard events > 0 else { fatalError("ancestor watch must detect creation of a configured root") }
+        withExtendedLifetime(activeWatch) {}
+        print("PROJECT_WATCH_SCOPE=PASS STANDALONE_SOURCE_WATCH=PASS UNRELATED_EVENTS_FILTERED=PASS MISSING_ROOT_CREATION=PASS")
     }
 }

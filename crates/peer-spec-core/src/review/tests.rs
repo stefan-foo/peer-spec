@@ -1,0 +1,485 @@
+//! Real SQLite and disposable source files exercise the public proposal decision boundary.
+//! Completed run captures are fixtures; these tests do not claim live provider acceptance.
+use super::*;
+
+use super::test_support::ProposalFixture as Fixture;
+
+#[test]
+fn coherent_acceptance_preserves_exact_bytes_origin_history_and_idempotency() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let proposal = fixture.propose(&app);
+    assert_eq!(proposal.summary.conversation_id, fixture.conversation_id);
+    assert_eq!(proposal.files[0].before_source, "# Original\r\nCafé 🚀\r\n");
+    assert!(matches!(
+        app.accept_proposal(
+            &proposal.summary.proposal_id,
+            "unseen",
+            &proposal.summary.base_revision
+        ),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert_eq!(
+        fixture.accept(&app, &proposal).unwrap().summary.status,
+        ProposalStatus::Accepted
+    );
+    assert_eq!(
+        std::fs::read(fixture.root.join("spec/README.md")).unwrap(),
+        b"# Revised\r\nCaf\xc3\xa9 \xf0\x9f\x9a\x80\r\n"
+    );
+    assert_eq!(
+        std::fs::read(fixture.root.join("spec/rules.yaml")).unwrap(),
+        b"enabled: true\n"
+    );
+    assert_eq!(
+        app.list_documents(&fixture.specification_id).unwrap().len(),
+        2
+    );
+    std::fs::write(fixture.root.join("spec/README.md"), "Later external edit").unwrap();
+    drop(app);
+    let app = fixture.app();
+    assert_eq!(
+        fixture.accept(&app, &proposal).unwrap().summary.status,
+        ProposalStatus::Accepted
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
+        "Later external edit"
+    );
+    assert_eq!(
+        app.read_proposal(&proposal.summary.proposal_id)
+            .unwrap()
+            .files[0]
+            .before_source,
+        proposal.files[0].before_source
+    );
+    assert_eq!(
+        app.list_messages(&fixture.conversation_id, 0)
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn rejection_and_revised_versions_never_rewrite_earlier_evidence_or_source() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let original = fixture.propose(&app);
+    let revised = app
+        .publish_run_proposal(
+            &fixture.run_id,
+            &uuid::Uuid::new_v4().to_string(),
+            Some(original.summary.proposal_id.clone()),
+            "Revised explanation",
+            fixture.edits(),
+        )
+        .unwrap();
+    app.reject_proposal(
+        &original.summary.proposal_id,
+        &original.summary.group_digest,
+        &original.summary.base_revision,
+    )
+    .unwrap();
+    assert_eq!(
+        app.list_proposals(&fixture.conversation_id, 0)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        app.read_proposal(&original.summary.proposal_id)
+            .unwrap()
+            .summary
+            .status,
+        ProposalStatus::Rejected
+    );
+    assert_eq!(
+        app.read_proposal(&revised.summary.proposal_id)
+            .unwrap()
+            .summary
+            .status,
+        ProposalStatus::Pending
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
+        "enabled: false\n"
+    );
+    assert!(matches!(
+        app.publish_run_proposal(
+            &fixture.run_id,
+            &original.summary.proposal_id,
+            None,
+            "Changed same immutable identity",
+            fixture.edits()
+        ),
+        Err(WorkbenchError::Conflict(_))
+    ));
+}
+
+#[test]
+fn changed_inventory_and_same_path_new_identity_refuse_the_whole_group() {
+    for replace_identity in [false, true] {
+        let fixture = Fixture::new();
+        let app = fixture.app();
+        let proposal = fixture.propose(&app);
+        if replace_identity {
+            std::fs::rename(
+                fixture.root.join("spec/README.md"),
+                fixture.root.join("moved.md"),
+            )
+            .unwrap();
+            std::fs::write(
+                fixture.root.join("spec/README.md"),
+                "# Original\r\nCafé 🚀\r\n",
+            )
+            .unwrap();
+        } else {
+            std::fs::write(fixture.root.join("spec/new.json"), "{}\n").unwrap();
+        }
+        assert!(matches!(
+            fixture.accept(&app, &proposal),
+            Err(WorkbenchError::Conflict(_))
+        ));
+        assert_eq!(
+            app.read_proposal(&proposal.summary.proposal_id)
+                .unwrap()
+                .summary
+                .status,
+            ProposalStatus::Conflicted
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
+            "enabled: false\n"
+        );
+    }
+}
+
+#[test]
+fn unsupported_paths_overlap_and_wrong_capture_are_rejected_before_publication() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    for name in ["../outside.md", "/tmp/outside.md", "created.md"] {
+        let mut edits = fixture.edits();
+        edits[0].relative_path = name.into();
+        assert!(
+            app.publish_run_proposal(
+                &fixture.run_id,
+                &uuid::Uuid::new_v4().to_string(),
+                None,
+                "Invalid path",
+                edits
+            )
+            .is_err()
+        );
+    }
+    let mut edits = fixture.edits();
+    edits.push(edits[0].clone());
+    assert!(
+        app.publish_run_proposal(
+            &fixture.run_id,
+            &uuid::Uuid::new_v4().to_string(),
+            None,
+            "Overlap",
+            edits
+        )
+        .is_err()
+    );
+    let mut edits = fixture.edits();
+    edits[0].expected_revision = "wrong".into();
+    assert!(matches!(
+        app.publish_run_proposal(
+            &fixture.run_id,
+            &uuid::Uuid::new_v4().to_string(),
+            None,
+            "Wrong base",
+            edits
+        ),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert!(
+        app.list_proposals(&fixture.conversation_id, 0)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn failed_prepare_commit_does_not_change_source_and_all_after_restart_finalizes_once() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let proposal = fixture.propose(&app);
+    let database = fixture.database();
+    database.execute_batch("CREATE TRIGGER fail_preparation BEFORE INSERT ON source_reservations BEGIN SELECT RAISE(ABORT,'injected preparation failure'); END;").unwrap();
+    assert!(matches!(
+        fixture.accept(&app, &proposal),
+        Err(WorkbenchError::Storage(_))
+    ));
+    assert_eq!(
+        std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
+        "enabled: false\n"
+    );
+    database.execute_batch("DROP TRIGGER fail_preparation; CREATE TRIGGER fail_finalization BEFORE UPDATE ON proposals WHEN NEW.status='\"Accepted\"' BEGIN SELECT RAISE(ABORT,'injected finalization failure'); END;").unwrap();
+    assert!(matches!(
+        fixture.accept(&app, &proposal),
+        Err(WorkbenchError::Storage(_))
+    ));
+    assert_eq!(
+        std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
+        "enabled: true\n"
+    );
+    assert_eq!(
+        app.read_proposal(&proposal.summary.proposal_id)
+            .unwrap()
+            .summary
+            .operation_status,
+        Some(SourceOperationStatus::Preparing)
+    );
+    database
+        .execute_batch("DROP TRIGGER fail_finalization;")
+        .unwrap();
+    drop(app);
+    let app = fixture.app();
+    assert_eq!(
+        app.read_proposal(&proposal.summary.proposal_id)
+            .unwrap()
+            .summary
+            .status,
+        ProposalStatus::Accepted
+    );
+    app.recover_source_review(&fixture.specification_id)
+        .unwrap();
+    assert_eq!(
+        database
+            .query_row("SELECT count(*) FROM source_operations", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        database
+            .query_row("SELECT count(*) FROM source_reservations", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn external_edit_between_file_exchanges_keeps_partial_result_reserved_across_restart() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let proposal = fixture.propose(&app);
+    let path = fixture.root.join("spec/rules.yaml");
+    source_changes::AFTER_EXCHANGE.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            std::fs::write(path, "external: retained\n").unwrap()
+        }))
+    });
+    assert!(matches!(
+        fixture.accept(&app, &proposal),
+        Err(WorkbenchError::RecoveryRequired(_))
+    ));
+    drop(app);
+    let app = fixture.app();
+    assert_eq!(
+        app.read_proposal(&proposal.summary.proposal_id)
+            .unwrap()
+            .summary
+            .operation_status,
+        Some(SourceOperationStatus::RecoveryRequired)
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
+        "external: retained\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
+        "# Revised\r\nCafé 🚀\r\n"
+    );
+    let fresh = fixture.propose(&app);
+    assert!(matches!(
+        fixture.accept(&app, &fresh),
+        Err(WorkbenchError::RecoveryRequired(_))
+    ));
+    assert!(
+        app.reject_proposal(
+            &proposal.summary.proposal_id,
+            &proposal.summary.group_digest,
+            &proposal.summary.base_revision
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn edit_racing_the_atomic_exchange_is_preserved_in_displaced_file_and_never_accepted() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let proposal = fixture.propose(&app);
+    let path = fixture.root.join("spec/README.md");
+    source_changes::BEFORE_EXCHANGE.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            std::fs::write(path, "Racing editor bytes\n").unwrap()
+        }))
+    });
+    assert!(matches!(
+        fixture.accept(&app, &proposal),
+        Err(WorkbenchError::RecoveryRequired(_))
+    ));
+    let displaced = std::fs::read_dir(fixture.root.join("spec"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".peer-spec-apply-")
+        })
+        .map(|entry| std::fs::read_to_string(entry.path()).unwrap())
+        .collect::<Vec<_>>();
+    assert!(
+        displaced
+            .iter()
+            .any(|bytes| bytes == "Racing editor bytes\n")
+    );
+    drop(app);
+    let app = fixture.app();
+    assert_eq!(
+        app.read_proposal(&proposal.summary.proposal_id)
+            .unwrap()
+            .summary
+            .operation_status,
+        Some(SourceOperationStatus::RecoveryRequired)
+    );
+}
+
+#[test]
+fn conflict_comparison_keeps_first_external_bytes_after_further_edits_and_restart() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let proposal = fixture.propose(&app);
+    std::fs::write(
+        fixture.root.join("spec/README.md"),
+        b"External \xff bytes\r\n",
+    )
+    .unwrap();
+    assert!(matches!(
+        fixture.accept(&app, &proposal),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    std::fs::write(fixture.root.join("spec/README.md"), b"Later edit\n").unwrap();
+    drop(app);
+    let app = fixture.app();
+    let conflict = app.read_proposal(&proposal.summary.proposal_id).unwrap();
+    assert_eq!(
+        conflict.current_files[0].bytes.as_deref(),
+        Some(b"External \xff bytes\r\n".as_slice())
+    );
+    assert_eq!(
+        conflict.files[0].before_source,
+        proposal.files[0].before_source
+    );
+    assert_eq!(
+        conflict.files[0].after_source,
+        proposal.files[0].after_source
+    );
+}
+
+#[test]
+fn v9_upgrade_backs_up_retained_question_schema_without_losing_conversation_or_source() {
+    let fixture = Fixture::new();
+    let database = fixture.database();
+    database.execute_batch("DROP TABLE agent_continuity; DROP TABLE deleted_drafts; DROP TABLE discussion_deletions; DROP TABLE agent_reservations; DROP TABLE agent_admissions; DROP TABLE source_reservations; DROP TABLE source_operations; DROP TABLE proposal_conflicts; DROP TABLE agent_result_receipts; DROP TABLE proposals; PRAGMA user_version=9;").unwrap();
+    let app = fixture.app();
+    assert_eq!(
+        database
+            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        14
+    );
+    assert_eq!(
+        app.list_messages(&fixture.conversation_id, 0)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        app.agent_run(&fixture.run_id).unwrap().run_id,
+        fixture.run_id
+    );
+    let backups = std::fs::read_dir(fixture.root.join("state/migration-backups"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .collect::<Vec<_>>();
+    assert_eq!(backups.len(), 1);
+    let backup = rusqlite::Connection::open(backups[0].path().join("workbench.sqlite")).unwrap();
+    assert_eq!(
+        backup
+            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        9
+    );
+    assert_eq!(
+        backup
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE name='agent_question_drafts'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
+        "enabled: false\n"
+    );
+}
+
+/// Seeds only an owned UUID temporary directory for native review-control walkthroughs.
+/// The completed run is test fixture evidence, not a real provider result or acceptance claim.
+#[test]
+#[ignore = "Explicit disposable native proposal fixture; retains its printed UUID temporary directory"]
+fn seed_native_proposal_fixture() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let proposal = fixture.propose(&app);
+    assert_eq!(proposal.summary.status, ProposalStatus::Pending);
+    assert_eq!(
+        app.agent_run(&fixture.run_id).unwrap().requested_model,
+        "fixture"
+    );
+    drop(app);
+    let root = fixture.root.clone();
+    // This fixture owns only strings/path values; forgetting it suppresses its test cleanup.
+    // No provider, open database, worker or source outside this new directory is retained.
+    std::mem::forget(fixture);
+    println!("NATIVE_PROPOSAL_FIXTURE={}", root.display());
+}
+
+/// Seeds an owned anchored discussion for the native inline-review walkthrough.
+/// The completed run is fixture evidence only; it does not represent a provider result or source decision.
+#[test]
+#[ignore = "Explicit disposable native inline proposal fixture; retains its printed UUID temporary directory"]
+fn seed_native_inline_proposal_fixture() {
+    let fixture = Fixture::new_inline();
+    let app = fixture.app();
+    let anchor = app
+        .read_discussion_anchor(&fixture.draft_id, None)
+        .unwrap()
+        .expect("inline fixture must retain its verified anchor");
+    assert_eq!(anchor.original.selected_source(), "Café 🚀");
+    let proposal = fixture.propose(&app);
+    assert_eq!(proposal.summary.status, ProposalStatus::Pending);
+    assert_eq!(proposal.summary.conversation_id, fixture.conversation_id);
+    assert_eq!(
+        app.agent_run(&fixture.run_id).unwrap().requested_model,
+        "fixture"
+    );
+    drop(app);
+    let root = fixture.root.clone();
+    // This fixture owns only strings/path values; forgetting it suppresses its test cleanup.
+    // No provider, open database, worker or source outside this new directory is retained.
+    std::mem::forget(fixture);
+    println!("NATIVE_INLINE_PROPOSAL_FIXTURE={}", root.display());
+}

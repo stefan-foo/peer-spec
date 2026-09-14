@@ -1,0 +1,403 @@
+//! Discussion deletion removes live composer/transcript data while preserving immutable source provenance.
+//! Tombstones retain retired identities so delayed commands cannot create replacement discussions.
+use super::*;
+use crate::storage::Store;
+use sha2::{Digest, Sha256};
+
+/// Exact local discussion scope and retained evidence, protected by an opaque optimistic token.
+#[derive(Clone, Debug)]
+pub struct DiscussionDeletionPreview {
+    pub conversation_id: String,
+    pub specification_id: String,
+    pub title: String,
+    pub scope: DiscussionScope,
+    pub message_count: i64,
+    pub draft_count: i64,
+    pub retained_run_count: i64,
+    pub retained_proposal_count: i64,
+    pub retained_source_operation_count: i64,
+    pub revision_token: String,
+}
+
+/// An unposted draft's exact saved version. Posted drafts require the full discussion preview.
+#[derive(Clone, Debug)]
+pub struct DraftDeletionPreview {
+    pub draft_id: String,
+    pub specification_id: String,
+    pub title: String,
+    pub scope: DiscussionScope,
+    pub revision: i64,
+    pub revision_token: String,
+}
+
+pub(crate) fn upgrade(store: &Store) -> Result<(), WorkbenchError> {
+    let transaction = store.connection.unchecked_transaction()?;
+    transaction.execute_batch("CREATE TABLE discussion_deletions (
+        conversation_id TEXT PRIMARY KEY REFERENCES conversations(id), revision_token TEXT NOT NULL);
+        CREATE TABLE deleted_drafts (
+        id TEXT PRIMARY KEY, conversation_id TEXT REFERENCES discussion_deletions(conversation_id),
+        revision_token TEXT NOT NULL);")?;
+    transaction.pragma_update(None, "user_version", 12)?;
+    transaction.commit()?;
+    Ok(())
+}
+
+pub(crate) fn require_live(connection: &Connection, id: &str) -> Result<(), WorkbenchError> {
+    let deleted: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=?1)",
+        [id],
+        |row| row.get(0),
+    )?;
+    if deleted {
+        return Err(conflict(
+            "This discussion was deleted. Delayed actions cannot restore it.",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn require_draft_identity(
+    connection: &Connection,
+    id: &str,
+) -> Result<(), WorkbenchError> {
+    let deleted: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM deleted_drafts WHERE id=?1)",
+        [id],
+        |row| row.get(0),
+    )?;
+    if deleted {
+        return Err(conflict(
+            "This draft was deleted. Delayed saves cannot restore it.",
+        ));
+    }
+    Ok(())
+}
+
+impl Workbench {
+    /// Reads a consistent deletion scope. Source mutation/recovery and active runs require completion first.
+    pub fn preview_discussion_deletion(
+        &self,
+        conversation_id: &str,
+    ) -> Result<DiscussionDeletionPreview, WorkbenchError> {
+        let state = self.state()?;
+        let transaction = state.store.connection.unchecked_transaction()?;
+        let result = discussion_preview_with_live_drafts(
+            discussion_preview(&state.store, conversation_id)?,
+            &state,
+        );
+        transaction.commit()?;
+        Ok(result)
+    }
+
+    /// Deletes only the exact previewed live discussion data; source and immutable run/proposal evidence remain.
+    /// A committed token retries successfully. Changed drafts, messages or evidence require a new preview.
+    pub fn delete_discussion(
+        &self,
+        conversation_id: &str,
+        expected_revision_token: &str,
+    ) -> Result<(), WorkbenchError> {
+        let mut state = self.state()?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        if let Some(token) = transaction
+            .query_row(
+                "SELECT revision_token FROM discussion_deletions WHERE conversation_id=?1",
+                [conversation_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            return require_token(&token, expected_revision_token);
+        }
+        let preview = discussion_preview_with_live_drafts(
+            discussion_preview(&state.store, conversation_id)?,
+            &state,
+        );
+        require_token(&preview.revision_token, expected_revision_token)?;
+        transaction.execute("UPDATE conversations SET title='Deleted discussion',message_version=0,resolution_version=0,resolved=0,read_message_version=0 WHERE id=?1", [conversation_id])?;
+        transaction.execute(
+            "INSERT INTO discussion_deletions(conversation_id,revision_token) VALUES(?1,?2)",
+            params![conversation_id, expected_revision_token],
+        )?;
+        transaction.execute("INSERT INTO deleted_drafts(id,conversation_id,revision_token) SELECT id,conversation_id,?2 FROM drafts WHERE conversation_id=?1", params![conversation_id,expected_revision_token])?;
+        for draft in state
+            .transient_drafts
+            .values()
+            .filter(|draft| draft.draft.conversation_id.as_deref() == Some(conversation_id))
+        {
+            transaction.execute(
+                "INSERT OR IGNORE INTO deleted_drafts(id,conversation_id,revision_token) VALUES(?1,?2,?3)",
+                params![draft.draft.id, conversation_id, expected_revision_token],
+            )?;
+        }
+        for sql in [
+            "DELETE FROM submissions WHERE draft_id IN (SELECT id FROM drafts WHERE conversation_id=?1)",
+            "DELETE FROM message_versions WHERE message_id IN (SELECT id FROM messages WHERE conversation_id=?1)",
+            "DELETE FROM messages WHERE conversation_id=?1",
+            "DELETE FROM resolution_events WHERE conversation_id=?1",
+            "DELETE FROM discussion_reattachments WHERE conversation_id=?1",
+            "DELETE FROM conversation_anchors WHERE conversation_id=?1",
+            "DELETE FROM discussion_anchors WHERE draft_id IN (SELECT id FROM drafts WHERE conversation_id=?1)",
+            "DELETE FROM draft_versions WHERE draft_id IN (SELECT id FROM drafts WHERE conversation_id=?1)",
+            "DELETE FROM drafts WHERE conversation_id=?1",
+            "DELETE FROM agent_contexts WHERE conversation_id=?1",
+        ] {
+            transaction.execute(sql, [conversation_id])?;
+        }
+        transaction.commit()?;
+        state
+            .transient_drafts
+            .retain(|_, draft| draft.draft.conversation_id.as_deref() != Some(conversation_id));
+        Ok(())
+    }
+
+    pub fn preview_draft_deletion(
+        &self,
+        draft_id: &str,
+    ) -> Result<DraftDeletionPreview, WorkbenchError> {
+        let state = self.state()?;
+        require_draft_identity(&state.store.connection, draft_id)?;
+        if load_draft(&state.store.connection, draft_id)?.is_some() {
+            let transaction = state.store.connection.unchecked_transaction()?;
+            let result = draft_preview(&transaction, draft_id)?;
+            transaction.commit()?;
+            return Ok(result);
+        }
+        if let Some(draft) = state.transient_drafts.get(draft_id) {
+            return transient_draft_preview(&draft.draft);
+        }
+        let transaction = state.store.connection.unchecked_transaction()?;
+        let result = draft_preview(&transaction, draft_id)?;
+        transaction.commit()?;
+        Ok(result)
+    }
+
+    /// Deletes one unposted draft and its local anchor association, retaining its retired UUID.
+    pub fn delete_draft(
+        &self,
+        draft_id: &str,
+        expected_revision_token: &str,
+    ) -> Result<(), WorkbenchError> {
+        let mut state = self.state()?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        if let Some(token) = transaction
+            .query_row(
+                "SELECT revision_token FROM deleted_drafts WHERE id=?1",
+                [draft_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            return require_token(&token, expected_revision_token);
+        }
+        if let Some(draft) = state.transient_drafts.get(draft_id) {
+            if load_draft(&transaction, draft_id)?.is_some() {
+                return Err(conflict(
+                    "This draft identity became durable in another workbench. Reload before deleting.",
+                ));
+            }
+            let preview = transient_draft_preview(&draft.draft)?;
+            require_token(&preview.revision_token, expected_revision_token)?;
+            transaction.execute(
+                "INSERT INTO deleted_drafts(id,revision_token) VALUES(?1,?2)",
+                params![draft_id, expected_revision_token],
+            )?;
+            transaction.commit()?;
+            state.transient_drafts.remove(draft_id);
+            return Ok(());
+        }
+        let preview = draft_preview(&transaction, draft_id)?;
+        require_token(&preview.revision_token, expected_revision_token)?;
+        transaction.execute(
+            "INSERT INTO deleted_drafts(id,revision_token) VALUES(?1,?2)",
+            params![draft_id, expected_revision_token],
+        )?;
+        transaction.execute(
+            "DELETE FROM discussion_anchors WHERE draft_id=?1",
+            [draft_id],
+        )?;
+        transaction.execute("DELETE FROM draft_versions WHERE draft_id=?1", [draft_id])?;
+        transaction.execute("DELETE FROM drafts WHERE id=?1", [draft_id])?;
+        transaction.commit()?;
+        Ok(())
+    }
+}
+
+fn discussion_preview_with_live_drafts(
+    mut preview: DiscussionDeletionPreview,
+    state: &crate::State,
+) -> DiscussionDeletionPreview {
+    let mut drafts = state
+        .transient_drafts
+        .values()
+        .filter(|draft| {
+            draft.draft.conversation_id.as_deref() == Some(preview.conversation_id.as_str())
+        })
+        .map(|draft| &draft.draft)
+        .collect::<Vec<_>>();
+    drafts.sort_by(|left, right| left.id.cmp(&right.id));
+    if drafts.is_empty() {
+        return preview;
+    }
+    let mut hash = Sha256::new();
+    hash.update(preview.revision_token.as_bytes());
+    for draft in drafts {
+        hash.update(draft.id.as_bytes());
+        hash.update([0]);
+        hash.update(draft.revision.to_be_bytes());
+        hash.update([0]);
+        hash.update(draft.title.as_bytes());
+        hash.update([0]);
+        hash.update(draft.body.as_bytes());
+        hash.update([0]);
+        preview.draft_count += 1;
+    }
+    preview.revision_token = hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    preview
+}
+
+fn transient_draft_preview(draft: &Draft) -> Result<DraftDeletionPreview, WorkbenchError> {
+    if draft.conversation_id.is_some() {
+        return Err(conflict(
+            "This draft belongs to a posted discussion. Preview deleting the discussion instead.",
+        ));
+    }
+    let mut hash = Sha256::new();
+    hash.update(draft.id.as_bytes());
+    hash.update([0]);
+    hash.update(draft.specification_id.as_bytes());
+    hash.update([0]);
+    hash.update(draft.scope.as_str().as_bytes());
+    hash.update([0]);
+    hash.update(draft.revision.to_be_bytes());
+    Ok(DraftDeletionPreview {
+        draft_id: draft.id.clone(),
+        specification_id: draft.specification_id.clone(),
+        title: draft.title.clone(),
+        scope: draft.scope,
+        revision: draft.revision,
+        revision_token: hash
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    })
+}
+
+fn require_token(actual: &str, expected: &str) -> Result<(), WorkbenchError> {
+    if actual != expected {
+        return Err(conflict(
+            "The deletion scope changed. Review a fresh preview before deleting.",
+        ));
+    }
+    Ok(())
+}
+
+fn discussion_preview(
+    store: &Store,
+    id: &str,
+) -> Result<DiscussionDeletionPreview, WorkbenchError> {
+    let conversation = required_conversation(&store.connection, id)?;
+    let active: bool = store.connection.query_row("SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1) OR EXISTS(SELECT 1 FROM agent_runs WHERE conversation_id=?1 AND json_extract(snapshot,'$.status') IN ('Preparing','Running','WaitingForAnswers'))", [id], |r| r.get(0))?;
+    if active {
+        return Err(conflict(
+            "Stop this discussion's active agent run before deleting it.",
+        ));
+    }
+    crate::review::require_no_reservation(store, &conversation.specification_id)?;
+    let count = |sql: &str| -> Result<i64, WorkbenchError> {
+        Ok(store.connection.query_row(sql, [id], |r| r.get(0))?)
+    };
+    let mut hash = Sha256::new();
+    for sql in [
+        "SELECT json_array(id,specification_id,title,scope,message_version,resolution_version,resolved) FROM conversations WHERE id=?1",
+        "SELECT json_array(id,revision) FROM drafts WHERE conversation_id=?1 ORDER BY id",
+        "SELECT json_array(id,snapshot) FROM agent_runs WHERE conversation_id=?1 ORDER BY ordinal",
+        "SELECT json_array(id,evidence,status) FROM proposals WHERE conversation_id=?1 ORDER BY ordinal",
+        "SELECT json_array(o.id,o.journal) FROM source_operations o JOIN proposals p ON p.id=o.proposal_id WHERE p.conversation_id=?1 ORDER BY o.id",
+        "SELECT json_array(q.run_id,q.request_id,q.revision) FROM agent_question_drafts q JOIN agent_runs r ON r.id=q.run_id WHERE r.conversation_id=?1 ORDER BY q.run_id,q.request_id",
+        "SELECT json_array(request_id,version) FROM discussion_reattachments WHERE conversation_id=?1 ORDER BY version",
+    ] {
+        hash_rows(&store.connection, &mut hash, sql, id)?;
+    }
+    Ok(DiscussionDeletionPreview {
+        conversation_id: conversation.id,
+        specification_id: conversation.specification_id,
+        title: conversation.title,
+        scope: conversation.scope,
+        message_count: count("SELECT COUNT(*) FROM messages WHERE conversation_id=?1")?,
+        draft_count: count("SELECT COUNT(*) FROM drafts WHERE conversation_id=?1")?,
+        retained_run_count: count("SELECT COUNT(*) FROM agent_runs WHERE conversation_id=?1")?,
+        retained_proposal_count: count("SELECT COUNT(*) FROM proposals WHERE conversation_id=?1")?,
+        retained_source_operation_count: count(
+            "SELECT COUNT(*) FROM source_operations o JOIN proposals p ON p.id=o.proposal_id WHERE p.conversation_id=?1",
+        )?,
+        revision_token: hash
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    })
+}
+
+fn draft_preview(
+    connection: &Connection,
+    id: &str,
+) -> Result<DraftDeletionPreview, WorkbenchError> {
+    let draft = required_draft(connection, id)?;
+    if draft.conversation_id.is_some() {
+        return Err(conflict(
+            "This draft belongs to a posted discussion. Preview deleting the discussion instead.",
+        ));
+    }
+    let mut hash = Sha256::new();
+    hash_rows(
+        connection,
+        &mut hash,
+        "SELECT json_array(id,specification_id,scope,revision) FROM drafts WHERE id=?1",
+        id,
+    )?;
+    Ok(DraftDeletionPreview {
+        draft_id: draft.id,
+        specification_id: draft.specification_id,
+        title: draft.title,
+        scope: draft.scope,
+        revision: draft.revision,
+        revision_token: hash
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    })
+}
+
+/// Streams retained row identities into a domain-separated token without loading an entire run history.
+fn hash_rows(
+    connection: &Connection,
+    hash: &mut Sha256,
+    sql: &str,
+    id: &str,
+) -> Result<(), WorkbenchError> {
+    hash.update(sql.as_bytes());
+    let mut query = connection.prepare(sql)?;
+    let mut rows = query.query([id])?;
+    while let Some(row) = rows.next()? {
+        let value: String = row.get(0)?;
+        hash.update(value.as_bytes());
+        hash.update([0]);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "deletion_tests.rs"]
+mod tests;

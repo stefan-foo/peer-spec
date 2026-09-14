@@ -8,6 +8,37 @@ use rusqlite::{OptionalExtension, params};
 use std::path::Path;
 
 impl Workbench {
+    /// Reconciles explicitly opened locators without enumerating their parents or granting writes.
+    /// A recreated folder gets a new identity; unavailable histories remain retained.
+    pub fn refresh_standalone_specifications(
+        &self,
+        cancellation: &Cancellation,
+    ) -> Result<CatalogSnapshot, WorkbenchError> {
+        let mut state = self.state()?;
+        let transaction = state.store.connection.unchecked_transaction()?;
+        for specification in &state.catalog.standalone_specs {
+            cancellation.check()?;
+            let path = Path::new(&specification.path);
+            match files::open_root(path, None) {
+                Ok(root) => {
+                    let identity = files::identity(&root)?;
+                    catalog::register_spec(&state.store, path, &identity, None, "")?;
+                }
+                Err(WorkbenchError::NotFound(_)) => {
+                    transaction.execute(
+                        "UPDATE specifications SET available=0 WHERE id=?",
+                        [&specification.id],
+                    )?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        cancellation.check()?;
+        transaction.commit()?;
+        reload(&mut state)?;
+        Ok(state.catalog.clone())
+    }
+
     pub fn add_project(&self, path: &str, label: &str) -> Result<AddProjectResult, WorkbenchError> {
         self.add_project_with_cancellation(path, label, &Cancellation::new())
     }
@@ -166,7 +197,23 @@ impl Workbench {
         expected_generation: u64,
     ) -> Result<CatalogSnapshot, WorkbenchError> {
         let mut state = self.state()?;
-        let transaction = state.store.connection.unchecked_transaction()?;
+        let specification_ids = {
+            let mut query = state
+                .store
+                .connection
+                .prepare("SELECT id FROM specifications WHERE project_id=?1")?;
+            query
+                .query_map([project_id], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        self.require_no_agent_for_specifications(&specification_ids, &state.store)?;
+        for specification_id in &specification_ids {
+            crate::review::require_no_reservation(&state.store, specification_id)?;
+        }
         require_generation(&state.store, project_id, expected_generation)?;
         creation::require_no_pending(&state.store, project_id)?;
         transaction.execute(

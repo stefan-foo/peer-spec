@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::path::{Component, Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
+mod selection;
 
 const MARKDOWN_ANCHOR_PREFIX: &str = "md-";
 const MARKDOWN_SLUG_LIMIT: usize = 4_096;
@@ -176,8 +177,12 @@ pub(crate) fn render_with_cancellation(
 ) -> Result<DocumentSnapshot, WorkbenchError> {
     cancellation.check()?;
     let path = files::relative_path(relative)?;
-    if !matches!(files::kind(relative), DocumentKind::Markdown) {
-        return Err(WorkbenchError::InvalidInput("This file is not supported Markdown. Open its supported asset view or use an external editor.".into()));
+    let kind = files::kind(relative);
+    if !matches!(kind, DocumentKind::Markdown | DocumentKind::SourceText) {
+        return Err(WorkbenchError::InvalidInput(
+            "This file is not a supported text document. Markdown, JSON and YAML are available."
+                .into(),
+        ));
     }
     let inventory = files::inventory_with_cancellation(root, cancellation)?;
     if !inventory.iter().any(|f| f.relative == relative) {
@@ -190,11 +195,27 @@ pub(crate) fn render_with_cancellation(
     let revision = files::digest(&bytes);
     let source = String::from_utf8(bytes.clone()).map_err(|_| {
         WorkbenchError::InvalidEncoding(
-            "Only UTF-8 Markdown is supported; the original file was not changed.".into(),
+            "Only UTF-8 source text is supported; the original file was not changed.".into(),
         )
     })?;
     cancellation.check()?;
     store.install_object(&revision, &bytes)?;
+    if matches!(kind, DocumentKind::SourceText) {
+        if source.contains('\0') {
+            return Err(WorkbenchError::InvalidEncoding(
+                "The file contains binary null bytes and cannot be opened as source text.".into(),
+            ));
+        }
+        return Ok(DocumentSnapshot {
+            specification_id: spec_id.into(),
+            relative_path: relative.into(),
+            html: format!("<pre><code>{}</code></pre>", escape(&source)),
+            source,
+            revision,
+            outline: Vec::new(),
+            source_spans: Vec::new(),
+        });
+    }
     let mut options = Options::empty();
     options.insert(
         Options::ENABLE_TABLES
@@ -207,6 +228,9 @@ pub(crate) fn render_with_cancellation(
     let mut heading: Option<OutlineEntry> = None;
     let mut heading_slugs = HashSet::new();
     let mut warnings = Vec::new();
+    let mut source_spans: Vec<SourceSpan> = Vec::new();
+    let mut code_span: Option<usize> = None;
+    let mut image_depth = 0;
     // A UTF-8 BOM is encoding metadata, not Markdown text. Keep offsets in the original saved bytes.
     let parsed_source = source.strip_prefix('\u{feff}').unwrap_or(&source);
     let source_offset = source.len() - parsed_source.len();
@@ -214,7 +238,41 @@ pub(crate) fn render_with_cancellation(
         let range = range.start + source_offset..range.end + source_offset;
         cancellation.check()?;
         let event = match event {
-            Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw),
+            Event::Html(raw) | Event::InlineHtml(raw) => {
+                selection::mapped_text(&mut source_spans, range, &raw, false)?
+            }
+            Event::Start(Tag::CodeBlock(ref block)) => {
+                let language = match block {
+                    pulldown_cmark::CodeBlockKind::Fenced(info) => {
+                        info.split_whitespace().next().unwrap_or("")
+                    }
+                    pulldown_cmark::CodeBlockKind::Indented => "",
+                };
+                let index = source_spans.len();
+                selection::require_capacity(index)?;
+                source_spans.push(SourceSpan {
+                    start_utf8: range.start as u64,
+                    end_utf8: range.end as u64,
+                    text: String::new(),
+                    kind: if language == "mermaid" {
+                        SourceSpanKind::Diagram
+                    } else {
+                        SourceSpanKind::Text
+                    },
+                });
+                code_span = Some(index);
+                Event::Html(
+                    format!(
+                        "<pre data-ps-source=\"{index}\"><code class=\"language-{}\">",
+                        escape(language)
+                    )
+                    .into(),
+                )
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                code_span = None;
+                Event::Html("</code></pre>\n".into())
+            }
             Event::Start(Tag::Heading {
                 level,
                 id: _,
@@ -252,7 +310,26 @@ pub(crate) fn render_with_cancellation(
                 if let Some(entry) = &mut heading {
                     entry.title.push_str(text)
                 }
-                event
+                if let Some(index) = code_span {
+                    let span = &mut source_spans[index];
+                    if span.kind == SourceSpanKind::Text {
+                        if span.text.is_empty() {
+                            span.start_utf8 = range.start as u64;
+                        }
+                        span.end_utf8 = range.end as u64;
+                    }
+                    span.text.push_str(text);
+                    event
+                } else if image_depth > 0 {
+                    event
+                } else {
+                    selection::mapped_text(
+                        &mut source_spans,
+                        range,
+                        text,
+                        matches!(event, Event::Code(_)),
+                    )?
+                }
             }
             Event::SoftBreak | Event::HardBreak => {
                 if let Some(entry) = &mut heading {
@@ -266,6 +343,7 @@ pub(crate) fn render_with_cancellation(
                 title,
                 id,
             }) => {
+                image_depth += 1;
                 let asset = (|| {
                     let target = resolve(relative, &dest_url)?;
                     let target_text = files::path_string(&target)?;
@@ -302,6 +380,10 @@ pub(crate) fn render_with_cancellation(
                         })
                     }
                 }
+            }
+            Event::End(TagEnd::Image) => {
+                image_depth -= 1;
+                event
             }
             Event::Start(Tag::Link {
                 link_type,
@@ -370,5 +452,6 @@ pub(crate) fn render_with_cancellation(
         html: markup,
         revision,
         outline,
+        source_spans,
     })
 }

@@ -113,6 +113,10 @@ The entries below record bounded subtask outcomes, not completion of M0 or an ap
 
 ### M2 interaction alignment — required, not implemented
 
+- [x] Research GitLab MR suggestions/threads, VS Code inline conflict actions and Apple native controls; build and visually exercise an isolated native document-flow study. Gutter collapse preserves visible changes; Refine expands/focuses the reply; native action menus work. See [UI study](evidence/reports/inline-review-ux-study.md). The isolated study is committed as `3037bd7`; independent Terra review found no material study defect. This does not complete the production inline workflow.
+- [x] Remove duplicate collapse controls from the native study; show small labeled Resolve/Reopen directly in study and application discussion headers. Keep frequent proposal decisions visible and historical versions secondary. Signed builds and study Accessibility resolve/gutter checks pass; study refinement is `fa2531b`.
+- [ ] Replace the rejected source-attached popover with document-flow threads and change decorations, a left-gutter discussion icon, native controls and one coherent scrolling surface. Verify actual source-hunk placement, dynamic heights, zoom, stale revisions, group scope and raw-source/configuration behavior.
+
 - [ ] Model inline and global discussion scope explicitly. Keep a global thread usable without a document selection; retain existing named chats as global conversations and existing anchored threads as inline discussions without losing IDs/history.
 - [ ] Start/reopen threads from rendered passages and whole diagrams; keep source context and native thread controls visible together. Add discoverable markers, attached/open/unattached discussion navigation, and verified reveal/reattachment behavior. Source mode remains available but is not the required entry path.
 - [ ] Preserve one thread/draft/agent binding through inline, docked and detached presentation. Verify selection/navigation, concurrent replies and recovery without redirecting late results or replacing the document with a generic chat screen.
@@ -126,22 +130,30 @@ These bounded tasks implement the authorized M2 behavior while the remaining nat
 - [x] Add an additive backed-up conversation schema migration and explicit Rust records for drafts, conversations, message versions and resolution events. Inspect and preserve the current v2 catalog/creation records; unknown future schemas remain read-only rejected. Schema v3 conversations followed by additive schema v4 anchors and real v1/v2/v3 upgrades, catalog/object-backup and future-schema tests pass in `tests/conversations.rs` and `tests/workbench_flows.rs`.
 - [x] Implement persistent draft identities and compare-and-set revisions. First submit creates the named conversation and first message in one transaction. A stable submission identity reconciles retries; an older acknowledgement cannot clear a newer draft. Failed commits issue no saved acknowledgement. Public SQLite workflows pass for restart/retry identity, stale saves, newer draft preservation and an injected transactional failure without partial conversation/message rows.
 - [ ] Implement human replies/corrections with retained attribution and ordered versions, latest-message checks for explicit Resolve/Reopen, and reopening on a new human reply. Use independent resolution and message versions to detect stale actions. Core and typed FFI workflows pass for human chats and source discussions. Native correction/history controls and the real-bridge driver pass; resolution event history and interaction acceptance remain open.
-- [ ] Add bounded conversation/transcript/history paging with stable sequence cursors, typed async FFI and cancellation/lifecycle handling. Provider runs remain absent from Message mode. Fifty-row core/FFI pages and native chat paging are implemented; broader history/lifecycle acceptance remains open.
+- [ ] Add bounded conversation/transcript/history paging with stable sequence cursors, typed async FFI and cancellation/lifecycle handling. Posting human comments never starts provider runs. Fifty-row core/FFI pages and native chat paging are implemented; broader history/lifecycle acceptance remains open.
 - [ ] Build native Chat/Discussion composition and transcript presentation using one shared draft/thread identity across docked and detached views; preserve selection, drafts, reading position and origin on navigation. Native named chats now use shared docked/detached sessions, autosave and awaited quit flushing; the real-bridge driver passes autosave, duplicate Send, restart, immediate-close and concurrent initial-list/New Chat workflows. Source-mode anchored discussions and native correction/history are connected; rendered selection, whole-diagram/reattachment flows and native interaction acceptance remain open. See [M2 conversation evidence](evidence/reports/m2-conversations.md).
 - [ ] Exercise first-submit retry/restart, failed commit and newer draft races, correction/resolve ordering, unique/unattached anchors and transcript page boundaries through public app commands. Run actual native Enter/IME/picker/focus and formatted-transcript checks; distinguish permission-blocked interaction from model/renderer validation.
 - [ ] Commit completed tasks and resolve independent review findings before marking M2 complete. Human-chat implementation is committed as `4ce1025`; its two native review findings were closed. Source-discussion continuation passes core/native/packaged-renderer checks, but its independent review could not run because the reviewer reached the workspace spend cap. M2 remains incomplete.
 
 ## M3 — Local Codex, skills and clarification
 
+2026-09-14 implementation checkpoint: schema v7 now supplies explicit scope, conversation-owned evidence, reattachment history and read acknowledgements; schema v8 adds provider configuration, immutable run captures and retained outcomes. The native app builds with rendered selection intents, a beside-document discussion navigator, Codex model/reasoning controls and explicit Ask. Core and native-session checks pass for their documented scope. Actual UI selection/zoom and live provider acceptance are still pending; the live Ask/follow-up execution was rejected by automatic approval review because of the account usage limit. This is **not M2/M3 completion**. See [current implementation evidence](evidence/reports/reader-discussions-ask.md).
+
 - [ ] Complete
 - Outcome: explicit Ask/model/reasoning and captured skills return formatted grounded answers; local questions block the originating run until answered or cancelled.
 - Areas: Rust `agent`, `workbench/agent_runs`, `files/context_capture`, typed FFI run/question operations and run/capture persistence; native composer/agent settings/question UI.
-- Work: typed pinned stdio adapter, immutable selected repository/skill captures, profile validation, conversation binding, current request IDs, cancellation/reaping and unknown startup recovery. Implement read-only Ask first; the global profile is enabled only with M5 source reservation/baseline integration.
+- Work: typed pinned stdio adapter, live repository reads, provider-owned instructions, immutable specification/discussion captures, profile validation, conversation binding, current request IDs, cancellation/reaping and unknown startup recovery. Implement read-only Ask first; the global profile is enabled only with M5 source reservation/baseline integration.
 - Trace: REQ-004/012/013/015/017/021–023/029/032.
-- Verify: real required sandbox profile; duplicate/pasted/replayed @ask remains inert, model/skill change preserves draft, no automatic restart, absent required skill files, context revision mismatch and stale/empty/late question responses.
+- Verify: real required sandbox profile; duplicate/pasted/replayed agent mentions remain inert, model/skill change preserves draft, no automatic restart, absent required skill files, context revision mismatch and stale/empty/late question responses.
 - Depends: M2 and M0 provider proof. Owner: provider integration owner; typed schema/configuration and runtime policy have one owner.
 
 ### M3 conversation integration
+
+- [x] Retain immutable clarification metadata and versioned answer drafts across interruption. Admit only the exact saved draft for a live request; retries reconcile receipts and abandoned queue entries cannot borrow a retry's receipt. Three real SQLite/queue regressions pass. Native question and live provider clarification acceptance remain in the broader open workflow below.
+- [x] Exercise production core/provider Ask and follow-up through the pinned app-server profile. The two real Astra Low turns passed on 2026-09-14 with one conversation context, capture, Codex attribution and unchanged source. This resolves the earlier usage-blocked test; native Ask/Stop/clarification and full process-failure cleanup remain separate.
+
+- [x] Make Ask admission atomic across capture/context/run records; reclaim incomplete preparation on explicit same-ID retry and retain admitted captures. Focused capture-size and injected SQLite admission-failure regressions pass. Worker launch errors now record Failed; OS thread-exhaustion fault injection remains unverified.
+- [x] Replace crowded composer controls with accessible native icons and a model/reasoning popover. The isolated native walkthrough discovered the real installed model catalog, selected/applied Astra High, and sent one human message through the arrow button; retained SQLite state confirmed the setting and zero agent runs. This does not verify model-turn execution or full M3 acceptance.
 
 - [ ] Connect project removal to active provider and pending-review ownership as provider/iteration state is introduced. Block removal with Stop/review/recovery actions; removal must never discard a run or choose Keep/Undo.
 - [ ] Wire explicit Ask and follow-up turns into the actual inline and global composers. Return answers, streaming/failure/stop state and clarification questions to the originating thread. Human Message remains available and never invokes an agent.
@@ -158,6 +170,10 @@ These bounded tasks implement the authorized M2 behavior while the remaining nat
 - Depends: M2/M3 contracts. One source integration owner controls journal/schema/apply/restore; no parallel edits to those contracts.
 
 ### M4 proposal review in discussions
+
+- [x] Implement and verify the first existing-file coherent proposal group: immutable captured before/after bytes, checked acceptance/rejection, retained first-conflict evidence, source journal/reservation and observation-only restart recovery. Nine focused source tests pass. New/deleted/renamed files, independent dependency groups, restores and mixed-state repair remain open.
+- [x] Connect strict app-server final results atomically to answer/proposal/Completed state and replay receipts. Real inline Ask → exact proposal → checked acceptance → fresh predecessor-linked revision → rejection → reopen passed on 2026-09-14. Source remained unchanged before explicit acceptance, and discussion resolution stayed independent.
+- [x] Demonstrate native diff/Markdown preview/file selection/Accept using a real persisted disposable fixture proposal, then verify exact CRLF/Unicode/YAML bytes and reader refresh. The fixture proposal is test-seeded; complete native/model workflows below remain open.
 
 - [ ] Attach immutable agent proposals to their originating inline/global thread. Show rationale, affected files and exact before/after diff with status; a revised suggestion must retain earlier versions.
 - [ ] Provide explicit accept/reject from the discussion workflow, backed by the checked source-application owner. Update the reader only from verified saved bytes. Preserve proposal history and keep thread resolution separate.
@@ -183,8 +199,61 @@ These bounded tasks implement the authorized M2 behavior while the remaining nat
 
 ## Completion
 
+### Reader and navigation refinement — user request 2026-09-14
+
+- [ ] Replace the permanent scope/search strip with magnifier activation and Command-F; always search all projects/specifications without a scope selector. Verify fixed field position with no results, clear/Escape and retained document/draft state. Rename native project action to Close Project.
+- [ ] Extend core inventory and captured document loading to JSON and YAML configuration source text; preserve identity/revision checks and existing Markdown/images. Verify UTF-8 content, invalid encoding, safe linked navigation and excluded unsupported formats with disposable fixtures. Broader native formats are deferred by the user.
+- [ ] Add native document/text/diagram zoom, gestures, keyboard/menu and available Touch Bar controls with accessible system icons; demonstrate that magnification preserves selection/anchor source evidence.
+- [ ] Complete the connected M2–M5 chat workflows above alongside these reader refinements; the user explicitly reiterated full inline/global agent discussions, proposals and iterations.
+
 - [ ] The five end-to-end workflows in Delivery priority and end-to-end acceptance have actual native/provider/source evidence; no human-only chat or isolated module test substitutes for the complete review workflow.
 - [ ] Every v1 requirement has an implemented owning boundary and meaningful applicable evidence; no later-stage feature is claimed complete.
 - [ ] Type/contract documentation, naming, isolation and module dependencies satisfy AGENTS.md without line-by-line comment noise.
 - [ ] Native build, provider confinement, source recovery and pilot evidence identify their actual toolchain/artifacts. No document lint substitutes for them.
 - [ ] User reviews the demonstrated increment; later work remains separately authorized.
+
+### Comment-first agent actions — user clarification 2026-09-14
+
+- [ ] Separate posting from Ask agent / Request edit in shared native discussion state; keep comments/navigation usable during an active request and retain uncertain admission identities. Implementation, signed build and native session driver pass, including >50-message reopening and posting beside a simulated Preparing run. Actual native posting retains zero agent runs. Live agent/navigation remains unverified. Real paused preparation responsiveness now passes in core tests; rendered Markdown document-flow presentation and suggestion placement pass the native checkpoint, while raw-source flow remains separate.
+- [x] Add core-owned action intent and triggering posted-message capture, exact retry identity and answer-only output enforcement, preserving historical Ask behavior. Focused tests verify stale captures, output rejection, later-comment isolation, run-specific results, latest-human lookup and serialized admission lookup across Workbench instances. 48 distinct core tests passed across the focused runs; no migration or live model calls.
+- [x] Make source preparation independent of the shared workbench lock with durable capture-pending recovery; validate posting during actual paused copying and cancellation/restart. Schema v11, legacy compatibility, owned-worker recovery and cross-instance Stop/publication fences pass within the 80-test ordinary core suite. Provider teardown limits remain separate.
+- [x] Update and inspect the native in-document study with post-first actions and nonblocking sample progress; keep production document-flow integration separately unchecked.
+
+### Create inline discussions from Markdown blocks
+
+- [ ] Add a hover/focus gutter plus and generation-checked block selection, opening a native draft below the block; verify source safety, no activity on hover, keyboard activation and actual native posting. Implementation, real WebKit checks and native plus → focused composer → post passed. The final native keyboard walkthrough remains open; see appearance/deletion evidence.
+
+### Appearance and discussion deletion — user request 2026-09-14
+
+- [x] Persist System/Light/Dark and apply it across native and rendered surfaces, including existing detached windows, diagrams, code, proposals and composers; verify switching and retained input. Signed build, real WebKit appearance/selection checks, native main/detached-window switching and draft retention passed; component coverage was reviewed.
+- [x] Add checked individual discussion/draft deletion with a native scope confirmation, active/recovery guards, durable deletion identity and no late-callback resurrection. Verify both scopes, stale confirmation, retained source evidence and native removal. Core suite 83 passed/4 ignored; native sibling/draft deletion driver passed; native confirmation/Cancel inspected. Full-session object reclamation remains separate.
+- [x] Discover provider models at app startup without starting an agent turn; identify the optional global Codex AGENTS file clearly. Native first-picker discovery and zero-run fixture check passed. Unexpected instruction-file loading remains a provider compatibility refusal.
+
+### Smooth independent diagram zoom — user request 2026-09-14
+
+- [x] Research native/WebKit gesture behavior; implement independent diagram pinch, native local zoom/Fit controls and bounded pan with stable surrounding text. Remove document magnification feedback during live gestures. Verify no Mermaid rerender, focal-point/viewport stability, stale-generation refusal and native control routing; record physical-trackpad verification limits. See [diagram zoom evidence](evidence/reports/diagram-zoom.md); physical trackpad feel remains a hands-on acceptance check.
+
+### Compact navigation and legible discussion gutter — user request 2026-09-14
+
+- [x] Move file/project opening and creation to native menus, add compact sidebar header actions, remove redundant toolbar icons, and improve discussion gutter symbol contrast/size. Verify menu routing, discussion creation/expansion and light/dark appearance in the native app. See [compact navigation evidence](evidence/reports/compact-navigation.md), including the native composer clipping fix discovered during the walkthrough.
+
+### Empty discussion drafts — user request 2026-09-14
+
+- [x] Keep empty inline/global/reply composers in memory, remove cleared unsubmitted draft content, preserve posted history, and clean up legacy always-empty drafts. Core/bridge suite: 90 passed, 4 existing ignored. Native session and actual plus/type/clear database checks passed. See [empty draft and navigation evidence](evidence/reports/empty-drafts-and-discussion-navigation.md).
+
+- [x] Make the discussion browser navigate directly to the existing inline thread and close itself, retain browser access for global/unattached threads, and move Open in Window into a shared secondary menu. Native session navigation and actual list-to-inline control walkthrough passed; see the same evidence report.
+
+### Whole-repository agent context — 2026-09-14
+
+- [x] Resolve and verify the repository/working-directory identities, enable live repository inspection, and delegate instruction discovery to Codex. Remove manual instruction/context controls and rebuild matching FFI records; historical settings remain readable.
+- [x] Verify repository selection, replaced-directory refusal, historical configuration decoding, existing capture/proposal acceptance and a real Codex turn reading uncommitted code plus root/nested instruction markers.
+- [x] Verify the real provider filesystem profile and rebuilt native application/bridge. Automatic instruction-source provenance, repository reads, denied source writes/sibling/link/unrelated-temp reads, managed scratch writes, native conversation checks and signed build passed. See [repository context evidence](evidence/reports/live-repository-agent-context.md).
+
+### Codex conversation continuity — authorized increment, 2026-09-14
+
+- [x] Replace per-action contexts/thread creation with a persisted context binding and explicit start/resume, preserving conversation reservations and the live clarification path (REQ-012/015/029; SCN-007/125).
+- [x] Retain verified repository/cwd, model, instruction, permission and tool boundaries; reject unavailable, incompatible and uncertain continuations without fallback. Keep read-only Ask/Request edit together and require separate direct-write iteration contexts.
+- [x] Add backed-up schema v14 continuity/uncertain-delivery receipts and provider input containing only unseen human messages plus current grounding; preserve immutable complete captures and legacy history.
+- [x] Add native Start new agent context using the existing typed reset command; keep discussion/run evidence and launch only on a subsequent explicit Ask.
+- [x] Split setup deadlines into 30-second initialization/metadata and 300-second start/resume waits with cancellation and phase-specific diagnostics; keep active turns without a fixed answer timeout.
+- [ ] Complete focused migration, provider, native build and conversation checks and record evidence in `evidence/reports/codex-continuity.md`. Real two-action/process/reopen continuity and JSONL failure paths have passed; final validation is in progress. This increment does not complete M3 or direct iterations.

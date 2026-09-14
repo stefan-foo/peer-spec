@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import WebKit
 
 /// Uses the production native session and generated async bridge against disposable SQLite.
 /// This validates state/persistence behavior, not Accessibility or keyboard interaction.
@@ -7,24 +8,111 @@ import Foundation
 struct ConversationSessionDriver {
     @MainActor
     static func main() async throws {
+        let geometry = RenderedDiscussionGeometry(x: 0.2, y: 0.1, width: 0.4, height: 0.05)
+        let bounds = NSRect(x: 10, y: 30, width: 800, height: 600)
+        guard geometry.rect(in: bounds, isFlipped: true) == NSRect(x: 170, y: 90, width: 320, height: 30),
+              geometry.rect(in: bounds, isFlipped: false) == NSRect(x: 170, y: 540, width: 320, height: 30) else {
+            fatalError("inline placement must respect the native view's vertical orientation and bounds origin")
+        }
         let fixture = FileManager.default.temporaryDirectory.appendingPathComponent("peer-spec-native-chat-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: fixture.appendingPathComponent("spec"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: fixture) }
-        try Data("# Native chat\n".utf8).write(to: fixture.appendingPathComponent("spec/README.md"))
+        try Data("# Native chat\n\nA **formatted** block with Café 🚀.\n".utf8).write(to: fixture.appendingPathComponent("spec/README.md"))
+        try Data("# Another document\n".utf8).write(to: fixture.appendingPathComponent("spec/other.md"))
         let workbench = try await Workbench(dataDirectory: fixture.appendingPathComponent("state").path)
         let specification = try await workbench.openSpecification(path: fixture.appendingPathComponent("spec").path)
+        try await checkEmptyDraftLifecycle(workbench: workbench, specificationID: specification.id,
+                                          stateDirectory: fixture.appendingPathComponent("state").path)
         let draft = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
-        let session = ConversationSession(workbench: workbench, draft: draft)
+        let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: AgentSettings(workbench: workbench))
+        checkDiscussionOverlay(session: session)
         session.title = "Durable native chat"
         session.body = "First text"
         session.body = "@ask remains a human message\n\n**Formatted** 🚀"
         try await waitUntil { !session.isSaving }
         guard !session.hasUnsavedInput, session.failure == nil else { fatalError("native autosave failed") }
-        session.send()
-        session.send()
-        try await waitUntil { !session.isSending }
-        guard session.failure == nil, session.body.isEmpty, session.messages.count == 1 else {
-            fatalError("native first-submit must create exactly one message and clear only acknowledged input")
+        session.postComment()
+        session.postComment()
+        try await waitUntil { !session.isPosting }
+        guard session.failure == nil, session.saved.scope == .global,
+              session.body.isEmpty, session.messages.count == 1,
+              let globalConversation = session.conversation,
+              globalConversation.scope == .global, session.hasActionableComment,
+              !session.agent.hasActiveRun,
+              session.editableMessage?.id == session.messages.last?.id,
+              session.transcriptHTML.contains("class=\"discussion-message-time\""),
+              session.transcriptHTML.contains("datetime=\"\(session.messages[0].recordedAt)\"") else {
+            fatalError("posting one native comment must create one message without starting an agent action")
+        }
+        let globalSummaries = try await workbench.listDiscussions(
+            specificationId: specification.id, scope: .global, after: 0
+        )
+        guard globalSummaries.map(\.id) == [globalConversation.id],
+              globalSummaries[0].messageVersion > globalSummaries[0].readMessageVersion else {
+            fatalError("global discussion listing must retain scope and unread state")
+        }
+        let markedGlobal = try await workbench.markConversationRead(
+            conversationId: globalConversation.id, observedMessageVersion: globalConversation.messageVersion
+        )
+        guard markedGlobal.readMessageVersion == markedGlobal.messageVersion else {
+            fatalError("native discussion read acknowledgement must use the observed message version")
+        }
+        var pagedDraft = try await workbench.startReplyDraft(
+            conversationId: globalConversation.id, draftId: UUID().uuidString
+        )
+        var newestPagedReceipt: Submission?
+        for ordinal in 1...51 {
+            pagedDraft = try await workbench.saveDraft(
+                draftId: pagedDraft.id,
+                expectedRevision: pagedDraft.revision,
+                title: pagedDraft.title,
+                body: "Paged human comment \(ordinal)"
+            )
+            newestPagedReceipt = try await workbench.submitMessage(
+                draftId: pagedDraft.id,
+                draftRevision: pagedDraft.revision,
+                submissionId: UUID().uuidString
+            )
+            pagedDraft = try await workbench.readDraft(draftId: pagedDraft.id)
+        }
+        guard let newestPagedReceipt,
+              let newestHuman = try await workbench.latestHumanMessage(conversationId: globalConversation.id),
+              newestHuman.id == newestPagedReceipt.messageId else {
+            fatalError("latest human lookup must retain the newest posted trigger")
+        }
+        await session.loadMessages(after: 0)
+        guard session.messages.count == 50,
+              !session.messages.contains(where: { $0.id == newestHuman.id }),
+              session.actionableCommentID == newestHuman.id else {
+            fatalError("reopened paged discussion must offer the newest human trigger, not the first page")
+        }
+        let preparingRunID = UUID().uuidString
+        let beforeActivePost = try await workbench.readConversation(conversationId: globalConversation.id)
+        let runSnapshot = """
+        {"run_id":"\(preparingRunID)","conversation_id":"\(globalConversation.id)","specification_id":"\(specification.id)","captured_message_version":\(beforeActivePost.messageVersion),"context_id":"\(UUID().uuidString)","status":"Preparing","requested_model":"fixture-no-provider","requested_reasoning_effort":"high","effective_model":null,"effective_reasoning_effort":null,"provisional_text":"Test fixture: no provider was launched","error":null,"question_request":null,"capture_digest":"fixture-no-provider-capture"}
+        """
+        try runSQLite(
+            database: fixture.appendingPathComponent("state/workbench.sqlite").path,
+            statement: "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES('" + preparingRunID
+                + "','" + globalConversation.id + "','" + runSnapshot + "');"
+        )
+        await session.loadMessages(after: newestHuman.ordinal - 1)
+        guard session.messages.last?.id == newestHuman.id,
+              session.editableMessage == nil else {
+            fatalError("agent admission must remove the message edit action")
+        }
+        session.body = "Comment while a persisted Preparing run is visible"
+        try await waitUntil { !session.isSaving }
+        guard session.agent.hasActiveRun, session.canSend else {
+            fatalError("a retained Preparing run must not disable native comment posting")
+        }
+        session.postComment()
+        try await waitUntil { !session.isPosting }
+        let afterActivePost = try await workbench.readConversation(conversationId: globalConversation.id)
+        let retainedRuns = try await workbench.listAgentRuns(conversationId: globalConversation.id)
+        guard afterActivePost.messageVersion == beforeActivePost.messageVersion + 1,
+              retainedRuns.filter({ $0.runId == preparingRunID }).count == 1 else {
+            fatalError("posting beside a persisted run must add one comment and start zero provider requests")
         }
         session.body = "Retain this unsent reply"
         try await waitUntil { !session.isSaving }
@@ -58,9 +146,17 @@ struct ConversationSessionDriver {
         guard discussion.anchor?.selectedSource == "Native" else { fatalError("source evidence must use exact selected bytes") }
         discussion.body = "An anchored question"
         try await waitUntil { !discussion.isSaving }
-        discussion.send()
-        try await waitUntil { !discussion.isSending }
-        guard discussion.messages.count == 1 else { fatalError("anchored first submit failed") }
+        discussion.postComment()
+        try await waitUntil { !discussion.isPosting }
+        guard discussion.saved.scope == .inline, discussion.messages.count == 1,
+              let inlineConversation = discussion.conversation,
+              inlineConversation.scope == .inline else { fatalError("anchored first submit failed") }
+        let inlineSummaries = try await workbench.listDiscussions(
+            specificationId: specification.id, scope: .inline, after: 0
+        )
+        guard inlineSummaries.map(\.id) == [inlineConversation.id] else {
+            fatalError("inline discussion listing must retain the anchored conversation scope")
+        }
         discussion.edit(discussion.messages[0])
         discussion.correctionText = "A corrected anchored question"
         discussion.saveCorrection()
@@ -75,11 +171,363 @@ struct ConversationSessionDriver {
         discussion.historyMessageID = nil
         let retainedAnchor = try await reopened.readDiscussionAnchor(draftId: discussionID, currentPath: nil)
         guard retainedAnchor?.selectedSource == "Native" else { fatalError("anchored submission lost evidence") }
+
+        let deletionRoot = fixture.appendingPathComponent("deletion-spec")
+        try FileManager.default.createDirectory(at: deletionRoot, withIntermediateDirectories: true)
+        try Data("# Deletion fixture\n".utf8).write(to: deletionRoot.appendingPathComponent("README.md"))
+        let deletionSpecification = try await reopened.openSpecification(path: deletionRoot.path)
+        var deletionDraft = try await reopened.startChatDraft(
+            specificationId: deletionSpecification.id, draftId: UUID().uuidString
+        )
+        deletionDraft = try await reopened.saveDraft(
+            draftId: deletionDraft.id, expectedRevision: deletionDraft.revision,
+            title: "Delete shared discussion", body: "Persisted discussion message"
+        )
+        let deletionReceipt = try await reopened.submitMessage(
+            draftId: deletionDraft.id, draftRevision: deletionDraft.revision, submissionId: UUID().uuidString
+        )
+        var deletionSibling = try await reopened.startReplyDraft(
+            conversationId: deletionReceipt.conversationId, draftId: UUID().uuidString
+        )
+        deletionSibling = try await reopened.saveDraft(
+            draftId: deletionSibling.id, expectedRevision: deletionSibling.revision,
+            title: deletionSibling.title, body: "Unposted sibling reply"
+        )
+        var unpostedDeletionDraft = try await reopened.startChatDraft(
+            specificationId: deletionSpecification.id, draftId: UUID().uuidString
+        )
+        unpostedDeletionDraft = try await reopened.saveDraft(
+            draftId: unpostedDeletionDraft.id, expectedRevision: unpostedDeletionDraft.revision,
+            title: "Unposted discussion", body: "Discard this saved draft"
+        )
+        var deletionSourceChanges = 0
+        var deletedSessionIDs: Set<String> = []
+        let deletionWorkspace = ConversationWorkspace(workbench: reopened) { _, _ in
+            deletionSourceChanges += 1
+        } didDelete: { deletedSession in
+            deletedSessionIDs.insert(deletedSession.id)
+        }
+        await deletionWorkspace.load(specificationID: deletionSpecification.id)
+        await deletionWorkspace.loadDiscussionSummaries(specificationID: deletionSpecification.id)
+        guard let deletionSession = deletionWorkspace.sessions[deletionDraft.id],
+              let siblingSession = deletionWorkspace.sessions[deletionSibling.id],
+              let unpostedSession = deletionWorkspace.sessions[unpostedDeletionDraft.id],
+              deletionWorkspace.summary(for: deletionReceipt.conversationId) != nil else {
+            fatalError("deletion fixture must load every draft sharing the persisted discussion")
+        }
+        deletionSession.beginClosing()
+        siblingSession.beginClosing()
+        guard await deletionSession.prepareToClose(), await siblingSession.prepareToClose() else {
+            fatalError("deletion must drain every loaded discussion session before confirmation")
+        }
+        let discussionPreview = try await reopened.previewDiscussionDeletion(conversationId: deletionReceipt.conversationId)
+        try await deletionWorkspace.deleteConfirmedDiscussion(of: deletionSession, preview: discussionPreview)
+        guard deletionWorkspace.sessions[deletionDraft.id] == nil,
+              deletionWorkspace.sessions[deletionSibling.id] == nil,
+              deletionWorkspace.draftIDs[deletionSpecification.id]?.contains(deletionDraft.id) != true,
+              deletionWorkspace.draftIDs[deletionSpecification.id]?.contains(deletionSibling.id) != true,
+              deletionWorkspace.summary(for: deletionReceipt.conversationId) == nil,
+              deletedSessionIDs == [deletionDraft.id, deletionSibling.id],
+              (try? await reopened.readDraft(draftId: deletionDraft.id)) == nil else {
+            fatalError("confirmed discussion deletion must remove every loaded sibling and retained workspace selection")
+        }
+        unpostedSession.beginClosing()
+        guard await unpostedSession.prepareToClose() else {
+            fatalError("unposted deletion must drain its native draft before confirmation")
+        }
+        let draftPreview = try await reopened.previewDraftDeletion(draftId: unpostedDeletionDraft.id)
+        try await deletionWorkspace.deleteConfirmedDraft(of: unpostedSession, preview: draftPreview)
+        guard deletionWorkspace.sessions[unpostedDeletionDraft.id] == nil,
+              deletionWorkspace.draftIDs[deletionSpecification.id]?.contains(unpostedDeletionDraft.id) != true,
+              deletedSessionIDs.contains(unpostedDeletionDraft.id),
+              (try? await reopened.readDraft(draftId: unpostedDeletionDraft.id)) == nil else {
+            fatalError("confirmed draft deletion must remove its native workspace session")
+        }
         session.body = "Last keystroke immediately before quit"
+        guard deletionSourceChanges == 0 else {
+            fatalError("discussion and draft deletion must not announce a source change")
+        }
         guard await session.prepareToClose() else { fatalError("termination must await unsaved input") }
         let afterClose = try await reopened.readDraft(draftId: draft.id)
         guard afterClose.body == session.body else { fatalError("immediate termination must retain the last edit") }
-        print("NATIVE_CHAT_AUTOSAVE_SUBMIT_RESTART=PASS IMMEDIATE_CLOSE_FLUSH=PASS CONCURRENT_CHAT_LIST=PASS SOURCE_DISCUSSION=PASS CORRECTION_HISTORY=PASS")
+
+        let modelState = fixture.appendingPathComponent("model-state")
+        let model = WorkbenchViewModel(arguments: ["conversation-session-driver", "--data-directory", modelState.path])
+        await model.start()
+        await model.openSpecification(path: fixture.appendingPathComponent("spec").path)
+        guard let modelSpecification = model.selectedSpecification else {
+            fatalError("view model did not select the opened specification")
+        }
+        model.selectDocument(path: "README.md")
+        try await waitUntil { model.documentSnapshot != nil && model.conversations != nil && !model.isLoadingDocument }
+        guard let renderedSnapshot = model.documentSnapshot,
+              renderedSnapshot.sourceSpans.count > 1 else {
+            fatalError("native reader fixture must expose at least two source spans")
+        }
+        let lastIndex = renderedSnapshot.sourceSpans.count - 1
+        let lastSpan = renderedSnapshot.sourceSpans[lastIndex]
+        let blockSelection = RenderedSelection(
+            startSpan: 0, startOffset: 0,
+            endSpan: UInt32(lastIndex),
+            endOffset: UInt64(lastSpan.text.utf16.count)
+        )
+        let modelGeneration = model.documentGeneration
+        model.startRenderedDiscussion(snapshot: renderedSnapshot, selection: blockSelection,
+                                      geometry: nil, generation: modelGeneration)
+        guard model.isStartingInlineDiscussion else {
+            fatalError("rendered block discussion must admit immediately")
+        }
+        model.startRenderedDiscussion(snapshot: renderedSnapshot, selection: blockSelection,
+                                      geometry: nil, generation: modelGeneration)
+        try await waitUntil { !model.isStartingInlineDiscussion }
+        guard let modelConversations = model.conversations,
+              modelConversations.sessions.count == 1,
+              let blockDraft = modelConversations.sessions.values.first,
+              blockDraft.saved.scope == .inline,
+              blockDraft.saved.conversationId == nil,
+              blockDraft.anchor != nil,
+              model.focusedDiscussion?.id == blockDraft.id else {
+            fatalError("one multi-span rendered selection must create one focused inline draft")
+        }
+        let reopenedModel = try await Workbench(dataDirectory: modelState.path)
+        let noStoredConversation = try await reopenedModel.listDiscussions(
+            specificationId: modelSpecification.id, scope: .inline, after: 0
+        )
+        let noStoredDraft = try await reopenedModel.listDrafts(specificationId: modelSpecification.id, afterId: "")
+        guard noStoredConversation.isEmpty, noStoredDraft.isEmpty, !blockDraft.agent.hasActiveRun else {
+            fatalError("inline draft creation must not persist a draft, conversation or launch an agent")
+        }
+        model.selectDocument(path: "other.md")
+        try await waitUntil { !model.isLoadingDocument }
+        model.isChatVisible = true
+        modelConversations.selectDiscussion(specificationID: modelSpecification.id, draftID: blockDraft.id)
+        await model.openInlineDiscussion(blockDraft)
+        try await waitUntil { !model.isLoadingDocument }
+        guard !model.isChatVisible, model.readerMode == .read,
+              model.selectedDocumentPath == "README.md",
+              model.focusedDiscussion?.id == blockDraft.id,
+              modelConversations.sessions.count == 1 else {
+            fatalError("discussion navigation must close the browser and reveal the same thread at its source")
+        }
+
+        let firstReveal = model.discussionRevealID
+        await model.openInlineDiscussion(blockDraft)
+        guard model.discussionRevealID != nil, model.discussionRevealID != firstReveal else {
+            fatalError("reopening the same discussion must issue a new source reveal")
+        }
+        blockDraft.body = "Notify this discussion"
+        try await waitUntil { !blockDraft.isSaving }
+        blockDraft.postComment()
+        try await waitUntil { !blockDraft.isPosting }
+        guard let notificationConversation = blockDraft.conversation else { fatalError("notification discussion was not posted") }
+        var notificationRun = AgentRun(runId: UUID().uuidString, conversationId: notificationConversation.id,
+            specificationId: modelSpecification.id, capturedMessageVersion: notificationConversation.messageVersion,
+            contextId: UUID().uuidString, status: .running, requestedModel: "fixture", requestedReasoningEffort: "high",
+            effectiveModel: nil, effectiveReasoningEffort: nil, provisionalText: "", error: nil,
+            questionRequest: nil, capture: .pending)
+        let answerOutcome = AgentActionOutcome(action: AgentAction(intent: .answer,
+            triggerMessageId: "fixture", triggerMessageVersion: notificationConversation.messageVersion), proposal: nil)
+        modelConversations.recordCompletion(notificationRun, outcome: answerOutcome, session: blockDraft)
+        guard modelConversations.notifications.isEmpty else { fatalError("an active run must not notify") }
+        notificationRun.status = .completed
+        modelConversations.recordCompletion(notificationRun, outcome: answerOutcome, session: blockDraft)
+        modelConversations.recordCompletion(notificationRun, outcome: answerOutcome, session: blockDraft)
+        guard modelConversations.notifications.count == 1, modelConversations.unreadNotificationCount == 1,
+              let notification = modelConversations.notifications.first else { fatalError("completion must notify exactly once") }
+        let otherSpec = fixture.appendingPathComponent("notification-other-spec")
+        try FileManager.default.createDirectory(at: otherSpec, withIntermediateDirectories: true)
+        try Data("# Other specification\n".utf8).write(to: otherSpec.appendingPathComponent("README.md"))
+        await model.openSpecification(path: otherSpec.path)
+        try await waitUntil { !model.isLoadingDocuments && !model.isLoadingDocument }
+        await model.openNotification(notification)
+        try await waitUntil { !model.isLoadingDocument }
+        guard model.selectedSpecification?.id == modelSpecification.id,
+              model.selectedDocumentPath == "README.md", model.focusedDiscussion?.id == blockDraft.id,
+              !model.isChatVisible, modelConversations.unreadNotificationCount == 0,
+              modelConversations.notifications.count == 1 else {
+            fatalError("notification must navigate across specifications and acknowledge only the opened entry")
+        }
+        notificationRun.runId = UUID().uuidString
+        let suggestion = ProposalSummary(ordinal: 1, proposalId: UUID().uuidString, predecessorId: nil,
+            conversationId: notificationConversation.id, specificationId: modelSpecification.id,
+            runId: notificationRun.runId, rationale: "Fixture", groupDigest: "fixture", baseRevision: "fixture",
+            affectedPaths: ["README.md"], status: .pending, operationStatus: nil, diagnostic: nil)
+        let editOutcome = AgentActionOutcome(action: AgentAction(intent: .requestEdit,
+            triggerMessageId: "fixture", triggerMessageVersion: notificationConversation.messageVersion), proposal: suggestion)
+        modelConversations.recordCompletion(notificationRun, outcome: editOutcome, session: blockDraft)
+        guard modelConversations.unreadNotificationCount == 1,
+              modelConversations.notifications.first?.detail == "Solution ready to review" else {
+            fatalError("a later proposal must create a separately unread result")
+        }
+        print("AGENT_NOTIFICATION_INBOX=PASS REPEATED_DISCUSSION_REVEAL=PASS CROSS_SPEC_NOTIFICATION_NAVIGATION=PASS")
+
+        let staleState = fixture.appendingPathComponent("stale-model-state")
+        let staleModel = WorkbenchViewModel(arguments: ["conversation-session-driver", "--data-directory", staleState.path])
+        await staleModel.start()
+        await staleModel.openSpecification(path: fixture.appendingPathComponent("spec").path)
+        staleModel.selectDocument(path: "README.md")
+        try await waitUntil { staleModel.documentSnapshot != nil && !staleModel.isLoadingDocument }
+        guard let staleSnapshot = staleModel.documentSnapshot else { fatalError("stale fixture did not load") }
+        let staleGeneration = staleModel.documentGeneration
+        staleModel.startRenderedDiscussion(snapshot: staleSnapshot, selection: blockSelection,
+                                           geometry: nil, generation: staleGeneration)
+        staleModel.select(nil)
+        try await waitUntil { !staleModel.isStartingInlineDiscussion }
+        guard staleModel.conversations?.sessions.isEmpty != false else {
+            fatalError("a stale rendered selection must not create or focus an inline draft")
+        }
+        print("EMPTY_DRAFT_LIFECYCLE=PASS INLINE_DISCUSSION_NAVIGATION=PASS NATIVE_CHAT_AUTOSAVE_SUBMIT_RESTART=PASS IMMEDIATE_CLOSE_FLUSH=PASS CONCURRENT_CHAT_LIST=PASS SOURCE_DISCUSSION=PASS CORRECTION_HISTORY=PASS DISCUSSION_DELETION=PASS RENDERED_BLOCK_DISCUSSION=PASS STALE_RENDERED_SELECTION=PASS")
+    }
+
+    /// Exercises source-attached overlay placement without document reflow.
+    @MainActor
+    private static func checkDiscussionOverlay(session: ConversationSession) {
+        _ = NSApplication.shared
+        let close = NativeCloseButton.CloseControl()
+        let nativeSize = close.button.frame.size
+        close.frame = NSRect(x: 0, y: 0, width: 80, height: 40)
+        close.needsLayout = true
+        close.layoutSubtreeIfNeeded()
+        var dismissed = false
+        close.action = { dismissed = true }
+        close.button.performClick(nil)
+        guard close.button.frame.size == nativeSize, dismissed else {
+            fatalError("the AppKit close control must keep its native size and invoke panel dismissal")
+        }
+        let host = InlineReaderHost(webView: WKWebView())
+        host.frame = NSRect(x: 0, y: 0, width: 900, height: 900)
+        host.layoutSubtreeIfNeeded()
+        let readerFrame = host.webView.frame
+        let overlay = host.discussionOverlay
+        func update(_ placement: RenderedDiscussionPlacement?, session: ConversationSession?) {
+            overlay.update(session: session, placement: placement, generation: 1,
+                           dismiss: {}, detach: { _ in }, revealAnchor: nil, requestReattachment: nil)
+            overlay.layoutSubtreeIfNeeded()
+        }
+        update(RenderedDiscussionPlacement(
+            documentX: 90, documentY: 90, width: 450, height: 90, viewportWidth: 900,
+            scrollX: 0, scrollY: 0
+        ), session: session)
+        guard let card = overlay.subviews.first, card.frame.minY == 188,
+              host.webView.frame == readerFrame else {
+            fatalError("discussion must overlay below its block without reserving document space")
+        }
+        guard card.frame.minX == 90, card.frame.width == 420 else {
+            fatalError("discussion must align left and stop near two-thirds of a wide source block")
+        }
+        update(RenderedDiscussionPlacement(
+            documentX: 90, documentY: 90, width: 450, height: 90, viewportWidth: 900,
+            scrollX: 0, scrollY: 108
+        ), session: session)
+        guard card.frame.minY == 80 else {
+            fatalError("renderer measurements must move the existing card to the actual scroll position")
+        }
+        update(RenderedDiscussionPlacement(
+            documentX: 90, documentY: 720, width: 450, height: 90, viewportWidth: 900,
+            scrollX: 0, scrollY: 0
+        ), session: session)
+        guard card.frame.minY == 818, host.webView.frame == readerFrame else {
+            fatalError("a low anchor must not relocate the card above or beside its source")
+        }
+        update(nil, session: session)
+        guard card.isHidden else { fatalError("missing source geometry must not leave a floating card") }
+        update(RenderedDiscussionPlacement(
+            documentX: 90, documentY: 90, width: 450, height: 90, viewportWidth: 900,
+            scrollX: 0, scrollY: 0
+        ), session: session)
+        host.frame.size = NSSize(width: 500, height: 650)
+        host.layoutSubtreeIfNeeded()
+        update(RenderedDiscussionPlacement(
+            documentX: 50, documentY: 65, width: 250, height: 65, viewportWidth: 500,
+            scrollX: 0, scrollY: 0
+        ), session: session)
+        guard card.frame.minX == 50, card.frame.minY == 138, card.frame.width == 250 else {
+            fatalError("resized discussion must preserve source alignment")
+        }
+        update(nil, session: nil)
+        guard overlay.subviews.isEmpty, host.webView.frame == host.bounds else {
+            fatalError("closing the overlay must remove it without changing the document frame")
+        }
+        print("NATIVE_DISCUSSION_OVERLAY=PASS")
+    }
+
+    @MainActor
+    private static func checkEmptyDraftLifecycle(workbench: Workbench, specificationID: String,
+                                                stateDirectory: String) async throws {
+        let workspace = ConversationWorkspace(workbench: workbench)
+        let snapshot = try await workbench.readDocument(specificationId: specificationID, relativePath: "README.md")
+        guard let globalID = await workspace.newGlobalDiscussion(specificationID: specificationID),
+              let inlineID = await workspace.newDiscussion(snapshot: snapshot, range: NSRange(location: 2, length: 6)),
+              let global = workspace.sessions[globalID], let inline = workspace.sessions[inlineID] else {
+            fatalError("empty draft fixture must open both composer scopes")
+        }
+        await inline.loadAnchor()
+        guard inline.anchor?.selectedSource == "Native" else { fatalError("empty inline composer lost its selection") }
+        for session in [global, inline] {
+            session.title = "Title without a comment"
+            session.body = " \n\t"
+            try await waitUntil { !session.isSaving }
+            let beforeTyping = try await workbench.listDrafts(specificationId: specificationID, afterId: "")
+            guard beforeTyping.isEmpty, !session.hasUnsavedInput, session.failure == nil else {
+                fatalError("opening, title changes and whitespace must leave drafts unpersisted")
+            }
+            session.body = "Retain a meaningful draft"
+            try await waitUntil { !session.isSaving }
+            let saved = try await Workbench(dataDirectory: stateDirectory).readDraft(draftId: session.id)
+            guard saved.body == session.body else { fatalError("nonempty autosave must survive restart") }
+            session.body = " \n\t"
+            try await waitUntil { !session.isSaving }
+            let cleared = try await Workbench(dataDirectory: stateDirectory)
+                .listDrafts(specificationId: specificationID, afterId: "")
+            guard cleared.isEmpty, !session.hasUnsavedInput, session.failure == nil else {
+                fatalError("clearing a saved draft must remove it from durable state")
+            }
+            session.body = "Typing again in the same composer"
+            try await waitUntil { !session.isSaving }
+            if session.saved.scope == .inline {
+                await session.loadAnchor()
+                guard session.anchor?.selectedSource == "Native" else { fatalError("clear/retype lost the inline anchor") }
+            }
+            session.body = ""
+            guard await session.prepareToClose() else { fatalError("close must flush a just-cleared draft") }
+            let afterClose = try await Workbench(dataDirectory: stateDirectory)
+                .listDrafts(specificationId: specificationID, afterId: "")
+            guard afterClose.isEmpty else { fatalError("immediate close resurrected cleared draft content") }
+        }
+        for clearSavedText in [false, true] {
+            guard let id = await workspace.newDiscussion(snapshot: snapshot, range: NSRange(location: 2, length: 6)),
+                  let session = workspace.sessions[id] else { fatalError("missing abandoned draft") }
+            session.editorAppeared()
+            session.editorAppeared()
+            if clearSavedText {
+                session.body = "Temporary comment"
+                try await waitUntil { !session.isSaving }
+                session.body = ""
+            }
+            session.editorDisappeared()
+            await workspace.discardEmptyDraft(session)
+            guard workspace.sessions[id] === session else {
+                fatalError("another visible editor must retain the shared composer")
+            }
+            session.editorDisappeared()
+            try await waitUntil { workspace.sessions[id] == nil }
+            guard !(workspace.draftIDs[specificationID] ?? []).contains(id),
+                  (try? await workbench.readDraft(draftId: id)) == nil else {
+                fatalError("closing an empty composer must remove its workspace and core identity")
+            }
+        }
+        guard let disposableID = await workspace.newGlobalDiscussion(specificationID: specificationID),
+              let disposable = workspace.sessions[disposableID] else {
+            fatalError("empty deletion fixture must open a composer")
+        }
+        disposable.beginClosing()
+        guard await disposable.prepareToClose() else { fatalError("empty composer could not close") }
+        let preview = try await workbench.previewDraftDeletion(draftId: disposableID)
+        try await workspace.deleteConfirmedDraft(of: disposable, preview: preview)
+        guard workspace.sessions[disposableID] == nil,
+              (try? await workbench.readDraft(draftId: disposableID)) == nil else {
+            fatalError("explicitly deleting an empty composer must remove its live identity")
+        }
     }
 
     @MainActor
@@ -88,6 +536,18 @@ struct ConversationSessionDriver {
         while !predicate() {
             guard ContinuousClock.now < deadline else { fatalError("native conversation command timed out") }
             try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    /// Inserts a disposable persisted run fixture after Workbench startup; it never launches a provider process.
+    private static func runSQLite(database: String, statement: String) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        process.arguments = [database, statement]
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw CocoaError(.fileWriteUnknown)
         }
     }
 }

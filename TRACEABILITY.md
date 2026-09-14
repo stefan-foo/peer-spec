@@ -57,7 +57,7 @@ Each previous SCN-001–101 occurs in exactly one current requirements table. SC
 | SCN-004 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Retained outcome at this delivery stage. |
 | SCN-005 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Retained outcome at this delivery stage. |
 | SCN-006 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Retained outcome at this delivery stage. |
-| SCN-007 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Retained outcome at this delivery stage. |
+| SCN-007 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Failed continuation retains input; a separate provider thread requires explicit new-context creation (REQ-012). |
 | SCN-008 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Retained outcome at this delivery stage. |
 | SCN-009 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Retained outcome at this delivery stage. |
 | SCN-010 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Retained outcome at this delivery stage. |

@@ -1,0 +1,200 @@
+//! Explicit thread reattachment appends attributed evidence without rewriting its original anchor.
+use super::{DiscussionAnchor, retained_source};
+use crate::{
+    Cancellation, Workbench, WorkbenchError,
+    anchors::{AnchorKind, SourceAnchor, Utf16Range},
+    conversations::{DiscussionScope, required_conversation, valid_id},
+    storage::Store,
+};
+use rusqlite::{OptionalExtension, params};
+
+/// Immutable user-selected replacement evidence, ordered by a thread-local optimistic version.
+#[derive(Clone, Debug)]
+pub struct DiscussionReattachment {
+    pub request_id: String,
+    pub conversation_id: String,
+    pub version: i64,
+    pub anchor: SourceAnchor,
+    pub actor: String,
+    pub recorded_at: String,
+}
+
+impl Workbench {
+    /// Loads immutable original evidence and resolves the latest explicit attachment.
+    pub fn read_conversation_anchor(
+        &self,
+        conversation_id: &str,
+        current_path: Option<&str>,
+    ) -> Result<Option<DiscussionAnchor>, WorkbenchError> {
+        let (specification_id, original, active, version) = {
+            let state = self.state()?;
+            let conversation = required_conversation(&state.store.connection, conversation_id)?;
+            if conversation.scope == DiscussionScope::Global {
+                return Ok(None);
+            }
+            let original = original_anchor(&state.store, conversation_id)?;
+            let latest = latest_reattachment(&state.store, conversation_id)?;
+            let (active, version) = latest
+                .map(|event| (event.anchor, event.version))
+                .unwrap_or((original.clone(), 1));
+            (conversation.specification_id, original, active, version)
+        };
+        self.locate_discussion(&specification_id, original, &active, version, current_path)
+            .map(Some)
+    }
+
+    /// Replays a request only for identical captured input; stale anchor versions conflict.
+    pub fn reattach_discussion(
+        &self,
+        conversation_id: &str,
+        request_id: &str,
+        expected_anchor_version: i64,
+        relative_path: &str,
+        expected_revision: &str,
+        selection: Utf16Range,
+        kind: AnchorKind,
+    ) -> Result<DiscussionAnchor, WorkbenchError> {
+        valid_id(request_id)?;
+        let specification_id = {
+            let state = self.state()?;
+            let conversation = required_conversation(&state.store.connection, conversation_id)?;
+            if conversation.scope != DiscussionScope::Inline {
+                return Err(WorkbenchError::Conflict(
+                    "Global discussions have no source anchor.".into(),
+                ));
+            }
+            if let Some(event) = read_event(&state.store, "WHERE request_id=?1", request_id)? {
+                let bytes = retained_source(&state.store, event.anchor.original_revision())?;
+                let range = crate::anchors::utf16_range_to_utf8(&bytes, selection)
+                    .map_err(crate::anchor_error)?;
+                if event.conversation_id != conversation_id
+                    || event.version.checked_sub(1) != Some(expected_anchor_version)
+                    || event.anchor.relative_path() != relative_path
+                    || event.anchor.original_revision() != expected_revision
+                    || event.anchor.range() != range
+                    || event.anchor.kind() != kind
+                {
+                    return Err(WorkbenchError::Conflict(
+                        "This reattachment request has different captured input.".into(),
+                    ));
+                }
+                drop(state);
+                return self
+                    .read_conversation_anchor(conversation_id, None)?
+                    .ok_or_else(|| {
+                        WorkbenchError::RecoveryRequired("Inline anchor is missing.".into())
+                    });
+            }
+            conversation.specification_id
+        };
+        let snapshot = self.source_snapshot_with_cancellation(
+            &specification_id,
+            relative_path,
+            &Cancellation::new(),
+        )?;
+        snapshot
+            .require_revision(expected_revision)
+            .map_err(crate::anchor_error)?;
+        let anchor =
+            SourceAnchor::capture_utf16(&snapshot, selection, kind).map_err(crate::anchor_error)?;
+        {
+            let state = self.state()?;
+            // Source capture releases the state lock; reconcile a concurrent identical request.
+            if let Some(event) = read_event(&state.store, "WHERE request_id=?1", request_id)? {
+                if event.conversation_id != conversation_id
+                    || event.version.checked_sub(1) != Some(expected_anchor_version)
+                    || event.anchor != anchor
+                {
+                    return Err(WorkbenchError::Conflict(
+                        "This reattachment request has different captured input.".into(),
+                    ));
+                }
+                drop(state);
+                return self
+                    .read_conversation_anchor(conversation_id, None)?
+                    .ok_or_else(|| {
+                        WorkbenchError::RecoveryRequired("Inline anchor is missing.".into())
+                    });
+            }
+            let transaction = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            required_conversation(&transaction, conversation_id)?;
+            let current: i64 = transaction.query_row("SELECT COALESCE(MAX(version),1) FROM discussion_reattachments WHERE conversation_id=?1",[conversation_id],|r|r.get(0))?;
+            if current != expected_anchor_version {
+                return Err(WorkbenchError::Conflict(
+                    "The discussion was reattached elsewhere. Review its latest attachment.".into(),
+                ));
+            }
+            let version = current.checked_add(1).ok_or_else(|| {
+                WorkbenchError::Limit("The attachment version is exhausted.".into())
+            })?;
+            state
+                .store
+                .install_object(expected_revision, snapshot.source())?;
+            transaction.execute("INSERT INTO discussion_reattachments(request_id,conversation_id,version,source_revision,evidence,actor) VALUES(?1,?2,?3,?4,?5,'local-human')",params![request_id,conversation_id,version,expected_revision,anchor.encode()?])?;
+            transaction.commit()?;
+        }
+        self.read_conversation_anchor(conversation_id, None)?
+            .ok_or_else(|| WorkbenchError::RecoveryRequired("Inline anchor is missing.".into()))
+    }
+
+    /// Pages at most fifty append-only reattachments, excluding the original version one.
+    pub fn list_reattachments(
+        &self,
+        conversation_id: &str,
+        after_version: i64,
+    ) -> Result<Vec<DiscussionReattachment>, WorkbenchError> {
+        let state = self.state()?;
+        required_conversation(&state.store.connection, conversation_id)?;
+        let mut query = state.store.connection.prepare("SELECT request_id FROM discussion_reattachments WHERE conversation_id=?1 AND version>?2 ORDER BY version LIMIT 50")?;
+        let ids = query
+            .query_map(params![conversation_id, after_version], |r| {
+                r.get::<_, String>(0)
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        ids.into_iter()
+            .map(|id| {
+                read_event(&state.store, "WHERE request_id=?1", &id)?.ok_or_else(|| {
+                    WorkbenchError::RecoveryRequired("Reattachment event is missing.".into())
+                })
+            })
+            .collect()
+    }
+}
+
+fn original_anchor(store: &Store, conversation_id: &str) -> Result<SourceAnchor, WorkbenchError> {
+    let (revision,evidence): (String,String) = store.connection.query_row("SELECT a.source_revision,a.original_evidence FROM conversation_anchors c JOIN discussion_anchors a ON a.draft_id=c.draft_id WHERE c.conversation_id=?1",[conversation_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||WorkbenchError::RecoveryRequired("Inline conversation has no original evidence.".into()))?;
+    SourceAnchor::decode(&evidence, &retained_source(store, &revision)?)
+}
+fn latest_reattachment(
+    store: &Store,
+    conversation_id: &str,
+) -> Result<Option<DiscussionReattachment>, WorkbenchError> {
+    read_event(
+        store,
+        "WHERE conversation_id=?1 ORDER BY version DESC LIMIT 1",
+        conversation_id,
+    )
+}
+fn read_event(
+    store: &Store,
+    predicate: &str,
+    id: &str,
+) -> Result<Option<DiscussionReattachment>, WorkbenchError> {
+    let row = store.connection.query_row(&format!("SELECT request_id,conversation_id,version,source_revision,evidence,actor,recorded_at FROM discussion_reattachments {predicate}"),[id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?))).optional()?;
+    row.map(
+        |(request_id, conversation_id, version, revision, evidence, actor, recorded_at)| {
+            Ok(DiscussionReattachment {
+                request_id,
+                conversation_id,
+                version,
+                anchor: SourceAnchor::decode(&evidence, &retained_source(store, &revision)?)?,
+                actor,
+                recorded_at,
+            })
+        },
+    )
+    .transpose()
+}

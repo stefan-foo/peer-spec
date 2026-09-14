@@ -59,7 +59,7 @@ impl Fixture {
                 ],
             )
             .unwrap();
-        database.execute_batch("DROP TABLE source_identity_bindings; DROP TABLE creation_identity_bindings; PRAGMA user_version=5;").unwrap();
+        database.execute_batch("DROP TABLE deleted_drafts; DROP TABLE discussion_deletions; DROP TABLE agent_reservations; DROP TABLE agent_admissions; DROP TABLE source_reservations; DROP TABLE source_operations; DROP TABLE proposal_conflicts; DROP TABLE agent_result_receipts; DROP TABLE proposals; DROP TABLE agent_question_drafts; DROP TABLE agent_answers; DROP TABLE agent_runs; DROP TABLE agent_captures; DROP TABLE agent_continuity; DROP TABLE agent_contexts; DROP TABLE agent_settings; DROP TABLE discussion_reattachments; DROP TABLE conversation_anchors; ALTER TABLE drafts DROP COLUMN scope; ALTER TABLE conversations DROP COLUMN scope; ALTER TABLE conversations DROP COLUMN read_message_version; DROP TABLE source_identity_bindings; DROP TABLE creation_identity_bindings; PRAGMA user_version=5;").unwrap();
     }
     fn discussion(&self) -> (String, String) {
         let app = self.app();
@@ -356,7 +356,7 @@ fn an_existing_stable_record_prevents_legacy_identity_collision_without_merging_
     let legacy_id = uuid::Uuid::new_v4().to_string();
     let old = legacy(&fixture.root.join("project"));
     database.execute("INSERT INTO projects(id,identity,path,label,roots,ordinal,opened,catalog_generation) SELECT ?1,?2,path,'Legacy owner',roots,ordinal+1,opened,catalog_generation FROM projects WHERE id=?3", params![legacy_id,old,fixture.project_id]).unwrap();
-    database.execute_batch("DROP TABLE source_identity_bindings; DROP TABLE creation_identity_bindings; PRAGMA user_version=5;").unwrap();
+    database.execute_batch("DROP TABLE deleted_drafts; DROP TABLE discussion_deletions; DROP TABLE agent_reservations; DROP TABLE agent_admissions; DROP TABLE source_reservations; DROP TABLE source_operations; DROP TABLE proposal_conflicts; DROP TABLE agent_result_receipts; DROP TABLE proposals; DROP TABLE agent_question_drafts; DROP TABLE agent_answers; DROP TABLE agent_runs; DROP TABLE agent_captures; DROP TABLE agent_continuity; DROP TABLE agent_contexts; DROP TABLE agent_settings; DROP TABLE discussion_reattachments; DROP TABLE conversation_anchors; ALTER TABLE drafts DROP COLUMN scope; ALTER TABLE conversations DROP COLUMN scope; ALTER TABLE conversations DROP COLUMN read_message_version; DROP TABLE source_identity_bindings; DROP TABLE creation_identity_bindings; PRAGMA user_version=5;").unwrap();
     let app = fixture.app();
     assert_eq!(app.list_catalog().unwrap().projects.len(), 2);
     assert_eq!(
