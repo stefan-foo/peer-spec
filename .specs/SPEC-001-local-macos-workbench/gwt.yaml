@@ -2,8 +2,8 @@
 ---
 schema: openspec-gwt/v1
 capability: local-workbench/source-and-catalog
-purpose: Preserve the selected revision, lifecycle and discovery boundaries before
-  native code exists. Proposed for human meaning review; requirements.md is authoritative.
+purpose: Preserve source, catalog and discussion lifecycle boundaries during native
+  implementation. Proposed for human meaning review; requirements.md is authoritative.
 owners:
 - Peer Spec contributors
 scope:
@@ -15,6 +15,9 @@ scope:
   - project discovery
   - tree filtering
   - checked undo
+  - inline and global discussions
+  - proposal approval
+  - project removal
 assumptions:
 - id: ASM-001
   statement: One local owner edits canonical project files; peer sessions are outside
@@ -66,9 +69,10 @@ requirements:
       neither the host nor an agent is invented as its author
     native_tests: []
 - id: REQ-028
-  title: New specifications do not inherit sharing from their project
+  title: Organize projects without changing source or retained history
   statement: Creating a specification SHALL create canonical initial files in its
-    previewed project destination without changing another specification.
+    previewed destination; project Rename and Remove SHALL preserve source identity,
+    configuration and retained discussion history.
   invariants:
   - id: INV-011
     statement: Local project organization does not change canonical source identity
@@ -86,6 +90,36 @@ requirements:
     - The new spec's initial canonical file exists immediately in the project folder
       with private app history; no export, provider, listener or change to another
       specification is required
+    native_tests: []
+  - id: SCN-120
+    title: Renaming a project preserves identity across restart
+    kind: example
+    given:
+    - "An opened project with saved discussions and configured discovery directories has been renamed through its visible three-dot menu"
+    when:
+    - "The app restarts"
+    then:
+    - "The new label persists, while source paths/bytes, project/spec identities, settings and histories are unchanged (REQ-028)."
+    native_tests: []
+  - id: SCN-121
+    title: Reopening a removed project restores retained history
+    kind: example
+    given:
+    - "A project with retained discussions was removed through its visible menu and remains absent with watches stopped after restart"
+    when:
+    - "The user explicitly re-adds the same verified folder"
+    then:
+    - "Its rows/watches stay removed until explicit reopening; re-adding restores the same identity/settings/history without deleting source or duplicating sessions (REQ-028/035)."
+    native_tests: []
+  - id: SCN-122
+    title: Removal preserves unsaved and pending work
+    kind: counterexample
+    given:
+    - "A project has unsaved discussion input, an in-flight scan or pending work"
+    when:
+    - "The user requests Remove from Opened Projects"
+    then:
+    - "Unsaved input is saved or removal is visibly blocked; late scans cannot restore the row, pending work/recovery is preserved, and other projects remain unchanged (REQ-013/015/028/031)."
     native_tests: []
 - id: REQ-029
   title: A local captured skill selection owns execution intent
@@ -265,6 +299,102 @@ requirements:
     then:
     - The tree shows No matches and Clear; the open document/draft remain intact and
       clearing restores prior expansion state
+    native_tests: []
+- id: REQ-039
+  title: Keep inline and global discussion context explicit
+  statement: The app SHALL retain one discussion identity across native presentations,
+    preserve verified inline evidence, and expose global threads without a source anchor.
+  invariants:
+  - id: INV-024
+    statement: Presentation changes never redirect a draft, agent run or result to another thread.
+  - id: INV-025
+    statement: A global discussion has specification scope without a fabricated anchor.
+  scenarios:
+  - id: SCN-113
+    title: Follow up in the same rendered inline thread
+    kind: example
+    given:
+    - "A rendered passage or whole diagram has an inline discussion containing an Ask and its real agent reply"
+    when:
+    - "The user submits a follow-up Ask in that inline discussion"
+    then:
+    - "The document remains visible with one source-bound thread containing both human questions and the real agent replies; no source writes occur (REQ-003/004/039)."
+    native_tests: []
+  - id: SCN-116
+    title: Global Ask requires no passage anchor
+    kind: example
+    given:
+    - "A specification is open with no passage selected"
+    when:
+    - "The user creates a global discussion and submits a specification-wide Ask"
+    then:
+    - "The same named global thread receives the agent answer using captured permitted specification context, without a fabricated source anchor (REQ-003/004/039)."
+    native_tests: []
+  - id: SCN-119
+    title: Detached navigation preserves the originating thread
+    kind: counterexample
+    given:
+    - "An inline thread contains an unsent reply and an active Ask"
+    when:
+    - "The user docks or detaches it and navigates to another document"
+    then:
+    - "The same draft and thread survive; the late response stays with its origin and returning to the thread reveals its verified anchor or explicit unattached evidence (REQ-001/003/009/012/039)."
+    native_tests: []
+- id: REQ-006
+  title: Review immutable proposals before source acceptance
+  statement: Explicit acceptance SHALL apply only the displayed version and coherent
+    group after source checks; revision and rejection SHALL preserve earlier evidence.
+  invariants:
+  - id: INV-026
+    statement: A reply, revision request or rejection cannot authorize proposal source writes.
+  scenarios:
+  - id: SCN-114
+    title: Accept the displayed inline proposal version
+    kind: example
+    given:
+    - "An inline discussion shows the exact diff of an agent proposal version"
+    when:
+    - "The user accepts that displayed version"
+    then:
+    - "Only the accepted group changes, the reader reflects verified saved bytes, and proposal/thread history remains without implicit resolution (REQ-005/006/010)."
+    native_tests: []
+  - id: SCN-115
+    title: Revision or rejection retains earlier proposal evidence
+    kind: counterexample
+    given:
+    - "A pending proposal is visible in either discussion scope"
+    when:
+    - "The user requests a revision or rejects it"
+    then:
+    - "Source stays unchanged; any revised proposal gets a new immutable version and earlier evidence is retained (REQ-004\u2013007)."
+    native_tests: []
+- id: REQ-011
+  title: Bind explicit iterations to a fixed discussion capture
+  statement: Run iteration SHALL capture one specification and its selected discussion
+    versions, link results to their origins, and preserve later replies as newer work.
+  invariants:
+  - id: INV-027
+    statement: Ordinary messages never start an iteration, and subsequent runs need fresh explicit capture.
+  scenarios:
+  - id: SCN-117
+    title: Explicit iteration submission grants writes
+    kind: example
+    given:
+    - "A global discussion contains an ordinary message requesting specification improvement; no writes have been authorized"
+    when:
+    - "The user explicitly submits Run iteration with the reviewed instruction and specification scope"
+    then:
+    - "The message alone grants no writes; explicit submission starts one bound whole-spec iteration and retains its results and Keep/Undo state in that discussion workflow (REQ-007/011/033)."
+    native_tests: []
+  - id: SCN-118
+    title: Later replies stay outside the captured iteration
+    kind: counterexample
+    given:
+    - "An iteration has captured the reviewed versions of two inline threads and a global discussion"
+    when:
+    - "Another reply arrives after capture"
+    then:
+    - "Only the captured versions belong to the run; results link to their original threads, the later reply remains newer work, and a subsequent iteration requires a fresh explicit capture (REQ-011/025/030/039)."
     native_tests: []
 references:
   code: []

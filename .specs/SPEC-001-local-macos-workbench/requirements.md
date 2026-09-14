@@ -8,13 +8,23 @@ One person uses a native macOS app to find project specifications, read them, di
 
 V1 includes projects/tree search, Markdown/Mermaid reading and messages, anchored discussions, local Chat/Review, Codex model/skill controls, clarification, proposals, direct global iterations, history and recovery. V2 adds shared review and cursors. V3 adds Windows, independently editable offline copies/reconciliation and the external review bridge. General human text coediting, automatic implementation and app-enforced specification phases are outside v1.
 
+### Product workflow clarification — 2026-09-13
+
+The primary review experience is MR-comment-style discussion of the specification. A user opens a discussion at a passage or diagram, asks the local agent a question, continues the conversation in that thread, and reviews any resulting proposed changes before approving them. The document and the discussion remain available together. A source-only selection followed by a separate human-chat screen does not satisfy this workflow.
+
+The same specification also has global discussions for questions and changes that are not tied to one source range. A global discussion can address the whole specification, produce reviewable proposals, and initiate a new whole-specification iteration. Selected or all open inline and global discussions can supply the captured input for that iteration. “Global” means this specification, not all opened projects or an unrestricted agent scope.
+
+These clarifications define required v1 behavior, not a claim that the current implementation provides it. Agent conversations, proposal approval and discussion-driven iterations must be verified as connected user workflows.
+
 ## Terms
 
 | Term | Meaning |
 |---|---|
 | Project | A named local folder with configured specification discovery directories. It is not itself a specification or source-write grant. |
 | Specification | A canonical folder of specification documents/assets, with associated local chats, discussions and history. |
-| Discussion | An anchored thread about a passage or diagram. A Chat is a separately named conversation for the specification. |
+| Discussion | A durable conversation with either inline source scope or global specification scope. It supports human replies and explicit local-agent turns. |
+| Inline discussion | A thread anchored to a passage or diagram, opened and continued in the document review context, like an MR comment thread. |
+| Global discussion / Chat | A named discussion belonging to one specification as a whole, without requiring a source selection. It can contain questions, proposals and requests for a new iteration. |
 | Proposal | Immutable suggested source changes requiring explicit acceptance before files change. |
 | Iteration | An explicitly started local agent run allowed to edit one specification folder, reviewed afterward. |
 | Keep / Undo | Retain already-written iteration changes, or apply a checked inverse as a new revision. |
@@ -35,7 +45,7 @@ V1 includes projects/tree search, Markdown/Mermaid reading and messages, anchore
 
 ### REQ-003: Keep discussions and chats durable
 
-1. Users SHALL create named chats and anchored discussions, write/correct their own messages and retain attributed version history. Message mode SHALL never invoke an agent.
+1. Users SHALL create named global discussions and anchored inline discussions, write/correct their own messages and retain attributed version history. Message mode SHALL never invoke an agent.
 2. Inline, docked and detached discussion views SHALL share one draft/thread identity. Restart, navigation and late replies SHALL not clear a newer draft or duplicate a submission.
 3. Starting a chat draft SHALL not create an empty stored conversation; its first submitted message and title SHALL commit together. Storage failure SHALL preserve visible input and report that it is unsaved.
 
@@ -44,17 +54,20 @@ V1 includes projects/tree search, Markdown/Mermaid reading and messages, anchore
 1. Ask SHALL capture its originating messages, selected source revision and permitted repository evidence. Replies SHALL retain references to that exact context.
 2. References SHALL distinguish verified correspondence to inspected bytes from the truth of an agent's explanation. Missing or mismatched evidence SHALL remain explicit.
 3. An answer SHALL change no source unless a separate proposal is accepted or the user explicitly started an iteration.
+4. Both inline and global discussions SHALL support explicit Ask and follow-up agent turns in the same originating thread. Agent answers, questions, failures and proposed changes SHALL remain associated with that thread; switching views SHALL not redirect the result. A global Ask SHALL capture the permitted specification context without requiring a fabricated passage anchor.
 
 ### REQ-005: Present exact proposed changes
 
 1. A proposal SHALL show exact before/after source, rationale, affected files and discussion references. Rendered previews SHALL supplement the source diff.
 2. Proposal versions SHALL be immutable; revised suggestions SHALL create another identifiable version. Rejection SHALL preserve the discussion/history and change no files.
+3. Agent turns in either discussion scope MAY produce proposals. Each proposal SHALL be accessible from its originating thread with its exact diff, rationale and pending/accepted/rejected/conflicted state. Continued conversation SHALL be able to produce a revised proposal version without replacing the earlier evidence.
 
 ### REQ-006: Accept independent or coherent changes
 
 1. Independent edits SHALL be separately acceptable; dependent edits, including cross-file dependency cycles, SHALL form one coherent acceptance group.
 2. Acceptance SHALL name the displayed version/group/digest and expected source revision. It SHALL apply exactly that group after current-file checks, never another unseen proposal version.
 3. Acceptance, source persistence and discussion resolution SHALL be separately observable. Failed/unknown application SHALL not be labelled Saved.
+4. Users SHALL be able to inspect and explicitly accept or reject a proposal from its discussion workflow without copying the proposed edits into an external tool. Viewing a diff or sending another reply SHALL not approve changes. After acceptance the reader SHALL show the verified saved result, while the originating discussion and proposal history remain available.
 
 ### REQ-007: Enforce the source-write boundary
 
@@ -79,9 +92,11 @@ V1 includes projects/tree search, Markdown/Mermaid reading and messages, anchore
 
 ### REQ-011: Run an iteration on request
 
-1. The local owner SHALL be able to start an iteration from a broad prompt or selected/all-open discussions. It SHALL use that person's chosen local agent/model and one captured scope.
+1. The local owner SHALL be able to start an iteration from a broad prompt in a global discussion or from selected/all-open inline and global discussions belonging to the specification. It SHALL use that person's chosen local agent/model and one captured scope.
 2. Later comments SHALL remain outside the capture and visible as newer work. Results SHALL explain actual changes, unanswered questions and partial outcomes.
 3. A global iteration SHALL use direct editing and post-edit review under REQ-033, without requiring every saved change to be an inline proposal.
+4. A global discussion SHALL expose an explicit Run iteration action. Before starting, the app SHALL present the target specification, instruction and selected discussion versions. The user SHALL be able to continue ordinary discussion without granting source writes; a message that merely mentions an iteration SHALL not start one.
+5. The run and its result SHALL remain linked to the originating global discussion, with references to the captured inline/global discussions and their outcomes. The user SHALL be able to continue that global conversation and explicitly request a subsequent iteration against a fresh source/context capture.
 
 ### REQ-012: Make agent continuity explicit
 
@@ -153,6 +168,10 @@ V1 includes projects/tree search, Markdown/Mermaid reading and messages, anchore
 2. Create SHALL exclusively create a new destination and a UTF-8 README with the supplied title; it SHALL not overwrite a folder. Those files SHALL be canonical immediately, without a later export step.
 3. Add specification SHALL use an explicit title and name without requiring a task ID or a task-ID convention. The specification is created as its canonical folder-backed unit. Existing folders SHALL not be renamed. Project labels/catalog placement SHALL not move source directories. (User clarifications, 2026-09-13.)
 4. Skills and user instructions SHALL guide phases. The app SHALL not enforce requirements/design/tasks approvals or launch implementation; implementation can continue externally from the same files.
+5. Each opened project row SHALL provide a visible three-dot menu containing Rename and Remove from Opened Projects, also accessible by keyboard and the native context menu.
+6. Rename SHALL change only the application's displayed project label and persist it across restart. It SHALL preserve the folder path, canonical identity, configured discovery directories, specifications and associated history; it SHALL not rename the source folder.
+7. Remove from Opened Projects SHALL remove that project and its child rows from the opened-project tree and stop its discovery watches/scans. It SHALL preserve source files, saved discovery settings and retained specification/discussion/run history. In-flight catalog callbacks SHALL not reopen it. Unsaved input SHALL be saved or visibly block removal with a recovery action; active runs and pending source recovery SHALL not be silently discarded. Removing a project SHALL not authorize source deletion or session deletion.
+8. Re-adding the same verified project folder SHALL restore its retained identity, label, discovery settings and specification histories without duplicates. Removing or renaming one project SHALL not change another project's selection, drafts or running work.
 
 ### REQ-029: Discover skills and ask clarifying questions
 
@@ -163,7 +182,7 @@ V1 includes projects/tree search, Markdown/Mermaid reading and messages, anchore
 
 ### REQ-030: Review comments inside the app
 
-1. Review comments SHALL run a local global iteration over selected/all-open captured discussions, classify clarification versus supported change and expose actual source changes and per-discussion outcomes.
+1. Review comments SHALL run a local global iteration over selected/all-open captured inline and global discussions from the target specification, classify clarification versus supported change and expose actual source changes and per-discussion outcomes.
 2. Latest-agent discussions SHALL be skipped as Awaiting reviewer unless explicitly continued. Replies SHALL append once against captured message versions; newer human replies SHALL remain newer work.
 3. Keep/Undo and explicit resolution SHALL retain their separate meanings. The external Codex review connection is a v3 extension; v1 SHALL not open that listener or depend on another app's private UI.
 
@@ -211,6 +230,14 @@ V1 includes projects/tree search, Markdown/Mermaid reading and messages, anchore
 1. V1 SHALL be a SwiftUI/AppKit macOS application with a reusable Rust core, targeting macOS 14 or later on Apple Silicon for the first local pilot. A contained WebKit renderer SHALL not own application navigation or privileged behavior.
 2. Before a pilot, the built app SHALL demonstrate native keyboard/focus/accessibility, light/dark/text sizing, local project discovery, agent lifecycle and source recovery on the declared target. CLI checks or mockups SHALL not be reported as native proof.
 3. Windows support, cross-platform distribution and Intel validation SHALL not be implied by this first pilot. No peer listeners, mDNS, certificates, invitations, People/cursor UI or remote project copies SHALL be implemented in v1.
+
+### REQ-039: Review inline and global discussions in context
+
+1. From the rendered document, users SHALL be able to start or reopen an inline discussion on a passage or whole diagram. The app SHALL keep the relevant document content visible with the thread and allow replies and explicit Ask turns there; opening a separate generic chat or switching to raw source SHALL not be required.
+2. Existing inline discussions SHALL have discoverable document markers and a discussion list. Selecting a marker/thread SHALL reveal its verified current anchor; unattached discussions SHALL retain original evidence and an explicit unattached state without a guessed position.
+3. Each specification SHALL expose its named global discussions without requiring a selected document, text range or diagram. The UI SHALL distinguish global discussions from inline threads, retain their separate identities, and allow both to use the same agent, proposal and iteration contracts.
+4. Inline, docked and detached presentations SHALL be alternate views of the same discussion. Moving among them SHALL preserve draft input, thread identity, agent binding, history and originating source/specification scope. The native UI SHALL own composers and decision controls.
+5. The user SHALL be able to select inline and global discussions for a whole-specification iteration from the review workflow, inspect the captured set before starting, and return from the result to each original thread. Open/resolved state, proposal acceptance and iteration Keep/Undo SHALL remain distinct decisions.
 
 ## Acceptance scenarios
 
@@ -273,3 +300,14 @@ These cases retain their existing IDs; local-only adaptations and deferred exten
 | SCN-110 | A project retains known spec rows and one root becomes unreadable or exceeds the scan limit | The next automatic scan runs | Successful roots update; the affected root reports its error/partial state and known history is not erased as if a complete empty scan succeeded (REQ-014/035). |
 | SCN-111 | A configured discovery root contains a symlink to an unrelated project | Discovery examines the root | It does not follow the link or include unrelated specs, and no broader agent/context grant is created (REQ-023/035). |
 | SCN-112 | An old catalog scan is running while the user changes the configured roots and search query | The old scan finishes after the newer generation | Its stale results are discarded; the tree reflects current configuration/query and keeps current drafts and selection (REQ-035/036). |
+
+| SCN-113 | A rendered passage or whole diagram is visible | The user starts an inline discussion, submits Ask and asks a follow-up | The document remains visible with one source-bound thread containing both human questions and the real agent replies; no source writes occur (REQ-003/004/039). |
+| SCN-114 | An agent proposes an edit in an inline discussion | The user inspects the exact diff and accepts the displayed version | Only the accepted group changes, the reader reflects verified saved bytes, and proposal/thread history remains without implicit resolution (REQ-005/006/010). |
+| SCN-115 | A pending proposal is visible in either discussion scope | The user requests a revision or rejects it | Source stays unchanged; any revised proposal gets a new immutable version and earlier evidence is retained (REQ-004–007). |
+| SCN-116 | A specification is open with no passage selected | The user creates a global discussion and submits a specification-wide Ask | The same named global thread receives the agent answer using captured permitted specification context, without a fabricated source anchor (REQ-003/004/039). |
+| SCN-117 | A global discussion contains a request to improve the specification | The user first sends it as an ordinary message, then explicitly submits Run iteration with a reviewed instruction/scope | The message alone grants no writes; explicit submission starts one bound whole-spec iteration and retains its results and Keep/Undo state in that discussion workflow (REQ-007/011/033). |
+| SCN-118 | Two inline threads and a global discussion are open | The user starts an iteration over the reviewed selected set and another reply arrives afterward | Only the captured versions belong to the run; results link to their original threads, the later reply remains newer work, and a subsequent iteration requires a fresh explicit capture (REQ-011/025/030/039). |
+| SCN-119 | An inline thread contains an unsent reply and an active Ask | The user docks or detaches it and navigates to another document | The same draft and thread survive; the late response stays with its origin and returning to the thread reveals its verified anchor or explicit unattached evidence (REQ-001/003/009/012/039). |
+| SCN-120 | An opened project has saved discussions and configured discovery directories | The user chooses Rename from its visible three-dot menu and restarts | The new label persists, while source paths/bytes, project/spec identities, settings and histories are unchanged (REQ-028). |
+| SCN-121 | A project has a watched catalog and retained discussions | The user chooses Remove from Opened Projects, restarts and later re-adds the same verified folder | Its rows/watches stay removed until explicit reopening; re-adding restores the same identity/settings/history without deleting source or duplicating sessions (REQ-028/035). |
+| SCN-122 | A project has unsaved discussion input, an in-flight scan or pending work | The user requests Remove from Opened Projects | Unsaved input is saved or removal is visibly blocked; late scans cannot restore the row, pending work/recovery is preserved, and other projects remain unchanged (REQ-013/015/028/031). |
