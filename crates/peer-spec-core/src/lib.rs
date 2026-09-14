@@ -8,6 +8,7 @@ mod creation;
 pub mod discussions;
 pub mod domain;
 mod files;
+mod identity_migration;
 mod projects;
 mod reader;
 mod storage;
@@ -259,7 +260,11 @@ impl Workbench {
             current_relative_path,
             &Cancellation::new(),
         )?;
-        Ok(anchor.resolve(&snapshot))
+        let identity = self
+            .state()?
+            .store
+            .verified_source_identity(specification_id, anchor.original_file_identity())?;
+        Ok(anchor.resolve_verified_identity(&snapshot, identity.as_deref()))
     }
     fn source_snapshot_with_cancellation(
         &self,

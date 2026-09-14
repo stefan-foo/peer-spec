@@ -371,7 +371,7 @@ fn upgrades_existing_catalog_with_recoverable_backup_and_rejects_future_schema()
     // Reconstruct the previous table shape while retaining actual catalog and objects.
     connection
         .execute_batch(
-            "DROP TABLE discussion_anchors; DROP TABLE resolution_events;
+            "DROP TABLE source_identity_bindings; DROP TABLE creation_identity_bindings; DROP TABLE discussion_anchors; DROP TABLE resolution_events;
         DROP TABLE submissions;
         DROP TABLE message_versions;
         DROP TABLE messages;

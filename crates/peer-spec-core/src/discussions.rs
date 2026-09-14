@@ -153,7 +153,7 @@ impl Workbench {
     }
 }
 
-fn retained_source(
+pub(crate) fn retained_source(
     store: &crate::storage::Store,
     revision: &str,
 ) -> Result<Vec<u8>, WorkbenchError> {

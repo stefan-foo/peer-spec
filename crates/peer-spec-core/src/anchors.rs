@@ -304,17 +304,35 @@ impl SourceAnchor {
         &self.context
     }
 
+    pub(crate) fn original_file_identity(&self) -> &str {
+        &self.original_file_identity
+    }
+
     /// Resolves this anchor against a newly verified saved snapshot.
     ///
     /// Same-revision snapshots validate the original byte range directly. A
     /// changed revision is searched for the exact selected bytes; more than one
     /// match is always unattached, even when context differs. A single match must
     /// retain both bounded context slices before it can attach.
+    #[cfg(test)]
     pub(crate) fn resolve(&self, current: &SourceSnapshot) -> AnchorResolution {
+        self.resolve_verified_identity(current, Some(&self.original_file_identity))
+    }
+
+    /// A migrated identity supplements immutable original evidence only after scoped storage verification.
+    /// Missing migration evidence remains unverified and cannot establish correspondence from text alone.
+    pub(crate) fn resolve_verified_identity(
+        &self,
+        current: &SourceSnapshot,
+        verified_original_identity: Option<&str>,
+    ) -> AnchorResolution {
+        let Some(verified_original_identity) = verified_original_identity else {
+            return AnchorResolution::Unattached(UnattachedReason::UnverifiedFileIdentity);
+        };
         let Some(file_identity) = current.file_identity.as_ref() else {
             return AnchorResolution::Unattached(UnattachedReason::UnverifiedFileIdentity);
         };
-        if file_identity != &self.original_file_identity {
+        if file_identity != verified_original_identity {
             return AnchorResolution::Unattached(UnattachedReason::DifferentFileIdentity);
         }
         let text = match str::from_utf8(&current.source) {

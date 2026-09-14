@@ -254,10 +254,10 @@ pub(crate) fn observe_project(
                 Ok(true) => {}
             }
             let relative = path.join(&name);
-            let identity = files::identity(&child.metadata()?);
+            let identity = files::identity(&child)?;
             // Reopen from the held project descriptor before publishing an observed identity.
             let current = files::open_relative(&root, &relative, true)?;
-            if files::identity(&current.metadata()?) != identity {
+            if files::identity(&current)? != identity {
                 warnings.push(format!("{relative_root}/{name}: changed during discovery."));
                 complete = false;
                 continue;
@@ -339,7 +339,7 @@ pub(crate) fn publish_project_scan(
                         continue;
                     }
                 };
-            if files::identity(&current.metadata()?) != candidate.identity {
+            if files::identity(&current)? != candidate.identity {
                 warnings.push(format!("{}: changed during discovery.", candidate.relative));
                 root.complete = false;
                 continue;
