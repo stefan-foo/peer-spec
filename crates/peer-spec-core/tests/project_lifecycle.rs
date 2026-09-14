@@ -246,7 +246,7 @@ fn migration_from_v4_keeps_catalog_conversation_evidence_and_a_verified_backup()
         .unwrap();
     drop(app);
     let database = fixture.database();
-    database.execute_batch("ALTER TABLE projects DROP COLUMN opened; ALTER TABLE projects DROP COLUMN catalog_generation; PRAGMA user_version=4;").unwrap();
+    database.execute_batch("DROP TABLE source_identity_bindings; DROP TABLE creation_identity_bindings; ALTER TABLE projects DROP COLUMN opened; ALTER TABLE projects DROP COLUMN catalog_generation; PRAGMA user_version=4;").unwrap();
     drop(database);
 
     let upgraded = fixture.app();
@@ -287,7 +287,7 @@ fn migration_from_v4_keeps_catalog_conversation_evidence_and_a_verified_backup()
         database
             .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
-        5
+        6
     );
     assert!(
         database
@@ -295,7 +295,7 @@ fn migration_from_v4_keeps_catalog_conversation_evidence_and_a_verified_backup()
             .unwrap()
     );
     drop(upgraded);
-    database.pragma_update(None, "user_version", 6).unwrap();
+    database.pragma_update(None, "user_version", 7).unwrap();
     assert!(matches!(
         Workbench::new(&fixture.path("state")),
         Err(WorkbenchError::Storage(_))
@@ -304,7 +304,7 @@ fn migration_from_v4_keeps_catalog_conversation_evidence_and_a_verified_backup()
         database
             .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
-        6
+        7
     );
 }
 

@@ -16,6 +16,21 @@ pub(crate) struct PreparedCreation {
     pub folder: String,
     pub parents: Vec<(String, Option<String>)>,
 }
+
+/// A retained creation identity authorizes only the recorded parent or staged-directory role.
+#[derive(Clone, Copy)]
+pub(crate) enum CreationOwnerRole {
+    Parent,
+    Stage,
+}
+impl CreationOwnerRole {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Parent => "parent",
+            Self::Stage => "stage",
+        }
+    }
+}
 pub(crate) fn preview(
     store: &Store,
     project: &ProjectRow,
@@ -52,7 +67,7 @@ pub(crate) fn preview(
             Ok(child) => {
                 parents.push((
                     files::path_string(&relative)?,
-                    Some(files::identity(&child.metadata()?)),
+                    Some(files::identity(&child)?),
                 ));
                 current = child
             }
@@ -136,7 +151,7 @@ pub(crate) fn create(
             mkdir(&parent, name)?
         }
         let child = files::open_child(&parent, name, true)?;
-        let actual = files::identity(&child.metadata()?);
+        let actual = files::identity(&child)?;
         if expected_identity
             .as_ref()
             .is_some_and(|expected| expected != &actual)
@@ -152,10 +167,10 @@ pub(crate) fn create(
         )?;
         parent = child;
     }
-    verify_parents(store, project, &recorded)?;
+    verify_parents(store, project, &operation, &recorded)?;
     mkdir(&parent, &stage_name)?;
     let stage = files::open_child(&parent, &stage_name, true)?;
-    let stage_identity = files::identity(&stage.metadata()?);
+    let stage_identity = files::identity(&stage)?;
     let readme = CString::new("README.md")
         .map_err(|_| WorkbenchError::InvalidInput("Invalid initial document name.".into()))?;
     // SAFETY: openat exclusively creates a fixed ordinary filename in the owned staging directory.
@@ -183,7 +198,7 @@ pub(crate) fn create(
         .map_err(|_| WorkbenchError::InvalidInput("Invalid stage name.".into()))?;
     let to = CString::new(prepared.folder.as_str())
         .map_err(|_| WorkbenchError::InvalidInput("Invalid destination.".into()))?;
-    verify_parents(store, project, &recorded)?;
+    verify_parents(store, project, &operation, &recorded)?;
     #[cfg(target_os = "macos")]
     // SAFETY: both single-component names use the verified parent; publication refuses replacement.
     let result = unsafe {
@@ -210,12 +225,12 @@ pub(crate) fn create(
     }
     parent.sync_all()?;
     let destination = files::open_child(&parent, &prepared.folder, true)?;
-    if files::identity(&destination.metadata()?) != stage_identity {
+    if files::identity(&destination)? != stage_identity {
         return Err(WorkbenchError::RecoveryRequired(
             "The new folder changed before registration.".into(),
         ));
     }
-    verify_parents(store, project, &recorded)?;
+    verify_parents(store, project, &operation, &recorded)?;
     register_created(
         store,
         project,
@@ -243,6 +258,7 @@ fn initial_readme(title: &str) -> Vec<u8> {
 fn verify_parents(
     store: &Store,
     project: &ProjectRow,
+    operation: &str,
     parents: &[(String, String, bool)],
 ) -> Result<(), WorkbenchError> {
     let root = files::open_root(
@@ -251,7 +267,13 @@ fn verify_parents(
     )?;
     for (relative, expected, _) in parents {
         let current = files::open_relative(&root, Path::new(relative), true)?;
-        if files::identity(&current.metadata()?) != *expected {
+        let expected = store.verified_creation_identity(
+            operation,
+            CreationOwnerRole::Parent,
+            relative,
+            expected,
+        )?;
+        if files::identity(&current)? != expected {
             return Err(WorkbenchError::RecoveryRequired("A creation parent moved or changed; the recorded files are retained for inspection.".into()));
         }
     }
@@ -303,6 +325,29 @@ pub(crate) fn require_no_pending(store: &Store, project_id: &str) -> Result<(), 
     Ok(())
 }
 
+/// Every stage ancestor must retain its own recorded owner; absent journal entries grant no authority.
+pub(crate) fn require_parent_chain(
+    parents: &[(String, String, bool)],
+    stage_parent: &Path,
+) -> Result<(), WorkbenchError> {
+    files::relative_path(&files::path_string(stage_parent)?)?;
+    let mut expected: Vec<_> = stage_parent
+        .ancestors()
+        .take_while(|path| !path.as_os_str().is_empty())
+        .collect();
+    expected.reverse();
+    if !parents
+        .iter()
+        .map(|parent| Path::new(&parent.0))
+        .eq(expected)
+    {
+        return Err(WorkbenchError::RecoveryRequired(
+            "The creation journal does not identify every parent of its destination. Its recorded evidence and current files are retained.".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Only finish database registration for an unchanged, already published creation on restart.
 /// Unfinished stages and any third state retain their journals without automatic source writes.
 pub(crate) fn recover(store: &Store, project: &ProjectRow) -> Result<(), WorkbenchError> {
@@ -330,7 +375,7 @@ pub(crate) fn recover(store: &Store, project: &ProjectRow) -> Result<(), Workben
             return Err(WorkbenchError::RecoveryRequired("An interrupted creation has unfinished staging. Its files and journal are retained.".into()));
         }
         let parents: Vec<(String, String, bool)> = serde_json::from_str(&parents)?;
-        verify_parents(store, project, &parents)?;
+        verify_parents(store, project, &operation, &parents)?;
         let root = files::open_root(
             Path::new(&project.path),
             Some(&store.project_identity(&project.id)?),
@@ -348,6 +393,10 @@ pub(crate) fn recover(store: &Store, project: &ProjectRow) -> Result<(), Workben
         let stage_parent = stage_relative.parent().ok_or_else(|| {
             WorkbenchError::RecoveryRequired("The creation stage has no parent.".into())
         })?;
+        require_parent_chain(&parents, stage_parent)?;
+        if relative.parent() != Some(stage_parent) {
+            return Err(WorkbenchError::RecoveryRequired("The creation target and stage have different parents. Their journal and files are retained.".into()));
+        }
         let stage_name = stage_relative
             .file_name()
             .and_then(|s| s.to_str())
@@ -359,8 +408,14 @@ pub(crate) fn recover(store: &Store, project: &ProjectRow) -> Result<(), Workben
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
             _ => return Err(WorkbenchError::RecoveryRequired("An interrupted creation still has staging or cannot verify its absence. Inspect its retained journal.".into())),
         }
+        let identity = store.verified_creation_identity(
+            &operation,
+            CreationOwnerRole::Stage,
+            &files::path_string(stage_relative)?,
+            &identity,
+        )?;
         let target_directory = files::open_relative(&root, relative, true)?;
-        if files::identity(&target_directory.metadata()?) != identity
+        if files::identity(&target_directory)? != identity
             || files::names_with_cancellation(&target_directory, &crate::Cancellation::new())?
                 != ["README.md"]
         {
@@ -378,7 +433,7 @@ pub(crate) fn recover(store: &Store, project: &ProjectRow) -> Result<(), Workben
                     .into(),
             ));
         }
-        verify_parents(store, project, &parents)?;
+        verify_parents(store, project, &operation, &parents)?;
         register_created(
             store,
             project,

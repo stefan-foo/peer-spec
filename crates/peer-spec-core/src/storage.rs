@@ -19,7 +19,7 @@ impl Store {
             let inspection =
                 Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let version: i64 = inspection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            if version > 5 {
+            if version > 6 {
                 return Err(WorkbenchError::Storage(
                     "This database needs a newer version of Peer Spec.".into(),
                 ));
@@ -27,7 +27,7 @@ impl Store {
         }
         let connection = Connection::open(&database)?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > 5 {
+        if version > 6 {
             return Err(WorkbenchError::Storage(
                 "This database needs a newer version of Peer Spec.".into(),
             ));
@@ -65,7 +65,7 @@ impl Store {
                 PRAGMA user_version=2; COMMIT;",
             )?;
         }
-        if (1..5).contains(&version) {
+        if (1..6).contains(&version) {
             backup_before_migration(&connection, directory, version)?;
         }
         if version == 1 {
@@ -101,10 +101,14 @@ impl Store {
             transaction.commit()?;
         }
         std::fs::create_dir_all(directory.join("objects"))?;
-        Ok(Self {
+        let store = Self {
             connection,
             directory: directory.to_owned(),
-        })
+        };
+        if version < 6 {
+            crate::identity_migration::upgrade(&store)?;
+        }
+        Ok(store)
     }
     pub fn catalog(&self) -> Result<CatalogSnapshot, WorkbenchError> {
         let mut catalog = self.retained_catalog()?;
@@ -123,7 +127,7 @@ impl Store {
     pub fn retained_catalog(&self) -> Result<CatalogSnapshot, WorkbenchError> {
         let mut catalog = CatalogSnapshot::default();
         let mut query = self.connection.prepare(
-            "SELECT id,label,path,roots,catalog_generation FROM projects ORDER BY ordinal,id",
+            "SELECT id,label,path,roots,catalog_generation,identity FROM projects ORDER BY ordinal,id",
         )?;
         let rows = query.query_map([], |r| {
             Ok((
@@ -132,17 +136,22 @@ impl Store {
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
                 catalog_generation(r, 4)?,
+                r.get::<_, String>(5)?,
             ))
         })?;
         for row in rows {
-            let (id, label, path, roots, catalog_generation) = row?;
+            let (id, label, path, roots, catalog_generation, identity) = row?;
+            let warnings = match files::identity::RecordedIdentity::require_stable(&identity) {
+                Ok(_) => Vec::new(),
+                Err(error) => vec![error.to_string()],
+            };
             catalog.projects.push(ProjectRow {
                 id,
                 label,
                 path,
                 roots: serde_json::from_str(&roots)?,
                 specifications: Vec::new(),
-                warnings: Vec::new(),
+                warnings,
                 catalog_generation,
             });
         }
