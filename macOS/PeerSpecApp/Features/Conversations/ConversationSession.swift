@@ -64,7 +64,8 @@ final class ConversationSession: ObservableObject, Identifiable {
         await correctionTask?.value
         await saveTask?.value
         await persistInput()
-        return !hasUnsavedInput && (editingMessage == nil || editingMessage?.body == correctionText)
+        return !hasUnsavedInput && pendingSubmission == nil
+            && (editingMessage == nil || editingMessage?.body == correctionText)
     }
 
     func beginClosing() { isClosing = true }
@@ -165,6 +166,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
 
     func edit(_ message: Message) {
+        guard !isClosing else { return }
         editingMessage = message
         correctionText = message.body
     }
@@ -197,7 +199,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
 
     func toggleResolution() {
-        guard let observed = conversation else { return }
+        guard !isClosing, let observed = conversation else { return }
         Task {
             do {
                 conversation = try await workbench.setConversationResolved(
@@ -211,102 +213,6 @@ final class ConversationSession: ObservableObject, Identifiable {
                 failure = error.localizedDescription
                 await loadMessages(after: pageAfter)
             }
-        }
-    }
-}
-
-/// Retains loaded composer sessions for the window lifetime so navigation and
-/// detached presentation share input without creating empty conversations.
-@MainActor
-final class ConversationWorkspace: ObservableObject {
-    private let workbench: Workbench
-    @Published private(set) var sessions: [String: ConversationSession] = [:]
-    @Published private(set) var draftIDs: [String: [String]] = [:]
-    @Published var failure: String?
-    @Published var selectedDraftIDs: [String: String] = [:]
-    @Published private(set) var hasMoreDrafts: [String: Bool] = [:]
-    private var draftCursors: [String: String] = [:]
-    @Published private(set) var isClosing = false
-    private var loadedSpecifications: Set<String> = []
-    private var loading: Set<String> = []
-    private var detachedWindows: [String: DetachedConversationWindow] = [:]
-
-    init(workbench: Workbench) { self.workbench = workbench }
-
-    func prepareToClose() async -> Bool {
-        isClosing = true
-        for session in sessions.values { session.beginClosing() }
-        var savedAll = true
-        for session in sessions.values {
-            if !(await session.prepareToClose()) { savedAll = false }
-        }
-        return savedAll
-    }
-
-    func cancelClose() {
-        isClosing = false
-        for session in sessions.values { session.cancelClose() }
-    }
-
-    func detach(_ session: ConversationSession) {
-        if detachedWindows[session.id] == nil {
-            detachedWindows[session.id] = DetachedConversationWindow(session: session) { [weak self] in
-                self?.detachedWindows.removeValue(forKey: session.id)
-            }
-        }
-        detachedWindows[session.id]?.window.makeKeyAndOrderFront(nil)
-    }
-
-    func load(specificationID: String, nextPage: Bool = false) async {
-        guard nextPage || !loadedSpecifications.contains(specificationID) else { return }
-        guard !loading.contains(specificationID) else { return }
-        loading.insert(specificationID)
-        defer { loading.remove(specificationID) }
-        do {
-            let page = try await workbench.listDrafts(
-                specificationId: specificationID, afterId: nextPage ? draftCursors[specificationID] ?? "" : ""
-            )
-            for draft in page where sessions[draft.id] == nil {
-                sessions[draft.id] = ConversationSession(workbench: workbench, draft: draft)
-            }
-            let existing = draftIDs[specificationID] ?? []
-            loadedSpecifications.insert(specificationID)
-            draftIDs[specificationID] = existing + page.map(\.id).filter { !existing.contains($0) }
-            hasMoreDrafts[specificationID] = page.count == 50
-            if let last = page.last { draftCursors[specificationID] = last.id }
-            if selectedDraftIDs[specificationID] == nil { selectedDraftIDs[specificationID] = page.first?.id }
-        } catch { failure = error.localizedDescription }
-    }
-
-    func newDiscussion(snapshot: DocumentSnapshot, range: NSRange) async -> String? {
-        guard !isClosing else { return nil }
-        do {
-            let draft = try await workbench.startDiscussionDraft(
-                specificationId: snapshot.specificationId, draftId: UUID().uuidString,
-                relativePath: snapshot.relativePath, expectedRevision: snapshot.revision,
-                startUtf16: UInt64(range.location), endUtf16: UInt64(NSMaxRange(range))
-            )
-            sessions[draft.id] = ConversationSession(workbench: workbench, draft: draft)
-            draftIDs[snapshot.specificationId, default: []].append(draft.id)
-            return draft.id
-        } catch {
-            failure = error.localizedDescription
-            return nil
-        }
-    }
-
-    func newChat(specificationID: String) async -> String? {
-        guard !isClosing else { return nil }
-        do {
-            let draft = try await workbench.startChatDraft(
-                specificationId: specificationID, draftId: UUID().uuidString
-            )
-            sessions[draft.id] = ConversationSession(workbench: workbench, draft: draft)
-            draftIDs[specificationID, default: []].append(draft.id)
-            return draft.id
-        } catch {
-            failure = error.localizedDescription
-            return nil
         }
     }
 }

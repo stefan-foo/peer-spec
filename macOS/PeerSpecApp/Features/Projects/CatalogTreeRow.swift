@@ -1,0 +1,90 @@
+import SwiftUI
+
+/// Hosts native row content inside AppKit without the label projection that hides outline controls.
+struct CatalogTreeRow: View {
+    @ObservedObject var model: WorkbenchViewModel
+    let row: CatalogRow
+
+    var body: some View {
+        Group {
+            switch row {
+            case let .section(title):
+                Text(title).font(.caption.bold()).foregroundStyle(.secondary)
+            case let .project(project):
+                HStack(spacing: 6) {
+                    Label(project.label, systemImage: "folder").lineLimit(1)
+                    Spacer(minLength: 4)
+                    if model.removingProjectIDs.contains(project.id) {
+                        ProgressView().controlSize(.small).accessibilityLabel("Removing \(project.label)")
+                    }
+                    ProjectActionsMenu(model: model, project: project)
+                }
+                .contextMenu { ProjectRowActions(model: model, project: project) }
+            case let .specification(specification):
+                SpecificationLabel(specification: specification)
+            case let .document(_, document):
+                DocumentTreeLabel(document: document)
+            case let .notice(_, message):
+                Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(message)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+}
+
+/// Presents one source inventory entry as a native sidebar row.
+struct DocumentTreeLabel: View {
+    let document: DocumentEntry
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(document.title)
+                if document.title != document.relativePath {
+                    Text(document.relativePath)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        } icon: {
+            Image(systemName: icon)
+                .foregroundStyle(.secondary)
+        }
+        .help("\(document.relativePath) · \(ByteCountFormatter.string(fromByteCount: Int64(document.size), countStyle: .file))")
+    }
+
+    private var icon: String {
+        switch document.kind {
+        case .markdown: "doc.richtext"
+        case .image: "photo"
+        case .unsupported: "questionmark.square.dashed"
+        }
+    }
+}
+
+/// Distinguishes available and retained-unavailable specification rows.
+struct SpecificationLabel: View {
+    let specification: SpecificationRow
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(specification.title)
+                if !specification.relativePath.isEmpty {
+                    Text(specification.relativePath)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        } icon: {
+            Image(systemName: specification.available ? "doc.text" : "doc.badge.ellipsis")
+                .foregroundStyle(specification.available ? .primary : .secondary)
+        }
+        .help(specification.available ? specification.path : "Unavailable: \(specification.path)")
+        .accessibilityLabel(specification.available
+                            ? specification.title
+                            : "\(specification.title), unavailable")
+    }
+}

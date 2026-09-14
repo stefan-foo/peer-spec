@@ -23,7 +23,11 @@ struct ConversationsView: View {
                     }
                 }
                 Button("New Chat") {
-                    Task { workspace.selectedDraftIDs[specificationID] = await workspace.newChat(specificationID: specificationID) }
+                    Task {
+                        if let draftID = await workspace.newChat(specificationID: specificationID) {
+                            workspace.selectedDraftIDs[specificationID] = draftID
+                        }
+                    }
                 }
                 .buttonStyle(.bordered)
             }
@@ -45,7 +49,7 @@ struct ConversationsView: View {
             }
         }
         .padding()
-        .disabled(workspace.isClosing)
+        .disabled(workspace.isClosing || workspace.suspendedSpecifications.contains(specificationID))
         .task(id: specificationID) {
             await workspace.load(specificationID: specificationID)
         }
@@ -59,7 +63,10 @@ struct ConversationEditor: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack {
-                TextField("Chat title", text: $session.title)
+                TextField("Chat title", text: Binding(
+                    get: { session.title },
+                    set: { if !session.isClosing && !session.isSending { session.title = $0 } }
+                ))
                     .textFieldStyle(.roundedBorder)
                     .disabled(session.saved.conversationId != nil || session.isSending || session.isClosing)
                 Toggle("Source", isOn: $session.showSource)
@@ -67,6 +74,7 @@ struct ConversationEditor: View {
                 if let conversation = session.conversation {
                     Button(conversation.resolved ? "Reopen" : "Resolve") { session.toggleResolution() }
                         .buttonStyle(.bordered)
+                        .disabled(session.isClosing)
                 }
             }
             if let anchor = session.anchor {
@@ -118,7 +126,7 @@ struct ConversationEditor: View {
                         }
                     }
                 }
-                .disabled(session.messages.isEmpty)
+                .disabled(session.messages.isEmpty || session.isClosing)
                 Button("First Messages") { Task { await session.loadMessages(after: 0) } }
                     .disabled(session.pageAfter == 0)
                 Spacer()
@@ -132,10 +140,13 @@ struct ConversationEditor: View {
             if let failure = session.failure {
                 HStack {
                     Text(failure).foregroundStyle(.red).textSelection(.enabled)
-                    Button("Retry Save") { session.retrySave() }
+                    Button("Retry Save") { session.retrySave() }.disabled(session.isClosing)
                 }
             }
-            HumanMessageComposer(text: $session.body, isEnabled: !session.isSending && !session.isClosing) { session.send() }
+            HumanMessageComposer(text: Binding(
+                get: { session.body },
+                set: { if !session.isClosing && !session.isSending { session.body = $0 } }
+            ), isEnabled: !session.isSending && !session.isClosing) { session.send() }
                 .frame(minHeight: 85, maxHeight: 150)
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(nsColor: .separatorColor)))
                 .accessibilityLabel("Message")
@@ -149,19 +160,25 @@ struct ConversationEditor: View {
             }
         }
         .task { await session.loadMessages(after: session.pageAfter) }
-        .sheet(isPresented: Binding(get: { session.editingMessage != nil }, set: { if !$0 { session.editingMessage = nil } })) {
+        .sheet(isPresented: Binding(
+            get: { session.editingMessage != nil },
+            set: { if !$0 && !session.isClosing && !session.isCorrecting { session.editingMessage = nil } }
+        )) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Correct Your Message").font(.headline)
-                TextEditor(text: $session.correctionText).frame(minWidth: 500, minHeight: 220)
-                    .disabled(session.isCorrecting)
+                TextEditor(text: Binding(
+                    get: { session.correctionText },
+                    set: { if !session.isClosing && !session.isCorrecting { session.correctionText = $0 } }
+                )).frame(minWidth: 500, minHeight: 220)
+                    .disabled(session.isCorrecting || session.isClosing)
                 if let failure = session.failure { Text(failure).foregroundStyle(.red) }
                 HStack {
-                    Button("Cancel") { session.editingMessage = nil }.disabled(session.isCorrecting)
+                    Button("Cancel") { session.editingMessage = nil }.disabled(session.isCorrecting || session.isClosing)
                     Spacer()
                     Button("Save Correction") { session.saveCorrection() }
-                        .buttonStyle(.borderedProminent).disabled(session.isCorrecting)
+                        .buttonStyle(.borderedProminent).disabled(session.isCorrecting || session.isClosing)
                 }
-            }.padding()
+            }.padding().interactiveDismissDisabled(session.isCorrecting || session.isClosing)
         }
         .sheet(isPresented: Binding(get: { session.historyMessageID != nil }, set: { if !$0 { session.historyMessageID = nil } })) {
             VStack(alignment: .leading, spacing: 12) {
@@ -239,8 +256,10 @@ private struct HumanMessageComposer: NSViewRepresentable {
 @MainActor
 final class DetachedConversationWindow: NSObject, NSWindowDelegate {
     let window: NSWindow
+    private let session: ConversationSession
     private let didClose: @MainActor () -> Void
     init(session: ConversationSession, didClose: @escaping @MainActor () -> Void) {
+        self.session = session
         self.didClose = didClose
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 700),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -256,4 +275,5 @@ final class DetachedConversationWindow: NSObject, NSWindowDelegate {
         window.contentView = nil
         didClose()
     }
+    func windowShouldClose(_ sender: NSWindow) -> Bool { !session.isClosing }
 }

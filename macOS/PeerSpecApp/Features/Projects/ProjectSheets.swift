@@ -102,6 +102,7 @@ struct RootSettingsSheet: View {
                     .controlSize(.small)
                 }
                 .frame(minHeight: 180)
+                .disabled(model.isSavingRoots)
             }
 
             if let failure = model.rootSettingsFailure {
@@ -116,6 +117,7 @@ struct RootSettingsSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
+                    .disabled(model.isSavingRoots)
                 Button("Save") { Task { await model.saveRootSettings() } }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
@@ -185,6 +187,7 @@ struct NewSpecificationSheet: View {
                     .accessibilityIdentifier("new-specification-folder")
             }
             .formStyle(.grouped)
+            .disabled(model.isCreatingSpecification)
 
             GroupBox("Destination Preview") {
                 VStack(alignment: .leading, spacing: 8) {
@@ -227,6 +230,7 @@ struct NewSpecificationSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
+                    .disabled(model.isCreatingSpecification)
                 Button("Create") { Task { await model.createSpecification() } }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
