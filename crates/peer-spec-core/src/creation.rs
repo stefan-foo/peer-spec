@@ -113,14 +113,7 @@ pub(crate) fn create(
             "Enter a single-line title of at most 1,024 bytes.".into(),
         ));
     }
-    let pending: i64 = store.connection.query_row(
-        "SELECT count(*) FROM creation_operations WHERE project_id=? AND state!='complete'",
-        [&project.id],
-        |r| r.get(0),
-    )?;
-    if pending != 0 {
-        return Err(WorkbenchError::RecoveryRequired("A previous creation in this project needs inspection. Its journal and files are retained.".into()));
-    }
+    require_no_pending(store, &project.id)?;
     let fresh = preview(store, project, &prepared.root, &prepared.folder)?;
     if fresh.parents != prepared.parents || fresh.plan.destination != prepared.plan.destination {
         return Err(WorkbenchError::Conflict("The destination or its parent folders changed after preview. Review a fresh creation plan.".into()));
@@ -295,6 +288,19 @@ fn register_created(
     )?;
     transaction.commit()?;
     Ok(id)
+}
+
+/// Unfinished creation journals retain source ownership until inspected or recovered.
+pub(crate) fn require_no_pending(store: &Store, project_id: &str) -> Result<(), WorkbenchError> {
+    let pending: bool = store.connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM creation_operations WHERE project_id=? AND state!='complete')",
+        [project_id],
+        |r| r.get(0),
+    )?;
+    if pending {
+        return Err(WorkbenchError::RecoveryRequired("A previous creation in this project needs inspection. Its journal and files are retained. Reopen Peer Spec to retry recovery.".into()));
+    }
+    Ok(())
 }
 
 /// Only finish database registration for an unchanged, already published creation on restart.

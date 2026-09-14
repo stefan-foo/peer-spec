@@ -2,6 +2,7 @@
 use crate::domain::*;
 use crate::files;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -18,7 +19,7 @@ impl Store {
             let inspection =
                 Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let version: i64 = inspection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            if version > 4 {
+            if version > 5 {
                 return Err(WorkbenchError::Storage(
                     "This database needs a newer version of Peer Spec.".into(),
                 ));
@@ -26,7 +27,7 @@ impl Store {
         }
         let connection = Connection::open(&database)?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > 4 {
+        if version > 5 {
             return Err(WorkbenchError::Storage(
                 "This database needs a newer version of Peer Spec.".into(),
             ));
@@ -64,7 +65,7 @@ impl Store {
                 PRAGMA user_version=2; COMMIT;",
             )?;
         }
-        if (1..4).contains(&version) {
+        if (1..5).contains(&version) {
             backup_before_migration(&connection, directory, version)?;
         }
         if version == 1 {
@@ -88,6 +89,17 @@ impl Store {
             transaction.pragma_update(None, "user_version", 4)?;
             transaction.commit()?;
         }
+        if version < 5 {
+            let transaction = connection.unchecked_transaction()?;
+            transaction.execute_batch(
+                "ALTER TABLE projects ADD COLUMN opened INTEGER NOT NULL DEFAULT 1
+                    CHECK (opened IN (0,1));
+                ALTER TABLE projects ADD COLUMN catalog_generation INTEGER NOT NULL DEFAULT 0
+                    CHECK (typeof(catalog_generation)='integer' AND catalog_generation>=0);
+                PRAGMA user_version=5;",
+            )?;
+            transaction.commit()?;
+        }
         std::fs::create_dir_all(directory.join("objects"))?;
         Ok(Self {
             connection,
@@ -95,20 +107,35 @@ impl Store {
         })
     }
     pub fn catalog(&self) -> Result<CatalogSnapshot, WorkbenchError> {
-        let mut catalog = CatalogSnapshot::default();
+        let mut catalog = self.retained_catalog()?;
         let mut query = self
             .connection
-            .prepare("SELECT id,label,path,roots FROM projects ORDER BY ordinal,id")?;
+            .prepare("SELECT id FROM projects WHERE opened=1")?;
+        let opened = query
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<Result<HashSet<_>, _>>()?;
+        catalog
+            .projects
+            .retain(|project| opened.contains(&project.id));
+        Ok(catalog)
+    }
+    /// Retained identities and children remain available to recovery independently of tree visibility.
+    pub fn retained_catalog(&self) -> Result<CatalogSnapshot, WorkbenchError> {
+        let mut catalog = CatalogSnapshot::default();
+        let mut query = self.connection.prepare(
+            "SELECT id,label,path,roots,catalog_generation FROM projects ORDER BY ordinal,id",
+        )?;
         let rows = query.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
+                catalog_generation(r, 4)?,
             ))
         })?;
         for row in rows {
-            let (id, label, path, roots) = row?;
+            let (id, label, path, roots, catalog_generation) = row?;
             catalog.projects.push(ProjectRow {
                 id,
                 label,
@@ -116,6 +143,7 @@ impl Store {
                 roots: serde_json::from_str(&roots)?,
                 specifications: Vec::new(),
                 warnings: Vec::new(),
+                catalog_generation,
             });
         }
         let mut query = self.connection.prepare(
@@ -185,6 +213,21 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?)
+    }
+    /// Explicit Open must not detach a retained child or expose a removed project implicitly.
+    pub fn require_open_specification_project(&self, identity: &str) -> Result<(), WorkbenchError> {
+        let removed: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM specifications s JOIN projects p ON p.id=s.project_id
+                WHERE s.identity=?1 AND p.opened=0)",
+            [identity],
+            |r| r.get(0),
+        )?;
+        if removed {
+            return Err(WorkbenchError::Unavailable(
+                "This specification belongs to a removed project. Reopen its project with Add project to restore it and its history.".into(),
+            ));
+        }
+        Ok(())
     }
     pub fn retain_asset(&self, bytes: &[u8], mime: &str) -> Result<String, WorkbenchError> {
         let digest = files::digest(bytes);
@@ -279,6 +322,12 @@ impl Store {
             revision: digest,
         })
     }
+}
+
+/// Converts SQLite's signed revision into the nonnegative native catalog contract without defaults.
+pub(crate) fn catalog_generation(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<u64> {
+    let value: i64 = row.get(index)?;
+    u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, value))
 }
 
 /// Preserve a consistent pre-migration database and immutable objects before changing a supported schema.
