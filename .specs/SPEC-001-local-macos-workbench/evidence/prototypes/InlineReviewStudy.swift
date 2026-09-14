@@ -159,21 +159,13 @@ private struct InlineReviewDocument: View {
                 Button {
                     resolved.toggle()
                 } label: {
-                    Label(resolved ? "Reopen discussion" : "Resolve discussion",
+                    Label(resolved ? "Reopen" : "Resolve",
                           systemImage: resolved ? "arrow.uturn.backward" : "checkmark.circle")
-                        .labelStyle(.iconOnly)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityLabel(resolved ? "Reopen discussion" : "Resolve discussion")
                 .help(resolved ? "Reopen discussion" : "Resolve discussion")
-                Menu {
-                    Button("Collapse Discussion") { discussionExpanded = false }
-                    Button(resolved ? "Reopen Discussion" : "Resolve Discussion") { resolved.toggle() }
-                } label: {
-                    Image(systemName: "ellipsis")
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("Discussion actions")
             }
             message(author: "You", text: "What happens if someone edits this file while the suggestion is open?")
             message(author: "Codex", text: "Check the reviewed revision before writing. The proposed wording above makes that condition explicit.")
