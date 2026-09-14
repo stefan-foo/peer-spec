@@ -172,7 +172,11 @@ pub(crate) fn observe_project(
         Ok(root) => root,
         Err(error) => {
             return Ok(ProjectScan {
-                warnings: vec![error.to_string()],
+                warnings: if matches!(error, WorkbenchError::NotFound(_)) {
+                    Vec::new()
+                } else {
+                    vec![error.to_string()]
+                },
                 project_available: false,
                 roots: Vec::new(),
             });
@@ -187,7 +191,9 @@ pub(crate) fn observe_project(
             Ok(directory) => directory,
             Err(error) => {
                 cancellation.check()?;
-                warnings.push(format!("{relative_root}: {error}"));
+                if !matches!(error, WorkbenchError::NotFound(_)) {
+                    warnings.push(format!("{relative_root}: {error}"));
+                }
                 roots.push(RootScan {
                     relative: path,
                     complete: false,
@@ -231,7 +237,7 @@ pub(crate) fn observe_project(
                 Err(error)
                     if matches!(
                         error.raw_os_error(),
-                        Some(libc::ENOTDIR) | Some(libc::ELOOP)
+                        Some(libc::ENOTDIR) | Some(libc::ELOOP) | Some(libc::ENOENT)
                     ) =>
                 {
                     continue;
@@ -256,9 +262,16 @@ pub(crate) fn observe_project(
             let relative = path.join(&name);
             let identity = files::identity(&child)?;
             // Reopen from the held project descriptor before publishing an observed identity.
-            let current = files::open_relative(&root, &relative, true)?;
+            let current = match files::open_relative(&root, &relative, true) {
+                Ok(current) => current,
+                Err(WorkbenchError::NotFound(_)) => continue,
+                Err(error) => {
+                    warnings.push(format!("{relative_root}/{name}: {error}"));
+                    complete = false;
+                    continue;
+                }
+            };
             if files::identity(&current)? != identity {
-                warnings.push(format!("{relative_root}/{name}: changed during discovery."));
                 complete = false;
                 continue;
             }
@@ -295,9 +308,8 @@ pub(crate) fn publish_project_scan(
     if !scan.project_available {
         let expected = store.project_identity(&project.id)?;
         if files::open_root(Path::new(&project.path), Some(&expected)).is_ok() {
-            return Err(WorkbenchError::Conflict(
-                "The project became available during discovery. Refresh again.".into(),
-            ));
+            scan.warnings.clear();
+            return Ok(());
         }
         store.connection.execute(
             "UPDATE specifications SET available=0 WHERE project_id=?",
@@ -308,11 +320,28 @@ pub(crate) fn publish_project_scan(
         return Ok(());
     }
     let expected = store.project_identity(&project.id)?;
-    let project_root = files::open_root(Path::new(&project.path), Some(&expected))?;
+    let project_root = match files::open_root(Path::new(&project.path), Some(&expected)) {
+        Ok(root) => root,
+        Err(WorkbenchError::NotFound(_)) => {
+            transaction.execute(
+                "UPDATE specifications SET available=0 WHERE project_id=?",
+                [&project.id],
+            )?;
+            cancellation.check()?;
+            transaction.commit()?;
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
     let (warnings, roots) = (&mut scan.warnings, &mut scan.roots);
     for root in roots {
         cancellation.check()?;
         if root.unavailable {
+            // An absent root may have returned while discovery was outside the writer.
+            // Keep the last published rows until the next event refresh observes its contents.
+            if files::open_relative(&project_root, &root.relative, true).is_ok() {
+                continue;
+            }
             for prior in &project.specifications {
                 cancellation.check()?;
                 if Path::new(&prior.relative_path).parent() == Some(root.relative.as_path()) {
@@ -330,6 +359,7 @@ pub(crate) fn publish_project_scan(
             let current =
                 match files::open_relative(&project_root, Path::new(&candidate.relative), true) {
                     Ok(current) => current,
+                    Err(WorkbenchError::NotFound(_)) => continue,
                     Err(error) => {
                         warnings.push(format!(
                             "{}: changed during discovery ({error}).",
@@ -340,7 +370,6 @@ pub(crate) fn publish_project_scan(
                     }
                 };
             if files::identity(&current)? != candidate.identity {
-                warnings.push(format!("{}: changed during discovery.", candidate.relative));
                 root.complete = false;
                 continue;
             }
@@ -405,13 +434,23 @@ mod tests {
         std::fs::rename(&project_path, directory.join("moved")).unwrap();
         let mut unavailable = observe_project(&project, &expected, &cancellation).unwrap();
         std::fs::rename(directory.join("moved"), &project_path).unwrap();
-        assert!(matches!(
-            publish_project_scan(&store, &project, &mut unavailable, &cancellation),
-            Err(WorkbenchError::Conflict(_))
-        ));
+        publish_project_scan(&store, &project, &mut unavailable, &cancellation).unwrap();
         let retained = &store.catalog().unwrap().projects[0].specifications[0];
         assert_eq!(retained.id, project.specifications[0].id);
         assert!(retained.available);
+
+        // A candidate can vanish after observation but before the publication transaction.
+        let mut disappearing = observe_project(&project, &expected, &cancellation).unwrap();
+        std::fs::remove_dir_all(project_path.join("specs/Retained")).unwrap();
+        publish_project_scan(&store, &project, &mut disappearing, &cancellation).unwrap();
+        assert!(disappearing.warnings().is_empty());
+        assert!(!store.catalog().unwrap().projects[0].specifications[0].available);
+
+        // A configured path that is a file is an actual configuration error, not an absent root.
+        std::fs::remove_dir(project_path.join("specs")).unwrap();
+        std::fs::write(project_path.join("specs"), "not a directory").unwrap();
+        let invalid = observe_project(&project, &expected, &cancellation).unwrap();
+        assert!(!invalid.warnings().is_empty());
         drop(store);
         std::fs::remove_dir_all(directory).unwrap();
     }

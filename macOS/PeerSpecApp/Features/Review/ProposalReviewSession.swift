@@ -1,0 +1,169 @@
+import AppKit
+import SwiftUI
+
+/// Main-actor review state shared by one discussion's inline and detached presentations.
+/// Rust owns immutable versions and source operations; navigation never admits a decision.
+@MainActor
+final class ProposalReviewSession: ObservableObject {
+    private let workbench: Workbench
+    private let sourceDidChange: @MainActor (String, Set<String>) -> Void
+    @Published private(set) var proposals: [ProposalSummary] = []
+    @Published private(set) var latestProposal: ProposalSummary?
+    @Published private(set) var detail: ProposalDetail?
+    @Published private(set) var isLoading = false
+    @Published private(set) var isDeciding = false
+    @Published private(set) var isClosing = false
+    @Published private(set) var hasMore = false
+    @Published private(set) var failure: String?
+    private var conversationID: String?
+    private var loadGeneration: UInt64 = 0
+    private var selectionGeneration: UInt64 = 0
+    private var decisionTask: Task<Void, Never>?
+    private var reviewWindow: ProposalReviewWindow?
+
+    init(workbench: Workbench, sourceDidChange: @escaping @MainActor (String, Set<String>) -> Void) {
+        self.workbench = workbench
+        self.sourceDidChange = sourceDidChange
+    }
+
+    func load(conversationID: String, nextPage: Bool = false) async {
+        guard !isClosing, !isDeciding else { return }
+        self.conversationID = conversationID
+        loadGeneration &+= 1
+        let generation = loadGeneration
+        let cursor = nextPage ? proposals.last?.ordinal ?? 0 : 0
+        do {
+            let page = try await workbench.listProposals(conversationId: conversationID, afterOrdinal: cursor)
+            let latest = try await workbench.latestProposal(conversationId: conversationID)
+            guard loadGeneration == generation, !isClosing else { return }
+            proposals = nextPage ? proposals + page : page
+            latestProposal = latest
+            hasMore = page.count == 50
+        } catch {
+            guard loadGeneration == generation else { return }
+            failure = error.localizedDescription
+        }
+    }
+
+    func nextPage() {
+        guard hasMore, let conversationID else { return }
+        Task { await load(conversationID: conversationID, nextPage: true) }
+    }
+
+    /// Reads retained exact content for an inline suggestion card without opening or accepting it.
+    func readInlineSuggestion(_ proposal: ProposalSummary) async throws -> ProposalDetail {
+        guard proposal.conversationId == conversationID else {
+            throw WorkbenchError.Conflict(message: "The suggestion belongs to a different discussion.")
+        }
+        return try await workbench.readProposal(proposalId: proposal.proposalId)
+    }
+
+    /// Opens retained evidence in its own native window so the document remains visible beside it.
+    func show(_ proposal: ProposalSummary) {
+        guard !isDeciding, !isClosing, proposal.conversationId == conversationID else { return }
+        selectionGeneration &+= 1
+        let generation = selectionGeneration
+        detail = nil
+        failure = nil
+        isLoading = true
+        if reviewWindow == nil {
+            reviewWindow = ProposalReviewWindow(session: self) { [weak self] in self?.reviewWindow = nil }
+        }
+        reviewWindow?.window.makeKeyAndOrderFront(nil)
+        Task {
+            defer { if selectionGeneration == generation { isLoading = false } }
+            do {
+                let loaded = try await workbench.readProposal(proposalId: proposal.proposalId)
+                guard selectionGeneration == generation, !isClosing else { return }
+                detail = loaded
+            } catch {
+                guard selectionGeneration == generation else { return }
+                failure = error.localizedDescription
+            }
+        }
+    }
+
+    /// Sends only the currently displayed immutable identity, group digest and captured base.
+    func decide(accept: Bool) {
+        guard !isLoading, let detail else { return }
+        decide(displayed: detail, accept: accept)
+    }
+
+    /// Inline and window decisions carry the exact evidence displayed by that presentation.
+    func decide(displayed: ProposalDetail, accept: Bool) {
+        guard !isDeciding, !isClosing, displayed.summary.conversationId == conversationID,
+              (accept ? displayed.summary.status == .pending
+                : displayed.summary.status == .pending || displayed.summary.status == .conflicted),
+              displayed.summary.operationStatus != .preparing,
+              displayed.summary.operationStatus != .recoveryRequired else { return }
+        isDeciding = true
+        loadGeneration &+= 1
+        selectionGeneration &+= 1
+        isLoading = false
+        failure = nil
+        decisionTask = Task {
+            defer { isDeciding = false; decisionTask = nil }
+            do {
+                let result: ProposalDetail
+                if accept {
+                    result = try await workbench.acceptProposal(proposalId: displayed.summary.proposalId,
+                        groupDigest: displayed.summary.groupDigest, expectedBaseRevision: displayed.summary.baseRevision)
+                } else {
+                    result = try await workbench.rejectProposal(proposalId: displayed.summary.proposalId,
+                        groupDigest: displayed.summary.groupDigest, expectedBaseRevision: displayed.summary.baseRevision)
+                }
+                apply(result)
+            } catch {
+                failure = "Decision not confirmed: \(error.localizedDescription)"
+                do {
+                    let retained = try await workbench.readProposal(proposalId: displayed.summary.proposalId)
+                    apply(retained)
+                    if retained.summary.status == (accept ? .accepted : .rejected) { failure = nil }
+                } catch {
+                    failure = "Decision could not be reconciled: \(error.localizedDescription). Review this version again before retrying."
+                }
+            }
+        }
+    }
+
+    private func apply(_ result: ProposalDetail) {
+        detail = result
+        if latestProposal?.proposalId == result.summary.proposalId { latestProposal = result.summary }
+        if let index = proposals.firstIndex(where: { $0.proposalId == result.summary.proposalId }) {
+            proposals[index] = result.summary
+        }
+        if result.summary.status == .accepted {
+            sourceDidChange(result.summary.specificationId, Set(result.files.map(\.relativePath)))
+        }
+    }
+
+    func beginClosing() { isClosing = true }
+    func cancelClose() { isClosing = false }
+    func prepareToClose() async { isClosing = true; await decisionTask?.value }
+    func closeWindow() { if !isDeciding { reviewWindow?.window.close() } }
+}
+
+/// Owns a resizable review window; an admitted source operation must settle before it can close.
+@MainActor
+private final class ProposalReviewWindow: NSObject, NSWindowDelegate {
+    let window: NSWindow
+    private let session: ProposalReviewSession
+    private let didClose: @MainActor () -> Void
+
+    init(session: ProposalReviewSession, didClose: @escaping @MainActor () -> Void) {
+        self.session = session
+        self.didClose = didClose
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 880, height: 680),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        super.init()
+        window.title = "Suggested Changes"
+        window.minSize = NSSize(width: 620, height: 420)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: ProposalReviewView(session: session))
+        window.delegate = self
+        window.center()
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool { !session.isDeciding }
+    func windowWillClose(_ notification: Notification) { window.contentView = nil; didClose() }
+}

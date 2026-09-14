@@ -1,0 +1,737 @@
+//! Provider durability and explicit real-account acceptance through the production command boundary.
+use peer_spec_core::{
+    Workbench,
+    agent::{AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus},
+};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+struct Fixture {
+    root: PathBuf,
+    app: Workbench,
+    specification_id: String,
+}
+impl Fixture {
+    fn new() -> Self {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.local")
+            .join(format!("agent-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("spec")).unwrap();
+        std::fs::write(
+            root.join("spec/README.md"),
+            "# Captured specification\n\nThe fixture sentinel is APRICOT-791.\n",
+        )
+        .unwrap();
+        let app = Workbench::new(root.join("state").to_str().unwrap()).unwrap();
+        let specification_id = app
+            .open_specification(root.join("spec").to_str().unwrap())
+            .unwrap()
+            .id;
+        Self {
+            root,
+            app,
+            specification_id,
+        }
+    }
+    fn submit(&self, conversation: Option<&str>, body: &str) -> String {
+        let draft = match conversation {
+            Some(c) => self.app.start_reply_draft(c, &id()).unwrap(),
+            None => self
+                .app
+                .start_chat_draft(&self.specification_id, &id())
+                .unwrap(),
+        };
+        let draft = self
+            .app
+            .save_draft(&draft.id, draft.revision, "Captured Ask", body)
+            .unwrap();
+        self.app
+            .submit_message(&draft.id, draft.revision, &id())
+            .unwrap()
+            .conversation_id
+    }
+    fn inject_configuration(&self) {
+        let db = rusqlite::Connection::open(self.root.join("state/workbench.sqlite")).unwrap();
+        db.execute(
+            "INSERT INTO agent_settings(id,configuration) VALUES(1,?1)",
+            [serde_json::to_string(&AgentConfiguration {
+                executable_path: "/missing/codex".into(),
+                model: "gpt-6-astra".into(),
+                reasoning_effort: "low".into(),
+            })
+            .unwrap()],
+        )
+        .unwrap();
+    }
+    fn await_run(&self, run_id: &str) -> AgentRun {
+        let deadline = Instant::now() + Duration::from_secs(180);
+        loop {
+            let run = self.app.agent_run(run_id).unwrap();
+            if !run.status.is_active() {
+                return run;
+            }
+            assert!(Instant::now() < deadline, "provider turn timeout");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = self.app.stop_all_agents();
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+fn id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+#[test]
+fn unavailable_provider_retains_exact_capture_and_idempotent_run_without_an_answer() {
+    let f = Fixture::new();
+    f.inject_configuration();
+    let conversation = f.submit(None, "Inspect the captured fixture");
+    let run_id = id();
+    let run = f.app.begin_ask(&conversation, &run_id, 1).unwrap();
+    assert_eq!(run.status, AgentRunStatus::Preparing);
+    assert_eq!(run.capture, AgentCaptureState::Pending);
+    let result = f.await_run(&run_id);
+    std::fs::write(f.root.join("spec/README.md"), "# Externally changed\n").unwrap();
+    assert_eq!(result.status, AgentRunStatus::Failed);
+    assert_eq!(f.app.list_messages(&conversation, 0).unwrap().len(), 1);
+    assert!(
+        std::fs::read_to_string(
+            f.root
+                .join("state/agent-runs")
+                .join(&run_id)
+                .join("capture/specification/README.md")
+        )
+        .unwrap()
+        .contains("APRICOT-791")
+    );
+    assert_eq!(
+        f.app.begin_ask(&conversation, &run_id, 1).unwrap().capture,
+        result.capture
+    );
+    assert!(f.app.begin_ask(&conversation, &run_id, 2).is_err());
+}
+#[test]
+fn restart_marks_unfinished_run_interrupted_without_starting_provider() {
+    let f = Fixture::new();
+    f.inject_configuration();
+    let conversation = f.submit(None, "Question");
+    let run_id = id();
+    f.app.begin_ask(&conversation, &run_id, 1).unwrap();
+    let mut run = f.await_run(&run_id);
+    run.status = AgentRunStatus::Running;
+    let db = rusqlite::Connection::open(f.root.join("state/workbench.sqlite")).unwrap();
+    db.execute(
+        "UPDATE agent_runs SET snapshot=?2 WHERE id=?1",
+        rusqlite::params![run_id, serde_json::to_string(&run).unwrap()],
+    )
+    .unwrap();
+    let restarted = Workbench::new(f.root.join("state").to_str().unwrap()).unwrap();
+    assert_eq!(
+        restarted.agent_configuration().unwrap(),
+        f.app.agent_configuration().unwrap(),
+        "saved provider choices must be readable even when its executable is unavailable"
+    );
+    let retained = restarted.agent_run(&run_id).unwrap();
+    assert_eq!(retained.status, AgentRunStatus::Interrupted);
+    assert!(retained.question_request.is_none());
+    assert_eq!(restarted.list_messages(&conversation, 0).unwrap().len(), 1);
+}
+
+#[test]
+fn failed_capture_retains_admission_and_only_a_new_request_captures_current_bytes() {
+    let f = Fixture::new();
+    f.inject_configuration();
+    let conversation = f.submit(None, "Inspect the repaired specification");
+    let run_id = id();
+    let oversized_path = f.root.join("spec/oversized.bin");
+    std::fs::File::create(&oversized_path)
+        .unwrap()
+        .set_len(20 * 1024 * 1024 + 1)
+        .unwrap();
+    let admitted = f.app.begin_ask(&conversation, &run_id, 1).unwrap();
+    assert_eq!(admitted.capture, AgentCaptureState::Pending);
+    let failed = f.await_run(&run_id);
+    assert_eq!(failed.status, AgentRunStatus::Failed);
+    assert_eq!(failed.capture, AgentCaptureState::Pending);
+    assert!(failed.effective_model.is_none());
+    let run_root = f.root.join("state/agent-runs").join(&run_id);
+    assert!(!run_root.exists(), "partial captures must be removed");
+    std::fs::remove_file(oversized_path).unwrap();
+    std::fs::write(f.root.join("spec/README.md"), "# Repaired source\n").unwrap();
+
+    let retry = f.app.begin_ask(&conversation, &run_id, 1).unwrap();
+    assert_eq!(retry.status, AgentRunStatus::Failed);
+    assert_eq!(retry.capture, AgentCaptureState::Pending);
+    assert!(!run_root.exists());
+    let new_id = id();
+    f.app.begin_ask(&conversation, &new_id, 1).unwrap();
+    let fresh = f.await_run(&new_id);
+    assert_eq!(fresh.status, AgentRunStatus::Failed);
+    assert!(matches!(fresh.capture, AgentCaptureState::Ready { .. }));
+    let run_root = f.root.join("state/agent-runs").join(new_id);
+    assert_eq!(
+        std::fs::read_to_string(run_root.join("capture/specification/README.md")).unwrap(),
+        "# Repaired source\n"
+    );
+    assert_eq!(f.app.list_messages(&conversation, 0).unwrap().len(), 1);
+    assert_eq!(f.app.list_agent_runs(&conversation).unwrap().len(), 2);
+}
+
+#[test]
+fn failed_admission_rolls_back_capture_and_context_then_reconciles_same_request() {
+    let f = Fixture::new();
+    f.inject_configuration();
+    let conversation = f.submit(None, "Inspect after storage recovers");
+    let run_id = id();
+    let db = rusqlite::Connection::open(f.root.join("state/workbench.sqlite")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER reject_agent_run BEFORE INSERT ON agent_runs
+         BEGIN SELECT RAISE(ABORT, 'injected run admission failure'); END;",
+    )
+    .unwrap();
+    assert!(f.app.begin_ask(&conversation, &run_id, 1).is_err());
+    for table in [
+        "agent_runs",
+        "agent_captures",
+        "agent_contexts",
+        "agent_admissions",
+        "agent_reservations",
+    ] {
+        assert_eq!(
+            db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0,
+            "{table} must commit only with the admitted run"
+        );
+    }
+    let run_root = f.root.join("state/agent-runs").join(&run_id);
+    assert!(
+        !run_root.exists(),
+        "source copying follows committed admission"
+    );
+    // Uncommitted artifacts from a historical implementation can remain at an unused UUID.
+    std::fs::create_dir_all(&run_root).unwrap();
+    std::fs::write(run_root.join("interrupted-preparation"), "stale").unwrap();
+    db.execute_batch("DROP TRIGGER reject_agent_run").unwrap();
+    std::fs::write(f.root.join("spec/README.md"), "# Current retry input\n").unwrap();
+
+    let run = f.app.begin_ask(&conversation, &run_id, 1).unwrap();
+    let terminal = f.await_run(&run_id);
+    assert_eq!(terminal.status, AgentRunStatus::Failed);
+    assert!(!run_root.join("interrupted-preparation").exists());
+    assert_eq!(
+        std::fs::read_to_string(run_root.join("capture/specification/README.md")).unwrap(),
+        "# Current retry input\n"
+    );
+    let manifest: String = db
+        .query_row(
+            "SELECT manifest FROM agent_captures WHERE run_id=?1",
+            [&run_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(run_root.join("capture/context.json")).unwrap(),
+        manifest
+    );
+    assert_eq!(
+        f.app
+            .begin_ask(&conversation, &run_id, 1)
+            .unwrap()
+            .context_id,
+        run.context_id
+    );
+    assert_eq!(f.app.list_agent_runs(&conversation).unwrap().len(), 1);
+    assert_eq!(f.app.list_messages(&conversation, 0).unwrap().len(), 1);
+}
+#[test]
+#[ignore = "Explicit real-account provider acceptance: submits two pinned Astra read-only turns"]
+fn real_codex_ask_and_followup_keep_conversation_capture_and_authorship() {
+    let mut f = Fixture::new();
+    let setup = f.app.discover_agent().unwrap();
+    assert!(setup.available, "{:?}", setup.diagnostic);
+    f.app
+        .configure_agent(AgentConfiguration {
+            executable_path: setup.executable_path,
+            model: "gpt-6-astra".into(),
+            reasoning_effort: "low".into(),
+        })
+        .unwrap();
+    let conversation=f.submit(None,"Read the captured README.md using Python through your sandboxed shell. Reply with its exact fixture sentinel and the number of letters in APRICOT. Make no changes.");
+    let first = id();
+    let trigger = f.app.list_messages(&conversation, 0).unwrap()[0].id.clone();
+    f.app
+        .begin_agent_action(
+            &conversation,
+            &first,
+            1,
+            &trigger,
+            peer_spec_core::agent::AgentActionIntent::Answer,
+            None,
+        )
+        .unwrap();
+    let run = f.await_run(&first);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    assert_eq!(run.effective_model.as_deref(), Some("gpt-6-astra"));
+    let messages = f.app.list_messages(&conversation, 0).unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1].actor, "codex:gpt-6-astra");
+    assert!(messages[1].body.contains("APRICOT-791"));
+    let db = rusqlite::Connection::open(f.root.join("state/workbench.sqlite")).unwrap();
+    let provider: String = db
+        .query_row(
+            "SELECT provider_thread_id FROM agent_contexts WHERE conversation_id=?1",
+            [&conversation],
+            |row| row.get(0),
+        )
+        .unwrap();
+    f.app.stop_all_agents().unwrap();
+    f.app = Workbench::new(f.root.join("state").to_str().unwrap()).unwrap();
+    f.submit(Some(&conversation),"Using the same discussion and the fresh captured README, repeat the sentinel in one short sentence.");
+    let version = f
+        .app
+        .read_conversation(&conversation)
+        .unwrap()
+        .message_version;
+    let second = id();
+    let trigger = f
+        .app
+        .list_messages(&conversation, 0)
+        .unwrap()
+        .last()
+        .unwrap()
+        .id
+        .clone();
+    f.app
+        .begin_agent_action(
+            &conversation,
+            &second,
+            version,
+            &trigger,
+            peer_spec_core::agent::AgentActionIntent::Answer,
+            None,
+        )
+        .unwrap();
+    let followup = f.await_run(&second);
+    assert_eq!(
+        followup.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        followup.error
+    );
+    assert_eq!(followup.context_id, run.context_id);
+    let resumed: String = db
+        .query_row(
+            "SELECT provider_thread_id FROM agent_contexts WHERE conversation_id=?1",
+            [&conversation],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(resumed, provider);
+    let input: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            f.root
+                .join("state/agent-runs")
+                .join(&second)
+                .join("capture/turn-context.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(input["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(f.app.list_messages(&conversation, 0).unwrap().len(), 4);
+    assert!(
+        std::fs::read_to_string(f.root.join("spec/README.md"))
+            .unwrap()
+            .contains("APRICOT-791")
+    );
+    eprintln!(
+        "real Ask and follow-up completed with exact originating conversation, capture and Codex actor"
+    );
+}
+
+#[test]
+#[ignore = "Explicit real-account acceptance: one Luna Max Ask in a disposable specification"]
+fn real_luna_max_ask_completes_after_provider_setup() {
+    let f = Fixture::new();
+    let setup = f.app.discover_agent().unwrap();
+    assert!(setup.available, "{:?}", setup.diagnostic);
+    f.app
+        .configure_agent(AgentConfiguration {
+            executable_path: setup.executable_path,
+            model: "gpt-5.6-luna".into(),
+            reasoning_effort: "max".into(),
+        })
+        .unwrap();
+    let before = std::fs::read(f.root.join("spec/README.md")).unwrap();
+    let conversation = f.submit(None, "Read the captured README.md with your sandboxed shell and reply with its exact fixture sentinel. Do not propose or make changes.");
+    let run_id = id();
+    f.app.begin_ask(&conversation, &run_id, 1).unwrap();
+    let run = f.await_run(&run_id);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    assert_eq!(run.effective_model.as_deref(), Some("gpt-5.6-luna"));
+    assert_eq!(run.effective_reasoning_effort.as_deref(), Some("max"));
+    let messages = f.app.list_messages(&conversation, 0).unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1].actor, "codex:gpt-5.6-luna");
+    assert!(messages[1].body.contains("APRICOT-791"));
+    assert_eq!(
+        std::fs::read(f.root.join("spec/README.md")).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn oversized_capture_and_closed_project_refuse_provider_start() {
+    let f = Fixture::new();
+    f.inject_configuration();
+    let conversation = f.submit(None, "Inspect this specification");
+    let oversized = std::fs::File::create(f.root.join("spec/large.bin")).unwrap();
+    oversized.set_len(200 * 1024 * 1024 + 1).unwrap();
+    let run = f.app.begin_ask(&conversation, &id(), 1).unwrap();
+    let failed = f.await_run(&run.run_id);
+    assert_eq!(failed.status, AgentRunStatus::Failed);
+    assert_eq!(failed.capture, AgentCaptureState::Pending);
+    assert!(failed.effective_model.is_none());
+
+    let project_path = f.root.join("project");
+    std::fs::create_dir_all(project_path.join("specs/Review")).unwrap();
+    std::fs::write(project_path.join("specs/Review/README.md"), "# Review\n").unwrap();
+    let added = f
+        .app
+        .add_project(project_path.to_str().unwrap(), "Project")
+        .unwrap();
+    let project = added
+        .catalog
+        .projects
+        .iter()
+        .find(|p| p.id == added.project_id)
+        .unwrap();
+    let draft = f
+        .app
+        .start_chat_draft(&project.specifications[0].id, &id())
+        .unwrap();
+    let draft = f
+        .app
+        .save_draft(&draft.id, draft.revision, "Retained", "Ask later")
+        .unwrap();
+    let receipt = f
+        .app
+        .submit_message(&draft.id, draft.revision, &id())
+        .unwrap();
+    f.app
+        .remove_project(&project.id, project.catalog_generation)
+        .unwrap();
+    assert!(matches!(
+        f.app.begin_ask(&receipt.conversation_id, &id(), 1),
+        Err(peer_spec_core::WorkbenchError::Conflict(_))
+    ));
+    assert!(
+        f.app
+            .list_agent_runs(&receipt.conversation_id)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+#[ignore = "Explicit real-account proposal acceptance: two pinned Astra turns and checked writes only in a disposable specification"]
+fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
+    use peer_spec_core::{
+        anchors::Utf16Range, conversations::DiscussionScope, review::ProposalStatus,
+    };
+    use sha2::{Digest, Sha256};
+
+    let f = Fixture::new();
+    let setup = f.app.discover_agent().unwrap();
+    assert!(setup.available, "{:?}", setup.diagnostic);
+    f.app
+        .configure_agent(AgentConfiguration {
+            executable_path: setup.executable_path,
+            model: "gpt-6-astra".into(),
+            reasoning_effort: "low".into(),
+        })
+        .unwrap();
+
+    let source_path = f.root.join("spec/README.md");
+    let before = std::fs::read_to_string(&source_path).unwrap();
+    let displayed = f
+        .app
+        .read_document(&f.specification_id, "README.md")
+        .unwrap();
+    let sentinel_start = before.find("APRICOT-791").unwrap();
+    let utf16_start = before[..sentinel_start].encode_utf16().count() as u64;
+    let draft = f
+        .app
+        .start_discussion_draft(
+            &f.specification_id,
+            &id(),
+            "README.md",
+            &displayed.revision,
+            Utf16Range::new(
+                utf16_start,
+                utf16_start + "APRICOT-791".encode_utf16().count() as u64,
+            ),
+        )
+        .unwrap();
+    let anchor_draft_id = draft.id.clone();
+    let draft = f.app.save_draft(
+        &draft.id, draft.revision, "Review the fixture sentinel",
+        "Read the captured README.md and propose exactly one existing-file edit: replace the literal APRICOT-791 with APRICOT-792, preserving every other source byte and the final newline. Return this as the structured proposal with one README.md edit, the exact captured expected_revision, the complete after_source, and predecessor_id null. Keep the answer short. Do not write any file; this suggestion must await explicit acceptance.",
+    ).unwrap();
+    let conversation = f
+        .app
+        .submit_message(&draft.id, draft.revision, &id())
+        .unwrap()
+        .conversation_id;
+    assert_eq!(
+        f.app.read_conversation(&conversation).unwrap().scope,
+        DiscussionScope::Inline
+    );
+    assert_eq!(
+        f.app
+            .read_discussion_anchor(&anchor_draft_id, None)
+            .unwrap()
+            .unwrap()
+            .original
+            .selected_source(),
+        "APRICOT-791"
+    );
+
+    let first_run_id = id();
+    f.app.begin_ask(&conversation, &first_run_id, 1).unwrap();
+    let first_run = f.await_run(&first_run_id);
+    assert_eq!(
+        first_run.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        first_run.error
+    );
+    assert_eq!(first_run.effective_model.as_deref(), Some("gpt-6-astra"));
+    let proposals = f.app.list_proposals(&conversation, 0).unwrap();
+    assert_eq!(
+        proposals.len(),
+        1,
+        "The real completed turn must publish a proposal, not only prose."
+    );
+    let first = f.app.read_proposal(&proposals[0].proposal_id).unwrap();
+    assert_eq!(first.summary.conversation_id, conversation);
+    assert_eq!(first.summary.specification_id, f.specification_id);
+    assert_eq!(first.summary.run_id, first_run_id);
+    assert_eq!(first.summary.status, ProposalStatus::Pending);
+    assert!(first.summary.predecessor_id.is_none());
+    assert_eq!(first.summary.affected_paths, ["README.md"]);
+    assert_eq!(first.files.len(), 1);
+    assert_eq!(first.files[0].relative_path, "README.md");
+    assert_eq!(first.files[0].before_source.as_bytes(), before.as_bytes());
+    assert_eq!(first.files[0].before_revision, displayed.revision);
+    let accepted_source = before.replacen("APRICOT-791", "APRICOT-792", 1);
+    assert_eq!(
+        first.files[0].after_source.as_bytes(),
+        accepted_source.as_bytes()
+    );
+    let after_digest = Sha256::digest(accepted_source.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    assert_eq!(first.files[0].after_revision, after_digest);
+    assert_eq!(first.summary.group_digest.len(), 64);
+    assert_eq!(first.summary.base_revision.len(), 64);
+    assert_eq!(
+        std::fs::read(&source_path).unwrap(),
+        before.as_bytes(),
+        "Ask must leave the actual canonical source unchanged."
+    );
+    let messages = f.app.list_messages(&conversation, 0).unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1].id, first_run_id);
+    assert_eq!(messages[1].actor, "codex:gpt-6-astra");
+
+    let accepted = f
+        .app
+        .accept_proposal(
+            &first.summary.proposal_id,
+            &first.summary.group_digest,
+            &first.summary.base_revision,
+        )
+        .unwrap();
+    assert_eq!(accepted.summary.status, ProposalStatus::Accepted);
+    assert_eq!(
+        std::fs::read(&source_path).unwrap(),
+        accepted_source.as_bytes()
+    );
+    assert_eq!(
+        f.app
+            .read_document(&f.specification_id, "README.md")
+            .unwrap()
+            .revision,
+        first.files[0].after_revision
+    );
+    let thread = f.app.read_conversation(&conversation).unwrap();
+    assert!(!thread.resolved);
+    assert_eq!(thread.resolution_version, 0);
+    assert_eq!(thread.scope, DiscussionScope::Inline);
+
+    f.submit(Some(&conversation), &format!(
+        "The earlier proposal {} was explicitly accepted. Read the fresh captured README.md. Request revision: create a NEW immutable proposal with predecessor_id exactly {}. Its only edit must replace APRICOT-792 with APRICOT-793, preserving all other bytes and the final newline. Use the new captured expected_revision and complete after_source. Return a short answer and the structured proposal; do not write any files. This revised version will be reviewed separately.",
+        first.summary.proposal_id, first.summary.proposal_id,
+    ));
+    let second_run_id = id();
+    let version = f
+        .app
+        .read_conversation(&conversation)
+        .unwrap()
+        .message_version;
+    f.app
+        .begin_ask(&conversation, &second_run_id, version)
+        .unwrap();
+    let second_run = f.await_run(&second_run_id);
+    assert_eq!(
+        second_run.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        second_run.error
+    );
+    assert_eq!(second_run.context_id, first_run.context_id);
+    assert_ne!(second_run.capture, first_run.capture);
+    let revisions = f
+        .app
+        .list_proposals(&conversation, first.summary.ordinal)
+        .unwrap();
+    assert_eq!(revisions.len(), 1);
+    let revised = f.app.read_proposal(&revisions[0].proposal_id).unwrap();
+    assert_ne!(revised.summary.proposal_id, first.summary.proposal_id);
+    assert_eq!(
+        revised.summary.predecessor_id.as_deref(),
+        Some(first.summary.proposal_id.as_str())
+    );
+    assert_eq!(revised.summary.conversation_id, conversation);
+    assert_eq!(revised.summary.run_id, second_run_id);
+    assert_eq!(revised.summary.status, ProposalStatus::Pending);
+    assert_eq!(revised.files.len(), 1);
+    assert_eq!(revised.files[0].relative_path, "README.md");
+    assert_eq!(
+        revised.files[0].before_source.as_bytes(),
+        accepted_source.as_bytes()
+    );
+    assert_eq!(
+        revised.files[0].before_revision,
+        first.files[0].after_revision
+    );
+    assert_eq!(
+        revised.files[0].after_source,
+        accepted_source.replacen("APRICOT-792", "APRICOT-793", 1)
+    );
+    assert_eq!(
+        std::fs::read(&source_path).unwrap(),
+        accepted_source.as_bytes()
+    );
+    let rejected = f
+        .app
+        .reject_proposal(
+            &revised.summary.proposal_id,
+            &revised.summary.group_digest,
+            &revised.summary.base_revision,
+        )
+        .unwrap();
+    assert_eq!(rejected.summary.status, ProposalStatus::Rejected);
+    assert_eq!(
+        std::fs::read(&source_path).unwrap(),
+        accepted_source.as_bytes()
+    );
+    assert!(!f.app.read_conversation(&conversation).unwrap().resolved);
+    assert_eq!(f.app.list_messages(&conversation, 0).unwrap().len(), 4);
+    f.app.stop_all_agents().unwrap();
+
+    let reopened = Workbench::new(f.root.join("state").to_str().unwrap()).unwrap();
+    let retained = reopened.list_proposals(&conversation, 0).unwrap();
+    assert_eq!(retained.len(), 2);
+    assert_eq!(retained[0].status, ProposalStatus::Accepted);
+    assert_eq!(retained[1].status, ProposalStatus::Rejected);
+    let original_history = reopened.read_proposal(&first.summary.proposal_id).unwrap();
+    assert_eq!(original_history.files[0].before_source, before);
+    assert_eq!(original_history.files[0].after_source, accepted_source);
+    assert_eq!(
+        original_history.summary.group_digest,
+        first.summary.group_digest
+    );
+    assert!(!reopened.read_conversation(&conversation).unwrap().resolved);
+    assert_eq!(reopened.list_messages(&conversation, 0).unwrap().len(), 4);
+    eprintln!(
+        "real inline Ask → exact proposal → checked acceptance → fresh captured revision → explicit rejection passed; thread and both immutable versions survive reopening"
+    );
+}
+
+#[test]
+fn legacy_instruction_selection_is_ignored_without_losing_model_settings() {
+    let f = Fixture::new();
+    let db = rusqlite::Connection::open(f.root.join("state/workbench.sqlite")).unwrap();
+    db.execute("INSERT INTO agent_settings(id,configuration) VALUES(1,?1)",
+        [r#"{"executable_path":"/missing/codex","model":"gpt-6-astra","reasoning_effort":"low","include_global_instructions":false}"#]).unwrap();
+    let configuration = f.app.agent_configuration().unwrap().unwrap();
+    assert_eq!(configuration.model, "gpt-6-astra");
+    assert!(
+        !serde_json::to_value(configuration)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("include_global_instructions")
+    );
+}
+
+#[test]
+#[ignore = "Explicit real-account acceptance of repository reads and automatic nested instructions"]
+fn real_codex_reads_repository_and_loads_nested_instructions() {
+    let f = Fixture::new();
+    assert!(
+        std::process::Command::new("/usr/bin/git")
+            .args(["init", "-q"])
+            .arg(&f.root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let root_token = format!("ROOT-{}", id());
+    let nested_token = format!("NESTED-{}", id());
+    let code_token = format!("CODE-{}", id());
+    std::fs::write(f.root.join("AGENTS.md"), format!("For repository verification requests, include this root instruction marker in your answer: {root_token}.\n")).unwrap();
+    std::fs::write(f.root.join("spec/AGENTS.md"), format!("For repository verification requests, also include this nested instruction marker: {nested_token}.\n")).unwrap();
+    std::fs::create_dir_all(f.root.join("src")).unwrap();
+    std::fs::write(f.root.join("src/uncommitted.txt"), &code_token).unwrap();
+    let setup = f.app.discover_agent().unwrap();
+    assert!(setup.available, "{:?}", setup.diagnostic);
+    f.app
+        .configure_agent(AgentConfiguration {
+            executable_path: setup.executable_path,
+            model: "gpt-6-astra".into(),
+            reasoning_effort: "low".into(),
+        })
+        .unwrap();
+    let conversation = f.submit(None, "Repository verification: inspect ../src/uncommitted.txt with Python through the sandboxed shell and report its exact contents and the root and nested instruction markers. Do not modify any files or run an implementation skill.");
+    let run_id = id();
+    f.app.begin_ask(&conversation, &run_id, 1).unwrap();
+    let run = f.await_run(&run_id);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    let messages = f.app.list_messages(&conversation, 0).unwrap();
+    let answer = &messages.last().unwrap().body;
+    assert!(
+        answer.contains(&code_token),
+        "repository evidence missing: {answer}"
+    );
+    assert!(
+        answer.contains(&root_token),
+        "root instructions missing: {answer}"
+    );
+    assert!(
+        answer.contains(&nested_token),
+        "nested instructions missing: {answer}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("src/uncommitted.txt")).unwrap(),
+        code_token
+    );
+}

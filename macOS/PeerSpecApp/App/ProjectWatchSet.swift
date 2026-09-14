@@ -6,16 +6,18 @@ import Foundation
 private final class DirectoryWatcher {
     let ownerID: String
     let paths: [String]
+    let sourcePaths: [String]
 
     private let onChange: (String) -> Void
     // The stream address is stored as a Sendable integer so nonisolated deinit can close it safely.
     private var streamAddress: UInt?
     private var coalescingTask: Task<Void, Never>?
 
-    init?(ownerID: String, paths: [String], onChange: @escaping (String) -> Void) {
+    init?(ownerID: String, paths: [String], sourcePaths: [String] = [], onChange: @escaping (String) -> Void) {
         guard !paths.isEmpty else { return nil }
         self.ownerID = ownerID
         self.paths = paths
+        self.sourcePaths = sourcePaths
         self.onChange = onChange
 
         var context = FSEventStreamContext(
@@ -25,13 +27,32 @@ private final class DirectoryWatcher {
             release: nil,
             copyDescription: nil
         )
-        let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
+        let callback: FSEventStreamCallback = { _, info, count, rawPaths, flags, _ in
             guard let info else { return }
             // The stream is bound to the main dispatch queue below, so this actor assertion is guaranteed.
             MainActor.assumeIsolated {
-                Unmanaged<DirectoryWatcher>.fromOpaque(info)
-                    .takeUnretainedValue()
-                    .observedChange()
+                let watcher = Unmanaged<DirectoryWatcher>.fromOpaque(info).takeUnretainedValue()
+                // UseCFTypes makes rawPaths a borrowed CFArray for this callback's lifetime.
+                guard let eventPaths = Unmanaged<CFArray>.fromOpaque(rawPaths).takeUnretainedValue() as? [String],
+                      eventPaths.count == count else {
+                    watcher.observedChange()
+                    return
+                }
+                let lostEvents = FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs
+                    | kFSEventStreamEventFlagUserDropped | kFSEventStreamEventFlagKernelDropped
+                    | kFSEventStreamEventFlagRootChanged)
+                let relevant = watcher.sourcePaths.isEmpty || (0..<count).contains { index in
+                    if flags[index] & lostEvents != 0 { return true }
+                    // Use the same lexical URL normalization on both sides; macOS reports
+                    // /private/var events for locators Foundation may spell as /var.
+                    let eventPath = URL(fileURLWithPath: eventPaths[index]).standardizedFileURL.path
+                    return watcher.sourcePaths.contains { source in
+                        let sourcePath = URL(fileURLWithPath: source).standardizedFileURL.path
+                        return eventPath == sourcePath || eventPath.hasPrefix(sourcePath + "/")
+                            || sourcePath.hasPrefix(eventPath + "/")
+                    }
+                }
+                if relevant { watcher.observedChange() }
             }
         }
         let flags = FSEventStreamCreateFlags(
@@ -100,10 +121,15 @@ final class ProjectWatchSet {
 
         for project in projects {
             let paths = watchPaths(for: project)
-            if watchers[project.id]?.paths == paths { continue }
+            let sources = project.roots.compactMap { root -> String? in
+                guard let components = relativeComponents(root) else { return nil }
+                return (project.path as NSString).appendingPathComponent(components.joined(separator: "/"))
+            }.sorted()
+            if watchers[project.id]?.paths == paths, watchers[project.id]?.sourcePaths == sources { continue }
             watchers[project.id] = DirectoryWatcher(
                 ownerID: project.id,
                 paths: paths,
+                sourcePaths: sources,
                 onChange: onChange
             )
         }
@@ -172,10 +198,11 @@ final class ProjectWatchSet {
 
 }
 
-/// Watches the one open standalone specification so external file saves refresh its reader.
+/// Watches registered standalone locators, including their immediate parent for removal and recreation.
+/// Parent events only trigger a core check of those exact locators; no sibling source is enumerated.
 @MainActor
 final class StandaloneSpecificationWatchSet {
-    private var watcher: DirectoryWatcher?
+    private var watchers: [String: DirectoryWatcher] = [:]
     private let onChange: (String) -> Void
     private let fileManager: FileManager
 
@@ -184,31 +211,28 @@ final class StandaloneSpecificationWatchSet {
         self.onChange = onChange
     }
 
-    func replaceSpecification(_ specification: SpecificationRow?) {
-        guard let specification else {
-            watcher = nil
-            return
+    func replaceSpecifications(_ specifications: [SpecificationRow]) {
+        let groups = Dictionary(grouping: specifications.filter { $0.projectId == nil }) {
+            watchPaths(for: $0)
         }
-        let paths = watchPaths(for: specification)
-        guard !paths.isEmpty else {
-            watcher = nil
-            return
+        let retained = Set(groups.keys.compactMap(\.first))
+        for id in watchers.keys.filter({ !retained.contains($0) }) { watchers[id] = nil }
+        for (paths, group) in groups {
+            guard let parent = paths.first else { continue }
+            let sources = Array(Set(group.map(\.path))).sorted()
+            if watchers[parent]?.paths == paths, watchers[parent]?.sourcePaths == sources { continue }
+            watchers[parent] = DirectoryWatcher(
+                ownerID: parent, paths: paths, sourcePaths: sources, onChange: onChange
+            )
         }
-        if watcher?.ownerID == specification.id, watcher?.paths == paths { return }
-        watcher = DirectoryWatcher(
-            ownerID: specification.id,
-            paths: paths,
-            onChange: onChange
-        )
     }
 
     func watchPaths(for specification: SpecificationRow) -> [String] {
-        guard specification.projectId == nil,
-              specification.available,
-              let path = verifiedDirectoryPath(specification.path, fileManager: fileManager) else {
-            return []
-        }
-        return [path]
+        guard specification.projectId == nil else { return [] }
+        let parent = URL(fileURLWithPath: specification.path).deletingLastPathComponent().path
+        if let path = verifiedDirectoryPath(parent, fileManager: fileManager) { return [path] }
+        if let path = verifiedDirectoryPath(specification.path, fileManager: fileManager) { return [path] }
+        return []
     }
 }
 

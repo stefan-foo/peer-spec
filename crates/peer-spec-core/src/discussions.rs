@@ -1,10 +1,16 @@
 //! Anchored composer evidence is captured by Files and retained independently of
 //! current attachment. Native callers supply observed revision/range, never trusted bytes.
 use crate::anchors::{AnchorKind, AnchorResolution, SourceAnchor, Utf16Range};
-use crate::conversations::{Draft, required_draft, valid_id};
+use crate::conversations::{
+    Draft, TransientDraft, TransientInlineAnchor, required_draft, valid_id,
+};
 use crate::{Cancellation, Workbench, WorkbenchError, files};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::OptionalExtension;
 use std::io::Read;
+mod migration;
+pub(crate) use migration::upgrade_scope;
+mod reattachment;
+pub use reattachment::DiscussionReattachment;
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE discussion_anchors (
@@ -18,6 +24,7 @@ CREATE TABLE discussion_anchors (
 #[derive(Clone, Debug)]
 pub struct DiscussionAnchor {
     pub original: SourceAnchor,
+    pub attachment_version: i64,
     pub current: DiscussionAttachment,
 }
 
@@ -29,7 +36,7 @@ pub enum DiscussionAttachment {
 }
 
 impl Workbench {
-    /// Creates one durable anchored draft from the exact displayed saved source.
+    /// Opens one anchored composer from the exact displayed saved source.
     /// Replaying its UUID retrieves the existing input and evidence even if source
     /// has since changed. An unanchored chat cannot acquire an anchor implicitly.
     pub fn start_discussion_draft(
@@ -40,9 +47,33 @@ impl Workbench {
         expected_revision: &str,
         selection: Utf16Range,
     ) -> Result<Draft, WorkbenchError> {
+        self.start_inline_discussion_draft(
+            specification_id,
+            draft_id,
+            relative_path,
+            expected_revision,
+            selection,
+            AnchorKind::Passage,
+        )
+    }
+
+    /// Captures a passage or an exact complete fenced Mermaid source span.
+    pub fn start_inline_discussion_draft(
+        &self,
+        specification_id: &str,
+        draft_id: &str,
+        relative_path: &str,
+        expected_revision: &str,
+        selection: Utf16Range,
+        kind: AnchorKind,
+    ) -> Result<Draft, WorkbenchError> {
         valid_id(draft_id)?;
         {
             let state = self.state()?;
+            crate::conversations::deletion::require_draft_identity(
+                &state.store.connection,
+                draft_id,
+            )?;
             let existing = state
                 .store
                 .connection
@@ -73,12 +104,33 @@ impl Workbench {
                     || anchor.relative_path() != relative_path
                     || anchor.original_revision() != expected_revision
                     || anchor.range() != range
+                    || anchor.kind() != kind
                 {
                     return Err(WorkbenchError::Conflict(
                         "This discussion identity has different original evidence.".into(),
                     ));
                 }
                 return required_draft(&state.store.connection, draft_id);
+            }
+            if let Some(existing) = state.transient_drafts.get(draft_id) {
+                let Some(inline) = &existing.inline else {
+                    return Err(WorkbenchError::Conflict(
+                        "This draft is already an unanchored chat.".into(),
+                    ));
+                };
+                let range = crate::anchors::utf16_range_to_utf8(&inline.source, selection)
+                    .map_err(crate::anchor_error)?;
+                if existing.draft.specification_id != specification_id
+                    || inline.anchor.relative_path() != relative_path
+                    || inline.anchor.original_revision() != expected_revision
+                    || inline.anchor.range() != range
+                    || inline.anchor.kind() != kind
+                {
+                    return Err(WorkbenchError::Conflict(
+                        "This discussion identity has different original evidence.".into(),
+                    ));
+                }
+                return Ok(existing.draft.clone());
             }
         }
         let snapshot = self.source_snapshot_with_cancellation(
@@ -89,25 +141,40 @@ impl Workbench {
         snapshot
             .require_revision(expected_revision)
             .map_err(crate::anchor_error)?;
-        let anchor = SourceAnchor::capture_utf16(&snapshot, selection, AnchorKind::Passage)
-            .map_err(crate::anchor_error)?;
-        let encoded = anchor.encode()?;
-        let state = self.state()?;
-        state
-            .store
-            .install_object(expected_revision, snapshot.source())?;
-        let transaction = state.store.connection.unchecked_transaction()?;
-        transaction.execute(
-            "INSERT INTO drafts(id,specification_id,revision) VALUES(?1,?2,1)",
-            params![draft_id, specification_id],
+        let anchor =
+            SourceAnchor::capture_utf16(&snapshot, selection, kind).map_err(crate::anchor_error)?;
+        let mut state = self.state()?;
+        crate::conversations::deletion::require_draft_identity(&state.store.connection, draft_id)?;
+        let durable: bool = state.store.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM drafts WHERE id=?1)",
+            [draft_id],
+            |row| row.get(0),
         )?;
-        transaction.execute(
-            "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,1,?2,'')",
-            params![draft_id, "Source discussion"],
-        )?;
-        transaction.execute("INSERT INTO discussion_anchors(draft_id,source_revision,original_evidence) VALUES(?1,?2,?3)", params![draft_id,expected_revision,encoded])?;
-        let draft = required_draft(&transaction, draft_id)?;
-        transaction.commit()?;
+        if state.transient_drafts.contains_key(draft_id) || durable {
+            return Err(WorkbenchError::Conflict(
+                "This draft identity was created while source selection was captured.".into(),
+            ));
+        }
+        let draft = Draft {
+            scope: crate::conversations::DiscussionScope::Inline,
+            id: draft_id.to_owned(),
+            specification_id: specification_id.to_owned(),
+            conversation_id: None,
+            revision: 1,
+            title: "Source discussion".into(),
+            body: String::new(),
+        };
+        state.transient_drafts.insert(
+            draft_id.to_owned(),
+            TransientDraft {
+                draft: draft.clone(),
+                durable_revision: None,
+                inline: Some(TransientInlineAnchor {
+                    anchor,
+                    source: snapshot.source().to_vec(),
+                }),
+            },
+        );
         Ok(draft)
     }
 
@@ -118,38 +185,68 @@ impl Workbench {
         draft_id: &str,
         current_path: Option<&str>,
     ) -> Result<Option<DiscussionAnchor>, WorkbenchError> {
+        let conversation_id = self.read_draft(draft_id)?.conversation_id;
+        if let Some(conversation_id) = conversation_id {
+            return self.read_conversation_anchor(&conversation_id, current_path);
+        }
         let (specification_id, anchor) = {
             let state = self.state()?;
-            let draft = required_draft(&state.store.connection, draft_id)?;
-            let evidence = state.store.connection.query_row(
+            if let Some(transient) = state.transient_drafts.get(draft_id) {
+                let Some(inline) = &transient.inline else {
+                    return Ok(None);
+                };
+                (
+                    transient.draft.specification_id.clone(),
+                    inline.anchor.clone(),
+                )
+            } else {
+                let draft = required_draft(&state.store.connection, draft_id)?;
+                let evidence = state.store.connection.query_row(
                 "SELECT source_revision,original_evidence FROM discussion_anchors WHERE draft_id=?1", [draft_id],
                 |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)),
             ).optional()?;
-            let Some((revision, evidence)) = evidence else {
-                return Ok(None);
-            };
-            let bytes = retained_source(&state.store, &revision)?;
-            (
-                draft.specification_id,
-                SourceAnchor::decode(&evidence, &bytes)?,
-            )
+                let Some((revision, evidence)) = evidence else {
+                    if draft.scope == crate::conversations::DiscussionScope::Inline {
+                        return Err(WorkbenchError::RecoveryRequired(
+                            "Inline draft has no original evidence.".into(),
+                        ));
+                    }
+                    return Ok(None);
+                };
+                (
+                    draft.specification_id,
+                    SourceAnchor::decode(&evidence, &retained_source(&state.store, &revision)?)?,
+                )
+            }
         };
-        let path = current_path.unwrap_or(anchor.relative_path());
-        match self.resolve_source_anchor(&specification_id, path, &anchor) {
-            Ok(current) => Ok(Some(DiscussionAnchor {
-                original: anchor,
-                current: DiscussionAttachment::Located(current),
-            })),
+        self.locate_discussion(&specification_id, anchor.clone(), &anchor, 1, current_path)
+            .map(Some)
+    }
+
+    pub(crate) fn locate_discussion(
+        &self,
+        specification_id: &str,
+        original: SourceAnchor,
+        active: &SourceAnchor,
+        attachment_version: i64,
+        current_path: Option<&str>,
+    ) -> Result<DiscussionAnchor, WorkbenchError> {
+        let path = current_path.unwrap_or(active.relative_path());
+        let current = match self.resolve_source_anchor(specification_id, path, active) {
+            Ok(current) => DiscussionAttachment::Located(current),
             Err(
                 WorkbenchError::Unavailable(message)
                 | WorkbenchError::Io(message)
+                | WorkbenchError::NotFound(message)
                 | WorkbenchError::InvalidEncoding(message),
-            ) => Ok(Some(DiscussionAnchor {
-                original: anchor,
-                current: DiscussionAttachment::SourceUnavailable(message),
-            })),
-            Err(error) => Err(error),
-        }
+            ) => DiscussionAttachment::SourceUnavailable(message),
+            Err(error) => return Err(error),
+        };
+        Ok(DiscussionAnchor {
+            original,
+            attachment_version,
+            current,
+        })
     }
 }
 

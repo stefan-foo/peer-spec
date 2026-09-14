@@ -1,0 +1,175 @@
+//! Disposable completed-run fixtures shared by source-review and provider-result tests.
+use super::*;
+use crate::agent::{AgentRun, AgentRunStatus};
+use crate::anchors::Utf16Range;
+use serde_json::json;
+use std::path::PathBuf;
+
+pub(crate) struct ProposalFixture {
+    pub(crate) root: PathBuf,
+    pub(crate) specification_id: String,
+    pub(crate) draft_id: String,
+    pub(crate) conversation_id: String,
+    pub(crate) run_id: String,
+}
+impl ProposalFixture {
+    pub(crate) fn new() -> Self {
+        Self::new_with_inline_discussion(false)
+    }
+
+    /// Creates the same disposable captured-run fixture with one verified README passage anchor.
+    pub(crate) fn new_inline() -> Self {
+        Self::new_with_inline_discussion(true)
+    }
+
+    fn new_with_inline_discussion(inline: bool) -> Self {
+        let root = std::env::temp_dir().join(format!("peer-spec-review-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("spec")).unwrap();
+        std::fs::write(root.join("spec/README.md"), "# Original\r\nCafé 🚀\r\n").unwrap();
+        std::fs::write(root.join("spec/rules.yaml"), "enabled: false\n").unwrap();
+        let app = Workbench::new(root.join("state").to_str().unwrap()).unwrap();
+        let spec = app
+            .open_specification(root.join("spec").to_str().unwrap())
+            .unwrap();
+        let draft_id = uuid::Uuid::new_v4().to_string();
+        let draft = if inline {
+            let document = app.read_document(&spec.id, "README.md").unwrap();
+            let selected = "Café 🚀";
+            let start = "# Original\r\n".encode_utf16().count() as u64;
+            let end = start + selected.encode_utf16().count() as u64;
+            app.start_discussion_draft(
+                &spec.id,
+                &draft_id,
+                "README.md",
+                &document.revision,
+                Utf16Range::new(start, end),
+            )
+            .unwrap()
+        } else {
+            app.start_chat_draft(&spec.id, &draft_id).unwrap()
+        };
+        let draft = app
+            .save_draft(&draft.id, draft.revision, "Review", "Suggest exact changes")
+            .unwrap();
+        let receipt = app
+            .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        let run_id = uuid::Uuid::new_v4().to_string();
+        let capture = root
+            .join("state/agent-runs")
+            .join(&run_id)
+            .join("capture/specification");
+        std::fs::create_dir_all(&capture).unwrap();
+        let descriptor = files::open_root(&root.join("spec"), None).unwrap();
+        let mut sources = Vec::new();
+        for name in ["README.md", "rules.yaml"] {
+            let file = files::read_verified_file_with_cancellation(
+                &descriptor,
+                &files::relative_path(name).unwrap(),
+                files::TEXT_LIMIT,
+                &Cancellation::new(),
+            )
+            .unwrap();
+            std::fs::write(capture.join(name), &file.bytes).unwrap();
+            sources.push(SourceEntry {
+                relative_path: name.into(),
+                digest: files::digest(&file.bytes),
+                identity: file.identity,
+                size: file.bytes.len(),
+            });
+        }
+        let manifest=serde_json::to_string(&json!({"specification_id":spec.id,"conversation_id":receipt.conversation_id,"sources":sources,"proposal_id":uuid::Uuid::new_v4().to_string(),"prior_proposals":[]})).unwrap();
+        let run = AgentRun {
+            run_id: run_id.clone(),
+            conversation_id: receipt.conversation_id.clone(),
+            specification_id: spec.id.clone(),
+            captured_message_version: 1,
+            context_id: uuid::Uuid::new_v4().to_string(),
+            status: AgentRunStatus::Completed,
+            requested_model: "fixture".into(),
+            requested_reasoning_effort: "high".into(),
+            effective_model: None,
+            effective_reasoning_effort: None,
+            provisional_text: "Suggested change".into(),
+            error: None,
+            question_request: None,
+            capture: crate::agent::AgentCaptureState::Ready {
+                digest: files::digest(manifest.as_bytes()),
+            },
+        };
+        let state = app.state().unwrap();
+        state
+            .store
+            .connection
+            .execute(
+                "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
+                params![
+                    run_id,
+                    receipt.conversation_id,
+                    serde_json::to_string(&run).unwrap()
+                ],
+            )
+            .unwrap();
+        state
+            .store
+            .connection
+            .execute(
+                "INSERT INTO agent_captures(run_id,manifest,digest) VALUES(?1,?2,?3)",
+                params![run_id, manifest, run.capture.digest().unwrap()],
+            )
+            .unwrap();
+        Self {
+            root,
+            specification_id: spec.id,
+            draft_id,
+            conversation_id: receipt.conversation_id,
+            run_id,
+        }
+    }
+    pub(crate) fn app(&self) -> Workbench {
+        Workbench::new(self.root.join("state").to_str().unwrap()).unwrap()
+    }
+    pub(crate) fn edits(&self) -> Vec<ProposedEdit> {
+        vec![
+            ProposedEdit {
+                relative_path: "README.md".into(),
+                expected_revision: files::digest(b"# Original\r\nCaf\xc3\xa9 \xf0\x9f\x9a\x80\r\n"),
+                after_source: "# Revised\r\nCafé 🚀\r\n".into(),
+            },
+            ProposedEdit {
+                relative_path: "rules.yaml".into(),
+                expected_revision: files::digest(b"enabled: false\n"),
+                after_source: "enabled: true\n".into(),
+            },
+        ]
+    }
+    pub(crate) fn propose(&self, app: &Workbench) -> ProposalDetail {
+        app.publish_run_proposal(
+            &self.run_id,
+            &uuid::Uuid::new_v4().to_string(),
+            None,
+            "Align wording and configuration",
+            self.edits(),
+        )
+        .unwrap()
+    }
+    pub(crate) fn accept(
+        &self,
+        app: &Workbench,
+        proposal: &ProposalDetail,
+    ) -> Result<ProposalDetail, WorkbenchError> {
+        app.accept_proposal(
+            &proposal.summary.proposal_id,
+            &proposal.summary.group_digest,
+            &proposal.summary.base_revision,
+        )
+    }
+    pub(crate) fn database(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(self.root.join("state/workbench.sqlite")).unwrap()
+    }
+}
+impl Drop for ProposalFixture {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.root).unwrap();
+    }
+}

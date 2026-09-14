@@ -13,12 +13,38 @@ body {
 }
 
 #document {
+  position: relative;
   box-sizing: border-box;
   width: min(100%, 980px);
   min-height: 100vh;
   margin: 0 auto;
   padding: 28px clamp(24px, 5vw, 64px) 80px;
+  padding-left: 64px;
 }
+
+#document:has(> .discussion-transcript) {
+  min-height: 0;
+  padding: 4px 2px 8px;
+}
+
+.discussion-message { padding: 7px 0; }
+.discussion-message + .discussion-message {
+  border-top: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
+}
+.discussion-message header { display: flex; gap: 8px; align-items: center; font-size: 0.9em; }
+.discussion-avatar {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; border-radius: 50%; font-size: 11px;
+  color: LinkText; background: color-mix(in srgb, LinkText 14%, Canvas);
+}
+.discussion-message-time {
+  color: color-mix(in srgb, CanvasText 52%, Canvas);
+  font-size: 0.86em;
+  font-variant-numeric: tabular-nums;
+}
+.discussion-message-body { margin-left: 32px; }
+.discussion-message-body > :first-child { margin-top: 2px; }
+.discussion-message-body > :last-child { margin-bottom: 0; }
 
 h1, h2, h3, h4, h5, h6 {
   line-height: 1.22;
@@ -73,6 +99,25 @@ code, pre {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+/* The packaged syntax theme is dark; light appearance supplies the corresponding readable palette. */
+pre code.hljs { background: transparent; }
+@media (prefers-color-scheme: light) {
+  .hljs, .hljs-subst, .hljs-emphasis, .hljs-strong { color: #24292f; background: transparent; }
+  .hljs-doctag, .hljs-keyword, .hljs-meta .hljs-keyword, .hljs-template-tag,
+  .hljs-template-variable, .hljs-type, .hljs-variable.language_ { color: #a62632; }
+  .hljs-title, .hljs-title.class_, .hljs-title.class_.inherited__, .hljs-title.function_ { color: #6f42a1; }
+  .hljs-attr, .hljs-attribute, .hljs-literal, .hljs-meta, .hljs-number, .hljs-operator,
+  .hljs-variable, .hljs-selector-attr, .hljs-selector-class, .hljs-selector-id { color: #005cc5; }
+  .hljs-regexp, .hljs-string, .hljs-meta .hljs-string { color: #032f62; }
+  .hljs-built_in, .hljs-symbol { color: #9a4700; }
+  .hljs-comment, .hljs-code, .hljs-formula { color: #57606a; }
+  .hljs-name, .hljs-quote, .hljs-selector-tag, .hljs-selector-pseudo { color: #116329; }
+  .hljs-section { color: #0550ae; }
+  .hljs-bullet { color: #735c0f; }
+  .hljs-addition { color: #116329; background: #dafbe1; }
+  .hljs-deletion { color: #82071e; background: #ffebe9; }
+}
+
 :not(pre) > code {
   padding: 0.12em 0.32em;
   border-radius: 4px;
@@ -111,9 +156,150 @@ aside[role="note"], .diagram-error, .diagram-limit {
   margin: auto;
 }
 
+.diagram-viewport { position: relative; width: 100%; overflow: hidden; user-select: none; -webkit-user-select: none; }
+.diagram-canvas { position: absolute; inset: 0 auto auto 0; transform-origin: 0 0; }
+.diagram-canvas svg { width: 100%; height: 100%; max-width: none; margin: 0; }
+.diagram-can-pan { cursor: grab; }
+.diagram-panning { cursor: grabbing; }
+
+.diagram-source:focus-visible, .diagram-source.diagram-selected {
+  outline: 2px solid LinkText;
+  outline-offset: 2px;
+}
+
+.discussion-marker, .discussion-start-control {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  padding: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  color: color-mix(in srgb, CanvasText 72%, Canvas);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.discussion-marker svg, .discussion-start-control svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.discussion-marker-count {
+  position: absolute;
+  top: -4px;
+  right: -5px;
+  min-width: 14px;
+  padding: 2px 3px;
+  border-radius: 8px;
+  background: LinkText;
+  color: Canvas;
+  font: 600 10px/1 system-ui;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 2px Canvas;
+}
+
+.discussion-start-control {
+  z-index: 3;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.discussion-marker[hidden], .discussion-start-control[hidden] { display: none; }
+
+.discussion-start-control.discussion-start-visible,
+.discussion-start-control:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.discussion-start-control:focus-visible, .discussion-marker:focus-visible {
+  outline: 2px solid LinkText;
+  outline-offset: 2px;
+}
+
+.discussion-start-description {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Application-owned native hosts occupy these blocks; renderer markup slots remain display-only. */
+.peer-spec-inline-slot {
+  display: flow-root;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.peer-spec-inline-slot[data-peer-spec-inline-slot-kind="native"] {
+  pointer-events: none;
+}
+
+.discussion-marker:hover, .discussion-start-control:hover {
+  color: LinkText;
+  background: color-mix(in srgb, LinkText 12%, Canvas);
+}
+
+/* Native inline presentation identifies its current rendered source block only. */
+.discussion-source-focused {
+  outline: 2px solid color-mix(in srgb, LinkText 72%, transparent);
+  outline-offset: 3px;
+  border-radius: 4px;
+  background: color-mix(in srgb, LinkText 9%, transparent);
+}
+
+.discussion-marker.discussion-marker-focused {
+  color: Canvas;
+  background: LinkText;
+  border-color: LinkText;
+  box-shadow: 0 0 0 2px color-mix(in srgb, LinkText 25%, transparent);
+}
+
 @media (prefers-color-scheme: dark) {
   .hljs {
     color: #e8e8e8;
     background: transparent;
   }
 }
+
+/* Suggested source remains selectable content; accept/reject controls are native siblings. */
+.peer-spec-proposal-diff {
+  font: 0.9em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  border: 1px solid color-mix(in srgb, CanvasText 16%, transparent);
+  border-radius: 6px;
+  overflow-x: auto;
+  margin-block: 8px 0;
+}
+.peer-spec-proposal-row { display: flex; white-space: pre; min-width: max-content; }
+.peer-spec-proposal-number { display: inline-grid; grid-template-columns: 3ch 3ch; gap: 1ch; text-align: right; padding-inline: 0.5em; opacity: 0.65; user-select: none; }
+.peer-spec-proposal-sign { width: 1.5em; text-align: center; user-select: none; }
+.peer-spec-proposal-source { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 8px; }
+.peer-spec-proposal-diff { --removed: #b42332; --added: #176b35; }
+@media (prefers-color-scheme: dark) {
+  .peer-spec-proposal-diff { --removed: #ff8a8a; --added: #79d99b; }
+}
+.peer-spec-proposal-removed { background: color-mix(in srgb, var(--removed) 15%, Canvas); }
+.peer-spec-proposal-added { background: color-mix(in srgb, var(--added) 15%, Canvas); }
+.peer-spec-proposal-removed .peer-spec-proposal-sign { color: var(--removed); }
+.peer-spec-proposal-added .peer-spec-proposal-sign { color: var(--added); }
+.peer-spec-proposal-line-ending { opacity: 0.65; font-style: italic; }

@@ -1,0 +1,931 @@
+//! The pinned provider's constrained final message is decoded once, then committed atomically with
+//! its answer and optional immutable proposal. Human messages never enter this parser; structured commentary is decoded only for display.
+use super::{AgentRun, AgentRunStatus, persistence, transport::unavailable};
+use crate::{State, WorkbenchError, files, review::ProposedEdit};
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+pub(super) const ANSWER_LIMIT: usize = 256 * 1024;
+const PROPOSAL_LIMIT: usize = 4 * 1024 * 1024;
+const FINAL_LIMIT: usize = 6 * 1024 * 1024;
+
+/// A final result has a required answer and an explicitly nullable suggestion.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CompletedOutput {
+    answer: String,
+    #[serde(deserialize_with = "required_option")]
+    proposal: Option<Suggestion>,
+}
+/// Provider suggestions contain relative captured references, not source-write authority or app IDs.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Suggestion {
+    rationale: String,
+    #[serde(deserialize_with = "required_option")]
+    predecessor_id: Option<String>,
+    edits: Vec<Replacement>,
+}
+/// Unknown nested fields are rejected instead of silently changing a patch's meaning.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Replacement {
+    relative_path: String,
+    expected_revision: String,
+    after_source: String,
+}
+fn required_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::deserialize(deserializer)
+}
+
+/// Installed TurnStartParams.outputSchema accepts a JSON Schema constraining the final message.
+/// Keep the wire schema to strict objects, arrays, strings and nullable unions; size checks are local.
+pub(super) fn schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["answer","proposal"],"properties":{
+        "answer":{"type":"string"},
+        "proposal":{"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,
+            "required":["rationale","predecessor_id","edits"],"properties":{
+                "rationale":{"type":"string"},"predecessor_id":{"type":["string","null"]},
+                "edits":{"type":"array","items":{"type":"object","additionalProperties":false,
+                    "required":["relative_path","expected_revision","after_source"],"properties":{
+                        "relative_path":{"type":"string"},"expected_revision":{"type":"string"},"after_source":{"type":"string"}
+                    }}}
+            }}]}
+    }})
+}
+
+impl CompletedOutput {
+    fn parse(text: &str) -> Result<Self, WorkbenchError> {
+        if text.len() > FINAL_LIMIT {
+            return Err(unavailable(
+                "The final result exceeded its 6 MiB encoded limit.",
+            ));
+        }
+        let output: Self = serde_json::from_str(text).map_err(|_|unavailable("The completed provider message did not match the required answer/proposal contract. No answer or proposal was committed."))?;
+        if output.answer.trim().is_empty() || output.answer.len() > ANSWER_LIMIT {
+            return Err(unavailable(
+                "The final answer must contain text within 256 KiB.",
+            ));
+        }
+        if let Some(proposal) = &output.proposal {
+            if proposal.rationale.trim().is_empty()
+                || proposal.rationale.len() > 64 * 1024
+                || proposal.edits.is_empty()
+                || proposal.edits.len() > files::INVENTORY_LIMIT
+                || serde_json::to_vec(proposal)?.len() > PROPOSAL_LIMIT
+            {
+                return Err(unavailable(
+                    "The final proposal exceeded its bounded rationale/edit contract.",
+                ));
+            }
+        }
+        Ok(output)
+    }
+}
+
+/// Stream phases gate presentation. Unknown/final deltas remain private until an actual completed
+/// final_answer item and successful terminal turn; only positively identified commentary is shown.
+#[derive(Default)]
+pub(super) struct OutputStream {
+    items: HashMap<String, OutputItem>,
+    order: Vec<String>,
+    final_id: Option<String>,
+}
+/// Each message item's phase is supplied by the provider; missing phase never implies final output.
+#[derive(Default)]
+struct OutputItem {
+    phase: Option<String>,
+    text: String,
+    completed: bool,
+}
+impl OutputStream {
+    pub fn started(&mut self, item: &Value) -> Result<(), WorkbenchError> {
+        self.item(item, false)
+    }
+    pub fn completed(&mut self, item: &Value) -> Result<(), WorkbenchError> {
+        self.item(item, true)
+    }
+    fn item(&mut self, item: &Value, completed: bool) -> Result<(), WorkbenchError> {
+        let id = item["id"]
+            .as_str()
+            .ok_or_else(|| unavailable("Agent message item identity is missing."))?;
+        let phase = item["phase"].as_str();
+        let text = item["text"]
+            .as_str()
+            .ok_or_else(|| unavailable("Agent message text is missing."))?;
+        let entry = self.entry(id)?;
+        if entry.completed && (entry.text != text || entry.phase.as_deref() != phase) {
+            return Err(unavailable(
+                "A completed provider item was replayed with different content.",
+            ));
+        }
+        if let (Some(previous), Some(current)) = (entry.phase.as_deref(), phase) {
+            if previous != current {
+                return Err(unavailable("An agent message changed its declared phase."));
+            }
+        }
+        entry.phase = phase.map(str::to_owned);
+        entry.text = text.into();
+        entry.completed = completed;
+        if completed && phase == Some("final_answer") {
+            if self
+                .final_id
+                .as_deref()
+                .is_some_and(|previous| previous != id)
+            {
+                return Err(unavailable(
+                    "The provider completed more than one final answer.",
+                ));
+            }
+            self.final_id = Some(id.into());
+        }
+        self.check_size()
+    }
+    fn entry(&mut self, id: &str) -> Result<&mut OutputItem, WorkbenchError> {
+        if id.is_empty() || id.len() > 1024 {
+            return Err(unavailable("Invalid provider output item identity."));
+        }
+        if !self.items.contains_key(id) {
+            if self.items.len() >= 2000 {
+                return Err(unavailable("The provider exceeded 2,000 output items."));
+            }
+            self.order.push(id.into());
+        }
+        Ok(self.items.entry(id.into()).or_default())
+    }
+    pub fn delta(&mut self, id: &str, delta: &str) -> Result<(), WorkbenchError> {
+        let entry = self.entry(id)?;
+        if entry.completed {
+            return Err(unavailable(
+                "The provider appended to a completed output item.",
+            ));
+        }
+        entry.text.push_str(delta);
+        self.check_size()
+    }
+    fn check_size(&self) -> Result<(), WorkbenchError> {
+        let total: usize = self.items.values().map(|item| item.text.len()).sum();
+        if total > FINAL_LIMIT + ANSWER_LIMIT {
+            return Err(unavailable(
+                "Provider output exceeded its bounded result size.",
+            ));
+        }
+        if self
+            .items
+            .values()
+            .filter(|item| item.phase.as_deref() == Some("commentary"))
+            .map(|item| item.text.len())
+            .sum::<usize>()
+            > ANSWER_LIMIT
+        {
+            return Err(unavailable("Provider commentary exceeded 256 KiB."));
+        }
+        Ok(())
+    }
+    pub fn provisional(&self) -> String {
+        let commentary = self
+            .order
+            .iter()
+            .filter_map(|id| self.items.get(id))
+            .filter(|item| item.phase.as_deref() == Some("commentary"))
+            .filter_map(|item| {
+                // The provider may apply the final-output schema to commentary too.
+                // Keep incomplete structured items private; they grant no proposal authority.
+                if item.text.trim_start().starts_with('{') {
+                    CompletedOutput::parse(&item.text)
+                        .ok()
+                        .map(|output| output.answer)
+                } else {
+                    Some(item.text.clone())
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        if commentary.is_empty() {
+            "Preparing response and suggested changes…".into()
+        } else {
+            commentary
+        }
+    }
+    /// Call only for the matching successfully completed turn, after request/turn validation.
+    pub fn finish(&self) -> Result<CompletedOutput, WorkbenchError> {
+        let id=self.final_id.as_ref().ok_or_else(||unavailable("The provider completed without an explicit final_answer item. Unknown-phase content remains provisional."))?;
+        let item = self
+            .items
+            .get(id)
+            .ok_or_else(|| unavailable("The final provider item is unavailable."))?;
+        CompletedOutput::parse(&item.text)
+    }
+}
+
+/// Application-generated output identity and captured predecessor references are immutable run input.
+#[derive(Deserialize)]
+struct OutputContext {
+    proposal_id: String,
+    prior_proposals: Vec<PriorProposal>,
+    #[serde(default)]
+    selected_refinement_proposal_id: Option<String>,
+}
+/// A predecessor must have been visible in this exact captured discussion context.
+#[derive(Deserialize)]
+struct PriorProposal {
+    proposal_id: String,
+}
+
+/// Caller holds the workbench mutex. Files never change here; all linked durable outcomes share
+/// one transaction, and an exact receipt reconciles repeated terminal delivery without duplication.
+pub(super) fn commit(
+    state: &State,
+    run: &AgentRun,
+    output: &CompletedOutput,
+) -> Result<(), WorkbenchError> {
+    let digest = files::digest(&serde_json::to_vec(output)?);
+    let transaction = rusqlite::Transaction::new_unchecked(
+        &state.store.connection,
+        rusqlite::TransactionBehavior::Immediate,
+    )?;
+    let prior: Option<String> = transaction
+        .query_row(
+            "SELECT digest FROM agent_result_receipts WHERE run_id=?1",
+            [&run.run_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(prior) = prior {
+        if prior != digest {
+            return Err(WorkbenchError::Conflict(
+                "This run already retains a different completed result.".into(),
+            ));
+        }
+        return Ok(());
+    }
+    if persistence::cancellation_requested(&transaction, &run.run_id)? {
+        return Err(WorkbenchError::Conflict(
+            "The run was stopped before its terminal result committed.".into(),
+        ));
+    }
+    let saved = persistence::load(&transaction, &run.run_id)?
+        .ok_or_else(|| unavailable("The result has no admitted provider run."))?;
+    if !saved.status.is_active()
+        || saved.status == AgentRunStatus::WaitingForAnswers
+        || saved.question_request.is_some()
+    {
+        return Err(WorkbenchError::Conflict(
+            "Only the admitted live run can commit a new terminal result.".into(),
+        ));
+    }
+    if saved.conversation_id != run.conversation_id
+        || saved.specification_id != run.specification_id
+        || saved.capture != run.capture
+    {
+        return Err(WorkbenchError::Conflict(
+            "The completed result differs from its admitted origin.".into(),
+        ));
+    }
+    let identity = super::capture::identity(state, &saved)?;
+    if output.proposal.is_some()
+        && identity
+            .action
+            .as_ref()
+            .is_some_and(|action| action.intent == super::AgentActionIntent::Answer)
+    {
+        return Err(WorkbenchError::Conflict(
+            "An Answer action cannot publish proposed source changes.".into(),
+        ));
+    }
+    let mut completed = run.clone();
+    completed.status = AgentRunStatus::Completed;
+    completed.provisional_text = output.answer.clone();
+    completed.error = None;
+    completed.question_request = None;
+    persistence::save(&transaction, &completed)?;
+    let proposal_id = if let Some(proposal) = &output.proposal {
+        let (manifest, digest) = transaction.query_row(
+            "SELECT manifest,digest FROM agent_captures WHERE run_id=?1",
+            [&run.run_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )?;
+        if files::digest(manifest.as_bytes()) != digest || digest != run.capture.digest()? {
+            return Err(unavailable(
+                "The result's captured context failed verification.",
+            ));
+        }
+        let context: OutputContext = serde_json::from_str(&manifest)?;
+        if context
+            .selected_refinement_proposal_id
+            .as_ref()
+            .is_some_and(|selected| proposal.predecessor_id.as_ref() != Some(selected))
+        {
+            return Err(WorkbenchError::Conflict(
+                "The result must refine the exact selected proposal version.".into(),
+            ));
+        }
+        if proposal.predecessor_id.as_ref().is_some_and(|id| {
+            context.selected_refinement_proposal_id.as_ref() != Some(id)
+                && !context
+                    .prior_proposals
+                    .iter()
+                    .any(|prior| &prior.proposal_id == id)
+        }) {
+            return Err(WorkbenchError::Conflict(
+                "The proposed predecessor was not captured in this discussion turn.".into(),
+            ));
+        }
+        crate::review::publish(
+            state,
+            &run.run_id,
+            &context.proposal_id,
+            proposal.predecessor_id.clone(),
+            &proposal.rationale,
+            proposal
+                .edits
+                .iter()
+                .map(|edit| ProposedEdit {
+                    relative_path: edit.relative_path.clone(),
+                    expected_revision: edit.expected_revision.clone(),
+                    after_source: edit.after_source.clone(),
+                })
+                .collect(),
+        )?;
+        Some(context.proposal_id)
+    } else {
+        None
+    };
+    crate::conversations::append_agent_message(
+        &transaction,
+        &run.conversation_id,
+        &run.run_id,
+        &output.answer,
+        &format!("codex:{}", run.requested_model),
+    )?;
+    transaction.execute(
+        "INSERT INTO agent_result_receipts(run_id,digest,proposal_id) VALUES(?1,?2,?3)",
+        params![run.run_id, digest, proposal_id],
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Workbench, review::test_support::ProposalFixture};
+
+    fn active(fixture: &ProposalFixture, app: &Workbench) -> AgentRun {
+        let mut run = app.agent_run(&fixture.run_id).unwrap();
+        run.status = AgentRunStatus::Running;
+        persistence::save(&app.state().unwrap().store.connection, &run).unwrap();
+        run
+    }
+    fn proposed(fixture: &ProposalFixture) -> CompletedOutput {
+        CompletedOutput::parse(&json!({"answer":"The exact changes are ready for your review.","proposal":{"rationale":"Align the documents", "predecessor_id":null,"edits":fixture.edits()}}).to_string()).unwrap()
+    }
+
+    #[test]
+    fn structured_commentary_shows_only_answer_and_never_commits_a_result() {
+        let mut output = OutputStream::default();
+        output
+            .started(&json!({"id":"progress","phase":"commentary","text":""}))
+            .unwrap();
+        let text = json!({"answer":"Reading **source**.\nNext step.","proposal":null}).to_string();
+        for character in text.chars().take(text.chars().count() - 1) {
+            output.delta("progress", &character.to_string()).unwrap();
+            assert_eq!(
+                output.provisional(),
+                "Preparing response and suggested changes…"
+            );
+        }
+        output.delta("progress", "}").unwrap();
+        assert_eq!(output.provisional(), "Reading **source**.\nNext step.");
+        assert!(output.finish().is_err());
+    }
+
+    #[test]
+    fn only_completed_explicit_final_output_is_decoded_and_json_is_never_provisional() {
+        let mut output = OutputStream::default();
+        output
+            .started(&json!({"id":"commentary","phase":"commentary","text":""}))
+            .unwrap();
+        output
+            .delta("commentary", "Reading the captured source.")
+            .unwrap();
+        output.completed(&json!({"id":"commentary","phase":"commentary","text":"Reading the captured source."})).unwrap();
+        assert!(output.finish().is_err());
+        output
+            .started(&json!({"id":"final","phase":"final_answer","text":""}))
+            .unwrap();
+        output
+            .delta("final", r#"{"answer":"Ready","proposal":null}"#)
+            .unwrap();
+        assert_eq!(output.provisional(), "Reading the captured source.");
+        assert!(output.finish().is_err());
+        output.completed(&json!({"id":"final","phase":"final_answer","text":r#"{"answer":"Ready","proposal":null}"#})).unwrap();
+        assert_eq!(output.finish().unwrap().answer, "Ready");
+        assert!(!output.provisional().contains("proposal"));
+        assert!(output.completed(&json!({"id":"other-final","phase":"final_answer","text":r#"{"answer":"Other","proposal":null}"#})).is_err());
+        let mut unknown = OutputStream::default();
+        unknown.completed(&json!({"id":"unknown","phase":null,"text":r#"{"answer":"Ready","proposal":null}"#})).unwrap();
+        assert!(unknown.finish().is_err());
+        assert_eq!(
+            unknown.provisional(),
+            "Preparing response and suggested changes…"
+        );
+    }
+
+    #[test]
+    fn malformed_and_oversized_final_contracts_cannot_become_answers_or_proposals() {
+        for text in [
+            r#"Just ordinary text"#,
+            r#"{"answer":"Ready"}"#,
+            r#"{"answer":"Ready","proposal":null,"accept":true}"#,
+            r#"{"answer":"","proposal":null}"#,
+            r#"{"answer":"Ready","proposal":{"rationale":"x","edits":[]}}"#,
+            r#"{"answer":"Ready","proposal":{"rationale":"x","predecessor_id":null,"edits":[{"relative_path":"README.md","expected_revision":"x","after_source":"y","write":true}]}}"#,
+        ] {
+            assert!(CompletedOutput::parse(text).is_err(), "{text}");
+        }
+        assert!(
+            CompletedOutput::parse(
+                &json!({"answer":"x".repeat(ANSWER_LIMIT+1),"proposal":null}).to_string()
+            )
+            .is_err()
+        );
+        assert!(CompletedOutput::parse(&" ".repeat(FINAL_LIMIT + 1)).is_err());
+    }
+
+    #[test]
+    fn final_answer_proposal_and_run_commit_atomically_and_replay_exactly_once() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = active(&fixture, &app);
+        let output = proposed(&fixture);
+        commit(&app.state().unwrap(), &run, &output).unwrap();
+        assert_eq!(
+            app.agent_run(&run.run_id).unwrap().status,
+            AgentRunStatus::Completed
+        );
+        assert_eq!(
+            app.list_messages(&fixture.conversation_id, 0)
+                .unwrap()
+                .len(),
+            2
+        );
+        let proposals = app.list_proposals(&fixture.conversation_id, 0).unwrap();
+        assert_eq!(proposals.len(), 1);
+        assert_eq!(proposals[0].status, crate::review::ProposalStatus::Pending);
+        assert_eq!(proposals[0].run_id, run.run_id);
+        let proposal = app.read_proposal(&proposals[0].proposal_id).unwrap();
+        assert!(
+            proposal.files[0]
+                .after_html
+                .as_ref()
+                .unwrap()
+                .contains("Revised")
+        );
+        assert!(proposal.files[1].after_html.is_none());
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
+            "enabled: false\n"
+        );
+        commit(&app.state().unwrap(), &run, &output).unwrap();
+        assert_eq!(
+            app.list_messages(&fixture.conversation_id, 0)
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            app.list_proposals(&fixture.conversation_id, 0)
+                .unwrap()
+                .len(),
+            1
+        );
+        let changed = CompletedOutput::parse(
+            r#"{"answer":"The exact changes are ready for your review.","proposal":null}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            commit(&app.state().unwrap(), &run, &changed),
+            Err(WorkbenchError::Conflict(_))
+        ));
+    }
+
+    #[test]
+    fn invalid_proposal_and_failed_receipt_commit_rollback_answer_and_completed_run() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = active(&fixture, &app);
+        let mut output = proposed(&fixture);
+        output.proposal.as_mut().unwrap().edits[0].expected_revision = "stale-digest".into();
+        assert!(matches!(
+            commit(&app.state().unwrap(), &run, &output),
+            Err(WorkbenchError::Conflict(_))
+        ));
+        assert_eq!(
+            app.agent_run(&run.run_id).unwrap().status,
+            AgentRunStatus::Running
+        );
+        assert_eq!(
+            app.list_messages(&fixture.conversation_id, 0)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            app.list_proposals(&fixture.conversation_id, 0)
+                .unwrap()
+                .is_empty()
+        );
+        let output = proposed(&fixture);
+        let database = fixture.database();
+        database.execute_batch("CREATE TRIGGER fail_result_receipt BEFORE INSERT ON agent_result_receipts BEGIN SELECT RAISE(ABORT,'injected result failure'); END;").unwrap();
+        assert!(matches!(
+            commit(&app.state().unwrap(), &run, &output),
+            Err(WorkbenchError::Storage(_))
+        ));
+        assert_eq!(
+            app.agent_run(&run.run_id).unwrap().status,
+            AgentRunStatus::Running
+        );
+        assert_eq!(
+            app.list_messages(&fixture.conversation_id, 0)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            app.list_proposals(&fixture.conversation_id, 0)
+                .unwrap()
+                .is_empty()
+        );
+        database
+            .execute_batch("DROP TRIGGER fail_result_receipt;")
+            .unwrap();
+        commit(&app.state().unwrap(), &run, &output).unwrap();
+        assert_eq!(
+            app.agent_run(&run.run_id).unwrap().status,
+            AgentRunStatus::Completed
+        );
+    }
+
+    #[test]
+    fn uncaptured_predecessor_refuses_publication_without_partial_answer() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = active(&fixture, &app);
+        let mut output = proposed(&fixture);
+        output.proposal.as_mut().unwrap().predecessor_id = Some(uuid::Uuid::new_v4().to_string());
+        assert!(matches!(
+            commit(&app.state().unwrap(), &run, &output),
+            Err(WorkbenchError::Conflict(_))
+        ));
+        assert_eq!(
+            app.list_messages(&fixture.conversation_id, 0)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            app.agent_run(&run.run_id).unwrap().status,
+            AgentRunStatus::Running
+        );
+    }
+    #[test]
+    fn capture_rejects_mixed_inventory_then_retries_with_new_output_identity_and_prior_versions() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let prior = fixture.propose(&app);
+        let run_id = uuid::Uuid::new_v4().to_string();
+        let configuration = super::super::AgentConfiguration {
+            executable_path: "/unused/provider".into(),
+            model: "fixture".into(),
+            reasoning_effort: "high".into(),
+        };
+        let path = fixture.root.join("spec/README.md");
+        super::super::capture::AFTER_SOURCE_COPY.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                std::fs::write(path, "# Changed during capture\n").unwrap()
+            }))
+        });
+        let state = app.state().unwrap();
+        assert!(matches!(
+            super::super::capture::prepare(
+                &state,
+                &fixture.conversation_id,
+                1,
+                &run_id,
+                &configuration
+            ),
+            Err(WorkbenchError::Conflict(_))
+        ));
+        assert!(!fixture.root.join("state/agent-runs").join(&run_id).exists());
+        let capture = super::super::capture::prepare(
+            &state,
+            &fixture.conversation_id,
+            1,
+            &run_id,
+            &configuration,
+        )
+        .unwrap();
+        let manifest: Value = serde_json::from_str(
+            &std::fs::read_to_string(capture.directory.join("context.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(uuid::Uuid::parse_str(manifest["proposal_id"].as_str().unwrap()).is_ok());
+        assert_eq!(
+            manifest["prior_proposals"][0]["proposal_id"],
+            prior.summary.proposal_id
+        );
+        assert_eq!(manifest["prior_proposals_omitted"], 0);
+        assert_eq!(
+            std::fs::read_to_string(capture.directory.join("specification/README.md")).unwrap(),
+            "# Changed during capture\n"
+        );
+    }
+
+    #[test]
+    fn selected_refinement_captures_all_exact_edits_beyond_recent_history_and_retains_retry_identity()
+     {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        assert!(
+            app.latest_proposal(&fixture.conversation_id)
+                .unwrap()
+                .is_none()
+        );
+        let selected = fixture.propose(&app);
+        let mut newest = selected.summary.clone();
+        for _ in 0..50 {
+            newest = fixture.propose(&app).summary;
+        }
+        let first_page = app.list_proposals(&fixture.conversation_id, 0).unwrap();
+        assert_eq!(first_page.len(), 50);
+        assert_eq!(first_page[0].proposal_id, selected.summary.proposal_id);
+        assert!(
+            first_page
+                .windows(2)
+                .all(|rows| rows[0].ordinal < rows[1].ordinal)
+        );
+        assert_eq!(
+            app.latest_proposal(&fixture.conversation_id)
+                .unwrap()
+                .unwrap()
+                .proposal_id,
+            newest.proposal_id
+        );
+        assert_eq!(
+            app.list_proposals(&fixture.conversation_id, first_page.last().unwrap().ordinal)
+                .unwrap()[0]
+                .proposal_id,
+            newest.proposal_id
+        );
+        // The historical fixture deliberately lacks the additive refinement field.
+        assert_eq!(
+            app.begin_ask(&fixture.conversation_id, &fixture.run_id, 1)
+                .unwrap()
+                .run_id,
+            fixture.run_id
+        );
+        assert!(
+            app.begin_refining_ask(
+                &fixture.conversation_id,
+                &fixture.run_id,
+                1,
+                &selected.summary.proposal_id
+            )
+            .is_err()
+        );
+        let configuration = super::super::AgentConfiguration {
+            executable_path: "/missing/peer-spec-refinement-test-codex".into(),
+            model: "fixture".into(),
+            reasoning_effort: "high".into(),
+        };
+        fixture
+            .database()
+            .execute(
+                "INSERT INTO agent_settings(id,configuration) VALUES(1,?1)",
+                [serde_json::to_string(&configuration).unwrap()],
+            )
+            .unwrap();
+        let run_id = uuid::Uuid::new_v4().to_string();
+        let run = app
+            .begin_refining_ask(
+                &fixture.conversation_id,
+                &run_id,
+                1,
+                &selected.summary.proposal_id,
+            )
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.agent_run(&run.run_id).unwrap().status.is_active() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.stop_all_agents().unwrap();
+        let run = app.agent_run(&run.run_id).unwrap();
+        let directory = fixture
+            .root
+            .join("state/agent-runs")
+            .join(&run_id)
+            .join("capture");
+        let captured = std::fs::read(directory.join("context.json")).unwrap();
+        assert_eq!(files::digest(&captured), run.capture.digest().unwrap());
+        let manifest: Value = serde_json::from_slice(&captured).unwrap();
+        assert_eq!(
+            manifest["selected_refinement_proposal_id"],
+            selected.summary.proposal_id
+        );
+        assert_eq!(
+            manifest["selected_refinement"]["summary"]["group_digest"],
+            selected.summary.group_digest
+        );
+        assert_eq!(manifest["prior_proposals_omitted"], 31);
+        assert!(
+            manifest["prior_proposals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|prior| prior["proposal_id"] != selected.summary.proposal_id)
+        );
+        let evidence = manifest["selected_refinement"]["files"].as_array().unwrap();
+        assert_eq!(evidence.len(), selected.files.len());
+        for (reference, file) in evidence.iter().zip(&selected.files) {
+            assert_eq!(reference["relative_path"], file.relative_path);
+            for (path_key, revision_key, source) in [
+                ("before_path", "before_revision", &file.before_source),
+                ("after_path", "after_revision", &file.after_source),
+            ] {
+                let bytes =
+                    std::fs::read(directory.join(reference[path_key].as_str().unwrap())).unwrap();
+                assert_eq!(bytes, source.as_bytes());
+                assert_eq!(reference[revision_key], files::digest(&bytes));
+            }
+        }
+        assert_eq!(
+            app.begin_refining_ask(
+                &fixture.conversation_id,
+                &run_id,
+                1,
+                &selected.summary.proposal_id
+            )
+            .unwrap()
+            .capture,
+            run.capture
+        );
+        assert!(
+            app.begin_refining_ask(&fixture.conversation_id, &run_id, 1, &newest.proposal_id)
+                .is_err()
+        );
+        assert!(app.begin_ask(&fixture.conversation_id, &run_id, 1).is_err());
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
+            selected.files[0].before_source
+        );
+        let draft = app
+            .start_chat_draft(&fixture.specification_id, &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        let draft = app
+            .save_draft(&draft.id, draft.revision, "Other", "Other discussion")
+            .unwrap();
+        let other = app
+            .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        assert!(
+            app.latest_proposal(&other.conversation_id)
+                .unwrap()
+                .is_none()
+        );
+        let refused_id = uuid::Uuid::new_v4().to_string();
+        assert!(matches!(
+            app.begin_refining_ask(
+                &other.conversation_id,
+                &refused_id,
+                1,
+                &selected.summary.proposal_id
+            ),
+            Err(WorkbenchError::Conflict(_))
+        ));
+        assert!(app.agent_run(&refused_id).is_err());
+        assert!(
+            !fixture
+                .root
+                .join("state/agent-runs")
+                .join(refused_id)
+                .exists()
+        );
+    }
+
+    #[test]
+    fn explicit_refinement_rejects_wrong_predecessor_atomically_and_allows_exact_revision_or_answer_only()
+     {
+        for answer_only in [false, true] {
+            let fixture = ProposalFixture::new();
+            let app = fixture.app();
+            let selected = fixture.propose(&app);
+            let other = fixture.propose(&app);
+            let mut run = active(&fixture, &app);
+            // This capture intentionally excludes the selected ID from the bounded recent list.
+            let state = app.state().unwrap();
+            let manifest: String = state
+                .store
+                .connection
+                .query_row(
+                    "SELECT manifest FROM agent_captures WHERE run_id=?1",
+                    [&run.run_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
+            manifest["selected_refinement_proposal_id"] = json!(selected.summary.proposal_id);
+            manifest["prior_proposals"] = json!([{"proposal_id":other.summary.proposal_id}]);
+            let manifest = manifest.to_string();
+            run.capture = super::super::AgentCaptureState::Ready {
+                digest: files::digest(manifest.as_bytes()),
+            };
+            state
+                .store
+                .connection
+                .execute(
+                    "UPDATE agent_captures SET manifest=?2,digest=?3 WHERE run_id=?1",
+                    params![run.run_id, manifest, run.capture.digest().unwrap()],
+                )
+                .unwrap();
+            persistence::save(&state.store.connection, &run).unwrap();
+            let mut output = proposed(&fixture);
+            for predecessor in [None, Some(other.summary.proposal_id)] {
+                output.proposal.as_mut().unwrap().predecessor_id = predecessor;
+                assert!(matches!(
+                    commit(&state, &run, &output),
+                    Err(WorkbenchError::Conflict(_))
+                ));
+                assert_eq!(
+                    persistence::load(&state.store.connection, &run.run_id)
+                        .unwrap()
+                        .unwrap()
+                        .status,
+                    AgentRunStatus::Running
+                );
+                assert_eq!(
+                    state
+                        .store
+                        .connection
+                        .query_row("SELECT COUNT(*) FROM agent_result_receipts", [], |row| row
+                            .get::<_, i64>(
+                            0
+                        ))
+                        .unwrap(),
+                    0
+                );
+            }
+            if answer_only {
+                output.proposal = None;
+            } else {
+                output.proposal.as_mut().unwrap().predecessor_id =
+                    Some(selected.summary.proposal_id.clone());
+            }
+            commit(&state, &run, &output).unwrap();
+            commit(&state, &run, &output).unwrap();
+            drop(state);
+            assert_eq!(
+                app.list_messages(&fixture.conversation_id, 0)
+                    .unwrap()
+                    .len(),
+                2
+            );
+            assert_eq!(
+                app.list_proposals(&fixture.conversation_id, 0)
+                    .unwrap()
+                    .len(),
+                if answer_only { 2 } else { 3 }
+            );
+            if !answer_only {
+                assert_eq!(
+                    app.latest_proposal(&fixture.conversation_id)
+                        .unwrap()
+                        .unwrap()
+                        .predecessor_id
+                        .as_deref(),
+                    Some(selected.summary.proposal_id.as_str())
+                );
+            }
+            assert_eq!(
+                std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
+                selected.files[0].before_source
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "action_tests.rs"]
+mod action_tests;
+
+#[cfg(test)]
+#[path = "preparation_tests.rs"]
+mod preparation_tests;

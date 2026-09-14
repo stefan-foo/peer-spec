@@ -1,0 +1,487 @@
+//! Checked source replacement uses descriptor-relative atomic exchange and a durable journal.
+//! The displaced file is retained at the private staging name: no concurrent bytes are discarded.
+use super::{persistence, types::*};
+use crate::{Cancellation, WorkbenchError, files, storage::Store};
+use rusqlite::params;
+use std::ffi::CString;
+use std::fs::File;
+use std::io::Write;
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::Path;
+
+/// Complete inventory reads are repeated before publication, rejecting partial or changing captures.
+fn inventory(root: &File) -> Result<Vec<SourceEntry>, WorkbenchError> {
+    let cancellation = Cancellation::new();
+    let mut result = Vec::new();
+    let mut total = 0usize;
+    for entry in files::inventory_with_cancellation(root, &cancellation)? {
+        let bytes = files::read_verified_file_with_cancellation(
+            root,
+            &files::relative_path(&entry.relative)?,
+            files::ASSET_LIMIT,
+            &cancellation,
+        )?;
+        total = total
+            .checked_add(bytes.bytes.len())
+            .ok_or_else(|| WorkbenchError::Limit("Source inventory overflow.".into()))?;
+        if total as u64 > files::INVENTORY_BYTES {
+            return Err(WorkbenchError::Limit(
+                "The source inventory exceeds 200 MiB.".into(),
+            ));
+        }
+        result.push(SourceEntry {
+            relative_path: entry.relative,
+            digest: files::digest(&bytes.bytes),
+            identity: bytes.identity,
+            size: bytes.bytes.len(),
+        });
+    }
+    Ok(result)
+}
+fn stable_inventory(root: &File) -> Result<Vec<SourceEntry>, WorkbenchError> {
+    let first = inventory(root)?;
+    if first != inventory(root)? {
+        return Err(WorkbenchError::Conflict(
+            "Source changed while verifying the complete inventory.".into(),
+        ));
+    }
+    Ok(first)
+}
+fn parent(root: &File, relative: &str) -> Result<(File, String), WorkbenchError> {
+    let path = files::relative_path(relative)?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| WorkbenchError::InvalidInput("Invalid source name.".into()))?
+        .to_owned();
+    let parent = match path.parent() {
+        Some(path) if !path.as_os_str().is_empty() => files::open_relative(root, path, true)?,
+        _ => root.try_clone()?,
+    };
+    Ok((parent, name))
+}
+
+pub(super) fn apply(
+    store: &Store,
+    proposal: &Proposal,
+    root_path: &str,
+) -> Result<(), WorkbenchError> {
+    let root = files::open_root(Path::new(root_path), Some(&proposal.root_identity))?;
+    let current = stable_inventory(&root)?;
+    if current != proposal.inventory {
+        retain_conflict(store, proposal, &root, &current)?;
+        persistence::set_status(
+            store,
+            &proposal.summary.proposal_id,
+            ProposalStatus::Conflicted,
+        )?;
+        return Err(WorkbenchError::Conflict("The source inventory changed after the agent capture. Current source and retained before/proposed bytes require fresh review.".into()));
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut operation = SourceOperation {
+        id: id.clone(),
+        proposal_id: proposal.summary.proposal_id.clone(),
+        specification_id: proposal.summary.specification_id.clone(),
+        root_path: root_path.into(),
+        exchanges: Vec::new(),
+        status: SourceOperationStatus::Preparing,
+        diagnostic: None,
+    };
+    for (index, replacement) in proposal.replacements.iter().enumerate() {
+        let (parent, _) = parent(&root, &replacement.relative_path)?;
+        let source = files::open_relative(
+            &root,
+            &files::relative_path(&replacement.relative_path)?,
+            false,
+        )?;
+        if source.metadata()?.nlink() != 1 {
+            return Err(WorkbenchError::Conflict(
+                "Hard-linked source cannot be replaced by this proposal workflow.".into(),
+            ));
+        }
+        persistence::object(store, &replacement.before_digest)?;
+        persistence::object(store, &replacement.after_digest)?;
+        operation.exchanges.push(Exchange {
+            relative_path: replacement.relative_path.clone(),
+            parent_identity: files::identity(&parent)?,
+            stage_name: format!(".peer-spec-apply-{id}-{index}"),
+            stage_identity: None,
+        });
+    }
+    let transaction = rusqlite::Transaction::new_unchecked(
+        &store.connection,
+        rusqlite::TransactionBehavior::Immediate,
+    )?;
+    crate::conversations::deletion::require_live(&transaction, &proposal.summary.conversation_id)?;
+    super::require_no_reservation(store, &operation.specification_id)?;
+    transaction.execute("INSERT INTO source_operations(id,proposal_id,specification_id,journal) VALUES(?1,?2,?3,?4)",params![operation.id,operation.proposal_id,operation.specification_id,serde_json::to_string(&operation)?])?;
+    transaction.execute(
+        "INSERT INTO source_reservations(specification_id,operation_id) VALUES(?1,?2)",
+        params![operation.specification_id, operation.id],
+    )?;
+    transaction.commit()?;
+    if let Err(error) = apply_prepared(store, proposal, &root, &mut operation) {
+        operation.status = SourceOperationStatus::RecoveryRequired;
+        operation.diagnostic = Some(format!(
+            "Source application stopped: {error}. Retained journal and displaced files require recovery."
+        ));
+        persistence::save_operation(store, &operation)?;
+        retain_conflict(store, proposal, &root, &stable_inventory(&root)?)?;
+        return Err(WorkbenchError::RecoveryRequired(
+            operation.diagnostic.clone().ok_or_else(|| {
+                WorkbenchError::RecoveryRequired("Missing recovery diagnostic.".into())
+            })?,
+        ));
+    }
+    finalize(store, proposal, &mut operation)
+}
+
+fn apply_prepared(
+    store: &Store,
+    proposal: &Proposal,
+    root: &File,
+    operation: &mut SourceOperation,
+) -> Result<(), WorkbenchError> {
+    for index in 0..operation.exchanges.len() {
+        let exchange = &operation.exchanges[index];
+        let (parent, name) = parent(root, &exchange.relative_path)?;
+        if files::identity(&parent)? != exchange.parent_identity {
+            return Err(WorkbenchError::Conflict(
+                "A source parent directory changed.".into(),
+            ));
+        }
+        let source = files::open_child(&parent, &name, false)?;
+        let mode = source.metadata()?.permissions().mode() & 0o777;
+        let stage_name = CString::new(exchange.stage_name.as_str())
+            .map_err(|_| WorkbenchError::InvalidInput("Invalid staging name.".into()))?;
+        // SAFETY: the held parent descriptor and NUL-terminated private name remain live. O_EXCL
+        // refuses collisions; a successful descriptor has exactly one File owner.
+        let fd = unsafe {
+            libc::openat(
+                parent.as_raw_fd(),
+                stage_name.as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                mode,
+            )
+        };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let mut stage = unsafe { File::from_raw_fd(fd) };
+        stage.write_all(&persistence::object(
+            store,
+            &proposal.replacements[index].after_digest,
+        )?)?;
+        stage.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        stage.sync_all()?;
+        parent.sync_all()?;
+        operation.exchanges[index].stage_identity = Some(files::identity(&stage)?);
+        persistence::save_operation(store, operation)?;
+    }
+    if stable_inventory(root)? != proposal.inventory {
+        return Err(WorkbenchError::Conflict(
+            "Source changed during proposal preparation.".into(),
+        ));
+    }
+    for index in 0..operation.exchanges.len() {
+        let exchange = &operation.exchanges[index];
+        let replacement = &proposal.replacements[index];
+        files::open_root(
+            Path::new(&operation.root_path),
+            Some(&proposal.root_identity),
+        )?;
+        let (parent, name) = parent(root, &exchange.relative_path)?;
+        if files::identity(&parent)? != exchange.parent_identity {
+            return Err(WorkbenchError::Conflict(
+                "A source parent directory was replaced.".into(),
+            ));
+        }
+        let before = proposal
+            .inventory
+            .iter()
+            .find(|entry| entry.relative_path == exchange.relative_path)
+            .ok_or_else(|| {
+                WorkbenchError::RecoveryRequired("Source journal has no before evidence.".into())
+            })?;
+        require_file(&parent, &name, &before.identity, &replacement.before_digest)?;
+        let stage_identity = exchange.stage_identity.as_deref().ok_or_else(|| {
+            WorkbenchError::RecoveryRequired("Source staging identity was not journalled.".into())
+        })?;
+        require_file(
+            &parent,
+            &exchange.stage_name,
+            stage_identity,
+            &replacement.after_digest,
+        )?;
+        #[cfg(test)]
+        BEFORE_EXCHANGE.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().take() {
+                hook();
+            }
+        });
+        exchange_names(&parent, &name, &exchange.stage_name)?;
+        #[cfg(test)]
+        AFTER_EXCHANGE.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().take() {
+                hook();
+            }
+        });
+        parent.sync_all()?;
+        // Exchange retains a racing editor's displaced file. Never unlink or blindly swap it back.
+        require_file(
+            &parent,
+            &exchange.stage_name,
+            &before.identity,
+            &replacement.before_digest,
+        )?;
+        require_file(&parent, &name, stage_identity, &replacement.after_digest)?;
+    }
+    require_after(proposal, root, operation)
+}
+fn require_file(
+    parent: &File,
+    name: &str,
+    identity: &str,
+    digest: &str,
+) -> Result<(), WorkbenchError> {
+    let current = files::read_verified_file_with_cancellation(
+        parent,
+        &files::relative_path(name)?,
+        files::ASSET_LIMIT,
+        &Cancellation::new(),
+    )?;
+    if current.identity != identity || files::digest(&current.bytes) != digest {
+        return Err(WorkbenchError::Conflict("Source or staging bytes changed during checked application; all observed files are retained.".into()));
+    }
+    Ok(())
+}
+fn require_after(
+    proposal: &Proposal,
+    root: &File,
+    operation: &SourceOperation,
+) -> Result<(), WorkbenchError> {
+    files::open_root(
+        Path::new(&operation.root_path),
+        Some(&proposal.root_identity),
+    )?;
+    if operation.exchanges.len() != proposal.replacements.len() {
+        return Err(WorkbenchError::RecoveryRequired(
+            "Source journal has an incomplete exchange group.".into(),
+        ));
+    }
+    let mut expected = proposal.inventory.clone();
+    for (replacement, exchange) in proposal.replacements.iter().zip(&operation.exchanges) {
+        if replacement.relative_path != exchange.relative_path {
+            return Err(WorkbenchError::RecoveryRequired(
+                "Source journal paths differ from the reviewed group.".into(),
+            ));
+        }
+        let entry = expected
+            .iter_mut()
+            .find(|entry| entry.relative_path == replacement.relative_path)
+            .ok_or_else(|| {
+                WorkbenchError::RecoveryRequired("Source journal has no expected entry.".into())
+            })?;
+        entry.digest = replacement.after_digest.clone();
+        entry.identity = exchange.stage_identity.clone().ok_or_else(|| {
+            WorkbenchError::RecoveryRequired("Missing journalled after identity.".into())
+        })?;
+        entry.size = files::read_verified_with_cancellation(
+            root,
+            &files::relative_path(&replacement.relative_path)?,
+            files::TEXT_LIMIT,
+            &Cancellation::new(),
+        )?
+        .len();
+        let (parent, _) = parent(root, &exchange.relative_path)?;
+        if files::identity(&parent)? != exchange.parent_identity {
+            return Err(WorkbenchError::Conflict(
+                "A source parent changed during application.".into(),
+            ));
+        }
+        let before = proposal
+            .inventory
+            .iter()
+            .find(|entry| entry.relative_path == replacement.relative_path)
+            .ok_or_else(|| {
+                WorkbenchError::RecoveryRequired("Missing displaced source evidence.".into())
+            })?;
+        require_file(
+            &parent,
+            &exchange.stage_name,
+            &before.identity,
+            &replacement.before_digest,
+        )?;
+    }
+    if stable_inventory(root)? != expected {
+        return Err(WorkbenchError::Conflict(
+            "Current source is not the journalled complete after inventory.".into(),
+        ));
+    }
+    Ok(())
+}
+/// macOS atomic exchange preserves both names and their bytes, including an external race.
+fn exchange_names(parent: &File, source: &str, stage: &str) -> Result<(), WorkbenchError> {
+    let source = CString::new(source)
+        .map_err(|_| WorkbenchError::InvalidInput("Invalid source name.".into()))?;
+    let stage = CString::new(stage)
+        .map_err(|_| WorkbenchError::InvalidInput("Invalid stage name.".into()))?;
+    #[cfg(target_os = "macos")]
+    // SAFETY: both names are NUL terminated and relative to the same held directory descriptor.
+    let result = unsafe {
+        libc::renameatx_np(
+            parent.as_raw_fd(),
+            source.as_ptr(),
+            parent.as_raw_fd(),
+            stage.as_ptr(),
+            libc::RENAME_SWAP,
+        )
+    };
+    #[cfg(target_os = "linux")]
+    // SAFETY: same descriptor/name ownership as the macOS exchange operation.
+    let result = unsafe {
+        libc::renameat2(
+            parent.as_raw_fd(),
+            source.as_ptr(),
+            parent.as_raw_fd(),
+            stage.as_ptr(),
+            libc::RENAME_EXCHANGE,
+        )
+    };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(())
+}
+
+fn finalize(
+    store: &Store,
+    proposal: &Proposal,
+    operation: &mut SourceOperation,
+) -> Result<(), WorkbenchError> {
+    let transaction = store.connection.unchecked_transaction()?;
+    operation.status = SourceOperationStatus::Applied;
+    operation.diagnostic = None;
+    persistence::save_operation(store, operation)?;
+    persistence::set_status(
+        store,
+        &proposal.summary.proposal_id,
+        ProposalStatus::Accepted,
+    )?;
+    transaction.execute(
+        "DELETE FROM source_reservations WHERE specification_id=?1 AND operation_id=?2",
+        params![operation.specification_id, operation.id],
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
+
+pub(super) fn recover(store: &Store, specification_id: Option<&str>) -> Result<(), WorkbenchError> {
+    let mut query=store.connection.prepare("SELECT o.proposal_id FROM source_reservations r JOIN source_operations o ON o.id=r.operation_id WHERE (?1 IS NULL OR o.specification_id=?1)")?;
+    let ids = query
+        .query_map([specification_id], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for id in ids {
+        let proposal = persistence::load(store, &id)?;
+        let mut operation = persistence::operation(store, &id)?.ok_or_else(|| {
+            WorkbenchError::RecoveryRequired("A source reservation lost its journal.".into())
+        })?;
+        match observe_recovery(store, &proposal, &mut operation) {
+            Ok(()) => {}
+            Err(error) => {
+                operation.status = SourceOperationStatus::RecoveryRequired;
+                operation.diagnostic = Some(format!(
+                    "Recovery requires review: {error}. No file was overwritten."
+                ));
+                persistence::save_operation(store, &operation)?;
+            }
+        }
+    }
+    Ok(())
+}
+fn observe_recovery(
+    store: &Store,
+    proposal: &Proposal,
+    operation: &mut SourceOperation,
+) -> Result<(), WorkbenchError> {
+    // Source locators may be repaired independently; identity is always the retained capability.
+    let path: String = store.connection.query_row(
+        "SELECT path FROM specifications WHERE id=?1",
+        [&proposal.summary.specification_id],
+        |r| r.get(0),
+    )?;
+    let root = files::open_root(Path::new(&path), Some(&proposal.root_identity))?;
+    operation.root_path = path;
+    for replacement in &proposal.replacements {
+        persistence::object(store, &replacement.before_digest)?;
+        persistence::object(store, &replacement.after_digest)?;
+    }
+    if require_after(proposal, &root, operation).is_ok() {
+        return finalize(store, proposal, operation);
+    }
+    if stable_inventory(&root)? == proposal.inventory {
+        // No canonical replacement is present. Staging files remain retained for explicit reclamation.
+        let transaction = store.connection.unchecked_transaction()?;
+        operation.status = SourceOperationStatus::Failed;
+        operation.diagnostic=Some("The complete original inventory remains unchanged. This attempt applied no source result; request a new proposal version before retrying.".into());
+        persistence::save_operation(store, operation)?;
+        persistence::set_status(
+            store,
+            &proposal.summary.proposal_id,
+            ProposalStatus::Conflicted,
+        )?;
+        transaction.execute(
+            "DELETE FROM source_reservations WHERE operation_id=?1",
+            [&operation.id],
+        )?;
+        transaction.commit()?;
+        return Ok(());
+    }
+    retain_conflict(store, proposal, &root, &stable_inventory(&root)?)?;
+    Err(WorkbenchError::RecoveryRequired(
+        "The source is mixed or differs from both retained inventories.".into(),
+    ))
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static BEFORE_EXCHANGE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static AFTER_EXCHANGE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Installs the first stable current comparison before marking source evidence conflicted.
+fn retain_conflict(
+    store: &Store,
+    proposal: &Proposal,
+    root: &File,
+    current: &[SourceEntry],
+) -> Result<(), WorkbenchError> {
+    for entry in current {
+        let bytes = files::read_verified_file_with_cancellation(
+            root,
+            &files::relative_path(&entry.relative_path)?,
+            files::ASSET_LIMIT,
+            &Cancellation::new(),
+        )?;
+        if bytes.identity != entry.identity || files::digest(&bytes.bytes) != entry.digest {
+            return Err(WorkbenchError::Conflict(
+                "Source changed while retaining conflict evidence.".into(),
+            ));
+        }
+        store.install_object(&entry.digest, &bytes.bytes)?;
+    }
+    if stable_inventory(root)? != current {
+        return Err(WorkbenchError::Conflict(
+            "Source changed while retaining the complete conflict inventory.".into(),
+        ));
+    }
+    store.connection.execute(
+        "INSERT OR IGNORE INTO proposal_conflicts(proposal_id,inventory) VALUES(?1,?2)",
+        params![
+            proposal.summary.proposal_id,
+            serde_json::to_string(current)?
+        ],
+    )?;
+    Ok(())
+}

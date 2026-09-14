@@ -1,0 +1,134 @@
+//! Immutable proposal evidence and independent source-operation outcomes.
+use serde::{Deserialize, Serialize};
+
+/// Agent-authored replacement text references a captured source revision, never an absolute path.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProposedEdit {
+    pub relative_path: String,
+    pub expected_revision: String,
+    pub after_source: String,
+}
+
+/// A decision does not resolve its originating conversation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProposalStatus {
+    Pending,
+    Accepted,
+    Rejected,
+    Conflicted,
+}
+
+/// Filesystem preparation and recovery are distinct from the proposal's review decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SourceOperationStatus {
+    Preparing,
+    Applied,
+    Failed,
+    RecoveryRequired,
+}
+
+/// Bounded history rows retain the exact immutable version and acceptance-group identity.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ProposalSummary {
+    pub ordinal: i64,
+    pub proposal_id: String,
+    pub predecessor_id: Option<String>,
+    pub conversation_id: String,
+    pub specification_id: String,
+    pub run_id: String,
+    pub rationale: String,
+    pub group_digest: String,
+    pub base_revision: String,
+    pub affected_paths: Vec<String>,
+    pub status: ProposalStatus,
+    pub operation_status: Option<SourceOperationStatus>,
+    pub diagnostic: Option<String>,
+}
+
+/// Exact UTF-8 source preserves line endings; native diff algorithms have presentation authority only.
+#[derive(Clone, Debug)]
+pub struct ProposalFile {
+    pub relative_path: String,
+    pub before_source: String,
+    pub after_source: String,
+    pub after_html: Option<String>,
+    pub before_revision: String,
+    pub after_revision: String,
+}
+
+/// A review reads retained objects even when the canonical folder is unavailable or has changed.
+#[derive(Clone, Debug)]
+pub struct ProposalDetail {
+    pub summary: ProposalSummary,
+    pub files: Vec<ProposalFile>,
+    pub current_files: Vec<ProposalCurrentFile>,
+}
+
+/// First stable conflict observation retains raw bytes, including invalid UTF-8 or an absent file.
+#[derive(Clone, Debug)]
+pub struct ProposalCurrentFile {
+    pub relative_path: String,
+    pub bytes: Option<Vec<u8>>,
+    pub revision: Option<String>,
+}
+
+/// Complete captured source inventory, including files the proposal does not edit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct SourceEntry {
+    pub relative_path: String,
+    pub digest: String,
+    pub identity: String,
+    pub size: usize,
+}
+
+/// One immutable coherent group; every member is accepted or rejected together.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Proposal {
+    pub summary: ProposalSummary,
+    pub root_identity: String,
+    pub inventory: Vec<SourceEntry>,
+    pub replacements: Vec<Replacement>,
+}
+
+/// Byte references are content-addressed objects installed before the proposal transaction commits.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Replacement {
+    pub relative_path: String,
+    pub before_digest: String,
+    pub after_digest: String,
+}
+
+/// Durable exchange intent keeps both filesystem identities across an interrupted atomic swap.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Exchange {
+    pub relative_path: String,
+    pub parent_identity: String,
+    pub stage_name: String,
+    pub stage_identity: Option<String>,
+}
+
+/// A source reservation remains owned until verified application or an all-before failure.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct SourceOperation {
+    pub id: String,
+    pub proposal_id: String,
+    pub specification_id: String,
+    pub root_path: String,
+    pub exchanges: Vec<Exchange>,
+    pub status: SourceOperationStatus,
+    pub diagnostic: Option<String>,
+}
+
+/// Frozen refinement references retain immutable objects without copying/rendering them under admission.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct RefinementSource {
+    pub relative_path: String,
+    pub before_revision: String,
+    pub after_revision: String,
+}
+/// Selected proposal attribution and exact object references are copied into immutable admission input.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct RefinementEvidence {
+    pub summary: ProposalSummary,
+    pub files: Vec<RefinementSource>,
+}

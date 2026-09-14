@@ -33,7 +33,7 @@ struct ProjectRowActions: View {
         Group {
             Button("Rename…") { model.showRenameProject(project) }
                 .accessibilityIdentifier("rename-project-\(project.id)")
-            Button("Remove from Opened Projects") { Task { await model.removeProject(project) } }
+            Button("Close Project") { Task { await model.removeProject(project) } }
                 .accessibilityIdentifier("remove-project-\(project.id)")
             Divider()
             Button("Add Specification…") { model.showCreation(for: project) }

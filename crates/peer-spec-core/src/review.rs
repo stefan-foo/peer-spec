@@ -1,0 +1,562 @@
+//! Immutable discussion proposals and exact-byte acceptance. Provider output supplies suggestions;
+//! this module owns the review decision, retained evidence, and durable source reservation.
+mod persistence;
+mod source_changes;
+mod types;
+use crate::{
+    Cancellation, DocumentKind, State, Workbench, WorkbenchError, agent::AgentRun, files,
+    storage::Store,
+};
+pub(crate) use persistence::upgrade;
+use rusqlite::{OptionalExtension, params};
+use serde::Deserialize;
+use std::collections::HashSet;
+pub(crate) use types::RefinementEvidence;
+use types::*;
+pub use types::{
+    ProposalCurrentFile, ProposalDetail, ProposalFile, ProposalStatus, ProposalSummary,
+    ProposedEdit, SourceOperationStatus,
+};
+
+/// The captured manifest's relevant fields are decoded without assigning authority to provider text.
+#[derive(Deserialize)]
+struct RunManifest {
+    specification_id: String,
+    conversation_id: String,
+    sources: Vec<SourceEntry>,
+    #[serde(default)]
+    action: Option<crate::agent::AgentAction>,
+}
+
+impl Workbench {
+    /// Publishes one immutable coherent group from a completed agent run. This never writes source.
+    /// Every replacement must name an existing captured UTF-8 file and its exact captured digest.
+    /// Reusing an ID reconciles only the identical result; revisions must use a new ID/predecessor.
+    pub fn publish_run_proposal(
+        &self,
+        run_id: &str,
+        proposal_id: &str,
+        predecessor_id: Option<String>,
+        rationale: &str,
+        edits: Vec<ProposedEdit>,
+    ) -> Result<ProposalDetail, WorkbenchError> {
+        let state = self.state()?;
+        publish(
+            &state,
+            run_id,
+            proposal_id,
+            predecessor_id,
+            rationale,
+            edits,
+        )
+    }
+
+    /// Returns up to fifty version rows in stable creation order, independent of current navigation.
+    pub fn list_proposals(
+        &self,
+        conversation_id: &str,
+        after_ordinal: i64,
+    ) -> Result<Vec<ProposalSummary>, WorkbenchError> {
+        if after_ordinal < 0 {
+            return Err(WorkbenchError::InvalidInput(
+                "Invalid proposal history cursor.".into(),
+            ));
+        }
+        let state = self.state()?;
+        crate::conversations::required_conversation(&state.store.connection, conversation_id)?;
+        let mut query=state.store.connection.prepare("SELECT id FROM proposals WHERE conversation_id=?1 AND ordinal>?2 ORDER BY ordinal LIMIT 50")?;
+        let ids = query
+            .query_map(params![conversation_id, after_ordinal], |r| {
+                r.get::<_, String>(0)
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        ids.into_iter()
+            .map(|id| Ok(persistence::load(&state.store, &id)?.summary))
+            .collect()
+    }
+
+    /// Returns the newest version in this discussion, independently of the history page cursor.
+    pub fn latest_proposal(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Option<ProposalSummary>, WorkbenchError> {
+        let state = self.state()?;
+        crate::conversations::required_conversation(&state.store.connection, conversation_id)?;
+        let id: Option<String> = state
+            .store
+            .connection
+            .query_row(
+                "SELECT id FROM proposals WHERE conversation_id=?1 ORDER BY ordinal DESC LIMIT 1",
+                [conversation_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        id.map(|id| Ok(persistence::load(&state.store, &id)?.summary))
+            .transpose()
+    }
+
+    /// Returns only the proposal committed atomically with this run's final answer, if any.
+    /// No result yet and a completed answer without suggestions both return None; inspect run status.
+    pub fn agent_run_proposal(
+        &self,
+        run_id: &str,
+    ) -> Result<Option<ProposalSummary>, WorkbenchError> {
+        let state = self.state()?;
+        let exists: bool = state.store.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_runs WHERE id=?1)",
+            [run_id],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Err(WorkbenchError::InvalidInput(
+                "Agent run is unavailable.".into(),
+            ));
+        }
+        let id: Option<String> = state
+            .store
+            .connection
+            .query_row(
+                "SELECT proposal_id FROM agent_result_receipts WHERE run_id=?1",
+                [run_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+        id.map(|id| Ok(persistence::load(&state.store, &id)?.summary))
+            .transpose()
+    }
+
+    /// Loads exact retained bytes, even after rejection or an external source edit.
+    pub fn read_proposal(&self, proposal_id: &str) -> Result<ProposalDetail, WorkbenchError> {
+        let state = self.state()?;
+        persistence::detail(&state.store, persistence::load(&state.store, proposal_id)?)
+    }
+
+    /// Applies only the displayed immutable coherent group and complete expected source inventory.
+    /// Once the durable journal is prepared, interruption is handled by recovery, never cancellation.
+    pub fn accept_proposal(
+        &self,
+        proposal_id: &str,
+        group_digest: &str,
+        expected_base_revision: &str,
+    ) -> Result<ProposalDetail, WorkbenchError> {
+        let state = self.state()?;
+        let proposal = checked_proposal(
+            &state.store,
+            proposal_id,
+            group_digest,
+            expected_base_revision,
+        )?;
+        crate::conversations::deletion::require_live(
+            &state.store.connection,
+            &proposal.summary.conversation_id,
+        )?;
+        if proposal.summary.status == ProposalStatus::Accepted {
+            return persistence::detail(&state.store, proposal);
+        }
+        if proposal.summary.status != ProposalStatus::Pending {
+            return Err(WorkbenchError::Conflict(
+                "This version is no longer pending. Review a new proposal before accepting.".into(),
+            ));
+        }
+        let row = crate::specification(&state, &proposal.summary.specification_id)?;
+        require_no_reservation(&state.store, &proposal.summary.specification_id)?;
+        source_changes::apply(&state.store, &proposal, &row.path)?;
+        persistence::detail(&state.store, persistence::load(&state.store, proposal_id)?)
+    }
+
+    /// Records rejection without changing files or the discussion's open/resolved state.
+    pub fn reject_proposal(
+        &self,
+        proposal_id: &str,
+        group_digest: &str,
+        expected_base_revision: &str,
+    ) -> Result<ProposalDetail, WorkbenchError> {
+        let state = self.state()?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let proposal = checked_proposal(
+            &state.store,
+            proposal_id,
+            group_digest,
+            expected_base_revision,
+        )?;
+        crate::conversations::deletion::require_live(
+            &transaction,
+            &proposal.summary.conversation_id,
+        )?;
+        if proposal.summary.status == ProposalStatus::Rejected {
+            return persistence::detail(&state.store, proposal);
+        }
+        if !matches!(
+            proposal.summary.status,
+            ProposalStatus::Pending | ProposalStatus::Conflicted
+        ) || persistence::operation(&state.store, proposal_id)?.is_some_and(|op| {
+            matches!(
+                op.status,
+                SourceOperationStatus::Preparing | SourceOperationStatus::RecoveryRequired
+            )
+        }) {
+            return Err(WorkbenchError::Conflict(
+                "An accepted or unresolved source operation cannot be rejected.".into(),
+            ));
+        }
+        persistence::set_status(&state.store, proposal_id, ProposalStatus::Rejected)?;
+        let result =
+            persistence::detail(&state.store, persistence::load(&state.store, proposal_id)?)?;
+        transaction.commit()?;
+        Ok(result)
+    }
+
+    /// Reconciles prepared operations by observation only. All-after finalizes exactly once;
+    /// mixed or external states remain reserved and visible without overwriting any file.
+    pub fn recover_source_review(
+        &self,
+        specification_id: &str,
+    ) -> Result<Vec<ProposalSummary>, WorkbenchError> {
+        let state = self.state()?;
+        source_changes::recover(&state.store, Some(specification_id))?;
+        let mut query = state.store.connection.prepare(
+            "SELECT proposal_id FROM source_operations WHERE specification_id=?1 ORDER BY rowid",
+        )?;
+        let ids = query
+            .query_map([specification_id], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        ids.into_iter()
+            .map(|id| Ok(persistence::load(&state.store, &id)?.summary))
+            .collect()
+    }
+}
+
+pub(crate) fn publish(
+    state: &State,
+    run_id: &str,
+    proposal_id: &str,
+    predecessor_id: Option<String>,
+    rationale: &str,
+    edits: Vec<ProposedEdit>,
+) -> Result<ProposalDetail, WorkbenchError> {
+    let transaction = if state.store.connection.is_autocommit() {
+        Some(rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?)
+    } else {
+        None
+    };
+    uuid::Uuid::parse_str(proposal_id)
+        .map_err(|_| WorkbenchError::InvalidInput("A proposal needs a UUID identity.".into()))?;
+    uuid::Uuid::parse_str(run_id)
+        .map_err(|_| WorkbenchError::InvalidInput("Invalid proposal run identity.".into()))?;
+    if rationale.trim().is_empty()
+        || rationale.len() > 64 * 1024
+        || edits.is_empty()
+        || edits.len() > files::INVENTORY_LIMIT
+        || serde_json::to_vec(&edits)?.len() + rationale.len() > 4 * 1024 * 1024
+    {
+        return Err(WorkbenchError::Limit(
+            "A proposal needs a rationale and 1–2,000 edits within the 4 MiB result limit.".into(),
+        ));
+    }
+    let run: AgentRun = serde_json::from_str(&state.store.connection.query_row(
+        "SELECT snapshot FROM agent_runs WHERE id=?1",
+        [run_id],
+        |r| r.get::<_, String>(0),
+    )?)?;
+    crate::conversations::deletion::require_live(&state.store.connection, &run.conversation_id)?;
+    if run.status != crate::agent::AgentRunStatus::Completed {
+        return Err(WorkbenchError::Conflict(
+            "Only a confirmed completed run can publish a proposal.".into(),
+        ));
+    }
+    let (manifest, digest) = state.store.connection.query_row(
+        "SELECT manifest,digest FROM agent_captures WHERE run_id=?1",
+        [run_id],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+    )?;
+    if files::digest(manifest.as_bytes()) != digest || digest != run.capture.digest()? {
+        return Err(WorkbenchError::RecoveryRequired(
+            "The originating run capture failed verification.".into(),
+        ));
+    }
+    let mut manifest: RunManifest = serde_json::from_str(&manifest)?;
+    if manifest
+        .action
+        .as_ref()
+        .is_some_and(|action| action.intent == crate::agent::AgentActionIntent::Answer)
+    {
+        return Err(WorkbenchError::Conflict(
+            "An Answer action cannot publish proposed source changes.".into(),
+        ));
+    }
+    if manifest.specification_id != run.specification_id
+        || manifest.conversation_id != run.conversation_id
+    {
+        return Err(WorkbenchError::RecoveryRequired(
+            "Proposal origin differs from its retained capture.".into(),
+        ));
+    }
+    if let Some(id) = &predecessor_id {
+        let earlier = persistence::load(&state.store, id)?;
+        if earlier.summary.conversation_id != run.conversation_id || id == proposal_id {
+            return Err(WorkbenchError::InvalidInput(
+                "A revised proposal must follow an earlier version in this discussion.".into(),
+            ));
+        }
+    }
+    manifest
+        .sources
+        .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    let capture = files::open_root(
+        &state
+            .store
+            .directory
+            .join("agent-runs")
+            .join(run_id)
+            .join("capture/specification"),
+        None,
+    )?;
+    let mut paths = HashSet::new();
+    let mut total = 0usize;
+    for entry in &manifest.sources {
+        let relative = files::relative_path(&entry.relative_path)?;
+        if !paths.insert(entry.relative_path.clone()) {
+            return Err(WorkbenchError::RecoveryRequired(
+                "Duplicate captured source path.".into(),
+            ));
+        }
+        let bytes = files::read_verified_with_cancellation(
+            &capture,
+            &relative,
+            files::ASSET_LIMIT,
+            &Cancellation::new(),
+        )?;
+        if files::digest(&bytes) != entry.digest || bytes.len() != entry.size {
+            return Err(WorkbenchError::RecoveryRequired(
+                "Captured proposal source failed verification.".into(),
+            ));
+        }
+        total = total
+            .checked_add(bytes.len())
+            .ok_or_else(|| WorkbenchError::Limit("Source capture overflow.".into()))?;
+        if total as u64 > files::INVENTORY_BYTES || paths.len() > files::INVENTORY_LIMIT {
+            return Err(WorkbenchError::Limit(
+                "Proposal base exceeds the bounded specification inventory.".into(),
+            ));
+        }
+        state.store.install_object(&entry.digest, &bytes)?;
+    }
+    let mut replacements = Vec::new();
+    let mut edited = HashSet::new();
+    for edit in edits {
+        files::relative_path(&edit.relative_path)?;
+        if !edited.insert(edit.relative_path.clone()) {
+            return Err(WorkbenchError::InvalidInput(
+                "Overlapping replacements must be one coherent edit per file.".into(),
+            ));
+        }
+        if !matches!(
+            files::kind(&edit.relative_path),
+            DocumentKind::Markdown | DocumentKind::SourceText
+        ) {
+            return Err(WorkbenchError::InvalidInput(
+                "Proposal replacements support Markdown, JSON and YAML files.".into(),
+            ));
+        }
+        let before=manifest.sources.iter().find(|entry|entry.relative_path==edit.relative_path).ok_or_else(||WorkbenchError::InvalidInput("New, renamed or deleted files require a scope-preview workflow that is not yet available.".into()))?;
+        if before.digest != edit.expected_revision {
+            return Err(WorkbenchError::Conflict(
+                "The suggestion does not name its captured source revision.".into(),
+            ));
+        }
+        let bytes = persistence::object(&state.store, &before.digest)?;
+        if bytes.len() as u64 > files::TEXT_LIMIT
+            || edit.after_source.len() as u64 > files::TEXT_LIMIT
+            || std::str::from_utf8(&bytes).is_err()
+            || bytes.contains(&0)
+            || edit.after_source.contains('\0')
+        {
+            return Err(WorkbenchError::InvalidEncoding(
+                "Proposal text must be UTF-8 without null bytes and within 2 MiB per file.".into(),
+            ));
+        }
+        let after_digest = files::digest(edit.after_source.as_bytes());
+        if after_digest == before.digest {
+            return Err(WorkbenchError::InvalidInput(
+                "A proposal replacement must change the captured bytes.".into(),
+            ));
+        }
+        state
+            .store
+            .install_object(&after_digest, edit.after_source.as_bytes())?;
+        replacements.push(Replacement {
+            relative_path: edit.relative_path,
+            before_digest: before.digest.clone(),
+            after_digest,
+        });
+    }
+    replacements.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    let mut proposal = Proposal {
+        summary: ProposalSummary {
+            ordinal: 0,
+            proposal_id: proposal_id.into(),
+            predecessor_id,
+            conversation_id: run.conversation_id,
+            specification_id: run.specification_id.clone(),
+            run_id: run_id.into(),
+            rationale: rationale.into(),
+            group_digest: String::new(),
+            base_revision: files::digest(&serde_json::to_vec(&manifest.sources)?),
+            affected_paths: replacements
+                .iter()
+                .map(|edit| edit.relative_path.clone())
+                .collect(),
+            status: ProposalStatus::Pending,
+            operation_status: None,
+            diagnostic: None,
+        },
+        root_identity: state.store.spec_identity(&run.specification_id)?,
+        inventory: manifest.sources,
+        replacements,
+    };
+    proposal.summary.group_digest = group_digest(&proposal)?;
+    let existing: bool = state.store.connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM proposals WHERE id=?1)",
+        [proposal_id],
+        |r| r.get(0),
+    )?;
+    if existing {
+        let retained = persistence::load(&state.store, proposal_id)?;
+        if retained.summary.group_digest != proposal.summary.group_digest {
+            return Err(WorkbenchError::Conflict(
+                "A proposal identity already retains a different immutable result.".into(),
+            ));
+        }
+        return persistence::detail(&state.store, retained);
+    }
+    state.store.connection.execute("INSERT INTO proposals(id,conversation_id,specification_id,run_id,predecessor_id,evidence,status) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![proposal_id,proposal.summary.conversation_id,proposal.summary.specification_id,run_id,proposal.summary.predecessor_id,serde_json::to_string(&proposal)?,serde_json::to_string(&ProposalStatus::Pending)?])?;
+    let result = persistence::detail(&state.store, persistence::load(&state.store, proposal_id)?)?;
+    if let Some(transaction) = transaction {
+        transaction.commit()?;
+    }
+    Ok(result)
+}
+
+fn group_digest(proposal: &Proposal) -> Result<String, WorkbenchError> {
+    Ok(files::digest(&serde_json::to_vec(&(
+        &proposal.summary.proposal_id,
+        &proposal.summary.predecessor_id,
+        &proposal.summary.run_id,
+        &proposal.summary.conversation_id,
+        &proposal.summary.specification_id,
+        &proposal.summary.rationale,
+        &proposal.root_identity,
+        &proposal.inventory,
+        &proposal.replacements,
+    ))?))
+}
+fn checked_proposal(
+    store: &Store,
+    id: &str,
+    digest: &str,
+    base: &str,
+) -> Result<Proposal, WorkbenchError> {
+    let proposal = persistence::load(store, id)?;
+    if proposal.summary.group_digest != digest || proposal.summary.base_revision != base {
+        return Err(WorkbenchError::Conflict(
+            "The displayed proposal group or source base is stale.".into(),
+        ));
+    }
+    Ok(proposal)
+}
+
+pub(crate) fn require_no_reservation(
+    store: &Store,
+    specification_id: &str,
+) -> Result<(), WorkbenchError> {
+    let reserved: bool = store.connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM source_reservations WHERE specification_id=?1)",
+        [specification_id],
+        |r| r.get(0),
+    )?;
+    if reserved {
+        return Err(WorkbenchError::RecoveryRequired("A source operation owns this specification. Review its recovery before submitting another source change.".into()));
+    }
+    Ok(())
+}
+
+pub(crate) fn recover(store: &Store) -> Result<(), WorkbenchError> {
+    source_changes::recover(store, None)
+}
+
+#[cfg(test)]
+mod tests;
+
+/// Captures recent proposal identities and rationale for a new discussion turn, without file access.
+pub(crate) fn capture_proposal_summaries(
+    store: &Store,
+    conversation_id: &str,
+) -> Result<(Vec<ProposalSummary>, i64), WorkbenchError> {
+    let count: i64 = store.connection.query_row(
+        "SELECT count(*) FROM proposals WHERE conversation_id=?1",
+        [conversation_id],
+        |r| r.get(0),
+    )?;
+    let mut query = store.connection.prepare(
+        "SELECT id FROM proposals WHERE conversation_id=?1 ORDER BY ordinal DESC LIMIT 20",
+    )?;
+    let ids = query
+        .query_map([conversation_id], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut summaries = Vec::new();
+    let mut bytes = 0;
+    for id in ids {
+        let summary = persistence::load(store, &id)?.summary;
+        bytes += serde_json::to_vec(&summary)?.len();
+        if bytes > 4 * 1024 * 1024 {
+            break;
+        }
+        summaries.push(summary);
+    }
+    let omitted = count - summaries.len() as i64;
+    Ok((summaries, omitted))
+}
+
+#[cfg(test)]
+pub(crate) mod test_support;
+
+/// Selected refinement evidence is checked against the requesting discussion before capture.
+pub(crate) fn capture_refinement(
+    store: &Store,
+    conversation_id: &str,
+    proposal_id: &str,
+) -> Result<RefinementEvidence, WorkbenchError> {
+    let proposal = persistence::load(store, proposal_id)?;
+    if proposal.summary.conversation_id != conversation_id {
+        return Err(WorkbenchError::Conflict(
+            "The selected refinement belongs to another discussion.".into(),
+        ));
+    }
+    Ok(RefinementEvidence {
+        summary: proposal.summary,
+        files: proposal
+            .replacements
+            .into_iter()
+            .map(|file| RefinementSource {
+                relative_path: file.relative_path,
+                before_revision: file.before_digest,
+                after_revision: file.after_digest,
+            })
+            .collect(),
+    })
+}
+
+/// Verifies immutable review objects during off-lock capture; source authority stays in review storage.
+pub(crate) fn captured_object(
+    directory: &std::path::Path,
+    digest: &str,
+) -> Result<Vec<u8>, WorkbenchError> {
+    persistence::object_at(directory, digest)
+}

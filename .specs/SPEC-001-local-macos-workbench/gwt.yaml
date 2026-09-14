@@ -340,6 +340,35 @@ requirements:
     then:
     - "The same draft and thread survive; the late response stays with its origin and returning to the thread reveals its verified anchor or explicit unattached evidence (REQ-001/003/009/012/039)."
     native_tests: []
+- id: REQ-004
+  title: Request agent input from an already posted discussion
+  statement: Posting SHALL remain independent of explicit Answer and Request edit actions,
+    whose captured input and output authority remain fixed.
+  invariants: []
+  scenarios:
+  - id: SCN-123
+    title: A later comment does not enter an active request
+    kind: example
+    given:
+    - An edit request has captured three posted comments and is still running
+    when:
+    - The user posts another comment in the same discussion
+    then:
+    - The new comment is retained without waiting for agent completion
+    - The active request retains its original captured discussion version
+    - No additional agent request starts
+    native_tests: []
+  - id: SCN-124
+    title: Answer intent refuses suggested edits
+    kind: counterexample
+    given:
+    - An explicit Ask agent request is running from a posted discussion
+    when:
+    - The provider returns a proposed source change with its answer
+    then:
+    - The result is rejected without publishing that answer or proposal
+    - Specification files remain unchanged
+    native_tests: []
 - id: REQ-006
   title: Review immutable proposals before source acceptance
   statement: Explicit acceptance SHALL apply only the displayed version and coherent
@@ -396,6 +425,36 @@ requirements:
     then:
     - "Only the captured versions belong to the run; results link to their original threads, the later reply remains newer work, and a subsequent iteration requires a fresh explicit capture (REQ-011/025/030/039)."
     native_tests: []
+- id: REQ-012
+  title: Continue one validated provider context explicitly
+  statement: Successive Ask actions SHALL resume the bound Codex thread; replacement requires explicit new-context creation.
+  invariants:
+  - id: INV-019
+    statement: A failed or incompatible resume never falls back automatically to thread/start.
+  scenarios:
+  - id: SCN-007
+    title: Unavailable continuity requires explicit replacement
+    kind: counterexample
+    given:
+    - The original Codex conversation is unavailable
+    when:
+    - The reviewer asks again
+    then:
+    - The failed run and input remain retained and no replacement thread starts
+    - Start new agent context must be selected explicitly before a new thread can start
+    native_tests: []
+  - id: SCN-125
+    title: A follow-up survives provider process and workbench restart
+    kind: example
+    given:
+    - A discussion has a persisted Codex thread with a validated read-only boundary
+    when:
+    - The workbench reopens and the user posts a follow-up and selects Ask
+    then:
+    - The same provider thread resumes with only new human content and current grounding
+    - The immutable discussion capture remains complete and source stays unchanged
+    native_tests: []
+
 references:
   code: []
   native_tests: []

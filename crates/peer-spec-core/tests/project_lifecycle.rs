@@ -246,7 +246,7 @@ fn migration_from_v4_keeps_catalog_conversation_evidence_and_a_verified_backup()
         .unwrap();
     drop(app);
     let database = fixture.database();
-    database.execute_batch("DROP TABLE source_identity_bindings; DROP TABLE creation_identity_bindings; ALTER TABLE projects DROP COLUMN opened; ALTER TABLE projects DROP COLUMN catalog_generation; PRAGMA user_version=4;").unwrap();
+    database.execute_batch("DROP TABLE deleted_drafts; DROP TABLE discussion_deletions; DROP TABLE agent_reservations; DROP TABLE agent_admissions; DROP TABLE source_reservations; DROP TABLE source_operations; DROP TABLE proposal_conflicts; DROP TABLE agent_result_receipts; DROP TABLE proposals; DROP TABLE agent_question_drafts; DROP TABLE agent_answers; DROP TABLE agent_runs; DROP TABLE agent_captures; DROP TABLE agent_continuity; DROP TABLE agent_contexts; DROP TABLE agent_settings; DROP TABLE discussion_reattachments; DROP TABLE conversation_anchors; ALTER TABLE drafts DROP COLUMN scope; ALTER TABLE conversations DROP COLUMN scope; ALTER TABLE conversations DROP COLUMN read_message_version; DROP TABLE source_identity_bindings; DROP TABLE creation_identity_bindings; ALTER TABLE projects DROP COLUMN opened; ALTER TABLE projects DROP COLUMN catalog_generation; PRAGMA user_version=4;").unwrap();
     drop(database);
 
     let upgraded = fixture.app();
@@ -287,7 +287,7 @@ fn migration_from_v4_keeps_catalog_conversation_evidence_and_a_verified_backup()
         database
             .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
-        6
+        14
     );
     assert!(
         database
@@ -295,7 +295,7 @@ fn migration_from_v4_keeps_catalog_conversation_evidence_and_a_verified_backup()
             .unwrap()
     );
     drop(upgraded);
-    database.pragma_update(None, "user_version", 7).unwrap();
+    database.pragma_update(None, "user_version", 999).unwrap();
     assert!(matches!(
         Workbench::new(&fixture.path("state")),
         Err(WorkbenchError::Storage(_))
@@ -304,7 +304,7 @@ fn migration_from_v4_keeps_catalog_conversation_evidence_and_a_verified_backup()
         database
             .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
-        7
+        999
     );
 }
 

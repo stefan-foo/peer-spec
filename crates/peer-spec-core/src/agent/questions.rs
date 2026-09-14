@@ -1,0 +1,318 @@
+//! Durable clarification metadata, versioned drafts and explicit answer admission.
+//! Provider delivery remains in the run worker; saving or reading input never starts that worker.
+use super::{
+    AgentAnswer, AgentQuestionDraft, AgentQuestionRequest, AgentRun, AgentRunStatus, persistence,
+    runner,
+};
+use crate::{Workbench, WorkbenchError, storage::Store};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::HashSet;
+
+#[cfg(test)]
+mod tests;
+
+pub(crate) fn upgrade(store: &Store) -> Result<(), WorkbenchError> {
+    let transaction = store.connection.unchecked_transaction()?;
+    transaction.execute_batch(
+        "ALTER TABLE agent_answers ADD COLUMN admission_id TEXT;
+        CREATE TABLE agent_question_drafts (
+        ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id TEXT NOT NULL REFERENCES agent_runs(id), request_id TEXT NOT NULL,
+        request TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0 CHECK(revision>=0),
+        answers TEXT NOT NULL, UNIQUE(run_id,request_id));",
+    )?;
+    let mut query = transaction.prepare("SELECT snapshot FROM agent_runs ORDER BY ordinal")?;
+    let snapshots = query
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(query);
+    for snapshot in snapshots {
+        let run: AgentRun = serde_json::from_str(&snapshot)?;
+        if run.question_request.is_some() {
+            record(&transaction, &run)?;
+        }
+    }
+    transaction.pragma_update(None, "user_version", 9)?;
+    transaction.commit()?;
+    Ok(())
+}
+
+/// Publishes metadata with the WaitingForAnswers snapshot in the caller's transaction.
+pub(super) fn record(connection: &Connection, run: &AgentRun) -> Result<(), WorkbenchError> {
+    let request = run.question_request.as_ref().ok_or_else(|| {
+        WorkbenchError::InvalidInput("The run has no clarification request.".into())
+    })?;
+    validate_request(request)?;
+    let count: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM agent_question_drafts WHERE run_id=?1",
+        [&run.run_id],
+        |r| r.get(0),
+    )?;
+    if count >= 100 {
+        return Err(WorkbenchError::Limit(
+            "A turn is limited to 100 clarification requests.".into(),
+        ));
+    }
+    let answers =
+        submitted_answers(connection, &run.run_id, &request.request_id)?.unwrap_or_default();
+    validate_draft(request, &answers)?;
+    connection.execute(
+        "INSERT INTO agent_question_drafts(run_id,request_id,request,answers) VALUES(?1,?2,?3,?4)",
+        params![
+            run.run_id,
+            request.request_id,
+            serde_json::to_string(request)?,
+            serde_json::to_string(&answers)?
+        ],
+    )?;
+    Ok(())
+}
+
+pub(super) fn submitted_answers(
+    connection: &Connection,
+    run_id: &str,
+    request_id: &str,
+) -> Result<Option<Vec<AgentAnswer>>, WorkbenchError> {
+    connection
+        .query_row(
+            "SELECT answers FROM agent_answers WHERE run_id=?1 AND request_id=?2",
+            params![run_id, request_id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .map(|value| serde_json::from_str(&value).map_err(Into::into))
+        .transpose()
+}
+
+/// A rolled-back queued command cannot borrow a later retry's committed receipt.
+pub(super) fn admitted_answers(
+    connection: &Connection,
+    run_id: &str,
+    request_id: &str,
+    admission_id: &str,
+) -> Result<Option<Vec<AgentAnswer>>, WorkbenchError> {
+    connection.query_row(
+        "SELECT answers FROM agent_answers WHERE run_id=?1 AND request_id=?2 AND admission_id=?3",
+        params![run_id, request_id, admission_id], |r| r.get::<_, String>(0),
+    ).optional()?.map(|value| serde_json::from_str(&value).map_err(Into::into)).transpose()
+}
+
+fn load(
+    connection: &Connection,
+    run_id: &str,
+    request_id: &str,
+) -> Result<AgentQuestionDraft, WorkbenchError> {
+    let row = connection.query_row("SELECT request,revision,answers FROM agent_question_drafts WHERE run_id=?1 AND request_id=?2",
+        params![run_id,request_id], |r| Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).optional()?
+        .ok_or_else(|| WorkbenchError::Unavailable("This clarification draft is unavailable.".into()))?;
+    Ok(AgentQuestionDraft {
+        run_id: run_id.into(),
+        request: serde_json::from_str(&row.0)?,
+        revision: row.1,
+        answers: serde_json::from_str(&row.2)?,
+        submitted: submitted_answers(connection, run_id, request_id)?.is_some(),
+    })
+}
+
+fn validate_draft(
+    request: &AgentQuestionRequest,
+    answers: &[AgentAnswer],
+) -> Result<(), WorkbenchError> {
+    let mut ids = HashSet::new();
+    if answers.len() > request.questions.len()
+        || answers.iter().any(|answer| {
+            !ids.insert(&answer.question_id)
+                || !request.questions.iter().any(|q| q.id == answer.question_id)
+                || answer.answers.len() > 8
+                || answer.answers.iter().any(|text| text.len() > 64 * 1024)
+        })
+    {
+        return Err(WorkbenchError::InvalidInput(
+            "Answers must name this request's questions and stay within their text limits.".into(),
+        ));
+    }
+    if answers
+        .iter()
+        .flat_map(|a| &a.answers)
+        .map(String::len)
+        .sum::<usize>()
+        > 256 * 1024
+    {
+        return Err(WorkbenchError::Limit(
+            "Clarification answers are limited to 256 KiB.".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_request(request: &AgentQuestionRequest) -> Result<(), WorkbenchError> {
+    let mut ids = HashSet::new();
+    if request.request_id.is_empty()
+        || request.request_id.len() > 4096
+        || request.questions.is_empty()
+        || request.questions.len() > 3
+        || request.questions.iter().any(|q| {
+            let mut labels = HashSet::new();
+            !ids.insert(&q.id)
+                || q.id.is_empty()
+                || q.id.len() > 1024
+                || q.is_secret
+                || q.question.trim().is_empty()
+                || q.question.len() > 8192
+                || q.header.len() > 256
+                || q.options.len() > 8
+                || q.options.iter().any(|o| {
+                    o.label.trim().is_empty()
+                        || !labels.insert(&o.label)
+                        || o.label.len() > 1024
+                        || o.description.len() > 8192
+                })
+        })
+    {
+        return Err(WorkbenchError::InvalidInput(
+            "Clarification metadata is invalid or exceeds its bounds.".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_answers(
+    run: &AgentRun,
+    request_id: &str,
+    answers: &[AgentAnswer],
+) -> Result<(), WorkbenchError> {
+    let request = run
+        .question_request
+        .as_ref()
+        .filter(|q| q.request_id == request_id && run.status == AgentRunStatus::WaitingForAnswers)
+        .ok_or_else(|| {
+            WorkbenchError::Conflict(
+                "This clarification request has expired or belongs to another turn.".into(),
+            )
+        })?;
+    validate_draft(request, answers)?;
+    if answers.len() != request.questions.len()
+        || answers
+            .iter()
+            .any(|a| a.answers.is_empty() || a.answers.iter().any(|text| text.trim().is_empty()))
+    {
+        return Err(WorkbenchError::InvalidInput(
+            "Explicit nonempty answers are required for every current question.".into(),
+        ));
+    }
+    Ok(())
+}
+
+impl Workbench {
+    /// Returns the latest retained question, including an unsent draft from a stopped or interrupted run.
+    pub fn latest_agent_question_draft(
+        &self,
+        run_id: &str,
+    ) -> Result<Option<AgentQuestionDraft>, WorkbenchError> {
+        let state = self.state()?;
+        persistence::load(&state.store.connection, run_id)?
+            .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
+        let id = state.store.connection.query_row("SELECT request_id FROM agent_question_drafts WHERE run_id=?1 ORDER BY ordinal DESC LIMIT 1",
+            [run_id], |r| r.get::<_,String>(0)).optional()?;
+        id.map(|id| load(&state.store.connection, run_id, &id))
+            .transpose()
+    }
+
+    pub fn read_agent_question_draft(
+        &self,
+        run_id: &str,
+        request_id: &str,
+    ) -> Result<AgentQuestionDraft, WorkbenchError> {
+        load(&self.state()?.store.connection, run_id, request_id)
+    }
+
+    /// Saves incomplete local input by revision, independently of provider liveness. Submitted input is immutable.
+    pub fn save_agent_question_draft(
+        &self,
+        run_id: &str,
+        request_id: &str,
+        expected_revision: i64,
+        mut answers: Vec<AgentAnswer>,
+    ) -> Result<AgentQuestionDraft, WorkbenchError> {
+        let state = self.state()?;
+        let transaction = state.store.connection.unchecked_transaction()?;
+        let run = persistence::load(&transaction, run_id)?
+            .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
+        crate::conversations::deletion::require_live(&transaction, &run.conversation_id)?;
+        let draft = load(&transaction, run_id, request_id)?;
+        validate_draft(&draft.request, &answers)?;
+        answers.sort_by(|a, b| a.question_id.cmp(&b.question_id));
+        if draft.submitted || draft.revision != expected_revision {
+            return Err(WorkbenchError::Conflict("The question draft changed or its answers were already submitted. Your input remains local.".into()));
+        }
+        if draft.answers != answers {
+            let revision = draft.revision.checked_add(1).ok_or_else(|| {
+                WorkbenchError::Limit("Question draft version overflowed.".into())
+            })?;
+            transaction.execute("UPDATE agent_question_drafts SET revision=?3,answers=?4 WHERE run_id=?1 AND request_id=?2",
+                params![run_id,request_id,revision,serde_json::to_string(&answers)?])?;
+        }
+        let saved = load(&transaction, run_id, request_id)?;
+        transaction.commit()?;
+        Ok(saved)
+    }
+
+    /// Equal retries acknowledge the admitted payload; they never enqueue it again or restart a provider.
+    pub fn answer_agent_questions(
+        &self,
+        run_id: &str,
+        request_id: &str,
+        expected_draft_revision: i64,
+    ) -> Result<(), WorkbenchError> {
+        let state = self.state()?;
+        let saved_run = persistence::load(&state.store.connection, run_id)?
+            .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
+        crate::conversations::deletion::require_live(
+            &state.store.connection,
+            &saved_run.conversation_id,
+        )?;
+        let draft = load(&state.store.connection, run_id, request_id)?;
+        if draft.revision != expected_draft_revision {
+            return Err(WorkbenchError::Conflict(
+                "The displayed answers changed. Review the saved draft before submitting.".into(),
+            ));
+        }
+        let answers = draft.answers;
+        if let Some(previous) = submitted_answers(&state.store.connection, run_id, request_id)? {
+            return if previous == answers {
+                Ok(())
+            } else {
+                Err(WorkbenchError::Conflict(
+                    "Different answers were already submitted for this question.".into(),
+                ))
+            };
+        }
+        let run = persistence::load(&state.store.connection, run_id)?
+            .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
+        validate_answers(&run, request_id, &answers)?;
+        let active = self.agents.active.lock().map_err(|_| {
+            WorkbenchError::Unavailable("Agent lifecycle state is unavailable.".into())
+        })?;
+        let worker = active
+            .get(run_id)
+            .filter(|r| !r.worker.is_finished())
+            .ok_or_else(|| {
+                WorkbenchError::Conflict("This question no longer has a live provider turn.".into())
+            })?;
+        let admission_id = uuid::Uuid::new_v4().to_string();
+        let transaction = state.store.connection.unchecked_transaction()?;
+        transaction.execute(
+            "INSERT INTO agent_answers(run_id,request_id,answers,admission_id) VALUES(?1,?2,?3,?4)",
+            params![
+                run_id,
+                request_id,
+                serde_json::to_string(&answers)?,
+                admission_id
+            ],
+        )?;
+        worker.commands.try_send(runner::Command::Answers { request_id: request_id.into(), admission_id })
+            .map_err(|_| WorkbenchError::Conflict("This response could not be queued. Your input is retained; recheck the live request.".into()))?;
+        transaction.commit()?;
+        Ok(())
+    }
+}
