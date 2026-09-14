@@ -1,6 +1,6 @@
 //! Catalog discovery and filtering. Only configured roots are enumerated; queries use cached values.
 use crate::{cancellation::Cancellation, domain::*, files, storage::Store};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use std::path::Path;
 use unicode_casefold::UnicodeCaseFold;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
@@ -134,48 +134,6 @@ pub(crate) fn register_spec(
         WorkbenchError::InvalidInput("Choose a named specification folder.".into())
     })?;
     store.connection.execute("INSERT INTO specifications(id,identity,project_id,path,title,relative_path,available) VALUES(?1,?2,?3,?4,?5,?6,1)",params![id,folder_identity,project_id,files::path_string(path)?,title,relative])?;
-    Ok(id)
-}
-pub(crate) fn add_project(
-    store: &Store,
-    path: &str,
-    label: &str,
-) -> Result<String, WorkbenchError> {
-    let (path, identity) = files::canonical_directory(Path::new(path))?;
-    let path_text = files::path_string(&path)?;
-    if let Some((id, recorded_path)) = store
-        .connection
-        .query_row(
-            "SELECT id,path FROM projects WHERE identity=?",
-            [&identity],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-        )
-        .optional()?
-    {
-        if recorded_path != path_text {
-            store.connection.execute(
-                "UPDATE projects SET path=?1 WHERE id=?2",
-                params![path_text, id],
-            )?;
-        }
-        return Ok(id);
-    }
-    let count: i64 = store
-        .connection
-        .query_row("SELECT count(*) FROM projects", [], |r| r.get(0))?;
-    if count >= 100 {
-        return Err(WorkbenchError::Limit(
-            "The catalog supports up to 100 projects.".into(),
-        ));
-    }
-    let label = label.trim();
-    if label.is_empty() {
-        return Err(WorkbenchError::InvalidInput(
-            "Give the project a name.".into(),
-        ));
-    }
-    let id = uuid::Uuid::new_v4().to_string();
-    store.connection.execute("INSERT INTO projects(id,identity,path,label,roots,ordinal) VALUES(?1,?2,?3,?4,?5,COALESCE((SELECT MAX(ordinal)+1 FROM projects),0))",params![id,identity,path_text,label,"[\".specs\",\"specs\"]"])?;
     Ok(id)
 }
 /// A completed discovery pass that has not changed durable catalog state yet.
@@ -333,6 +291,7 @@ pub(crate) fn publish_project_scan(
 ) -> Result<(), WorkbenchError> {
     cancellation.check()?;
     let transaction = store.connection.unchecked_transaction()?;
+    crate::projects::require_generation(store, &project.id, project.catalog_generation)?;
     if !scan.project_available {
         let expected = store.project_identity(&project.id)?;
         if files::open_root(Path::new(&project.path), Some(&expected)).is_ok() {
@@ -434,7 +393,9 @@ mod tests {
         )
         .unwrap();
         let store = Store::open(&directory.join("data")).unwrap();
-        let id = add_project(&store, project_path.to_str().unwrap(), "Project").unwrap();
+        let id =
+            crate::projects::register_project(&store, project_path.to_str().unwrap(), "Project")
+                .unwrap();
         let expected = store.project_identity(&id).unwrap();
         let project = store.catalog().unwrap().projects.remove(0);
         let cancellation = Cancellation::new();
