@@ -1,5 +1,6 @@
 //! Peer Spec's reusable workbench: catalog, exact files, persistence and document presentation.
 //! Native clients own view state. Serialized commands own all durable/catalog state in this crate.
+pub mod agent;
 pub mod anchors;
 mod cancellation;
 mod catalog;
@@ -11,27 +12,31 @@ mod files;
 mod identity_migration;
 mod projects;
 mod reader;
+pub mod review;
 mod storage;
 pub use cancellation::Cancellation;
 pub use domain::*;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// A local workbench owns one serialized SQLite writer and the in-memory catalog used for filtering.
 pub struct Workbench {
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
+    agents: agent::AgentRuntime,
 }
 /// State never leaves the command boundary; native clients receive independent value snapshots.
-struct State {
+pub(crate) struct State {
     store: storage::Store,
     catalog: CatalogSnapshot,
     creation_previews: HashMap<String, creation::PreparedCreation>,
+    pub(crate) transient_drafts: HashMap<String, conversations::TransientDraft>,
 }
 impl Workbench {
     /// Opens application-owned storage without starting a provider, network service or source scan.
     pub fn new(data_directory: &str) -> Result<Self, WorkbenchError> {
         let store = storage::Store::open(Path::new(data_directory))?;
+        review::recover(&store)?;
         let initial = store.retained_catalog()?;
         let mut warnings = Vec::new();
         for project in &initial.projects {
@@ -46,14 +51,16 @@ impl Workbench {
             }
         }
         Ok(Self {
-            state: Mutex::new(State {
+            state: Arc::new(Mutex::new(State {
                 store,
                 catalog,
                 creation_previews: HashMap::new(),
-            }),
+                transient_drafts: HashMap::new(),
+            })),
+            agents: agent::AgentRuntime::default(),
         })
     }
-    fn state(&self) -> Result<MutexGuard<'_, State>, WorkbenchError> {
+    pub(crate) fn state(&self) -> Result<MutexGuard<'_, State>, WorkbenchError> {
         self.state.lock().map_err(|_| {
             WorkbenchError::RecoveryRequired(
                 "An interrupted core operation requires restarting the workbench.".into(),
@@ -273,9 +280,12 @@ impl Workbench {
         cancellation: &Cancellation,
     ) -> Result<anchors::SourceSnapshot, WorkbenchError> {
         cancellation.check()?;
-        if !matches!(files::kind(relative_path), DocumentKind::Markdown) {
+        if !matches!(
+            files::kind(relative_path),
+            DocumentKind::Markdown | DocumentKind::SourceText
+        ) {
             return Err(WorkbenchError::InvalidInput(
-                "Discussion anchors require a supported Markdown source file.".into(),
+                "Discussion anchors require a supported Markdown, JSON or YAML source file.".into(),
             ));
         }
         let (row, expected) = {
@@ -301,6 +311,13 @@ impl Workbench {
             files::TEXT_LIMIT,
             cancellation,
         )?;
+        if matches!(files::kind(relative_path), DocumentKind::SourceText)
+            && verified.bytes.contains(&0)
+        {
+            return Err(WorkbenchError::InvalidEncoding(
+                "Binary null bytes cannot be used as configuration source text.".into(),
+            ));
+        }
         let revision = files::digest(&verified.bytes);
         anchors::SourceSnapshot::verified(
             relative_path,

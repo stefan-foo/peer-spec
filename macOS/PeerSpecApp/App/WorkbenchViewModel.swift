@@ -8,23 +8,6 @@ enum CatalogSelection: Hashable {
     case document(specificationID: String, relativePath: String)
 }
 
-/// Selects the catalog field searched by the Rust workbench.
-enum CatalogSearchScope: String, CaseIterable, Identifiable {
-    case all = "All"
-    case projects = "Projects"
-    case specifications = "Specifications"
-
-    var id: Self { self }
-
-    var coreValue: SearchScope {
-        switch self {
-        case .all: .all
-        case .projects: .projects
-        case .specifications: .specifications
-        }
-    }
-}
-
 /// Selects formatted reading or exact saved source for the active document.
 enum ReaderMode: String, CaseIterable, Identifiable {
     case read = "Read"
@@ -158,6 +141,7 @@ final class WorkbenchViewModel: ObservableObject {
     @Published private(set) var documents: [DocumentEntry] = []
     @Published var selectedDocumentPath: String?
     @Published private(set) var documentSnapshot: DocumentSnapshot?
+    @Published private(set) var documentChangedOnDisk = false
     @Published private(set) var selectedAsset: AssetData?
     @Published private(set) var isLoadingCatalog = false
     @Published private(set) var isLoadingDocuments = false
@@ -165,15 +149,20 @@ final class WorkbenchViewModel: ObservableObject {
     @Published private(set) var catalogFailure: String?
     @Published private(set) var documentFailure: String?
     @Published var query = ""
-    @Published var searchScope: CatalogSearchScope = .all
+    @Published private(set) var isCatalogSearchVisible = false
+    @Published private(set) var catalogSearchActivationID: UInt64 = 0
+    @Published var isStartingInlineDiscussion = false
     @Published var readerMode: ReaderMode = .read
+    @Published private(set) var readerZoom: CGFloat = 1
     @Published var expandedProjectIDs: Set<String> = []
     @Published var expandedSpecificationIDs: Set<String> = []
     @Published var isOutlineVisible = false
+    @Published var discussionRevealID: UUID?
     @Published var requestedOutline: OutlineRequest?
     @Published var alert: WorkbenchAlert?
 
     @Published var isShowingAddProject = false
+    @Published var isShowingArchive = false
     @Published var addProjectDraft = AddProjectDraft()
     @Published var addProjectFailure: String?
     @Published private(set) var isAddingProject = false
@@ -194,8 +183,14 @@ final class WorkbenchViewModel: ObservableObject {
     @Published private(set) var isCreatingSpecification = false
 
     @Published private(set) var conversations: ConversationWorkspace?
+    /// Identifies the one inline thread currently presented over the reader.
+    @Published private(set) var focusedDiscussionID: String?
+    /// A current renderer rectangle used only for native inline presentation placement.
+    @Published private(set) var focusedDiscussionGeometry: RenderedDiscussionGeometry?
     @Published var isChatVisible = false
-    private var workbench: Workbench?
+    @Published var discussionToReattach: ConversationSession?
+    @Published var sourceReveal: SourceRevealRequest?
+    private(set) var workbench: Workbench?
     private let dataDirectoryPath: String?
     private var isStarting = false
     private var isOpeningSpecification = false
@@ -270,6 +265,12 @@ final class WorkbenchViewModel: ObservableObject {
         return documents.first { $0.relativePath == selectedDocumentPath }
     }
 
+    /// Resolves the current native inline presentation from the retained workspace identity.
+    var focusedDiscussion: ConversationSession? {
+        guard let focusedDiscussionID else { return nil }
+        return conversations?.sessions[focusedDiscussionID]
+    }
+
     var canStartCreation: Bool {
         catalog?.projects.contains(where: { !$0.roots.isEmpty }) == true
     }
@@ -292,9 +293,20 @@ final class WorkbenchViewModel: ObservableObject {
             let startedWorkbench = try await Workbench(dataDirectory: dataDirectoryPath)
             try Task.checkCancellation()
             workbench = startedWorkbench
-            conversations = ConversationWorkspace(workbench: startedWorkbench)
+            conversations = ConversationWorkspace(workbench: startedWorkbench) { [weak self] specificationID, relativePaths in
+                self?.reloadAcceptedSource(specificationID: specificationID, relativePaths: relativePaths)
+            } didDelete: { [weak self] session in
+                guard let self else { return }
+                if self.focusedDiscussionID == session.id { self.dismissFocusedDiscussion() }
+                if self.discussionToReattach?.id == session.id { self.discussionToReattach = nil }
+            }
+            await conversations?.agentSettings.loadConfiguration()
+            // Provider discovery is setup only: it validates the configured executable and model
+            // availability without creating a conversation or starting an agent turn.
+            conversations?.agentSettings.discover()
             await reloadCatalog()
             await refreshRegisteredProjects()
+            await refreshStandaloneSpecifications()
         } catch is CancellationError {
             return
         } catch {
@@ -326,9 +338,16 @@ final class WorkbenchViewModel: ObservableObject {
         scheduleFilter()
     }
 
-    func setSearchScope(_ value: CatalogSearchScope) {
-        searchScope = value
-        scheduleFilter()
+    /// Reveals catalog filtering without altering the selected project, specification, document or draft.
+    func activateCatalogSearch() {
+        isCatalogSearchVisible = true
+        catalogSearchActivationID &+= 1
+    }
+
+    /// Clears the transient catalog filter and returns the sidebar to its normal tree state.
+    func dismissCatalogSearch() {
+        isCatalogSearchVisible = false
+        setSearchQuery("")
     }
 
     func select(_ newSelection: CatalogSelection?) {
@@ -341,8 +360,16 @@ final class WorkbenchViewModel: ObservableObject {
         }
         guard selection != newSelection else { return }
         let previousSpecificationID = selectedSpecification?.id
+        let nextSpecificationID: String?
+        switch newSelection {
+        case let .specification(id), let .document(id, _): nextSpecificationID = id
+        case .project, .none: nextSpecificationID = nil
+        }
+        if previousSpecificationID != nextSpecificationID {
+            focusedDiscussionID = nil
+            focusedDiscussionGeometry = nil
+        }
         selection = newSelection
-        standaloneSpecificationWatch.replaceSpecification(selectedSpecification)
         requestedOutline = nil
         switch newSelection {
         case let .specification(id):
@@ -366,12 +393,33 @@ final class WorkbenchViewModel: ObservableObject {
             documentGeneration &+= 1
             documents = []
             selectedDocumentPath = nil
+            documentChangedOnDisk = false
             documentSnapshot = nil
             selectedAsset = nil
             documentFailure = nil
             isLoadingDocuments = false
             isLoadingDocument = false
         }
+    }
+
+    /// Opens the originating specification before reusing checked discussion navigation.
+    func openNotification(_ notification: AgentCompletionNotification) async {
+        guard let conversations, let session = conversations.sessions[notification.draftID],
+              session.saved.specificationId == notification.specificationID,
+              specification(id: notification.specificationID) != nil else {
+            alert = WorkbenchAlert(title: "Discussion Unavailable", message: "Reopen the discussion's project to view this notification.")
+            return
+        }
+        select(.specification(notification.specificationID))
+        await documentListTask?.value
+        guard selectedSpecification?.id == notification.specificationID else { return }
+        conversations.selectDiscussion(specificationID: notification.specificationID, draftID: session.id)
+        isChatVisible = true
+        if session.saved.scope == .inline, selectedSpecification?.available == true {
+            await openInlineDiscussion(session)
+        }
+        guard selectedSpecification?.id == notification.specificationID else { return }
+        conversations.markNotificationRead(notification.id)
     }
 
     func selectDocument(path: String?) {
@@ -381,7 +429,9 @@ final class WorkbenchViewModel: ObservableObject {
             expandedSpecificationIDs.insert(specification.id)
         }
         guard selectedDocumentPath != path else { return }
+        dismissFocusedDiscussion()
         selectedDocumentPath = path
+        documentChangedOnDisk = false
         documentSnapshot = nil
         selectedAsset = nil
         documentFailure = nil
@@ -410,6 +460,8 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     func setReaderMode(_ mode: ReaderMode) {
+        if selectedDocument?.kind == .sourceText, mode == .read { return }
+        if readerMode != mode { focusedDiscussionGeometry = nil }
         readerMode = mode
         guard let specification = selectedSpecification, let selectedDocumentPath else { return }
         readerModeByDocument[DocumentKey(
@@ -418,12 +470,48 @@ final class WorkbenchViewModel: ObservableObject {
         )] = mode
     }
 
+    /// Magnification changes presentation only; source offsets and document revisions remain unchanged.
+    func setReaderZoom(_ value: CGFloat) {
+        guard value.isFinite else { return }
+        readerZoom = min(4, max(0.5, value))
+    }
+
     func readingPosition(for key: DocumentKey, mode: ReaderMode) -> CGPoint {
         readingPositions[ReaderPositionKey(document: key, mode: mode)] ?? .zero
     }
 
     func setReadingPosition(_ position: CGPoint, for key: DocumentKey, mode: ReaderMode) {
         readingPositions[ReaderPositionKey(document: key, mode: mode)] = position
+    }
+
+    /// Loads retained discussion metadata only for the selected specification.
+    func loadDiscussions(specificationID: String) async {
+        guard selectedSpecification?.id == specificationID, let conversations else { return }
+        await conversations.load(specificationID: specificationID)
+        await conversations.loadDiscussionSummaries(specificationID: specificationID)
+        await conversations.refreshInlineAnchors(specificationID: specificationID)
+        objectWillChange.send()
+    }
+
+    /// Presents one retained thread without turning the document detail into a discussion list.
+    func focusDiscussion(
+        specificationID: String,
+        draftID: String,
+        geometry: RenderedDiscussionGeometry? = nil
+    ) {
+        guard selectedSpecification?.id == specificationID,
+              let conversations,
+              let session = conversations.sessions[draftID],
+              session.saved.specificationId == specificationID else { return }
+        conversations.selectDiscussion(specificationID: specificationID, draftID: draftID)
+        focusedDiscussionID = draftID
+        focusedDiscussionGeometry = geometry
+    }
+
+    /// Dismisses only the local inline presentation; the retained draft and thread remain available.
+    func dismissFocusedDiscussion() {
+        focusedDiscussionID = nil
+        focusedDiscussionGeometry = nil
     }
 
     func showAddProject() {
@@ -471,13 +559,17 @@ final class WorkbenchViewModel: ObservableObject {
               !(isShowingCreation && creationDraft.projectID == project.id) else {
             alert = WorkbenchAlert(
                 title: "Project Is in Use",
-                message: "Finish or dismiss the project or specification form, then choose Remove from Opened Projects again.",
+                message: "Finish or dismiss the project or specification form, then choose Close Project again.",
                 dismissTitle: "Return to Work"
             )
             return false
         }
 
         let specificationIDs = Set(currentProject.specifications.map(\.id))
+        guard !conversations.hasActiveAgentRuns(specificationIDs: specificationIDs) else {
+            alert = WorkbenchAlert(title: "Codex Is Still Working", message: "Open this project's discussion and stop or finish its Codex turn before closing the project.")
+            return false
+        }
         removingProjectIDs.insert(project.id)
         invalidateCatalogRequests()
         refreshTasks[project.id]?.cancel()
@@ -492,7 +584,7 @@ final class WorkbenchViewModel: ObservableObject {
         guard await conversations.prepareToRemove(specificationIDs: specificationIDs) else {
             alert = WorkbenchAlert(
                 title: "Project Has Unsaved Work",
-                message: "Return to the affected chat to save or cancel its correction, retry an unsaved draft, or confirm its pending message. Then choose Remove from Opened Projects again. Your input has been retained.",
+                message: "Return to the affected chat to save or cancel its correction, retry an unsaved draft, or confirm its pending message. Then choose Close Project again. Your input has been retained.",
                 dismissTitle: "Return to Work"
             )
             return false
@@ -744,19 +836,6 @@ final class WorkbenchViewModel: ObservableObject {
         refreshProjectAfterFileEvent(projectID: projectID)
     }
 
-    func startSourceDiscussion(snapshot: DocumentSnapshot, range: NSRange) {
-        guard range.location != NSNotFound, range.length > 0, let conversations else { return }
-        let specificationID = snapshot.specificationId
-        Task {
-            if let draftID = await conversations.newDiscussion(snapshot: snapshot, range: range) {
-                conversations.selectedDraftIDs[specificationID] = draftID
-                if selectedSpecification?.id == specificationID { isChatVisible = true }
-            } else if let failure = conversations.failure {
-                alert = WorkbenchAlert(title: "Discussion Not Created", message: failure)
-            }
-        }
-    }
-
     func requestOutline(_ entry: OutlineEntry) {
         guard documentSnapshot?.outline.contains(where: { $0.anchor == entry.anchor }) == true else {
             alert = WorkbenchAlert(
@@ -828,9 +907,9 @@ final class WorkbenchViewModel: ObservableObject {
             .filter { !removingProjectIDs.contains($0.id) }
             .flatMap(\.specifications).map(\.id) + snapshot.standaloneSpecs.map(\.id))
         conversations?.resumeOpenedSpecifications(openedSpecificationIDs)
-        standaloneSpecificationWatch.replaceSpecification(selectedSpecification)
+        standaloneSpecificationWatch.replaceSpecifications(snapshot.standaloneSpecs)
         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            visibleCatalog = snapshot
+            visibleCatalog = snapshot.currentSpecifications
         } else {
             visibleCatalog = nil
             scheduleFilter()
@@ -851,20 +930,19 @@ final class WorkbenchViewModel: ObservableObject {
         catalogGeneration &+= 1
         let generation = catalogGeneration
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            visibleCatalog = catalog
+            visibleCatalog = catalog?.currentSpecifications
             isLoadingCatalog = false
             return
         }
         guard let workbench else { return }
         let query = query
-        let scope = searchScope.coreValue
         isLoadingCatalog = true
         searchTask = Task {
             do {
                 try await Task.sleep(for: .milliseconds(100))
-                let filtered = try await workbench.filterCatalog(query: query, scope: scope)
+                let filtered = try await workbench.filterCatalog(query: query, scope: .all)
                 guard generation == catalogGeneration, !Task.isCancelled else { return }
-                visibleCatalog = filtered
+                visibleCatalog = filtered.currentSpecifications
                 catalogFailure = nil
                 isLoadingCatalog = false
             } catch is CancellationError {
@@ -881,6 +959,69 @@ final class WorkbenchViewModel: ObservableObject {
         }
     }
 
+    /// Reconciles discovery without replacing the reader's captured bytes or its live draft.
+    /// Only the displayed file's revision determines whether an explicit reload is offered.
+    private func reconcileOpenDocuments(specificationID: String) async {
+        guard let workbench, selectedSpecification?.id == specificationID else { return }
+        guard selectedSpecification?.available == true else {
+            loadDocuments(specificationID: specificationID)
+            return
+        }
+        guard let path = selectedDocumentPath,
+              let displayedRevision = documentSnapshot?.revision ?? selectedAsset?.revision else {
+            loadDocuments(specificationID: specificationID)
+            return
+        }
+        let generation = documentGeneration
+        do {
+            let entries = try await workbench.listDocuments(specificationId: specificationID)
+            guard generation == documentGeneration, selectedSpecification?.id == specificationID,
+                  !Task.isCancelled else { return }
+            documents = entries
+            guard let entry = entries.first(where: { $0.relativePath == path }) else {
+                loadDocuments(specificationID: specificationID)
+                return
+            }
+            let revision: String
+            switch entry.kind {
+            case .markdown, .sourceText:
+                revision = try await workbench.readDocument(
+                    specificationId: specificationID, relativePath: path).revision
+            case .image:
+                revision = try await workbench.readAsset(
+                    specificationId: specificationID, relativePath: path).revision
+            case .unsupported:
+                return
+            }
+            guard generation == documentGeneration, !Task.isCancelled else { return }
+            documentChangedOnDisk = revision != displayedRevision
+        } catch is CancellationError {
+            return
+        } catch {
+            guard generation == documentGeneration, !Task.isCancelled else { return }
+            if case WorkbenchError.NotFound = error {
+                reconcileMissingSource(specificationID: specificationID)
+            } else {
+                alert = WorkbenchAlert(title: "Document Check Failed", message: Self.describe(error))
+            }
+        }
+    }
+
+    /// Accepted proposals replace only affected reader content; unrelated reading state stays intact.
+    func reloadAcceptedSource(specificationID: String, relativePaths: Set<String>) {
+        guard selectedSpecification?.id == specificationID else { return }
+        if let path = selectedDocumentPath, relativePaths.contains(path) {
+            loadDocument(specificationID: specificationID, relativePath: path)
+        }
+        Task { await self.loadDiscussions(specificationID: specificationID) }
+    }
+
+    /// Explicitly adopts current disk content; shared discussion sessions retain unsent input.
+    func reloadOpenDocument() {
+        guard let specification = selectedSpecification, let path = selectedDocumentPath else { return }
+        loadDocument(specificationID: specification.id, relativePath: path)
+    }
+
     private func loadDocuments(specificationID: String) {
         documentListTask?.cancel()
         documentTask?.cancel()
@@ -889,11 +1030,13 @@ final class WorkbenchViewModel: ObservableObject {
         let generation = documentListGeneration
         documents = []
         selectedDocumentPath = selectedDocumentBySpecification[specificationID]
+        documentChangedOnDisk = false
         documentSnapshot = nil
         selectedAsset = nil
         documentFailure = nil
-        isLoadingDocuments = true
+        isLoadingDocuments = specification(id: specificationID)?.available == true
         isLoadingDocument = false
+        guard isLoadingDocuments else { return }
         guard let workbench else { return }
         documentListTask = Task {
             do {
@@ -905,18 +1048,23 @@ final class WorkbenchViewModel: ObservableObject {
                 if let preferred, entries.contains(where: { $0.relativePath == preferred }) {
                     selection = .document(specificationID: specificationID, relativePath: preferred)
                     activateDocument(specificationID: specificationID, relativePath: preferred)
-                } else if let preferred {
-                    selectedDocumentPath = preferred
-                    documentFailure = "The selected document is no longer available at \(preferred)."
                 } else if let first = entries.first {
+                    selectedDocumentPath = nil
                     selectDocument(path: first.relativePath)
+                } else {
+                    selectedDocumentPath = nil
                 }
             } catch is CancellationError {
                 return
             } catch {
                 guard generation == documentListGeneration else { return }
                 isLoadingDocuments = false
-                documentFailure = Self.describe(error)
+                if case WorkbenchError.NotFound = error {
+                    documentFailure = nil
+                    reconcileMissingSource(specificationID: specificationID)
+                } else {
+                    documentFailure = Self.describe(error)
+                }
             }
         }
     }
@@ -926,6 +1074,7 @@ final class WorkbenchViewModel: ObservableObject {
             return
         }
         selectedDocumentPath = relativePath
+        documentChangedOnDisk = false
         documentSnapshot = nil
         selectedAsset = nil
         documentFailure = nil
@@ -940,6 +1089,7 @@ final class WorkbenchViewModel: ObservableObject {
         documentTask?.cancel()
         documentGeneration &+= 1
         let generation = documentGeneration
+        documentChangedOnDisk = false
         documentSnapshot = nil
         selectedAsset = nil
         documentFailure = nil
@@ -956,13 +1106,14 @@ final class WorkbenchViewModel: ObservableObject {
                     )
                     guard generation == documentGeneration, !Task.isCancelled else { return }
                     selectedAsset = asset
-                case .markdown:
+                case .markdown, .sourceText:
                     let snapshot = try await workbench.readDocument(
                         specificationId: specificationID,
                         relativePath: relativePath
                     )
                     guard generation == documentGeneration, !Task.isCancelled else { return }
                     documentSnapshot = snapshot
+                    if entry?.kind == .sourceText { readerMode = .source }
                 case .unsupported, .none:
                     documentFailure = "This file type is not supported. Its path remains available in the document list."
                 }
@@ -970,7 +1121,12 @@ final class WorkbenchViewModel: ObservableObject {
                 return
             } catch {
                 guard generation == documentGeneration else { return }
-                documentFailure = Self.describe(error)
+                if case WorkbenchError.NotFound = error {
+                    documentFailure = nil
+                    reconcileMissingSource(specificationID: specificationID)
+                } else {
+                    documentFailure = Self.describe(error)
+                }
             }
             if generation == documentGeneration { isLoadingDocument = false }
         }
@@ -1033,7 +1189,7 @@ final class WorkbenchViewModel: ObservableObject {
                 if let selectedSpecification,
                    selectedSpecification.projectId == projectID {
                     let specificationID = selectedSpecification.id
-                    loadDocuments(specificationID: specificationID)
+                    await reconcileOpenDocuments(specificationID: specificationID)
                 }
             } catch is CancellationError {
                 return
@@ -1052,8 +1208,34 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     private func refreshStandaloneSpecificationAfterFileEvent(specificationID: String) {
-        guard selectedSpecification?.id == specificationID else { return }
-        loadDocuments(specificationID: specificationID)
+        Task { await refreshStandaloneSpecifications() }
+    }
+
+    private func refreshStandaloneSpecifications() async {
+        guard let workbench else { return }
+        let lifecycle = catalogLifecycle
+        do {
+            let snapshot = try await workbench.refreshStandaloneSpecifications()
+            guard lifecycle == catalogLifecycle, !Task.isCancelled else { return }
+            acceptCatalog(snapshot)
+            if let specification = selectedSpecification, specification.projectId == nil {
+                await reconcileOpenDocuments(specificationID: specification.id)
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            alert = WorkbenchAlert(title: "Specification Refresh Failed", message: Self.describe(error))
+        }
+    }
+
+    /// A removed source schedules catalog reconciliation; permission, encoding and storage errors stay visible.
+    private func reconcileMissingSource(specificationID: String) {
+        guard let specification = specification(id: specificationID) else { return }
+        if let projectID = specification.projectId {
+            startProjectRefresh(projectID: projectID)
+        } else {
+            Task { await refreshStandaloneSpecifications() }
+        }
     }
 
     private func project(id: String) -> ProjectRow? {
@@ -1072,7 +1254,7 @@ final class WorkbenchViewModel: ObservableObject {
             case let .InvalidInput(message), let .Unavailable(message),
                  let .Conflict(message), let .Limit(message),
                  let .Storage(message), let .Io(message),
-                 let .InvalidEncoding(message), let .RecoveryRequired(message):
+                 let .InvalidEncoding(message), let .RecoveryRequired(message), let .NotFound(message):
                 return message
             }
         }

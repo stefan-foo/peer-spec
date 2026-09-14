@@ -5,8 +5,13 @@ import SwiftUI
 @MainActor
 final class ConversationWorkspace: ObservableObject {
     private let workbench: Workbench
+    private let sourceDidChange: @MainActor (String, Set<String>) -> Void
+    private let didDelete: @MainActor (ConversationSession) -> Void
+    @Published private(set) var notifications: [AgentCompletionNotification] = []
+    let agentSettings: AgentSettings
     @Published private(set) var sessions: [String: ConversationSession] = [:]
     @Published private(set) var draftIDs: [String: [String]] = [:]
+    @Published private(set) var discussionSummaries: [String: Conversation] = [:]
     @Published var failure: String?
     @Published var selectedDraftIDs: [String: String] = [:]
     @Published private(set) var hasMoreDrafts: [String: Bool] = [:]
@@ -18,8 +23,53 @@ final class ConversationWorkspace: ObservableObject {
     @Published private(set) var suspendedSpecifications: Set<String> = []
     private var pendingCreations: [UUID: (specificationID: String, task: Task<String?, Never>)] = [:]
     private var loadGenerations: [String: UInt64] = [:]
+    private var discussionLoadGenerations: [String: UInt64] = [:]
+    private var deletingDraftIDs: Set<String> = []
 
-    init(workbench: Workbench) { self.workbench = workbench }
+    init(
+        workbench: Workbench,
+        sourceDidChange: @escaping @MainActor (String, Set<String>) -> Void = { _, _ in },
+        didDelete: @escaping @MainActor (ConversationSession) -> Void = { _ in }
+    ) {
+        self.workbench = workbench
+        self.sourceDidChange = sourceDidChange
+        self.didDelete = didDelete
+        agentSettings = AgentSettings(workbench: workbench)
+    }
+
+    var unreadNotificationCount: Int { notifications.filter { !$0.isRead }.count }
+
+    /// Records each confirmed completion once for this window's retained discussion sessions.
+    func recordCompletion(_ run: AgentRun, outcome: AgentActionOutcome, session: ConversationSession) {
+        guard run.status == .completed, run.conversationId == session.saved.conversationId,
+              run.specificationId == session.saved.specificationId,
+              sessions[session.id] === session, !notifications.contains(where: { $0.id == run.runId }) else { return }
+        notifications.insert(AgentCompletionNotification(
+            id: run.runId, draftID: session.id, specificationID: session.saved.specificationId,
+            title: session.title.isEmpty ? "Untitled discussion" : session.title,
+            detail: outcome.action.intent == .answer ? "Agent finished answering"
+                : outcome.proposal == nil ? "Agent finished · No changes suggested" : "Solution ready to review"
+        ), at: 0)
+    }
+
+    func markNotificationRead(_ id: String) {
+        guard let index = notifications.firstIndex(where: { $0.id == id }) else { return }
+        notifications[index].isRead = true
+    }
+
+    /// Reports live runs already represented by retained native discussions for project-close presentation.
+    func hasActiveAgentRuns(specificationIDs: Set<String>) -> Bool {
+        sessions.values.contains {
+            specificationIDs.contains($0.saved.specificationId) && $0.agent.hasActiveRun
+        }
+    }
+
+    /// Quitting is the only lifecycle path that deliberately stops active providers before draft flushing.
+    func stopActiveAgentRuns() async {
+        for session in sessions.values where session.agent.hasActiveRun {
+            await session.agent.stopAll()
+        }
+    }
 
     func prepareToClose() async -> Bool {
         isClosing = true
@@ -43,6 +93,10 @@ final class ConversationWorkspace: ObservableObject {
     /// Freezes every presentation before awaiting work that was already admitted.
     /// Failure leaves input intact; the caller restores editing with cancelRemoval.
     func prepareToRemove(specificationIDs: Set<String>) async -> Bool {
+        guard !hasActiveAgentRuns(specificationIDs: specificationIDs) else {
+            failure = "Stop this project's active Codex Ask before closing it."
+            return false
+        }
         suspendedSpecifications.formUnion(specificationIDs)
         for id in specificationIDs { loadGenerations[id, default: 0] &+= 1 }
         for session in sessions.values where specificationIDs.contains(session.saved.specificationId) {
@@ -68,7 +122,10 @@ final class ConversationWorkspace: ObservableObject {
     /// Retains draft and reading state while releasing affected native windows.
     func completeRemoval(specificationIDs: Set<String>) {
         let affectedIDs = sessions.values.filter { specificationIDs.contains($0.saved.specificationId) }.map(\.id)
-        for id in affectedIDs { detachedWindows[id]?.window.close() }
+        for id in affectedIDs {
+            detachedWindows[id]?.window.close()
+            sessions[id]?.review.closeWindow()
+        }
     }
 
     func resumeOpenedSpecifications(_ specificationIDs: Set<String>) {
@@ -99,7 +156,7 @@ final class ConversationWorkspace: ObservableObject {
             guard generation == loadGenerations[specificationID, default: 0],
                   !isClosing, !suspendedSpecifications.contains(specificationID) else { return }
             for draft in page where sessions[draft.id] == nil {
-                sessions[draft.id] = ConversationSession(workbench: workbench, draft: draft)
+                sessions[draft.id] = makeSession(draft)
             }
             let existing = draftIDs[specificationID] ?? []
             loadedSpecifications.insert(specificationID)
@@ -113,22 +170,218 @@ final class ConversationWorkspace: ObservableObject {
         }
     }
 
-    func newDiscussion(snapshot: DocumentSnapshot, range: NSRange) async -> String? {
+    /// Loads the bounded persisted thread summaries used for scope and state filtering.
+    func loadDiscussionSummaries(specificationID: String) async {
+        guard !isClosing, !suspendedSpecifications.contains(specificationID) else { return }
+        discussionLoadGenerations[specificationID, default: 0] &+= 1
+        let generation = discussionLoadGenerations[specificationID, default: 0]
+        do {
+            async let globals = workbench.listDiscussions(
+                specificationId: specificationID, scope: .global, after: 0
+            )
+            async let inlines = workbench.listDiscussions(
+                specificationId: specificationID, scope: .inline, after: 0
+            )
+            let (globalSummaries, inlineSummaries) = try await (globals, inlines)
+            let summaries = globalSummaries + inlineSummaries
+            guard generation == discussionLoadGenerations[specificationID, default: 0],
+                  !isClosing, !suspendedSpecifications.contains(specificationID) else { return }
+            for summary in summaries { discussionSummaries[summary.id] = summary }
+            failure = nil
+        } catch {
+            guard generation == discussionLoadGenerations[specificationID, default: 0] else { return }
+            failure = error.localizedDescription
+        }
+    }
+
+    /// Refreshes only immutable/current anchor metadata for loaded inline sessions.
+    func refreshInlineAnchors(specificationID: String) async {
+        for id in draftIDs[specificationID] ?? [] {
+            guard let session = sessions[id], session.saved.scope == .inline else { continue }
+            await session.loadAnchor()
+        }
+    }
+
+    func summary(for conversationID: String?) -> Conversation? {
+        guard let conversationID else { return nil }
+        return discussionSummaries[conversationID]
+    }
+
+    /// Selects one retained composer then acknowledges only its observed message version as read.
+    func selectDiscussion(specificationID: String, draftID: String) {
+        guard let session = sessions[draftID], session.saved.specificationId == specificationID else { return }
+        selectedDraftIDs[specificationID] = draftID
+        Task {
+            await session.loadMessages(after: session.pageAfter)
+            guard let observed = session.conversation else { return }
+            do {
+                let updated = try await workbench.markConversationRead(
+                    conversationId: observed.id, observedMessageVersion: observed.messageVersion
+                )
+                discussionSummaries[updated.id] = updated
+                failure = nil
+            } catch {
+                failure = error.localizedDescription
+            }
+        }
+    }
+
+    func newDiscussion(
+        snapshot: DocumentSnapshot,
+        range: NSRange,
+        kind: DiscussionAnchorKind = .passage
+    ) async -> String? {
         await createDraft(specificationID: snapshot.specificationId) { [workbench] in
-            try await workbench.startDiscussionDraft(
+            try await workbench.startInlineDiscussionDraft(
                 specificationId: snapshot.specificationId, draftId: UUID().uuidString,
                 relativePath: snapshot.relativePath, expectedRevision: snapshot.revision,
-                startUtf16: UInt64(range.location), endUtf16: UInt64(NSMaxRange(range))
+                startUtf16: UInt64(range.location), endUtf16: UInt64(NSMaxRange(range)), kind: kind
             )
         }
     }
 
-    func newChat(specificationID: String) async -> String? {
+    /// Creates an unsubmitted specification-wide discussion that gains its durable conversation on first message.
+    func newGlobalDiscussion(specificationID: String) async -> String? {
         await createDraft(specificationID: specificationID) { [workbench] in
             try await workbench.startChatDraft(
                 specificationId: specificationID, draftId: UUID().uuidString
             )
         }
+    }
+
+    /// Preserves the existing native entry point while global discussion naming is adopted by the navigator.
+    func newChat(specificationID: String) async -> String? {
+        await newGlobalDiscussion(specificationID: specificationID)
+    }
+
+    /// Drains one shared session before the core previews and token-checks its exact deletion scope.
+    func requestDeletion(of session: ConversationSession) {
+        guard sessions[session.id] === session,
+              !deletingDraftIDs.contains(session.id),
+              !isClosing,
+              !suspendedSpecifications.contains(session.saved.specificationId) else { return }
+        deletingDraftIDs.insert(session.id)
+        Task { [weak self, weak session] in
+            guard let self, let session else { return }
+            defer { self.deletingDraftIDs.remove(session.id) }
+            await self.delete(session)
+        }
+    }
+
+    private func delete(_ session: ConversationSession) async {
+        guard sessions[session.id] === session else { return }
+        let specificationID = session.saved.specificationId
+        let affected = deletionSessions(for: session)
+        guard !affected.contains(where: { $0.agent.hasActiveRun }) else {
+            reportDeletionFailure("Stop this discussion's active Codex Ask before deleting it.", to: session)
+            return
+        }
+        affected.forEach { $0.beginClosing() }
+        for affectedSession in affected {
+            guard await affectedSession.prepareToClose() else {
+                affected.forEach { $0.cancelClose() }
+                reportDeletionFailure("Discussion changes could not be saved. Delete was cancelled.", to: affectedSession)
+                return
+            }
+        }
+        guard sessions[session.id] === session else { return }
+        guard !affected.contains(where: { $0.agent.hasActiveRun }) else {
+            affected.forEach { $0.cancelClose() }
+            reportDeletionFailure("Stop this discussion's active Codex Ask before deleting it.", to: session)
+            return
+        }
+        do {
+            if let conversationID = session.saved.conversationId {
+                let preview = try await workbench.previewDiscussionDeletion(conversationId: conversationID)
+                guard preview.specificationId == specificationID else {
+                    affected.forEach { $0.cancelClose() }
+                    reportDeletionFailure("Deletion preview did not match this specification.", to: session)
+                    return
+                }
+                guard await DiscussionDeletion.confirm(preview) else {
+                    affected.forEach { $0.cancelClose() }
+                    return
+                }
+                try await deleteConfirmedDiscussion(of: session, preview: preview)
+            } else {
+                let preview = try await workbench.previewDraftDeletion(draftId: session.id)
+                guard preview.specificationId == specificationID, preview.draftId == session.id else {
+                    affected.forEach { $0.cancelClose() }
+                    reportDeletionFailure("Deletion preview did not match this draft.", to: session)
+                    return
+                }
+                guard await DiscussionDeletion.confirm(preview) else {
+                    affected.forEach { $0.cancelClose() }
+                    return
+                }
+                try await deleteConfirmedDraft(of: session, preview: preview)
+            }
+        } catch {
+            affected.forEach { $0.cancelClose() }
+            reportDeletionFailure("Discussion was not deleted: \(error.localizedDescription)", to: session)
+        }
+    }
+
+    private func deletionSessions(for session: ConversationSession) -> [ConversationSession] {
+        sessions.values.filter {
+            $0.id == session.id || ($0.saved.conversationId != nil && $0.saved.conversationId == session.saved.conversationId)
+        }
+    }
+
+    private func reportDeletionFailure(_ message: String, to session: ConversationSession) {
+        failure = message
+        session.failure = message
+    }
+
+    /// Completes an already confirmed conversation deletion using the exact core-issued optimistic token.
+    func deleteConfirmedDiscussion(of session: ConversationSession, preview: DiscussionDeletionPreview) async throws {
+        guard sessions[session.id] === session,
+              preview.specificationId == session.saved.specificationId,
+              preview.conversationId == session.saved.conversationId else {
+            throw WorkbenchError.Conflict(message: "Deletion preview no longer matches this discussion.")
+        }
+        try await workbench.deleteDiscussion(
+            conversationId: preview.conversationId,
+            expectedRevisionToken: preview.revisionToken
+        )
+        completeDeletion(of: session)
+    }
+
+    /// Completes an already confirmed unposted-draft deletion using the exact core-issued optimistic token.
+    func deleteConfirmedDraft(of session: ConversationSession, preview: DraftDeletionPreview) async throws {
+        guard sessions[session.id] === session,
+              session.saved.conversationId == nil,
+              preview.specificationId == session.saved.specificationId,
+              preview.draftId == session.id else {
+            throw WorkbenchError.Conflict(message: "Deletion preview no longer matches this draft.")
+        }
+        try await workbench.deleteDraft(draftId: preview.draftId, expectedRevisionToken: preview.revisionToken)
+        completeDeletion(of: session)
+    }
+
+    private func completeDeletion(of session: ConversationSession) {
+        let specificationID = session.saved.specificationId
+        let deletedSessions = deletionSessions(for: session)
+        let deletedIDs = deletedSessions.map(\.id)
+        loadGenerations[specificationID, default: 0] &+= 1
+        discussionLoadGenerations[specificationID, default: 0] &+= 1
+        loadedSpecifications.remove(specificationID)
+        draftCursors.removeValue(forKey: specificationID)
+        hasMoreDrafts[specificationID] = false
+        for id in deletedIDs {
+            detachedWindows[id]?.closeForDeletion()
+            detachedWindows.removeValue(forKey: id)
+            sessions[id]?.review.closeWindow()
+            sessions.removeValue(forKey: id)
+        }
+        notifications.removeAll { deletedIDs.contains($0.draftID) }
+        draftIDs[specificationID]?.removeAll { deletedIDs.contains($0) }
+        if let selectedID = selectedDraftIDs[specificationID], deletedIDs.contains(selectedID) {
+            selectedDraftIDs[specificationID] = nil
+        }
+        if let conversationID = session.saved.conversationId { discussionSummaries.removeValue(forKey: conversationID) }
+        for deletedSession in deletedSessions { didDelete(deletedSession) }
+        failure = nil
     }
 
     private func createDraft(specificationID: String, create: @escaping @MainActor () async throws -> Draft) async -> String? {
@@ -137,7 +390,7 @@ final class ConversationWorkspace: ObservableObject {
         let task = Task { () -> String? in
             do {
                 let draft = try await create()
-                let session = ConversationSession(workbench: workbench, draft: draft)
+                let session = makeSession(draft)
                 if isClosing || suspendedSpecifications.contains(specificationID) { session.beginClosing() }
                 sessions[draft.id] = session
                 draftIDs[specificationID, default: []].append(draft.id)
@@ -152,5 +405,56 @@ final class ConversationWorkspace: ObservableObject {
         pendingCreations[requestID] = nil
         guard !isClosing, !suspendedSpecifications.contains(specificationID) else { return nil }
         return draftID
+    }
+
+    /// Flushes an abandoned empty composer before removing its checked live identity.
+    /// Posted discussions and drafts still displayed in another editor remain available.
+    func discardEmptyDraft(_ session: ConversationSession) async {
+        guard sessions[session.id] === session, session.visibleEditorCount == 0,
+              session.isEmptyUnpostedDraft, !session.isClosing,
+              !deletingDraftIDs.contains(session.id) else { return }
+        deletingDraftIDs.insert(session.id)
+        defer { deletingDraftIDs.remove(session.id) }
+        guard await session.prepareToClose() else {
+            session.cancelClose()
+            return
+        }
+        guard session.visibleEditorCount == 0, session.isEmptyUnpostedDraft else {
+            session.cancelClose()
+            return
+        }
+        do {
+            let preview = try await workbench.previewDraftDeletion(draftId: session.id)
+            guard session.visibleEditorCount == 0 else {
+                session.cancelClose()
+                return
+            }
+            try await deleteConfirmedDraft(of: session, preview: preview)
+        } catch {
+            session.cancelClose()
+            reportDeletionFailure("Empty draft was not removed: \(error.localizedDescription)", to: session)
+        }
+    }
+
+    private func makeSession(_ draft: Draft) -> ConversationSession {
+        let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: agentSettings,
+                                          sourceDidChange: sourceDidChange)
+        session.agent.didComplete = { [weak self, weak session] run, outcome in
+            guard let self, let session else { return }
+            self.recordCompletion(run, outcome: outcome, session: session)
+        }
+        session.deletionRequested = { [weak self, weak session] in
+            guard let self, let session else { return }
+            self.requestDeletion(of: session)
+        }
+        session.lastEditorClosed = { [weak self, weak session] in
+            Task { @MainActor in
+                // Allow a replacement presentation to register before retiring the shared draft.
+                await Task.yield()
+                guard let self, let session else { return }
+                await self.discardEmptyDraft(session)
+            }
+        }
+        return session
     }
 }

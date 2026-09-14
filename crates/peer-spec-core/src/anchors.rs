@@ -254,6 +254,9 @@ impl SourceAnchor {
                 limit: SOURCE_ANCHOR_SELECTION_BYTES,
             });
         }
+        if kind == AnchorKind::WholeDiagram && !complete_mermaid_range(text, start, end) {
+            return Err(AnchorError::IncompleteDiagram);
+        }
         let context = source_context(text, start, end);
         Ok(Self {
             relative_path: snapshot.relative_path.clone(),
@@ -346,6 +349,7 @@ impl SourceAnchor {
                 {
                     AnchorResolution::Attached(AnchorAttachment {
                         relative_path: current.relative_path.clone(),
+                        revision: current.revision.clone(),
                         range: self.range,
                         basis: AttachmentBasis::SameRevision,
                     })
@@ -367,6 +371,7 @@ impl SourceAnchor {
             }
             [candidate] => AnchorResolution::Attached(AnchorAttachment {
                 relative_path: current.relative_path.clone(),
+                revision: current.revision.clone(),
                 range: *candidate,
                 basis: AttachmentBasis::UniqueChangedRevision,
             }),
@@ -385,10 +390,16 @@ pub enum AnchorResolution {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AnchorAttachment {
     relative_path: String,
+    revision: String,
     range: Utf8Range,
     basis: AttachmentBasis,
 }
 impl AnchorAttachment {
+    /// The exact verified source revision in which this returned range is valid.
+    pub fn revision(&self) -> &str {
+        &self.revision
+    }
+
     /// Returns the current verified relative file locator.
     pub fn relative_path(&self) -> &str {
         &self.relative_path
@@ -437,10 +448,14 @@ pub enum AnchorError {
     Utf16RangeReversed,
     Utf16OutOfBounds,
     Utf16SurrogateBoundary,
+    IncompleteDiagram,
 }
 impl fmt::Display for AnchorError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::IncompleteDiagram => {
+                formatter.write_str("select one complete fenced Mermaid block")
+            }
             Self::InvalidRelativeLocator => {
                 formatter.write_str("invalid specification-relative source locator")
             }
@@ -471,6 +486,25 @@ impl fmt::Display for AnchorError {
     }
 }
 impl std::error::Error for AnchorError {}
+
+/// Parser offsets keep whole-diagram evidence aligned with the reader's fenced blocks.
+fn complete_mermaid_range(text: &str, start: usize, end: usize) -> bool {
+    use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
+    Parser::new(text).into_offset_iter().any(|(event, range)| {
+        if !matches!(event, Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(ref language))) if language.trim() == "mermaid")
+            || range.start != start || range.end != end {
+            return false;
+        }
+        let selected = text[start..end].trim_start();
+        let Some(marker) = selected.chars().next() else { return false; };
+        let opening_length = selected.chars().take_while(|ch| *ch == marker).count();
+        selected.lines().last().is_some_and(|line| {
+            let closing = line.trim();
+            (marker == '`' || marker == '~') && opening_length >= 3
+                && closing.len() >= opening_length && closing.chars().all(|ch| ch == marker)
+        })
+    })
+}
 
 fn validate_relative_locator(value: &str) -> Result<String, AnchorError> {
     if value.is_empty() || value.contains('\0') || value.contains('\\') {
@@ -627,6 +661,10 @@ mod tests {
             panic!("the unique identity-checked selection should remain attached")
         };
         assert_eq!(attachment.relative_path(), "renamed.md");
+        assert_eq!(
+            attachment.revision(),
+            revision_digest(changed_text.as_bytes())
+        );
         assert_eq!(attachment.basis(), AttachmentBasis::UniqueChangedRevision);
         assert_eq!(anchor.relative_path(), "requirements.md");
         assert_eq!(anchor.selected_source(), "selected");

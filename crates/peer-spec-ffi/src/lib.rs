@@ -1,5 +1,8 @@
 //! Generated native-language boundary. Rust definitions own this contract; generated Swift is never edited.
+mod agent;
 mod conversations;
+mod deletion;
+mod review;
 use peer_spec_core as core;
 use std::collections::HashMap;
 use std::future::Future;
@@ -149,6 +152,7 @@ pub enum WorkbenchError {
     Io { message: String },
     InvalidEncoding { message: String },
     RecoveryRequired { message: String },
+    NotFound { message: String },
 }
 impl std::fmt::Display for WorkbenchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -160,7 +164,8 @@ impl std::fmt::Display for WorkbenchError {
             | Self::Storage { message }
             | Self::Io { message }
             | Self::InvalidEncoding { message }
-            | Self::RecoveryRequired { message } => message,
+            | Self::RecoveryRequired { message }
+            | Self::NotFound { message } => message,
         };
         f.write_str(message)
     }
@@ -178,6 +183,7 @@ impl From<core::WorkbenchError> for WorkbenchError {
             core::WorkbenchError::Io(_) => Self::Io { message },
             core::WorkbenchError::InvalidEncoding(_) => Self::InvalidEncoding { message },
             core::WorkbenchError::RecoveryRequired(_) => Self::RecoveryRequired { message },
+            core::WorkbenchError::NotFound(_) => Self::NotFound { message },
         }
     }
 }
@@ -228,6 +234,7 @@ pub enum DocumentKind {
     Markdown,
     Image,
     Unsupported,
+    SourceText,
 }
 /// A bounded regular-file inventory entry.
 #[derive(uniffi::Record)]
@@ -246,6 +253,36 @@ pub struct DocumentSnapshot {
     pub html: String,
     pub revision: String,
     pub outline: Vec<OutlineEntry>,
+    pub source_spans: Vec<SourceSpan>,
+}
+/// Source-map intent distinguishes selected text from one complete Mermaid block.
+#[derive(uniffi::Enum)]
+pub enum SourceSpanKind {
+    Text,
+    Diagram,
+}
+/// App-generated source-map evidence for this exact document revision.
+#[derive(uniffi::Record)]
+pub struct SourceSpan {
+    pub start_utf8: u64,
+    pub end_utf8: u64,
+    pub text: String,
+    pub kind: SourceSpanKind,
+}
+/// Untrusted renderer endpoints are checked by Rust against freshly verified saved source.
+#[derive(uniffi::Record)]
+pub struct RenderedSelection {
+    pub start_span: u32,
+    pub start_offset: u64,
+    pub end_span: u32,
+    pub end_offset: u64,
+}
+/// A source range still requires revision verification when opening an inline discussion.
+#[derive(uniffi::Record)]
+pub struct DocumentSelection {
+    pub start_utf16: u64,
+    pub end_utf16: u64,
+    pub kind: SourceSpanKind,
 }
 /// A generated heading anchor retains byte coordinates independently of rendered wrapping.
 #[derive(uniffi::Record)]
@@ -326,6 +363,7 @@ impl From<core::DocumentKind> for DocumentKind {
             core::DocumentKind::Markdown => Self::Markdown,
             core::DocumentKind::Image => Self::Image,
             core::DocumentKind::Unsupported => Self::Unsupported,
+            core::DocumentKind::SourceText => Self::SourceText,
         }
     }
 }
@@ -359,6 +397,24 @@ impl From<core::DocumentSnapshot> for DocumentSnapshot {
             html: v.html,
             revision: v.revision,
             outline: v.outline.into_iter().map(Into::into).collect(),
+            source_spans: v
+                .source_spans
+                .into_iter()
+                .map(|span| SourceSpan {
+                    start_utf8: span.start_utf8,
+                    end_utf8: span.end_utf8,
+                    text: span.text,
+                    kind: span.kind.into(),
+                })
+                .collect(),
+        }
+    }
+}
+impl From<core::SourceSpanKind> for SourceSpanKind {
+    fn from(value: core::SourceSpanKind) -> Self {
+        match value {
+            core::SourceSpanKind::Text => Self::Text,
+            core::SourceSpanKind::Diagram => Self::Diagram,
         }
     }
 }
@@ -470,6 +526,17 @@ impl Workbench {
         let inner = self.inner.clone();
         Ok(dispatch(cancellation, move |cancellation| {
             Ok(inner.refresh_project_with_cancellation(&project_id, &cancellation)?)
+        })?
+        .await?
+        .into())
+    }
+    /// Refreshes only previously opened standalone paths; missing source retains archived history.
+    pub async fn refresh_standalone_specifications(
+        &self,
+    ) -> Result<CatalogSnapshot, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(dispatch(self.cancellation(None)?, move |cancellation| {
+            Ok(inner.refresh_standalone_specifications(&cancellation)?)
         })?
         .await?
         .into())
@@ -598,6 +665,35 @@ impl Workbench {
         })?
         .await?
         .into())
+    }
+    /// Converts current renderer endpoints into exact source coordinates without creating a discussion.
+    pub async fn resolve_rendered_selection(
+        &self,
+        specification_id: String,
+        relative_path: String,
+        expected_revision: String,
+        selection: RenderedSelection,
+    ) -> Result<DocumentSelection, WorkbenchError> {
+        let inner = self.inner.clone();
+        let value = dispatch(self.cancellation(None)?, move |_| {
+            Ok(inner.resolve_rendered_selection(
+                &specification_id,
+                &relative_path,
+                &expected_revision,
+                core::RenderedSelection {
+                    start_span: selection.start_span,
+                    start_offset: selection.start_offset,
+                    end_span: selection.end_span,
+                    end_offset: selection.end_offset,
+                },
+            )?)
+        })?
+        .await?;
+        Ok(DocumentSelection {
+            start_utf16: value.start_utf16,
+            end_utf16: value.end_utf16,
+            kind: value.kind.into(),
+        })
     }
     pub async fn read_asset(
         &self,

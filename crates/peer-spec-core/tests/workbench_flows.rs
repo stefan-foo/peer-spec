@@ -371,7 +371,7 @@ fn upgrades_existing_catalog_with_recoverable_backup_and_rejects_future_schema()
     // Reconstruct the previous table shape while retaining actual catalog and objects.
     connection
         .execute_batch(
-            "DROP TABLE source_identity_bindings; DROP TABLE creation_identity_bindings; DROP TABLE discussion_anchors; DROP TABLE resolution_events;
+            "DROP TABLE deleted_drafts; DROP TABLE discussion_deletions; DROP TABLE agent_reservations; DROP TABLE agent_admissions; DROP TABLE source_reservations; DROP TABLE source_operations; DROP TABLE proposal_conflicts; DROP TABLE agent_result_receipts; DROP TABLE proposals; DROP TABLE agent_question_drafts; DROP TABLE agent_answers; DROP TABLE agent_runs; DROP TABLE agent_captures; DROP TABLE agent_continuity; DROP TABLE agent_contexts; DROP TABLE agent_settings; DROP TABLE discussion_reattachments; DROP TABLE conversation_anchors; DROP TABLE source_identity_bindings; DROP TABLE creation_identity_bindings; DROP TABLE discussion_anchors; DROP TABLE resolution_events;
         DROP TABLE submissions;
         DROP TABLE message_versions;
         DROP TABLE messages;
@@ -521,7 +521,7 @@ fn missing_root_retains_history_and_locate_rejects_overlapping_authority() {
     let refreshed = app.refresh_project(&project.project_id).unwrap();
     assert_eq!(refreshed.projects[0].specifications[0].id, original.id);
     assert!(!refreshed.projects[0].specifications[0].available);
-    assert!(!refreshed.projects[0].warnings.is_empty());
+    assert!(refreshed.projects[0].warnings.is_empty());
     let enclosing = app
         .open_specification(text(&fixture.path("enclosing")))
         .unwrap();
@@ -547,5 +547,94 @@ fn missing_root_retains_history_and_locate_rejects_overlapping_authority() {
     assert_eq!(
         app.list_catalog().unwrap().projects[0].roots,
         vec![".specs", "specs"]
+    );
+}
+
+#[test]
+fn branch_removal_and_return_preserve_history_without_missing_root_warnings() {
+    let fixture = Fixture::new();
+    fixture.write("project/.specs/Feature/README.md", b"# Feature\n");
+    let app = fixture.app();
+    let added = app
+        .add_project(text(&fixture.path("project")), "Project")
+        .unwrap();
+    assert!(added.catalog.projects[0].warnings.is_empty());
+    let original = added.catalog.projects[0].specifications[0].clone();
+    let draft = app
+        .start_chat_draft(&original.id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    app.save_draft(&draft.id, draft.revision, "Review", "Retain this draft")
+        .unwrap();
+
+    std::fs::rename(fixture.path("project/.specs"), fixture.path("branch-specs")).unwrap();
+    let missing = app.refresh_project(&added.project_id).unwrap();
+    assert!(missing.projects[0].warnings.is_empty());
+    assert!(!missing.projects[0].specifications[0].available);
+    assert_eq!(app.read_draft(&draft.id).unwrap().body, "Retain this draft");
+    drop(app);
+    let app = fixture.app();
+    assert!(!app.list_catalog().unwrap().projects[0].specifications[0].available);
+
+    std::fs::rename(fixture.path("branch-specs"), fixture.path("project/.specs")).unwrap();
+    let returned = app.refresh_project(&added.project_id).unwrap();
+    assert!(returned.projects[0].warnings.is_empty());
+    assert_eq!(returned.projects[0].specifications.len(), 1);
+    assert_eq!(returned.projects[0].specifications[0].id, original.id);
+    assert!(returned.projects[0].specifications[0].available);
+    assert_eq!(app.read_draft(&draft.id).unwrap().body, "Retain this draft");
+
+    // Git can recreate a directory at the same path: old history must not become its authority.
+    std::fs::rename(
+        fixture.path("project/.specs/Feature"),
+        fixture.path("old-feature"),
+    )
+    .unwrap();
+    fixture.write("project/.specs/Feature/README.md", b"# Recreated\n");
+    let replaced = app.refresh_project(&added.project_id).unwrap();
+    assert!(replaced.projects[0].warnings.is_empty());
+    let rows = &replaced.projects[0].specifications;
+    assert_eq!(rows.iter().filter(|s| s.available).count(), 1);
+    assert!(rows.iter().any(|s| s.id == original.id && !s.available));
+    assert_eq!(app.read_draft(&draft.id).unwrap().body, "Retain this draft");
+}
+
+#[test]
+fn standalone_removal_and_recreation_reconcile_only_registered_paths() {
+    let fixture = Fixture::new();
+    fixture.write("standalone/README.md", b"# Standalone\n");
+    let app = fixture.app();
+    let original = app
+        .open_specification(text(&fixture.path("standalone")))
+        .unwrap();
+    std::fs::rename(fixture.path("standalone"), fixture.path("moved")).unwrap();
+    let missing = app
+        .refresh_standalone_specifications(&peer_spec_core::Cancellation::new())
+        .unwrap();
+    assert_eq!(missing.standalone_specs.len(), 1);
+    assert!(!missing.standalone_specs[0].available);
+    fixture.write("standalone/README.md", b"# New folder\n");
+    let recreated = app
+        .refresh_standalone_specifications(&peer_spec_core::Cancellation::new())
+        .unwrap();
+    assert_eq!(recreated.standalone_specs.len(), 2);
+    assert!(
+        recreated
+            .standalone_specs
+            .iter()
+            .any(|s| s.id == original.id && !s.available)
+    );
+    assert_eq!(
+        recreated
+            .standalone_specs
+            .iter()
+            .filter(|s| s.available)
+            .count(),
+        1
+    );
+    assert!(
+        recreated
+            .standalone_specs
+            .iter()
+            .all(|s| s.path == original.path)
     );
 }

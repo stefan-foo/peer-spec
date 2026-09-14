@@ -42,6 +42,40 @@ struct ProjectLifecycleDriver {
         let documentKey = DocumentKey(specificationID: specification.id, relativePath: "README.md")
         model.setReadingPosition(CGPoint(x: 0, y: 120), for: documentKey, mode: .read)
 
+        let initialGeneration = model.documentGeneration
+        let initialSnapshot = model.documentSnapshot
+        let unrelatedFile = alpha.appendingPathComponent("source.swift")
+        try Data("// unrelated repository change\n".utf8).write(to: unrelatedFile)
+        try await Task.sleep(for: .seconds(2))
+        guard model.documentGeneration == initialGeneration, !model.documentChangedOnDisk else {
+            fatalError("unrelated repository changes must not reload the document or show a notice")
+        }
+        try Data("# Other document\n".utf8).write(to: alpha.appendingPathComponent(".specs/example/other.md"))
+        try await waitUntil("background inventory refresh") { model.documents.contains { $0.relativePath == "other.md" } }
+        guard model.documentSnapshot == initialSnapshot, model.documentGeneration == initialGeneration,
+              !model.documentChangedOnDisk else { fatalError("another document changed the open reader") }
+        model.reloadAcceptedSource(specificationID: specification.id, relativePaths: ["other.md"])
+        try await Task.sleep(for: .milliseconds(100))
+        guard model.documentSnapshot == initialSnapshot, model.documentGeneration == initialGeneration,
+              model.readingPosition(for: documentKey, mode: .read) == CGPoint(x: 0, y: 120) else {
+            fatalError("accepting changes to another file must preserve the open reader")
+        }
+        let openFile = alpha.appendingPathComponent(".specs/example/README.md")
+        try Data("# Changed externally\n".utf8).write(to: openFile)
+        try await waitUntil("external document notice") { model.documentChangedOnDisk }
+        guard model.documentSnapshot == initialSnapshot, model.documentGeneration == initialGeneration else {
+            fatalError("external edits replaced the displayed document before Reload")
+        }
+        model.reloadAcceptedSource(specificationID: specification.id, relativePaths: ["README.md"])
+        try await waitUntil("accepted source reload") { model.documentSnapshot?.source == "# Changed externally\n" }
+        guard !model.documentChangedOnDisk else { fatalError("Reload must clear the external-change notice") }
+        try Data("# Project review\n\nRetained source.\n".utf8).write(to: openFile)
+        try await waitUntil("restored document notice") { model.documentChangedOnDisk }
+        model.reloadOpenDocument()
+        try await waitUntil("restored document reload") { model.documentSnapshot == initialSnapshot }
+        try FileManager.default.removeItem(at: alpha.appendingPathComponent(".specs/example/other.md"))
+        print("BACKGROUND_DOCUMENT_RELOAD=PASS")
+
         model.showRenameProject(project)
         model.renameProjectDraft?.label = "Renamed Alpha"
         await model.renameProject()
@@ -106,8 +140,48 @@ struct ProjectLifecycleDriver {
         try Data("after reopening".utf8).write(to: watchedFile)
         try await waitUntil("watch event") { observedEvents > 0 }
         watches.replaceProjects([])
+        model.alert = nil
+        let sourceRoot = alpha.appendingPathComponent(".specs")
+        let parkedRoot = fixture.appendingPathComponent("parked-specs")
+        try FileManager.default.moveItem(at: sourceRoot, to: parkedRoot)
+        try await waitUntil("archive after root removal") {
+            model.archivedSpecifications.contains(where: { $0.id == specification.id })
+                && model.documentSnapshot == nil && !model.isLoadingDocuments
+        }
+        guard model.visibleCatalog?.projects.flatMap(\.specifications).contains(where: { $0.id == specification.id }) == false,
+              model.catalog?.projects.first(where: { $0.id == project.id })?.warnings.isEmpty == true,
+              model.documentFailure == nil, model.alert == nil,
+              workspace.sessions[draftID]?.body == retainedDraft.body else {
+            fatalError("filesystem removal left an error, live row or lost draft")
+        }
+        try FileManager.default.moveItem(at: parkedRoot, to: sourceRoot)
+        try await waitUntil("return from archive") {
+            model.selectedSpecification?.available == true && model.documentSnapshot?.specificationId == specification.id
+        }
+        guard !model.archivedSpecifications.contains(where: { $0.id == specification.id }),
+              model.readingPosition(for: documentKey, mode: .read).y == 120 else {
+            fatalError("return from archive lost identity or reading position")
+        }
+        let replacementDocument = sourceRoot.appendingPathComponent("example/design.md")
+        try Data("# Design on another branch\n".utf8).write(to: replacementDocument)
+        try FileManager.default.removeItem(at: sourceRoot.appendingPathComponent("example/README.md"))
+        try await waitUntil("removed selected document") { model.documentSnapshot?.relativePath == "design.md" }
+        guard model.documentFailure == nil, model.alert == nil else { fatalError("document removal left an error") }
+
+        let standalone = fixture.appendingPathComponent("standalone")
+        try FileManager.default.createDirectory(at: standalone, withIntermediateDirectories: true)
+        try Data("# Standalone\n".utf8).write(to: standalone.appendingPathComponent("README.md"))
+        await model.openSpecification(path: standalone.path)
+        guard let standaloneID = model.selectedSpecification?.id else { fatalError("standalone missing") }
+        let parkedStandalone = fixture.appendingPathComponent("parked-standalone")
+        try FileManager.default.moveItem(at: standalone, to: parkedStandalone)
+        try await waitUntil("standalone archive") { model.archivedSpecifications.contains(where: { $0.id == standaloneID }) }
+        try FileManager.default.moveItem(at: parkedStandalone, to: standalone)
+        try await waitUntil("standalone return") { model.selectedSpecification?.available == true && model.documentSnapshot?.specificationId == standaloneID }
+        guard model.alert == nil, model.documentFailure == nil else { fatalError("standalone reconciliation left an error") }
+
         guard await workspace.prepareToClose() else { fatalError("fixture could not flush drafts") }
-        print("NATIVE_PROJECT_RENAME_FILTER=PASS REMOVAL_CORRECTION_BLOCK=PASS REMOVAL_DRAFT_FLUSH=PASS REOPEN_IDENTITY_HISTORY=PASS PROJECT_ISOLATION=PASS WATCH_REMOVE_REOPEN=PASS")
+        print("NATIVE_PROJECT_RENAME_FILTER=PASS REMOVAL_CORRECTION_BLOCK=PASS REMOVAL_DRAFT_FLUSH=PASS REOPEN_IDENTITY_HISTORY=PASS PROJECT_ISOLATION=PASS WATCH_REMOVE_REOPEN=PASS ARCHIVE_RETURN_DRAFTS=PASS DELETED_DOCUMENT=PASS STANDALONE_ARCHIVE_RETURN=PASS")
     }
 
     @MainActor

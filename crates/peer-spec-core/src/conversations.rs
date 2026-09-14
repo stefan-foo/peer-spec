@@ -2,6 +2,10 @@
 //! neither message text nor opening a draft can start a provider or change source.
 use crate::{Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
+pub(crate) mod deletion;
+mod drafts;
+pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
+pub(crate) use drafts::{TransientDraft, TransientInlineAnchor, upgrade_empty_drafts};
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE conversations (
@@ -62,9 +66,36 @@ CREATE TABLE resolution_events (
 );
 ";
 
+/// A thread belongs either to the entire specification or to retained inline evidence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiscussionScope {
+    Global,
+    Inline,
+}
+impl DiscussionScope {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::Inline => "inline",
+        }
+    }
+}
+impl rusqlite::types::FromSql for DiscussionScope {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        match value.as_str()? {
+            "global" => Ok(Self::Global),
+            "inline" => Ok(Self::Inline),
+            _ => Err(rusqlite::types::FromSqlError::Other(
+                "Invalid discussion scope".into(),
+            )),
+        }
+    }
+}
+
 /// A shared persisted composer identity. The revision is a compare-and-set token.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Draft {
+    pub scope: DiscussionScope,
     pub id: String,
     pub specification_id: String,
     pub conversation_id: Option<String>,
@@ -76,6 +107,8 @@ pub struct Draft {
 /// Stable conversation identity and independent message/resolution concurrency tokens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Conversation {
+    pub scope: DiscussionScope,
+    pub read_message_version: i64,
     pub id: String,
     pub specification_id: String,
     pub title: String,
@@ -109,50 +142,91 @@ pub struct Submission {
 }
 
 impl Workbench {
-    /// Creates an empty durable draft, not a conversation. Caller-generated UUIDs
-    /// let an uncertain creation retry retrieve the same draft without clearing it.
+    /// Opens an empty global composer without creating durable conversation data.
+    /// Caller-generated UUIDs let an uncertain creation retry retrieve the same
+    /// live composer while this workbench remains open.
     pub fn start_chat_draft(
         &self,
         specification_id: &str,
         draft_id: &str,
     ) -> Result<Draft, WorkbenchError> {
         valid_id(draft_id)?;
-        let state = self.state()?;
+        let mut state = self.state()?;
         state.store.spec_identity(specification_id)?;
-        let connection = &state.store.connection;
-        if let Some(existing) = load_draft(connection, draft_id)? {
-            if existing.specification_id != specification_id {
+        deletion::require_draft_identity(&state.store.connection, draft_id)?;
+        if let Some(existing) = load_draft(&state.store.connection, draft_id)? {
+            if existing.specification_id != specification_id
+                || existing.scope != DiscussionScope::Global
+            {
                 return Err(conflict(
                     "This draft identity belongs to another specification.",
                 ));
             }
+            state.transient_drafts.remove(draft_id);
             return Ok(existing);
         }
-        let transaction = connection.unchecked_transaction()?;
-        transaction.execute(
-            "INSERT INTO drafts(id,specification_id,revision) VALUES(?1,?2,1)",
-            params![draft_id, specification_id],
-        )?;
-        transaction.execute(
-            "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,1,'','')",
-            [draft_id],
-        )?;
-        let draft = required_draft(&transaction, draft_id)?;
-        transaction.commit()?;
+        if let Some(existing) = state.transient_drafts.get(draft_id) {
+            if existing.draft.specification_id != specification_id
+                || existing.draft.scope != DiscussionScope::Global
+            {
+                return Err(conflict(
+                    "This draft identity belongs to another specification.",
+                ));
+            }
+            return Ok(existing.draft.clone());
+        }
+        let draft = Draft {
+            scope: DiscussionScope::Global,
+            id: draft_id.to_owned(),
+            specification_id: specification_id.to_owned(),
+            conversation_id: None,
+            revision: 1,
+            title: String::new(),
+            body: String::new(),
+        };
+        state.transient_drafts.insert(
+            draft_id.to_owned(),
+            TransientDraft {
+                draft: draft.clone(),
+                inline: None,
+                durable_revision: None,
+            },
+        );
         Ok(draft)
     }
 
-    /// Starts a reply composer bound to its conversation; reopening its identity
-    /// returns persisted input. Human replies never grant provider execution.
+    /// Starts a reply composer bound to its conversation. Empty replies remain
+    /// live only until they acquire content; human replies never grant provider execution.
     pub fn start_reply_draft(
         &self,
         conversation_id: &str,
         draft_id: &str,
     ) -> Result<Draft, WorkbenchError> {
         valid_id(draft_id)?;
-        let state = self.state()?;
-        let connection = &state.store.connection;
+        let mut state = self.state()?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let connection = &transaction;
+        deletion::require_draft_identity(connection, draft_id)?;
         let conversation = required_conversation(connection, conversation_id)?;
+        if let Some(existing) = state.transient_drafts.get(draft_id).cloned() {
+            if existing.draft.conversation_id.as_deref() != Some(conversation_id) {
+                return Err(conflict(
+                    "This draft identity belongs to another conversation.",
+                ));
+            }
+            if load_draft(connection, draft_id)?.map(|durable| durable.revision)
+                != existing.durable_revision
+            {
+                transaction.commit()?;
+                state.transient_drafts.remove(draft_id);
+                return required_draft(&state.store.connection, draft_id);
+            } else {
+                return Ok(existing.draft.clone());
+            }
+        }
         if let Some(existing) = load_draft(connection, draft_id)? {
             if existing.conversation_id.as_deref() != Some(conversation_id) {
                 return Err(conflict(
@@ -161,23 +235,40 @@ impl Workbench {
             }
             return Ok(existing);
         }
-        let transaction = connection.unchecked_transaction()?;
-        transaction.execute(
-            "INSERT INTO drafts(id,specification_id,conversation_id,revision) VALUES(?1,?2,?3,1)",
-            params![draft_id, conversation.specification_id, conversation_id],
-        )?;
-        transaction.execute(
-            "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,1,?2,'')",
-            params![draft_id, conversation.title],
-        )?;
-        let draft = required_draft(&transaction, draft_id)?;
+        let draft = Draft {
+            scope: conversation.scope,
+            id: draft_id.to_owned(),
+            specification_id: conversation.specification_id,
+            conversation_id: Some(conversation_id.to_owned()),
+            revision: 1,
+            title: conversation.title,
+            body: String::new(),
+        };
         transaction.commit()?;
+        state.transient_drafts.insert(
+            draft_id.to_owned(),
+            TransientDraft {
+                draft: draft.clone(),
+                inline: None,
+                durable_revision: None,
+            },
+        );
         Ok(draft)
     }
 
-    /// Reads the latest persisted input without changing it or creating a thread.
+    /// Reads the latest live or durable input without changing it or creating a thread.
     pub fn read_draft(&self, draft_id: &str) -> Result<Draft, WorkbenchError> {
-        required_draft(&self.state()?.store.connection, draft_id)
+        let mut state = self.state()?;
+        deletion::require_draft_identity(&state.store.connection, draft_id)?;
+        if let Some(draft) = state.transient_drafts.get(draft_id).cloned() {
+            let durable = load_draft(&state.store.connection, draft_id)?;
+            if durable.as_ref().map(|durable| durable.revision) != draft.durable_revision {
+                state.transient_drafts.remove(draft_id);
+            } else {
+                return Ok(draft.draft.clone());
+            }
+        }
+        required_draft(&state.store.connection, draft_id)
     }
 
     /// Discovers saved composer identities after restart. Pages contain at most
@@ -202,8 +293,8 @@ impl Workbench {
             .collect()
     }
 
-    /// Retains each saved version. An obsolete save conflicts instead of replacing
-    /// newer input from another view; storage failure yields no saved acknowledgement.
+    /// Retains nonblank saved versions. Clearing unposted input returns it to
+    /// memory only; a cleared posted composer retains its immutable submissions.
     pub fn save_draft(
         &self,
         draft_id: &str,
@@ -212,7 +303,16 @@ impl Workbench {
         body: &str,
     ) -> Result<Draft, WorkbenchError> {
         valid_text(title, body, false)?;
-        let state = self.state()?;
+        let mut state = self.state()?;
+        if let Some(transient) = state.transient_drafts.get(draft_id).cloned() {
+            return drafts::save_transient_draft(
+                &mut state,
+                transient,
+                expected_revision,
+                title,
+                body,
+            );
+        }
         let transaction = state.store.connection.unchecked_transaction()?;
         let draft = required_draft(&transaction, draft_id)?;
         if draft.revision != expected_revision {
@@ -221,6 +321,51 @@ impl Workbench {
             ));
         }
         let revision = next_version(expected_revision)?;
+        if body.trim().is_empty() {
+            if draft.conversation_id.is_none() {
+                let inline = drafts::transient_inline_anchor(&state.store, &transaction, &draft)?;
+                transaction.execute(
+                    "DELETE FROM discussion_anchors WHERE draft_id=?1",
+                    [draft_id],
+                )?;
+                transaction.execute("DELETE FROM draft_versions WHERE draft_id=?1", [draft_id])?;
+                transaction.execute("DELETE FROM drafts WHERE id=?1", [draft_id])?;
+                transaction.commit()?;
+                let cleared = Draft {
+                    revision,
+                    title: title.to_owned(),
+                    body: body.to_owned(),
+                    ..draft
+                };
+                state.transient_drafts.insert(
+                    draft_id.to_owned(),
+                    TransientDraft {
+                        draft: cleared.clone(),
+                        inline,
+                        durable_revision: None,
+                    },
+                );
+                return Ok(cleared);
+            }
+            drafts::clear_posted_draft(&transaction, &draft, revision)?;
+            let durable_revision = load_draft(&transaction, draft_id)?.map(|draft| draft.revision);
+            transaction.commit()?;
+            let cleared = Draft {
+                revision,
+                title: title.to_owned(),
+                body: body.to_owned(),
+                ..draft
+            };
+            state.transient_drafts.insert(
+                draft_id.to_owned(),
+                TransientDraft {
+                    draft: cleared.clone(),
+                    inline: None,
+                    durable_revision,
+                },
+            );
+            return Ok(cleared);
+        }
         transaction.execute(
             "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,?2,?3,?4)",
             params![draft_id, revision, title, body],
@@ -287,13 +432,24 @@ impl Workbench {
             None => {
                 let id = uuid::Uuid::new_v4().to_string();
                 transaction.execute(
-                    "INSERT INTO conversations(id,specification_id,title) VALUES(?1,?2,?3)",
-                    params![id, draft.specification_id, title],
+                    "INSERT INTO conversations(id,specification_id,title,scope) VALUES(?1,?2,?3,?4)",
+                    params![id, draft.specification_id, title, draft.scope.as_str()],
                 )?;
                 transaction.execute(
                     "UPDATE drafts SET conversation_id=?2 WHERE id=?1",
                     params![draft_id, id],
                 )?;
+                if draft.scope == DiscussionScope::Inline {
+                    let inserted = transaction.execute(
+                        "INSERT INTO conversation_anchors(conversation_id,draft_id) SELECT ?1,draft_id FROM discussion_anchors WHERE draft_id=?2",
+                        params![id, draft_id],
+                    )?;
+                    if inserted != 1 {
+                        return Err(WorkbenchError::RecoveryRequired(
+                            "Inline draft has no original anchor.".into(),
+                        ));
+                    }
+                }
                 id
             }
         };
@@ -348,12 +504,52 @@ impl Workbench {
         let state = self.state()?;
         state.store.spec_identity(specification_id)?;
         let mut query = state.store.connection.prepare(
-            "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved
-             FROM conversations WHERE specification_id=?1 AND ordinal>?2 ORDER BY ordinal LIMIT 50",
+            "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version
+             FROM conversations WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=conversations.id) AND specification_id=?1 AND ordinal>?2 ORDER BY ordinal LIMIT 50",
         )?;
         Ok(query
             .query_map(params![specification_id, after], conversation_row)?
             .collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Fetches one scope in stable creation order, with at most 50 results.
+    pub fn list_discussions(
+        &self,
+        specification_id: &str,
+        scope: DiscussionScope,
+        after: i64,
+    ) -> Result<Vec<Conversation>, WorkbenchError> {
+        let state = self.state()?;
+        state.store.spec_identity(specification_id)?;
+        let mut query = state.store.connection.prepare(
+            "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version
+             FROM conversations WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=conversations.id) AND specification_id=?1 AND scope=?2 AND ordinal>?3 ORDER BY ordinal LIMIT 50")?;
+        Ok(query
+            .query_map(
+                params![specification_id, scope.as_str(), after],
+                conversation_row,
+            )?
+            .collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Acknowledges only an observed message version; late reads cannot hide newer replies.
+    pub fn mark_conversation_read(
+        &self,
+        conversation_id: &str,
+        observed_message_version: i64,
+    ) -> Result<Conversation, WorkbenchError> {
+        let state = self.state()?;
+        let transaction = state.store.connection.unchecked_transaction()?;
+        let conversation = required_conversation(&transaction, conversation_id)?;
+        if observed_message_version < 0 || observed_message_version > conversation.message_version {
+            return Err(conflict(
+                "The read acknowledgement does not identify an observed message version.",
+            ));
+        }
+        transaction.execute("UPDATE conversations SET read_message_version=MAX(read_message_version,?2) WHERE id=?1", params![conversation_id,observed_message_version])?;
+        let result = required_conversation(&transaction, conversation_id)?;
+        transaction.commit()?;
+        Ok(result)
     }
 
     pub fn read_conversation(&self, conversation_id: &str) -> Result<Conversation, WorkbenchError> {
@@ -378,8 +574,29 @@ impl Workbench {
             .collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// Corrects only a local human's current version. Old text remains in history;
-    /// any outstanding resolve token becomes stale even when the message is not last.
+    /// Reads the newest posted human comment independently of transcript pagination.
+    /// Action admission separately checks the displayed conversation revision before capture.
+    pub fn latest_human_message(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Option<Message>, WorkbenchError> {
+        let state = self.state()?;
+        required_conversation(&state.store.connection, conversation_id)?;
+        Ok(state
+            .store
+            .connection
+            .query_row(
+                "SELECT m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at
+             FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
+             WHERE m.conversation_id=?1 AND m.actor='local-human' ORDER BY m.ordinal DESC LIMIT 1",
+                [conversation_id],
+                message_row,
+            )
+            .optional()?)
+    }
+
+    /// Corrects a local human's current version only before agent capture or a later agent reply.
+    /// Old text remains in history; outstanding resolve tokens become stale.
     pub fn correct_message(
         &self,
         message_id: &str,
@@ -400,6 +617,27 @@ impl Workbench {
         if actor != "local-human" || version != expected_version {
             return Err(conflict(
                 "Only the observed version of your own message can be corrected.",
+            ));
+        }
+        let captured: bool = transaction.query_row(
+            "SELECT EXISTS (
+                SELECT 1 FROM agent_runs r JOIN agent_captures c ON c.run_id=r.id,
+                    json_each(c.manifest, '$.messages') m
+                WHERE r.conversation_id=?1 AND json_extract(m.value, '$.id')=?2
+            ) OR EXISTS (
+                SELECT 1 FROM agent_runs r JOIN agent_admissions a ON a.run_id=r.id,
+                    json_each(a.input, '$.manifest.messages') m
+                WHERE r.conversation_id=?1 AND json_extract(m.value, '$.id')=?2
+            ) OR EXISTS (
+                SELECT 1 FROM messages WHERE conversation_id=?1 AND actor!='local-human'
+                    AND ordinal>(SELECT ordinal FROM messages WHERE id=?2)
+            )",
+            params![conversation_id, message_id],
+            |row| row.get(0),
+        )?;
+        if captured {
+            return Err(conflict(
+                "This message has already been sent to an agent. Post a new message to correct it.",
             ));
         }
         let version = next_version(version)?;
@@ -496,21 +734,23 @@ fn record_resolution(
 
 fn load_draft(connection: &Connection, id: &str) -> Result<Option<Draft>, WorkbenchError> {
     Ok(connection.query_row(
-        "SELECT d.id,d.specification_id,d.conversation_id,d.revision,v.title,v.body
+        "SELECT d.id,d.specification_id,d.conversation_id,d.revision,v.title,v.body,d.scope
          FROM drafts d JOIN draft_versions v ON v.draft_id=d.id AND v.revision=d.revision WHERE d.id=?1", [id],
-        |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)? }),
+        |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)?,scope:r.get(6)? }),
     ).optional()?)
 }
 pub(crate) fn required_draft(connection: &Connection, id: &str) -> Result<Draft, WorkbenchError> {
+    deletion::require_draft_identity(connection, id)?;
     load_draft(connection, id)?
         .ok_or_else(|| WorkbenchError::Unavailable("The saved draft does not exist.".into()))
 }
-fn required_conversation(
+pub(crate) fn required_conversation(
     connection: &Connection,
     id: &str,
 ) -> Result<Conversation, WorkbenchError> {
+    deletion::require_live(connection, id)?;
     connection.query_row(
-        "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved FROM conversations WHERE id=?1", [id], conversation_row,
+        "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version FROM conversations WHERE id=?1", [id], conversation_row,
     ).optional()?.ok_or_else(|| WorkbenchError::Unavailable("The conversation does not exist.".into()))
 }
 fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
@@ -522,6 +762,8 @@ fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
         message_version: r.get(4)?,
         resolution_version: r.get(5)?,
         resolved: r.get(6)?,
+        scope: r.get(7)?,
+        read_message_version: r.get(8)?,
     })
 }
 fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
@@ -575,4 +817,50 @@ fn next_version(version: i64) -> Result<i64, WorkbenchError> {
 }
 fn conflict(message: &str) -> WorkbenchError {
     WorkbenchError::Conflict(message.into())
+}
+
+/// Appends one provider-owned message inside the caller's transaction; a retry must match all evidence.
+/// This does not resolve/reopen the discussion or execute a provider.
+pub(crate) fn append_agent_message(
+    connection: &Connection,
+    conversation_id: &str,
+    message_id: &str,
+    body: &str,
+    actor: &str,
+) -> Result<(), WorkbenchError> {
+    valid_id(message_id)?;
+    if !actor.starts_with("codex:") || actor.len() <= "codex:".len() {
+        return Err(WorkbenchError::InvalidInput(
+            "Agent attribution requires a Codex model identity.".into(),
+        ));
+    }
+    if body.trim().is_empty() || body.len() > 4 * 1024 * 1024 {
+        return Err(WorkbenchError::Limit(
+            "Agent message must contain text within 4 MiB.".into(),
+        ));
+    }
+    let existing = connection.query_row("SELECT m.conversation_id,v.body,v.actor FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=1 WHERE m.id=?1",[message_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).optional()?;
+    if let Some((thread, text, author)) = existing {
+        if thread != conversation_id || text != body || author != actor {
+            return Err(conflict(
+                "Agent message identity has different captured output.",
+            ));
+        }
+        return Ok(());
+    }
+    let conversation = required_conversation(connection, conversation_id)?;
+    let version = next_version(conversation.message_version)?;
+    connection.execute(
+        "INSERT INTO messages(id,conversation_id,version,actor) VALUES(?1,?2,1,?3)",
+        params![message_id, conversation_id, actor],
+    )?;
+    connection.execute(
+        "INSERT INTO message_versions(message_id,version,body,actor) VALUES(?1,1,?2,?3)",
+        params![message_id, body, actor],
+    )?;
+    connection.execute(
+        "UPDATE conversations SET message_version=?2 WHERE id=?1",
+        params![conversation_id, version],
+    )?;
+    Ok(())
 }

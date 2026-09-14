@@ -5,14 +5,28 @@ import SwiftUI
 struct PeerSpecApp: App {
     @StateObject private var model = WorkbenchViewModel()
     @NSApplicationDelegateAdaptor(PeerSpecLifecycle.self) private var lifecycle
+    @AppStorage("appearance-preference") private var appearanceRawValue = AppearancePreference.system.rawValue
+
+    private var appearance: AppearancePreference {
+        get { AppearancePreference(rawValue: appearanceRawValue) ?? .system }
+        nonmutating set { appearanceRawValue = newValue.rawValue }
+    }
 
     var body: some Scene {
         Window("Peer Spec", id: "workbench") {
             WorkbenchWindow(model: model)
-                .onAppear { lifecycle.model = model }
+                .onAppear {
+                    lifecycle.model = model
+                    NSApp.appearance = appearance.nsAppearance
+                }
+                .preferredColorScheme(appearance.colorScheme)
+                .onChange(of: appearanceRawValue) { _, _ in NSApp.appearance = appearance.nsAppearance }
         }
         .defaultSize(width: 1280, height: 820)
         .commands { PeerSpecCommands() }
+        Settings {
+            AppearanceSettingsView(preference: Binding(get: { appearance }, set: { appearance = $0 }))
+        }
     }
 }
 
@@ -24,6 +38,7 @@ private struct WorkbenchWindow: View {
         WorkbenchView(model: model)
             .frame(minWidth: 900, minHeight: 600)
             .focusedSceneObject(model)
+            .touchBar { ReaderZoomControls(model: model) }
             .task {
                 await model.start()
                 await NativeValidationCapture.captureIfRequested(
@@ -31,58 +46,6 @@ private struct WorkbenchWindow: View {
                     arguments: CommandLine.arguments
                 )
             }
-    }
-}
-
-/// Exposes menu commands to the currently focused workbench window.
-private struct PeerSpecCommands: Commands {
-    @FocusedObject private var model: WorkbenchViewModel?
-
-    var body: some Commands {
-        CommandGroup(replacing: .newItem) {
-            Button("Add Specification…") { model?.showCreation() }
-                .keyboardShortcut("n", modifiers: .command)
-                .disabled(model?.canStartCreation != true)
-            Button("Open Specification…") { model?.chooseAndOpenSpecification() }
-                .keyboardShortcut("o", modifiers: .command)
-                .disabled(model == nil)
-            Divider()
-            Button("Add Project…") { model?.showAddProject() }
-                .keyboardShortcut("o", modifiers: [.command, .shift])
-                .disabled(model == nil)
-        }
-        CommandGroup(after: .sidebar) {
-            Button("Refresh Project") { model?.refreshSelectedProject() }
-                .keyboardShortcut("r", modifiers: .command)
-                .disabled(model == nil)
-            Button(model?.isOutlineVisible == true ? "Hide Outline" : "Show Outline") {
-                model?.isOutlineVisible.toggle()
-            }
-            .keyboardShortcut("l", modifiers: [.command, .option])
-            .disabled(model == nil)
-        }
-        CommandMenu("Reader") {
-            Button("Read") { model?.setReaderMode(.read) }
-                .keyboardShortcut("1", modifiers: .command)
-                .disabled(model?.selectedDocumentPath == nil)
-            Button("Source") { model?.setReaderMode(.source) }
-                .keyboardShortcut("2", modifiers: .command)
-                .disabled(model?.selectedDocumentPath == nil)
-        }
-        CommandMenu("Project") {
-            Button("Rename…") {
-                if let project = model?.selectedProject { model?.showRenameProject(project) }
-            }
-            .keyboardShortcut("r", modifiers: [.command, .shift])
-            .disabled(model?.selectedProject == nil)
-            Button("Remove from Opened Projects") {
-                if let model, let project = model.selectedProject {
-                    Task { await model.removeProject(project) }
-                }
-            }
-            .keyboardShortcut(.delete, modifiers: [.command, .shift])
-            .disabled(model?.selectedProject == nil)
-        }
     }
 }
 
@@ -99,7 +62,28 @@ private final class PeerSpecLifecycle: NSObject, NSApplicationDelegate {
         guard let conversations = model?.conversations else { return .terminateNow }
         isTerminating = true
         Task {
+            do {
+                try await model?.workbench?.stopAllAgents()
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "Codex has not confirmed it stopped."
+                alert.informativeText = error.localizedDescription
+                alert.addButton(withTitle: "Keep Working")
+                alert.runModal()
+                isTerminating = false
+                return
+            }
             let saved = await conversations.prepareToClose()
+            // A submission admitted before closing may have finished setup while drafts flushed.
+            // Reap that owned turn too before acknowledging application termination.
+            do {
+                try await model?.workbench?.stopAllAgents()
+            } catch {
+                conversations.cancelClose()
+                isTerminating = false
+                model?.alert = WorkbenchAlert(title: "Codex Has Not Stopped", message: error.localizedDescription)
+                return
+            }
             var shouldQuit = saved
             if !saved {
                 let alert = NSAlert()

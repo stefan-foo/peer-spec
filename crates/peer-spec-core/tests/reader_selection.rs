@@ -1,0 +1,223 @@
+//! Saved text and rendered-selection contracts at the public workbench boundary.
+use peer_spec_core::{DocumentKind, RenderedSelection, SourceSpanKind, Workbench, WorkbenchError};
+use std::path::PathBuf;
+
+struct Fixture {
+    root: PathBuf,
+}
+impl Fixture {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("peer-reader-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("spec")).unwrap();
+        Self { root }
+    }
+    fn write(&self, path: &str, bytes: &[u8]) {
+        std::fs::write(self.root.join("spec").join(path), bytes).unwrap();
+    }
+    fn app(&self) -> (Workbench, String) {
+        let app = Workbench::new(self.root.join("state").to_str().unwrap()).unwrap();
+        let spec = app
+            .open_specification(self.root.join("spec").to_str().unwrap())
+            .unwrap();
+        (app, spec.id)
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.root).unwrap();
+    }
+}
+
+#[test]
+fn configuration_files_keep_exact_source_and_inert_content() {
+    let fixture = Fixture::new();
+    let json = "\u{feff}{\"title\":\"🚀\",\"html\":\"<script>x()</script>\"}\r\n";
+    let yaml = "title: Café\r\n# config\r\n";
+    fixture.write("settings.JSON", json.as_bytes());
+    fixture.write("config.yml", yaml.as_bytes());
+    fixture.write("bad.yaml", &[0xff, 0]);
+    fixture.write("binary.json", b"hello\0world");
+    fixture.write("archive.zip", b"PK\x03\x04");
+    fixture.write("README.md", b"[JSON](settings.JSON)\n");
+    let (app, spec) = fixture.app();
+    let entries = app.list_documents(&spec).unwrap();
+    assert!(matches!(
+        entries
+            .iter()
+            .find(|e| e.relative_path == "settings.JSON")
+            .unwrap()
+            .kind,
+        DocumentKind::SourceText
+    ));
+    let first = app.read_document(&spec, "settings.JSON").unwrap();
+    assert_eq!(first.source.as_bytes(), json.as_bytes());
+    assert!(!first.html.contains("<script>"));
+    assert!(first.html.contains("&lt;script&gt;"));
+    assert!(first.outline.is_empty());
+    let config_draft = app
+        .start_inline_discussion_draft(
+            &spec,
+            &uuid::Uuid::new_v4().to_string(),
+            "settings.JSON",
+            &first.revision,
+            peer_spec_core::anchors::Utf16Range::new(0, json.encode_utf16().count() as u64),
+            peer_spec_core::anchors::AnchorKind::Passage,
+        )
+        .unwrap();
+    assert_eq!(
+        app.read_discussion_anchor(&config_draft.id, None)
+            .unwrap()
+            .unwrap()
+            .original
+            .selected_source(),
+        json
+    );
+    assert_eq!(app.read_document(&spec, "config.yml").unwrap().source, yaml);
+    for path in ["bad.yaml", "binary.json"] {
+        assert!(matches!(
+            app.read_document(&spec, path),
+            Err(WorkbenchError::InvalidEncoding(_))
+        ));
+    }
+    assert!(matches!(
+        app.read_document(&spec, "archive.zip"),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+    assert!(
+        app.read_document(&spec, "README.md")
+            .unwrap()
+            .html
+            .contains("peerspec-document:///settings.JSON")
+    );
+    assert_eq!(
+        std::fs::read(fixture.root.join("spec/settings.JSON")).unwrap(),
+        json.as_bytes()
+    );
+}
+
+#[test]
+fn rendered_unicode_and_diagram_selections_bind_exact_revision_ranges() {
+    let fixture = Fixture::new();
+    let source = "# Title\n\nCafé 🚀 **important** text &amp; more.\n\n```mermaid\nflowchart LR\n A --> B\n```\n";
+    fixture.write("README.md", source.as_bytes());
+    let (app, spec) = fixture.app();
+    let snapshot = app.read_document(&spec, "README.md").unwrap();
+    let start = snapshot
+        .source_spans
+        .iter()
+        .position(|s| s.text == "Café 🚀 ")
+        .unwrap() as u32;
+    let end = snapshot
+        .source_spans
+        .iter()
+        .position(|s| s.text == "important")
+        .unwrap() as u32;
+    let request = RenderedSelection {
+        start_span: start,
+        start_offset: 5,
+        end_span: end,
+        end_offset: 9,
+    };
+    let resolved = app
+        .resolve_rendered_selection(&spec, "README.md", &snapshot.revision, request.clone())
+        .unwrap();
+    let selected: String = String::from_utf16(
+        &source.encode_utf16().collect::<Vec<_>>()
+            [resolved.start_utf16 as usize..resolved.end_utf16 as usize],
+    )
+    .unwrap();
+    assert_eq!(selected, "🚀 **important");
+    let mut invalid = request.clone();
+    invalid.start_offset = 6;
+    assert!(
+        app.resolve_rendered_selection(&spec, "README.md", &snapshot.revision, invalid)
+            .is_err()
+    );
+    let diagram = snapshot
+        .source_spans
+        .iter()
+        .position(|s| s.kind == SourceSpanKind::Diagram)
+        .unwrap() as u32;
+    let diagram_selection = app
+        .resolve_rendered_selection(
+            &spec,
+            "README.md",
+            &snapshot.revision,
+            RenderedSelection {
+                start_span: diagram,
+                end_span: diagram,
+                start_offset: 0,
+                end_offset: 0,
+            },
+        )
+        .unwrap();
+    assert_eq!(diagram_selection.kind, SourceSpanKind::Diagram);
+    let draft = app
+        .start_inline_discussion_draft(
+            &spec,
+            &uuid::Uuid::new_v4().to_string(),
+            "README.md",
+            &snapshot.revision,
+            peer_spec_core::anchors::Utf16Range::new(
+                diagram_selection.start_utf16,
+                diagram_selection.end_utf16,
+            ),
+            peer_spec_core::anchors::AnchorKind::WholeDiagram,
+        )
+        .unwrap();
+    assert!(
+        app.read_discussion_anchor(&draft.id, None)
+            .unwrap()
+            .unwrap()
+            .original
+            .selected_source()
+            .ends_with("```")
+    );
+    fixture.write("README.md", b"# Changed externally\n");
+    assert!(matches!(
+        app.resolve_rendered_selection(&spec, "README.md", &snapshot.revision, request),
+        Err(WorkbenchError::Conflict(_))
+    ));
+}
+
+#[test]
+fn source_content_cannot_forge_renderer_locations() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "README.md",
+        b"<span data-ps-source=\"9999\">invented</span>\n\n`hello` &amp; done\n",
+    );
+    let (app, spec) = fixture.app();
+    let snapshot = app.read_document(&spec, "README.md").unwrap();
+    assert!(!snapshot.html.contains("<span data-ps-source=\"9999\">"));
+    assert!(
+        snapshot
+            .html
+            .contains("&lt;span data-ps-source=&quot;9999&quot;&gt;")
+    );
+    let request = RenderedSelection {
+        start_span: 9999,
+        end_span: 9999,
+        start_offset: 0,
+        end_offset: 1,
+    };
+    assert!(
+        app.resolve_rendered_selection(&spec, "README.md", &snapshot.revision, request)
+            .is_err()
+    );
+    let code = snapshot
+        .source_spans
+        .iter()
+        .position(|s| s.text == "hello")
+        .unwrap() as u32;
+    let partial = RenderedSelection {
+        start_span: code,
+        end_span: code,
+        start_offset: 1,
+        end_offset: 3,
+    };
+    assert!(
+        app.resolve_rendered_selection(&spec, "README.md", &snapshot.revision, partial)
+            .is_err()
+    );
+}

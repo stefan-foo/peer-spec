@@ -235,11 +235,11 @@ private struct CatalogTreeEntry: Equatable {
             }
             return entry
         }
-        var entries = [Self(row: .section("Projects"), children: catalog.projects.map { project in
+        var entries = catalog.projects.map { project in
             Self(row: .project(project), children: project.specifications.map(specificationEntry) + project.warnings.enumerated().map {
                 Self(row: .notice("\(project.id):\($0.offset)", $0.element))
             })
-        })]
+        }
         if !catalog.standaloneSpecs.isEmpty {
             entries.append(Self(row: .section("Opened Specifications"), children: catalog.standaloneSpecs.map(specificationEntry)))
         }

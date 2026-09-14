@@ -9,16 +9,14 @@ struct WorkbenchView: View {
             CatalogSidebar(model: model)
                 .navigationSplitViewColumnWidth(min: 250, ideal: 310, max: 440)
         } detail: {
-            if model.isChatVisible, let specification = model.selectedSpecification,
-               let conversations = model.conversations {
-                ConversationsView(workspace: conversations, specificationID: specification.id)
-            } else {
-                WorkbenchDetail(model: model)
-            }
+            WorkbenchDetail(model: model)
         }
         .toolbar { toolbar }
         .sheet(isPresented: $model.isShowingAddProject) {
             AddProjectSheet(model: model)
+        }
+        .sheet(isPresented: $model.isShowingArchive) {
+            SpecificationArchive(model: model)
         }
         .sheet(item: $model.rootSettingsDraft) { _ in
             RootSettingsSheet(model: model)
@@ -36,48 +34,49 @@ struct WorkbenchView: View {
                 dismissButton: .default(Text(alert.dismissTitle))
             )
         }
+        .sheet(isPresented: $model.isChatVisible) {
+            if let specification = model.selectedSpecification,
+               let conversations = model.conversations {
+                DiscussionNavigator(
+                    workspace: conversations,
+                    specificationID: specification.id,
+                    revealAnchor: { model.revealDiscussionAnchor($0) },
+                    requestReattachment: { model.beginReattachingDiscussion($0) },
+                    openInlineDiscussion: inlineDiscussionAction,
+                    close: { model.isChatVisible = false }
+                )
+                .frame(minWidth: 520, idealWidth: 700)
+            } else {
+                ContentUnavailableView("Choose a Specification", systemImage: "bubble.left.and.bubble.right")
+                    .frame(minWidth: 420, minHeight: 280)
+            }
+        }
+    }
+
+    private var inlineDiscussionAction: (@MainActor (ConversationSession) -> Void)? {
+        guard model.selectedSpecification?.available == true else { return nil }
+        return { session in Task { await model.openInlineDiscussion(session) } }
     }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            Toggle("Chat", isOn: $model.isChatVisible)
-                .disabled(model.selectedSpecification == nil)
-                .help("Show saved chats for this specification")
-
-            Button {
-                model.showAddProject()
-            } label: {
-                Label("Add Project", systemImage: "folder.badge.plus")
+            if let conversations = model.conversations {
+                AgentNotificationBell(workspace: conversations) { await model.openNotification($0) }
             }
-            .help("Add Project")
-            .accessibilityIdentifier("add-project")
-
-            Button {
-                model.chooseAndOpenSpecification()
-            } label: {
-                Label("Open Specification", systemImage: "folder")
+            if let specification = model.selectedSpecification,
+               specification.available,
+               let document = model.selectedDocument {
+                ExternalFileOpenButton(fileURL: URL(fileURLWithPath: specification.path, isDirectory: true)
+                    .appendingPathComponent(document.relativePath))
             }
-            .help("Open Specification")
-            .accessibilityIdentifier("open-specification")
-
             Button {
-                model.showCreation()
+                model.isChatVisible = true
             } label: {
-                Label("Add Specification", systemImage: "doc.badge.plus")
+                Label("Discussions", systemImage: "bubble.left.and.bubble.right")
             }
-            .help("Add Specification")
-            .disabled(!model.canStartCreation)
-            .accessibilityIdentifier("new-specification")
-
-            Button {
-                model.refreshSelectedProject()
-            } label: {
-                Label("Refresh Project", systemImage: "arrow.clockwise")
-            }
-            .help("Refresh Project")
-            .disabled(model.selectedProject == nil && model.selectedSpecification?.projectId == nil)
-            .accessibilityIdentifier("refresh-project")
+            .disabled(model.selectedSpecification == nil)
+            .help("Browse global and inline discussions")
         }
     }
 }
@@ -88,61 +87,96 @@ private struct CatalogSidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Search Scope", selection: Binding(
-                get: { model.searchScope },
-                set: { value in model.setSearchScope(value) }
-            )) {
-                ForEach(CatalogSearchScope.allCases) { scope in
-                    Text(scope.rawValue).tag(scope)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding([.horizontal, .top])
-            .accessibilityIdentifier("catalog-search-scope")
+            CatalogSidebarHeader(model: model)
+            CatalogSearch(model: model)
 
-            TextField("Filter projects and specs", text: Binding(
-                get: { model.query },
-                set: { value in model.setSearchQuery(value) }
-            ))
-            .textFieldStyle(.roundedBorder)
-            .padding(.horizontal)
-            .padding(.vertical, 10)
-            .accessibilityIdentifier("catalog-search")
-
-            if model.isLoadingCatalog && model.visibleCatalog == nil {
-                ProgressView("Loading projects…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let failure = model.catalogFailure, model.visibleCatalog == nil {
-                ContentUnavailableView {
-                    Label("Projects Unavailable", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(failure)
-                } actions: {
-                    Button("Try Again") { Task { await model.start() } }
-                }
-            } else if let catalog = model.visibleCatalog,
-                      catalog.projects.isEmpty,
-                      catalog.standaloneSpecs.isEmpty {
-                ContentUnavailableView {
-                    Label(model.query.isEmpty ? "No Projects" : "No Matches", systemImage: "folder")
-                } description: {
-                    Text(model.query.isEmpty
-                         ? "Add a project or open a specification to begin."
-                         : "The current scope has no matching projects or specifications.")
-                } actions: {
-                    if model.query.isEmpty {
-                        Button("Add Project…") { model.showAddProject() }
-                            .buttonStyle(.borderedProminent)
-                    } else {
-                        Button("Clear Search") { model.setSearchQuery("") }
-                            .buttonStyle(.bordered)
+            Group {
+                if model.isLoadingCatalog && model.visibleCatalog == nil {
+                    ProgressView("Loading projects…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let failure = model.catalogFailure, model.visibleCatalog == nil {
+                    ContentUnavailableView {
+                        Label("Projects Unavailable", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(failure)
+                    } actions: {
+                        Button("Try Again") { Task { await model.start() } }
                     }
+                } else if let catalog = model.visibleCatalog,
+                          catalog.projects.isEmpty,
+                          catalog.standaloneSpecs.isEmpty {
+                    ContentUnavailableView {
+                        Label(model.query.isEmpty ? "No Projects" : "No Matches", systemImage: "folder")
+                    } description: {
+                        Text(model.query.isEmpty
+                             ? "Add a project or open a specification to begin."
+                             : "No matching projects or specifications.")
+                    } actions: {
+                        if model.query.isEmpty {
+                            Button("Add Project…") { model.showAddProject() }
+                                .buttonStyle(.borderedProminent)
+                        } else {
+                            Button("Clear Search") { model.dismissCatalogSearch() }
+                                .buttonStyle(.bordered)
+                        }
+                    }
+                } else {
+                    CatalogTreeView(model: model)
                 }
-            } else {
-                CatalogTreeView(model: model)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .navigationTitle("Peer Spec")
+    }
+}
+
+/// Provides compact native actions for the catalog sidebar.
+private struct CatalogSidebarHeader: View {
+    @ObservedObject var model: WorkbenchViewModel
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("Projects")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            CatalogSearchButton(model: model)
+            Menu {
+                Button("Specification Archive…") { model.isShowingArchive = true }
+                    .accessibilityIdentifier("open-specification-archive")
+                Divider()
+                Button("Open Specification…") { model.chooseAndOpenSpecification() }
+                    .accessibilityIdentifier("open-specification")
+                Button("Add Specification…") { model.showCreation() }
+                    .disabled(!model.canStartCreation)
+                    .accessibilityIdentifier("new-specification")
+                if let project = model.selectedProject {
+                    Divider()
+                    Button("Rename…") { model.showRenameProject(project) }
+                    Button("Close Project") { Task { await model.removeProject(project) } }
+                }
+                if model.selectedProject != nil || model.selectedSpecification?.projectId != nil {
+                    Divider()
+                    Button("Refresh Project") { model.refreshSelectedProject() }
+                        .accessibilityIdentifier("refresh-project")
+                }
+            } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 24, height: 24)
+                .help("Project actions")
+                .accessibilityLabel("Project actions")
+                .accessibilityIdentifier("projects-actions")
+            Button { model.showAddProject() } label: { Image(systemName: "plus") }
+                .buttonStyle(.borderless)
+                .frame(width: 24, height: 24)
+                .help("Open Folder…")
+                .accessibilityLabel("Open Folder")
+                .accessibilityIdentifier("add-project")
+        }
+        .padding(.horizontal)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
     }
 }

@@ -9,8 +9,27 @@ struct RenderedDocumentView: View {
     let requestedOutline: OutlineRequest?
     let generation: UInt64
     @Binding var position: CGPoint
+    var zoom: Binding<CGFloat> = .constant(1)
     let assetLoader: @MainActor (String, UInt64) async throws -> AssetData
     let documentLink: @MainActor (String, String?, UInt64) -> Void
+    var selectionChanged: @MainActor (RenderedSelection?, RenderedDiscussionGeometry?, UInt64) -> Void = { _, _, _ in }
+    var discussionMarkers: [RenderedDiscussionMarker] = []
+    var markerSelected: @MainActor (String, RenderedDiscussionGeometry?, UInt64) -> Void = { _, _, _ in }
+    var focusedDiscussion: ConversationSession? = nil
+    var discussionRevealID: UUID? = nil
+    var focusedDiscussionGeometry: RenderedDiscussionGeometry? = nil
+    var dismissFocusedDiscussion: @MainActor () -> Void = {}
+    var detachFocusedDiscussion: @MainActor (ConversationSession) -> Void = { _ in }
+    var revealFocusedDiscussionAnchor: (@MainActor (DiscussionAnchor) -> Void)? = nil
+    var requestFocusedDiscussionReattachment: (@MainActor (ConversationSession) -> Void)? = nil
+
+    var sourceSnapshot: DocumentSnapshot? = nil
+    var discussionSessions: [ConversationSession] = []
+    var refineSuggestion: @MainActor (ConversationSession, ProposalSummary) -> Void = { _, _ in }
+
+    var startDiscussion: (@MainActor (RenderedSelection, RenderedDiscussionGeometry?, UInt64) -> Void)? = nil
+
+    var contentHeightChanged: @MainActor (CGFloat) -> Void = { _ in }
 
     @State private var rendererFailure: String?
 
@@ -24,9 +43,25 @@ struct RenderedDocumentView: View {
                     requestedOutline: requestedOutline,
                     generation: generation,
                     position: $position,
+                    zoom: zoom,
                     assetLoader: assetLoader,
                     documentLink: documentLink,
-                    onFailure: { rendererFailure = $0 }
+                    selectionChanged: selectionChanged,
+                    discussionMarkers: discussionMarkers,
+                    markerSelected: markerSelected,
+                    focusedDiscussion: focusedDiscussion,
+                    discussionRevealID: discussionRevealID,
+                    focusedDiscussionGeometry: focusedDiscussionGeometry,
+                    dismissFocusedDiscussion: dismissFocusedDiscussion,
+                    detachFocusedDiscussion: detachFocusedDiscussion,
+                    revealFocusedDiscussionAnchor: revealFocusedDiscussionAnchor,
+                    requestFocusedDiscussionReattachment: requestFocusedDiscussionReattachment,
+                    onFailure: { rendererFailure = $0 },
+                    sourceSnapshot: sourceSnapshot,
+                    discussionSessions: discussionSessions,
+                    refineSuggestion: refineSuggestion,
+                    startDiscussion: startDiscussion,
+                    contentHeightChanged: contentHeightChanged
                 )
                 if let rendererFailure {
                     Label(rendererFailure, systemImage: "exclamationmark.triangle.fill")
@@ -55,7 +90,120 @@ struct RenderedDocumentView: View {
     }
 }
 
-/// Configures a nonpersistent WKWebView with no privileged message bridge.
+/// App-owned decoration identity for a current, already verified inline attachment.
+struct RenderedDiscussionMarker: Hashable {
+    let id: String
+    let spanIndex: Int
+}
+
+/// A bounded renderer viewport rectangle used solely to attach a native discussion popover.
+struct RenderedDiscussionGeometry: Equatable {
+    let x: CGFloat
+    let y: CGFloat
+    let width: CGFloat
+    let height: CGFloat
+
+    /// Renderer coordinates start at the viewport top; AppKit views may use either vertical orientation.
+    func rect(in bounds: NSRect, isFlipped: Bool) -> NSRect? {
+        guard bounds.width > 0, bounds.height > 0,
+              x >= 0, y >= 0, width > 0, height > 0,
+              x + width <= 1, y + height <= 1 else { return nil }
+        let rect = NSRect(
+            x: bounds.minX + x * bounds.width,
+            y: bounds.minY + (isFlipped ? y : 1 - y - height) * bounds.height,
+            width: width * bounds.width,
+            height: height * bounds.height
+        ).intersection(bounds)
+        guard rect.width >= 4, rect.height >= 4 else { return nil }
+        return rect
+    }
+}
+
+/// Document-space source bounds and measured WebKit viewport offset for a native discussion.
+struct RenderedDiscussionPlacement: Equatable {
+    let documentX: CGFloat
+    let documentY: CGFloat
+    let width: CGFloat
+    let height: CGFloat
+    let viewportWidth: CGFloat
+    let scrollX: CGFloat
+    let scrollY: CGFloat
+
+    func rect(in bounds: NSRect) -> NSRect? {
+        guard bounds.width > 0, viewportWidth > 0, width > 0, height > 0 else { return nil }
+        let scale = bounds.width / viewportWidth
+        guard scale.isFinite, scale > 0 else { return nil }
+        return NSRect(
+            x: bounds.minX + (documentX - scrollX) * scale,
+            y: bounds.minY + (documentY - scrollY) * scale,
+            width: width * scale,
+            height: height * scale
+        )
+    }
+}
+
+/// Owns one AppKit popover while the WebKit reader supplies only a bounded attachment rectangle.
+@MainActor
+final class InlineDiscussionPopoverPresenter: NSObject, NSPopoverDelegate {
+    private let popover = NSPopover()
+    private var displayedDiscussionID: String?
+    private var dismissAction: @MainActor () -> Void
+    private var isProgrammaticDismissal = false
+
+    init(dismiss: @escaping @MainActor () -> Void) {
+        dismissAction = dismiss
+        super.init()
+        // Reading or zooming the source must not dismiss its active discussion.
+        popover.behavior = .applicationDefined
+        popover.delegate = self
+    }
+
+    func present(
+        session: ConversationSession,
+        relativeTo rect: NSRect,
+        in view: NSView,
+        dismiss: @escaping @MainActor () -> Void,
+        detach: @escaping @MainActor (ConversationSession) -> Void,
+        revealAnchor: (@MainActor (DiscussionAnchor) -> Void)?,
+        requestReattachment: (@MainActor (ConversationSession) -> Void)?
+    ) {
+        dismissAction = dismiss
+        if displayedDiscussionID != session.id {
+            let controller = NSViewController()
+            controller.view = NSHostingView(
+                rootView: InlineDiscussionPopover(
+                    session: session,
+                    dismiss: dismiss,
+                    detach: { detach(session) },
+                    revealAnchor: revealAnchor,
+                    requestReattachment: requestReattachment
+                )
+                .frame(width: 440)
+                .frame(minHeight: 360, idealHeight: 600, maxHeight: 720)
+            )
+            popover.contentViewController = controller
+            popover.contentSize = NSSize(width: 440, height: 600)
+            displayedDiscussionID = session.id
+        }
+        if !popover.isShown { isProgrammaticDismissal = false }
+        // Prefer the space inside the reader instead of putting a block-edge dialog beyond its window.
+        let edge: NSRectEdge = rect.midX > view.bounds.midX ? .minX : .maxX
+        popover.show(relativeTo: rect, of: view, preferredEdge: edge)
+    }
+
+    func dismiss() {
+        guard popover.isShown else { return }
+        isProgrammaticDismissal = true
+        popover.performClose(nil)
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        guard !isProgrammaticDismissal else { return }
+        dismissAction()
+    }
+}
+
+/// Configures a nonpersistent renderer with a bounded selection-only callback; it grants no actions.
 private struct ContainedWebReader: NSViewRepresentable {
     let rendererURL: URL
     let html: String
@@ -63,71 +211,170 @@ private struct ContainedWebReader: NSViewRepresentable {
     let requestedOutline: OutlineRequest?
     let generation: UInt64
     @Binding var position: CGPoint
+    @Binding var zoom: CGFloat
     let assetLoader: @MainActor (String, UInt64) async throws -> AssetData
     let documentLink: @MainActor (String, String?, UInt64) -> Void
+    let selectionChanged: @MainActor (RenderedSelection?, RenderedDiscussionGeometry?, UInt64) -> Void
+    let discussionMarkers: [RenderedDiscussionMarker]
+    let markerSelected: @MainActor (String, RenderedDiscussionGeometry?, UInt64) -> Void
+    let focusedDiscussion: ConversationSession?
+    var discussionRevealID: UUID? = nil
+    let focusedDiscussionGeometry: RenderedDiscussionGeometry?
+    let dismissFocusedDiscussion: @MainActor () -> Void
+    let detachFocusedDiscussion: @MainActor (ConversationSession) -> Void
+    let revealFocusedDiscussionAnchor: (@MainActor (DiscussionAnchor) -> Void)?
+    let requestFocusedDiscussionReattachment: (@MainActor (ConversationSession) -> Void)?
     let onFailure: @MainActor (String?) -> Void
 
+    let sourceSnapshot: DocumentSnapshot?
+    let discussionSessions: [ConversationSession]
+    let refineSuggestion: @MainActor (ConversationSession, ProposalSummary) -> Void
+
+    let startDiscussion: (@MainActor (RenderedSelection, RenderedDiscussionGeometry?, UInt64) -> Void)?
+
+    var contentHeightChanged: @MainActor (CGFloat) -> Void = { _ in }
+
     func makeCoordinator() -> Coordinator {
-        Coordinator(
+        let coordinator = Coordinator(
             position: $position,
             assetLoader: assetLoader,
             documentLink: documentLink,
+            selectionChanged: selectionChanged,
+            markerSelected: markerSelected,
+            focusedDiscussion: focusedDiscussion,
+            focusedDiscussionGeometry: focusedDiscussionGeometry,
+            dismissFocusedDiscussion: dismissFocusedDiscussion,
+            detachFocusedDiscussion: detachFocusedDiscussion,
+            revealFocusedDiscussionAnchor: revealFocusedDiscussionAnchor,
+            requestFocusedDiscussionReattachment: requestFocusedDiscussionReattachment,
             onFailure: onFailure
         )
+        coordinator.discussionRevealID = discussionRevealID
+        coordinator.sourceSnapshot = sourceSnapshot
+        coordinator.discussionSessions = discussionSessions
+        coordinator.refineSuggestion = refineSuggestion
+        coordinator.startDiscussion = startDiscussion
+        coordinator.contentHeightChanged = contentHeightChanged
+        return coordinator
     }
 
-    func makeNSView(context: Context) -> WKWebView {
+    func makeNSView(context: Context) -> InlineReaderHost {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.setURLSchemeHandler(context.coordinator.assetHandler, forURLScheme: "peerspec-asset")
+        configuration.userContentController.add(context.coordinator, name: "contentHeight")
+        configuration.userContentController.add(context.coordinator, name: "sourceSelection")
+        configuration.userContentController.add(context.coordinator, name: "discussionMarker")
+        configuration.userContentController.add(context.coordinator, name: "focusedDiscussionPlacement")
+        configuration.userContentController.add(context.coordinator, name: "inlineSlots")
+        configuration.userContentController.add(context.coordinator, name: "startDiscussion")
+        configuration.userContentController.add(context.coordinator, name: "diagramViewports")
 
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let webView = MagnifyingWebReader(frame: .zero, configuration: configuration)
+        webView.allowsMagnification = true
+        webView.magnification = zoom
+        webView.magnificationChanged = { zoom = $0 }
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
+        let host = InlineReaderHost(webView: webView)
+        webView.attach(to: host)
+        context.coordinator.inlineFlow.attach(host)
+        context.coordinator.configureDiagramMagnification(on: webView)
         context.coordinator.install(
             webView: webView,
             rendererURL: rendererURL,
             html: html,
             revision: revision,
             requestedOutline: requestedOutline,
+            discussionMarkers: discussionMarkers,
             generation: generation
         )
-        return webView
+        return host
     }
 
-    func updateNSView(_ webView: WKWebView, context: Context) {
+    func updateNSView(_ host: InlineReaderHost, context: Context) {
+        let webView = host.webView
+        if let reader = webView as? MagnifyingWebReader {
+            reader.magnificationChanged = { zoom = $0 }
+            if !reader.isHandlingDocumentMagnification, abs(reader.magnification - zoom) > 0.001 {
+                reader.magnification = zoom
+            }
+        } else if abs(webView.magnification - zoom) > 0.001 {
+            webView.magnification = zoom
+        }
         context.coordinator.position = $position
         context.coordinator.assetLoader = assetLoader
         context.coordinator.documentLink = documentLink
+        context.coordinator.selectionChanged = selectionChanged
+        context.coordinator.markerSelected = markerSelected
+        context.coordinator.focusedDiscussion = focusedDiscussion
+        context.coordinator.discussionRevealID = discussionRevealID
+        context.coordinator.focusedDiscussionGeometry = focusedDiscussionGeometry
+        context.coordinator.dismissFocusedDiscussion = dismissFocusedDiscussion
+        context.coordinator.detachFocusedDiscussion = detachFocusedDiscussion
+        context.coordinator.revealFocusedDiscussionAnchor = revealFocusedDiscussionAnchor
+        context.coordinator.requestFocusedDiscussionReattachment = requestFocusedDiscussionReattachment
         context.coordinator.onFailure = onFailure
+        context.coordinator.sourceSnapshot = sourceSnapshot
+        context.coordinator.discussionSessions = discussionSessions
+        context.coordinator.refineSuggestion = refineSuggestion
+        context.coordinator.startDiscussion = startDiscussion
+        context.coordinator.contentHeightChanged = contentHeightChanged
         context.coordinator.update(
             webView: webView,
             rendererURL: rendererURL,
             html: html,
             revision: revision,
             requestedOutline: requestedOutline,
+            discussionMarkers: discussionMarkers,
             generation: generation
         )
+        context.coordinator.updateInlineFlow(in: webView)
     }
 
-    static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+    static func dismantleNSView(_ host: InlineReaderHost, coordinator: Coordinator) {
+        let webView = host.webView
         coordinator.capturePosition(from: webView)
         coordinator.cancel()
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "contentHeight")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "sourceSelection")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "discussionMarker")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "focusedDiscussionPlacement")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "inlineSlots")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "startDiscussion")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "diagramViewports")
     }
 
     /// Owns one reader generation, navigation policy and saved presentation position.
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+        var discussionRevealID: UUID?
+        private var revealedDiscussionID: UUID?
+        private var lastPlacementSequence: UInt64 = 0
+        var contentHeightChanged: @MainActor (CGFloat) -> Void = { _ in }
         var position: Binding<CGPoint>
         var assetLoader: @MainActor (String, UInt64) async throws -> AssetData
         var documentLink: @MainActor (String, String?, UInt64) -> Void
+        var selectionChanged: @MainActor (RenderedSelection?, RenderedDiscussionGeometry?, UInt64) -> Void
+        var markerSelected: @MainActor (String, RenderedDiscussionGeometry?, UInt64) -> Void
+        var focusedDiscussion: ConversationSession?
+        var focusedDiscussionGeometry: RenderedDiscussionGeometry?
+        var dismissFocusedDiscussion: @MainActor () -> Void
+        var detachFocusedDiscussion: @MainActor (ConversationSession) -> Void
+        var revealFocusedDiscussionAnchor: (@MainActor (DiscussionAnchor) -> Void)?
+        var requestFocusedDiscussionReattachment: (@MainActor (ConversationSession) -> Void)?
         var onFailure: @MainActor (String?) -> Void
+        var sourceSnapshot: DocumentSnapshot?
+        var discussionSessions: [ConversationSession] = []
+        var refineSuggestion: @MainActor (ConversationSession, ProposalSummary) -> Void = { _, _ in }
+        var startDiscussion: (@MainActor (RenderedSelection, RenderedDiscussionGeometry?, UInt64) -> Void)?
+        private var creationCapability: (generation: UInt64, enabled: Bool)?
         let assetHandler: ReaderAssetSchemeHandler
 
         private var rendererURL: URL?
@@ -135,19 +382,44 @@ private struct ContainedWebReader: NSViewRepresentable {
         private var html = ""
         private var generation: UInt64 = 0
         private var requestedOutline: OutlineRequest?
+        private var discussionMarkers: [RenderedDiscussionMarker] = []
         private var didLoadShell = false
         private var didCaptureValidationReader = false
         private var observer: NSObjectProtocol?
+        let inlineFlow = ReaderInlineFlow()
+        private weak var webView: WKWebView?
+        private var focusedPlacementID: String?
+        private var suppliedFocusedGeometry: RenderedDiscussionGeometry?
+        private var inlineDiscussionPlacement: RenderedDiscussionPlacement?
+        private var liveFocusedGeometry: RenderedDiscussionGeometry?
+        private var usesLiveFocusedGeometry = false
+        private var hasObservedFocusedMarker = false
 
         init(
             position: Binding<CGPoint>,
             assetLoader: @escaping @MainActor (String, UInt64) async throws -> AssetData,
             documentLink: @escaping @MainActor (String, String?, UInt64) -> Void,
+            selectionChanged: @escaping @MainActor (RenderedSelection?, RenderedDiscussionGeometry?, UInt64) -> Void,
+            markerSelected: @escaping @MainActor (String, RenderedDiscussionGeometry?, UInt64) -> Void,
+            focusedDiscussion: ConversationSession?,
+            focusedDiscussionGeometry: RenderedDiscussionGeometry?,
+            dismissFocusedDiscussion: @escaping @MainActor () -> Void,
+            detachFocusedDiscussion: @escaping @MainActor (ConversationSession) -> Void,
+            revealFocusedDiscussionAnchor: (@MainActor (DiscussionAnchor) -> Void)?,
+            requestFocusedDiscussionReattachment: (@MainActor (ConversationSession) -> Void)?,
             onFailure: @escaping @MainActor (String?) -> Void
         ) {
             self.position = position
             self.assetLoader = assetLoader
             self.documentLink = documentLink
+            self.selectionChanged = selectionChanged
+            self.markerSelected = markerSelected
+            self.focusedDiscussion = focusedDiscussion
+            self.focusedDiscussionGeometry = focusedDiscussionGeometry
+            self.dismissFocusedDiscussion = dismissFocusedDiscussion
+            self.detachFocusedDiscussion = detachFocusedDiscussion
+            self.revealFocusedDiscussionAnchor = revealFocusedDiscussionAnchor
+            self.requestFocusedDiscussionReattachment = requestFocusedDiscussionReattachment
             self.onFailure = onFailure
             assetHandler = ReaderAssetSchemeHandler(load: assetLoader)
         }
@@ -158,13 +430,19 @@ private struct ContainedWebReader: NSViewRepresentable {
             html: String,
             revision: String,
             requestedOutline: OutlineRequest?,
+            discussionMarkers: [RenderedDiscussionMarker],
             generation: UInt64
         ) {
+            self.webView = webView
+            creationCapability = nil
             self.rendererURL = rendererURL
             self.html = html
             self.revision = revision
             self.requestedOutline = requestedOutline
+            self.discussionMarkers = discussionMarkers
+            invalidateMissingFocusedMarker()
             self.generation = generation
+            (webView as? MagnifyingWebReader)?.resetDiagramPresentation(generation: generation)
             assetHandler.update(generation: generation, load: assetLoader)
             webView.loadFileURL(rendererURL, allowingReadAccessTo: rendererURL.deletingLastPathComponent())
         }
@@ -175,6 +453,7 @@ private struct ContainedWebReader: NSViewRepresentable {
             html: String,
             revision: String,
             requestedOutline: OutlineRequest?,
+            discussionMarkers: [RenderedDiscussionMarker],
             generation: UInt64
         ) {
             assetHandler.update(generation: generation, load: assetLoader)
@@ -186,6 +465,7 @@ private struct ContainedWebReader: NSViewRepresentable {
                     html: html,
                     revision: revision,
                     requestedOutline: requestedOutline,
+                    discussionMarkers: discussionMarkers,
                     generation: generation
                 )
                 return
@@ -194,23 +474,264 @@ private struct ContainedWebReader: NSViewRepresentable {
                 self.revision = revision
                 self.html = html
                 self.generation = generation
+                lastPlacementSequence = 0
+                (webView as? MagnifyingWebReader)?.resetDiagramPresentation(generation: generation)
                 self.requestedOutline = requestedOutline
+                self.discussionMarkers = discussionMarkers
+                invalidateMissingFocusedMarker()
                 if didLoadShell { render(html: html, in: webView) }
+            } else if self.discussionMarkers != discussionMarkers {
+                self.discussionMarkers = discussionMarkers
+                invalidateMissingFocusedMarker()
+                if didLoadShell { updateDiscussionMarkers(in: webView) }
             } else if self.requestedOutline != requestedOutline {
                 self.requestedOutline = requestedOutline
                 reveal(request: requestedOutline, in: webView)
             }
+            synchronizeFocusedPlacement(in: webView)
         }
 
         func cancel() {
             if let observer { NotificationCenter.default.removeObserver(observer) }
             observer = nil
             assetHandler.cancelAll()
+            inlineFlow.cancel()
+            webView = nil
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame,
+                  message.frameInfo.request.url?.standardizedFileURL == rendererURL?.standardizedFileURL,
+                  let body = message.body as? [String: Any],
+                  let generationText = body["generation"] as? String,
+                  generationText == String(generation) else { return }
+            if message.name == "contentHeight" {
+                guard let height = Self.signedNumber(body["height"]), height > 0 else { return }
+                contentHeightChanged(height)
+                return
+            }
+            if message.name == "startDiscussion" {
+                guard let startDiscussion, let snapshot = sourceSnapshot, snapshot.revision == revision,
+                      let selection = Self.renderedSelection(body["selection"]),
+                      selection.startSpan <= selection.endSpan,
+                      Int(selection.endSpan) < snapshot.sourceSpans.count else { return }
+                startDiscussion(selection, Self.geometry(body["geometry"]), generation)
+                return
+            }
+            if message.name == "inlineSlots" {
+                inlineFlow.receiveGeometry(body)
+                return
+            }
+            if message.name == "diagramViewports" {
+                guard let reader = webView as? MagnifyingWebReader,
+                      let diagramViewports = Self.diagramViewports(body) else { return }
+                reader.updateDiagramViewports(
+                    diagramViewports.diagrams,
+                    viewportSize: diagramViewports.viewportSize,
+                    generation: generation
+                )
+                return
+            }
+            if message.name == "discussionMarker" {
+                guard let markerID = body["markerID"] as? String,
+                      markerID.utf8.count <= 512,
+                      discussionMarkers.contains(where: { $0.id == markerID }) else { return }
+                let geometry = Self.geometry(body["geometry"])
+                guard let markerIDs = body["markerIDs"] as? [String],
+                      !markerIDs.isEmpty, markerIDs.first == markerID,
+                      markerIDs.count <= discussionMarkers.count,
+                      Set(markerIDs).count == markerIDs.count,
+                      markerIDs.allSatisfy({ id in discussionMarkers.contains { $0.id == id } }) else { return }
+                if markerIDs.count == 1 {
+                    markerSelected(markerID, geometry, generation)
+                    return
+                }
+                let sessions = discussionSessions.filter { markerIDs.contains($0.id) }
+                guard sessions.count == markerIDs.count, let webView,
+                      let rect = Self.geometry(body["menuGeometry"])?.rect(in: webView.bounds, isFlipped: webView.isFlipped) else { return }
+                let menuGeneration = generation
+                let chooser = ReaderDiscussionMenu()
+                let choice = chooser.choose(
+                    sessions: sessions, focusedID: focusedDiscussion?.id,
+                    at: NSPoint(x: rect.minX, y: webView.isFlipped ? rect.maxY : rect.minY), in: webView
+                )
+                withExtendedLifetime(chooser) {}
+                guard generation == menuGeneration, let choice,
+                      discussionMarkers.contains(where: { $0.id == choice }) else { return }
+                // Choosing the checked row leaves its editor open; the card close button dismisses it.
+                if choice != focusedDiscussion?.id { markerSelected(choice, geometry, generation) }
+                return
+            }
+            if message.name == "focusedDiscussionPlacement" {
+                guard let sequence = Self.coordinate(body["sequence"], maximum: 9_007_199_254_740_991),
+                      sequence > lastPlacementSequence else { return }
+                lastPlacementSequence = sequence
+                guard let markerID = body["markerID"] as? String,
+                      markerID == focusedPlacementID,
+                      discussionMarkers.contains(where: { $0.id == markerID }) else { return }
+                hasObservedFocusedMarker = true
+                usesLiveFocusedGeometry = true
+                liveFocusedGeometry = Self.geometry(body["geometry"])
+                inlineDiscussionPlacement = Self.inlinePlacement(body["inlineGeometry"])
+                if let webView { updateInlineFlow(in: webView) }
+                return
+            }
+            guard message.name == "sourceSelection" else { return }
+            if body["selection"] is NSNull {
+                selectionChanged(nil, nil, generation)
+                return
+            }
+            guard let selection = Self.renderedSelection(body["selection"]) else { return }
+            selectionChanged(selection, Self.geometry(body["geometry"]), generation)
+        }
+
+        private static func renderedSelection(_ body: Any?) -> RenderedSelection? {
+            guard let value = body as? [String: Any],
+                  let startSpan = coordinate(value["startSpan"], maximum: 65_535),
+                  let endSpan = coordinate(value["endSpan"], maximum: 65_535),
+                  let startOffset = coordinate(value["startOffset"], maximum: 2_097_152),
+                  let endOffset = coordinate(value["endOffset"], maximum: 2_097_152) else { return nil }
+            return RenderedSelection(startSpan: UInt32(startSpan), startOffset: startOffset,
+                                     endSpan: UInt32(endSpan), endOffset: endOffset)
+        }
+
+        private static func coordinate(_ value: Any?, maximum: UInt64) -> UInt64? {
+            guard let number = value as? NSNumber,
+                  CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+            let raw = number.doubleValue
+            guard raw.isFinite, raw >= 0, raw <= Double(maximum), raw.rounded(.towardZero) == raw else { return nil }
+            return UInt64(raw)
+        }
+
+        /// Presentation-only document bounds remain stable while the native scroll view moves.
+        private static func inlinePlacement(_ value: Any?) -> RenderedDiscussionPlacement? {
+            guard let value = value as? [String: Any],
+                  let documentX = signedNumber(value["documentX"]),
+                  let documentY = signedNumber(value["documentY"]),
+                  let width = signedNumber(value["documentWidth"]),
+                  let height = signedNumber(value["documentHeight"]),
+                  let viewportWidth = signedNumber(value["viewportWidth"]),
+                  let scrollX = signedNumber(value["scrollX"]),
+                  let scrollY = signedNumber(value["scrollY"]),
+                  width > 0, height > 0, viewportWidth > 0 else { return nil }
+            return RenderedDiscussionPlacement(
+                documentX: documentX,
+                documentY: documentY,
+                width: width,
+                height: height,
+                viewportWidth: viewportWidth,
+                scrollX: scrollX,
+                scrollY: scrollY
+            )
+        }
+
+        private static func geometry(_ value: Any?) -> RenderedDiscussionGeometry? {
+            guard let value = value as? [String: Any],
+                  let x = decimal(value["x"]), let y = decimal(value["y"]),
+                  let width = decimal(value["width"]), let height = decimal(value["height"]),
+                  x >= 0, y >= 0, width > 0, height > 0,
+                  x + width <= 1, y + height <= 1 else { return nil }
+            return RenderedDiscussionGeometry(x: x, y: y, width: width, height: height)
+        }
+
+        private static func decimal(_ value: Any?) -> CGFloat? {
+            guard let number = value as? NSNumber,
+                  CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+            let raw = number.doubleValue
+            guard raw.isFinite, raw >= 0, raw <= 1 else { return nil }
+            return CGFloat(raw)
+        }
+
+        /// Decodes bounded renderer diagram geometry for native presentation controls only.
+        private static func diagramViewports(
+            _ body: [String: Any]
+        ) -> (viewportSize: CGSize, diagrams: [ReaderDiagramViewport])? {
+            guard let viewportWidth = signedNumber(body["viewportWidth"]),
+                  let viewportHeight = signedNumber(body["viewportHeight"]),
+                  viewportWidth > 0, viewportHeight > 0,
+                  let values = body["diagrams"] as? [[String: Any]], values.count <= 128 else { return nil }
+            var identifiers = Set<String>()
+            var diagrams: [ReaderDiagramViewport] = []
+            diagrams.reserveCapacity(values.count)
+            for value in values {
+                guard let id = value["id"] as? String,
+                      !id.isEmpty, id.utf8.count <= 512,
+                      identifiers.insert(id).inserted,
+                      let x = signedNumber(value["x"]),
+                      let y = signedNumber(value["y"]),
+                      let width = signedNumber(value["width"]),
+                      let height = signedNumber(value["height"]),
+                      let scale = signedNumber(value["scale"]),
+                      width > 0, height > 0, scale >= 1, scale <= 8 else { continue }
+                diagrams.append(ReaderDiagramViewport(
+                    id: id,
+                    rect: CGRect(x: x, y: y, width: width, height: height),
+                    scale: scale
+                ))
+            }
+            return (CGSize(width: viewportWidth, height: viewportHeight), diagrams)
+        }
+
+        private static func signedNumber(_ value: Any?) -> CGFloat? {
+            guard let number = value as? NSNumber,
+                  CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+            let raw = number.doubleValue
+            guard raw.isFinite, abs(raw) <= 1_000_000 else { return nil }
+            return CGFloat(raw)
+        }
+
+        /// Configures renderer-only diagram presentation APIs after the native reader is attached.
+        func configureDiagramMagnification(on webView: MagnifyingWebReader) {
+            webView.applyDiagramZoom = { [weak self, weak webView] request in
+                guard let self, let webView,
+                      self.webView === webView,
+                      self.didLoadShell,
+                      request.generation == self.generation else { return false }
+                do {
+                    let applied = try await webView.callAsyncJavaScript(
+                        "return window.peerSpecZoomDiagram(diagramID, factor, anchorX, anchorY, generationID)",
+                        arguments: [
+                            "diagramID": request.id,
+                            "factor": Double(request.factor),
+                            "anchorX": Double(request.anchorX),
+                            "anchorY": Double(request.anchorY),
+                            "generationID": String(request.generation)
+                        ],
+                        in: nil,
+                        contentWorld: .page
+                    )
+                    return self.generation == request.generation && applied as? Bool == true
+                } catch {
+                    guard self.generation == request.generation else { return false }
+                    self.onFailure("The diagram could not zoom: \(error.localizedDescription)")
+                    return false
+                }
+            }
+            webView.resetDiagramZoom = { [weak self, weak webView] id, requestedGeneration in
+                guard let self, let webView,
+                      self.webView === webView,
+                      self.didLoadShell,
+                      requestedGeneration == self.generation else { return false }
+                do {
+                    let reset = try await webView.callAsyncJavaScript(
+                        "return window.peerSpecResetDiagram(diagramID, generationID)",
+                        arguments: ["diagramID": id, "generationID": String(requestedGeneration)],
+                        in: nil,
+                        contentWorld: .page
+                    )
+                    return self.generation == requestedGeneration && reset as? Bool == true
+                } catch {
+                    guard self.generation == requestedGeneration else { return false }
+                    self.onFailure("The diagram could not return to its fitted size: \(error.localizedDescription)")
+                    return false
+                }
+            }
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             didLoadShell = true
             render(html: html, in: webView)
+            updateInlineFlow(in: webView)
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -269,7 +790,34 @@ private struct ContainedWebReader: NSViewRepresentable {
             }
         }
 
-        private func render(html: String, in webView: WKWebView) {
+        /// Updates discussion affordances without replacing source nodes or rerendering diagrams.
+        private func updateDiscussionMarkers(in webView: WKWebView) {
+            let requestedGeneration = generation
+            Task { @MainActor [weak self, weak webView] in
+                guard let self, let webView, self.generation == requestedGeneration else { return }
+                do {
+                    _ = try await webView.callAsyncJavaScript(
+                        "return window.peerSpecSetDiscussionMarkers(markers, generationID)",
+                        arguments: [
+                            "markers": Dictionary(uniqueKeysWithValues: discussionMarkers.map {
+                                ($0.id, $0.spanIndex)
+                            }),
+                            "generationID": String(requestedGeneration)
+                        ],
+                        in: nil, contentWorld: .page
+                    )
+                } catch {
+                    guard self.generation == requestedGeneration else { return }
+                    self.onFailure("Discussion markers could not update: \(error.localizedDescription)")
+                }
+            }
+        }
+
+        private func render(
+            html: String,
+            in webView: WKWebView,
+            restoringSavedPosition: Bool = true
+        ) {
             onFailure(nil)
             let savedPosition = position.wrappedValue
             let requestedGeneration = generation
@@ -277,19 +825,31 @@ private struct ContainedWebReader: NSViewRepresentable {
                 guard let self, let webView else { return }
                 do {
                     _ = try await webView.callAsyncJavaScript(
-                        "return window.peerSpecRender(markup)",
-                        arguments: ["markup": html],
+                        "return window.peerSpecRender(markup, generationID, discussionMarkers)",
+                        arguments: [
+                            "markup": html,
+                            "generationID": String(requestedGeneration),
+                            "discussionMarkers": Dictionary(uniqueKeysWithValues: discussionMarkers.map {
+                                ($0.id, $0.spanIndex)
+                            })
+                        ],
                         in: nil,
                         contentWorld: .page
                     )
                     guard self.generation == requestedGeneration else { return }
-                    _ = try await webView.callAsyncJavaScript(
-                        "window.scrollTo(x, y)",
-                        arguments: ["x": Double(savedPosition.x), "y": Double(savedPosition.y)],
-                        in: nil,
-                        contentWorld: .page
-                    )
+                    if restoringSavedPosition {
+                        _ = try await webView.callAsyncJavaScript(
+                            "window.scrollTo(x, y)",
+                            arguments: ["x": Double(savedPosition.x), "y": Double(savedPosition.y)],
+                            in: nil,
+                            contentWorld: .page
+                        )
+                    }
+                    // Rendering restores scroll after asynchronous diagram work; explicit discussion navigation wins.
+                    if restoringSavedPosition { self.revealedDiscussionID = nil }
                     self.reveal(request: self.requestedOutline, in: webView)
+                    self.synchronizeFocusedPlacement(in: webView, forceRendererUpdate: true)
+                    self.updateInlineFlow(in: webView)
                     await self.captureValidationReaderIfRequested(
                         from: webView,
                         generation: requestedGeneration
@@ -299,6 +859,107 @@ private struct ContainedWebReader: NSViewRepresentable {
                     self.onFailure("The document could not be rendered: \(error.localizedDescription)")
                 }
             }
+        }
+
+        func updateInlineFlow(in webView: WKWebView) {
+            synchronizeDiscussionCreation(in: webView)
+            if let host = webView.superview as? InlineReaderHost {
+                let attached = discussionMarkers.contains { $0.id == focusedDiscussion?.id }
+                host.discussionOverlay.update(
+                    session: didLoadShell && attached ? focusedDiscussion : nil,
+                    placement: inlineDiscussionPlacement,
+                    generation: generation,
+                    dismiss: dismissFocusedDiscussion,
+                    detach: detachFocusedDiscussion,
+                    revealAnchor: revealFocusedDiscussionAnchor,
+                    requestReattachment: requestFocusedDiscussionReattachment
+                )
+            }
+            inlineFlow.update(
+                snapshot: sourceSnapshot,
+                discussionSessions: discussionSessions,
+                refine: refineSuggestion,
+                generation: generation,
+                ready: didLoadShell,
+                failure: onFailure
+            )
+        }
+
+        /// Only a source-document host enables block creation; message and preview readers stay inert.
+        private func synchronizeDiscussionCreation(in webView: WKWebView) {
+            guard didLoadShell else { creationCapability = nil; return }
+            let enabled = startDiscussion != nil && sourceSnapshot?.revision == revision
+                && sourceSnapshot?.sourceSpans.isEmpty == false
+            let capability = (generation: generation, enabled: enabled)
+            if let current = creationCapability, current == capability { return }
+            creationCapability = capability
+            Task { @MainActor [weak self, weak webView] in
+                guard let self, let webView else { return }
+                do {
+                    let accepted = try await webView.callAsyncJavaScript(
+                        "return window.peerSpecSetDiscussionCreationEnabled(enabled, generationID)",
+                        arguments: ["enabled": enabled, "generationID": String(capability.generation)],
+                        in: nil, contentWorld: .page
+                    )
+                    if accepted as? Bool != true, let current = creationCapability, current == capability {
+                        creationCapability = nil
+                    }
+                } catch {
+                    guard generation == capability.generation else { return }
+                    creationCapability = nil
+                    onFailure("Discussion controls could not update: \(error.localizedDescription)")
+                }
+            }
+        }
+
+        /// Keeps the popover tied to a renderer-owned marker rectangle without making it source authority.
+        private func synchronizeFocusedPlacement(in webView: WKWebView, forceRendererUpdate: Bool = false) {
+            let discussionID = focusedDiscussion?.id
+            let changedDiscussion = focusedPlacementID != discussionID
+            let changedGeometry = suppliedFocusedGeometry != focusedDiscussionGeometry
+            if changedDiscussion || changedGeometry {
+                if changedDiscussion { inlineDiscussionPlacement = nil }
+                focusedPlacementID = discussionID
+                suppliedFocusedGeometry = focusedDiscussionGeometry
+                liveFocusedGeometry = focusedDiscussionGeometry
+                usesLiveFocusedGeometry = false
+                hasObservedFocusedMarker = discussionID.map { id in
+                    discussionMarkers.contains(where: { $0.id == id })
+                } ?? false
+            }
+            let needsReveal = discussionRevealID != nil && discussionRevealID != revealedDiscussionID
+                && discussionID.map { id in discussionMarkers.contains { $0.id == id } } == true
+            guard didLoadShell, changedDiscussion || forceRendererUpdate || needsReveal else { return }
+            let revealID = discussionRevealID
+            let requestedGeneration = generation
+            let markerID: Any = discussionID ?? NSNull()
+            Task { @MainActor [weak self, weak webView] in
+                guard let self, let webView, self.webView === webView,
+                      self.generation == requestedGeneration, self.focusedDiscussion?.id == discussionID else { return }
+                do {
+                    let accepted = try await webView.callAsyncJavaScript(
+                        "return window.peerSpecFocusDiscussion(markerID, generationID, reveal)",
+                        arguments: ["markerID": markerID, "reveal": needsReveal, "generationID": String(requestedGeneration)],
+                        in: nil,
+                        contentWorld: .page
+                    )
+                    if accepted as? Bool == true, self.generation == requestedGeneration, needsReveal {
+                        self.revealedDiscussionID = revealID
+                    }
+                } catch {
+                    return
+                }
+            }
+        }
+
+        /// Clears presentation-only geometry once its formerly verified marker no longer exists in this renderer generation.
+        private func invalidateMissingFocusedMarker() {
+            guard hasObservedFocusedMarker,
+                  let focusedPlacementID,
+                  !discussionMarkers.contains(where: { $0.id == focusedPlacementID }) else { return }
+            hasObservedFocusedMarker = false
+            usesLiveFocusedGeometry = true
+            liveFocusedGeometry = nil
         }
 
         private func captureValidationReaderIfRequested(

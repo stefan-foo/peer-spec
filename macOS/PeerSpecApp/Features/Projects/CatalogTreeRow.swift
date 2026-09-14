@@ -15,7 +15,7 @@ struct CatalogTreeRow: View {
                     Label(project.label, systemImage: "folder").lineLimit(1)
                     Spacer(minLength: 4)
                     if model.removingProjectIDs.contains(project.id) {
-                        ProgressView().controlSize(.small).accessibilityLabel("Removing \(project.label)")
+                        ProgressView().controlSize(.small).accessibilityLabel("Closing \(project.label)")
                     }
                     ProjectActionsMenu(model: model, project: project)
                 }
@@ -59,6 +59,7 @@ struct DocumentTreeLabel: View {
         case .markdown: "doc.richtext"
         case .image: "photo"
         case .unsupported: "questionmark.square.dashed"
+        case .sourceText: "curlybraces"
         }
     }
 }

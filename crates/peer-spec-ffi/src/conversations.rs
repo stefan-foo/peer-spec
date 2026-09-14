@@ -2,9 +2,55 @@
 use crate::{Workbench, WorkbenchError, dispatch};
 use peer_spec_core::{Cancellation, conversations as core};
 
+/// Specification-wide or source-anchored conversation scope.
+#[derive(uniffi::Enum)]
+pub enum DiscussionScope {
+    Global,
+    Inline,
+}
+impl From<core::DiscussionScope> for DiscussionScope {
+    fn from(value: core::DiscussionScope) -> Self {
+        match value {
+            core::DiscussionScope::Global => Self::Global,
+            core::DiscussionScope::Inline => Self::Inline,
+        }
+    }
+}
+impl From<DiscussionScope> for core::DiscussionScope {
+    fn from(value: DiscussionScope) -> Self {
+        match value {
+            DiscussionScope::Global => Self::Global,
+            DiscussionScope::Inline => Self::Inline,
+        }
+    }
+}
+/// The exact source selection captured by the core.
+#[derive(uniffi::Enum)]
+pub enum DiscussionAnchorKind {
+    Passage,
+    WholeDiagram,
+}
+impl From<DiscussionAnchorKind> for peer_spec_core::anchors::AnchorKind {
+    fn from(value: DiscussionAnchorKind) -> Self {
+        match value {
+            DiscussionAnchorKind::Passage => Self::Passage,
+            DiscussionAnchorKind::WholeDiagram => Self::WholeDiagram,
+        }
+    }
+}
+impl From<peer_spec_core::anchors::AnchorKind> for DiscussionAnchorKind {
+    fn from(value: peer_spec_core::anchors::AnchorKind) -> Self {
+        match value {
+            peer_spec_core::anchors::AnchorKind::Passage => Self::Passage,
+            peer_spec_core::anchors::AnchorKind::WholeDiagram => Self::WholeDiagram,
+        }
+    }
+}
+
 /// Persisted composer input with a revision token shared across native views.
 #[derive(uniffi::Record)]
 pub struct Draft {
+    pub scope: DiscussionScope,
     pub id: String,
     pub specification_id: String,
     pub conversation_id: Option<String>,
@@ -15,6 +61,7 @@ pub struct Draft {
 impl From<core::Draft> for Draft {
     fn from(value: core::Draft) -> Self {
         Self {
+            scope: value.scope.into(),
             id: value.id,
             specification_id: value.specification_id,
             conversation_id: value.conversation_id,
@@ -28,6 +75,8 @@ impl From<core::Draft> for Draft {
 /// Durable chat identity with independent message and resolution versions.
 #[derive(uniffi::Record)]
 pub struct Conversation {
+    pub scope: DiscussionScope,
+    pub read_message_version: i64,
     pub id: String,
     pub specification_id: String,
     pub title: String,
@@ -39,6 +88,8 @@ pub struct Conversation {
 impl From<core::Conversation> for Conversation {
     fn from(value: core::Conversation) -> Self {
         Self {
+            scope: value.scope.into(),
+            read_message_version: value.read_message_version,
             id: value.id,
             specification_id: value.specification_id,
             title: value.title,
@@ -194,6 +245,18 @@ impl Workbench {
         .await?;
         Ok(result.into())
     }
+    /// Reads the latest human comment for posted-thread actions without walking transcript pages.
+    pub async fn latest_human_message(
+        &self,
+        conversation_id: String,
+    ) -> Result<Option<Message>, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(dispatch(Cancellation::new(), move |_| {
+            Ok(inner.latest_human_message(&conversation_id)?)
+        })?
+        .await?
+        .map(Into::into))
+    }
     pub async fn list_messages(
         &self,
         conversation_id: String,
@@ -255,6 +318,8 @@ impl Workbench {
 /// Exact original evidence and an explicit current location state for a native discussion.
 #[derive(uniffi::Record)]
 pub struct DiscussionAnchor {
+    pub attachment_version: i64,
+    pub kind: DiscussionAnchorKind,
     pub relative_path: String,
     pub original_revision: String,
     pub selected_source: String,
@@ -270,6 +335,7 @@ pub struct DiscussionAnchor {
 pub enum DiscussionAttachment {
     Attached {
         relative_path: String,
+        revision: String,
         start_utf8: u64,
         end_utf8: u64,
     },
@@ -289,6 +355,7 @@ impl From<peer_spec_core::discussions::DiscussionAnchor> for DiscussionAnchor {
             CoreAttachment::Located(AnchorResolution::Attached(current)) => {
                 DiscussionAttachment::Attached {
                     relative_path: current.relative_path().to_owned(),
+                    revision: current.revision().to_owned(),
                     start_utf8: current.range().start(),
                     end_utf8: current.range().end(),
                 }
@@ -303,6 +370,8 @@ impl From<peer_spec_core::discussions::DiscussionAnchor> for DiscussionAnchor {
             }
         };
         Self {
+            attachment_version: value.attachment_version,
+            kind: value.original.kind().into(),
             relative_path: value.original.relative_path().to_owned(),
             original_revision: value.original.original_revision().to_owned(),
             selected_source: value.original.selected_source().to_owned(),
@@ -350,5 +419,140 @@ impl Workbench {
         })?
         .await?;
         Ok(result.map(Into::into))
+    }
+}
+
+/// An attributed immutable explicit attachment, retained independently of current source.
+#[derive(uniffi::Record)]
+pub struct DiscussionReattachment {
+    pub request_id: String,
+    pub conversation_id: String,
+    pub version: i64,
+    pub relative_path: String,
+    pub source_revision: String,
+    pub selected_source: String,
+    pub start_utf8: u64,
+    pub end_utf8: u64,
+    pub kind: DiscussionAnchorKind,
+    pub actor: String,
+    pub recorded_at: String,
+}
+impl From<peer_spec_core::discussions::DiscussionReattachment> for DiscussionReattachment {
+    fn from(value: peer_spec_core::discussions::DiscussionReattachment) -> Self {
+        Self {
+            request_id: value.request_id,
+            conversation_id: value.conversation_id,
+            version: value.version,
+            relative_path: value.anchor.relative_path().to_owned(),
+            source_revision: value.anchor.original_revision().to_owned(),
+            selected_source: value.anchor.selected_source().to_owned(),
+            start_utf8: value.anchor.range().start(),
+            end_utf8: value.anchor.range().end(),
+            kind: value.anchor.kind().into(),
+            actor: value.actor,
+            recorded_at: value.recorded_at,
+        }
+    }
+}
+#[uniffi::export]
+impl Workbench {
+    pub async fn list_discussions(
+        &self,
+        specification_id: String,
+        scope: DiscussionScope,
+        after: i64,
+    ) -> Result<Vec<Conversation>, WorkbenchError> {
+        let inner = self.inner.clone();
+        let result = dispatch(Cancellation::new(), move |_| {
+            Ok(inner.list_discussions(&specification_id, scope.into(), after)?)
+        })?
+        .await?;
+        Ok(result.into_iter().map(Into::into).collect())
+    }
+    pub async fn mark_conversation_read(
+        &self,
+        conversation_id: String,
+        observed_message_version: i64,
+    ) -> Result<Conversation, WorkbenchError> {
+        let inner = self.inner.clone();
+        let result = dispatch(Cancellation::new(), move |_| {
+            Ok(inner.mark_conversation_read(&conversation_id, observed_message_version)?)
+        })?
+        .await?;
+        Ok(result.into())
+    }
+    pub async fn start_inline_discussion_draft(
+        &self,
+        specification_id: String,
+        draft_id: String,
+        relative_path: String,
+        expected_revision: String,
+        start_utf16: u64,
+        end_utf16: u64,
+        kind: DiscussionAnchorKind,
+    ) -> Result<Draft, WorkbenchError> {
+        let inner = self.inner.clone();
+        let result = dispatch(Cancellation::new(), move |_| {
+            Ok(inner.start_inline_discussion_draft(
+                &specification_id,
+                &draft_id,
+                &relative_path,
+                &expected_revision,
+                peer_spec_core::anchors::Utf16Range::new(start_utf16, end_utf16),
+                kind.into(),
+            )?)
+        })?
+        .await?;
+        Ok(result.into())
+    }
+    pub async fn read_conversation_anchor(
+        &self,
+        conversation_id: String,
+        current_path: Option<String>,
+    ) -> Result<Option<DiscussionAnchor>, WorkbenchError> {
+        let inner = self.inner.clone();
+        let result = dispatch(Cancellation::new(), move |_| {
+            Ok(inner.read_conversation_anchor(&conversation_id, current_path.as_deref())?)
+        })?
+        .await?;
+        Ok(result.map(Into::into))
+    }
+    pub async fn reattach_discussion(
+        &self,
+        conversation_id: String,
+        request_id: String,
+        expected_anchor_version: i64,
+        relative_path: String,
+        expected_revision: String,
+        start_utf16: u64,
+        end_utf16: u64,
+        kind: DiscussionAnchorKind,
+    ) -> Result<DiscussionAnchor, WorkbenchError> {
+        let inner = self.inner.clone();
+        let result = dispatch(Cancellation::new(), move |_| {
+            Ok(inner.reattach_discussion(
+                &conversation_id,
+                &request_id,
+                expected_anchor_version,
+                &relative_path,
+                &expected_revision,
+                peer_spec_core::anchors::Utf16Range::new(start_utf16, end_utf16),
+                kind.into(),
+            )?)
+        })?
+        .await?;
+        Ok(result.into())
+    }
+    pub async fn list_reattachments(
+        &self,
+        conversation_id: String,
+        after_version: i64,
+    ) -> Result<Vec<DiscussionReattachment>, WorkbenchError> {
+        let inner = self.inner.clone();
+        let result = dispatch(Cancellation::new(), move |_| {
+            Ok(inner.list_reattachments(&conversation_id, after_version)?)
+        })?
+        .await?;
+        Ok(result.into_iter().map(Into::into).collect())
     }
 }

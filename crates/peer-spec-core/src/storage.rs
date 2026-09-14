@@ -19,7 +19,7 @@ impl Store {
             let inspection =
                 Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let version: i64 = inspection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            if version > 6 {
+            if version > 14 {
                 return Err(WorkbenchError::Storage(
                     "This database needs a newer version of Peer Spec.".into(),
                 ));
@@ -27,7 +27,7 @@ impl Store {
         }
         let connection = Connection::open(&database)?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > 6 {
+        if version > 14 {
             return Err(WorkbenchError::Storage(
                 "This database needs a newer version of Peer Spec.".into(),
             ));
@@ -65,7 +65,7 @@ impl Store {
                 PRAGMA user_version=2; COMMIT;",
             )?;
         }
-        if (1..6).contains(&version) {
+        if (1..14).contains(&version) {
             backup_before_migration(&connection, directory, version)?;
         }
         if version == 1 {
@@ -108,6 +108,31 @@ impl Store {
         if version < 6 {
             crate::identity_migration::upgrade(&store)?;
         }
+        if version < 7 {
+            crate::discussions::upgrade_scope(&store)?;
+        }
+        if version < 8 {
+            crate::agent::upgrade(&store)?;
+        }
+        if version < 9 {
+            crate::agent::upgrade_questions(&store)?;
+        }
+        if version < 10 {
+            crate::review::upgrade(&store)?;
+        }
+        if version < 11 {
+            crate::agent::upgrade_admissions(&store)?;
+        }
+        if version < 12 {
+            crate::conversations::deletion::upgrade(&store)?;
+        }
+        if version < 13 {
+            crate::conversations::upgrade_empty_drafts(&store)?;
+        }
+        if version < 14 {
+            crate::agent::upgrade_continuity(&store)?;
+        }
+        crate::agent::recover(&store)?;
         Ok(store)
     }
     pub fn catalog(&self) -> Result<CatalogSnapshot, WorkbenchError> {

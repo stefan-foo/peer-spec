@@ -63,7 +63,7 @@ pub(crate) fn relative_path(value: &str) -> Result<PathBuf, WorkbenchError> {
     Ok(path.to_owned())
 }
 pub(crate) fn canonical_directory(path: &Path) -> Result<(PathBuf, String), WorkbenchError> {
-    let path = std::fs::canonicalize(path)?;
+    let path = std::fs::canonicalize(path).map_err(source_error)?;
     let file = open_root(&path, None)?;
     Ok((path, identity(&file)?))
 }
@@ -74,7 +74,8 @@ pub(crate) fn open_root(path: &Path, expected: Option<&str>) -> Result<File, Wor
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(path)?;
+        .open(path)
+        .map_err(source_error)?;
     let actual_identity = identity(&file)?;
     if expected.is_some_and(|id| actual_identity != id.to_string()) {
         return Err(WorkbenchError::Conflict(
@@ -82,6 +83,15 @@ pub(crate) fn open_root(path: &Path, expected: Option<&str>) -> Result<File, Wor
         ));
     }
     Ok(file)
+}
+
+/// Only missing source entries are reconcilable. Missing application storage remains an I/O failure.
+fn source_error(error: std::io::Error) -> WorkbenchError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        WorkbenchError::NotFound(error.to_string())
+    } else {
+        error.into()
+    }
 }
 pub(crate) fn open_child(
     parent: &File,
@@ -119,7 +129,8 @@ pub(crate) fn open_relative(
         let name = name
             .to_str()
             .ok_or_else(|| WorkbenchError::InvalidEncoding("A file name is not Unicode.".into()))?;
-        current = open_child(&current, name, directory || index + 1 < components.len())?;
+        current = open_child(&current, name, directory || index + 1 < components.len())
+            .map_err(source_error)?;
     }
     Ok(current)
 }
@@ -183,6 +194,7 @@ pub(crate) fn skipped(name: &str) -> bool {
         name,
         ".git" | ".build" | "node_modules" | "DerivedData" | ".DS_Store"
     ) || name.starts_with(".peer-spec-create-")
+        || name.starts_with(".peer-spec-apply-")
 }
 pub(crate) fn kind(path: &str) -> DocumentKind {
     match Path::new(path)
@@ -193,6 +205,7 @@ pub(crate) fn kind(path: &str) -> DocumentKind {
     {
         Some("md" | "markdown") => DocumentKind::Markdown,
         Some("png" | "jpg" | "jpeg" | "gif" | "webp") => DocumentKind::Image,
+        Some("json" | "yaml" | "yml") => DocumentKind::SourceText,
         _ => DocumentKind::Unsupported,
     }
 }
@@ -257,7 +270,7 @@ fn walk(
         let child = match open_child(dir, &name, false) {
             Ok(f) => f,
             Err(e) if e.raw_os_error() == Some(libc::ELOOP) => continue,
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(source_error(e)),
         };
         let metadata = child.metadata()?;
         let relative = if prefix.is_empty() {
@@ -314,7 +327,9 @@ pub(crate) fn contains_markdown_with_cancellation(
         }
         let child = match open_child(dir, &name, false) {
             Ok(f) => f,
-            Err(e) if e.raw_os_error() == Some(libc::ELOOP) => continue,
+            Err(e) if matches!(e.raw_os_error(), Some(libc::ELOOP) | Some(libc::ENOENT)) => {
+                continue;
+            }
             Err(e) => return Err(e.into()),
         };
         let metadata = child.metadata()?;

@@ -1,0 +1,196 @@
+//! Proposal/version and prepared-operation persistence shares the serialized workbench writer.
+use super::{types::*, *};
+use crate::{WorkbenchError, files, storage::Store};
+use rusqlite::{OptionalExtension, params};
+use std::io::Read;
+
+pub(crate) fn upgrade(store: &Store) -> Result<(), WorkbenchError> {
+    let transaction = store.connection.unchecked_transaction()?;
+    transaction.execute_batch(
+        "CREATE TABLE proposals (
+            ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
+            id TEXT NOT NULL UNIQUE,
+            conversation_id TEXT NOT NULL REFERENCES conversations(id),
+            specification_id TEXT NOT NULL REFERENCES specifications(id),
+            run_id TEXT NOT NULL REFERENCES agent_runs(id),
+            predecessor_id TEXT REFERENCES proposals(id),
+            evidence TEXT NOT NULL, status TEXT NOT NULL
+        );
+        CREATE INDEX proposals_conversation ON proposals(conversation_id,ordinal);
+        CREATE TABLE agent_result_receipts (
+            run_id TEXT PRIMARY KEY REFERENCES agent_runs(id),
+            digest TEXT NOT NULL, proposal_id TEXT REFERENCES proposals(id)
+        );
+        CREATE TABLE proposal_conflicts (
+            proposal_id TEXT PRIMARY KEY REFERENCES proposals(id), inventory TEXT NOT NULL
+        );
+        CREATE TABLE source_operations (
+            id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL UNIQUE REFERENCES proposals(id),
+            specification_id TEXT NOT NULL REFERENCES specifications(id), journal TEXT NOT NULL
+        );
+        CREATE TABLE source_reservations (
+            specification_id TEXT PRIMARY KEY REFERENCES specifications(id),
+            operation_id TEXT NOT NULL UNIQUE REFERENCES source_operations(id)
+        );",
+    )?;
+    transaction.pragma_update(None, "user_version", 10)?;
+    transaction.commit()?;
+    Ok(())
+}
+
+pub(super) fn load(store: &Store, id: &str) -> Result<Proposal, WorkbenchError> {
+    let record = store
+        .connection
+        .query_row(
+            "SELECT ordinal,evidence,status FROM proposals WHERE id=?1",
+            [id],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or_else(|| WorkbenchError::Unavailable("The proposal is not retained.".into()))?;
+    let mut proposal: Proposal = serde_json::from_str(&record.1)?;
+    if proposal.summary.proposal_id != id
+        || group_digest(&proposal)? != proposal.summary.group_digest
+        || files::digest(&serde_json::to_vec(&proposal.inventory)?)
+            != proposal.summary.base_revision
+    {
+        return Err(WorkbenchError::RecoveryRequired(
+            "Proposal evidence failed its immutable digest check.".into(),
+        ));
+    }
+    proposal.summary.ordinal = record.0;
+    proposal.summary.status = serde_json::from_str(&record.2)?;
+    if let Some(operation) = operation(store, id)? {
+        proposal.summary.operation_status = Some(operation.status);
+        proposal.summary.diagnostic = operation.diagnostic;
+    }
+    Ok(proposal)
+}
+
+pub(super) fn operation(
+    store: &Store,
+    proposal_id: &str,
+) -> Result<Option<SourceOperation>, WorkbenchError> {
+    store
+        .connection
+        .query_row(
+            "SELECT journal FROM source_operations WHERE proposal_id=?1",
+            [proposal_id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .map(|text| serde_json::from_str(&text).map_err(Into::into))
+        .transpose()
+}
+
+pub(super) fn save_operation(
+    store: &Store,
+    operation: &SourceOperation,
+) -> Result<(), WorkbenchError> {
+    store.connection.execute(
+        "UPDATE source_operations SET journal=?2 WHERE id=?1",
+        params![operation.id, serde_json::to_string(operation)?],
+    )?;
+    Ok(())
+}
+
+pub(super) fn set_status(
+    store: &Store,
+    id: &str,
+    status: ProposalStatus,
+) -> Result<(), WorkbenchError> {
+    store.connection.execute(
+        "UPDATE proposals SET status=?2 WHERE id=?1",
+        params![id, serde_json::to_string(&status)?],
+    )?;
+    Ok(())
+}
+
+pub(super) fn object(store: &Store, digest: &str) -> Result<Vec<u8>, WorkbenchError> {
+    object_at(&store.directory, digest)
+}
+pub(super) fn object_at(
+    directory: &std::path::Path,
+    digest: &str,
+) -> Result<Vec<u8>, WorkbenchError> {
+    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(WorkbenchError::RecoveryRequired(
+            "Invalid source object reference.".into(),
+        ));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(directory.join("objects").join(digest))?
+        .take(files::ASSET_LIMIT + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > files::ASSET_LIMIT || files::digest(&bytes) != digest {
+        return Err(WorkbenchError::RecoveryRequired(
+            "Retained source bytes failed verification.".into(),
+        ));
+    }
+    Ok(bytes)
+}
+
+pub(super) fn detail(store: &Store, proposal: Proposal) -> Result<ProposalDetail, WorkbenchError> {
+    let files = proposal
+        .replacements
+        .iter()
+        .map(|replacement| {
+            let source = |digest: &str| {
+                String::from_utf8(object(store, digest)?).map_err(|_| {
+                    WorkbenchError::RecoveryRequired(
+                        "Retained proposal source is not UTF-8.".into(),
+                    )
+                })
+            };
+            let after_source = source(&replacement.after_digest)?;
+            let after_html = matches!(
+                files::kind(&replacement.relative_path),
+                crate::DocumentKind::Markdown
+            )
+            .then(|| crate::reader::render_message(&after_source));
+            Ok(ProposalFile {
+                relative_path: replacement.relative_path.clone(),
+                before_source: source(&replacement.before_digest)?,
+                after_source,
+                after_html,
+                before_revision: replacement.before_digest.clone(),
+                after_revision: replacement.after_digest.clone(),
+            })
+        })
+        .collect::<Result<Vec<_>, WorkbenchError>>()?;
+    let conflict: Option<String> = store
+        .connection
+        .query_row(
+            "SELECT inventory FROM proposal_conflicts WHERE proposal_id=?1",
+            [&proposal.summary.proposal_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let mut current_files = Vec::new();
+    if let Some(conflict) = conflict {
+        let inventory: Vec<SourceEntry> = serde_json::from_str(&conflict)?;
+        for replacement in &proposal.replacements {
+            let current = inventory
+                .iter()
+                .find(|entry| entry.relative_path == replacement.relative_path);
+            current_files.push(ProposalCurrentFile {
+                relative_path: replacement.relative_path.clone(),
+                bytes: current
+                    .map(|entry| object(store, &entry.digest))
+                    .transpose()?,
+                revision: current.map(|entry| entry.digest.clone()),
+            });
+        }
+    }
+    Ok(ProposalDetail {
+        summary: proposal.summary,
+        files,
+        current_files,
+    })
+}

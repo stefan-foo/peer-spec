@@ -46,6 +46,7 @@ pub enum DocumentKind {
     Markdown,
     Image,
     Unsupported,
+    SourceText,
 }
 
 /// A regular file in the bounded specification inventory.
@@ -57,7 +58,7 @@ pub struct DocumentEntry {
     pub size: u64,
 }
 
-/// The exact saved Markdown and its escaped presentation, bound to a byte digest.
+/// Exact saved UTF-8 document source and its escaped presentation, bound to a byte digest.
 #[derive(Clone, Debug)]
 pub struct DocumentSnapshot {
     pub specification_id: String,
@@ -66,6 +67,40 @@ pub struct DocumentSnapshot {
     pub html: String,
     pub revision: String,
     pub outline: Vec<OutlineEntry>,
+    pub source_spans: Vec<SourceSpan>,
+}
+
+/// A renderer location is either text with UTF-16 endpoints or a complete diagram source block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceSpanKind {
+    Text,
+    Diagram,
+}
+
+/// App-generated source map; its index is valid only for this exact document revision.
+#[derive(Clone, Debug)]
+pub struct SourceSpan {
+    pub start_utf8: u64,
+    pub end_utf8: u64,
+    pub text: String,
+    pub kind: SourceSpanKind,
+}
+
+/// Untrusted renderer endpoints; the core resolves them against a freshly verified source map.
+#[derive(Clone, Debug)]
+pub struct RenderedSelection {
+    pub start_span: u32,
+    pub start_offset: u64,
+    pub end_span: u32,
+    pub end_offset: u64,
+}
+
+/// Verified source coordinates ready for a separately revision-checked discussion creation.
+#[derive(Clone, Debug)]
+pub struct DocumentSelection {
+    pub start_utf16: u64,
+    pub end_utf16: u64,
+    pub kind: SourceSpanKind,
 }
 
 /// A heading points to UTF-8 source coordinates and a generated presentation anchor.
@@ -105,6 +140,8 @@ pub enum WorkbenchError {
     Io(String),
     InvalidEncoding(String),
     RecoveryRequired(String),
+    /// A filesystem entry disappeared; callers may reconcile catalog presence without masking other I/O failures.
+    NotFound(String),
 }
 impl std::fmt::Display for WorkbenchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -117,6 +154,7 @@ impl std::fmt::Display for WorkbenchError {
             Self::Io(s) => ("File operation failed", s),
             Self::InvalidEncoding(s) => ("Unsupported text encoding", s),
             Self::RecoveryRequired(s) => ("Recovery required", s),
+            Self::NotFound(s) => ("Path no longer exists", s),
         };
         write!(f, "{kind}: {detail}")
     }
