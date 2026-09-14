@@ -8,11 +8,11 @@ mod creation;
 pub mod discussions;
 pub mod domain;
 mod files;
+mod projects;
 mod reader;
 mod storage;
 pub use cancellation::Cancellation;
 pub use domain::*;
-use rusqlite::params;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -31,7 +31,7 @@ impl Workbench {
     /// Opens application-owned storage without starting a provider, network service or source scan.
     pub fn new(data_directory: &str) -> Result<Self, WorkbenchError> {
         let store = storage::Store::open(Path::new(data_directory))?;
-        let initial = store.catalog()?;
+        let initial = store.retained_catalog()?;
         let mut warnings = Vec::new();
         for project in &initial.projects {
             if let Err(error) = creation::recover(&store, project) {
@@ -69,137 +69,10 @@ impl Workbench {
     ) -> Result<CatalogSnapshot, WorkbenchError> {
         Ok(catalog::filter(&self.state()?.catalog, query, scope))
     }
-    pub fn add_project(&self, path: &str, label: &str) -> Result<AddProjectResult, WorkbenchError> {
-        self.add_project_with_cancellation(path, label, &Cancellation::new())
-    }
-    /// Registers a project before observing it; cancellation never claims to undo that durable registration.
-    pub fn add_project_with_cancellation(
-        &self,
-        path: &str,
-        label: &str,
-        cancellation: &Cancellation,
-    ) -> Result<AddProjectResult, WorkbenchError> {
-        cancellation.check()?;
-        let id = {
-            let mut state = self.state()?;
-            let id = catalog::add_project(&state.store, path, label)?;
-            reload(&mut state)?;
-            id
-        };
-        let catalog = self.refresh_project_with_cancellation(&id, cancellation)?;
-        Ok(AddProjectResult {
-            project_id: id,
-            catalog,
-        })
-    }
-    pub fn refresh_project(&self, project_id: &str) -> Result<CatalogSnapshot, WorkbenchError> {
-        self.refresh_project_with_cancellation(project_id, &Cancellation::new())
-    }
-    /// Observes outside the SQLite mutex and publishes only the same uncancelled project configuration.
-    pub fn refresh_project_with_cancellation(
-        &self,
-        project_id: &str,
-        cancellation: &Cancellation,
-    ) -> Result<CatalogSnapshot, WorkbenchError> {
-        cancellation.check()?;
-        let (observed_project, expected) = {
-            let state = self.state()?;
-            (
-                project(&state, project_id)?,
-                state.store.project_identity(project_id)?,
-            )
-        };
-        let mut scan = catalog::observe_project(&observed_project, &expected, cancellation)?;
-        cancellation.check()?;
-        let mut state = self.state()?;
-        let current = project(&state, project_id)?;
-        if current.path != observed_project.path || current.roots != observed_project.roots {
-            return Err(WorkbenchError::Conflict(
-                "The project configuration changed during discovery. Refresh again.".into(),
-            ));
-        }
-        catalog::publish_project_scan(&state.store, &current, &mut scan, cancellation)?;
-        let warnings = scan.warnings().to_vec();
-        reload(&mut state)?;
-        let row = state
-            .catalog
-            .projects
-            .iter_mut()
-            .find(|p| p.id == project_id)
-            .ok_or_else(|| WorkbenchError::Unavailable("The project was removed.".into()))?;
-        row.warnings = warnings;
-        Ok(state.catalog.clone())
-    }
-    pub fn set_project_roots(
-        &self,
-        project_id: &str,
-        roots: Vec<String>,
-    ) -> Result<CatalogSnapshot, WorkbenchError> {
-        self.set_project_roots_with_cancellation(project_id, roots, &Cancellation::new())
-    }
-    /// Saves validated roots before discovery; cancellation can stop only the later observation.
-    pub fn set_project_roots_with_cancellation(
-        &self,
-        project_id: &str,
-        roots: Vec<String>,
-        cancellation: &Cancellation,
-    ) -> Result<CatalogSnapshot, WorkbenchError> {
-        cancellation.check()?;
-        let roots = catalog::validate_roots(&roots)?;
-        {
-            let mut state = self.state()?;
-            let project = project(&state, project_id)?;
-            let identity = state.store.project_identity(project_id)?;
-            let root = files::open_root(Path::new(&project.path), Some(&identity))?;
-            let mut existing_identities = Vec::new();
-            for relative in &roots {
-                cancellation.check()?;
-                // Existing roots must be reachable without following a link. Missing roots stay uncreated.
-                let mut current = root.try_clone()?;
-                for component in Path::new(relative).components() {
-                    let name = component.as_os_str().to_str().ok_or_else(|| {
-                        WorkbenchError::InvalidEncoding("Invalid folder name.".into())
-                    })?;
-                    match files::open_child(&current, name, true) {
-                        Ok(child) => current = child,
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
-                        Err(error) => return Err(error.into()),
-                    }
-                }
-                if let Ok(directory) = files::open_relative(&root, Path::new(relative), true) {
-                    let identity = files::identity(&directory.metadata()?);
-                    if existing_identities.contains(&identity) {
-                        return Err(WorkbenchError::InvalidInput(
-                            "Two discovery paths identify the same folder.".into(),
-                        ));
-                    }
-                    existing_identities.push(identity);
-                }
-            }
-            let transaction = state.store.connection.unchecked_transaction()?;
-            state.store.connection.execute(
-                "UPDATE projects SET roots=?1 WHERE id=?2",
-                params![serde_json::to_string(&roots)?, project_id],
-            )?;
-            for specification in &project.specifications {
-                if !roots
-                    .iter()
-                    .any(|r| Path::new(&specification.relative_path).parent() == Some(Path::new(r)))
-                {
-                    state.store.connection.execute(
-                        "UPDATE specifications SET project_id=NULL WHERE id=?",
-                        [&specification.id],
-                    )?;
-                }
-            }
-            transaction.commit()?;
-            reload(&mut state)?;
-        }
-        self.refresh_project_with_cancellation(project_id, cancellation)
-    }
     pub fn open_specification(&self, path: &str) -> Result<SpecificationRow, WorkbenchError> {
         let (path, identity) = files::canonical_directory(Path::new(path))?;
         let mut state = self.state()?;
+        state.store.require_open_specification_project(&identity)?;
         let id = catalog::register_spec(&state.store, &path, &identity, None, "")?;
         reload(&mut state)?;
         specification(&state, &id)
@@ -479,7 +352,7 @@ fn project(state: &State, id: &str) -> Result<ProjectRow, WorkbenchError> {
         .iter()
         .find(|p| p.id == id)
         .cloned()
-        .ok_or_else(|| WorkbenchError::Unavailable("The project is no longer registered.".into()))
+        .ok_or_else(|| WorkbenchError::Unavailable("The project is no longer opened.".into()))
 }
 fn specification(state: &State, id: &str) -> Result<SpecificationRow, WorkbenchError> {
     state

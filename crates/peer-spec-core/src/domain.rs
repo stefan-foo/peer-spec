@@ -17,6 +17,8 @@ pub struct ProjectRow {
     pub roots: Vec<String>,
     pub specifications: Vec<SpecificationRow>,
     pub warnings: Vec<String>,
+    /// Monotonic lifecycle revision; mutations must name the displayed generation.
+    pub catalog_generation: u64,
 }
 
 /// A catalog identity that survives temporary source unavailability.

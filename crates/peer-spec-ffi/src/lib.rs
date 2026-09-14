@@ -196,6 +196,8 @@ pub struct ProjectRow {
     pub roots: Vec<String>,
     pub specifications: Vec<SpecificationRow>,
     pub warnings: Vec<String>,
+    /// Must accompany Rename/Remove commands so stale native presentation cannot change a reopened project.
+    pub catalog_generation: u64,
 }
 /// The core-selected identity to focus after idempotent project registration.
 #[derive(uniffi::Record)]
@@ -285,6 +287,7 @@ impl From<core::ProjectRow> for ProjectRow {
             roots: v.roots,
             specifications: v.specifications.into_iter().map(Into::into).collect(),
             warnings: v.warnings,
+            catalog_generation: v.catalog_generation,
         }
     }
 }
@@ -385,6 +388,19 @@ pub struct Workbench {
     scans: Mutex<HashMap<String, core::Cancellation>>,
 }
 impl Workbench {
+    fn cancel_scan(&self, project_id: &str) -> Result<(), WorkbenchError> {
+        let mut scans = self
+            .scans
+            .lock()
+            .map_err(|_| WorkbenchError::RecoveryRequired {
+                message: "An interrupted native request requires restarting Peer Spec.".into(),
+            })?;
+        if let Some(previous) = scans.remove(project_id) {
+            previous.cancel();
+        }
+        Ok(())
+    }
+
     fn cancellation(&self, project_id: Option<&str>) -> Result<core::Cancellation, WorkbenchError> {
         let cancellation = core::Cancellation::new();
         let Some(project_id) = project_id else {
@@ -454,6 +470,35 @@ impl Workbench {
         let inner = self.inner.clone();
         Ok(dispatch(cancellation, move |cancellation| {
             Ok(inner.refresh_project_with_cancellation(&project_id, &cancellation)?)
+        })?
+        .await?
+        .into())
+    }
+    /// Persists only the displayed project label against the observed lifecycle generation.
+    pub async fn rename_project(
+        &self,
+        project_id: String,
+        label: String,
+        expected_generation: u64,
+    ) -> Result<CatalogSnapshot, WorkbenchError> {
+        self.cancel_scan(&project_id)?;
+        let inner = self.inner.clone();
+        Ok(dispatch(self.cancellation(None)?, move |_| {
+            Ok(inner.rename_project(&project_id, &label, expected_generation)?)
+        })?
+        .await?
+        .into())
+    }
+    /// Cancels discovery and hides retained project rows after the core's pending-operation checks.
+    pub async fn remove_project(
+        &self,
+        project_id: String,
+        expected_generation: u64,
+    ) -> Result<CatalogSnapshot, WorkbenchError> {
+        self.cancel_scan(&project_id)?;
+        let inner = self.inner.clone();
+        Ok(dispatch(self.cancellation(None)?, move |_| {
+            Ok(inner.remove_project(&project_id, expected_generation)?)
         })?
         .await?
         .into())

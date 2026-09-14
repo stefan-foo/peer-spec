@@ -378,6 +378,8 @@ fn upgrades_existing_catalog_with_recoverable_backup_and_rejects_future_schema()
         DROP TABLE draft_versions;
         DROP TABLE drafts;
         DROP TABLE conversations;
+        ALTER TABLE projects DROP COLUMN opened;
+        ALTER TABLE projects DROP COLUMN catalog_generation;
         ALTER TABLE creation_operations DROP COLUMN title;
         ALTER TABLE creation_operations DROP COLUMN readme_digest;
         PRAGMA user_version=1;",

@@ -295,7 +295,7 @@ fn v2_upgrade_keeps_catalog_and_a_consistent_database_object_backup() {
         .unwrap();
     drop(app);
     let connection = fixture.database();
-    connection.execute_batch("DROP TABLE discussion_anchors; DROP TABLE resolution_events; DROP TABLE submissions; DROP TABLE message_versions; DROP TABLE messages; DROP TABLE draft_versions; DROP TABLE drafts; DROP TABLE conversations; PRAGMA user_version=2;").unwrap();
+    connection.execute_batch("DROP TABLE discussion_anchors; DROP TABLE resolution_events; DROP TABLE submissions; DROP TABLE message_versions; DROP TABLE messages; DROP TABLE draft_versions; DROP TABLE drafts; DROP TABLE conversations; ALTER TABLE projects DROP COLUMN opened; ALTER TABLE projects DROP COLUMN catalog_generation; PRAGMA user_version=2;").unwrap();
     drop(connection);
     let upgraded = fixture.app();
     assert_eq!(
@@ -324,7 +324,7 @@ fn v2_upgrade_keeps_catalog_and_a_consistent_database_object_backup() {
             .database()
             .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
-        4
+        5
     );
 }
 
@@ -478,7 +478,7 @@ fn anchor_migration_preserves_existing_chats_and_rejects_corrupt_evidence() {
         .unwrap();
     drop(app);
     let db = fixture.database();
-    db.execute_batch("DROP TABLE discussion_anchors; PRAGMA user_version=3;")
+    db.execute_batch("DROP TABLE discussion_anchors; ALTER TABLE projects DROP COLUMN opened; ALTER TABLE projects DROP COLUMN catalog_generation; PRAGMA user_version=3;")
         .unwrap();
     drop(db);
     let upgraded = fixture.app();
