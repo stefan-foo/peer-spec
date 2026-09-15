@@ -124,6 +124,8 @@ The entries below record bounded subtask outcomes, not completion of M0 or an ap
 
 ### M2 execution plan
 
+- [x] Connect clickable file/line citations to checked specification-source reveal and saved external-editor routing. Make the message-mode menu text-only and compact; route vertical message scrolling to the native transcript and retain loaded message renderers. Focused core/native/message-renderer checks and the ten-message native scrolling walkthrough pass within the scope recorded in [citation and scrolling evidence](evidence/reports/message-citations-and-scrolling.md). The broader renderer inline-slot check remains failing; this does not mark M2 complete.
+
 These bounded tasks implement the authorized M2 behavior while the remaining native M1 checks proceed. M1 and M2 remain incomplete until their respective acceptance evidence passes.
 
 - [ ] Implement core-owned source anchors and a checked UTF-16/UTF-8 selection map. Retain original revision/range/context, return attachment separately, and refuse duplicate, removed or unverified-renamed text. The core API, identity-checked Files integration, expected displayed-revision check, UTF mapping and public Workbench behavior now pass; schema-v4 persisted original evidence and typed FFI now pass restart, stale revision, duplicate, missing-source and corruption workflows. Source-mode selection opens a shared discussion composer; rendered selections, whole-diagram validation and explicit reattachment remain before this task is complete. No UI/provider buffer gains source authority.
@@ -256,4 +258,18 @@ These bounded tasks implement the authorized M2 behavior while the remaining nat
 - [x] Add backed-up schema v14 continuity/uncertain-delivery receipts and provider input containing only unseen human messages plus current grounding; preserve immutable complete captures and legacy history.
 - [x] Add native Start new agent context using the existing typed reset command; keep discussion/run evidence and launch only on a subsequent explicit Ask.
 - [x] Split setup deadlines into 30-second initialization/metadata and 300-second start/resume waits with cancellation and phase-specific diagnostics; keep active turns without a fixed answer timeout.
-- [ ] Complete focused migration, provider, native build and conversation checks and record evidence in `evidence/reports/codex-continuity.md`. Real two-action/process/reopen continuity and JSONL failure paths have passed; final validation is in progress. This increment does not complete M3 or direct iterations.
+- [x] Complete focused migration, provider, native build and conversation checks. Real two-action/process/reopen continuity, JSONL refusal paths, schema upgrades, release/signing and native session checks passed; see [continuity evidence](evidence/reports/codex-continuity.md) for exact scope and remaining physical menu/live clarification acceptance. This increment does not complete M3 or direct iterations. Concurrent provider capability-policy changes are preserved and require separate boundary validation; the linked evidence identifies the tested checkpoint.
+
+### Current-schema cleanup — user authorization, 2026-09-14
+
+- [x] Remove obsolete SQLite migrations/backups, legacy device-and-inode identity conversion, historical capture decoding and uncalled Ask FFI APIs. The development schema is installed atomically from current tables only; prior local application state is reset rather than upgraded. Rebuild the generated Swift bridge and validate the core/native application after the reset.
+
+## Session reliability correction (2026-09-15)
+
+- [x] Deliver selected comment text and discussion grounding directly; preserve mutable model/effort continuity and safe pre-submission recovery.
+- [x] Replace exact-build gating with runtime/profile compatibility verification and useful private diagnostics.
+- [x] Add durable explicit steering and native selection of any posted human comment; posting remains inert.
+- [x] Validate core regressions, schema upgrade, real provider profile and native build/conversation controls. See [session reliability evidence](evidence/reports/session-reliability.md).
+
+- [x] Support multiple blocking/asynchronous native question dialogs with explicit answers, resolution handling and retained drafts; verify state and protocol-ordering regressions.
+- [x] Exercise regular RPC questions, true async message questions and steering with the real installed provider. End-to-end acceptance passed; live Default mode emits nonblocking requests, while blocking behavior is covered by deterministic/native tests. See [session reliability evidence](evidence/reports/session-reliability.md).

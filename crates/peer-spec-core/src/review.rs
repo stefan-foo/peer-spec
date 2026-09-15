@@ -7,7 +7,6 @@ use crate::{
     Cancellation, DocumentKind, State, Workbench, WorkbenchError, agent::AgentRun, files,
     storage::Store,
 };
-pub(crate) use persistence::upgrade;
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -17,6 +16,7 @@ pub use types::{
     ProposalCurrentFile, ProposalDetail, ProposalFile, ProposalStatus, ProposalSummary,
     ProposedEdit, SourceOperationStatus,
 };
+pub(crate) const SCHEMA: &str = persistence::SCHEMA;
 
 /// The captured manifest's relevant fields are decoded without assigning authority to provider text.
 #[derive(Deserialize)]
@@ -24,8 +24,7 @@ struct RunManifest {
     specification_id: String,
     conversation_id: String,
     sources: Vec<SourceEntry>,
-    #[serde(default)]
-    action: Option<crate::agent::AgentAction>,
+    action: crate::agent::AgentAction,
 }
 
 impl Workbench {
@@ -282,11 +281,7 @@ pub(crate) fn publish(
         ));
     }
     let mut manifest: RunManifest = serde_json::from_str(&manifest)?;
-    if manifest
-        .action
-        .as_ref()
-        .is_some_and(|action| action.intent == crate::agent::AgentActionIntent::Answer)
-    {
+    if manifest.action.intent == crate::agent::AgentActionIntent::Answer {
         return Err(WorkbenchError::Conflict(
             "An Answer action cannot publish proposed source changes.".into(),
         ));
@@ -362,7 +357,7 @@ pub(crate) fn publish(
             DocumentKind::Markdown | DocumentKind::SourceText
         ) {
             return Err(WorkbenchError::InvalidInput(
-                "Proposal replacements support Markdown, JSON and YAML files.".into(),
+                "Proposal replacements support Markdown and configuration text files.".into(),
             ));
         }
         let before=manifest.sources.iter().find(|entry|entry.relative_path==edit.relative_path).ok_or_else(||WorkbenchError::InvalidInput("New, renamed or deleted files require a scope-preview workflow that is not yet available.".into()))?;

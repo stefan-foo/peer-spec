@@ -7,31 +7,34 @@ struct AgentQuestionForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(session.isLive ? "Answer to continue" : "Retained question", systemImage: "questionmark.bubble")
+            Label(session.isLive ? (session.saved.request.isBlocking ? "Answer to continue" : (session.saved.request.isAsyncMessage ? "Answer when ready · agent is continuing" : "Answer requested")) : "Retained question", systemImage: "questionmark.bubble")
                 .font(.subheadline.weight(.medium))
             ForEach(session.saved.request.questions, id: \.id) { question in
                 VStack(alignment: .leading, spacing: 6) {
+                    if !question.header.isEmpty {
+                        Text(question.header).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    }
                     Text(question.question).textSelection(.enabled)
-                    if !question.options.isEmpty {
-                        Picker("Answer", selection: Binding(
-                            get: {
-                                let values = session.values[question.id] ?? []
-                                guard values.count == 1, let text = values.first,
-                                      question.options.contains(where: { $0.label == text }) else { return "" }
-                                return text
-                            },
-                            set: { if !$0.isEmpty { session.selectOption(questionID: question.id, text: $0) } }
-                        )) {
-                            Text("Choose or write below…").tag("")
-                            ForEach(question.options, id: \.label) { option in
-                                Text(option.label).tag(option.label).help(option.description)
+                    ForEach(question.options, id: \.label) { option in
+                        Button { session.selectOption(questionID: question.id, text: option.label) } label: {
+                            HStack(alignment: .top, spacing: 8) {
+                                Image(systemName: session.values[question.id] == [option.label] ? "largecircle.fill.circle" : "circle")
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(option.label).fontWeight(.medium)
+                                    Text(option.description).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 0)
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(6)
+                            .contentShape(Rectangle())
                         }
-                        .labelsHidden()
+                        .buttonStyle(.plain)
                         .disabled(!session.canEdit)
                     }
+                    if question.isOther || question.options.isEmpty {
                     ForEach(0..<max(1, session.values[question.id]?.count ?? 0), id: \.self) { index in
-                        TextField("Your answer", text: Binding(
+                        TextField(question.options.isEmpty ? "Your answer" : "Other answer", text: Binding(
                             get: {
                                 guard let values = session.values[question.id], values.indices.contains(index) else { return "" }
                                 return values[index]
@@ -41,11 +44,12 @@ struct AgentQuestionForm: View {
                         .lineLimit(1...4)
                         .disabled(!session.canEdit)
                     }
+                    }
                 }
             }
             HStack {
-                if session.saved.submitted {
-                    Text("Submitted").font(.caption).foregroundStyle(.secondary)
+                if let deliveryLabel = session.deliveryLabel {
+                    Text(deliveryLabel).font(.caption).foregroundStyle(.secondary)
                 }
                 if session.failure != nil {
                     Button { session.retrySave() } label: {
@@ -59,12 +63,14 @@ struct AgentQuestionForm: View {
                         Label("Stop Codex", systemImage: "stop.fill").labelStyle(.iconOnly)
                     }
                     .help("Stop the active Codex turn")
+                }
+                if session.canEdit {
                     Button { session.submit() } label: {
-                        Label("Send answers", systemImage: "arrow.up").labelStyle(.iconOnly)
+                        Label(session.postsWithoutAgent ? "Post answers" : "Send answers", systemImage: "arrow.up")
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(!session.canSubmit)
-                    .help("Send these saved answers to the current question")
+                    .help(session.postsWithoutAgent ? "Post these answers as a comment. This does not start the agent." : "Send these saved answers to the current question")
                 }
             }
             if let failure = session.failure {

@@ -162,7 +162,7 @@ struct ReaderDetail: View {
                let snapshot = model.documentSnapshot,
                reveal.relativePath == snapshot.relativePath,
                reveal.revision != snapshot.revision {
-                Label("The source changed after this discussion was located. Refresh its attachment before revealing it.", systemImage: "exclamationmark.triangle")
+                Label("The source changed after this location was resolved. Open the reference or refresh the discussion attachment again.", systemImage: "exclamationmark.triangle")
                     .padding(10)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                     .padding()
@@ -401,8 +401,6 @@ struct InlineDiscussionPopover: View {
         VStack(spacing: 0) {
             HStack {
                 NativeCloseButton(label: "Close inline discussion", action: dismiss)
-                Label("Discussion", systemImage: "text.bubble")
-                    .font(.callout.weight(.semibold))
                 Spacer()
                 if let conversation = session.conversation {
                     Button { session.toggleResolution() } label: {
@@ -534,7 +532,10 @@ struct SourceDocumentView: NSViewRepresentable {
         textView.string = source
         context.coordinator.revision = revision
         selectionChanged(nil, nil)
-        DispatchQueue.main.async { scrollView.contentView.scroll(to: position) }
+        let coordinator = context.coordinator
+        DispatchQueue.main.async {
+            if coordinator.revealID == nil { scrollView.contentView.scroll(to: position) }
+        }
         return scrollView
     }
 
@@ -564,6 +565,15 @@ struct SourceDocumentView: NSViewRepresentable {
             context.coordinator.revealID = reveal.id
             textView.setSelectedRange(range)
             textView.scrollRangeToVisible(range)
+            let coordinator = context.coordinator
+            // Sheet dismissal and first insertion can precede window attachment. Focus the actual
+            // source selection on the next UI turn so a citation has a visible native highlight.
+            DispatchQueue.main.async { [weak textView, weak coordinator] in
+                guard let textView, coordinator?.revealID == reveal.id,
+                      coordinator?.revision == revision else { return }
+                textView.window?.makeFirstResponder(textView)
+                textView.showFindIndicator(for: range)
+            }
         }
         context.coordinator.updateInlinePopover(in: scrollView)
     }

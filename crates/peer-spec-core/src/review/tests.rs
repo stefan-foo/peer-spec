@@ -387,58 +387,6 @@ fn conflict_comparison_keeps_first_external_bytes_after_further_edits_and_restar
 }
 
 #[test]
-fn v9_upgrade_backs_up_retained_question_schema_without_losing_conversation_or_source() {
-    let fixture = Fixture::new();
-    let database = fixture.database();
-    database.execute_batch("DROP TABLE agent_continuity; DROP TABLE deleted_drafts; DROP TABLE discussion_deletions; DROP TABLE agent_reservations; DROP TABLE agent_admissions; DROP TABLE source_reservations; DROP TABLE source_operations; DROP TABLE proposal_conflicts; DROP TABLE agent_result_receipts; DROP TABLE proposals; PRAGMA user_version=9;").unwrap();
-    let app = fixture.app();
-    assert_eq!(
-        database
-            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
-            .unwrap(),
-        14
-    );
-    assert_eq!(
-        app.list_messages(&fixture.conversation_id, 0)
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(
-        app.agent_run(&fixture.run_id).unwrap().run_id,
-        fixture.run_id
-    );
-    let backups = std::fs::read_dir(fixture.root.join("state/migration-backups"))
-        .unwrap()
-        .filter_map(Result::ok)
-        .collect::<Vec<_>>();
-    assert_eq!(backups.len(), 1);
-    let backup = rusqlite::Connection::open(backups[0].path().join("workbench.sqlite")).unwrap();
-    assert_eq!(
-        backup
-            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
-            .unwrap(),
-        9
-    );
-    assert_eq!(
-        backup
-            .query_row(
-                "SELECT count(*) FROM sqlite_master WHERE name='agent_question_drafts'",
-                [],
-                |r| r.get::<_, i64>(0)
-            )
-            .unwrap(),
-        1
-    );
-    assert_eq!(
-        std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
-        "enabled: false\n"
-    );
-}
-
-/// Seeds only an owned UUID temporary directory for native review-control walkthroughs.
-/// The completed run is test fixture evidence, not a real provider result or acceptance claim.
-#[test]
 #[ignore = "Explicit disposable native proposal fixture; retains its printed UUID temporary directory"]
 fn seed_native_proposal_fixture() {
     let fixture = Fixture::new();

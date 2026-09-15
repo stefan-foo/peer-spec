@@ -4,10 +4,8 @@ use crate::{WorkbenchError, files, storage::Store};
 use rusqlite::{OptionalExtension, params};
 use std::io::Read;
 
-pub(crate) fn upgrade(store: &Store) -> Result<(), WorkbenchError> {
-    let transaction = store.connection.unchecked_transaction()?;
-    transaction.execute_batch(
-        "CREATE TABLE proposals (
+pub(crate) const SCHEMA: &str = "
+CREATE TABLE proposals (
             ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
             id TEXT NOT NULL UNIQUE,
             conversation_id TEXT NOT NULL REFERENCES conversations(id),
@@ -31,12 +29,7 @@ pub(crate) fn upgrade(store: &Store) -> Result<(), WorkbenchError> {
         CREATE TABLE source_reservations (
             specification_id TEXT PRIMARY KEY REFERENCES specifications(id),
             operation_id TEXT NOT NULL UNIQUE REFERENCES source_operations(id)
-        );",
-    )?;
-    transaction.pragma_update(None, "user_version", 10)?;
-    transaction.commit()?;
-    Ok(())
-}
+        );";
 
 pub(super) fn load(store: &Store, id: &str) -> Result<Proposal, WorkbenchError> {
     let record = store

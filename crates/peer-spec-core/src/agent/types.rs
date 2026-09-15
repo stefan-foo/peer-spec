@@ -9,7 +9,6 @@ pub enum AgentActionIntent {
 }
 
 /// Retained action metadata names the exact posted human message version in an immutable capture.
-/// Absence on an older capture preserves the legacy optional-proposal Ask contract.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentAction {
     pub intent: AgentActionIntent,
@@ -23,6 +22,23 @@ pub struct AgentConfiguration {
     pub executable_path: String,
     pub model: String,
     pub reasoning_effort: String,
+    /// Allows configured direct MCP servers in provider sessions.
+    #[serde(default = "enabled_by_default")]
+    pub mcp_servers_enabled: bool,
+    /// Allows installed Codex plugins and their bundled capabilities in provider sessions.
+    #[serde(default = "enabled_by_default")]
+    pub plugins_enabled: bool,
+    /// Allows the Codex skills catalog and skill invocation in provider sessions.
+    #[serde(default = "enabled_by_default")]
+    pub skills_enabled: bool,
+    /// Opt-in troubleshooting output for newly started provider processes.
+    #[serde(default)]
+    pub debug_diagnostics: bool,
+}
+
+/// Existing saved provider selections predate capability switches and must retain their behavior.
+fn enabled_by_default() -> bool {
+    true
 }
 /// One supported model and its exact advertised reasoning choices.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -75,12 +91,19 @@ pub struct AgentQuestion {
     pub question: String,
     pub options: Vec<AgentQuestionOption>,
     pub is_secret: bool,
+    #[serde(default = "legacy_question_flag")]
+    pub is_other: bool,
 }
 /// A live request belongs to exactly one originating run and provider turn.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AgentQuestionRequest {
     pub request_id: String,
     pub questions: Vec<AgentQuestion>,
+    #[serde(default = "legacy_question_flag")]
+    pub is_blocking: bool,
+    /// Async message questions receive answers as explicit user messages, not RPC responses.
+    #[serde(default)]
+    pub is_async_message: bool,
 }
 /// Explicit submitted text; empty or stale answers are never inferred as consent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +111,15 @@ pub struct AgentAnswer {
     pub question_id: String,
     pub answers: Vec<String>,
 }
+/// Distinguishes local admission from confirmed provider delivery or a posted-only response.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AgentAnswerDelivery {
+    Queued,
+    Delivered,
+    Uncertain,
+    Posted,
+}
+
 /// Versioned local input for one immutable question request; submission is a separate operation.
 #[derive(Clone, Debug)]
 pub struct AgentQuestionDraft {
@@ -96,6 +128,9 @@ pub struct AgentQuestionDraft {
     pub revision: i64,
     pub answers: Vec<AgentAnswer>,
     pub submitted: bool,
+    pub is_live: bool,
+    pub delivery: Option<AgentAnswerDelivery>,
+    pub answer_message_id: Option<String>,
 }
 /// Capture publication is separate from admission; Pending never supplies source evidence to a provider.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,22 +149,6 @@ impl AgentCaptureState {
         }
     }
 }
-/// Legacy snapshots stored a digest string under capture_digest; current snapshots use a typed state.
-fn decode_capture<'de, D: serde::Deserializer<'de>>(
-    decoder: D,
-) -> Result<AgentCaptureState, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum SavedCapture {
-        Current(AgentCaptureState),
-        Legacy(String),
-    }
-    Ok(match SavedCapture::deserialize(decoder)? {
-        SavedCapture::Current(value) => value,
-        SavedCapture::Legacy(digest) => AgentCaptureState::Ready { digest },
-    })
-}
-
 /// Native snapshot retains its originating identities through navigation and provider loss.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AgentRun {
@@ -146,6 +165,31 @@ pub struct AgentRun {
     pub provisional_text: String,
     pub error: Option<String>,
     pub question_request: Option<AgentQuestionRequest>,
-    #[serde(alias = "capture_digest", deserialize_with = "decode_capture")]
     pub capture: AgentCaptureState,
+}
+
+/// Durable steering acknowledgement; queued or sending never implies model delivery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AgentSteeringStatus {
+    Queued,
+    Sending,
+    Delivered,
+    Rejected,
+    Uncertain,
+}
+
+/// Exact posted comment and delivery status for an explicit, idempotent steering request.
+#[derive(Clone, Debug)]
+pub struct AgentSteering {
+    pub request_id: String,
+    pub run_id: String,
+    pub message_id: String,
+    pub message_version: i64,
+    pub status: AgentSteeringStatus,
+    pub detail: Option<String>,
+}
+
+/// Older retained questions were blocking and permitted free-form answers.
+fn legacy_question_flag() -> bool {
+    true
 }

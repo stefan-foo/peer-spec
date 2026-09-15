@@ -39,6 +39,7 @@ for line in sys.stdin:
                 'environments':[{'environmentId':'local','cwd':params['cwd'],'runtimeWorkspaceRoots':params['runtimeWorkspaceRoots']} ]}}
         if mode == 'write': result['activePermissionProfile']['id'] = 'peer-iterate'
         if mode == 'wrong-cwd': result['thread']['cwd'] = '/wrong'
+        if mode == 'named': result['thread']['name'] = 'Codex review title'
     else: result = {}
     print(json.dumps({'id':request['id'], 'result':result}), flush=True)
 "#.replace("MODE", &serde_json::to_string(mode).unwrap()).replace("LOG", &serde_json::to_string(&log).unwrap());
@@ -53,6 +54,7 @@ for line in sys.stdin:
             &capture.scratch,
             &[],
             &Cancellation::new(),
+            false,
         )
         .unwrap()
     }
@@ -62,6 +64,10 @@ fn configuration() -> AgentConfiguration {
         executable_path: "/fixture/provider".into(),
         model: "fixture".into(),
         reasoning_effort: "high".into(),
+        mcp_servers_enabled: true,
+        plugins_enabled: true,
+        skills_enabled: true,
+        debug_diagnostics: false,
     }
 }
 fn captured(app: &Workbench, run: &AgentRun) -> Capture {
@@ -136,9 +142,10 @@ fn persistent_thread_resumes_after_reopen_with_only_new_content_and_immutable_au
     let provider = Provider::new(&fixture.root, "ok");
     let first = establish(&app, &run, &capture, &provider).unwrap();
     assert!(
-        continuity::load(&app.state().unwrap().store.connection, &run).is_err(),
-        "unacknowledged turn must not replay"
+        continuity::load(&app.state().unwrap().store.connection, &run).is_ok(),
+        "validated setup without a user turn remains resumable"
     );
+    continuity::pending(&app.state().unwrap().store.connection, &run).unwrap();
     continuity::acknowledged(&app.state().unwrap().store.connection, &run, &capture).unwrap();
     let before = std::fs::read(capture.directory.join("context.json")).unwrap();
     drop(app);
@@ -159,9 +166,86 @@ fn persistent_thread_resumes_after_reopen_with_only_new_content_and_immutable_au
     let audit: Value = serde_json::from_str(&fresh.manifest).unwrap();
     assert_eq!(audit["messages"].as_array().unwrap().len(), 2);
     assert!(!fresh.prompt.contains("Suggest exact changes"));
+    assert!(
+        fresh
+            .turn_prompt()
+            .unwrap()
+            .contains("Only this new follow-up")
+    );
     let calls = std::fs::read_to_string(provider.log).unwrap();
     assert_eq!(calls.matches("thread/start").count(), 1);
     assert_eq!(calls.matches("thread/resume").count(), 1);
+}
+
+#[test]
+fn provider_name_replaces_only_the_initial_fallback_title() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    bind_context(&app, &run);
+    let capture = captured(&app, &run);
+    establish(&app, &run, &capture, &Provider::new(&fixture.root, "named")).unwrap();
+    let imported = app.read_conversation(&run.conversation_id).unwrap();
+    assert_eq!(imported.title, "Codex review title");
+
+    let renamed = app
+        .rename_conversation(&run.conversation_id, &imported.title, "Human title")
+        .unwrap();
+    assert_eq!(renamed.title, "Human title");
+    {
+        let state = app.state().unwrap();
+        assert!(
+            crate::conversations::adopt_provider_title(
+                &state.store.connection,
+                &run.conversation_id,
+                "Different Codex title",
+            )
+            .unwrap()
+            .is_none()
+        );
+    }
+    assert_eq!(
+        app.read_conversation(&run.conversation_id).unwrap().title,
+        "Human title"
+    );
+}
+
+#[test]
+fn title_origin_upgrade_preserves_existing_conversation_names() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let original = app.read_conversation(&fixture.conversation_id).unwrap();
+    drop(app);
+
+    let database = fixture.database();
+    database
+        .execute_batch("ALTER TABLE conversations DROP COLUMN title_origin; PRAGMA user_version=3;")
+        .unwrap();
+    drop(database);
+
+    let upgraded = fixture.app();
+    assert_eq!(
+        upgraded
+            .read_conversation(&fixture.conversation_id)
+            .unwrap()
+            .title,
+        original.title
+    );
+    let state = upgraded.state().unwrap();
+    let origin: String = state
+        .store
+        .connection
+        .query_row("SELECT title_origin FROM conversations", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(origin, "user");
+    let version: i64 = state
+        .store
+        .connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 4);
 }
 
 #[test]
@@ -173,19 +257,32 @@ fn rejected_resume_and_changed_thread_boundary_never_fall_back_to_start() {
         bind_context(&app, &run);
         let capture = captured(&app, &run);
         establish(&app, &run, &capture, &Provider::new(&fixture.root, "ok")).unwrap();
+        continuity::pending(&app.state().unwrap().store.connection, &run).unwrap();
         continuity::acknowledged(&app.state().unwrap().store.connection, &run, &capture).unwrap();
         let next = next(&app, &run);
         let fresh = captured(&app, &next);
         let provider = Provider::new(&fixture.root, mode);
         let error = establish(&app, &next, &fresh, &provider).unwrap_err();
         assert!(
-            error.to_string().contains("Start a new agent context"),
+            error.to_string().contains(if mode == "reject" {
+                "rejected thread/resume"
+            } else {
+                "Start a new agent context"
+            }),
             "{error}"
         );
         let calls = std::fs::read_to_string(provider.log).unwrap();
         assert_eq!(calls.matches("thread/resume").count(), 1);
         assert!(!calls.contains("thread/start"));
-        assert!(continuity::load(&app.state().unwrap().store.connection, &next).is_err());
+        let loaded = continuity::load(&app.state().unwrap().store.connection, &next);
+        if mode == "reject" {
+            assert!(
+                loaded.is_ok(),
+                "a definitive rejection must not poison delivery"
+            );
+        } else {
+            assert!(loaded.is_err());
+        }
         assert!(fresh.directory.join("context.json").exists());
         app.reset_agent_context(&run.conversation_id).unwrap();
         assert_eq!(app.list_messages(&run.conversation_id, 0).unwrap().len(), 2);
@@ -194,15 +291,18 @@ fn rejected_resume_and_changed_thread_boundary_never_fall_back_to_start() {
 }
 
 #[test]
-fn legacy_ids_and_uncertain_start_require_explicit_new_context() {
+fn unverified_provider_ids_and_uncertain_starts_require_a_new_context() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let run = app.agent_run(&fixture.run_id).unwrap();
     bind_context(&app, &run);
     let state = app.state().unwrap();
     let db = &state.store.connection;
-    db.execute("UPDATE agent_contexts SET provider_thread_id='legacy'", [])
-        .unwrap();
+    db.execute(
+        "UPDATE agent_contexts SET provider_thread_id='unverified'",
+        [],
+    )
+    .unwrap();
     assert!(continuity::load(db, &run).is_err());
     db.execute("UPDATE agent_contexts SET provider_thread_id=NULL", [])
         .unwrap();
@@ -211,7 +311,7 @@ fn legacy_ids_and_uncertain_start_require_explicit_new_context() {
 }
 
 #[test]
-fn changed_model_repository_and_instructions_require_new_context() {
+fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let run = app.agent_run(&fixture.run_id).unwrap();
@@ -233,60 +333,23 @@ fn changed_model_repository_and_instructions_require_new_context() {
     boundary.verify_requested(&requested).unwrap();
     let mut different = requested.clone();
     different["configuration"]["model"] = json!("another-model");
-    assert!(boundary.verify_requested(&different).is_err());
+    different["configuration"]["reasoning_effort"] = json!("low");
+    different["configuration"]["executable_path"] = json!("/updated/codex");
+    assert!(boundary.verify_requested(&different).is_ok());
     let mut different = requested.clone();
     different["repository"]["identity"] = json!("replaced");
     assert!(boundary.verify_requested(&different).is_err());
     std::fs::write(&instructions, "Changed instruction").unwrap();
-    assert!(boundary.verify_requested(&requested).is_err());
-}
-
-#[test]
-fn v13_upgrade_preserves_unverified_legacy_binding_and_makes_a_backup() {
-    let fixture = ProposalFixture::new();
-    let app = fixture.app();
-    let run = app.agent_run(&fixture.run_id).unwrap();
-    bind_context(&app, &run);
-    app.state()
-        .unwrap()
-        .store
-        .connection
-        .execute("UPDATE agent_contexts SET provider_thread_id='legacy'", [])
+    assert!(boundary.verify_requested(&requested).is_ok());
+    std::fs::remove_file(&instructions).unwrap();
+    std::process::Command::new("/usr/bin/mkfifo")
+        .arg(&instructions)
+        .status()
         .unwrap();
-    drop(app);
-    let database = fixture.database();
-    database
-        .execute_batch("DROP TABLE agent_continuity; PRAGMA user_version=13;")
-        .unwrap();
-    drop(database);
-    let app = fixture.app();
-    assert!(continuity::load(&app.state().unwrap().store.connection, &run).is_err());
-    assert_eq!(
-        app.agent_run(&run.run_id).unwrap().context_id,
-        run.context_id
-    );
-    let database = fixture.database();
-    assert_eq!(
-        database
-            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-            .unwrap(),
-        14
-    );
-    assert_eq!(
-        database
-            .query_row("SELECT provider_thread_id FROM agent_contexts", [], |row| {
-                row.get::<_, String>(0)
-            })
-            .unwrap(),
-        "legacy"
-    );
+    let started = Instant::now();
     assert!(
-        std::fs::read_dir(fixture.root.join("state/migration-backups"))
-            .unwrap()
-            .any(|entry| entry
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with("v13-"))
+        continuity::Boundary::from_response(requested, &response, &configuration(), &capture)
+            .is_err()
     );
+    assert!(started.elapsed() < Duration::from_secs(1));
 }

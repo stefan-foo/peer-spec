@@ -2,10 +2,16 @@ import AppKit
 import SwiftUI
 import WebKit
 
+/// Full documents scroll in WebKit; fully measured message bodies belong to the native transcript.
+enum ReaderVerticalScrollOwner {
+    case webContent, enclosingScrollView
+}
+
 /// WebKit owns document flow; native proposal actions and a stable discussion overlay sit above it.
 @MainActor
 final class InlineReaderHost: NSView {
     let webView: WKWebView
+    var verticalScrollOwner: ReaderVerticalScrollOwner = .webContent
     private let controls = InlineReaderControlLayer()
     let discussionOverlay = ReaderDiscussionOverlay()
     private var notice: NSHostingView<ReaderUnplacedProposals>?
@@ -33,7 +39,26 @@ final class InlineReaderHost: NSView {
         controls.frame = readerBounds
         discussionOverlay.frame = readerBounds
     }
-    override func scrollWheel(with event: NSEvent) { webView.scrollWheel(with: event) }
+    /// Intercept vertical wheels before WebKit's internal content view can consume them.
+    /// Mouse selection, links and horizontal code/table scrolling still reach WebKit.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let target = super.hitTest(point) else { return nil }
+        if let event = NSApp.currentEvent, ownsNativeScroll(event) { return self }
+        return target
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if ownsNativeScroll(event) {
+            enclosingScrollView?.scrollWheel(with: event)
+        } else {
+            webView.scrollWheel(with: event)
+        }
+    }
+
+    private func ownsNativeScroll(_ event: NSEvent) -> Bool {
+        verticalScrollOwner == .enclosingScrollView && event.type == .scrollWheel
+            && abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX)
+    }
     func install(_ view: NSView) { controls.addSubview(view) }
 
     func showUnplaced(_ entries: [ReaderProposalEntry]) {

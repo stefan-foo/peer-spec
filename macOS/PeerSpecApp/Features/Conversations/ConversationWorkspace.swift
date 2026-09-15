@@ -7,7 +7,11 @@ final class ConversationWorkspace: ObservableObject {
     private let workbench: Workbench
     private let sourceDidChange: @MainActor (String, Set<String>) -> Void
     private let didDelete: @MainActor (ConversationSession) -> Void
+    var openReference: @MainActor (String, String) async throws -> Void = { _, _ in
+        throw WorkbenchError.Unavailable(message: "Reference navigation is unavailable.")
+    }
     @Published private(set) var notifications: [AgentCompletionNotification] = []
+    private var observedCompletionIDs: Set<String> = []
     let agentSettings: AgentSettings
     @Published private(set) var sessions: [String: ConversationSession] = [:]
     @Published private(set) var draftIDs: [String: [String]] = [:]
@@ -37,13 +41,14 @@ final class ConversationWorkspace: ObservableObject {
         agentSettings = AgentSettings(workbench: workbench)
     }
 
-    var unreadNotificationCount: Int { notifications.filter { !$0.isRead }.count }
+    var unreadNotificationCount: Int { notifications.count }
 
     /// Records each confirmed completion once for this window's retained discussion sessions.
     func recordCompletion(_ run: AgentRun, outcome: AgentActionOutcome, session: ConversationSession) {
         guard run.status == .completed, run.conversationId == session.saved.conversationId,
               run.specificationId == session.saved.specificationId,
-              sessions[session.id] === session, !notifications.contains(where: { $0.id == run.runId }) else { return }
+              sessions[session.id] === session, observedCompletionIDs.insert(run.runId).inserted else { return }
+        guard session.visibleEditorCount == 0 else { return }
         notifications.insert(AgentCompletionNotification(
             id: run.runId, draftID: session.id, specificationID: session.saved.specificationId,
             title: session.title.isEmpty ? "Untitled discussion" : session.title,
@@ -52,9 +57,14 @@ final class ConversationWorkspace: ObservableObject {
         ), at: 0)
     }
 
-    func markNotificationRead(_ id: String) {
-        guard let index = notifications.firstIndex(where: { $0.id == id }) else { return }
-        notifications[index].isRead = true
+    /// Opening any shared editor dismisses all results belonging to that discussion.
+    func clearNotifications(for draftID: String) {
+        notifications.removeAll { $0.draftID == draftID }
+    }
+
+    /// Clears the inbox without forgetting which completions were already observed.
+    func clearAllNotifications() {
+        notifications.removeAll()
     }
 
     /// Reports live runs already represented by retained native discussions for project-close presentation.
@@ -233,9 +243,15 @@ final class ConversationWorkspace: ObservableObject {
     ) async -> String? {
         await createDraft(specificationID: snapshot.specificationId) { [workbench] in
             try await workbench.startInlineDiscussionDraft(
-                specificationId: snapshot.specificationId, draftId: UUID().uuidString,
-                relativePath: snapshot.relativePath, expectedRevision: snapshot.revision,
-                startUtf16: UInt64(range.location), endUtf16: UInt64(NSMaxRange(range)), kind: kind
+                request: InlineDiscussionDraftRequest(
+                    specificationId: snapshot.specificationId,
+                    draftId: UUID().uuidString,
+                    relativePath: snapshot.relativePath,
+                    expectedRevision: snapshot.revision,
+                    startUtf16: UInt64(range.location),
+                    endUtf16: UInt64(NSMaxRange(range)),
+                    kind: kind
+                )
             )
         }
     }
@@ -439,13 +455,26 @@ final class ConversationWorkspace: ObservableObject {
     private func makeSession(_ draft: Draft) -> ConversationSession {
         let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: agentSettings,
                                           sourceDidChange: sourceDidChange)
+        session.openReference = { [weak self] specificationID, reference in
+            guard let self else { throw CancellationError() }
+            try await self.openReference(specificationID, reference)
+        }
         session.agent.didComplete = { [weak self, weak session] run, outcome in
             guard let self, let session else { return }
-            self.recordCompletion(run, outcome: outcome, session: session)
+            Task { @MainActor in
+                if let updated = await session.refreshConversationTitle() {
+                    self.discussionSummaries[updated.id] = updated
+                }
+                self.recordCompletion(run, outcome: outcome, session: session)
+            }
         }
         session.deletionRequested = { [weak self, weak session] in
             guard let self, let session else { return }
             self.requestDeletion(of: session)
+        }
+        session.editorOpened = { [weak self, weak session] in
+            guard let self, let session else { return }
+            self.clearNotifications(for: session.id)
         }
         session.lastEditorClosed = { [weak self, weak session] in
             Task { @MainActor in

@@ -120,13 +120,8 @@ struct WorkbenchLaunchConfiguration {
             }
             dataDirectory = URL(fileURLWithPath: value, isDirectory: true).standardizedFileURL
         } else {
-            let support = try fileManager.url(
-                for: .applicationSupportDirectory,
-                in: .userDomainMask,
-                appropriateFor: nil,
-                create: true
-            )
-            dataDirectory = support.appendingPathComponent("PeerSpec", isDirectory: true)
+            dataDirectory = fileManager.homeDirectoryForCurrentUser
+                .appendingPathComponent(".peerspec", isDirectory: true)
         }
     }
 }
@@ -135,6 +130,10 @@ struct WorkbenchLaunchConfiguration {
 /// All observable mutations are isolated to the main actor; Rust remains authoritative for catalog and files.
 @MainActor
 final class WorkbenchViewModel: ObservableObject {
+    @Published private(set) var appearancePreference = AppearancePreference.system
+    @Published private(set) var externalApplicationPath = ""
+    @Published private(set) var isSavingPreferences = false
+    @Published private(set) var preferencesLoaded = false
     @Published private(set) var catalog: CatalogSnapshot?
     @Published private(set) var visibleCatalog: CatalogSnapshot?
     @Published var selection: CatalogSelection?
@@ -190,6 +189,7 @@ final class WorkbenchViewModel: ObservableObject {
     @Published var isChatVisible = false
     @Published var discussionToReattach: ConversationSession?
     @Published var sourceReveal: SourceRevealRequest?
+    private var referenceNavigationID = UUID()
     private(set) var workbench: Workbench?
     private let dataDirectoryPath: String?
     private var isStarting = false
@@ -292,6 +292,13 @@ final class WorkbenchViewModel: ObservableObject {
         do {
             let startedWorkbench = try await Workbench(dataDirectory: dataDirectoryPath)
             try Task.checkCancellation()
+            let preferences = try await startedWorkbench.presentationPreferences()
+            guard let appearance = AppearancePreference(rawValue: preferences.appearance) else {
+                throw CocoaError(.coderReadCorrupt)
+            }
+            appearancePreference = appearance
+            externalApplicationPath = preferences.externalApplicationPath
+            preferencesLoaded = true
             workbench = startedWorkbench
             conversations = ConversationWorkspace(workbench: startedWorkbench) { [weak self] specificationID, relativePaths in
                 self?.reloadAcceptedSource(specificationID: specificationID, relativePaths: relativePaths)
@@ -299,6 +306,10 @@ final class WorkbenchViewModel: ObservableObject {
                 guard let self else { return }
                 if self.focusedDiscussionID == session.id { self.dismissFocusedDiscussion() }
                 if self.discussionToReattach?.id == session.id { self.discussionToReattach = nil }
+            }
+            conversations?.openReference = { [weak self] specificationID, reference in
+                guard let self else { throw CancellationError() }
+                try await self.openMessageReference(specificationID: specificationID, reference: reference)
             }
             await conversations?.agentSettings.loadConfiguration()
             // Provider discovery is setup only: it validates the configured executable and model
@@ -311,6 +322,28 @@ final class WorkbenchViewModel: ObservableObject {
             return
         } catch {
             catalogFailure = Self.describe(error)
+        }
+    }
+
+    /// Publishes preferences only after the core confirms persistence; one write is admitted at a time.
+    func savePreferences(appearance: AppearancePreference? = nil, externalApplicationPath: String? = nil) {
+        guard let workbench, preferencesLoaded, !isSavingPreferences else { return }
+        let selectedAppearance = appearance ?? appearancePreference
+        let selectedApplication = externalApplicationPath ?? self.externalApplicationPath
+        isSavingPreferences = true
+        Task {
+            defer { isSavingPreferences = false }
+            do {
+                try await workbench.savePresentationPreferences(preferences: PresentationPreferences(
+                    appearance: selectedAppearance.rawValue,
+                    externalApplicationPath: selectedApplication
+                ))
+                appearancePreference = selectedAppearance
+                self.externalApplicationPath = selectedApplication
+                NSApp.appearance = selectedAppearance.nsAppearance
+            } catch {
+                alert = WorkbenchAlert(title: "Unable to Save Preferences", message: Self.describe(error))
+            }
         }
     }
 
@@ -414,12 +447,13 @@ final class WorkbenchViewModel: ObservableObject {
         await documentListTask?.value
         guard selectedSpecification?.id == notification.specificationID else { return }
         conversations.selectDiscussion(specificationID: notification.specificationID, draftID: session.id)
-        isChatVisible = true
         if session.saved.scope == .inline, selectedSpecification?.available == true {
             await openInlineDiscussion(session)
+        } else {
+            isChatVisible = true
         }
         guard selectedSpecification?.id == notification.specificationID else { return }
-        conversations.markNotificationRead(notification.id)
+        conversations.clearNotifications(for: session.id)
     }
 
     func selectDocument(path: String?) {
@@ -863,6 +897,38 @@ final class WorkbenchViewModel: ObservableObject {
         }
     }
 
+    /// Resolves in the originating discussion, then reveals exact source or opens the saved editor.
+    /// A navigation change during resolution cancels the pending reveal without disturbing drafts.
+    func openMessageReference(specificationID: String, reference: String) async throws {
+        guard let workbench, preferencesLoaded else { throw CancellationError() }
+        let requestID = UUID()
+        referenceNavigationID = requestID
+        let generation = documentGeneration
+        let target = try await workbench.resolveReference(specificationId: specificationID, reference: reference)
+        try Task.checkCancellation()
+        guard generation == documentGeneration, referenceNavigationID == requestID else { return }
+        switch target {
+        case let .specification(targetID, relativePath, revision, start, end):
+            select(.specification(targetID))
+            await documentListTask?.value
+            try Task.checkCancellation()
+            guard selectedSpecification?.id == targetID, referenceNavigationID == requestID else { return }
+            guard documents.contains(where: { $0.relativePath == relativePath }) else {
+                throw WorkbenchError.Unavailable(message: "The referenced document is no longer available.")
+            }
+            selectDocument(path: relativePath)
+            if let snapshot = documentSnapshot, snapshot.revision != revision {
+                loadDocument(specificationID: targetID, relativePath: relativePath)
+            }
+            setReaderMode(.source)
+            sourceReveal = SourceRevealRequest(relativePath: relativePath, revision: revision, startUtf8: start, endUtf8: end)
+            isChatVisible = false
+        case let .external(path, line):
+            try await ExternalEditor.open(fileURL: URL(fileURLWithPath: path), line: line,
+                                          applicationPath: externalApplicationPath)
+        }
+    }
+
     private func issueOutlineRequest(anchor: String) {
         outlineRequestID &+= 1
         guard let request = OutlineRequest(id: outlineRequestID, anchor: anchor) else {
@@ -1011,15 +1077,15 @@ final class WorkbenchViewModel: ObservableObject {
     func reloadAcceptedSource(specificationID: String, relativePaths: Set<String>) {
         guard selectedSpecification?.id == specificationID else { return }
         if let path = selectedDocumentPath, relativePaths.contains(path) {
-            loadDocument(specificationID: specificationID, relativePath: path)
+            loadDocument(specificationID: specificationID, relativePath: path, clearsStaleSourceReveal: true)
         }
         Task { await self.loadDiscussions(specificationID: specificationID) }
     }
 
-    /// Explicitly adopts current disk content; shared discussion sessions retain unsent input.
+    /// Explicitly adopts current disk content, then discards any stale source-reveal request without altering its retained anchor evidence.
     func reloadOpenDocument() {
         guard let specification = selectedSpecification, let path = selectedDocumentPath else { return }
-        loadDocument(specificationID: specification.id, relativePath: path)
+        loadDocument(specificationID: specification.id, relativePath: path, clearsStaleSourceReveal: true)
     }
 
     private func loadDocuments(specificationID: String) {
@@ -1085,7 +1151,11 @@ final class WorkbenchViewModel: ObservableObject {
         loadDocument(specificationID: specificationID, relativePath: relativePath)
     }
 
-    private func loadDocument(specificationID: String, relativePath: String) {
+    private func loadDocument(
+        specificationID: String,
+        relativePath: String,
+        clearsStaleSourceReveal: Bool = false
+    ) {
         documentTask?.cancel()
         documentGeneration &+= 1
         let generation = documentGeneration
@@ -1097,6 +1167,7 @@ final class WorkbenchViewModel: ObservableObject {
         guard let workbench else { return }
         let entry = documents.first { $0.relativePath == relativePath }
         documentTask = Task {
+            var adoptedCurrentDocument = false
             do {
                 switch entry?.kind {
                 case .image:
@@ -1106,6 +1177,7 @@ final class WorkbenchViewModel: ObservableObject {
                     )
                     guard generation == documentGeneration, !Task.isCancelled else { return }
                     selectedAsset = asset
+                    adoptedCurrentDocument = true
                 case .markdown, .sourceText:
                     let snapshot = try await workbench.readDocument(
                         specificationId: specificationID,
@@ -1114,6 +1186,7 @@ final class WorkbenchViewModel: ObservableObject {
                     guard generation == documentGeneration, !Task.isCancelled else { return }
                     documentSnapshot = snapshot
                     if entry?.kind == .sourceText { readerMode = .source }
+                    adoptedCurrentDocument = true
                 case .unsupported, .none:
                     documentFailure = "This file type is not supported. Its path remains available in the document list."
                 }
@@ -1128,7 +1201,13 @@ final class WorkbenchViewModel: ObservableObject {
                     documentFailure = Self.describe(error)
                 }
             }
-            if generation == documentGeneration { isLoadingDocument = false }
+            if generation == documentGeneration {
+                if clearsStaleSourceReveal, adoptedCurrentDocument,
+                   sourceReveal?.relativePath == relativePath {
+                    sourceReveal = nil
+                }
+                isLoadingDocument = false
+            }
         }
     }
 
@@ -1249,18 +1328,6 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     private static func describe(_ error: Error) -> String {
-        if let workbenchError = error as? WorkbenchError {
-            switch workbenchError {
-            case let .InvalidInput(message), let .Unavailable(message),
-                 let .Conflict(message), let .Limit(message),
-                 let .Storage(message), let .Io(message),
-                 let .InvalidEncoding(message), let .RecoveryRequired(message), let .NotFound(message):
-                return message
-            }
-        }
-        if let localized = error as? LocalizedError, let description = localized.errorDescription {
-            return description
-        }
-        return String(describing: error)
+        WorkbenchErrorPresentation.describe(error)
     }
 }

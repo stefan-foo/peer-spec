@@ -18,7 +18,7 @@ struct PeerSpecCommands: Commands {
                 .disabled(model == nil)
         }
         CommandGroup(after: .sidebar) {
-            AppearanceMenu()
+            if let model { AppearanceMenu(model: model) }
             Divider()
             Button("Search Projects and Specifications") { model?.activateCatalogSearch() }
                 .keyboardShortcut("f", modifiers: .command)

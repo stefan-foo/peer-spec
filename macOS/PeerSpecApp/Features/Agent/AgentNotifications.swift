@@ -7,7 +7,6 @@ struct AgentCompletionNotification: Identifiable {
     let specificationID: String
     let title: String
     let detail: String
-    var isRead = false
 }
 
 /// App-wide completion inbox, observed independently of the currently selected specification.
@@ -32,7 +31,13 @@ struct AgentNotificationBell: View {
         .accessibilityIdentifier("agent-notifications")
         .popover(isPresented: $isPresented) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Notifications").font(.headline)
+                HStack {
+                    Text("Notifications").font(.headline)
+                    Spacer()
+                    Button("Clear All") { workspace.clearAllNotifications() }
+                        .disabled(workspace.notifications.isEmpty)
+                        .accessibilityIdentifier("clear-all-notifications")
+                }
                 if workspace.notifications.isEmpty {
                     ContentUnavailableView("No Notifications", systemImage: "bell", description:
                         Text("Completed agent answers and suggestions appear here."))
@@ -45,8 +50,8 @@ struct AgentNotificationBell: View {
                                     Task { await open(notification) }
                                 } label: {
                                     HStack(spacing: 10) {
-                                        Image(systemName: notification.isRead ? "checkmark.bubble" : "circle.fill")
-                                            .foregroundStyle(notification.isRead ? Color.secondary : Color.accentColor)
+                                        Image(systemName: "circle.fill")
+                                            .foregroundStyle(Color.accentColor)
                                         VStack(alignment: .leading, spacing: 3) {
                                             Text(notification.detail).font(.callout.bold())
                                             Text(notification.title).font(.callout).lineLimit(2)

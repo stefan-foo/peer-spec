@@ -18,13 +18,24 @@ final class AgentQuestionSession: ObservableObject {
         self.workbench = workbench
         saved = draft
         values = Dictionary(uniqueKeysWithValues: draft.answers.map { ($0.questionId, $0.answers) })
+        isLive = draft.isLive
         update(run: run)
     }
 
     var hasUnsavedInput: Bool {
         values != Dictionary(uniqueKeysWithValues: saved.answers.map { ($0.questionId, $0.answers) })
     }
-    var canEdit: Bool { isLive && !saved.submitted && !isSubmitting && !isClosing }
+    var canEdit: Bool { (isLive || saved.request.isAsyncMessage) && !saved.submitted && !isSubmitting && !isClosing }
+    var postsWithoutAgent: Bool { saved.request.isAsyncMessage && !isLive }
+    var deliveryLabel: String? {
+        switch saved.delivery {
+        case .queued: return "Answers queued"
+        case .delivered: return "Answers delivered"
+        case .uncertain: return "Delivery uncertain · answers retained"
+        case .posted: return "Answers posted · use Ask agent on the comment to continue"
+        case nil: return nil
+        }
+    }
     var canSubmit: Bool {
         canEdit && saved.request.questions.allSatisfy { question in
             guard let answers = values[question.id], !answers.isEmpty else { return false }
@@ -33,8 +44,16 @@ final class AgentQuestionSession: ObservableObject {
     }
 
     func update(run: AgentRun) {
-        isLive = run.runId == saved.runId && run.status == .waitingForAnswers
-            && run.questionRequest?.requestId == saved.request.requestId
+        isLive = isLive && run.runId == saved.runId && run.status.isActive
+    }
+
+    /// Refreshes provider liveness without overwriting an in-flight local edit or save.
+    func refresh(draft: AgentQuestionDraft, run: AgentRun) {
+        if !hasUnsavedInput && !isSaving && !isSubmitting {
+            saved = draft
+            values = Dictionary(uniqueKeysWithValues: draft.answers.map { ($0.questionId, $0.answers) })
+        }
+        isLive = run.runId == draft.runId && run.status.isActive && draft.isLive
     }
 
     func setAnswer(questionID: String, index: Int = 0, text: String) {
@@ -74,7 +93,7 @@ final class AgentQuestionSession: ObservableObject {
             await saveTask?.value
             await persistInput()
             guard !hasUnsavedInput else { return }
-            guard isLive else {
+            guard isLive || saved.request.isAsyncMessage else {
                 failure = "This question is no longer live. Your draft is retained."
                 return
             }
@@ -83,7 +102,7 @@ final class AgentQuestionSession: ObservableObject {
                     requestId: saved.request.requestId, expectedDraftRevision: saved.revision)
                 saved = try await workbench.readAgentQuestionDraft(runId: saved.runId, requestId: saved.request.requestId)
                 failure = nil
-            } catch { failure = error.localizedDescription }
+            } catch { failure = WorkbenchErrorPresentation.describe(error) }
         }
     }
 
@@ -94,7 +113,7 @@ final class AgentQuestionSession: ObservableObject {
             defer { isSaving = false; saveTask = nil }
             do { try await Task.sleep(for: .milliseconds(150)) }
             catch is CancellationError { return }
-            catch { failure = error.localizedDescription; return }
+            catch { failure = WorkbenchErrorPresentation.describe(error); return }
             await persistInput()
         }
     }
@@ -111,7 +130,7 @@ final class AgentQuestionSession: ObservableObject {
                     requestId: saved.request.requestId, expectedRevision: revision, answers: answers)
                 failure = nil
             } catch {
-                let saveFailure = error.localizedDescription
+                let saveFailure = WorkbenchErrorPresentation.describe(error)
                 do {
                     let current = try await workbench.readAgentQuestionDraft(runId: saved.runId,
                                                                            requestId: saved.request.requestId)
@@ -123,7 +142,7 @@ final class AgentQuestionSession: ObservableObject {
                     }
                     failure = "Answers not saved: \(saveFailure). Your input is retained."
                 } catch {
-                    failure = "Answer save could not be reconciled: \(error.localizedDescription). Your input is retained."
+                    failure = "Answer save could not be reconciled: \(WorkbenchErrorPresentation.describe(error)). Your input is retained."
                 }
                 return
             }

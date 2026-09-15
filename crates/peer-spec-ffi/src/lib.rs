@@ -2,6 +2,9 @@
 mod agent;
 mod conversations;
 mod deletion;
+mod preferences;
+mod prompts;
+mod references;
 mod review;
 use peer_spec_core as core;
 use std::collections::HashMap;

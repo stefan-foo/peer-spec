@@ -47,6 +47,31 @@ impl From<peer_spec_core::anchors::AnchorKind> for DiscussionAnchorKind {
     }
 }
 
+/// Complete native request for creating one source-anchored discussion draft.
+#[derive(uniffi::Record)]
+pub struct InlineDiscussionDraftRequest {
+    pub specification_id: String,
+    pub draft_id: String,
+    pub relative_path: String,
+    pub expected_revision: String,
+    pub start_utf16: u64,
+    pub end_utf16: u64,
+    pub kind: DiscussionAnchorKind,
+}
+
+/// Complete native request for attaching newer source evidence to a discussion.
+#[derive(uniffi::Record)]
+pub struct ReattachDiscussionRequest {
+    pub conversation_id: String,
+    pub request_id: String,
+    pub expected_anchor_version: i64,
+    pub relative_path: String,
+    pub expected_revision: String,
+    pub start_utf16: u64,
+    pub end_utf16: u64,
+    pub kind: DiscussionAnchorKind,
+}
+
 /// Persisted composer input with a revision token shared across native views.
 #[derive(uniffi::Record)]
 pub struct Draft {
@@ -241,6 +266,20 @@ impl Workbench {
         let inner = self.inner.clone();
         let result = dispatch(Cancellation::new(), move |_| {
             Ok(inner.read_conversation(&conversation_id)?)
+        })?
+        .await?;
+        Ok(result.into())
+    }
+    /// Renames a discussion after comparing the title currently shown to the user.
+    pub async fn rename_conversation(
+        &self,
+        conversation_id: String,
+        expected_title: String,
+        title: String,
+    ) -> Result<Conversation, WorkbenchError> {
+        let inner = self.inner.clone();
+        let result = dispatch(Cancellation::new(), move |_| {
+            Ok(inner.rename_conversation(&conversation_id, &expected_title, &title)?)
         })?
         .await?;
         Ok(result.into())
@@ -483,23 +522,17 @@ impl Workbench {
     }
     pub async fn start_inline_discussion_draft(
         &self,
-        specification_id: String,
-        draft_id: String,
-        relative_path: String,
-        expected_revision: String,
-        start_utf16: u64,
-        end_utf16: u64,
-        kind: DiscussionAnchorKind,
+        request: InlineDiscussionDraftRequest,
     ) -> Result<Draft, WorkbenchError> {
         let inner = self.inner.clone();
         let result = dispatch(Cancellation::new(), move |_| {
             Ok(inner.start_inline_discussion_draft(
-                &specification_id,
-                &draft_id,
-                &relative_path,
-                &expected_revision,
-                peer_spec_core::anchors::Utf16Range::new(start_utf16, end_utf16),
-                kind.into(),
+                &request.specification_id,
+                &request.draft_id,
+                &request.relative_path,
+                &request.expected_revision,
+                peer_spec_core::anchors::Utf16Range::new(request.start_utf16, request.end_utf16),
+                request.kind.into(),
             )?)
         })?
         .await?;
@@ -519,25 +552,23 @@ impl Workbench {
     }
     pub async fn reattach_discussion(
         &self,
-        conversation_id: String,
-        request_id: String,
-        expected_anchor_version: i64,
-        relative_path: String,
-        expected_revision: String,
-        start_utf16: u64,
-        end_utf16: u64,
-        kind: DiscussionAnchorKind,
+        request: ReattachDiscussionRequest,
     ) -> Result<DiscussionAnchor, WorkbenchError> {
         let inner = self.inner.clone();
         let result = dispatch(Cancellation::new(), move |_| {
             Ok(inner.reattach_discussion(
-                &conversation_id,
-                &request_id,
-                expected_anchor_version,
-                &relative_path,
-                &expected_revision,
-                peer_spec_core::anchors::Utf16Range::new(start_utf16, end_utf16),
-                kind.into(),
+                &request.conversation_id,
+                &request.request_id,
+                peer_spec_core::discussions::ReattachmentRequest {
+                    expected_anchor_version: request.expected_anchor_version,
+                    relative_path: &request.relative_path,
+                    expected_revision: &request.expected_revision,
+                    selection: peer_spec_core::anchors::Utf16Range::new(
+                        request.start_utf16,
+                        request.end_utf16,
+                    ),
+                    kind: request.kind.into(),
+                },
             )?)
         })?
         .await?;

@@ -9,7 +9,7 @@ use crate::{State, WorkbenchError};
 use rusqlite::params;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -28,6 +28,8 @@ struct QuestionRequest {
     thread_id: String,
     turn_id: String,
     questions: Vec<Question>,
+    #[serde(default = "blocking_question")]
+    is_blocking: bool,
 }
 /// Untrusted provider question metadata is bounded before native presentation.
 #[derive(Deserialize)]
@@ -39,6 +41,12 @@ struct Question {
     options: Option<Vec<AgentQuestionOption>>,
     #[serde(default)]
     is_secret: bool,
+    #[serde(default = "blocking_question")]
+    is_other: bool,
+}
+
+fn blocking_question() -> bool {
+    true
 }
 
 pub(super) fn execute(
@@ -101,15 +109,56 @@ fn turn(
     cancellation: &Cancellation,
     commands: &mpsc::Receiver<Command>,
 ) -> Result<output::CompletedOutput, WorkbenchError> {
+    if configuration.debug_diagnostics {
+        // Keep the exact app-supplied input separate from transport metadata. This contains
+        // references to the retained capture, not credentials or provider-generated context.
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut context_file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(
+                capture
+                    .directory
+                    .parent()
+                    .ok_or_else(|| unavailable("Capture parent unavailable."))?
+                    .join("provider-context.json"),
+            )?;
+        serde_json::to_writer_pretty(
+            &mut context_file,
+            &json!({
+                "version":1, "run_id":run.run_id, "conversation_id":run.conversation_id,
+                "context_id":run.context_id, "configuration":configuration,
+                "repository":capture.repository, "capture_directory":capture.directory,
+                "capture_digest":capture.digest, "scratch":capture.scratch,
+                "developer_instructions":continuity::INSTRUCTIONS, "prepared_prompt":capture.prompt,
+                "submission_evidence":"The matching transport request_sent event for turn/start records submission."
+            }),
+        )?;
+        context_file.flush()?;
+    }
     check_cancelled(state, run, cancellation)?;
     let discovery = policy::discover(
         Path::new(&configuration.executable_path),
         &capture.repository.working_directory,
         &capture.scratch,
         cancellation,
+        configuration.debug_diagnostics,
     )?;
     check_cancelled(state, run, cancellation)?;
     policy::validate_selection(configuration, &discovery.models)?;
+    super::prompt_protocol::verify(
+        Path::new(&configuration.executable_path),
+        &capture.scratch,
+        cancellation,
+    )?;
+    policy::verify_runtime(
+        Path::new(&configuration.executable_path),
+        &capture.scratch,
+        configuration,
+        cancellation,
+    )?;
     let overrides = policy::run_overrides(
         discovery.overrides,
         &capture.directory,
@@ -123,6 +172,7 @@ fn turn(
         &capture.scratch,
         &overrides,
         cancellation,
+        configuration.debug_diagnostics,
     )?;
 
     capture.repository.verify()?;
@@ -143,11 +193,56 @@ fn turn(
     run.effective_model = response["model"].as_str().map(str::to_owned);
     run.effective_reasoning_effort = response["reasoningEffort"].as_str().map(str::to_owned);
     check_cancelled(state, run, cancellation)?;
-    let start_id=transport.begin_request("turn/start",json!({"threadId":thread_id,"model":configuration.model,"effort":configuration.reasoning_effort,"input":[{"type":"text","text":capture.prompt}],"clientUserMessageId":run.run_id,"outputSchema":output::schema()}))?;
+    let prompt = capture.turn_prompt()?;
+    let additional_context = capture.additional_context()?;
+    {
+        let guard = state
+            .lock()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        continuity::pending(&guard.store.connection, run)?;
+    }
+    let start_id = transport.begin_request(
+        "turn/start",
+        json!({"threadId":thread_id,"model":configuration.model,"effort":configuration.reasoning_effort,
+            "input":[{"type":"text","text":prompt}],"additionalContext":additional_context,
+            "clientUserMessageId":run.run_id,"outputSchema":output::schema()}),
+    )?;
+    drive_turn(
+        state,
+        run,
+        capture,
+        cancellation,
+        commands,
+        transport,
+        thread_id,
+        start_id,
+    )
+}
+
+/// Routes turn events and independent request acknowledgements on one owned transport.
+fn drive_turn(
+    state: &Arc<Mutex<State>>,
+    run: &mut AgentRun,
+    capture: &Capture,
+    cancellation: &Cancellation,
+    commands: &mpsc::Receiver<Command>,
+    mut transport: Transport,
+    thread_id: String,
+    start_id: u64,
+) -> Result<output::CompletedOutput, WorkbenchError> {
     run.status = AgentRunStatus::Running;
     persist(state, run)?;
     let mut turn_id = None::<String>;
-    let mut pending_request = None::<Value>;
+    let mut pending_questions = HashMap::<String, (Value, bool)>::new();
+    let mut answered_requests = HashSet::<String>::new();
+    let mut pending_steering = None::<(u64, String, Instant)>;
+    let mut async_items = HashSet::<String>::new();
+    let mut async_questions = HashSet::<String>::new();
+    let mut completed_async_items = HashSet::<String>::new();
+    let mut pending_async_answers = HashMap::<u64, (String, Instant)>::new();
+    let mut terminal_received = false;
+    let mut start_acknowledged = false;
+    let start_deadline = Instant::now() + Duration::from_secs(30);
     let mut output = output::OutputStream::default();
     let mut last_save = Instant::now();
     loop {
@@ -180,10 +275,44 @@ fn turn(
                     let Some(answers) = answers else {
                         continue;
                     };
-                    questions::validate_answers(run, &request_id, &answers)?;
-                    let request = pending_request.take().ok_or_else(|| {
-                        unavailable("This clarification request is no longer live.")
-                    })?;
+                    let state_guard = state
+                        .lock()
+                        .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                    if async_questions.remove(&request_id) {
+                        if terminal_received {
+                            questions::mark_answer_delivery(
+                                &state_guard.store.connection,
+                                &run.run_id,
+                                &request_id,
+                                AgentAnswerDelivery::Posted,
+                            )?;
+                            continue;
+                        }
+                        let text = questions::formatted_answers(
+                            &state_guard.store.connection,
+                            &run.run_id,
+                            &request_id,
+                        )?;
+                        let target = turn_id
+                            .as_deref()
+                            .ok_or_else(|| unavailable("Async answer has no active turn."))?;
+                        drop(state_guard);
+                        let rpc = transport.begin_request("turn/steer", json!({"threadId":thread_id,"expectedTurnId":target,"input":[{"type":"text","text":text}]}))?;
+                        pending_async_answers
+                            .insert(rpc, (request_id, Instant::now() + Duration::from_secs(30)));
+                        continue;
+                    }
+                    // A provider resolution can race a queued answer. Keep its retained draft;
+                    // do not fail the whole turn or answer a different live request.
+                    let Some((request, _)) = pending_questions.remove(&request_id) else {
+                        continue;
+                    };
+                    questions::validate_answers(
+                        &state_guard.store.connection,
+                        run,
+                        &request_id,
+                        &answers,
+                    )?;
                     let mut values = serde_json::Map::new();
                     for answer in &answers {
                         values.insert(
@@ -191,21 +320,193 @@ fn turn(
                             json!({"answers":answer.answers}),
                         );
                     }
+                    drop(state_guard);
                     transport.send(&json!({"id":request,"result":{"answers":values}}))?;
+                    if answered_requests.len() >= 100 {
+                        return Err(unavailable("Provider exceeded 100 unacknowledged answers."));
+                    }
+                    answered_requests.insert(request_id.clone());
+                    {
+                        let guard = state
+                            .lock()
+                            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                        questions::resolve(&guard.store.connection, &run.run_id, &request_id)?;
+                    }
                     run.question_request = None;
-                    run.status = AgentRunStatus::Running;
+                    run.status = if pending_questions.values().any(|(_, blocking)| *blocking) {
+                        AgentRunStatus::WaitingForAnswers
+                    } else {
+                        AgentRunStatus::Running
+                    };
                     persist(state, run)?;
                 }
             }
         }
-        let Some(frame) = transport.receive(Duration::from_millis(100))? else {
-            continue;
-        };
-        if frame.id == Some(json!(start_id)) && frame.method.is_none() {
-            if frame.error.is_some() {
-                return Err(unavailable(
-                    "Codex rejected the submitted turn. The saved message and capture remain available.",
+        if !start_acknowledged && Instant::now() >= start_deadline {
+            return Err(unavailable(
+                "Codex did not acknowledge turn/start within 30 seconds. Delivery remains uncertain; no retry was sent.",
+            ));
+        }
+        if let Some((_, id, deadline)) = &pending_steering {
+            if Instant::now() >= *deadline {
+                let guard = state
+                    .lock()
+                    .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                steering::complete(
+                    &guard.store.connection,
+                    id,
+                    AgentSteeringStatus::Uncertain,
+                    Some(
+                        "Codex did not acknowledge steering within 30 seconds. This request will not be resent.",
+                    ),
+                )?;
+                pending_steering = None;
+            }
+        }
+        let expired: Vec<u64> = pending_async_answers
+            .iter()
+            .filter(|(_, (_, deadline))| Instant::now() >= *deadline)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in expired {
+            if let Some((request, _)) = pending_async_answers.remove(&id) {
+                let guard = state
+                    .lock()
+                    .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                questions::mark_answer_delivery(
+                    &guard.store.connection,
+                    &run.run_id,
+                    &request,
+                    AgentAnswerDelivery::Uncertain,
+                )?;
+            }
+        }
+        if terminal_received
+            && start_acknowledged
+            && pending_steering.is_none()
+            && pending_async_answers.is_empty()
+        {
+            let guard = state
+                .lock()
+                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            questions::finish(&guard.store.connection, &run.run_id)?;
+            run.question_request = None;
+            run.status = AgentRunStatus::Running;
+            persistence::save(&guard.store.connection, run)?;
+            drop(guard);
+            let completed = output.finish()?;
+            transport.terminate();
+            return Ok(completed);
+        }
+        if start_acknowledged
+            && !terminal_received
+            && run.status == AgentRunStatus::Running
+            && pending_steering.is_none()
+        {
+            let delivery = {
+                let guard = state
+                    .lock()
+                    .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                steering::claim(&guard.store.connection, &run.run_id)?
+            };
+            if let Some(delivery) = delivery {
+                if delivery.thread_id != thread_id || Some(&delivery.turn_id) != turn_id.as_ref() {
+                    return Err(unavailable(
+                        "Steering belongs to a different provider turn.",
+                    ));
+                }
+                let rpc = transport.begin_request("turn/steer", json!({"threadId":thread_id,"expectedTurnId":delivery.turn_id,"input":[{"type":"text","text":delivery.body}]}))?;
+                pending_steering = Some((
+                    rpc,
+                    delivery.receipt.request_id,
+                    Instant::now() + Duration::from_secs(30),
                 ));
+            }
+        }
+        let frame = match transport.receive(Duration::from_millis(100)) {
+            Ok(Some(frame)) => frame,
+            Ok(None) => continue,
+            Err(_) if terminal_received && start_acknowledged => {
+                // A confirmed answer remains valid if only a later steering receipt was lost.
+                let guard = state
+                    .lock()
+                    .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                steering::finish(&guard.store.connection, &run.run_id)?;
+                questions::finish(&guard.store.connection, &run.run_id)?;
+                run.question_request = None;
+                run.status = AgentRunStatus::Running;
+                persistence::save(&guard.store.connection, run)?;
+                drop(guard);
+                let completed = output.finish()?;
+                transport.terminate();
+                return Ok(completed);
+            }
+            Err(error) => return Err(error),
+        };
+        if frame.method.is_none() {
+            if let Some(rpc) = frame.id.as_ref().and_then(Value::as_u64) {
+                if let Some((request, _)) = pending_async_answers.remove(&rpc) {
+                    let delivery = if frame.error.is_some() {
+                        AgentAnswerDelivery::Posted
+                    } else if frame.result.as_ref().and_then(|v| v["turnId"].as_str())
+                        == turn_id.as_deref()
+                    {
+                        AgentAnswerDelivery::Delivered
+                    } else {
+                        AgentAnswerDelivery::Uncertain
+                    };
+                    let guard = state
+                        .lock()
+                        .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                    let transaction = guard.store.connection.unchecked_transaction()?;
+                    if delivery == AgentAnswerDelivery::Delivered {
+                        continuity::acknowledge_answer(&transaction, run, &request)?;
+                    }
+                    questions::mark_answer_delivery(&transaction, &run.run_id, &request, delivery)?;
+                    transaction.commit()?;
+                    continue;
+                }
+            }
+        }
+        if frame.method.is_none()
+            && pending_steering
+                .as_ref()
+                .is_some_and(|(rpc, _, _)| frame.id == Some(json!(rpc)))
+        {
+            let (_, id, _) = pending_steering
+                .take()
+                .ok_or_else(|| unavailable("Missing steering correlation."))?;
+            let guard = state
+                .lock()
+                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            let (status, detail) = if frame.error.is_some() {
+                (
+                    AgentSteeringStatus::Rejected,
+                    Some(
+                        "Codex rejected steering; the turn may have completed. The comment remains posted.",
+                    ),
+                )
+            } else if frame.result.as_ref().and_then(|v| v["turnId"].as_str()) == turn_id.as_deref()
+            {
+                (AgentSteeringStatus::Delivered, None)
+            } else {
+                (
+                    AgentSteeringStatus::Uncertain,
+                    Some(
+                        "Codex returned an unexpected steering identity; this request will not be resent.",
+                    ),
+                )
+            };
+            steering::complete(&guard.store.connection, &id, status, detail)?;
+            continue;
+        }
+        if frame.id == Some(json!(start_id)) && frame.method.is_none() {
+            if let Some(error) = &frame.error {
+                let guard = state
+                    .lock()
+                    .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                continuity::clear_pending(&guard.store.connection, run)?;
+                return Err(transport::rpc_rejection("turn/start", error));
             }
             let response = frame
                 .result
@@ -220,7 +521,18 @@ fn turn(
                 let state = state
                     .lock()
                     .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-                continuity::acknowledged(&state.store.connection, run, capture)?;
+                let transaction = state.store.connection.unchecked_transaction()?;
+                continuity::acknowledged(&transaction, run, capture)?;
+                steering::register(
+                    &transaction,
+                    run,
+                    &thread_id,
+                    turn_id
+                        .as_deref()
+                        .ok_or_else(|| unavailable("Missing provider turn identity."))?,
+                )?;
+                transaction.commit()?;
+                start_acknowledged = true;
             }
             continue;
         }
@@ -228,7 +540,58 @@ fn turn(
             continue;
         };
         let params = &frame.params;
+        if let Some(id) = &frame.id {
+            if method != "item/tool/requestUserInput" {
+                transport.send(&json!({"id":id,"error":{"code":-32601,"message":"Peer Spec does not implement this provider callback."}}))?;
+                continue;
+            }
+        }
         if params["threadId"].as_str() != Some(&thread_id) {
+            if let Some(id) = &frame.id {
+                transport.send(&json!({"id":id,"error":{"code":-32602,"message":"This request does not belong to the active discussion."}}))?;
+            }
+            continue;
+        }
+        if method == "thread/name/updated" {
+            if let Some(name) = params["thread"]["name"]
+                .as_str()
+                .or_else(|| params["name"].as_str())
+            {
+                let guard = state
+                    .lock()
+                    .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                crate::conversations::adopt_provider_title(
+                    &guard.store.connection,
+                    &run.conversation_id,
+                    name,
+                )?;
+            }
+            continue;
+        }
+        if method == "serverRequest/resolved" {
+            let request_id = serde_json::to_string(&params["requestId"])?;
+            let awaiting_answer = pending_questions.remove(&request_id).is_some();
+            let answered = answered_requests.remove(&request_id);
+            if awaiting_answer || answered {
+                let guard = state
+                    .lock()
+                    .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                questions::resolve(&guard.store.connection, &run.run_id, &request_id)?;
+                if answered {
+                    questions::mark_answer_delivery(
+                        &guard.store.connection,
+                        &run.run_id,
+                        &request_id,
+                        AgentAnswerDelivery::Delivered,
+                    )?;
+                }
+                run.status = if pending_questions.values().any(|(_, blocking)| *blocking) {
+                    AgentRunStatus::WaitingForAnswers
+                } else {
+                    AgentRunStatus::Running
+                };
+                persistence::save(&guard.store.connection, run)?;
+            }
             continue;
         }
         if method == "turn/started" && turn_id.is_none() {
@@ -238,17 +601,20 @@ fn turn(
             .as_str()
             .or_else(|| params["turn"]["id"].as_str());
         if event_turn != turn_id.as_deref() {
+            if let Some(id) = &frame.id {
+                transport.send(&json!({"id":id,"error":{"code":-32602,"message":"This request does not belong to the active turn."}}))?;
+            }
             continue;
         }
         if let Some(id) = frame.id {
             if method != "item/tool/requestUserInput" {
-                return Err(unavailable(
-                    "The provider requested a tool or approval outside this execution profile.",
-                ));
+                transport.send(&json!({"id":id,"error":{"code":-32601,
+                    "message":"Peer Spec does not implement this provider callback."}}))?;
+                continue;
             }
-            if pending_request.is_some() {
+            if pending_questions.len() >= 100 {
                 return Err(unavailable(
-                    "The provider sent overlapping clarification requests.",
+                    "The provider exceeded 100 pending clarification requests.",
                 ));
             }
             let request: QuestionRequest = serde_json::from_value(frame.params)?;
@@ -288,15 +654,29 @@ fn turn(
                     question: question.question,
                     options,
                     is_secret: false,
+                    is_other: question.is_other,
                 });
             }
             let request_id = serde_json::to_string(&id)?;
-            pending_request = Some(id);
+            if pending_questions
+                .insert(request_id.clone(), (id, request.is_blocking))
+                .is_some()
+            {
+                return Err(unavailable(
+                    "Provider reused a live question request identity.",
+                ));
+            }
             run.question_request = Some(AgentQuestionRequest {
                 request_id,
                 questions,
+                is_blocking: request.is_blocking,
+                is_async_message: false,
             });
-            run.status = AgentRunStatus::WaitingForAnswers;
+            run.status = if pending_questions.values().any(|(_, blocking)| *blocking) {
+                AgentRunStatus::WaitingForAnswers
+            } else {
+                AgentRunStatus::Running
+            };
             {
                 let state = state
                     .lock()
@@ -311,6 +691,17 @@ fn turn(
         match method {
             "item/started" => {
                 if params["item"]["type"] == "agentMessage" {
+                    if params["item"]["delivery"] == "async" {
+                        let id = params["item"]["id"]
+                            .as_str()
+                            .filter(|id| !id.is_empty() && id.len() <= 1024)
+                            .ok_or_else(|| unavailable("Async item identity is invalid."))?;
+                        if async_items.len() >= 100 {
+                            return Err(unavailable("Provider exceeded 100 async messages."));
+                        }
+                        async_items.insert(id.to_owned());
+                        continue;
+                    }
                     output.started(&params["item"])?;
                 }
             }
@@ -318,6 +709,9 @@ fn turn(
                 let id = params["itemId"]
                     .as_str()
                     .ok_or_else(|| unavailable("Agent output item identity is unavailable."))?;
+                if async_items.contains(id) {
+                    continue;
+                }
                 let delta = params["delta"]
                     .as_str()
                     .ok_or_else(|| unavailable("Agent output delta is invalid."))?;
@@ -331,22 +725,54 @@ fn turn(
             "item/completed" => {
                 let item = &params["item"];
                 if item["type"] == "agentMessage" {
+                    if item["delivery"] == "async"
+                        || item["id"]
+                            .as_str()
+                            .is_some_and(|id| async_items.contains(id))
+                    {
+                        if item["questions"].is_null()
+                            || item["questions"].as_array().is_some_and(Vec::is_empty)
+                        {
+                            if run.provisional_text.is_empty() {
+                                if let Some(text) = item["text"]
+                                    .as_str()
+                                    .filter(|text| text.len() <= 256 * 1024)
+                                {
+                                    run.provisional_text = text.to_owned();
+                                    persist(state, run)?;
+                                }
+                            }
+                            continue;
+                        }
+                        let request = async_question_request(item)?;
+                        if completed_async_items.contains(&request.request_id) {
+                            continue;
+                        }
+                        if completed_async_items.len() >= 100 {
+                            return Err(unavailable("Provider exceeded 100 async messages."));
+                        }
+                        completed_async_items.insert(request.request_id.clone());
+
+                        if async_questions.len() >= 100
+                            || !async_questions.insert(request.request_id.clone())
+                        {
+                            return Err(unavailable(
+                                "Async question identity was reused or exceeded its bound.",
+                            ));
+                        }
+                        run.question_request = Some(request);
+                        let guard = state
+                            .lock()
+                            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                        let transaction = guard.store.connection.unchecked_transaction()?;
+                        questions::record(&transaction, run)?;
+                        persistence::save(&transaction, run)?;
+                        transaction.commit()?;
+                        continue;
+                    }
                     output.completed(item)?;
                     run.provisional_text = output.provisional();
                     persist(state, run)?;
-                } else if matches!(
-                    item["type"].as_str(),
-                    Some(
-                        "mcpToolCall"
-                            | "webSearch"
-                            | "imageGeneration"
-                            | "collabAgentToolCall"
-                            | "dynamicToolCall"
-                    )
-                ) {
-                    return Err(unavailable(
-                        "Provider used a tool outside the verified Ask profile.",
-                    ));
                 }
             }
             "turn/completed" => {
@@ -358,17 +784,15 @@ fn turn(
                         "Codex turn ended with status {status}. Retained output is provisional."
                     )));
                 }
-                if pending_request.is_some() {
-                    return Err(unavailable(
-                        "Provider completed with an unanswered clarification.",
-                    ));
-                }
-                let completed = output.finish()?;
-                // Output is not durable completion until the owned process and host are stopped/reaped.
-                transport.terminate();
-                return Ok(completed);
+                // Outstanding answer receipts can arrive after the terminal event.
+                pending_questions.clear();
+                terminal_received = true;
             }
             "error" => {
+                if params["willRetry"] == true {
+                    // Codex owns its retry/backoff. Do not resubmit input or fail the conversation.
+                    continue;
+                }
                 return Err(unavailable(
                     "Codex reported a turn error. Retained output is provisional.",
                 ));
@@ -376,6 +800,58 @@ fn turn(
             _ => {}
         }
     }
+}
+
+/// Converts the provider's asynchronous message questions into durable native question metadata.
+/// Its text is not the final output-schema answer and must never enter the output stream.
+fn async_question_request(item: &Value) -> Result<AgentQuestionRequest, WorkbenchError> {
+    let id = item["id"]
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 1024)
+        .ok_or_else(|| unavailable("Async item identity is invalid."))?;
+    let raw = item["questions"]
+        .as_array()
+        .filter(|questions| !questions.is_empty() && questions.len() <= 3)
+        .ok_or_else(|| unavailable("Async messages require 1–3 questions."))?;
+    let mut questions = Vec::new();
+    for (index, question) in raw.iter().enumerate() {
+        let title = question["title"]
+            .as_str()
+            .filter(|title| !title.is_empty() && title.len() <= 8192)
+            .ok_or_else(|| unavailable("Async question title is invalid."))?;
+        let labels: Vec<String> = if question["options"].is_null() {
+            Vec::new()
+        } else {
+            serde_json::from_value(question["options"].clone())?
+        };
+        if labels.len() > 8
+            || labels
+                .iter()
+                .any(|label| label.is_empty() || label.len() > 1024)
+        {
+            return Err(unavailable("Async question options exceed their bounds."));
+        }
+        questions.push(AgentQuestion {
+            id: index.to_string(),
+            header: String::new(),
+            question: title.to_owned(),
+            options: labels
+                .into_iter()
+                .map(|label| AgentQuestionOption {
+                    label,
+                    description: String::new(),
+                })
+                .collect(),
+            is_other: true,
+            is_secret: false,
+        });
+    }
+    Ok(AgentQuestionRequest {
+        request_id: format!("async:{id}"),
+        questions,
+        is_blocking: false,
+        is_async_message: true,
+    })
 }
 
 /// Establishes continuity before any user turn; never substitutes start for a rejected resume.
@@ -394,12 +870,6 @@ fn open_thread(
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         continuity::load(&state.store.connection, run)?
     };
-    {
-        let state = state
-            .lock()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-        continuity::pending(&state.store.connection, run)?;
-    }
     let mut requested = continuity::requested(configuration, capture, overrides)?;
     let settings = policy::verify_integrations(transport, &capture.repository.working_directory)?;
     requested["effectiveSettingsDigest"] =
@@ -411,7 +881,11 @@ fn open_thread(
     }
     capture.write_turn_context(
         &continuation.sent_messages,
-        continuation.thread_id.is_some(),
+        continuation.thread_id.is_some()
+            && continuation
+                .boundary
+                .as_ref()
+                .is_some_and(|b| b.input_version == 1),
     )?;
     let mut params = json!({"cwd":capture.repository.working_directory,"model":configuration.model,
         "approvalPolicy":"never","permissions":"peer-ask","developerInstructions":continuity::INSTRUCTIONS,
@@ -425,11 +899,26 @@ fn open_thread(
         params["ephemeral"] = json!(false);
         "thread/start"
     };
-    let response = transport
-        .request_checked(method, params, &|| {
-            check_cancelled(state, run, cancellation)
-        })
-        .map_err(|error| unavailable(&format!("{error} {}", continuity::refused())))?;
+    {
+        let state = state
+            .lock()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        continuity::pending(&state.store.connection, run)?;
+    }
+    let response = match transport.request_checked(method, params, &|| {
+        check_cancelled(state, run, cancellation)
+    }) {
+        Ok(response) => response,
+        Err(error) => {
+            if transport.last_request_rejected() {
+                let guard = state
+                    .lock()
+                    .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                continuity::clear_pending(&guard.store.connection, run)?;
+            }
+            return Err(error);
+        }
+    };
     let boundary =
         continuity::Boundary::from_response(requested, &response, configuration, capture)
             .map_err(|_| continuity::refused())?;
@@ -448,7 +937,7 @@ fn open_thread(
         || continuation
             .boundary
             .as_ref()
-            .is_some_and(|previous| previous != &boundary)
+            .is_some_and(|previous| previous.effective_boundary() != boundary.effective_boundary())
     {
         return Err(continuity::refused());
     }
@@ -457,6 +946,13 @@ fn open_thread(
             .lock()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         continuity::bind(&state.store.connection, run, &thread_id, &boundary)?;
+        if let Some(name) = response["thread"]["name"].as_str() {
+            crate::conversations::adopt_provider_title(
+                &state.store.connection,
+                &run.conversation_id,
+                name,
+            )?;
+        }
     }
     Ok(response)
 }
@@ -541,3 +1037,7 @@ mod tests {
 #[cfg(test)]
 #[path = "continuity_tests.rs"]
 mod continuity_tests;
+
+#[cfg(test)]
+#[path = "session_protocol_tests.rs"]
+mod session_protocol_tests;

@@ -27,12 +27,15 @@ extension WorkbenchViewModel {
         let specificationID = session.saved.specificationId
         let generation = documentGeneration
         guard session.saved.scope == .inline, selectedSpecification?.id == specificationID else { return }
-        guard await session.loadAnchor() else { return }
+        let loadedAnchor = await session.loadAnchor()
         guard documentGeneration == generation,
               selectedSpecification?.id == specificationID,
-              conversations?.selectedDraftIDs[specificationID] == session.id,
-              let anchor = session.anchor,
-              case let .attached(path, _, _, _) = anchor.attachment else { return }
+              conversations?.selectedDraftIDs[specificationID] == session.id else { return }
+        guard loadedAnchor, let anchor = session.anchor,
+              case let .attached(path, _, _, _) = anchor.attachment else {
+            isChatVisible = true
+            return
+        }
         selectDocument(path: path)
         setReaderMode(.read)
         focusDiscussion(specificationID: specificationID, draftID: session.id)

@@ -28,12 +28,11 @@ struct AgentComposer: View {
     @ObservedObject var agent: AgentRunPresentation
     var compact = false
 
-    private var canAskAgent: Bool { session.canStartAgentAction && settings.canAsk }
-    private var canRequestEdit: Bool { canAskAgent }
-
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 6 : 8) {
-            if let failure = settings.failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
+            if let failure = settings.failure, failure != session.failure {
+                Text(failure).foregroundStyle(.red).textSelection(.enabled)
+            }
             if let run = agent.latestRun {
                 if run.status != .completed {
                     HStack {
@@ -55,8 +54,8 @@ struct AgentComposer: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                if let question = agent.questionSession, question.saved.runId == run.runId {
-                    AgentQuestionForm(session: question, stop: { agent.stop() })
+                ForEach(agent.visibleQuestionSessions, id: \.saved.request.requestId) { question in
+                    AgentQuestionDiscussionForm(question: question, conversation: session, stop: { agent.stop() })
                         .disabled(session.isClosing)
                 }
             }
@@ -93,10 +92,28 @@ struct AgentComposer: View {
                         .disabled(session.isClosing)
                 }
             }
+            if let comment = session.steeringComment {
+                Text("Steering comment #\(comment.ordinal): \(comment.body.prefix(90))")
+                    .font(.caption).lineLimit(2).textSelection(.enabled)
+            }
+            if let steering = session.steering {
+                Text("Steering: \(steering.status.label)").font(.caption)
+                if let detail = steering.detail {
+                    Text(detail).font(.caption).textSelection(.enabled)
+                }
+            }
+            if let failure = session.steeringFailure {
+                Text(failure).foregroundStyle(.red).textSelection(.enabled)
+            }
+            if session.steeringRequestID != nil {
+                Button("Check steering delivery") { session.reconcileSteering() }
+                    .disabled(session.isClosing)
+                    .help("Check the same request; never resend uncertain input")
+            }
             HumanMessageComposer(text: Binding(
                 get: { session.body },
                 set: { if !session.isClosing && !session.isPosting { session.body = $0 } }
-            ), isEnabled: !session.isPosting && !session.isClosing, focusRequest: session.composerFocus) { session.postComment() }
+            ), isEnabled: !session.isPosting && !session.isClosing, focusRequest: session.composerFocus) { session.submitComposerMessage() }
                 .fixedSize(horizontal: false, vertical: true)
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -105,27 +122,34 @@ struct AgentComposer: View {
                         .stroke(Color(nsColor: .separatorColor).opacity(0.75))
                 }
                 .accessibilityLabel("Comment")
-            HStack(spacing: 6) {
-                if session.hasActionableComment {
-                    Button("Ask agent") { session.requestAnswer() }
-                        .buttonStyle(.bordered)
-                        .disabled(!canAskAgent)
-                        .help("Uses the posted discussion; unsent draft is excluded")
-                        .accessibilityIdentifier("ask-agent")
-                    Button("Request edit") { session.requestEdit() }
-                        .buttonStyle(.bordered)
-                        .disabled(!canRequestEdit)
-                        .help("Uses the posted discussion; unsent draft is excluded")
-                        .accessibilityIdentifier("request-edit")
+            HStack(spacing: 8) {
+                if session.composerMode != .note || agent.hasActiveRun {
+                    AgentControls(settings: settings, presentation: agent)
+                        .disabled(session.isClosing || session.isAdmittingAgentAction)
                 }
-                AgentControls(settings: settings, presentation: agent)
-                    .disabled(session.isClosing || session.isAdmittingAgentAction)
                 Spacer(minLength: 0)
-                Button { session.postComment() } label: {
-                    Label("Post comment", systemImage: "arrow.up").labelStyle(.iconOnly)
+                Menu {
+                    Picker("Message mode", selection: $session.composerMode) {
+                        ForEach(ComposerMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }.pickerStyle(.inline)
+                } label: {
+                    Text(session.composerMode.label)
                 }
-                .buttonStyle(.borderedProminent).disabled(!session.canSend)
-                .help("Post comment (Enter); Shift–Enter adds a line")
+                .controlSize(.small)
+                .fixedSize()
+                .layoutPriority(1)
+                .help(session.composerSendHelp)
+                .accessibilityLabel("Message mode")
+                .accessibilityValue(session.composerMode.label)
+                .accessibilityIdentifier("composer-mode")
+                .disabled(session.isClosing)
+                Button { session.submitComposerMessage() } label: {
+                    Label(session.composerMode.label, systemImage: "arrow.up").labelStyle(.iconOnly)
+                }
+                .buttonStyle(.borderedProminent).disabled(!session.canSubmitComposerMessage)
+                .help("\(session.composerSendHelp) (Enter); Shift–Enter adds a line")
                 .accessibilityIdentifier("post-comment")
             }
             .controlSize(.small)
@@ -139,4 +163,32 @@ struct AgentComposer: View {
         }
     }
 
+}
+
+/// Human-readable delivery evidence returned by the core; acceptance is distinct from queueing.
+extension AgentSteeringStatus {
+    var label: String {
+        switch self {
+        case .queued: "Queued"
+        case .sending: "Sending"
+        case .delivered: "Delivered to Codex"
+        case .rejected: "Rejected"
+        case .uncertain: "Delivery uncertain — check before another action"
+        }
+    }
+}
+
+/// Observes answer publication even after the provider turn stops polling.
+private struct AgentQuestionDiscussionForm: View {
+    @ObservedObject var question: AgentQuestionSession
+    @ObservedObject var conversation: ConversationSession
+    let stop: () -> Void
+
+    var body: some View {
+        AgentQuestionForm(session: question, stop: stop)
+            .onChange(of: question.saved.answerMessageId) { _, messageID in
+                guard let messageID else { return }
+                Task { await conversation.refreshPostedAnswer(messageID: messageID) }
+            }
+    }
 }

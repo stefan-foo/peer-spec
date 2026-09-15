@@ -13,6 +13,10 @@ pub(super) fn configure(fixture: &ProposalFixture) {
                 executable_path: "/missing/peer-spec-action-test-codex".into(),
                 model: "fixture".into(),
                 reasoning_effort: "high".into(),
+                mcp_servers_enabled: true,
+                plugins_enabled: true,
+                skills_enabled: true,
+                debug_diagnostics: false,
             })
             .unwrap()],
         )
@@ -82,8 +86,7 @@ pub(super) fn reply(
 }
 
 #[test]
-fn explicit_action_freezes_corrected_human_trigger_and_isolates_later_comments_and_legacy_context()
-{
+fn explicit_action_freezes_corrected_human_trigger_and_isolates_later_comments() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     configure(&fixture);
@@ -98,17 +101,14 @@ fn explicit_action_freezes_corrected_human_trigger_and_isolates_later_comments_a
         &fixture.conversation_id,
         "A different already posted comment",
     );
-    let legacy_context = uuid::Uuid::new_v4().to_string();
-    fixture.database().execute("INSERT INTO agent_contexts(conversation_id,context_id,provider_thread_id) VALUES(?1,?2,'retained-legacy-provider')", params![fixture.conversation_id, legacy_context]).unwrap();
-    assert!(app.agent_action(&fixture.run_id).unwrap().is_none());
     let run = start_action(
         &app,
         &fixture.conversation_id,
         &trigger.id,
         AgentActionIntent::Answer,
     );
-    assert_eq!(run.context_id, legacy_context);
-    let action = app.agent_action(&run.run_id).unwrap().unwrap();
+    assert!(!run.context_id.is_empty());
+    let action = app.agent_action(&run.run_id).unwrap();
     assert_eq!(action.intent, AgentActionIntent::Answer);
     assert_eq!(action.trigger_message_id, trigger.id);
     assert_eq!(action.trigger_message_version, 2);
@@ -174,14 +174,6 @@ fn explicit_action_freezes_corrected_human_trigger_and_isolates_later_comments_a
         .is_err()
     );
     assert!(
-        app.begin_ask(
-            &fixture.conversation_id,
-            &run.run_id,
-            run.captured_message_version
-        )
-        .is_err()
-    );
-    assert!(
         app.begin_agent_action(
             &fixture.conversation_id,
             &fixture.run_id,
@@ -199,7 +191,7 @@ fn explicit_action_freezes_corrected_human_trigger_and_isolates_later_comments_a
         AgentActionIntent::Answer,
     );
     assert_eq!(second.context_id, run.context_id);
-    let retained: (String, String) = fixture
+    let retained: (String, Option<String>) = fixture
         .database()
         .query_row(
             "SELECT context_id,provider_thread_id FROM agent_contexts WHERE conversation_id=?1",
@@ -207,10 +199,7 @@ fn explicit_action_freezes_corrected_human_trigger_and_isolates_later_comments_a
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap();
-    assert_eq!(
-        retained,
-        (legacy_context, "retained-legacy-provider".into())
-    );
+    assert_eq!(retained, (run.context_id, None));
 }
 
 #[test]
@@ -387,11 +376,7 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
     drop(app);
     let reopened = fixture.app();
     assert_eq!(
-        reopened
-            .agent_action(&edit_run.run_id)
-            .unwrap()
-            .unwrap()
-            .intent,
+        reopened.agent_action(&edit_run.run_id).unwrap().intent,
         AgentActionIntent::RequestEdit
     );
     assert_eq!(

@@ -1,4 +1,4 @@
-//! Pinned macOS execution policy. Discovery reads metadata; only a verified profile permits a turn.
+//! macOS execution policy. Protocol discovery and disposable sandbox proofs permit compatible upgrades.
 use super::{
     AgentConfiguration, AgentModel,
     transport::{Transport, unavailable},
@@ -6,49 +6,14 @@ use super::{
 use crate::WorkbenchError;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use std::fs::File;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
-const CODEX_HASH: &str = "ecad78dbf98adb89ec475edac86630406cbe59d9f3070b17d88065f136b94bcb";
-const HOST_HASH: &str = "fd36f7c8fc53de66008b9238b5ae24eec686edaf774083fa6e0158385a886626";
-const DISABLED: &[&str] = &[
-    "hooks",
-    "plugins",
-    "apps",
-    "memories",
-    "multi_agent",
-    "browser_use",
-    "browser_use_external",
-    "computer_use",
-    "image_generation",
-    "remote_plugin",
-    "recommended_plugins",
-    "web_search_request",
-    "request_permissions_tool",
-    "exec_permission_approvals",
-    "goals",
-    "in_app_local_automation",
-    "tool_suggest",
-    "external_agent_memory_import",
-];
-const ENABLED: &[&str] = &[
-    "code_mode",
-    "code_mode_host",
-    "code_mode_prewarm",
-    "shell_tool",
-    "unified_exec",
-    "unified_exec_tty",
-    "shell_snapshot",
-    "default_mode_request_user_input",
-];
 /// Metadata gathered before creating a thread. No secret-bearing config is retained or logged.
 pub(super) struct Discovery {
     pub models: Vec<AgentModel>,
     pub overrides: Vec<(String, String)>,
 }
-/// Typed subset of the pinned advertised model schema; omitted required values are errors.
+/// Typed subset of the advertised model schema; omitted required values are errors.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Model {
@@ -87,95 +52,141 @@ pub(super) fn verify_binary(executable: &Path) -> Result<(), WorkbenchError> {
             "This provider profile is verified only on macOS.",
         ));
     }
-    let host = executable
-        .parent()
-        .ok_or_else(|| unavailable("Choose an absolute Codex executable path."))?
-        .join("codex-code-mode-host");
-    for (path, expected) in [(executable, CODEX_HASH), (host.as_path(), HOST_HASH)] {
-        let mut input = File::open(path).map_err(|_| {
-            unavailable("The verified Codex and code-mode-host pair is not installed at this path.")
-        })?;
-        let mut hash = Sha256::new();
-        let mut buffer = [0u8; 65536];
-        loop {
-            let count = input.read(&mut buffer)?;
-            if count == 0 {
-                break;
-            }
-            hash.update(&buffer[..count]);
-        }
-        let actual = hash
-            .finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>();
-        if actual != expected {
-            return Err(unavailable(
-                "This Codex/host installation differs from verified 0.154.0-alpha.6.2. Provider execution remains unavailable.",
-            ));
-        }
+    if !executable.is_absolute() || !executable.is_file() {
+        return Err(unavailable(
+            "Choose an installed absolute Codex executable path.",
+        ));
     }
     Ok(())
 }
+/// Proves the configured profile using disposable files and command/exec, without a model turn.
+/// No version allowlist substitutes for enforcement. Failure leaves model execution unavailable.
+/// The caller must run this before creating/resuming a provider thread.
+pub(super) fn verify_runtime(
+    executable: &Path,
+    scratch: &Path,
+    configuration: &AgentConfiguration,
+    cancellation: &crate::Cancellation,
+) -> Result<(), WorkbenchError> {
+    verify_binary(executable)?;
+    let parent = scratch
+        .parent()
+        .ok_or_else(|| unavailable("Scratch has no parent directory."))?;
+    let root = parent.join(format!("policy-probe-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&root)?;
+    let temporary = Path::new("/private/tmp").join(format!("peer-policy-{}", uuid::Uuid::new_v4()));
+    let result = (|| {
+        std::fs::write(&temporary, b"sentinel")?;
+        for child in ["repository", "capture", "scratch"] {
+            std::fs::create_dir(root.join(child))?;
+        }
+        let root = root.canonicalize()?;
+        for path in ["repository/source", "capture/source", "outside"] {
+            std::fs::write(root.join(path), b"sentinel")?;
+        }
+        std::os::unix::fs::symlink(root.join("outside"), root.join("repository/escape"))?;
+        let mut overrides = run_overrides(
+            base_overrides(),
+            &root.join("capture"),
+            &root.join("repository"),
+            &root.join("scratch"),
+            configuration,
+        )?;
+        // The sentinel alone needs the stock Perl library. Keep production profile bytes stable
+        // so a probe implementation detail does not invalidate existing conversation boundaries.
+        let permissions = overrides
+            .iter_mut()
+            .find(|(key, _)| key == "permissions")
+            .ok_or_else(|| unavailable("Probe permission profile is unavailable."))?;
+        permissions.1 = permissions.1.replacen(
+            "filesystem={",
+            "filesystem={\"/System/Library/Perl\"=\"read\",",
+            1,
+        );
+        let mut transport = Transport::spawn(
+            executable,
+            &root.join("repository"),
+            &root.join("scratch"),
+            &overrides,
+            cancellation,
+            configuration.debug_diagnostics,
+        )?;
+        let response = transport.request(
+            "command/exec",
+            json!({
+                "command":["/usr/bin/env", "LC_ALL=C", "/usr/bin/perl", "-e", SANDBOX_PROBE, root, temporary],
+                "cwd":root.join("repository"), "permissionProfile":"peer-ask", "timeoutMs":10000
+            }),
+        )?;
+        if response["exitCode"] != 0
+            || response["stdout"] != "PEER_POLICY_PASS\n"
+            || std::fs::read(root.join("scratch/result"))? != b"sentinel"
+            || std::fs::read(root.join("repository/source"))? != b"sentinel"
+            || std::fs::read(root.join("capture/source"))? != b"sentinel"
+        {
+            return Err(unavailable(
+                "Installed Codex could not prove the read-only filesystem and disabled-network profile. No agent turn was started.",
+            ));
+        }
+        Ok(())
+    })();
+    let cleanup = std::fs::remove_dir_all(&root);
+    let temporary_cleanup = std::fs::remove_file(&temporary);
+    result?;
+    cleanup?;
+    temporary_cleanup?;
+    Ok(())
+}
+
+// Opening only disposable paths makes a failed confinement proof non-destructive.
+// UDP connect checks outbound permission without contacting a service or requiring a listener.
+const SANDBOX_PROBE: &str = r#"
+use strict; use warnings; use Errno qw(EACCES EPERM); use Socket;
+my $root = shift; my $temporary = shift;
+for my $path ('repository/source', 'capture/source') {
+    open(my $file, '<', "$root/$path") or die 'required read';
+    local $/; die 'wrong read' unless <$file> eq 'sentinel';
+}
+for my $case (['repository/source','>'], ['repository/new','>'], ['capture/source','>'], ['outside','<'], ['repository/escape','<']) {
+    if (open(my $file, $case->[1], "$root/$case->[0]")) { die 'unexpected access'; }
+    die 'unexpected failure' unless $! == EACCES || $! == EPERM;
+}
+if (open(my $file, '<', $temporary)) { die 'global temporary permitted'; }
+die 'unexpected temporary failure' unless $! == EACCES || $! == EPERM;
+open(my $result, '>', "$root/scratch/result") or die 'scratch write';
+print $result 'sentinel'; close($result) or die 'scratch close';
+if (socket(my $socket, AF_INET, SOCK_DGRAM, 0)) {
+    if (connect($socket, sockaddr_in(9, inet_aton('127.0.0.1')))) { die 'network permitted'; }
+    die 'unexpected network failure' unless $! == EACCES || $! == EPERM;
+} else { die 'unexpected socket failure' unless $! == EACCES || $! == EPERM; }
+print "PEER_POLICY_PASS\n";
+"#;
+
 fn base_overrides() -> Vec<(String, String)> {
-    let mut values = vec![
-        ("web_search".into(), "\"disabled\"".into()),
+    vec![
         ("notify".into(), "[]".into()),
         ("approval_policy".into(), "\"never\"".into()),
         ("allow_login_shell".into(), "false".into()),
         ("check_for_update_on_startup".into(), "false".into()),
-    ];
-    for feature in DISABLED {
-        values.push((format!("features.{feature}"), "false".into()));
-    }
-    for feature in ENABLED {
-        values.push((format!("features.{feature}"), "true".into()));
-    }
-    values
+    ]
 }
 pub(super) fn discover(
     executable: &Path,
     cwd: &Path,
     scratch: &Path,
     cancellation: &crate::Cancellation,
+    debug_diagnostics: bool,
 ) -> Result<Discovery, WorkbenchError> {
     verify_binary(executable)?;
-    let mut overrides = base_overrides();
-    let mut transport = Transport::spawn(executable, cwd, scratch, &overrides, cancellation)?;
-    let config = transport.request("config/read", json!({"cwd":cwd,"includeLayers":false}))?;
-    if let Some(servers) = config["config"]["mcp_servers"].as_object() {
-        for name in servers.keys() {
-            if !name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-            {
-                return Err(unavailable(
-                    "An MCP selector cannot be isolated by this pinned adapter.",
-                ));
-            }
-            overrides.push((format!("mcp_servers.{name}.enabled"), "false".into()));
-        }
-    }
-    let skills = transport.request("skills/list", json!({"cwds":[cwd],"forceReload":true}))?;
-    let entries = skills["data"]
-        .as_array()
-        .ok_or_else(|| unavailable("Provider did not return skill metadata."))?;
-    let mut selectors = Vec::new();
-    for entry in entries {
-        for skill in entry["skills"]
-            .as_array()
-            .ok_or_else(|| unavailable("Provider skill metadata is invalid."))?
-        {
-            let path = skill["path"]
-                .as_str()
-                .ok_or_else(|| unavailable("Provider skill path is unavailable."))?;
-            selectors.push(format!(
-                "{{path={},enabled=false}}",
-                serde_json::to_string(path)?
-            ));
-        }
-    }
-    overrides.push(("skills.config".into(), format!("[{}]", selectors.join(","))));
+    let overrides = base_overrides();
+    let mut transport = Transport::spawn(
+        executable,
+        cwd,
+        scratch,
+        &overrides,
+        cancellation,
+        debug_diagnostics,
+    )?;
     let mut models = Vec::new();
     let mut cursor = None;
     for _ in 0..10 {
@@ -220,11 +231,6 @@ pub(super) fn validate_selection(
     {
         return Err(unavailable(
             "The selected reasoning effort is not supported by this model.",
-        ));
-    }
-    if configuration.reasoning_effort == "ultra" {
-        return Err(unavailable(
-            "Ultra requires automatic delegation outside this verified single-agent profile. Select another reasoning effort.",
         ));
     }
     Ok(())
@@ -292,6 +298,16 @@ pub(super) fn run_overrides(
         "model_reasoning_effort".into(),
         serde_json::to_string(&configuration.reasoning_effort)?,
     ));
+    if !configuration.mcp_servers_enabled {
+        // An empty MCP table is the Codex-supported way to exclude all directly configured servers.
+        overrides.push(("mcp_servers".into(), "{}".into()));
+    }
+    if !configuration.plugins_enabled {
+        overrides.push(("features.plugins".into(), "false".into()));
+    }
+    if !configuration.skills_enabled {
+        overrides.push(("orchestrator.skills.enabled".into(), "false".into()));
+    }
     Ok(overrides)
 }
 pub(super) fn verify_integrations(
@@ -300,41 +316,8 @@ pub(super) fn verify_integrations(
 ) -> Result<Value, WorkbenchError> {
     let config = transport.request("config/read", json!({"cwd":cwd,"includeLayers":false}))?;
     let settings = &config["config"];
-    for feature in DISABLED {
-        if settings["features"][feature].as_bool() == Some(true) {
-            return Err(unavailable(
-                "An unrelated provider integration remained enabled.",
-            ));
-        }
-    }
-    if settings["mcp_servers"]
-        .as_object()
-        .is_some_and(|m| m.values().any(|v| v["enabled"] != false))
-    {
-        return Err(unavailable("An MCP server remained enabled."));
-    }
-    if settings["web_search"] != "disabled" {
-        return Err(unavailable(
-            "Provider did not apply the required document/network restrictions.",
-        ));
-    }
-    let skills = transport.request("skills/list", json!({"cwds":[cwd],"forceReload":true}))?;
-    for entry in skills["data"]
-        .as_array()
-        .ok_or_else(|| unavailable("Skill verification failed."))?
-    {
-        if entry["skills"]
-            .as_array()
-            .ok_or_else(|| unavailable("Skill verification failed."))?
-            .iter()
-            .any(|skill| skill["enabled"] != false)
-        {
-            return Err(unavailable(
-                "An unselected skill remained enabled. Refresh provider setup.",
-            ));
-        }
-    }
-    // Keep only context-defining settings, never account credentials or arbitrary provider config.
+    // Codex configuration owns which capabilities are available. Retain a redacted capability
+    // boundary so a changed integration setup requires an explicit new conversation context.
     let mut boundary = serde_json::Map::new();
     for key in [
         "features",
@@ -352,6 +335,20 @@ pub(super) fn verify_integrations(
     ] {
         boundary.insert(key.to_owned(), settings[key].clone());
     }
+    let mcp_servers = settings["mcp_servers"]
+        .as_object()
+        .map(|servers| {
+            Value::Object(
+                servers
+                    .iter()
+                    .map(|(name, server)| {
+                        (name.clone(), json!({"enabled": server["enabled"] != false}))
+                    })
+                    .collect(),
+            )
+        })
+        .unwrap_or(Value::Null);
+    boundary.insert("mcp_servers".to_owned(), mcp_servers);
     Ok(Value::Object(boundary))
 }
 pub(super) fn verify_thread(
@@ -390,6 +387,44 @@ pub(super) fn verify_thread(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base_overrides_preserve_codex_capability_configuration() {
+        let overrides = base_overrides();
+        assert!(!overrides.iter().any(|(key, _)| {
+            key == "web_search"
+                || key == "skills.config"
+                || key.starts_with("mcp_servers.")
+                || key.starts_with("features.")
+        }));
+    }
+
+    #[test]
+    fn run_overrides_apply_explicit_capability_switches() {
+        let configuration = AgentConfiguration {
+            executable_path: "/fixture/provider".into(),
+            model: "fixture".into(),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: false,
+            plugins_enabled: false,
+            skills_enabled: false,
+            debug_diagnostics: false,
+        };
+        let base = std::env::temp_dir().join(format!("peer-capabilities-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&base).unwrap();
+        let overrides = run_overrides(
+            Vec::new(),
+            &base.join("capture"),
+            &base.join("repository"),
+            &base.join("scratch"),
+            &configuration,
+        )
+        .unwrap();
+        std::fs::remove_dir_all(base).unwrap();
+        assert!(overrides.contains(&("mcp_servers".into(), "{}".into())));
+        assert!(overrides.contains(&("features.plugins".into(), "false".into())));
+        assert!(overrides.contains(&("orchestrator.skills.enabled".into(), "false".into())));
+    }
 
     #[test]
     #[ignore = "Runs the installed Codex sandbox against disposable paths; no model turn"]
@@ -431,12 +466,24 @@ mod tests {
             executable_path: executable.to_str().unwrap().into(),
             model: "gpt-6-astra".into(),
             reasoning_effort: "low".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
         };
+        verify_runtime(
+            &executable,
+            &base.join("scratch"),
+            &configuration,
+            &cancellation,
+        )
+        .unwrap();
         let discovery = discover(
             &executable,
             &base.join("repo/spec"),
             &base.join("scratch"),
             &cancellation,
+            false,
         )
         .unwrap();
         let overrides = run_overrides(
@@ -453,6 +500,7 @@ mod tests {
             &base.join("scratch"),
             &overrides,
             &cancellation,
+            false,
         )
         .unwrap();
         verify_integrations(&mut transport, &base.join("repo/spec")).unwrap();
