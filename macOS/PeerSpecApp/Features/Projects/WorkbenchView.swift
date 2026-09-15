@@ -3,6 +3,7 @@ import SwiftUI
 /// Hosts the native project tree and active reader in one window.
 struct WorkbenchView: View {
     @ObservedObject var model: WorkbenchViewModel
+    @State private var isShowingProviderSettings = false
 
     var body: some View {
         NavigationSplitView {
@@ -17,6 +18,11 @@ struct WorkbenchView: View {
         }
         .sheet(isPresented: $model.isShowingArchive) {
             SpecificationArchive(model: model)
+        }
+        .sheet(isPresented: $isShowingProviderSettings) {
+            if let settings = model.conversations?.agentSettings {
+                ProviderSettingsView(settings: settings)
+            }
         }
         .sheet(item: $model.rootSettingsDraft) { _ in
             RootSettingsSheet(model: model)
@@ -64,11 +70,17 @@ struct WorkbenchView: View {
             if let conversations = model.conversations {
                 AgentNotificationBell(workspace: conversations) { await model.openNotification($0) }
             }
+            Button { isShowingProviderSettings = true } label: {
+                Label("Provider Settings", systemImage: "slider.horizontal.3")
+            }
+            .disabled(model.conversations == nil)
+            .help("Configure Codex capabilities")
+            .accessibilityIdentifier("open-provider-settings")
             if let specification = model.selectedSpecification,
                specification.available,
                let document = model.selectedDocument {
                 ExternalFileOpenButton(fileURL: URL(fileURLWithPath: specification.path, isDirectory: true)
-                    .appendingPathComponent(document.relativePath))
+                    .appendingPathComponent(document.relativePath), model: model)
             }
             Button {
                 model.isChatVisible = true

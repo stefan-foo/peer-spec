@@ -7,16 +7,28 @@ use crate::conversations::{
 use crate::{Cancellation, Workbench, WorkbenchError, files};
 use rusqlite::OptionalExtension;
 use std::io::Read;
-mod migration;
-pub(crate) use migration::upgrade_scope;
 mod reattachment;
-pub use reattachment::DiscussionReattachment;
+pub use reattachment::{DiscussionReattachment, ReattachmentRequest};
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE discussion_anchors (
     draft_id TEXT PRIMARY KEY REFERENCES drafts(id),
     source_revision TEXT NOT NULL,
     original_evidence TEXT NOT NULL
+);
+CREATE TABLE conversation_anchors (
+    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),
+    draft_id TEXT NOT NULL REFERENCES discussion_anchors(draft_id)
+);
+CREATE TABLE discussion_reattachments (
+    request_id TEXT NOT NULL UNIQUE,
+    conversation_id TEXT NOT NULL REFERENCES conversation_anchors(conversation_id),
+    version INTEGER NOT NULL CHECK(version>1),
+    source_revision TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    recorded_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    PRIMARY KEY(conversation_id,version)
 );
 ";
 

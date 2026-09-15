@@ -5,12 +5,7 @@ import SwiftUI
 struct PeerSpecApp: App {
     @StateObject private var model = WorkbenchViewModel()
     @NSApplicationDelegateAdaptor(PeerSpecLifecycle.self) private var lifecycle
-    @AppStorage("appearance-preference") private var appearanceRawValue = AppearancePreference.system.rawValue
-
-    private var appearance: AppearancePreference {
-        get { AppearancePreference(rawValue: appearanceRawValue) ?? .system }
-        nonmutating set { appearanceRawValue = newValue.rawValue }
-    }
+    private var appearance: AppearancePreference { model.appearancePreference }
 
     var body: some Scene {
         Window("Peer Spec", id: "workbench") {
@@ -20,12 +15,13 @@ struct PeerSpecApp: App {
                     NSApp.appearance = appearance.nsAppearance
                 }
                 .preferredColorScheme(appearance.colorScheme)
-                .onChange(of: appearanceRawValue) { _, _ in NSApp.appearance = appearance.nsAppearance }
+                .onChange(of: model.appearancePreference) { _, _ in NSApp.appearance = appearance.nsAppearance }
         }
         .defaultSize(width: 1280, height: 820)
         .commands { PeerSpecCommands() }
         Settings {
-            AppearanceSettingsView(preference: Binding(get: { appearance }, set: { appearance = $0 }))
+            AppearanceSettingsView(preference: Binding(get: { appearance }, set: { model.savePreferences(appearance: $0) }))
+                .disabled(!model.preferencesLoaded || model.isSavingPreferences)
         }
     }
 }
@@ -58,6 +54,7 @@ private final class PeerSpecLifecycle: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if didPrepareTermination { return .terminateNow }
+        guard model?.isSavingPreferences != true else { return .terminateCancel }
         guard !isTerminating else { return .terminateCancel }
         guard let conversations = model?.conversations else { return .terminateNow }
         isTerminating = true

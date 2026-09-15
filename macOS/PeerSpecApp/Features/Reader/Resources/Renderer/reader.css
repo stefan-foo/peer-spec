@@ -42,7 +42,31 @@ body {
   font-size: 0.86em;
   font-variant-numeric: tabular-nums;
 }
+.discussion-message-menu {
+  margin-left: auto;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: color-mix(in srgb, CanvasText 65%, Canvas);
+  font-weight: 700;
+  letter-spacing: 1px;
+  line-height: 1;
+  text-decoration: none;
+}
+.discussion-message-menu:hover { background: color-mix(in srgb, CanvasText 10%, Canvas); }
+.discussion-message-menu:focus-visible { outline: 2px solid LinkText; outline-offset: 2px; }
 .discussion-message-body { margin-left: 32px; }
+/* Native message rows own their rounded surface; keep the web canvas transparent.
+   Padding belongs to the measured root so font changes cannot clip the last line. */
+html:has(.native-message-body), body:has(.native-message-body) { background: transparent; }
+/* The native transcript owns vertical scrolling; individual messages only scroll wide content horizontally. */
+html:has(.native-message-body), body:has(.native-message-body) { overflow-y: clip; }
+#document:has(> .native-message-body) {
+  padding: 0.7em 0.9em;
+  width: 100%;
+  font-weight: normal;
+  line-height: 1.5;
+}
+.native-message-body > .discussion-message-body { margin-left: 0; }
 .discussion-message-body > :first-child { margin-top: 2px; }
 .discussion-message-body > :last-child { margin-bottom: 0; }
 

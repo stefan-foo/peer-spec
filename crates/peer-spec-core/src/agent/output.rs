@@ -73,17 +73,16 @@ impl CompletedOutput {
                 "The final answer must contain text within 256 KiB.",
             ));
         }
-        if let Some(proposal) = &output.proposal {
-            if proposal.rationale.trim().is_empty()
+        if let Some(proposal) = &output.proposal
+            && (proposal.rationale.trim().is_empty()
                 || proposal.rationale.len() > 64 * 1024
                 || proposal.edits.is_empty()
                 || proposal.edits.len() > files::INVENTORY_LIMIT
-                || serde_json::to_vec(proposal)?.len() > PROPOSAL_LIMIT
-            {
-                return Err(unavailable(
-                    "The final proposal exceeded its bounded rationale/edit contract.",
-                ));
-            }
+                || serde_json::to_vec(proposal)?.len() > PROPOSAL_LIMIT)
+        {
+            return Err(unavailable(
+                "The final proposal exceeded its bounded rationale/edit contract.",
+            ));
         }
         Ok(output)
     }
@@ -125,24 +124,26 @@ impl OutputStream {
                 "A completed provider item was replayed with different content.",
             ));
         }
-        if let (Some(previous), Some(current)) = (entry.phase.as_deref(), phase) {
-            if previous != current {
-                return Err(unavailable("An agent message changed its declared phase."));
-            }
+        if let (Some(previous), Some(current)) = (entry.phase.as_deref(), phase)
+            && previous != current
+        {
+            return Err(unavailable("An agent message changed its declared phase."));
         }
         entry.phase = phase.map(str::to_owned);
         entry.text = text.into();
         entry.completed = completed;
-        if completed && phase == Some("final_answer") {
-            if self
+        if completed
+            && phase == Some("final_answer")
+            && self
                 .final_id
                 .as_deref()
                 .is_some_and(|previous| previous != id)
-            {
-                return Err(unavailable(
-                    "The provider completed more than one final answer.",
-                ));
-            }
+        {
+            return Err(unavailable(
+                "The provider completed more than one final answer.",
+            ));
+        }
+        if completed && phase == Some("final_answer") {
             self.final_id = Some(id.into());
         }
         self.check_size()
@@ -289,12 +290,7 @@ pub(super) fn commit(
         ));
     }
     let identity = super::capture::identity(state, &saved)?;
-    if output.proposal.is_some()
-        && identity
-            .action
-            .as_ref()
-            .is_some_and(|action| action.intent == super::AgentActionIntent::Answer)
-    {
+    if output.proposal.is_some() && identity.action.intent == super::AgentActionIntent::Answer {
         return Err(WorkbenchError::Conflict(
             "An Answer action cannot publish proposed source changes.".into(),
         ));
@@ -382,6 +378,31 @@ mod tests {
         run.status = AgentRunStatus::Running;
         persistence::save(&app.state().unwrap().store.connection, &run).unwrap();
         run
+    }
+    fn begin_action(
+        app: &Workbench,
+        conversation_id: &str,
+        run_id: &str,
+        expected_message_version: i64,
+        intent: super::super::AgentActionIntent,
+        refinement_proposal_id: Option<&str>,
+    ) -> Result<AgentRun, WorkbenchError> {
+        let trigger = app
+            .list_messages(conversation_id, 0)?
+            .into_iter()
+            .rev()
+            .find(|message| message.actor == "local-human")
+            .ok_or_else(|| {
+                WorkbenchError::InvalidInput("Test discussion has no human message.".into())
+            })?;
+        app.begin_agent_action(
+            conversation_id,
+            run_id,
+            expected_message_version,
+            &trigger.id,
+            intent,
+            refinement_proposal_id,
+        )
     }
     fn proposed(fixture: &ProposalFixture) -> CompletedOutput {
         CompletedOutput::parse(&json!({"answer":"The exact changes are ready for your review.","proposal":{"rationale":"Align the documents", "predecessor_id":null,"edits":fixture.edits()}}).to_string()).unwrap()
@@ -606,6 +627,10 @@ mod tests {
             executable_path: "/unused/provider".into(),
             model: "fixture".into(),
             reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
         };
         let path = fixture.root.join("spec/README.md");
         super::super::capture::AFTER_SOURCE_COPY.with(|hook| {
@@ -685,26 +710,14 @@ mod tests {
                 .proposal_id,
             newest.proposal_id
         );
-        // The historical fixture deliberately lacks the additive refinement field.
-        assert_eq!(
-            app.begin_ask(&fixture.conversation_id, &fixture.run_id, 1)
-                .unwrap()
-                .run_id,
-            fixture.run_id
-        );
-        assert!(
-            app.begin_refining_ask(
-                &fixture.conversation_id,
-                &fixture.run_id,
-                1,
-                &selected.summary.proposal_id
-            )
-            .is_err()
-        );
         let configuration = super::super::AgentConfiguration {
             executable_path: "/missing/peer-spec-refinement-test-codex".into(),
             model: "fixture".into(),
             reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
         };
         fixture
             .database()
@@ -714,14 +727,15 @@ mod tests {
             )
             .unwrap();
         let run_id = uuid::Uuid::new_v4().to_string();
-        let run = app
-            .begin_refining_ask(
-                &fixture.conversation_id,
-                &run_id,
-                1,
-                &selected.summary.proposal_id,
-            )
-            .unwrap();
+        let run = begin_action(
+            &app,
+            &fixture.conversation_id,
+            &run_id,
+            1,
+            super::super::AgentActionIntent::RequestEdit,
+            Some(&selected.summary.proposal_id),
+        )
+        .unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while app.agent_run(&run.run_id).unwrap().status.is_active() {
             assert!(std::time::Instant::now() < deadline);
@@ -768,21 +782,40 @@ mod tests {
             }
         }
         assert_eq!(
-            app.begin_refining_ask(
+            begin_action(
+                &app,
                 &fixture.conversation_id,
                 &run_id,
                 1,
-                &selected.summary.proposal_id
+                super::super::AgentActionIntent::RequestEdit,
+                Some(&selected.summary.proposal_id),
             )
             .unwrap()
             .capture,
             run.capture
         );
         assert!(
-            app.begin_refining_ask(&fixture.conversation_id, &run_id, 1, &newest.proposal_id)
-                .is_err()
+            begin_action(
+                &app,
+                &fixture.conversation_id,
+                &run_id,
+                1,
+                super::super::AgentActionIntent::RequestEdit,
+                Some(&newest.proposal_id),
+            )
+            .is_err()
         );
-        assert!(app.begin_ask(&fixture.conversation_id, &run_id, 1).is_err());
+        assert!(
+            begin_action(
+                &app,
+                &fixture.conversation_id,
+                &run_id,
+                1,
+                super::super::AgentActionIntent::Answer,
+                None,
+            )
+            .is_err()
+        );
         assert_eq!(
             std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
             selected.files[0].before_source
@@ -803,11 +836,13 @@ mod tests {
         );
         let refused_id = uuid::Uuid::new_v4().to_string();
         assert!(matches!(
-            app.begin_refining_ask(
+            begin_action(
+                &app,
                 &other.conversation_id,
                 &refused_id,
                 1,
-                &selected.summary.proposal_id
+                super::super::AgentActionIntent::RequestEdit,
+                Some(&selected.summary.proposal_id),
             ),
             Err(WorkbenchError::Conflict(_))
         ));

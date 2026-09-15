@@ -7,6 +7,10 @@ import Foundation
 struct ProjectLifecycleDriver {
     @MainActor
     static func main() async throws {
+        _ = NSApplication.shared
+        let defaultLaunch = try WorkbenchLaunchConfiguration(arguments: ["PeerSpec"], fileManager: .default)
+        precondition(defaultLaunch.dataDirectory == FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".peerspec", isDirectory: true))
         let fixture = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("peer-spec-native-projects-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: fixture) }
@@ -23,6 +27,14 @@ struct ProjectLifecycleDriver {
         let addedBeta = try await setup.addProject(path: beta.path, label: "Beta")
         let model = WorkbenchViewModel(arguments: ["ProjectLifecycleDriver", "--data-directory", storage])
         await model.start()
+        model.savePreferences(appearance: .dark, externalApplicationPath: "/Applications/TextEdit.app")
+        try await waitUntil("preference persistence") { !model.isSavingPreferences }
+        precondition(model.appearancePreference == .dark)
+        let preferences = try await setup.presentationPreferences()
+        precondition(preferences.appearance == "dark")
+        precondition(preferences.externalApplicationPath == "/Applications/TextEdit.app")
+        precondition(FileManager.default.fileExists(atPath: fixture.appendingPathComponent("state/presentation.json").path))
+
         guard let project = model.catalog?.projects.first(where: { $0.id == addedAlpha.projectId }),
               let specification = project.specifications.first,
               let otherProject = model.catalog?.projects.first(where: { $0.id == addedBeta.projectId }),
@@ -35,7 +47,7 @@ struct ProjectLifecycleDriver {
         session.title = "Project discussion"
         session.body = "Original message"
         session.send()
-        try await waitUntil("message submission") { !session.isSending }
+        try await waitUntil("message submission") { !session.isPosting }
         guard let original = session.messages.first else { fatalError("fixture submission failed") }
         model.select(.document(specificationID: specification.id, relativePath: "README.md"))
         try await waitUntil("initial document") { model.documentSnapshot != nil }
@@ -71,8 +83,14 @@ struct ProjectLifecycleDriver {
         guard !model.documentChangedOnDisk else { fatalError("Reload must clear the external-change notice") }
         try Data("# Project review\n\nRetained source.\n".utf8).write(to: openFile)
         try await waitUntil("restored document notice") { model.documentChangedOnDisk }
+        model.sourceReveal = SourceRevealRequest(
+            relativePath: "README.md", revision: "stale-reveal", startUtf8: 0, endUtf8: 1
+        )
         model.reloadOpenDocument()
         try await waitUntil("restored document reload") { model.documentSnapshot == initialSnapshot }
+        guard model.sourceReveal == nil else {
+            fatalError("Reload must discard a stale source reveal without modifying its discussion anchor")
+        }
         try FileManager.default.removeItem(at: alpha.appendingPathComponent(".specs/example/other.md"))
         print("BACKGROUND_DOCUMENT_RELOAD=PASS")
 

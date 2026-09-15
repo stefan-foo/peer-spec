@@ -30,6 +30,7 @@ struct RenderedDocumentView: View {
     var startDiscussion: (@MainActor (RenderedSelection, RenderedDiscussionGeometry?, UInt64) -> Void)? = nil
 
     var contentHeightChanged: @MainActor (CGFloat) -> Void = { _ in }
+    var verticalScrollOwner: ReaderVerticalScrollOwner = .webContent
 
     @State private var rendererFailure: String?
 
@@ -61,7 +62,8 @@ struct RenderedDocumentView: View {
                     discussionSessions: discussionSessions,
                     refineSuggestion: refineSuggestion,
                     startDiscussion: startDiscussion,
-                    contentHeightChanged: contentHeightChanged
+                    contentHeightChanged: contentHeightChanged,
+                    verticalScrollOwner: verticalScrollOwner
                 )
                 if let rendererFailure {
                     Label(rendererFailure, systemImage: "exclamationmark.triangle.fill")
@@ -233,6 +235,7 @@ private struct ContainedWebReader: NSViewRepresentable {
     let startDiscussion: (@MainActor (RenderedSelection, RenderedDiscussionGeometry?, UInt64) -> Void)?
 
     var contentHeightChanged: @MainActor (CGFloat) -> Void = { _ in }
+    var verticalScrollOwner: ReaderVerticalScrollOwner = .webContent
 
     func makeCoordinator() -> Coordinator {
         let coordinator = Coordinator(
@@ -280,6 +283,7 @@ private struct ContainedWebReader: NSViewRepresentable {
         webView.uiDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
         let host = InlineReaderHost(webView: webView)
+        host.verticalScrollOwner = verticalScrollOwner
         webView.attach(to: host)
         context.coordinator.inlineFlow.attach(host)
         context.coordinator.configureDiagramMagnification(on: webView)
@@ -296,6 +300,7 @@ private struct ContainedWebReader: NSViewRepresentable {
     }
 
     func updateNSView(_ host: InlineReaderHost, context: Context) {
+        host.verticalScrollOwner = verticalScrollOwner
         let webView = host.webView
         if let reader = webView as? MagnifyingWebReader {
             reader.magnificationChanged = { zoom = $0 }

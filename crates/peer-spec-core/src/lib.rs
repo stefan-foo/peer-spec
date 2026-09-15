@@ -9,9 +9,10 @@ mod creation;
 pub mod discussions;
 pub mod domain;
 mod files;
-mod identity_migration;
+pub mod preferences;
 mod projects;
 mod reader;
+pub mod references;
 pub mod review;
 mod storage;
 pub use cancellation::Cancellation;
@@ -267,11 +268,8 @@ impl Workbench {
             current_relative_path,
             &Cancellation::new(),
         )?;
-        let identity = self
-            .state()?
-            .store
-            .verified_source_identity(specification_id, anchor.original_file_identity())?;
-        Ok(anchor.resolve_verified_identity(&snapshot, identity.as_deref()))
+        files::identity::RecordedIdentity::require_stable(anchor.original_file_identity())?;
+        Ok(anchor.resolve_verified_identity(&snapshot, Some(anchor.original_file_identity())))
     }
     fn source_snapshot_with_cancellation(
         &self,
@@ -285,7 +283,8 @@ impl Workbench {
             DocumentKind::Markdown | DocumentKind::SourceText
         ) {
             return Err(WorkbenchError::InvalidInput(
-                "Discussion anchors require a supported Markdown, JSON or YAML source file.".into(),
+                "Discussion anchors require a supported Markdown or configuration text source file."
+                    .into(),
             ));
         }
         let (row, expected) = {

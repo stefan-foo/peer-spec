@@ -35,6 +35,7 @@ fn configuration_files_keep_exact_source_and_inert_content() {
     let yaml = "title: Café\r\n# config\r\n";
     fixture.write("settings.JSON", json.as_bytes());
     fixture.write("config.yml", yaml.as_bytes());
+    fixture.write("application.CONFIG", b"enabled=true\n");
     fixture.write("bad.yaml", &[0xff, 0]);
     fixture.write("binary.json", b"hello\0world");
     fixture.write("archive.zip", b"PK\x03\x04");
@@ -73,6 +74,20 @@ fn configuration_files_keep_exact_source_and_inert_content() {
         json
     );
     assert_eq!(app.read_document(&spec, "config.yml").unwrap().source, yaml);
+    assert!(matches!(
+        entries
+            .iter()
+            .find(|e| e.relative_path == "application.CONFIG")
+            .unwrap()
+            .kind,
+        DocumentKind::SourceText
+    ));
+    assert_eq!(
+        app.read_document(&spec, "application.CONFIG")
+            .unwrap()
+            .source,
+        "enabled=true\n"
+    );
     for path in ["bad.yaml", "binary.json"] {
         assert!(matches!(
             app.read_document(&spec, path),

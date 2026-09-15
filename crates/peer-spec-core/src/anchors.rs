@@ -38,6 +38,10 @@ impl Utf8Range {
     pub const fn len(self) -> Option<u64> {
         self.end.checked_sub(self.start)
     }
+    /// Reports whether the ordered range selects no bytes.
+    pub const fn is_empty(self) -> bool {
+        self.start == self.end
+    }
 }
 
 /// A UTF-16 half-open code-unit range as delivered by Swift/WebKit selection APIs.
@@ -322,8 +326,8 @@ impl SourceAnchor {
         self.resolve_verified_identity(current, Some(&self.original_file_identity))
     }
 
-    /// A migrated identity supplements immutable original evidence only after scoped storage verification.
-    /// Missing migration evidence remains unverified and cannot establish correspondence from text alone.
+    /// A verified identity supplements immutable original evidence.
+    /// Missing identity evidence cannot establish correspondence from text alone.
     pub(crate) fn resolve_verified_identity(
         &self,
         current: &SourceSnapshot,

@@ -30,13 +30,6 @@ struct DiscussionWindowMenu: View {
     var body: some View {
         Menu {
             if let session, !session.messages.isEmpty {
-                Menu("Messages") {
-                    ForEach(session.messages, id: \.id) { message in
-                        Menu(String(message.body.prefix(45))) {
-                            Button("Version History…") { session.loadHistory(messageID: message.id) }
-                        }
-                    }
-                }
                 if session.pageAfter > 0 {
                     Button("First messages") { Task { await session.loadMessages(after: 0) } }
                 }
@@ -67,7 +60,6 @@ struct ConversationEditor: View {
     var presentation: ConversationEditorPresentation = .standard
     var detach: (@MainActor () -> Void)? = nil
     var showsMessageActions = true
-    @State private var transcriptHeight: CGFloat = 60
 
     var body: some View {
         VStack(spacing: presentation == .inline ? 6 : 8) {
@@ -80,7 +72,24 @@ struct ConversationEditor: View {
                         ))
                             .textFieldStyle(.roundedBorder)
                             .disabled(session.isPosting || session.isClosing)
-                    } else { Spacer() }
+                    } else if session.isRenamingConversationTitle {
+                        TextField("Discussion title", text: $session.renamedConversationTitle)
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit(session.renameConversationTitle)
+                        Button("Save", action: session.renameConversationTitle)
+                            .disabled(session.renamedConversationTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("Cancel", action: session.cancelRenamingConversationTitle)
+                    } else {
+                        Text(session.title.isEmpty ? "Untitled discussion" : session.title)
+                            .lineLimit(1)
+                            .foregroundStyle(.secondary)
+                        Button(action: session.beginRenamingConversationTitle) {
+                            Label("Rename discussion", systemImage: "pencil")
+                                .labelStyle(.iconOnly)
+                        }
+                        .help("Rename discussion")
+                        .disabled(session.isPosting || session.isClosing)
+                    }
                     Toggle(isOn: $session.showSource) {
                         Label("Show message source", systemImage: "chevron.left.forwardslash.chevron.right")
                             .labelStyle(.iconOnly)
@@ -138,62 +147,25 @@ struct ConversationEditor: View {
                 } else {
                     EmptyView()
                 }
-            } else if presentation == .standard && session.showSource {
-                ScrollView {
-                    Text(session.messages.map {
-                        let timestamp = ConversationSession.messageTimestamp($0.recordedAt)
-                        return "\(ConversationSession.actorLabel($0.actor)) · \(timestamp.display) · version \($0.version)\n\($0.body)"
-                    }.joined(separator: "\n\n---\n\n"))
-                        .font(.system(.body, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
-                }
             } else {
-                RenderedDocumentView(
-                    html: session.transcriptHTML,
-                    revision: session.transcriptRevision,
-                    requestedOutline: nil,
-                    generation: session.transcriptGeneration,
-                    position: $session.position,
-                    assetLoader: { _, _ in
-                        throw WorkbenchError.Unavailable(message: "Message attachments have not been captured.")
-                    },
-                    documentLink: { _, _, _ in },
-                    contentHeightChanged: { transcriptHeight = $0 }
-                )
-                .frame(height: presentation == .inline ? min(250, max(40, transcriptHeight)) : nil)
-                .clipShape(RoundedRectangle(cornerRadius: presentation == .inline ? 8 : 0, style: .continuous))
-                .overlay {
-                    if presentation == .inline {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(Color(nsColor: .separatorColor).opacity(0.55))
-                    }
-                }
+                ConversationTranscript(session: session, compact: presentation == .inline)
             }
             if presentation == .inline {
                 InlineProposalSuggestion(review: session.review, refine: session.refine)
             } else {
                 DiscussionProposals(review: session.review)
             }
-            MessageCorrectionButton(session: session, agent: session.agent)
             if !session.messages.isEmpty && showsMessageActions {
                 HStack {
                     Menu {
                         NewAgentContextButton(session: session, agent: session.agent)
-                        Divider()
-                        ForEach(session.messages, id: \.id) { message in
-                            Menu(String(message.body.prefix(45))) {
-                                Button("Version History…") { session.loadHistory(messageID: message.id) }
-                            }
-                        }
                     } label: {
-                        Label("Message actions", systemImage: "ellipsis").labelStyle(.iconOnly)
+                        Label("Discussion actions", systemImage: "ellipsis").labelStyle(.iconOnly)
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .help("Message actions and version history")
+                    .help("Discussion actions")
                     .disabled(session.isClosing)
                     if session.pageAfter > 0 {
                         Button { Task { await session.loadMessages(after: 0) } } label: {
@@ -217,7 +189,9 @@ struct ConversationEditor: View {
             if let failure = session.failure {
                 HStack {
                     Text(failure).foregroundStyle(.red).textSelection(.enabled)
-                    Button("Retry Save") { session.retrySave() }.disabled(session.isClosing)
+                    if session.hasUnsavedInput {
+                        Button("Retry Save") { session.retrySave() }.disabled(session.isClosing)
+                    }
                 }
             }
             AgentComposer(
@@ -235,42 +209,29 @@ struct ConversationEditor: View {
             set: { if !$0 && !session.isClosing && !session.isCorrecting { session.editingMessage = nil } }
         )) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Correct Your Message").font(.headline)
+                Text("Edit message").font(.headline)
                 TextEditor(text: Binding(
                     get: { session.correctionText },
                     set: { if !session.isClosing && !session.isCorrecting { session.correctionText = $0 } }
-                )).frame(minWidth: 500, minHeight: 220)
+                )).font(.body)
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .frame(height: 110)
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay { RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor)) }
                     .disabled(session.isCorrecting || session.isClosing)
                 if let failure = session.failure { Text(failure).foregroundStyle(.red) }
                 HStack {
                     Button("Cancel") { session.editingMessage = nil }.disabled(session.isCorrecting || session.isClosing)
                     Spacer()
-                    Button("Save Correction") { session.saveCorrection() }
+                    Button("Save") { session.saveCorrection() }
                         .buttonStyle(.borderedProminent).disabled(session.isCorrecting || session.isClosing)
                 }
-            }.padding().interactiveDismissDisabled(session.isCorrecting || session.isClosing)
-        }
-        .sheet(isPresented: Binding(get: { session.historyMessageID != nil }, set: { if !$0 { session.historyMessageID = nil } })) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Message Version History").font(.headline)
-                List(session.history, id: \.version) { version in
-                    VStack(alignment: .leading) {
-                        Text("\(ConversationSession.actorLabel(version.actor)) · version \(version.version)").font(.headline)
-                        Text(ConversationSession.messageTimestamp(version.recordedAt).detail)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                        Text(version.body).textSelection(.enabled)
-                    }
-                }.frame(minWidth: 500, minHeight: 300)
-                HStack {
-                    if session.history.count == 50, let last = session.history.last {
-                        Button("Next Versions") { session.loadHistory(messageID: last.id, after: last.version) }
-                    }
-                    Spacer()
-                    Button("Done") { session.historyMessageID = nil }
-                }
-            }.padding()
+            }
+            .padding(16)
+            .frame(width: 440)
+            .fixedSize(horizontal: false, vertical: true)
+            .interactiveDismissDisabled(session.isCorrecting || session.isClosing)
         }
     }
 
@@ -404,19 +365,6 @@ final class DetachedConversationWindow: NSObject, NSWindowDelegate {
         window.close()
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { closesForDeletion || !session.isClosing }
-}
-
-/// Observes admission changes so a posted comment stops offering edits as soon as its agent starts.
-private struct MessageCorrectionButton: View {
-    @ObservedObject var session: ConversationSession
-    @ObservedObject var agent: AgentRunPresentation
-
-    var body: some View {
-        if let message = session.editableMessage {
-            Button("Edit last message", systemImage: "pencil") { session.edit(message) }
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
 }
 
 /// Explicit continuity replacement keeps posted discussion and run evidence; the next Ask starts the provider.

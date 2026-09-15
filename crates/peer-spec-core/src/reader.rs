@@ -10,21 +10,89 @@ mod selection;
 const MARKDOWN_ANCHOR_PREFIX: &str = "md-";
 const MARKDOWN_SLUG_LIMIT: usize = 4_096;
 
-/// Formats bounded stored message text without consulting files or granting link/asset access.
+/// Formats messages and inert file citations without reading files or granting asset access.
 pub(crate) fn render_message(source: &str) -> String {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let mut literal_depth = 0;
+    let mut wrappers = Vec::new();
     let events = Parser::new_ext(source, options).map(|event| match event {
         Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw),
-        Event::Start(Tag::Link { .. }) | Event::Start(Tag::Image { .. }) => {
+        Event::Start(Tag::CodeBlock(_)) => {
+            literal_depth += 1;
+            event
+        }
+        Event::End(TagEnd::CodeBlock) => {
+            literal_depth -= 1;
+            event
+        }
+        Event::Start(Tag::Link { dest_url, .. }) => {
+            let href = (literal_depth == 0)
+                .then(|| decode(&dest_url).ok().and_then(|url| citation_href(&url)))
+                .flatten();
+            wrappers.push(href.is_some());
+            literal_depth += 1;
+            Event::Html(
+                href.map(|href| format!("<a href=\"{href}\">"))
+                    .unwrap_or_else(|| "<span>".into())
+                    .into(),
+            )
+        }
+        Event::Start(Tag::Image { .. }) => {
+            wrappers.push(false);
+            literal_depth += 1;
             Event::Html("<span>".into())
         }
-        Event::End(TagEnd::Link) | Event::End(TagEnd::Image) => Event::Html("</span>".into()),
+        Event::End(TagEnd::Link) | Event::End(TagEnd::Image) => {
+            literal_depth -= 1;
+            Event::Html(
+                if wrappers.pop() == Some(true) {
+                    "</a>"
+                } else {
+                    "</span>"
+                }
+                .into(),
+            )
+        }
+        Event::Text(text) if literal_depth == 0 => Event::Html(link_citations(&text).into()),
+        Event::Code(text) if literal_depth == 0 => {
+            let body = citation_href(&text)
+                .map(|href| format!("<a href=\"{href}\">{}</a>", escape(&text)))
+                .unwrap_or_else(|| escape(&text));
+            Event::Html(format!("<code>{body}</code>").into())
+        }
         other => other,
     });
     let mut html = String::new();
     html::push_html(&mut html, events);
     html
+}
+
+fn citation_href(value: &str) -> Option<String> {
+    let (path, line) = crate::references::parse(value)?;
+    Some(format!(
+        "peerspec-document:///citation/{}#L{line}",
+        encode(path)
+    ))
+}
+
+fn link_citations(text: &str) -> String {
+    let mut output = String::new();
+    for token in text.split_inclusive(char::is_whitespace) {
+        let reference = token
+            .trim()
+            .trim_start_matches(['(', '[', '"', '\''])
+            .trim_end_matches([',', ';', '.', ')', ']', '"', '\'']);
+        if let Some(href) = citation_href(reference) {
+            let start = token.find(reference).unwrap_or(0);
+            output.push_str(&escape(&token[..start]));
+            output.push_str(&format!("<a href=\"{href}\">{}</a>", escape(reference)));
+            output.push_str(&escape(&token[start + reference.len()..]));
+        } else {
+            output.push_str(&escape(token));
+        }
+    }
+    output
 }
 
 pub(crate) fn escape(value: &str) -> String {
@@ -180,7 +248,7 @@ pub(crate) fn render_with_cancellation(
     let kind = files::kind(relative);
     if !matches!(kind, DocumentKind::Markdown | DocumentKind::SourceText) {
         return Err(WorkbenchError::InvalidInput(
-            "This file is not a supported text document. Markdown, JSON and YAML are available."
+            "This file is not a supported text document. Markdown and supported configuration text files are available."
                 .into(),
         ));
     }

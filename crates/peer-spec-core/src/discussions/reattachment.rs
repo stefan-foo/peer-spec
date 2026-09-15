@@ -19,6 +19,15 @@ pub struct DiscussionReattachment {
     pub recorded_at: String,
 }
 
+/// Immutable source evidence supplied when an inline discussion is reattached.
+pub struct ReattachmentRequest<'a> {
+    pub expected_anchor_version: i64,
+    pub relative_path: &'a str,
+    pub expected_revision: &'a str,
+    pub selection: Utf16Range,
+    pub kind: AnchorKind,
+}
+
 impl Workbench {
     /// Loads immutable original evidence and resolves the latest explicit attachment.
     pub fn read_conversation_anchor(
@@ -48,11 +57,7 @@ impl Workbench {
         &self,
         conversation_id: &str,
         request_id: &str,
-        expected_anchor_version: i64,
-        relative_path: &str,
-        expected_revision: &str,
-        selection: Utf16Range,
-        kind: AnchorKind,
+        request: ReattachmentRequest<'_>,
     ) -> Result<DiscussionAnchor, WorkbenchError> {
         valid_id(request_id)?;
         let specification_id = {
@@ -65,14 +70,14 @@ impl Workbench {
             }
             if let Some(event) = read_event(&state.store, "WHERE request_id=?1", request_id)? {
                 let bytes = retained_source(&state.store, event.anchor.original_revision())?;
-                let range = crate::anchors::utf16_range_to_utf8(&bytes, selection)
+                let range = crate::anchors::utf16_range_to_utf8(&bytes, request.selection)
                     .map_err(crate::anchor_error)?;
                 if event.conversation_id != conversation_id
-                    || event.version.checked_sub(1) != Some(expected_anchor_version)
-                    || event.anchor.relative_path() != relative_path
-                    || event.anchor.original_revision() != expected_revision
+                    || event.version.checked_sub(1) != Some(request.expected_anchor_version)
+                    || event.anchor.relative_path() != request.relative_path
+                    || event.anchor.original_revision() != request.expected_revision
                     || event.anchor.range() != range
-                    || event.anchor.kind() != kind
+                    || event.anchor.kind() != request.kind
                 {
                     return Err(WorkbenchError::Conflict(
                         "This reattachment request has different captured input.".into(),
@@ -89,20 +94,20 @@ impl Workbench {
         };
         let snapshot = self.source_snapshot_with_cancellation(
             &specification_id,
-            relative_path,
+            request.relative_path,
             &Cancellation::new(),
         )?;
         snapshot
-            .require_revision(expected_revision)
+            .require_revision(request.expected_revision)
             .map_err(crate::anchor_error)?;
-        let anchor =
-            SourceAnchor::capture_utf16(&snapshot, selection, kind).map_err(crate::anchor_error)?;
+        let anchor = SourceAnchor::capture_utf16(&snapshot, request.selection, request.kind)
+            .map_err(crate::anchor_error)?;
         {
             let state = self.state()?;
             // Source capture releases the state lock; reconcile a concurrent identical request.
             if let Some(event) = read_event(&state.store, "WHERE request_id=?1", request_id)? {
                 if event.conversation_id != conversation_id
-                    || event.version.checked_sub(1) != Some(expected_anchor_version)
+                    || event.version.checked_sub(1) != Some(request.expected_anchor_version)
                     || event.anchor != anchor
                 {
                     return Err(WorkbenchError::Conflict(
@@ -122,7 +127,7 @@ impl Workbench {
             )?;
             required_conversation(&transaction, conversation_id)?;
             let current: i64 = transaction.query_row("SELECT COALESCE(MAX(version),1) FROM discussion_reattachments WHERE conversation_id=?1",[conversation_id],|r|r.get(0))?;
-            if current != expected_anchor_version {
+            if current != request.expected_anchor_version {
                 return Err(WorkbenchError::Conflict(
                     "The discussion was reattached elsewhere. Review its latest attachment.".into(),
                 ));
@@ -132,8 +137,8 @@ impl Workbench {
             })?;
             state
                 .store
-                .install_object(expected_revision, snapshot.source())?;
-            transaction.execute("INSERT INTO discussion_reattachments(request_id,conversation_id,version,source_revision,evidence,actor) VALUES(?1,?2,?3,?4,?5,'local-human')",params![request_id,conversation_id,version,expected_revision,anchor.encode()?])?;
+                .install_object(request.expected_revision, snapshot.source())?;
+            transaction.execute("INSERT INTO discussion_reattachments(request_id,conversation_id,version,source_revision,evidence,actor) VALUES(?1,?2,?3,?4,?5,'local-human')",params![request_id,conversation_id,version,request.expected_revision,anchor.encode()?])?;
             transaction.commit()?;
         }
         self.read_conversation_anchor(conversation_id, None)?

@@ -2,13 +2,11 @@
 use crate::WorkbenchError;
 use std::fs::File;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::MetadataExt;
 
-/// A versioned persistent object key or legacy evidence that only the one-time migration may verify.
+/// A persistent macOS volume and file identity used to verify source ownership.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum RecordedIdentity {
     Stable { volume: uuid::Uuid, file_id: u64 },
-    Legacy { device: u64, inode: u64 },
 }
 
 impl RecordedIdentity {
@@ -38,11 +36,6 @@ impl RecordedIdentity {
                     return Ok(Self::Stable { volume, file_id });
                 }
             }
-            [device, inode] => {
-                if let (Some(device), Some(inode)) = (number(device), number(inode)) {
-                    return Ok(Self::Legacy { device, inode });
-                }
-            }
             _ => {}
         }
         Err(WorkbenchError::RecoveryRequired(
@@ -50,35 +43,9 @@ impl RecordedIdentity {
         ))
     }
 
-    /// Legacy numbers never grant runtime source access, even when a current path happens to match.
+    /// Only persistent volume identities can authorize source access.
     pub(crate) fn require_stable(value: &str) -> Result<Self, WorkbenchError> {
-        match Self::parse(value)? {
-            value @ Self::Stable { .. } => Ok(value),
-            Self::Legacy { .. } => Err(WorkbenchError::Unavailable(
-                "The legacy folder identity could not be verified against a persistent volume identity. Saved history is retained; the current folder can be added separately.".into(),
-            )),
-        }
-    }
-
-    /// Preserves only the full old authority check; paths and inode-only matches are insufficient.
-    pub(crate) fn verify_for_migration(
-        &self,
-        file: &File,
-    ) -> Result<Option<String>, WorkbenchError> {
-        match self {
-            Self::Legacy { device, inode } => {
-                let metadata = file.metadata()?;
-                if metadata.dev() != *device || metadata.ino() != *inode {
-                    return Ok(None);
-                }
-            }
-            Self::Stable { .. } => {}
-        }
-        let current = read(file)?;
-        if matches!(self, Self::Stable { .. }) && self.to_string() != current {
-            return Ok(None);
-        }
-        Ok(Some(current))
+        Self::parse(value)
     }
 }
 
@@ -88,7 +55,6 @@ impl std::fmt::Display for RecordedIdentity {
             Self::Stable { volume, file_id } => {
                 write!(formatter, "macos-v1:{}:{file_id}", volume.simple())
             }
-            Self::Legacy { device, inode } => write!(formatter, "{device}:{inode}"),
         }
     }
 }

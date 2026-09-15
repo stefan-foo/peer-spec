@@ -47,6 +47,10 @@ pub struct AgentConfiguration {
     pub executable_path: String,
     pub model: String,
     pub reasoning_effort: String,
+    pub mcp_servers_enabled: bool,
+    pub plugins_enabled: bool,
+    pub skills_enabled: bool,
+    pub debug_diagnostics: bool,
 }
 impl From<AgentConfiguration> for core::AgentConfiguration {
     fn from(v: AgentConfiguration) -> Self {
@@ -54,6 +58,10 @@ impl From<AgentConfiguration> for core::AgentConfiguration {
             executable_path: v.executable_path,
             model: v.model,
             reasoning_effort: v.reasoning_effort,
+            mcp_servers_enabled: v.mcp_servers_enabled,
+            plugins_enabled: v.plugins_enabled,
+            skills_enabled: v.skills_enabled,
+            debug_diagnostics: v.debug_diagnostics,
         }
     }
 }
@@ -63,6 +71,10 @@ impl From<core::AgentConfiguration> for AgentConfiguration {
             executable_path: v.executable_path,
             model: v.model,
             reasoning_effort: v.reasoning_effort,
+            mcp_servers_enabled: v.mcp_servers_enabled,
+            plugins_enabled: v.plugins_enabled,
+            skills_enabled: v.skills_enabled,
+            debug_diagnostics: v.debug_diagnostics,
         }
     }
 }
@@ -166,6 +178,7 @@ pub struct AgentQuestion {
     pub question: String,
     pub options: Vec<AgentQuestionOption>,
     pub is_secret: bool,
+    pub is_other: bool,
 }
 impl From<core::AgentQuestion> for AgentQuestion {
     fn from(v: core::AgentQuestion) -> Self {
@@ -175,6 +188,7 @@ impl From<core::AgentQuestion> for AgentQuestion {
             question: v.question,
             options: v.options.into_iter().map(Into::into).collect(),
             is_secret: v.is_secret,
+            is_other: v.is_other,
         }
     }
 }
@@ -183,12 +197,16 @@ impl From<core::AgentQuestion> for AgentQuestion {
 pub struct AgentQuestionRequest {
     pub request_id: String,
     pub questions: Vec<AgentQuestion>,
+    pub is_blocking: bool,
+    pub is_async_message: bool,
 }
 impl From<core::AgentQuestionRequest> for AgentQuestionRequest {
     fn from(v: core::AgentQuestionRequest) -> Self {
         Self {
             request_id: v.request_id,
             questions: v.questions.into_iter().map(Into::into).collect(),
+            is_blocking: v.is_blocking,
+            is_async_message: v.is_async_message,
         }
     }
 }
@@ -215,6 +233,24 @@ impl From<core::AgentAnswer> for AgentAnswer {
     }
 }
 
+/// Durable outcome of explicit question answer delivery.
+#[derive(uniffi::Enum)]
+pub enum AgentAnswerDelivery {
+    Queued,
+    Delivered,
+    Uncertain,
+    Posted,
+}
+impl From<core::AgentAnswerDelivery> for AgentAnswerDelivery {
+    fn from(value: core::AgentAnswerDelivery) -> Self {
+        match value {
+            core::AgentAnswerDelivery::Queued => Self::Queued,
+            core::AgentAnswerDelivery::Delivered => Self::Delivered,
+            core::AgentAnswerDelivery::Uncertain => Self::Uncertain,
+            core::AgentAnswerDelivery::Posted => Self::Posted,
+        }
+    }
+}
 /// Persistent local answers and immutable question metadata, retained independently of provider liveness.
 #[derive(uniffi::Record)]
 pub struct AgentQuestionDraft {
@@ -223,6 +259,9 @@ pub struct AgentQuestionDraft {
     pub revision: i64,
     pub answers: Vec<AgentAnswer>,
     pub submitted: bool,
+    pub is_live: bool,
+    pub delivery: Option<AgentAnswerDelivery>,
+    pub answer_message_id: Option<String>,
 }
 impl From<core::AgentQuestionDraft> for AgentQuestionDraft {
     fn from(v: core::AgentQuestionDraft) -> Self {
@@ -232,6 +271,9 @@ impl From<core::AgentQuestionDraft> for AgentQuestionDraft {
             revision: v.revision,
             answers: v.answers.into_iter().map(Into::into).collect(),
             submitted: v.submitted,
+            is_live: v.is_live,
+            delivery: v.delivery.map(Into::into),
+            answer_message_id: v.answer_message_id,
         }
     }
 }
@@ -304,39 +346,6 @@ impl Workbench {
         })?
         .await
     }
-    pub async fn begin_ask(
-        &self,
-        conversation_id: String,
-        run_id: String,
-        expected_message_version: i64,
-    ) -> Result<AgentRun, WorkbenchError> {
-        let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.begin_ask(&conversation_id, &run_id, expected_message_version)?)
-        })?
-        .await?
-        .into())
-    }
-    /// Starts Ask with an explicit selected proposal; retries retain that same refinement identity.
-    pub async fn begin_refining_ask(
-        &self,
-        conversation_id: String,
-        run_id: String,
-        expected_message_version: i64,
-        proposal_id: String,
-    ) -> Result<AgentRun, WorkbenchError> {
-        let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.begin_refining_ask(
-                &conversation_id,
-                &run_id,
-                expected_message_version,
-                &proposal_id,
-            )?)
-        })?
-        .await?
-        .into())
-    }
     /// Admits an explicit action against the displayed posted discussion revision.
     pub async fn begin_agent_action(
         &self,
@@ -361,17 +370,14 @@ impl Workbench {
         .await?
         .into())
     }
-    /// Historical Ask has no explicit action metadata; reading never starts an agent.
-    pub async fn agent_action(
-        &self,
-        run_id: String,
-    ) -> Result<Option<AgentAction>, WorkbenchError> {
+    /// Reading retained action attribution never starts an agent.
+    pub async fn agent_action(&self, run_id: String) -> Result<AgentAction, WorkbenchError> {
         let inner = self.inner.clone();
         Ok(dispatch(Cancellation::new(), move |_| {
             Ok(inner.agent_action(&run_id)?)
         })?
         .await?
-        .map(Into::into))
+        .into())
     }
     /// Waits for current admission publication before returning an optional run; errors are not absence.
     pub async fn find_agent_run(&self, run_id: String) -> Result<Option<AgentRun>, WorkbenchError> {
@@ -478,5 +484,91 @@ impl Workbench {
         })?
         .await?
         .into())
+    }
+}
+
+/// Delivery state of an explicitly steered posted comment; uncertainty never triggers a resend.
+#[derive(uniffi::Enum)]
+pub enum AgentSteeringStatus {
+    Queued,
+    Sending,
+    Delivered,
+    Rejected,
+    Uncertain,
+}
+impl From<core::AgentSteeringStatus> for AgentSteeringStatus {
+    fn from(v: core::AgentSteeringStatus) -> Self {
+        match v {
+            core::AgentSteeringStatus::Queued => Self::Queued,
+            core::AgentSteeringStatus::Sending => Self::Sending,
+            core::AgentSteeringStatus::Delivered => Self::Delivered,
+            core::AgentSteeringStatus::Rejected => Self::Rejected,
+            core::AgentSteeringStatus::Uncertain => Self::Uncertain,
+        }
+    }
+}
+/// Retained exact comment identity and provider acknowledgement for native presentation.
+#[derive(uniffi::Record)]
+pub struct AgentSteering {
+    pub request_id: String,
+    pub run_id: String,
+    pub message_id: String,
+    pub message_version: i64,
+    pub status: AgentSteeringStatus,
+    pub detail: Option<String>,
+}
+impl From<core::AgentSteering> for AgentSteering {
+    fn from(v: core::AgentSteering) -> Self {
+        Self {
+            request_id: v.request_id,
+            run_id: v.run_id,
+            message_id: v.message_id,
+            message_version: v.message_version,
+            status: v.status.into(),
+            detail: v.detail,
+        }
+    }
+}
+#[uniffi::export]
+impl Workbench {
+    /// Explicitly captures a posted comment for the still-live turn; equal retries reconcile.
+    pub async fn steer_agent(
+        &self,
+        run_id: String,
+        request_id: String,
+        message_id: String,
+        expected_message_version: i64,
+    ) -> Result<AgentSteering, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(dispatch(Cancellation::new(), move |_| {
+            Ok(inner.steer_agent(&run_id, &request_id, &message_id, expected_message_version)?)
+        })?
+        .await?
+        .into())
+    }
+    pub async fn agent_steering(
+        &self,
+        request_id: String,
+    ) -> Result<Option<AgentSteering>, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(dispatch(Cancellation::new(), move |_| {
+            Ok(inner.agent_steering(&request_id)?)
+        })?
+        .await?
+        .map(Into::into))
+    }
+    /// Lists retained question dialogs, including independently live asynchronous requests.
+    pub async fn list_agent_question_drafts(
+        &self,
+        run_id: String,
+    ) -> Result<Vec<AgentQuestionDraft>, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(dispatch(Cancellation::new(), move |_| {
+            Ok(inner.list_agent_question_drafts(&run_id)?)
+        })?
+        .await?
+        .into_iter()
+        .map(Into::into)
+        .collect())
     }
 }

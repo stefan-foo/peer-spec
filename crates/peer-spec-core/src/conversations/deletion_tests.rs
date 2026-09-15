@@ -131,8 +131,15 @@ fn discussion_deletion_removes_live_data_without_source_or_provenance_loss_and_n
                 .is_err()
         );
         assert!(
-            app.begin_ask(&fixture.conversation_id, &fixture.run_id, 1)
-                .is_err()
+            app.begin_agent_action(
+                &fixture.conversation_id,
+                &fixture.run_id,
+                1,
+                &original.id,
+                crate::agent::AgentActionIntent::Answer,
+                None,
+            )
+            .is_err()
         );
         assert!(
             app.publish_run_proposal(

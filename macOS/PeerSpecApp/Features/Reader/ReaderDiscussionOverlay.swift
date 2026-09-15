@@ -6,10 +6,13 @@ import SwiftUI
 @MainActor
 final class ReaderDiscussionOverlay: NSView {
     private var content: NSHostingView<AnyView>?
+    weak var transcriptScrollView: ConversationTranscriptScrollView?
     private var discussionID: String?
     private var generation: UInt64?
     private var placement: RenderedDiscussionPlacement?
     private var preferredHeight: CGFloat = 150
+    private var preferredWidth: CGFloat?
+    private var resizeHandle: DiscussionResizeHandle?
 
     override var isFlipped: Bool { true }
 
@@ -22,6 +25,8 @@ final class ReaderDiscussionOverlay: NSView {
     ) {
         if discussionID != session?.id || self.generation != generation {
             content?.removeFromSuperview()
+            resizeHandle?.removeFromSuperview()
+            resizeHandle = nil
             content = nil
             self.placement = nil
             discussionID = session?.id
@@ -31,7 +36,11 @@ final class ReaderDiscussionOverlay: NSView {
         if self.placement != placement {
             self.placement = placement
         }
-        guard placement != nil else { content?.isHidden = true; return }
+        guard placement != nil else {
+            content?.isHidden = true
+            resizeHandle?.isHidden = true
+            return
+        }
         let editor = InlineDiscussionPopover(
             session: session, dismiss: dismiss, detach: { detach(session) },
             revealAnchor: revealAnchor, requestReattachment: requestReattachment
@@ -57,6 +66,16 @@ final class ReaderDiscussionOverlay: NSView {
             card.layer?.masksToBounds = false
             content = card
             addSubview(card)
+            let handle = DiscussionResizeHandle()
+            handle.resize = { @MainActor [weak self] delta in
+                guard let self, let content = self.content else { return }
+                let availableWidth = max(0, self.bounds.maxX - content.frame.minX - 8)
+                self.preferredWidth = min(availableWidth, max(min(420, availableWidth), content.frame.width + delta))
+                self.needsLayout = true
+                self.layoutSubtreeIfNeeded()
+            }
+            resizeHandle = handle
+            addSubview(handle)
         }
         needsLayout = true
     }
@@ -66,12 +85,19 @@ final class ReaderDiscussionOverlay: NSView {
         guard let content, let placement,
               let source = placement.rect(in: bounds),
               bounds.width > 0, bounds.height > 0 else { return }
-        let cardWidth = min(source.width, max(420, source.width * 2 / 3))
-        content.frame = NSRect(x: source.minX, y: source.maxY + 8,
-                               width: cardWidth,
-                               height: preferredHeight)
+        let availableWidth = max(0, bounds.maxX - source.minX - 8)
+        let initialWidth = min(source.width, max(420, source.width * 2 / 3))
+        let cardWidth = min(availableWidth, preferredWidth ?? initialWidth)
+        let proposedFrame = NSRect(x: source.minX, y: source.maxY + 8,
+                                   width: cardWidth, height: preferredHeight)
+        content.frame = backingAlignedRect(proposedFrame, options: .alignAllEdgesNearest)
+        content.layer?.shadowPath = CGPath(roundedRect: content.bounds, cornerWidth: 12,
+                                          cornerHeight: 12, transform: nil)
         // Clipping, rather than viewport clamping, keeps the card attached to the commented passage.
         content.isHidden = !content.frame.intersects(bounds)
+        resizeHandle?.frame = NSRect(x: content.frame.maxX - 8, y: content.frame.minY + 12,
+                                    width: 12, height: max(0, content.frame.height - 24))
+        resizeHandle?.isHidden = content.isHidden
         content.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         content.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.7).cgColor
         content.layer?.shadowColor = NSColor.black.cgColor
@@ -83,10 +109,84 @@ final class ReaderDiscussionOverlay: NSView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
+        // Wheel routing must not ask SwiftUI to hit-test every message in the hosted card.
+        if !isHidden, let event = NSApp.currentEvent, event.type == .scrollWheel,
+           abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX),
+           let transcriptScrollView, !transcriptScrollView.isHiddenOrHasHiddenAncestor,
+           transcriptScrollView.visibleRect.contains(transcriptScrollView.convert(point, from: superview)) {
+            return transcriptScrollView
+        }
         let target = super.hitTest(point)
         return target === self ? nil : target
     }
 
     // Scrolling the card's chrome must not leak through to the document underneath it.
     override func scrollWheel(with event: NSEvent) {}
+}
+
+/// Native right-edge grip that resizes the discussion without moving its source anchor.
+@MainActor
+private final class DiscussionResizeHandle: NSView {
+    var resize: (@MainActor (CGFloat) -> Void)?
+    private var previousDragX: CGFloat?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.splitter)
+        setAccessibilityLabel("Discussion width")
+        setAccessibilityHelp("Drag left or right to resize the discussion. Use the arrow keys to adjust its width.")
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .resizeLeftRight)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.separatorColor.setStroke()
+        let grip = NSBezierPath()
+        grip.lineWidth = 2
+        grip.lineCapStyle = .round
+        grip.move(to: NSPoint(x: bounds.midX - 2, y: bounds.midY - 10))
+        grip.line(to: NSPoint(x: bounds.midX - 2, y: bounds.midY + 10))
+        grip.stroke()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        previousDragX = event.locationInWindow.x
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let previousDragX else { return }
+        let currentX = event.locationInWindow.x
+        resize?(currentX - previousDragX)
+        self.previousDragX = currentX
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        previousDragX = nil
+    }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 123: resize?(-20)
+        case 124: resize?(20)
+        default: super.keyDown(with: event)
+        }
+    }
+
+    override func accessibilityPerformIncrement() -> Bool {
+        resize?(20)
+        return true
+    }
+
+    override func accessibilityPerformDecrement() -> Bool {
+        resize?(-20)
+        return true
+    }
 }

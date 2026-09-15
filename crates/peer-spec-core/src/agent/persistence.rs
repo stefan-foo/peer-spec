@@ -5,33 +5,25 @@ use super::{
 };
 use crate::{WorkbenchError, storage::Store};
 use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::BTreeMap;
+use std::io::Write;
 
-pub(crate) fn upgrade(store: &Store) -> Result<(), WorkbenchError> {
-    let transaction = store.connection.unchecked_transaction()?;
-    transaction.execute_batch("CREATE TABLE agent_settings (id INTEGER PRIMARY KEY CHECK(id=1), configuration TEXT NOT NULL);
+const SETTINGS_FILE: &str = "settings.toml";
+
+pub(crate) const SCHEMA: &str = "
+CREATE TABLE agent_settings (id INTEGER PRIMARY KEY CHECK(id=1), configuration TEXT NOT NULL);
     CREATE TABLE agent_contexts (conversation_id TEXT PRIMARY KEY REFERENCES conversations(id), context_id TEXT NOT NULL, provider_thread_id TEXT);
     CREATE TABLE agent_runs (ordinal INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, conversation_id TEXT NOT NULL REFERENCES conversations(id), snapshot TEXT NOT NULL);
     CREATE INDEX agent_runs_conversation ON agent_runs(conversation_id,ordinal);
     CREATE TABLE agent_captures (run_id TEXT PRIMARY KEY, manifest TEXT NOT NULL,digest TEXT NOT NULL);
-    CREATE TABLE agent_answers (run_id TEXT NOT NULL REFERENCES agent_runs(id),request_id TEXT NOT NULL,answers TEXT NOT NULL,PRIMARY KEY(run_id,request_id));")?;
-    transaction.pragma_update(None, "user_version", 8)?;
-    transaction.commit()?;
-    Ok(())
-}
-/// v11 retains immutable admission input separately from published source captures.
-pub(crate) fn upgrade_admissions(store: &Store) -> Result<(), WorkbenchError> {
-    let transaction = store.connection.unchecked_transaction()?;
-    transaction.execute_batch("CREATE TABLE agent_admissions (
+    CREATE TABLE agent_answers (run_id TEXT NOT NULL REFERENCES agent_runs(id),request_id TEXT NOT NULL,answers TEXT NOT NULL,admission_id TEXT,delivery TEXT NOT NULL DEFAULT 'queued',message_id TEXT,PRIMARY KEY(run_id,request_id));
+    CREATE TABLE agent_admissions (
         run_id TEXT PRIMARY KEY REFERENCES agent_runs(id), input TEXT NOT NULL, digest TEXT NOT NULL);
-        CREATE TABLE agent_reservations (
+    CREATE TABLE agent_reservations (
         run_id TEXT PRIMARY KEY REFERENCES agent_runs(id), conversation_id TEXT NOT NULL UNIQUE REFERENCES conversations(id),
         specification_id TEXT NOT NULL REFERENCES specifications(id), owner_id TEXT NOT NULL,
         cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK(cancel_requested IN (0,1)));
-        CREATE INDEX agent_reservations_specification ON agent_reservations(specification_id);")?;
-    transaction.pragma_update(None, "user_version", 11)?;
-    transaction.commit()?;
-    Ok(())
-}
+CREATE INDEX agent_reservations_specification ON agent_reservations(specification_id);";
 pub(super) fn admission(
     connection: &Connection,
     run_id: &str,
@@ -75,10 +67,14 @@ pub(super) fn require_reservation(
     Ok(())
 }
 
-pub(super) fn configuration(
-    connection: &Connection,
-) -> Result<Option<AgentConfiguration>, WorkbenchError> {
-    connection
+/// Reads the user-editable provider section before falling back to the legacy local database.
+pub(super) fn configuration(store: &Store) -> Result<Option<AgentConfiguration>, WorkbenchError> {
+    let path = store.directory.join(SETTINGS_FILE);
+    if path.try_exists()? {
+        return parse_configuration(&std::fs::read_to_string(path)?).map(Some);
+    }
+    store
+        .connection
         .query_row(
             "SELECT configuration FROM agent_settings WHERE id=1",
             [],
@@ -87,6 +83,99 @@ pub(super) fn configuration(
         .optional()?
         .map(|value| serde_json::from_str(&value).map_err(Into::into))
         .transpose()
+}
+
+/// Atomically writes only personal provider choices; review and source records remain in SQLite.
+pub(super) fn save_configuration(
+    store: &Store,
+    configuration: &AgentConfiguration,
+) -> Result<(), WorkbenchError> {
+    let body = format!(
+        "# Peer Spec user settings. Other sections may be added without changing provider settings.\n\n[provider]\nexecutable_path = {}\nmodel = {}\nreasoning_effort = {}\nmcp_servers_enabled = {}\nplugins_enabled = {}\nskills_enabled = {}\ndebug_diagnostics = {}\n",
+        serde_json::to_string(&configuration.executable_path)?,
+        serde_json::to_string(&configuration.model)?,
+        serde_json::to_string(&configuration.reasoning_effort)?,
+        configuration.mcp_servers_enabled,
+        configuration.plugins_enabled,
+        configuration.skills_enabled,
+        configuration.debug_diagnostics,
+    );
+    let path = store.directory.join(SETTINGS_FILE);
+    let staged = store
+        .directory
+        .join(format!(".settings-{}.toml", uuid::Uuid::new_v4()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&staged)?;
+    file.write_all(body.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&staged, &path)?;
+    std::fs::File::open(&store.directory)?.sync_all()?;
+    Ok(())
+}
+
+fn parse_configuration(source: &str) -> Result<AgentConfiguration, WorkbenchError> {
+    let mut provider = false;
+    let mut values = BTreeMap::new();
+    for raw in source.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            provider = line == "[provider]";
+            continue;
+        }
+        if !provider {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            return Err(WorkbenchError::InvalidInput(
+                "Invalid provider setting in settings.toml.".into(),
+            ));
+        };
+        if values.insert(key.trim(), value.trim()).is_some() {
+            return Err(WorkbenchError::InvalidInput(
+                "Duplicate provider setting in settings.toml.".into(),
+            ));
+        }
+    }
+    let string = |name| {
+        values
+            .get(name)
+            .ok_or_else(|| {
+                WorkbenchError::InvalidInput("Missing provider setting in settings.toml.".into())
+            })
+            .and_then(|value| serde_json::from_str(value).map_err(Into::into))
+    };
+    let boolean = |name| {
+        values
+            .get(name)
+            .ok_or_else(|| {
+                WorkbenchError::InvalidInput("Missing provider setting in settings.toml.".into())
+            })
+            .and_then(|value| {
+                value.parse::<bool>().map_err(|_| {
+                    WorkbenchError::InvalidInput(
+                        "Invalid provider setting in settings.toml.".into(),
+                    )
+                })
+            })
+    };
+    Ok(AgentConfiguration {
+        executable_path: string("executable_path")?,
+        model: string("model")?,
+        reasoning_effort: string("reasoning_effort")?,
+        mcp_servers_enabled: boolean("mcp_servers_enabled")?,
+        plugins_enabled: boolean("plugins_enabled")?,
+        skills_enabled: boolean("skills_enabled")?,
+        debug_diagnostics: if values.contains_key("debug_diagnostics") {
+            boolean("debug_diagnostics")?
+        } else {
+            false
+        },
+    })
 }
 pub(super) fn load(connection: &Connection, id: &str) -> Result<Option<AgentRun>, WorkbenchError> {
     connection
@@ -108,6 +197,8 @@ pub(super) fn save(connection: &Connection, run: &AgentRun) -> Result<(), Workbe
         params![run.run_id, serde_json::to_string(run)?],
     )?;
     if !run.status.is_active() {
+        super::steering::finish(connection, &run.run_id)?;
+        super::questions::finish(connection, &run.run_id)?;
         connection.execute(
             "DELETE FROM agent_reservations WHERE run_id=?1",
             [&run.run_id],
@@ -151,4 +242,52 @@ pub(crate) fn recover(store: &Store) -> Result<(), WorkbenchError> {
     }
     transaction.commit()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_settings_toml_round_trips_and_is_authoritative() {
+        let directory =
+            std::env::temp_dir().join(format!("peer-settings-{}", uuid::Uuid::new_v4()));
+        let store = Store::open(&directory).unwrap();
+        let expected = AgentConfiguration {
+            executable_path: "/Applications/Codex.app/Contents/Resources/codex".into(),
+            model: "gpt-6-astra".into(),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: false,
+            plugins_enabled: true,
+            skills_enabled: false,
+            debug_diagnostics: true,
+        };
+        save_configuration(&store, &expected).unwrap();
+        assert_eq!(configuration(&store).unwrap(), Some(expected));
+        let source = std::fs::read_to_string(directory.join(SETTINGS_FILE)).unwrap();
+        assert!(source.contains("[provider]"));
+        assert!(source.contains("mcp_servers_enabled = false"));
+        assert!(source.contains("debug_diagnostics = true"));
+        let legacy = source.replace("debug_diagnostics = true\n", "");
+        assert!(!parse_configuration(&legacy).unwrap().debug_diagnostics);
+        assert!(
+            parse_configuration(
+                &source.replace("debug_diagnostics = true", "debug_diagnostics = invalid")
+            )
+            .is_err()
+        );
+        drop(store);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn saved_json_before_capability_switches_keeps_all_capabilities_enabled() {
+        let configuration: AgentConfiguration = serde_json::from_str(
+            r#"{"executable_path":"/fixture/provider","model":"fixture","reasoning_effort":"high"}"#,
+        ).unwrap();
+        assert!(configuration.mcp_servers_enabled);
+        assert!(configuration.plugins_enabled);
+        assert!(configuration.skills_enabled);
+        assert!(!configuration.debug_diagnostics);
+    }
 }

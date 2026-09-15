@@ -1,7 +1,7 @@
 //! Provider durability and explicit real-account acceptance through the production command boundary.
 use peer_spec_core::{
     Workbench,
-    agent::{AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus},
+    agent::{AgentActionIntent, AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus},
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -58,10 +58,35 @@ impl Fixture {
                 executable_path: "/missing/codex".into(),
                 model: "gpt-6-astra".into(),
                 reasoning_effort: "low".into(),
+                mcp_servers_enabled: true,
+                plugins_enabled: true,
+                skills_enabled: true,
+                debug_diagnostics: false,
             })
             .unwrap()],
         )
         .unwrap();
+    }
+    fn begin_answer(
+        &self,
+        conversation_id: &str,
+        run_id: &str,
+        expected_message_version: i64,
+    ) -> Result<AgentRun, peer_spec_core::WorkbenchError> {
+        let trigger = self
+            .app
+            .latest_human_message(conversation_id)?
+            .ok_or_else(|| {
+                peer_spec_core::WorkbenchError::InvalidInput("Fixture has no human message.".into())
+            })?;
+        self.app.begin_agent_action(
+            conversation_id,
+            run_id,
+            expected_message_version,
+            &trigger.id,
+            AgentActionIntent::Answer,
+            None,
+        )
     }
     fn await_run(&self, run_id: &str) -> AgentRun {
         let deadline = Instant::now() + Duration::from_secs(180);
@@ -90,7 +115,7 @@ fn unavailable_provider_retains_exact_capture_and_idempotent_run_without_an_answ
     f.inject_configuration();
     let conversation = f.submit(None, "Inspect the captured fixture");
     let run_id = id();
-    let run = f.app.begin_ask(&conversation, &run_id, 1).unwrap();
+    let run = f.begin_answer(&conversation, &run_id, 1).unwrap();
     assert_eq!(run.status, AgentRunStatus::Preparing);
     assert_eq!(run.capture, AgentCaptureState::Pending);
     let result = f.await_run(&run_id);
@@ -108,10 +133,10 @@ fn unavailable_provider_retains_exact_capture_and_idempotent_run_without_an_answ
         .contains("APRICOT-791")
     );
     assert_eq!(
-        f.app.begin_ask(&conversation, &run_id, 1).unwrap().capture,
+        f.begin_answer(&conversation, &run_id, 1).unwrap().capture,
         result.capture
     );
-    assert!(f.app.begin_ask(&conversation, &run_id, 2).is_err());
+    assert!(f.begin_answer(&conversation, &run_id, 2).is_err());
 }
 #[test]
 fn restart_marks_unfinished_run_interrupted_without_starting_provider() {
@@ -119,7 +144,7 @@ fn restart_marks_unfinished_run_interrupted_without_starting_provider() {
     f.inject_configuration();
     let conversation = f.submit(None, "Question");
     let run_id = id();
-    f.app.begin_ask(&conversation, &run_id, 1).unwrap();
+    f.begin_answer(&conversation, &run_id, 1).unwrap();
     let mut run = f.await_run(&run_id);
     run.status = AgentRunStatus::Running;
     let db = rusqlite::Connection::open(f.root.join("state/workbench.sqlite")).unwrap();
@@ -151,7 +176,7 @@ fn failed_capture_retains_admission_and_only_a_new_request_captures_current_byte
         .unwrap()
         .set_len(20 * 1024 * 1024 + 1)
         .unwrap();
-    let admitted = f.app.begin_ask(&conversation, &run_id, 1).unwrap();
+    let admitted = f.begin_answer(&conversation, &run_id, 1).unwrap();
     assert_eq!(admitted.capture, AgentCaptureState::Pending);
     let failed = f.await_run(&run_id);
     assert_eq!(failed.status, AgentRunStatus::Failed);
@@ -162,12 +187,12 @@ fn failed_capture_retains_admission_and_only_a_new_request_captures_current_byte
     std::fs::remove_file(oversized_path).unwrap();
     std::fs::write(f.root.join("spec/README.md"), "# Repaired source\n").unwrap();
 
-    let retry = f.app.begin_ask(&conversation, &run_id, 1).unwrap();
+    let retry = f.begin_answer(&conversation, &run_id, 1).unwrap();
     assert_eq!(retry.status, AgentRunStatus::Failed);
     assert_eq!(retry.capture, AgentCaptureState::Pending);
     assert!(!run_root.exists());
     let new_id = id();
-    f.app.begin_ask(&conversation, &new_id, 1).unwrap();
+    f.begin_answer(&conversation, &new_id, 1).unwrap();
     let fresh = f.await_run(&new_id);
     assert_eq!(fresh.status, AgentRunStatus::Failed);
     assert!(matches!(fresh.capture, AgentCaptureState::Ready { .. }));
@@ -192,7 +217,7 @@ fn failed_admission_rolls_back_capture_and_context_then_reconciles_same_request(
          BEGIN SELECT RAISE(ABORT, 'injected run admission failure'); END;",
     )
     .unwrap();
-    assert!(f.app.begin_ask(&conversation, &run_id, 1).is_err());
+    assert!(f.begin_answer(&conversation, &run_id, 1).is_err());
     for table in [
         "agent_runs",
         "agent_captures",
@@ -219,7 +244,7 @@ fn failed_admission_rolls_back_capture_and_context_then_reconciles_same_request(
     db.execute_batch("DROP TRIGGER reject_agent_run").unwrap();
     std::fs::write(f.root.join("spec/README.md"), "# Current retry input\n").unwrap();
 
-    let run = f.app.begin_ask(&conversation, &run_id, 1).unwrap();
+    let run = f.begin_answer(&conversation, &run_id, 1).unwrap();
     let terminal = f.await_run(&run_id);
     assert_eq!(terminal.status, AgentRunStatus::Failed);
     assert!(!run_root.join("interrupted-preparation").exists());
@@ -239,8 +264,7 @@ fn failed_admission_rolls_back_capture_and_context_then_reconciles_same_request(
         manifest
     );
     assert_eq!(
-        f.app
-            .begin_ask(&conversation, &run_id, 1)
+        f.begin_answer(&conversation, &run_id, 1)
             .unwrap()
             .context_id,
         run.context_id
@@ -259,6 +283,10 @@ fn real_codex_ask_and_followup_keep_conversation_capture_and_authorship() {
             executable_path: setup.executable_path,
             model: "gpt-6-astra".into(),
             reasoning_effort: "low".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
         })
         .unwrap();
     let conversation=f.submit(None,"Read the captured README.md using Python through your sandboxed shell. Reply with its exact fixture sentinel and the number of letters in APRICOT. Make no changes.");
@@ -365,12 +393,16 @@ fn real_luna_max_ask_completes_after_provider_setup() {
             executable_path: setup.executable_path,
             model: "gpt-5.6-luna".into(),
             reasoning_effort: "max".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
         })
         .unwrap();
     let before = std::fs::read(f.root.join("spec/README.md")).unwrap();
     let conversation = f.submit(None, "Read the captured README.md with your sandboxed shell and reply with its exact fixture sentinel. Do not propose or make changes.");
     let run_id = id();
-    f.app.begin_ask(&conversation, &run_id, 1).unwrap();
+    f.begin_answer(&conversation, &run_id, 1).unwrap();
     let run = f.await_run(&run_id);
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
     assert_eq!(run.effective_model.as_deref(), Some("gpt-5.6-luna"));
@@ -392,7 +424,7 @@ fn oversized_capture_and_closed_project_refuse_provider_start() {
     let conversation = f.submit(None, "Inspect this specification");
     let oversized = std::fs::File::create(f.root.join("spec/large.bin")).unwrap();
     oversized.set_len(200 * 1024 * 1024 + 1).unwrap();
-    let run = f.app.begin_ask(&conversation, &id(), 1).unwrap();
+    let run = f.begin_answer(&conversation, &id(), 1).unwrap();
     let failed = f.await_run(&run.run_id);
     assert_eq!(failed.status, AgentRunStatus::Failed);
     assert_eq!(failed.capture, AgentCaptureState::Pending);
@@ -427,7 +459,7 @@ fn oversized_capture_and_closed_project_refuse_provider_start() {
         .remove_project(&project.id, project.catalog_generation)
         .unwrap();
     assert!(matches!(
-        f.app.begin_ask(&receipt.conversation_id, &id(), 1),
+        f.begin_answer(&receipt.conversation_id, &id(), 1),
         Err(peer_spec_core::WorkbenchError::Conflict(_))
     ));
     assert!(
@@ -454,6 +486,10 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
             executable_path: setup.executable_path,
             model: "gpt-6-astra".into(),
             reasoning_effort: "low".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
         })
         .unwrap();
 
@@ -503,7 +539,7 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
     );
 
     let first_run_id = id();
-    f.app.begin_ask(&conversation, &first_run_id, 1).unwrap();
+    f.begin_answer(&conversation, &first_run_id, 1).unwrap();
     let first_run = f.await_run(&first_run_id);
     assert_eq!(
         first_run.status,
@@ -586,8 +622,7 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
         .read_conversation(&conversation)
         .unwrap()
         .message_version;
-    f.app
-        .begin_ask(&conversation, &second_run_id, version)
+    f.begin_answer(&conversation, &second_run_id, version)
         .unwrap();
     let second_run = f.await_run(&second_run_id);
     assert_eq!(
@@ -667,23 +702,6 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
 }
 
 #[test]
-fn legacy_instruction_selection_is_ignored_without_losing_model_settings() {
-    let f = Fixture::new();
-    let db = rusqlite::Connection::open(f.root.join("state/workbench.sqlite")).unwrap();
-    db.execute("INSERT INTO agent_settings(id,configuration) VALUES(1,?1)",
-        [r#"{"executable_path":"/missing/codex","model":"gpt-6-astra","reasoning_effort":"low","include_global_instructions":false}"#]).unwrap();
-    let configuration = f.app.agent_configuration().unwrap().unwrap();
-    assert_eq!(configuration.model, "gpt-6-astra");
-    assert!(
-        !serde_json::to_value(configuration)
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .contains_key("include_global_instructions")
-    );
-}
-
-#[test]
 #[ignore = "Explicit real-account acceptance of repository reads and automatic nested instructions"]
 fn real_codex_reads_repository_and_loads_nested_instructions() {
     let f = Fixture::new();
@@ -709,11 +727,15 @@ fn real_codex_reads_repository_and_loads_nested_instructions() {
             executable_path: setup.executable_path,
             model: "gpt-6-astra".into(),
             reasoning_effort: "low".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
         })
         .unwrap();
     let conversation = f.submit(None, "Repository verification: inspect ../src/uncommitted.txt with Python through the sandboxed shell and report its exact contents and the root and nested instruction markers. Do not modify any files or run an implementation skill.");
     let run_id = id();
-    f.app.begin_ask(&conversation, &run_id, 1).unwrap();
+    f.begin_answer(&conversation, &run_id, 1).unwrap();
     let run = f.await_run(&run_id);
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
     let messages = f.app.list_messages(&conversation, 0).unwrap();
@@ -734,4 +756,152 @@ fn real_codex_reads_repository_and_loads_nested_instructions() {
         std::fs::read_to_string(f.root.join("src/uncommitted.txt")).unwrap(),
         code_token
     );
+}
+
+#[test]
+#[ignore = "Explicit real-account acceptance: one Astra turn with regular/async question tools and steering"]
+fn real_codex_questions_and_explicit_steering() {
+    use peer_spec_core::agent::{AgentAnswer, AgentSteeringStatus};
+    let f = Fixture::new();
+    let setup = f.app.discover_agent().unwrap();
+    assert!(setup.available, "{:?}", setup.diagnostic);
+    f.app
+        .configure_agent(AgentConfiguration {
+            executable_path: setup.executable_path,
+            model: "gpt-6-astra".into(),
+            reasoning_effort: "low".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        })
+        .unwrap();
+    let conversation = f.submit(None, "This is an explicit acceptance test of your native question tools. Make no file changes. First call request_user_input (the regular question tool; its blocking behavior is determined by the current mode) with one question id sync_choice and options SYNC-APRICOT and SYNC-PEAR. After the user answers, call request_user_input_async (nonblocking) with one question id async_choice and options ASYNC-PLUM and ASYNC-PEACH. Do not emulate either call in prose. While the asynchronous question is pending continue independent work: read the fixture README and wait briefly using a shell sleep of 15 seconds, so the test client can answer and send steering. Once you receive the explicit steering message, finish with the selected sync and async answer strings, the fixture sentinel, and the exact steering marker. If either native tool is unavailable, state that honestly and finish; do not imitate a tool call.");
+    let run_id = id();
+    f.begin_answer(&conversation, &run_id, 1).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut observed = std::collections::HashSet::new();
+    let mut saw_blocking = false;
+    let mut saw_async = false;
+    let mut saw_regular_question = false;
+    let mut saw_async_message = false;
+    let mut answered_async_choice = false;
+    let steering_id = id();
+    let steering_marker = format!("STEER-{}", id());
+    let mut steered = false;
+    loop {
+        let run = f.app.agent_run(&run_id).unwrap();
+        let drafts = f.app.list_agent_question_drafts(&run_id).unwrap();
+        for draft in drafts {
+            if !draft.is_live || !observed.insert(draft.request.request_id.clone()) {
+                continue;
+            }
+            eprintln!("live question: {:?}", draft.request);
+            saw_regular_question |= !draft.request.is_async_message;
+            saw_async_message |= draft.request.is_async_message;
+            assert_eq!(draft.request.questions.len(), 1);
+            assert_eq!(draft.request.questions[0].options.len(), 2);
+            if draft.request.is_blocking {
+                saw_blocking = true;
+            } else {
+                saw_async = true;
+            }
+            let question = &draft.request.questions[0];
+            let expected = if question
+                .options
+                .iter()
+                .any(|option| option.label == "ASYNC-PLUM")
+            {
+                answered_async_choice = true;
+                "ASYNC-PLUM"
+            } else if question
+                .options
+                .iter()
+                .any(|option| option.label == "SYNC-APRICOT")
+            {
+                "SYNC-APRICOT"
+            } else {
+                panic!("Unexpected fixture options: {:?}", draft.request);
+            };
+            assert!(
+                question
+                    .options
+                    .iter()
+                    .any(|option| option.label == expected),
+                "expected option {expected}; actual request={:?}",
+                draft.request
+            );
+            let saved = f
+                .app
+                .save_agent_question_draft(
+                    &run_id,
+                    &draft.request.request_id,
+                    draft.revision,
+                    vec![AgentAnswer {
+                        question_id: question.id.clone(),
+                        answers: vec![expected.into()],
+                    }],
+                )
+                .unwrap();
+            f.app
+                .answer_agent_questions(&run_id, &draft.request.request_id, saved.revision)
+                .unwrap();
+        }
+        if answered_async_choice && !steered && run.status == AgentRunStatus::Running {
+            f.submit(Some(&conversation), &format!("Explicit steering: finish your acceptance answer now after incorporating both question answers. Include this exact marker: {steering_marker}."));
+            let message = f.app.latest_human_message(&conversation).unwrap().unwrap();
+            f.app
+                .steer_agent(&run_id, &steering_id, &message.id, message.version)
+                .unwrap();
+            steered = true;
+        }
+        if !run.status.is_active() {
+            let messages = f.app.list_messages(&conversation, 0).unwrap();
+            let final_text = messages
+                .last()
+                .map(|message| message.body.as_str())
+                .unwrap_or("");
+            assert_eq!(
+                run.status,
+                AgentRunStatus::Completed,
+                "{:?}; final={final_text}",
+                run.error
+            );
+            assert!(
+                steered,
+                "missing real protocol behavior: blocking={saw_blocking} async={saw_async} steering={steered}; final={final_text}"
+            );
+            let receipt = f.app.agent_steering(&steering_id).unwrap().unwrap();
+            assert_eq!(
+                receipt.status,
+                AgentSteeringStatus::Delivered,
+                "{:?}",
+                receipt.detail
+            );
+            for marker in [
+                "SYNC-APRICOT",
+                "ASYNC-PLUM",
+                "APRICOT-791",
+                &steering_marker,
+            ] {
+                assert!(
+                    final_text.contains(marker),
+                    "missing {marker}; final={final_text}"
+                );
+            }
+            eprintln!(
+                "Real answers and steering validated; blocking={saw_blocking} async={saw_async}"
+            );
+            assert!(
+                saw_regular_question && saw_async_message,
+                "real answers and steering passed but regular and true async question tools were not both observed"
+            );
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "real question/steering turn timed out: blocking={saw_blocking} async={saw_async} steering={steered}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
