@@ -6,7 +6,8 @@ import SwiftUI
 @MainActor
 struct ExternalFileOpenButton: View {
     let fileURL: URL
-    @AppStorage("externalFileApplicationPath") private var applicationPath = ""
+    @ObservedObject var model: WorkbenchViewModel
+    private var applicationPath: String { model.externalApplicationPath }
     @State private var failure: String?
 
     private var preferredApplication: URL? {
@@ -30,10 +31,10 @@ struct ExternalFileOpenButton: View {
 
     var body: some View {
         Menu {
-            Button("Default Application") { applicationPath = "" }
+            Button("Default Application") { model.savePreferences(externalApplicationPath: "") }
             Divider()
             ForEach(applications, id: \.self) { application in
-                Button { applicationPath = application.path } label: {
+                Button { model.savePreferences(externalApplicationPath: application.path) } label: {
                     Label {
                         Text(applicationName(application))
                     } icon: {
@@ -44,7 +45,7 @@ struct ExternalFileOpenButton: View {
             Button("Other Application…") { chooseApplication() }
             Divider()
             if let finder = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder") {
-                Button("Finder", systemImage: "folder") { applicationPath = finder.path }
+                Button("Finder", systemImage: "folder") { model.savePreferences(externalApplicationPath: finder.path) }
             }
         } label: {
             Label {
@@ -61,6 +62,7 @@ struct ExternalFileOpenButton: View {
             open(using: preferredApplication)
         }
         .fixedSize()
+        .disabled(!model.preferencesLoaded || model.isSavingPreferences)
         .help(preferredApplication.map { "Open in \(applicationName($0))" } ?? "Open in the default application")
         .accessibilityIdentifier("open-file-externally")
         .alert("Unable to Open File", isPresented: Binding(
@@ -78,20 +80,9 @@ struct ExternalFileOpenButton: View {
 
     /// Opens the captured file only on the primary action; destination selection is persisted separately.
     private func open(using application: URL?) {
-        if let application, Bundle(url: application)?.bundleIdentifier == "com.apple.finder" {
-            NSWorkspace.shared.activateFileViewerSelecting([fileURL])
-            return
-        }
-        let configuration = NSWorkspace.OpenConfiguration()
         Task { @MainActor in
             do {
-                if let application {
-                    _ = try await NSWorkspace.shared.open(
-                        [fileURL], withApplicationAt: application, configuration: configuration
-                    )
-                } else {
-                    _ = try await NSWorkspace.shared.open(fileURL, configuration: configuration)
-                }
+                try await ExternalEditor.open(fileURL: fileURL, applicationPath: application?.path ?? "")
             } catch {
                 failure = "\(fileURL.lastPathComponent): \(error.localizedDescription)"
             }
@@ -107,6 +98,6 @@ struct ExternalFileOpenButton: View {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let application = panel.url else { return }
-        applicationPath = application.path
+        model.savePreferences(externalApplicationPath: application.path)
     }
 }

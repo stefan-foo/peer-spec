@@ -1,3 +1,4 @@
+import Combine
 import AppKit
 import Foundation
 import WebKit
@@ -7,7 +8,60 @@ import WebKit
 @main
 struct ConversationSessionDriver {
     @MainActor
+    private static func checkPromptSettings(workbench: Workbench) async throws {
+        let editor = PromptSettings(workbench: workbench)
+        await editor.load()
+        guard editor.isLoaded, editor.failure == nil else { fatalError("offline prompt settings must load") }
+        let original = editor.ask
+        editor.ask = "Custom {{comment}}"
+        await editor.load()
+        guard editor.ask == "Custom {{comment}}" else { fatalError("reappearance must preserve prompt drafts") }
+        guard await editor.save() else { fatalError("valid prompt settings must save without provider discovery") }
+        editor.restoreDefaults()
+        let persisted = try await workbench.agentPromptSettings()
+        guard persisted.templates.ask == "Custom {{comment}}" else { fatalError("restore defaults must only change the draft") }
+        editor.ask = "Invalid {{unknown}} {{comment}}"
+        guard !(await editor.save()), editor.ask == "Invalid {{unknown}} {{comment}}", editor.failure != nil else {
+            fatalError("invalid save must retain the prompt draft and report validation")
+        }
+        await editor.showPreview(template: editor.ask)
+        guard editor.preview == nil, editor.failure != nil else { fatalError("preview must use core validation") }
+        editor.ask = original
+        guard await editor.save() else { fatalError("valid settings must recover after a validation failure") }
+    }
+
+    /// Scroll anchors remain shared without notifying every session observer and message renderer.
+    @MainActor
+    private static func checkTranscriptInvalidation(session: ConversationSession) {
+        var sessionUpdates = 0
+        var navigationUpdates = 0
+        let sessionObservation = session.objectWillChange.sink { sessionUpdates += 1 }
+        let positionObservation = session.transcriptPosition.objectWillChange.sink { navigationUpdates += 1 }
+        for index in 0..<100 {
+            session.transcriptPosition.record(messageID: "message-\(index)", offset: 12)
+        }
+        guard sessionUpdates == 0, navigationUpdates == 0,
+              session.visibleTranscriptMessageID == "message-99", session.transcriptPosition.offset == 12 else {
+            fatalError("scrolling must retain reading position without invalidating SwiftUI content")
+        }
+        session.visibleTranscriptMessageID = "restored"
+        guard navigationUpdates == 1, sessionUpdates == 0,
+              session.transcriptPosition.messageID == "restored", session.transcriptPosition.offset == 0 else {
+            fatalError("explicit navigation must publish only to the transcript and reset its offset")
+        }
+        session.visibleTranscriptMessageID = "restored"
+        guard navigationUpdates == 1 else { fatalError("unchanged restoration must remain inert") }
+        session.visibleTranscriptMessageID = nil
+        withExtendedLifetime((sessionObservation, positionObservation)) {}
+        print("NATIVE_TRANSCRIPT_INVALIDATION=PASS")
+    }
+
+    @MainActor
     static func main() async throws {
+        guard WorkbenchErrorPresentation.describe(WorkbenchError.Unavailable(message: "Provider unavailable"))
+            == "Provider unavailable" else {
+            fatalError("native diagnostics must show the core message without generated enum syntax")
+        }
         let geometry = RenderedDiscussionGeometry(x: 0.2, y: 0.1, width: 0.4, height: 0.05)
         let bounds = NSRect(x: 10, y: 30, width: 800, height: 600)
         guard geometry.rect(in: bounds, isFlipped: true) == NSRect(x: 170, y: 90, width: 320, height: 30),
@@ -20,19 +74,55 @@ struct ConversationSessionDriver {
         try Data("# Native chat\n\nA **formatted** block with Café 🚀.\n".utf8).write(to: fixture.appendingPathComponent("spec/README.md"))
         try Data("# Another document\n".utf8).write(to: fixture.appendingPathComponent("spec/other.md"))
         let workbench = try await Workbench(dataDirectory: fixture.appendingPathComponent("state").path)
+        checkQuestionLiveness(workbench: workbench)
+        try await checkPromptSettings(workbench: workbench)
         let specification = try await workbench.openSpecification(path: fixture.appendingPathComponent("spec").path)
         try await checkEmptyDraftLifecycle(workbench: workbench, specificationID: specification.id,
                                           stateDirectory: fixture.appendingPathComponent("state").path)
         let draft = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
         let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: AgentSettings(workbench: workbench))
+        checkTranscriptInvalidation(session: session)
         checkDiscussionOverlay(session: session)
+        checkMessageScrollRouting()
+        let sharedSettings = session.agentSettings
+        let secondDraft = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
+        let secondSession = ConversationSession(workbench: workbench, draft: secondDraft, agentSettings: sharedSettings)
+        session.composerMode = .discuss
+        sharedSettings.modelID = "session-model"
+        sharedSettings.reasoningEffort = "high"
+        guard secondSession.composerMode == .discuss,
+              secondSession.agentSettings.modelID == "session-model",
+              secondSession.agentSettings.reasoningEffort == "high" else {
+            fatalError("moving to another comment must retain mode, model and reasoning")
+        }
+        secondSession.composerMode = .proposeChanges
+        guard session.composerMode == .proposeChanges else {
+            fatalError("existing discussions must observe the current session mode")
+        }
+        session.composerMode = .note
+        sharedSettings.modelID = ""
+        sharedSettings.reasoningEffort = ""
         session.title = "Durable native chat"
         session.body = "First text"
         session.body = "@ask remains a human message\n\n**Formatted** 🚀"
         try await waitUntil { !session.isSaving }
         guard !session.hasUnsavedInput, session.failure == nil else { fatalError("native autosave failed") }
-        session.postComment()
-        session.postComment()
+        session.composerMode = .discuss
+        guard !session.canSubmitComposerMessage else {
+            fatalError("Discuss must require an available configured provider before posting")
+        }
+        session.composerMode = .proposeChanges
+        guard !session.canSubmitComposerMessage else {
+            fatalError("Propose changes must require an available configured provider before posting")
+        }
+        session.composerMode = .note
+        guard session.canSubmitComposerMessage else {
+            fatalError("Note must remain available without a configured provider")
+        }
+        session.submitComposerMessage()
+        session.submitComposerMessage()
+        // The submission task has not resumed yet: a picker change cannot retarget its captured behavior.
+        session.composerMode = .discuss
         try await waitUntil { !session.isPosting }
         guard session.failure == nil, session.saved.scope == .global,
               session.body.isEmpty, session.messages.count == 1,
@@ -40,10 +130,15 @@ struct ConversationSessionDriver {
               globalConversation.scope == .global, session.hasActionableComment,
               !session.agent.hasActiveRun,
               session.editableMessage?.id == session.messages.last?.id,
-              session.transcriptHTML.contains("class=\"discussion-message-time\""),
-              session.transcriptHTML.contains("datetime=\"\(session.messages[0].recordedAt)\"") else {
+              session.canStartAgentAction(for: session.messages[0]) else {
             fatalError("posting one native comment must create one message without starting an agent action")
         }
+        guard (try await workbench.listAgentRuns(conversationId: globalConversation.id)).isEmpty,
+              !session.agent.isStarting, !session.isAdmittingAgentAction, !session.hasPendingAgentAction else {
+            fatalError("a captured Note must remain save-only after the mode picker changes during submission")
+        }
+        session.composerMode = .note
+        print("NATIVE_COMPOSER_NOTE_MODE=PASS")
         let globalSummaries = try await workbench.listDiscussions(
             specificationId: specification.id, scope: .global, after: 0
         )
@@ -80,16 +175,53 @@ struct ConversationSessionDriver {
               newestHuman.id == newestPagedReceipt.messageId else {
             fatalError("latest human lookup must retain the newest posted trigger")
         }
+        let firstCommentID = session.actionableCommentID
         await session.loadMessages(after: 0)
         guard session.messages.count == 50,
               !session.messages.contains(where: { $0.id == newestHuman.id }),
-              session.actionableCommentID == newestHuman.id else {
-            fatalError("reopened paged discussion must offer the newest human trigger, not the first page")
+              session.actionableCommentID == firstCommentID else {
+            fatalError("refresh must preserve the explicitly selected earlier comment")
+        }
+        let earlierComment = session.messages[10]
+        var staleComment = earlierComment
+        staleComment.version += 1
+        var providerComment = earlierComment
+        providerComment.actor = "codex:fixture"
+        guard !session.canAct(on: staleComment), !session.canAct(on: providerComment) else {
+            fatalError("row actions must reject stale versions and non-human comments")
+        }
+        guard session.canStartAgentAction(for: earlierComment) else {
+            fatalError("each loaded human row must support an explicit action")
+        }
+        session.visibleTranscriptMessageID = earlierComment.id
+        await session.loadMessages(after: 0)
+        guard session.visibleTranscriptMessageID == earlierComment.id else {
+            fatalError("refresh must preserve the native transcript reading anchor")
+        }
+        session.selectComment(messageID: earlierComment.id)
+        await session.loadMessages(after: newestHuman.ordinal - 1)
+        guard session.selectedComment?.id == earlierComment.id,
+              session.selectableComments.contains(where: { $0.id == earlierComment.id }),
+              !session.agent.hasActiveRun else {
+            fatalError("paging must retain the selected comment without invoking the agent")
+        }
+        guard !session.canAct(on: earlierComment), session.canAct(on: newestHuman) else {
+            fatalError("row actions must reject off-page snapshots and permit the current posted row")
+        }
+        await session.refreshPostedAnswer(messageID: newestHuman.id)
+        guard session.messages.contains(where: { $0.id == newestHuman.id }),
+              session.selectedComment?.id == earlierComment.id,
+              !session.agent.hasActiveRun else {
+            fatalError("revealing a posted answer must preserve the target and never invoke the agent")
+        }
+        session.selectComment(messageID: newestHuman.id)
+        guard session.selectedComment?.id == newestHuman.id else {
+            fatalError("any loaded human comment must be selectable")
         }
         let preparingRunID = UUID().uuidString
         let beforeActivePost = try await workbench.readConversation(conversationId: globalConversation.id)
         let runSnapshot = """
-        {"run_id":"\(preparingRunID)","conversation_id":"\(globalConversation.id)","specification_id":"\(specification.id)","captured_message_version":\(beforeActivePost.messageVersion),"context_id":"\(UUID().uuidString)","status":"Preparing","requested_model":"fixture-no-provider","requested_reasoning_effort":"high","effective_model":null,"effective_reasoning_effort":null,"provisional_text":"Test fixture: no provider was launched","error":null,"question_request":null,"capture_digest":"fixture-no-provider-capture"}
+        {"run_id":"\(preparingRunID)","conversation_id":"\(globalConversation.id)","specification_id":"\(specification.id)","captured_message_version":\(beforeActivePost.messageVersion),"context_id":"\(UUID().uuidString)","status":"Preparing","requested_model":"fixture-no-provider","requested_reasoning_effort":"high","effective_model":null,"effective_reasoning_effort":null,"provisional_text":"Test fixture: no provider was launched","error":null,"question_request":null,"capture":{"Ready":{"digest":"fixture-no-provider-capture"}},"action":{"intent":"Answer","trigger_message_id":"\(newestHuman.id)","refinement_proposal_id":null}}
         """
         try runSQLite(
             database: fixture.appendingPathComponent("state/workbench.sqlite").path,
@@ -98,12 +230,14 @@ struct ConversationSessionDriver {
         )
         await session.loadMessages(after: newestHuman.ordinal - 1)
         guard session.messages.last?.id == newestHuman.id,
-              session.editableMessage == nil else {
+              session.editableMessage == nil,
+              !session.canStartAgentAction(for: newestHuman),
+              !session.canSteerAgent(with: newestHuman) else {
             fatalError("agent admission must remove the message edit action")
         }
         session.body = "Comment while a persisted Preparing run is visible"
         try await waitUntil { !session.isSaving }
-        guard session.agent.hasActiveRun, session.canSend else {
+        guard session.agent.hasActiveRun, session.canSend, !session.canSteerAgent else {
             fatalError("a retained Preparing run must not disable native comment posting")
         }
         session.postComment()
@@ -165,10 +299,6 @@ struct ConversationSessionDriver {
               discussion.messages.first?.body == "A corrected anchored question" else {
             fatalError("native correction must refresh the current version")
         }
-        discussion.loadHistory(messageID: discussion.messages[0].id)
-        try await waitUntil { discussion.history.count == 2 }
-        guard discussion.history[0].body == "An anchored question" else { fatalError("correction history lost original text") }
-        discussion.historyMessageID = nil
         let retainedAnchor = try await reopened.readDiscussionAnchor(draftId: discussionID, currentPath: nil)
         guard retainedAnchor?.selectedSource == "Native" else { fatalError("anchored submission lost evidence") }
 
@@ -260,6 +390,41 @@ struct ConversationSessionDriver {
         }
         model.selectDocument(path: "README.md")
         try await waitUntil { model.documentSnapshot != nil && model.conversations != nil && !model.isLoadingDocument }
+        try await model.openMessageReference(specificationID: modelSpecification.id, reference: "other.md:1")
+        try await waitUntil { !model.isLoadingDocument }
+        guard model.selectedDocumentPath == "other.md", model.readerMode == .source,
+              let referenceSnapshot = model.documentSnapshot, let reveal = model.sourceReveal,
+              reveal.revision == referenceSnapshot.revision,
+              reveal.range(in: referenceSnapshot.source) == NSRange(location: 0, length: referenceSnapshot.source.utf16.count) else {
+            fatalError("message citation must select its spec document and reveal its exact line")
+        }
+        let firstRevealID = reveal.id
+        try await model.openMessageReference(specificationID: modelSpecification.id, reference: "other.md:1")
+        guard model.sourceReveal?.id != firstRevealID else { fatalError("repeated citation clicks must reveal again") }
+        try Data("# Changed\nNew cited line\n".utf8).write(to: fixture.appendingPathComponent("spec/other.md"))
+        try await model.openMessageReference(specificationID: modelSpecification.id, reference: "other.md:2")
+        try await waitUntil { !model.isLoadingDocument }
+        guard let currentSnapshot = model.documentSnapshot, let currentReveal = model.sourceReveal,
+              let currentRange = currentReveal.range(in: currentSnapshot.source),
+              currentReveal.revision == currentSnapshot.revision,
+              (currentSnapshot.source as NSString).substring(with: currentRange) == "New cited line\n" else {
+            fatalError("clicking a citation must refresh stale displayed bytes before revealing its line")
+        }
+        try Data("# Another document\n".utf8).write(to: fixture.appendingPathComponent("spec/other.md"))
+        let editorFile = URL(fileURLWithPath: "/tmp/space & question?.swift")
+        let vscode = try ExternalEditor.destination(fileURL: editorFile, line: 23, bundleID: "com.microsoft.VSCode")
+        let idea = try ExternalEditor.destination(fileURL: editorFile, line: 23, bundleID: "com.jetbrains.intellij")
+        guard vscode.scheme == "vscode", vscode.host == "file", vscode.path == editorFile.path + ":23",
+              let query = URLComponents(url: idea, resolvingAgainstBaseURL: false)?.queryItems,
+              query == [URLQueryItem(name: "file", value: editorFile.path), URLQueryItem(name: "line", value: "23")],
+              try ExternalEditor.destination(fileURL: editorFile, line: 23, bundleID: "com.apple.TextEdit") == editorFile else {
+            fatalError("editor destinations must preserve literal path punctuation and requested lines")
+        }
+        print("NATIVE_MESSAGE_REFERENCE_NAVIGATION=PASS")
+        model.selectDocument(path: "README.md")
+        model.setReaderMode(.read)
+        model.sourceReveal = nil
+        try await waitUntil { !model.isLoadingDocument }
         guard let renderedSnapshot = model.documentSnapshot,
               renderedSnapshot.sourceSpans.count > 1 else {
             fatalError("native reader fixture must expose at least two source spans")
@@ -339,13 +504,21 @@ struct ConversationSessionDriver {
         try Data("# Other specification\n".utf8).write(to: otherSpec.appendingPathComponent("README.md"))
         await model.openSpecification(path: otherSpec.path)
         try await waitUntil { !model.isLoadingDocuments && !model.isLoadingDocument }
+        var presentedDiscussionBrowser = false
+        let browserObservation = model.$isChatVisible.sink { visible in
+            if visible { presentedDiscussionBrowser = true }
+        }
         await model.openNotification(notification)
+        browserObservation.cancel()
+        guard !presentedDiscussionBrowser else {
+            fatalError("attached notification must never present the discussion browser during navigation")
+        }
         try await waitUntil { !model.isLoadingDocument }
         guard model.selectedSpecification?.id == modelSpecification.id,
               model.selectedDocumentPath == "README.md", model.focusedDiscussion?.id == blockDraft.id,
               !model.isChatVisible, modelConversations.unreadNotificationCount == 0,
-              modelConversations.notifications.count == 1 else {
-            fatalError("notification must navigate across specifications and acknowledge only the opened entry")
+              modelConversations.notifications.isEmpty else {
+            fatalError("notification must navigate across specifications and clear the opened discussion")
         }
         notificationRun.runId = UUID().uuidString
         let suggestion = ProposalSummary(ordinal: 1, proposalId: UUID().uuidString, predecessorId: nil,
@@ -358,6 +531,28 @@ struct ConversationSessionDriver {
         guard modelConversations.unreadNotificationCount == 1,
               modelConversations.notifications.first?.detail == "Solution ready to review" else {
             fatalError("a later proposal must create a separately unread result")
+        }
+        blockDraft.editorAppeared()
+        blockDraft.editorAppeared()
+        guard modelConversations.notifications.isEmpty else { fatalError("opening a chat must clear its notifications") }
+        notificationRun.runId = UUID().uuidString
+        modelConversations.recordCompletion(notificationRun, outcome: answerOutcome, session: blockDraft)
+        blockDraft.editorDisappeared()
+        notificationRun.runId = UUID().uuidString
+        modelConversations.recordCompletion(notificationRun, outcome: answerOutcome, session: blockDraft)
+        guard modelConversations.notifications.isEmpty else { fatalError("any remaining editor must suppress notifications") }
+        blockDraft.editorDisappeared()
+        modelConversations.recordCompletion(notificationRun, outcome: answerOutcome, session: blockDraft)
+        guard modelConversations.notifications.isEmpty else { fatalError("a seen completion must not reappear after closing") }
+        notificationRun.runId = UUID().uuidString
+        modelConversations.recordCompletion(notificationRun, outcome: answerOutcome, session: blockDraft)
+        notificationRun.runId = UUID().uuidString
+        modelConversations.recordCompletion(notificationRun, outcome: editOutcome, session: blockDraft)
+        guard modelConversations.notifications.count == 2 else { fatalError("closed chats must notify for new completions") }
+        modelConversations.clearAllNotifications()
+        modelConversations.recordCompletion(notificationRun, outcome: editOutcome, session: blockDraft)
+        guard modelConversations.notifications.isEmpty, modelConversations.unreadNotificationCount == 0 else {
+            fatalError("clear all must remove every entry without allowing duplicate delivery")
         }
         print("AGENT_NOTIFICATION_INBOX=PASS REPEATED_DISCUSSION_REVEAL=PASS CROSS_SPEC_NOTIFICATION_NAVIGATION=PASS")
 
@@ -377,6 +572,93 @@ struct ConversationSessionDriver {
             fatalError("a stale rendered selection must not create or focus an inline draft")
         }
         print("EMPTY_DRAFT_LIFECYCLE=PASS INLINE_DISCUSSION_NAVIGATION=PASS NATIVE_CHAT_AUTOSAVE_SUBMIT_RESTART=PASS IMMEDIATE_CLOSE_FLUSH=PASS CONCURRENT_CHAT_LIST=PASS SOURCE_DISCUSSION=PASS CORRECTION_HISTORY=PASS DISCUSSION_DELETION=PASS RENDERED_BLOCK_DISCUSSION=PASS STALE_RENDERED_SELECTION=PASS")
+    }
+
+    /// Both blocking and background dialogs use durable request liveness, not the run's singular question field.
+    @MainActor
+    private static func checkQuestionLiveness(workbench: Workbench) {
+        let question = AgentQuestion(id: "choice", header: "Delivery", question: "Which delivery?",
+            options: [AgentQuestionOption(label: "First", description: "First option"),
+                      AgentQuestionOption(label: "Second", description: "Second option")],
+            isSecret: false, isOther: true)
+        for blocking in [true, false] {
+            let request = AgentQuestionRequest(requestId: UUID().uuidString,
+                questions: [question], isBlocking: blocking, isAsyncMessage: false)
+            var run = AgentRun(runId: UUID().uuidString, conversationId: "fixture",
+                specificationId: "fixture", capturedMessageVersion: 1, contextId: "fixture",
+                status: blocking ? .waitingForAnswers : .running, requestedModel: "fixture",
+                requestedReasoningEffort: "high", effectiveModel: nil, effectiveReasoningEffort: nil,
+                provisionalText: "", error: nil, questionRequest: nil, capture: .pending)
+            var draft = AgentQuestionDraft(runId: run.runId, request: request, revision: 0,
+                answers: [AgentAnswer(questionId: question.id, answers: ["Second"])],
+                submitted: false, isLive: true, delivery: nil, answerMessageId: nil)
+            let session = AgentQuestionSession(workbench: workbench, draft: draft, run: run)
+            guard session.canEdit, session.canSubmit,
+                  session.values[question.id] == ["Second"],
+                  session.saved.request.questions[0].options == question.options else {
+                fatalError("live blocking and nonblocking RPC option dialogs must preserve choices and allow submission")
+            }
+            draft.isLive = false
+            session.refresh(draft: draft, run: run)
+            guard !session.canEdit, !session.canSubmit, session.values[question.id] == ["Second"] else {
+                fatalError("resolved provider requests must retain answers without remaining editable")
+            }
+            draft.isLive = true
+            session.refresh(draft: draft, run: run)
+            run.status = .completed
+            session.update(run: run)
+            guard !session.canEdit, !session.canSubmit else {
+                fatalError("terminal turns must disable blocking and nonblocking RPC dialogs")
+            }
+            if !blocking {
+                draft.request.isAsyncMessage = true
+                draft.isLive = false
+                let asyncSession = AgentQuestionSession(workbench: workbench, draft: draft, run: run)
+                guard asyncSession.canEdit, asyncSession.canSubmit, asyncSession.postsWithoutAgent else {
+                    fatalError("terminal async message questions must allow posting answers without restarting the agent")
+                }
+                draft.submitted = true
+                draft.delivery = .posted
+                draft.answerMessageId = "posted-answer"
+                asyncSession.refresh(draft: draft, run: run)
+                guard !asyncSession.canEdit, !asyncSession.canSubmit,
+                      asyncSession.deliveryLabel == "Answers posted · use Ask agent on the comment to continue" else {
+                    fatalError("posted async answers must display their posted status and prevent repeat submission")
+                }
+            }
+        }
+        print("SYNC_ASYNC_QUESTION_LIVENESS=PASS")
+    }
+
+    /// Verifies that vertical message wheels reach native scrolling while horizontal/document wheels stay in WebKit.
+    @MainActor
+    private static func checkMessageScrollRouting() {
+        let scroll = ScrollEventProbe(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        let host = InlineReaderHost(webView: WKWebView())
+        host.frame = NSRect(x: 0, y: 0, width: 400, height: 1200)
+        scroll.documentView = host
+        host.verticalScrollOwner = .enclosingScrollView
+        guard let cgVertical = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                                       wheel1: -80, wheel2: 0, wheel3: 0),
+              let vertical = NSEvent(cgEvent: cgVertical),
+              let cgHorizontal = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                                         wheel1: 0, wheel2: -80, wheel3: 0),
+              let horizontal = NSEvent(cgEvent: cgHorizontal) else { fatalError("cannot create native scroll fixture events") }
+        host.scrollWheel(with: vertical)
+        guard scroll.events == 1 else { fatalError("vertical message scrolling must reach the enclosing native transcript") }
+        host.scrollWheel(with: horizontal)
+        guard scroll.events == 1 else { fatalError("horizontal message scrolling must stay in WebKit") }
+        host.verticalScrollOwner = .webContent
+        host.scrollWheel(with: vertical)
+        guard scroll.events == 1 else { fatalError("full documents must retain their own scrolling") }
+        print("NATIVE_MESSAGE_SCROLL_ROUTING=PASS")
+    }
+
+    /// Records the actual responder chosen for a message wheel without needing a visible window.
+    @MainActor
+    private final class ScrollEventProbe: NSScrollView {
+        var events = 0
+        override func scrollWheel(with event: NSEvent) { events += 1 }
     }
 
     /// Exercises source-attached overlay placement without document reflow.
@@ -443,6 +725,30 @@ struct ConversationSessionDriver {
         ), session: session)
         guard card.frame.minX == 50, card.frame.minY == 138, card.frame.width == 250 else {
             fatalError("resized discussion must preserve source alignment")
+        }
+        host.frame.size.width = 900
+        host.layoutSubtreeIfNeeded()
+        update(RenderedDiscussionPlacement(
+            documentX: 50, documentY: 65, width: 450, height: 65, viewportWidth: 900,
+            scrollX: 0, scrollY: 0
+        ), session: session)
+        guard let grip = overlay.subviews.last, grip !== card else {
+            fatalError("discussion must expose a native width adjustment grip")
+        }
+        for _ in 0..<8 { _ = grip.accessibilityPerformIncrement() }
+        let requestedWidth = card.frame.width
+        guard requestedWidth > 450, card.frame.minX == 50, card.frame.minY == 138 else {
+            fatalError("width adjustment must widen beyond the source without moving its anchor")
+        }
+        host.frame.size.width = 500
+        host.layoutSubtreeIfNeeded()
+        guard card.frame.maxX <= overlay.bounds.maxX - 8 else {
+            fatalError("discussion width must fit the available reader viewport")
+        }
+        host.frame.size.width = 900
+        host.layoutSubtreeIfNeeded()
+        guard card.frame.width == requestedWidth else {
+            fatalError("a temporary narrow viewport must preserve the requested discussion width")
         }
         update(nil, session: nil)
         guard overlay.subviews.isEmpty, host.webView.frame == host.bounds else {

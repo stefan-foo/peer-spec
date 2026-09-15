@@ -5,60 +5,11 @@ use std::path::{Path, PathBuf};
 
 /// Admission retains the repository identity and specification cwd, not a snapshot of repository code.
 #[derive(Clone, Serialize, Deserialize)]
-pub(super) struct RepositoryContext {
+pub(crate) struct RepositoryContext {
     pub root: PathBuf,
     pub working_directory: PathBuf,
     identity: String,
     working_identity: String,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::Workbench;
-
-    #[test]
-    fn repository_context_uses_whole_git_root_and_rejects_replaced_working_directory() {
-        let base = std::env::temp_dir().join(format!("peer-repository-{}", uuid::Uuid::new_v4()));
-        let spec = base.join("repo/specs/change");
-        std::fs::create_dir_all(&spec).unwrap();
-        // A worktree's .git file defines the same directory boundary as a .git directory.
-        std::fs::write(base.join("repo/.git"), "gitdir: /unused-test-metadata\n").unwrap();
-        std::fs::write(spec.join("README.md"), "# Specification\n").unwrap();
-        let app = Workbench::new(base.join("state").to_str().unwrap()).unwrap();
-        let id = app.open_specification(spec.to_str().unwrap()).unwrap().id;
-        let context = RepositoryContext::resolve(&app.state().unwrap(), &id, &spec).unwrap();
-        assert_eq!(context.root, base.join("repo").canonicalize().unwrap());
-        assert_eq!(context.working_directory, spec.canonicalize().unwrap());
-        context.verify().unwrap();
-        std::fs::rename(&spec, base.join("old-spec")).unwrap();
-        std::fs::create_dir(&spec).unwrap();
-        assert!(context.verify().is_err());
-        drop(app);
-        std::fs::remove_dir_all(base).unwrap();
-    }
-
-    #[test]
-    fn non_git_project_uses_registered_root_and_independent_folder_uses_itself() {
-        let base =
-            std::env::temp_dir().join(format!("peer-project-context-{}", uuid::Uuid::new_v4()));
-        let spec = base.join("project/.specs/change");
-        std::fs::create_dir_all(&spec).unwrap();
-        std::fs::write(spec.join("README.md"), "# Specification\n").unwrap();
-        let app = Workbench::new(base.join("state").to_str().unwrap()).unwrap();
-        let id = app.open_specification(spec.to_str().unwrap()).unwrap().id;
-        let independent = RepositoryContext::resolve(&app.state().unwrap(), &id, &spec).unwrap();
-        assert_eq!(independent.root, spec.canonicalize().unwrap());
-        app.add_project(base.join("project").to_str().unwrap(), "Project")
-            .unwrap();
-        let registered = RepositoryContext::resolve(&app.state().unwrap(), &id, &spec).unwrap();
-        assert_eq!(
-            registered.root,
-            base.join("project").canonicalize().unwrap()
-        );
-        drop(app);
-        std::fs::remove_dir_all(base).unwrap();
-    }
 }
 
 impl RepositoryContext {
@@ -122,5 +73,54 @@ impl RepositoryContext {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Workbench;
+
+    #[test]
+    fn repository_context_uses_whole_git_root_and_rejects_replaced_working_directory() {
+        let base = std::env::temp_dir().join(format!("peer-repository-{}", uuid::Uuid::new_v4()));
+        let spec = base.join("repo/specs/change");
+        std::fs::create_dir_all(&spec).unwrap();
+        // A worktree's .git file defines the same directory boundary as a .git directory.
+        std::fs::write(base.join("repo/.git"), "gitdir: /unused-test-metadata\n").unwrap();
+        std::fs::write(spec.join("README.md"), "# Specification\n").unwrap();
+        let app = Workbench::new(base.join("state").to_str().unwrap()).unwrap();
+        let id = app.open_specification(spec.to_str().unwrap()).unwrap().id;
+        let context = RepositoryContext::resolve(&app.state().unwrap(), &id, &spec).unwrap();
+        assert_eq!(context.root, base.join("repo").canonicalize().unwrap());
+        assert_eq!(context.working_directory, spec.canonicalize().unwrap());
+        context.verify().unwrap();
+        std::fs::rename(&spec, base.join("old-spec")).unwrap();
+        std::fs::create_dir(&spec).unwrap();
+        assert!(context.verify().is_err());
+        drop(app);
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn non_git_project_uses_registered_root_and_independent_folder_uses_itself() {
+        let base =
+            std::env::temp_dir().join(format!("peer-project-context-{}", uuid::Uuid::new_v4()));
+        let spec = base.join("project/.specs/change");
+        std::fs::create_dir_all(&spec).unwrap();
+        std::fs::write(spec.join("README.md"), "# Specification\n").unwrap();
+        let app = Workbench::new(base.join("state").to_str().unwrap()).unwrap();
+        let id = app.open_specification(spec.to_str().unwrap()).unwrap().id;
+        let independent = RepositoryContext::resolve(&app.state().unwrap(), &id, &spec).unwrap();
+        assert_eq!(independent.root, spec.canonicalize().unwrap());
+        app.add_project(base.join("project").to_str().unwrap(), "Project")
+            .unwrap();
+        let registered = RepositoryContext::resolve(&app.state().unwrap(), &id, &spec).unwrap();
+        assert_eq!(
+            registered.root,
+            base.join("project").canonicalize().unwrap()
+        );
+        drop(app);
+        std::fs::remove_dir_all(base).unwrap();
     }
 }

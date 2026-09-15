@@ -1,0 +1,209 @@
+//! Personal native presentation choices live beside the workbench database, owned by the core.
+use crate::{Workbench, WorkbenchError};
+use serde::{Deserialize, Serialize};
+use std::io::Write;
+
+/// Initial inline-chat model and effort, separate from transient session selections.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InlineChatDefaults {
+    pub model: String,
+    pub reasoning_effort: String,
+}
+
+impl InlineChatDefaults {
+    fn validate(&self) -> Result<(), WorkbenchError> {
+        if self.model.trim().is_empty() || self.reasoning_effort.trim().is_empty() {
+            return Err(WorkbenchError::InvalidInput(
+                "Inline chat defaults require a model and reasoning effort.".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Saved presentation choices; absence of the file selects the initial platform defaults.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresentationPreferences {
+    pub appearance: String,
+    pub external_application_path: String,
+}
+impl Default for PresentationPreferences {
+    fn default() -> Self {
+        Self {
+            appearance: "system".into(),
+            external_application_path: String::new(),
+        }
+    }
+}
+impl PresentationPreferences {
+    fn validate(&self) -> Result<(), WorkbenchError> {
+        if !matches!(self.appearance.as_str(), "system" | "light" | "dark") {
+            return Err(WorkbenchError::InvalidInput(
+                "Unknown appearance preference.".into(),
+            ));
+        }
+        if !self.external_application_path.is_empty()
+            && !std::path::Path::new(&self.external_application_path).is_absolute()
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "The external application path must be absolute.".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+impl Workbench {
+    /// Reads explicit chat defaults; a missing file means the provider supplies the initial choice.
+    /// Invalid saved data is reported rather than silently replaced.
+    pub fn inline_chat_defaults(&self) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
+        let state = self.state()?;
+        let path = state.store.directory.join("inline-chat-defaults.json");
+        if !path.try_exists()? {
+            return Ok(None);
+        }
+        let defaults: InlineChatDefaults = serde_json::from_slice(&std::fs::read(path)?)?;
+        defaults.validate()?;
+        Ok(Some(defaults))
+    }
+
+    /// Atomically saves chat defaults independently of appearance and transient agent configuration.
+    pub fn save_inline_chat_defaults(
+        &self,
+        defaults: InlineChatDefaults,
+    ) -> Result<(), WorkbenchError> {
+        defaults.validate()?;
+        let state = self.state()?;
+        let directory = &state.store.directory;
+        let staged = directory.join(format!(
+            ".inline-chat-defaults-{}.json",
+            uuid::Uuid::new_v4()
+        ));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staged)?;
+        file.write_all(&serde_json::to_vec_pretty(&defaults)?)?;
+        file.sync_all()?;
+        std::fs::rename(staged, directory.join("inline-chat-defaults.json"))?;
+        std::fs::File::open(directory)?.sync_all()?;
+        Ok(())
+    }
+
+    /// Reads saved choices. Invalid or unreadable data is reported rather than replaced with defaults.
+    pub fn presentation_preferences(&self) -> Result<PresentationPreferences, WorkbenchError> {
+        let state = self.state()?;
+        let path = state.store.directory.join("presentation.json");
+        if !path.try_exists()? {
+            return Ok(PresentationPreferences::default());
+        }
+        let preferences: PresentationPreferences = serde_json::from_slice(&std::fs::read(path)?)?;
+        preferences.validate()?;
+        Ok(preferences)
+    }
+
+    /// Atomically replaces the complete preference snapshot under the serialized storage owner.
+    pub fn save_presentation_preferences(
+        &self,
+        preferences: PresentationPreferences,
+    ) -> Result<(), WorkbenchError> {
+        preferences.validate()?;
+        let state = self.state()?;
+        let directory = &state.store.directory;
+        let staged = directory.join(format!(".presentation-{}.json", uuid::Uuid::new_v4()));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staged)?;
+        file.write_all(&serde_json::to_vec_pretty(&preferences)?)?;
+        file.sync_all()?;
+        std::fs::rename(staged, directory.join("presentation.json"))?;
+        std::fs::File::open(directory)?.sync_all()?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inline_chat_defaults_survive_restart_and_appearance_saves() {
+        let root =
+            std::env::temp_dir().join(format!("peer-chat-defaults-{}", uuid::Uuid::new_v4()));
+        let defaults = InlineChatDefaults {
+            model: "gpt-5.6-terra".into(),
+            reasoning_effort: "high".into(),
+        };
+        {
+            let app = Workbench::new(root.to_str().unwrap()).unwrap();
+            assert_eq!(app.inline_chat_defaults().unwrap(), None);
+            app.save_inline_chat_defaults(defaults.clone()).unwrap();
+            app.save_presentation_preferences(PresentationPreferences::default())
+                .unwrap();
+        }
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        assert_eq!(app.inline_chat_defaults().unwrap(), Some(defaults.clone()));
+        assert!(
+            app.save_inline_chat_defaults(InlineChatDefaults {
+                model: " ".into(),
+                ..defaults.clone()
+            })
+            .is_err()
+        );
+        assert!(
+            app.save_inline_chat_defaults(InlineChatDefaults {
+                reasoning_effort: String::new(),
+                ..defaults.clone()
+            })
+            .is_err()
+        );
+        assert_eq!(app.inline_chat_defaults().unwrap(), Some(defaults));
+        std::fs::write(
+            root.join("inline-chat-defaults.json"),
+            b"{\"model\":\"model\"}",
+        )
+        .unwrap();
+        assert!(app.inline_chat_defaults().is_err());
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn preferences_are_isolated_durable_and_reject_invalid_data() {
+        let root = std::env::temp_dir().join(format!("peer-preferences-{}", uuid::Uuid::new_v4()));
+        let first = root.join("first");
+        let second = root.join("second");
+        let preferences = PresentationPreferences {
+            appearance: "dark".into(),
+            external_application_path: "/Applications/TextEdit.app".into(),
+        };
+        {
+            let app = Workbench::new(first.to_str().unwrap()).unwrap();
+            assert_eq!(
+                app.presentation_preferences().unwrap(),
+                PresentationPreferences::default()
+            );
+            app.save_presentation_preferences(preferences.clone())
+                .unwrap();
+        }
+        let reopened = Workbench::new(first.to_str().unwrap()).unwrap();
+        assert_eq!(reopened.presentation_preferences().unwrap(), preferences);
+        let isolated = Workbench::new(second.to_str().unwrap()).unwrap();
+        assert_eq!(
+            isolated.presentation_preferences().unwrap(),
+            PresentationPreferences::default()
+        );
+        let invalid = PresentationPreferences {
+            appearance: "invalid".into(),
+            ..preferences.clone()
+        };
+        assert!(reopened.save_presentation_preferences(invalid).is_err());
+        assert_eq!(reopened.presentation_preferences().unwrap(), preferences);
+        std::fs::write(first.join("presentation.json"), b"invalid").unwrap();
+        assert!(reopened.presentation_preferences().is_err());
+        drop(reopened);
+        drop(isolated);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

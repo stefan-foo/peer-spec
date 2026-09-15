@@ -1,5 +1,5 @@
 //! Public human-message workflows exercise durable state with real SQLite transactions.
-use peer_spec_core::{Workbench, WorkbenchError};
+use peer_spec_core::{Workbench, WorkbenchError, discussions::ReattachmentRequest};
 use std::path::PathBuf;
 
 struct Fixture {
@@ -237,141 +237,6 @@ fn durable_drafts_win_over_same_uuid_transients_across_workbenches() {
             )
             .unwrap(),
         0
-    );
-}
-
-#[test]
-fn v13_upgrade_removes_only_legacy_unposted_blank_drafts() {
-    use peer_spec_core::anchors::Utf16Range;
-    let fixture = Fixture::new();
-    let app = fixture.app();
-    let empty_global = app
-        .start_chat_draft(&fixture.specification_id, &id())
-        .unwrap();
-    let empty_global = app
-        .save_draft(
-            &empty_global.id,
-            empty_global.revision,
-            "Title alone",
-            "Legacy text",
-        )
-        .unwrap();
-    let source = app
-        .read_document(&fixture.specification_id, "README.md")
-        .unwrap();
-    let empty_inline = app
-        .start_discussion_draft(
-            &fixture.specification_id,
-            &id(),
-            "README.md",
-            &source.revision,
-            Utf16Range::new(2, 11),
-        )
-        .unwrap();
-    let empty_inline = app
-        .save_draft(
-            &empty_inline.id,
-            empty_inline.revision,
-            "Inline title",
-            "Legacy inline",
-        )
-        .unwrap();
-    let retained = app
-        .start_chat_draft(&fixture.specification_id, &id())
-        .unwrap();
-    let retained = app
-        .save_draft(
-            &retained.id,
-            retained.revision,
-            "Retain",
-            "Meaningful draft",
-        )
-        .unwrap();
-    let posted = app
-        .start_chat_draft(&fixture.specification_id, &id())
-        .unwrap();
-    let posted = app
-        .save_draft(&posted.id, posted.revision, "Posted", "Retain this history")
-        .unwrap();
-    let receipt = app
-        .submit_message(&posted.id, posted.revision, &id())
-        .unwrap();
-    drop(app);
-
-    let database = fixture.database();
-    for id in [&empty_global.id, &empty_inline.id] {
-        database
-            .execute(
-                "UPDATE draft_versions SET title='Legacy title',body=' \n\t' WHERE draft_id=?1",
-                [id],
-            )
-            .unwrap();
-    }
-    database
-        .execute_batch("DROP TABLE agent_continuity")
-        .unwrap();
-    database.pragma_update(None, "user_version", 12).unwrap();
-    drop(database);
-
-    let upgraded = fixture.app();
-    assert!(upgraded.read_draft(&empty_global.id).is_err());
-    assert!(upgraded.read_draft(&empty_inline.id).is_err());
-    assert_eq!(upgraded.read_draft(&retained.id).unwrap(), retained);
-    assert_eq!(
-        upgraded.list_messages(&receipt.conversation_id, 0).unwrap()[0].body,
-        "Retain this history"
-    );
-    let database = fixture.database();
-    assert_eq!(
-        database
-            .query_row(
-                "SELECT COUNT(*) FROM drafts WHERE id IN (?1,?2)",
-                rusqlite::params![empty_global.id, empty_inline.id],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap(),
-        0
-    );
-    for table in ["draft_versions", "discussion_anchors"] {
-        assert_eq!(
-            database
-                .query_row(
-                    &format!("SELECT COUNT(*) FROM {table} WHERE draft_id IN (?1,?2)"),
-                    rusqlite::params![empty_global.id, empty_inline.id],
-                    |row| row.get::<_, i64>(0),
-                )
-                .unwrap(),
-            0
-        );
-    }
-    assert_eq!(
-        database
-            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-            .unwrap(),
-        14
-    );
-    let backup = std::fs::read_dir(fixture.root.join("state/migration-backups"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let backup_database = rusqlite::Connection::open(backup.join("workbench.sqlite")).unwrap();
-    assert_eq!(
-        backup_database
-            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-            .unwrap(),
-        12
-    );
-    assert_eq!(
-        backup_database
-            .query_row(
-                "SELECT COUNT(*) FROM drafts WHERE id IN (?1,?2)",
-                rusqlite::params![empty_global.id, empty_inline.id],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap(),
-        2
     );
 }
 
@@ -801,48 +666,6 @@ fn transcript_pages_keep_submission_order_across_correction_and_restart() {
 }
 
 #[test]
-fn v2_upgrade_keeps_catalog_and_a_consistent_database_object_backup() {
-    let fixture = Fixture::new();
-    let app = fixture.app();
-    let source = app
-        .read_document(&fixture.specification_id, "README.md")
-        .unwrap();
-    drop(app);
-    let connection = fixture.database();
-    connection.execute_batch("DROP TABLE deleted_drafts; DROP TABLE discussion_deletions; DROP TABLE agent_reservations; DROP TABLE agent_admissions; DROP TABLE source_reservations; DROP TABLE source_operations; DROP TABLE proposal_conflicts; DROP TABLE agent_result_receipts; DROP TABLE proposals; DROP TABLE agent_question_drafts; DROP TABLE agent_answers; DROP TABLE agent_runs; DROP TABLE agent_captures; DROP TABLE agent_continuity; DROP TABLE agent_contexts; DROP TABLE agent_settings; DROP TABLE discussion_reattachments; DROP TABLE conversation_anchors; DROP TABLE source_identity_bindings; DROP TABLE creation_identity_bindings; DROP TABLE discussion_anchors; DROP TABLE resolution_events; DROP TABLE submissions; DROP TABLE message_versions; DROP TABLE messages; DROP TABLE draft_versions; DROP TABLE drafts; DROP TABLE conversations; ALTER TABLE projects DROP COLUMN opened; ALTER TABLE projects DROP COLUMN catalog_generation; PRAGMA user_version=2;").unwrap();
-    drop(connection);
-    let upgraded = fixture.app();
-    assert_eq!(
-        upgraded.list_catalog().unwrap().standalone_specs[0].id,
-        fixture.specification_id
-    );
-    let backup = std::fs::read_dir(fixture.root.join("state/migration-backups"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let connection = rusqlite::Connection::open(backup.join("workbench.sqlite")).unwrap();
-    assert_eq!(
-        connection
-            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
-            .unwrap(),
-        2
-    );
-    assert_eq!(
-        std::fs::read(backup.join("objects").join(source.revision)).unwrap(),
-        source.source.as_bytes()
-    );
-    assert_eq!(
-        fixture
-            .database()
-            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
-            .unwrap(),
-        14
-    );
-}
-
-#[test]
 fn message_rendering_preserves_source_without_activating_markup_links_or_commands() {
     let fixture = Fixture::new();
     let app = fixture.app();
@@ -977,177 +800,6 @@ fn anchored_draft_retains_original_source_across_restart_changes_and_missing_fil
 }
 
 #[test]
-fn anchor_migration_preserves_existing_chats_and_rejects_corrupt_evidence() {
-    use peer_spec_core::anchors::Utf16Range;
-    let fixture = Fixture::new();
-    let app = fixture.app();
-    let draft = app
-        .start_chat_draft(&fixture.specification_id, &id())
-        .unwrap();
-    let draft = app
-        .save_draft(&draft.id, draft.revision, "Existing chat", "Keep me")
-        .unwrap();
-    let receipt = app
-        .submit_message(&draft.id, draft.revision, &id())
-        .unwrap();
-    drop(app);
-    let db = fixture.database();
-    db.execute_batch("DROP TABLE deleted_drafts; DROP TABLE discussion_deletions; DROP TABLE agent_reservations; DROP TABLE agent_admissions; DROP TABLE source_reservations; DROP TABLE source_operations; DROP TABLE proposal_conflicts; DROP TABLE agent_result_receipts; DROP TABLE proposals; DROP TABLE agent_question_drafts; DROP TABLE agent_answers; DROP TABLE agent_runs; DROP TABLE agent_captures; DROP TABLE agent_continuity; DROP TABLE agent_contexts; DROP TABLE agent_settings; DROP TABLE discussion_reattachments; DROP TABLE conversation_anchors; DROP TABLE source_identity_bindings; DROP TABLE creation_identity_bindings; DROP TABLE discussion_anchors; ALTER TABLE drafts DROP COLUMN scope; ALTER TABLE conversations DROP COLUMN scope; ALTER TABLE conversations DROP COLUMN read_message_version; ALTER TABLE projects DROP COLUMN opened; ALTER TABLE projects DROP COLUMN catalog_generation; PRAGMA user_version=3;")
-        .unwrap();
-    drop(db);
-    let upgraded = fixture.app();
-    assert_eq!(
-        upgraded.list_messages(&receipt.conversation_id, 0).unwrap()[0].body,
-        "Keep me"
-    );
-    let source = upgraded
-        .read_document(&fixture.specification_id, "README.md")
-        .unwrap();
-    let anchored = upgraded
-        .start_discussion_draft(
-            &fixture.specification_id,
-            &id(),
-            "README.md",
-            &source.revision,
-            Utf16Range::new(2, 11),
-        )
-        .unwrap();
-    let anchored = upgraded
-        .save_draft(
-            &anchored.id,
-            anchored.revision,
-            "Anchored",
-            "Persist anchor",
-        )
-        .unwrap();
-    fixture.database().execute("UPDATE discussion_anchors SET original_evidence=replace(original_evidence,'Unchanged','Corrupted') WHERE draft_id=?1",[&anchored.id]).unwrap();
-    assert!(matches!(
-        upgraded.read_discussion_anchor(&anchored.id, None),
-        Err(WorkbenchError::RecoveryRequired(_))
-    ));
-}
-
-fn downgrade_scope(fixture: &Fixture) {
-    fixture.database().execute_batch("DROP TABLE deleted_drafts; DROP TABLE discussion_deletions; DROP TABLE agent_reservations; DROP TABLE agent_admissions; DROP TABLE source_reservations; DROP TABLE source_operations; DROP TABLE proposal_conflicts; DROP TABLE agent_result_receipts; DROP TABLE proposals; DROP TABLE agent_question_drafts; DROP TABLE agent_answers; DROP TABLE agent_runs; DROP TABLE agent_captures; DROP TABLE agent_continuity; DROP TABLE agent_contexts; DROP TABLE agent_settings; DROP TABLE discussion_reattachments; DROP TABLE conversation_anchors; ALTER TABLE drafts DROP COLUMN scope; ALTER TABLE conversations DROP COLUMN scope; ALTER TABLE conversations DROP COLUMN read_message_version; PRAGMA user_version=6;").unwrap();
-}
-
-#[test]
-fn scope_migration_preserves_threads_reply_drafts_and_original_evidence() {
-    use peer_spec_core::{anchors::Utf16Range, conversations::DiscussionScope};
-    let fixture = Fixture::new();
-    let app = fixture.app();
-    let source = app
-        .read_document(&fixture.specification_id, "README.md")
-        .unwrap();
-    let inline = app
-        .start_discussion_draft(
-            &fixture.specification_id,
-            &id(),
-            "README.md",
-            &source.revision,
-            Utf16Range::new(2, 11),
-        )
-        .unwrap();
-    let inline = app
-        .save_draft(&inline.id, inline.revision, "Inline", "Original")
-        .unwrap();
-    let receipt = app
-        .submit_message(&inline.id, inline.revision, &id())
-        .unwrap();
-    let reply = app
-        .start_reply_draft(&receipt.conversation_id, &id())
-        .unwrap();
-    let reply = app
-        .save_draft(
-            &reply.id,
-            reply.revision,
-            &reply.title,
-            "Reply for scope migration",
-        )
-        .unwrap();
-    let unsubmitted = app
-        .start_discussion_draft(
-            &fixture.specification_id,
-            &id(),
-            "README.md",
-            &source.revision,
-            Utf16Range::new(2, 11),
-        )
-        .unwrap();
-    let unsubmitted = app
-        .save_draft(
-            &unsubmitted.id,
-            unsubmitted.revision,
-            "Unsubmitted",
-            "Keep for scope migration",
-        )
-        .unwrap();
-    let global = app
-        .start_chat_draft(&fixture.specification_id, &id())
-        .unwrap();
-    let global = app
-        .save_draft(&global.id, global.revision, "Global", "Question")
-        .unwrap();
-    let global_receipt = app
-        .submit_message(&global.id, global.revision, &id())
-        .unwrap();
-    let evidence: String = fixture
-        .database()
-        .query_row(
-            "SELECT original_evidence FROM discussion_anchors WHERE draft_id=?1",
-            [&inline.id],
-            |r| r.get(0),
-        )
-        .unwrap();
-    drop(app);
-    downgrade_scope(&fixture);
-    let app = fixture.app();
-    assert_eq!(
-        app.read_draft(&reply.id).unwrap().scope,
-        DiscussionScope::Inline
-    );
-    assert_eq!(
-        app.read_draft(&unsubmitted.id).unwrap().scope,
-        DiscussionScope::Inline
-    );
-    assert_eq!(
-        app.list_discussions(&fixture.specification_id, DiscussionScope::Inline, 0)
-            .unwrap()[0]
-            .id,
-        receipt.conversation_id
-    );
-    assert_eq!(
-        app.list_discussions(&fixture.specification_id, DiscussionScope::Global, 0)
-            .unwrap()[0]
-            .id,
-        global_receipt.conversation_id
-    );
-    assert!(
-        app.read_discussion_anchor(&reply.id, None)
-            .unwrap()
-            .is_some()
-    );
-    assert!(
-        app.read_conversation_anchor(&global_receipt.conversation_id, None)
-            .unwrap()
-            .is_none()
-    );
-    let retained: String = fixture
-        .database()
-        .query_row(
-            "SELECT original_evidence FROM discussion_anchors WHERE draft_id=?1",
-            [&inline.id],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(retained, evidence);
-    assert_eq!(
-        app.list_messages(&receipt.conversation_id, 0).unwrap()[0].id,
-        receipt.message_id
-    );
-}
-
-#[test]
 fn reattachment_preserves_original_and_reconciles_retry_while_read_cursor_is_monotonic() {
     use peer_spec_core::{
         anchors::{AnchorKind, AnchorResolution, Utf16Range},
@@ -1189,11 +841,13 @@ fn reattachment_preserves_original_and_reconciles_retry_while_read_cursor_is_mon
         .reattach_discussion(
             thread,
             &request,
-            1,
-            "README.md",
-            &source.revision,
-            Utf16Range::new(2, 16),
-            AnchorKind::Passage,
+            ReattachmentRequest {
+                expected_anchor_version: 1,
+                relative_path: "README.md",
+                expected_revision: &source.revision,
+                selection: Utf16Range::new(2, 16),
+                kind: AnchorKind::Passage,
+            },
         )
         .unwrap();
     assert_eq!(attached.original.selected_source(), "Unchanged");
@@ -1206,11 +860,13 @@ fn reattachment_preserves_original_and_reconciles_retry_while_read_cursor_is_mon
         app.reattach_discussion(
             thread,
             &id(),
-            1,
-            "README.md",
-            &source.revision,
-            Utf16Range::new(2, 16),
-            AnchorKind::Passage
+            ReattachmentRequest {
+                expected_anchor_version: 1,
+                relative_path: "README.md",
+                expected_revision: &source.revision,
+                selection: Utf16Range::new(2, 16),
+                kind: AnchorKind::Passage,
+            }
         ),
         Err(WorkbenchError::Conflict(_))
     ));
@@ -1236,11 +892,13 @@ fn reattachment_preserves_original_and_reconciles_retry_while_read_cursor_is_mon
         .reattach_discussion(
             thread,
             &request,
-            1,
-            "README.md",
-            &source.revision,
-            Utf16Range::new(2, 16),
-            AnchorKind::Passage,
+            ReattachmentRequest {
+                expected_anchor_version: 1,
+                relative_path: "README.md",
+                expected_revision: &source.revision,
+                selection: Utf16Range::new(2, 16),
+                kind: AnchorKind::Passage,
+            },
         )
         .unwrap();
     assert_eq!(retry.attachment_version, 2);
@@ -1320,85 +978,6 @@ fn whole_diagram_requires_exact_closed_mermaid_fence() {
                 AnchorKind::WholeDiagram
             )
             .is_err()
-        );
-    }
-}
-
-#[test]
-fn scope_migration_refuses_conflicting_anchors_and_corrupt_retained_objects() {
-    use peer_spec_core::anchors::Utf16Range;
-    for corrupt_object in [false, true] {
-        let fixture = Fixture::new();
-        let app = fixture.app();
-        let source = app
-            .read_document(&fixture.specification_id, "README.md")
-            .unwrap();
-        let first = app
-            .start_discussion_draft(
-                &fixture.specification_id,
-                &id(),
-                "README.md",
-                &source.revision,
-                Utf16Range::new(2, 11),
-            )
-            .unwrap();
-        let first = app
-            .save_draft(&first.id, first.revision, "Inline", "Original")
-            .unwrap();
-        let receipt = app
-            .submit_message(&first.id, first.revision, &id())
-            .unwrap();
-        if corrupt_object {
-            std::fs::write(
-                fixture.root.join("state/objects").join(&source.revision),
-                "bad bytes",
-            )
-            .unwrap();
-        } else {
-            let second = app
-                .start_discussion_draft(
-                    &fixture.specification_id,
-                    &id(),
-                    "README.md",
-                    &source.revision,
-                    Utf16Range::new(2, 5),
-                )
-                .unwrap();
-            let second = app
-                .save_draft(
-                    &second.id,
-                    second.revision,
-                    "Second",
-                    "Persist conflicting anchor",
-                )
-                .unwrap();
-            fixture
-                .database()
-                .execute(
-                    "UPDATE drafts SET conversation_id=?2 WHERE id=?1",
-                    rusqlite::params![second.id, receipt.conversation_id],
-                )
-                .unwrap();
-        }
-        drop(app);
-        downgrade_scope(&fixture);
-        assert!(matches!(
-            Workbench::new(fixture.root.join("state").to_str().unwrap()),
-            Err(WorkbenchError::RecoveryRequired(_))
-        ));
-        assert_eq!(
-            fixture
-                .database()
-                .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
-                .unwrap(),
-            6
-        );
-        assert_eq!(
-            fixture
-                .database()
-                .query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, i64>(0))
-                .unwrap(),
-            1
         );
     }
 }

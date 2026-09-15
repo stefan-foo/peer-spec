@@ -9,6 +9,10 @@ struct RendererCallbackDriver {
         guard let rendererDirectory = rendererDirectory(arguments: CommandLine.arguments) else {
             fatalError("pass --renderer-directory with the packaged Renderer directory")
         }
+        if CommandLine.arguments.contains("--messages-only") {
+            checkMessages(rendererDirectory: rendererDirectory)
+            return
+        }
         let probe = RendererCallbackProbe(rendererURL: rendererDirectory.appendingPathComponent("index.html"))
         probe.start()
 
@@ -40,7 +44,7 @@ struct RendererCallbackDriver {
             fatalError(probe.failure ?? "renderer inline slots did not retain document-flow geometry")
         }
         guard probe.creationDefaultDisabled, probe.creationGenerationRefused, probe.creationControlsSeparated,
-              probe.creationControlsAligned,
+              probe.creationControlsAligned, probe.discussionMarkersAligned,
               probe.creationSlotsExcluded, probe.creationControlsDescribed, probe.revealGenerationRefused, probe.revealUnknownIDRefused,
               probe.revealOwnedSlotAccepted, probe.startDiscussions.contains(where: {
                   $0.generation == "42" && $0.startSpan == 2 && $0.startOffset == 0 && $0.endSpan == 3 && $0.endOffset == 4 && $0.geometryIsPresent
@@ -53,7 +57,7 @@ struct RendererCallbackDriver {
               }), probe.startDiscussions.contains(where: {
                   $0.generation == "42" && $0.startSpan == 9 && $0.startOffset == 0 && $0.endSpan == 9 && $0.endOffset == 0 && $0.geometryIsPresent
               }) else {
-            fatalError(probe.failure ?? "renderer discussion-start controls failed: disabled=\(probe.creationDefaultDisabled), generation=\(probe.creationGenerationRefused), separated=\(probe.creationControlsSeparated), excluded=\(probe.creationSlotsExcluded), described=\(probe.creationControlsDescribed), reveal=\(probe.revealGenerationRefused)/\(probe.revealUnknownIDRefused)/\(probe.revealOwnedSlotAccepted), callbacks=\(probe.startDiscussions)")
+            fatalError(probe.failure ?? "renderer discussion-start controls failed: disabled=\(probe.creationDefaultDisabled), generation=\(probe.creationGenerationRefused), separated=\(probe.creationControlsSeparated), aligned=\(probe.creationControlsAligned)/\(probe.discussionMarkersAligned), excluded=\(probe.creationSlotsExcluded), described=\(probe.creationControlsDescribed), reveal=\(probe.revealGenerationRefused)/\(probe.revealUnknownIDRefused)/\(probe.revealOwnedSlotAccepted), callbacks=\(probe.startDiscussions)")
         }
         guard probe.groupedMarkerIDs == ["fixture-marker", "second", "third"] else {
             fatalError("grouped marker did not deliver every discussion to the native chooser")
@@ -67,6 +71,21 @@ struct RendererCallbackDriver {
         print("RENDERER_APPEARANCE_SELECTION=PASS")
         print("RENDERER_APPEARANCE_DOM_VIEWPORT=PASS")
         print("RENDERER_DISCUSSION_CLOSE_SCROLL=PASS")
+        checkMessages(rendererDirectory: rendererDirectory)
+    }
+
+    private static func checkMessages(rendererDirectory: URL) {
+        let typography = MessageTypographyProbe(rendererURL: rendererDirectory.appendingPathComponent("index.html"))
+        typography.start()
+        let typographyDeadline = Date().addingTimeInterval(8)
+        while !typography.finished, typography.failure == nil, Date() < typographyDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        guard typography.finished, typography.failure == nil else {
+            fatalError(typography.failure ?? "message typography probe timed out")
+        }
+        print("RENDERER_MESSAGE_TYPOGRAPHY=PASS")
+        print("RENDERER_MESSAGE_REFERENCE_LINK=PASS")
     }
 
     private static func rendererDirectory(arguments: [String]) -> URL? {
@@ -75,6 +94,111 @@ struct RendererCallbackDriver {
         let directory = URL(fileURLWithPath: arguments[flag + 1], isDirectory: true)
         guard FileManager.default.fileExists(atPath: directory.appendingPathComponent("index.html").path) else { return nil }
         return directory
+    }
+}
+
+/// Checks measured message padding and wrapping in real WebKit; native rows own the rounded background.
+@MainActor
+private final class MessageTypographyProbe: NSObject, WKNavigationDelegate {
+    private let rendererURL: URL
+    private var webView: WKWebView?
+    private var window: NSWindow?
+    var finished = false
+    var failure: String?
+    private var clickedReference: URL?
+
+    init(rendererURL: URL) { self.rendererURL = rendererURL }
+
+    func start() {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 360, height: 200), configuration: configuration)
+        view.navigationDelegate = self
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.contentView = view
+        window.orderFrontRegardless()
+        self.window = window
+        webView = view
+        view.loadFileURL(rendererURL, allowingReadAccessTo: rendererURL.deletingLastPathComponent())
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        Task { @MainActor [weak self, weak webView] in
+            guard let self, let webView else { return }
+            do {
+                _ = try await webView.callAsyncJavaScript("""
+                    await window.peerSpecRender('<section class="discussion-transcript native-message-body"><div class="discussion-message-body"><p>A formatted <strong>message</strong> with enough words to wrap naturally while preserving comfortable spacing at different reading sizes.</p><p>Final line remains inside the measured message surface.</p></div></section>', 'typography', {});
+                    return true;
+                    """, arguments: [:], in: nil, contentWorld: .page)
+                var heights: [Int: [Double]] = [:]
+                for width in [360, 720] {
+                    window?.setContentSize(NSSize(width: CGFloat(width), height: 200))
+                    for size in [13, 20, 28] {
+                        let metrics = try await webView.callAsyncJavaScript("""
+                            document.documentElement.style.fontSize = size + 'px';
+                            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                            const root = document.querySelector('#document');
+                            const body = document.querySelector('.discussion-message-body');
+                            const rootBox = root.getBoundingClientRect();
+                            const bodyBox = body.getBoundingClientRect();
+                            const style = getComputedStyle(root);
+                            return { height: rootBox.height, valid:
+                              parseFloat(style.paddingLeft) >= size * 0.8
+                              && parseFloat(style.paddingTop) >= size * 0.6
+                              && bodyBox.left >= rootBox.left + parseFloat(style.paddingLeft) - 1
+                              && bodyBox.bottom <= rootBox.bottom - parseFloat(style.paddingBottom) + 1
+                              && root.scrollWidth <= root.clientWidth + 1
+                              && getComputedStyle(document.body).backgroundColor === 'rgba(0, 0, 0, 0)' };
+                            """, arguments: ["size": size], in: nil, contentWorld: .page) as? [String: Any]
+                        guard metrics?["valid"] as? Bool == true, let height = metrics?["height"] as? Double else {
+                            failure = "message padding, transparency or unclipped wrapping failed at \(width)px / \(size)px"
+                            return
+                        }
+                        heights[width, default: []].append(height)
+                    }
+                }
+                guard let narrow = heights[360], let wide = heights[720],
+                      narrow[0] < narrow[1], narrow[1] < narrow[2],
+                      wide[0] < wide[1], wide[1] < wide[2],
+                      zip(narrow, wide).allSatisfy({ pair in pair.0 > pair.1 }) else {
+                    failure = "message measurement must grow with font size and wrap more at narrower widths"
+                    return
+                }
+                let linksValid = try await webView.callAsyncJavaScript("""
+                    await window.peerSpecRender('<p><a href="peerspec-document:///citation/%2Ftmp%2Fspace%20name.md#L723">space name.md:723</a><a href="https://example.com">external</a></p>', 'citations', {});
+                    const links = document.querySelectorAll('#document a');
+                    if (links.length !== 2 || !links[0].hasAttribute('href') || links[1].hasAttribute('href')) return false;
+                    links[0].click();
+                    return true;
+                    """, arguments: [:], in: nil, contentWorld: .page) as? Bool
+                let deadline = Date().addingTimeInterval(2)
+                while clickedReference == nil, Date() < deadline {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                guard linksValid == true, let clickedReference,
+                      clickedReference.path == "/citation//tmp/space name.md",
+                      clickedReference.fragment == "L723" else {
+                    failure = "sanitized citation must retain its absolute path and line through a real WebKit click"
+                    return
+                }
+                finished = true
+                window?.orderOut(nil)
+            } catch { failure = "message typography setup failed: \(error.localizedDescription)" }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        failure = "message renderer failed: \(error.localizedDescription)"
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
+        if navigationAction.navigationType == .linkActivated {
+            clickedReference = navigationAction.request.url
+            return .cancel
+        }
+        return navigationAction.request.url?.standardizedFileURL.path == rendererURL.standardizedFileURL.path ? .allow : .cancel
     }
 }
 
@@ -146,6 +270,7 @@ private final class RendererCallbackProbe: NSObject, WKNavigationDelegate, WKScr
     var creationGenerationRefused = false
     var creationControlsSeparated = false
     var creationControlsAligned = false
+    var discussionMarkersAligned = false
     var creationSlotsExcluded = false
     var creationControlsDescribed = false
     var revealGenerationRefused = false
@@ -314,6 +439,8 @@ private final class RendererCallbackProbe: NSObject, WKNavigationDelegate, WKScr
                       && (controlRect.right <= markerRect.left || markerRect.right <= controlRect.left
                         || controlRect.bottom <= markerRect.top || markerRect.bottom <= controlRect.top);
                     const aligned = new Set(creationButtons.map(control => Math.round(control.getBoundingClientRect().left))).size === 1;
+                    const markerAligned = !!markerRect && !!controlRect
+                      && Math.round(markerRect.left) === Math.round(controlRect.left);
                     const description = sourceZeroControl?.getAttribute("aria-describedby");
                     const described = typeof description === "string"
                       && document.getElementById(description)?.textContent?.includes("Café") === true;
@@ -326,7 +453,7 @@ private final class RendererCallbackProbe: NSObject, WKNavigationDelegate, WKScr
                     };
                     [2, 4, 6, 7, 9].forEach(start);
                     return { stale, accepted, reserved, ordered, excluded, markupRetained, collapsed, listSlotInsideListItem,
-                      sourceMapControlAbsent: !sourceMapControl, separated, aligned, described, revealStale, revealUnknown, revealOwned };
+                      sourceMapControlAbsent: !sourceMapControl, separated, aligned, markerAligned, described, revealStale, revealUnknown, revealOwned };
                     """,
                     arguments: [:], in: nil, contentWorld: .page
                 ) as? [String: Any]
@@ -344,6 +471,7 @@ private final class RendererCallbackProbe: NSObject, WKNavigationDelegate, WKScr
                 self.creationSlotsExcluded = slotState["sourceMapControlAbsent"] as? Bool == true
                 self.creationControlsSeparated = slotState["separated"] as? Bool == true
                 self.creationControlsAligned = slotState["aligned"] as? Bool == true
+                self.discussionMarkersAligned = slotState["markerAligned"] as? Bool == true
                 self.creationControlsDescribed = slotState["described"] as? Bool == true
                 self.revealGenerationRefused = slotState["revealStale"] as? Bool == true
                 self.revealUnknownIDRefused = slotState["revealUnknown"] as? Bool == true

@@ -21,22 +21,39 @@ final class AgentSettings: ObservableObject {
     @Published private(set) var isDiscovering = false
     @Published private(set) var isConfiguring = false
     @Published var executablePath = ""
+    @Published var composerMode: ComposerMode = .note
+    @Published var defaultModelID = ""
+    @Published var defaultReasoningEffort = ""
     @Published var modelID = ""
     @Published var reasoningEffort = ""
+    @Published var mcpServersEnabled = true
+    @Published var pluginsEnabled = true
+    @Published var skillsEnabled = true
+    @Published var debugDiagnostics = false
     @Published var failure: String?
 
     init(workbench: Workbench) { self.workbench = workbench }
 
+    /// Creates an independent settings draft without contacting the provider.
+    func makePromptSettings() -> PromptSettings { PromptSettings(workbench: workbench) }
+
     /// Restores local selections before startup discovery contacts Codex for model metadata.
     func loadConfiguration() async {
         do {
+            let defaults = try await workbench.inlineChatDefaults()
+            defaultModelID = defaults?.model ?? ""
+            defaultReasoningEffort = defaults?.reasoningEffort ?? ""
             let configuration = try await workbench.agentConfiguration()
             guard setup == nil, !isDiscovering, modelID.isEmpty, let configuration else { return }
             executablePath = configuration.executablePath
-            modelID = configuration.model
-            reasoningEffort = configuration.reasoningEffort
+            modelID = defaults?.model ?? configuration.model
+            reasoningEffort = defaults?.reasoningEffort ?? configuration.reasoningEffort
+            mcpServersEnabled = configuration.mcpServersEnabled
+            pluginsEnabled = configuration.pluginsEnabled
+            skillsEnabled = configuration.skillsEnabled
+            debugDiagnostics = configuration.debugDiagnostics
         } catch {
-            failure = error.localizedDescription
+            failure = WorkbenchErrorPresentation.describe(error)
         }
     }
 
@@ -56,11 +73,21 @@ final class AgentSettings: ObservableObject {
                 let result = try await workbench.discoverAgent()
                 setup = result
                 executablePath = result.configuration?.executablePath ?? result.executablePath
-                modelID = result.configuration?.model ?? ""
-                reasoningEffort = result.configuration?.reasoningEffort ?? ""
+                if modelID.isEmpty {
+                    modelID = defaultModelID.isEmpty ? (result.configuration?.model ?? "") : defaultModelID
+                    reasoningEffort = defaultModelID.isEmpty ? (result.configuration?.reasoningEffort ?? "") : defaultReasoningEffort
+                }
+                if defaultModelID.isEmpty {
+                    defaultModelID = modelID
+                    defaultReasoningEffort = reasoningEffort
+                }
+                mcpServersEnabled = result.configuration?.mcpServersEnabled ?? true
+                pluginsEnabled = result.configuration?.pluginsEnabled ?? true
+                skillsEnabled = result.configuration?.skillsEnabled ?? true
+                debugDiagnostics = result.configuration?.debugDiagnostics ?? false
                 failure = result.diagnostic
             } catch {
-                failure = error.localizedDescription
+                failure = WorkbenchErrorPresentation.describe(error)
             }
         }
     }
@@ -69,6 +96,44 @@ final class AgentSettings: ObservableObject {
         modelID = id
         if !supportedEfforts.contains(reasoningEffort) {
             reasoningEffort = selectedModel?.defaultReasoningEffort ?? ""
+        }
+    }
+
+    var defaultSupportedEfforts: [String] {
+        setup?.models.first { $0.id == defaultModelID }?.reasoningEfforts ?? []
+    }
+
+    func selectDefaultModel(_ id: String) {
+        defaultModelID = id
+        if !defaultSupportedEfforts.contains(defaultReasoningEffort) {
+            defaultReasoningEffort = setup?.models.first { $0.id == id }?.defaultReasoningEffort ?? ""
+        }
+    }
+
+    var canSaveProviderSettings: Bool {
+        setup?.available == true && defaultSupportedEfforts.contains(defaultReasoningEffort)
+            && !isConfiguring && !isDiscovering
+    }
+
+    /// Saves startup defaults separately from temporary selections made in a composer.
+    func saveProviderSettings() async -> Bool {
+        guard canSaveProviderSettings else { return false }
+        let defaults = InlineChatDefaults(model: defaultModelID, reasoningEffort: defaultReasoningEffort)
+        let previousModel = modelID
+        let previousEffort = reasoningEffort
+        modelID = defaults.model
+        reasoningEffort = defaults.reasoningEffort
+        guard await configure() else {
+            modelID = previousModel
+            reasoningEffort = previousEffort
+            return false
+        }
+        do {
+            try await workbench.saveInlineChatDefaults(defaults: defaults)
+            return true
+        } catch {
+            failure = WorkbenchErrorPresentation.describe(error)
+            return false
         }
     }
 
@@ -81,12 +146,16 @@ final class AgentSettings: ObservableObject {
             try await workbench.configureAgent(configuration: AgentConfiguration(
                 executablePath: executablePath,
                 model: modelID,
-                reasoningEffort: reasoningEffort
+                reasoningEffort: reasoningEffort,
+                mcpServersEnabled: mcpServersEnabled,
+                pluginsEnabled: pluginsEnabled,
+                skillsEnabled: skillsEnabled,
+                debugDiagnostics: debugDiagnostics
             ))
             failure = nil
             return true
         } catch {
-            failure = error.localizedDescription
+            failure = WorkbenchErrorPresentation.describe(error)
             return false
         }
     }
@@ -98,7 +167,8 @@ final class AgentRunPresentation: ObservableObject {
     private let workbench: Workbench
     @Published private(set) var runs: [AgentRun] = []
     @Published private(set) var isStarting = false
-    @Published private(set) var questionSession: AgentQuestionSession?
+    @Published private(set) var visibleQuestionSessions: [AgentQuestionSession] = []
+    var questionSession: AgentQuestionSession? { visibleQuestionSessions.last }
     @Published private(set) var actionOutcomes: [String: AgentActionOutcome] = [:]
     @Published var failure: String?
     var didComplete: (@MainActor (AgentRun, AgentActionOutcome) -> Void)?
@@ -127,7 +197,7 @@ final class AgentRunPresentation: ObservableObject {
                 await loadActionOutcome(for: latestRun)
             }
         } catch {
-            failure = error.localizedDescription
+            failure = WorkbenchErrorPresentation.describe(error)
         }
     }
 
@@ -160,7 +230,7 @@ final class AgentRunPresentation: ObservableObject {
             if run.status == .completed { await loadActionOutcome(for: run) }
             return .admitted
         } catch {
-            let message = error.localizedDescription
+            let message = WorkbenchErrorPresentation.describe(error)
             do {
                 if try await workbench.findAgentRun(runId: runID) != nil {
                     // A persisted identity may be the exact admission; retrying the same request is the only
@@ -185,7 +255,7 @@ final class AgentRunPresentation: ObservableObject {
                 merge(try await workbench.stopAgent(runId: run.runId))
                 failure = nil
             } catch {
-                failure = error.localizedDescription
+                failure = WorkbenchErrorPresentation.describe(error)
             }
         }
     }
@@ -197,7 +267,7 @@ final class AgentRunPresentation: ObservableObject {
                 try await workbench.resetAgentContext(conversationId: conversationID)
                 failure = nil
             } catch {
-                failure = error.localizedDescription
+                failure = WorkbenchErrorPresentation.describe(error)
             }
         }
     }
@@ -205,15 +275,16 @@ final class AgentRunPresentation: ObservableObject {
     /// Reading a retained question never restarts its provider or submits its saved input.
     func loadQuestion(for run: AgentRun) async {
         do {
-            let draft = try await workbench.latestAgentQuestionDraft(runId: run.runId)
+            let drafts = try await workbench.listAgentQuestionDrafts(runId: run.runId)
             guard let latest = latestRun, latest.runId == run.runId else { return }
-            guard let draft else { questionSession = nil; return }
-            let key = "\(draft.runId)/\(draft.request.requestId)"
-            let session = questionSessions[key] ?? AgentQuestionSession(workbench: workbench, draft: draft, run: latest)
-            session.update(run: latest)
-            questionSessions[key] = session
-            questionSession = session
-        } catch { failure = error.localizedDescription }
+            visibleQuestionSessions = drafts.map { draft in
+                let key = "\(draft.runId)/\(draft.request.requestId)"
+                let session = questionSessions[key] ?? AgentQuestionSession(workbench: workbench, draft: draft, run: latest)
+                session.refresh(draft: draft, run: latest)
+                questionSessions[key] = session
+                return session
+            }
+        } catch { failure = WorkbenchErrorPresentation.describe(error) }
     }
 
     func beginClosingQuestions() { questionSessions.values.forEach { $0.beginClosing() } }
@@ -235,7 +306,7 @@ final class AgentRunPresentation: ObservableObject {
                 runs[index] = try await workbench.agentRun(runId: runs[index].runId)
             }
         } catch {
-            failure = error.localizedDescription
+            failure = WorkbenchErrorPresentation.describe(error)
         }
     }
 
@@ -249,6 +320,7 @@ final class AgentRunPresentation: ObservableObject {
                     try await Task.sleep(for: .milliseconds(300))
                     let refreshed = try await self.workbench.agentRun(runId: run.runId)
                     self.merge(refreshed)
+                    await self.loadQuestion(for: refreshed)
                     if !refreshed.status.isActive {
                         await self.loadActionOutcome(for: refreshed)
                         return
@@ -256,7 +328,7 @@ final class AgentRunPresentation: ObservableObject {
                 } catch is CancellationError {
                     return
                 } catch {
-                    self.failure = error.localizedDescription
+                    self.failure = WorkbenchErrorPresentation.describe(error)
                     return
                 }
             }
@@ -278,7 +350,7 @@ final class AgentRunPresentation: ObservableObject {
     private func loadActionOutcome(for run: AgentRun) async {
         guard run.status == .completed else { return }
         do {
-            guard let action = try await workbench.agentAction(runId: run.runId) else { return }
+            let action = try await workbench.agentAction(runId: run.runId)
             let proposal = action.intent == .requestEdit
                 ? try await workbench.agentRunProposal(runId: run.runId)
                 : nil
@@ -286,7 +358,7 @@ final class AgentRunPresentation: ObservableObject {
             actionOutcomes[run.runId] = outcome
             if observedRunIDs.remove(run.runId) != nil { didComplete?(run, outcome) }
         } catch {
-            failure = error.localizedDescription
+            failure = WorkbenchErrorPresentation.describe(error)
         }
     }
 }

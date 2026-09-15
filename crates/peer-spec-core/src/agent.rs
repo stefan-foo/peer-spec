@@ -2,25 +2,35 @@
 //! Native views submit explicit commands; navigation and stored message text never invoke a provider.
 mod capture;
 mod continuity;
+mod diagnostics;
 mod output;
 mod ownership;
 mod persistence;
 mod policy;
+mod prompt_protocol;
+pub mod prompts;
 mod questions;
-mod repository;
+pub(crate) mod repository;
 mod runner;
+pub(crate) mod steering;
 mod transport;
 mod types;
 use crate::{Cancellation, Workbench, WorkbenchError};
-pub(crate) use continuity::upgrade as upgrade_continuity;
-pub(crate) use persistence::{recover, upgrade, upgrade_admissions};
-pub(crate) use questions::upgrade as upgrade_questions;
+pub(crate) use persistence::recover;
 use rusqlite::{OptionalExtension, params};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, mpsc};
 use std::thread::JoinHandle;
 pub use types::*;
+
+pub(crate) fn install_schema(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(persistence::SCHEMA)?;
+    connection.execute_batch(questions::SCHEMA)?;
+    connection.execute_batch(continuity::SCHEMA)?;
+    connection.execute_batch(steering::SCHEMA)?;
+    Ok(())
+}
 
 /// Owns bounded live processes independently of presentation. Drop cancels and joins every worker.
 #[derive(Default)]
@@ -50,7 +60,7 @@ impl Drop for AgentRuntime {
 impl Workbench {
     /// Reads the saved personal selection without discovering or starting a provider process.
     pub fn agent_configuration(&self) -> Result<Option<AgentConfiguration>, WorkbenchError> {
-        persistence::configuration(&self.state()?.store.connection)
+        persistence::configuration(&self.state()?.store)
     }
 
     /// Explicit setup discovers supported models without starting a model turn.
@@ -58,7 +68,7 @@ impl Workbench {
         let (configuration, directory) = {
             let state = self.state()?;
             (
-                persistence::configuration(&state.store.connection)?,
+                persistence::configuration(&state.store)?,
                 state.store.directory.join("agent-setup"),
             )
         };
@@ -68,7 +78,13 @@ impl Workbench {
             .as_ref()
             .map(|c| std::path::PathBuf::from(&c.executable_path))
             .unwrap_or_else(policy::default_executable);
-        let discovery = policy::discover(&executable, &directory, &directory, &Cancellation::new());
+        let discovery = policy::discover(
+            &executable,
+            &directory,
+            &directory,
+            &Cancellation::new(),
+            configuration.as_ref().is_some_and(|c| c.debug_diagnostics),
+        );
         let (available, diagnostic, models) = match discovery {
             Ok(result) => (true, None, result.models),
             Err(error) => (false, Some(error.to_string()), Vec::new()),
@@ -91,47 +107,12 @@ impl Workbench {
             &directory,
             &directory,
             &Cancellation::new(),
+            configuration.debug_diagnostics,
         )?;
         policy::validate_selection(&configuration, &discovery.models)?;
-        self.state()?.store.connection.execute("INSERT INTO agent_settings(id,configuration) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET configuration=excluded.configuration",[serde_json::to_string(&configuration)?])?;
+        persistence::save_configuration(&self.state()?.store, &configuration)?;
         Ok(())
     }
-    /// Starts one idempotent Ask after a saved human submission. Its UUID cannot target another capture.
-    /// A repeated UUID returns its original outcome and never starts another provider turn.
-    pub fn begin_ask(
-        &self,
-        conversation_id: &str,
-        run_id: &str,
-        expected_message_version: i64,
-    ) -> Result<AgentRun, WorkbenchError> {
-        self.begin_captured_action(
-            conversation_id,
-            run_id,
-            expected_message_version,
-            None,
-            None,
-        )
-    }
-
-    /// Captures the exact selected version as refinement input. A resulting proposal must name it
-    /// as predecessor; an answer without a proposal remains valid. This never decides source changes.
-    pub fn begin_refining_ask(
-        &self,
-        conversation_id: &str,
-        run_id: &str,
-        expected_message_version: i64,
-        proposal_id: &str,
-    ) -> Result<AgentRun, WorkbenchError> {
-        crate::conversations::valid_id(proposal_id)?;
-        self.begin_captured_action(
-            conversation_id,
-            run_id,
-            expected_message_version,
-            Some(proposal_id),
-            None,
-        )
-    }
-
     /// Admits an explicit action from a posted human comment and the displayed conversation revision.
     /// Returns Preparing/Pending after freezing its input; owned source capture continues off-lock.
     /// Later comments are excluded. An admitted UUID retry returns its original outcome without restart.
@@ -158,12 +139,12 @@ impl Workbench {
             run_id,
             expected_message_version,
             refinement_proposal_id,
-            Some((intent, trigger_message_id)),
+            (intent, trigger_message_id),
         )
     }
 
-    /// Reads retained action attribution without starting a provider. Historical Ask returns None.
-    pub fn agent_action(&self, run_id: &str) -> Result<Option<AgentAction>, WorkbenchError> {
+    /// Reads explicit action attribution without starting a provider.
+    pub fn agent_action(&self, run_id: &str) -> Result<AgentAction, WorkbenchError> {
         let state = self.state()?;
         let run = persistence::load(&state.store.connection, run_id)?
             .ok_or_else(|| transport::unavailable("Agent run is unavailable."))?;
@@ -176,7 +157,7 @@ impl Workbench {
         run_id: &str,
         expected_message_version: i64,
         refinement_proposal_id: Option<&str>,
-        action_request: Option<(AgentActionIntent, &str)>,
+        action_request: (AgentActionIntent, &str),
     ) -> Result<AgentRun, WorkbenchError> {
         crate::conversations::valid_id(run_id)?;
         let state = self.state()?;
@@ -188,11 +169,10 @@ impl Workbench {
         crate::conversations::deletion::require_live(&transaction, conversation_id)?;
         if let Some(run) = persistence::load(&transaction, run_id)? {
             let identity = capture::identity(&state, &run)?;
-            if identity
-                .action
-                .as_ref()
-                .map(|action| (action.intent, action.trigger_message_id.as_str()))
-                != action_request
+            if (
+                identity.action.intent,
+                identity.action.trigger_message_id.as_str(),
+            ) != action_request
                 || run.conversation_id != conversation_id
                 || run.captured_message_version != expected_message_version
                 || identity.selected_refinement_proposal_id.as_deref() != refinement_proposal_id
@@ -240,10 +220,9 @@ impl Workbench {
                 "Four agent conversations are already active. Finish or stop a turn first.".into(),
             ));
         }
-        let configuration =
-            persistence::configuration(&state.store.connection)?.ok_or_else(|| {
-                transport::unavailable("Configure Codex and select a model before Ask.")
-            })?;
+        let configuration = persistence::configuration(&state.store)?.ok_or_else(|| {
+            transport::unavailable("Configure Codex and select a model before Ask.")
+        })?;
         let frozen = capture::freeze(
             &state,
             conversation_id,

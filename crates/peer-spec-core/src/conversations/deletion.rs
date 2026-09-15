@@ -30,17 +30,12 @@ pub struct DraftDeletionPreview {
     pub revision_token: String,
 }
 
-pub(crate) fn upgrade(store: &Store) -> Result<(), WorkbenchError> {
-    let transaction = store.connection.unchecked_transaction()?;
-    transaction.execute_batch("CREATE TABLE discussion_deletions (
+pub(crate) const SCHEMA: &str = "
+CREATE TABLE discussion_deletions (
         conversation_id TEXT PRIMARY KEY REFERENCES conversations(id), revision_token TEXT NOT NULL);
-        CREATE TABLE deleted_drafts (
+CREATE TABLE deleted_drafts (
         id TEXT PRIMARY KEY, conversation_id TEXT REFERENCES discussion_deletions(conversation_id),
-        revision_token TEXT NOT NULL);")?;
-    transaction.pragma_update(None, "user_version", 12)?;
-    transaction.commit()?;
-    Ok(())
-}
+        revision_token TEXT NOT NULL);";
 
 pub(crate) fn require_live(connection: &Connection, id: &str) -> Result<(), WorkbenchError> {
     let deleted: bool = connection.query_row(

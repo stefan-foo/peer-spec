@@ -1,0 +1,77 @@
+//! Native snapshots for core-owned presentation preference persistence.
+use crate::{Workbench, WorkbenchError, dispatch};
+use peer_spec_core::{Cancellation, preferences as core};
+
+/// Saved initial inline-chat selection, independent of current-session choices.
+#[derive(uniffi::Record)]
+pub struct InlineChatDefaults {
+    pub model: String,
+    pub reasoning_effort: String,
+}
+
+/// Personal presentation choices scoped to the selected workbench data directory.
+#[derive(uniffi::Record)]
+pub struct PresentationPreferences {
+    pub appearance: String,
+    pub external_application_path: String,
+}
+
+#[uniffi::export]
+impl Workbench {
+    pub async fn inline_chat_defaults(&self) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
+        let inner = self.inner.clone();
+        dispatch(Cancellation::new(), move |_| {
+            Ok(inner
+                .inline_chat_defaults()?
+                .map(|value| InlineChatDefaults {
+                    model: value.model,
+                    reasoning_effort: value.reasoning_effort,
+                }))
+        })?
+        .await
+    }
+
+    pub async fn save_inline_chat_defaults(
+        &self,
+        defaults: InlineChatDefaults,
+    ) -> Result<(), WorkbenchError> {
+        let inner = self.inner.clone();
+        dispatch(Cancellation::new(), move |_| {
+            Ok(inner.save_inline_chat_defaults(core::InlineChatDefaults {
+                model: defaults.model,
+                reasoning_effort: defaults.reasoning_effort,
+            })?)
+        })?
+        .await
+    }
+
+    pub async fn presentation_preferences(
+        &self,
+    ) -> Result<PresentationPreferences, WorkbenchError> {
+        let inner = self.inner.clone();
+        dispatch(Cancellation::new(), move |_| {
+            let value = inner.presentation_preferences()?;
+            Ok(PresentationPreferences {
+                appearance: value.appearance,
+                external_application_path: value.external_application_path,
+            })
+        })?
+        .await
+    }
+
+    pub async fn save_presentation_preferences(
+        &self,
+        preferences: PresentationPreferences,
+    ) -> Result<(), WorkbenchError> {
+        let inner = self.inner.clone();
+        dispatch(Cancellation::new(), move |_| {
+            Ok(
+                inner.save_presentation_preferences(core::PresentationPreferences {
+                    appearance: preferences.appearance,
+                    external_application_path: preferences.external_application_path,
+                })?,
+            )
+        })?
+        .await
+    }
+}

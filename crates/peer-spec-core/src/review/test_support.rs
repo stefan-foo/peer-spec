@@ -78,7 +78,7 @@ impl ProposalFixture {
                 size: file.bytes.len(),
             });
         }
-        let manifest=serde_json::to_string(&json!({"specification_id":spec.id,"conversation_id":receipt.conversation_id,"sources":sources,"proposal_id":uuid::Uuid::new_v4().to_string(),"prior_proposals":[]})).unwrap();
+        let manifest=serde_json::to_string(&json!({"specification_id":spec.id,"conversation_id":receipt.conversation_id,"sources":sources,"proposal_id":uuid::Uuid::new_v4().to_string(),"prior_proposals":[],"action":{"intent":"RequestEdit","trigger_message_id":receipt.message_id,"trigger_message_version":1}})).unwrap();
         let run = AgentRun {
             run_id: run_id.clone(),
             conversation_id: receipt.conversation_id.clone(),

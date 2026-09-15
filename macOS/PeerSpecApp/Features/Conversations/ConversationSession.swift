@@ -1,11 +1,30 @@
 import Foundation
 import SwiftUI
 
+/// The explicit behavior chosen for the next composer submission; changing it never submits.
+enum ComposerMode: String, CaseIterable, Identifiable {
+    case note, discuss, proposeChanges
+    var id: Self { self }
+    var label: String {
+        switch self { case .note: "Note"; case .discuss: "Ask"; case .proposeChanges: "Agent" }
+    }
+    var sendHelp: String {
+        switch self {
+        case .note: "Save a note without starting Codex"
+        case .discuss: "Post your message and ask Codex to discuss it"
+        case .proposeChanges: "Post your message and ask Codex to propose changes for review"
+        }
+    }
+}
+
 /// Main-actor composer identity shared by docked and detached views. Rust owns
 /// persistence; this object retains unsaved input and serializes save acknowledgements.
 @MainActor
 final class ConversationSession: ObservableObject, Identifiable {
     let id: String
+    var openReference: @MainActor (String, String) async throws -> Void = { _, _ in
+        throw WorkbenchError.Unavailable(message: "Reference navigation is unavailable.")
+    }
     private let workbench: Workbench
     let agent: AgentRunPresentation
     let agentSettings: AgentSettings
@@ -20,14 +39,24 @@ final class ConversationSession: ObservableObject, Identifiable {
     @Published private(set) var isPosting = false
     @Published private(set) var isClosing = false
     @Published var failure: String?
-    @Published var position = CGPoint.zero
+    let transcriptPosition = ConversationTranscriptPosition()
+    var visibleTranscriptMessageID: String? {
+        get { transcriptPosition.messageID }
+        set {
+            if transcriptPosition.messageID != newValue { transcriptPosition.reveal(newValue) }
+        }
+    }
     @Published var showSource = false
+    var composerMode: ComposerMode {
+        get { agentSettings.composerMode }
+        set { agentSettings.composerMode = newValue }
+    }
     @Published var editingMessage: Message?
     @Published var correctionText = ""
-    @Published var history: [Message] = []
-    @Published var historyMessageID: String?
     @Published var isCorrecting = false
     @Published private(set) var isReattaching = false
+    @Published private(set) var isRenamingConversationTitle = false
+    @Published var renamedConversationTitle = ""
     @Published private(set) var pageAfter: Int64 = 0
     @Published private(set) var hasNextPage = false
     @Published private(set) var refinementProposal: ProposalSummary?
@@ -41,19 +70,31 @@ final class ConversationSession: ObservableObject, Identifiable {
     private var resolutionTask: Task<Void, Never>?
     private var pendingSubmission: (id: String, revision: Int64)?
     private var pendingAgentAction: PendingAgentAction?
+    private var pendingComposerMode: ComposerMode?
+    private var pendingComposerReceipt: Submission?
+    private var pendingComposerRefinementID: String?
+    private var pendingComposerRunID: String?
     private var hasEnteredCoreAdmission = false
-    private var actionableComment: ActionableComment?
+    @Published private var actionableComment: ActionableComment?
+    @Published private(set) var steering: AgentSteering?
+    @Published private(set) var steeringComment: Message?
+    @Published private(set) var steeringFailure: String?
+    @Published private(set) var steeringRequestID: String?
+    private var steeringTask: Task<Void, Never>?
     private var agentActionTask: Task<Void, Never>?
     private var pendingReattachment: (id: String, anchorVersion: Int64)?
     private var loadGeneration: UInt64 = 0
-    @Published private(set) var transcriptGeneration: UInt64 = 0
     /// The workspace owns deletion coordination so inline, docked and detached views share one request path.
     var deletionRequested: @MainActor () -> Void = {}
+    var editorOpened: @MainActor () -> Void = {}
     var lastEditorClosed: @MainActor () -> Void = {}
     private(set) var visibleEditorCount = 0
 
     /// Shared presentations keep an empty composer alive until its last editor leaves.
-    func editorAppeared() { visibleEditorCount += 1 }
+    func editorAppeared() {
+        visibleEditorCount += 1
+        editorOpened()
+    }
 
     func editorDisappeared() {
         visibleEditorCount -= 1
@@ -79,7 +120,8 @@ final class ConversationSession: ObservableObject, Identifiable {
     /// One acknowledged human comment that may explicitly trigger the next agent action.
     private struct ActionableComment {
         let conversationID: String
-        let messageID: String
+        let message: Message
+        var messageID: String { message.id }
     }
 
     /// An immutable action-admission request retained until the core acknowledges its run identity.
@@ -93,12 +135,111 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
 
     var hasUnsavedInput: Bool { title != saved.title || body != saved.body }
-    /// Compatibility for views outside the conversation feature; posting is the only sending state.
-    var isSending: Bool { isPosting }
-    var hasPendingAgentAction: Bool { pendingAgentAction != nil }
+    var hasPendingAgentAction: Bool { pendingAgentAction != nil || pendingComposerReceipt != nil }
     var canRetirePendingAgentAction: Bool {
         pendingAgentAction != nil && mayDiscardPendingAgentAction && !isAdmittingAgentAction
     }
+    var selectedComment: Message? { actionableComment?.message }
+    var selectableComments: [Message] {
+        var comments = messages.filter { $0.actor == "local-human" }
+        if let selectedComment, !comments.contains(where: { $0.id == selectedComment.id }) {
+            comments.append(selectedComment)
+        }
+        return comments.sorted { $0.ordinal < $1.ordinal }
+    }
+    var canSteerAgent: Bool {
+        selectedComment != nil && !isClosing && steeringTask == nil
+            && steeringRequestID == nil && agent.activeRun?.status == .running
+    }
+
+    /// Selection is local presentation state; choosing or posting a comment never invokes Codex.
+    func selectComment(messageID: String) {
+        guard !isClosing, let message = selectableComments.first(where: { $0.id == messageID }),
+              let conversation else { return }
+        actionableComment = ActionableComment(conversationID: conversation.id, message: message)
+    }
+
+    /// Validates the exact displayed row before freezing its action input.
+    func canAct(on message: Message) -> Bool {
+        !isClosing && message.actor == "local-human"
+            && messages.contains { $0.id == message.id && $0.version == message.version }
+    }
+
+    func canStartAgentAction(for message: Message) -> Bool {
+        canAct(on: message) && pendingAgentAction == nil && !isAdmittingAgentAction
+            && !agent.hasActiveRun && !agent.isStarting
+    }
+
+    func canSteerAgent(with message: Message) -> Bool {
+        canAct(on: message) && steeringTask == nil && steeringRequestID == nil
+            && agent.activeRun?.status == .running
+    }
+
+    func steerAgent() {
+        guard let message = selectedComment else { return }
+        steerAgent(message: message)
+    }
+
+    /// Sends the clicked row's exact version to the observed live turn, before any suspension.
+    func steerAgent(message: Message) {
+        guard canSteerAgent(with: message), let run = agent.activeRun else { return }
+        deliverSteering(message: message, runID: run.runId)
+    }
+
+    /// Delivers to the turn observed at Send, even if that turn ends while the comment is saved.
+    private func deliverSteering(message: Message, runID: String) {
+        let requestID = UUID().uuidString
+        steeringRequestID = requestID
+        steeringComment = message
+        steeringFailure = nil
+        steering = nil
+        steeringTask = Task {
+            defer { steeringTask = nil }
+            do {
+                steering = try await workbench.steerAgent(runId: runID, requestId: requestID,
+                    messageId: message.id, expectedMessageVersion: message.version)
+                await pollSteering(requestID: requestID)
+            } catch {
+                steeringFailure = "Steering delivery was not confirmed: \(WorkbenchErrorPresentation.describe(error))"
+            }
+        }
+    }
+
+    /// Checks the retained request without sending the comment again or starting a new turn.
+    func reconcileSteering() {
+        guard let requestID = steeringRequestID, steeringTask == nil, !isClosing else { return }
+        steeringTask = Task {
+            defer { steeringTask = nil }
+            await pollSteering(requestID: requestID)
+        }
+    }
+
+    private func pollSteering(requestID: String) async {
+        do {
+            while !Task.isCancelled && !isClosing {
+                guard let current = try await workbench.agentSteering(requestId: requestID) else {
+                    steeringFailure = "No steering receipt is available. The comment has not been resent."
+                    return
+                }
+                steering = current
+                steeringFailure = nil
+                switch current.status {
+                case .delivered, .rejected:
+                    steeringRequestID = nil
+                    return
+                case .uncertain:
+                    return
+                case .queued, .sending:
+                    try await Task.sleep(for: .milliseconds(500))
+                }
+            }
+        } catch is CancellationError {
+            // Closing cancels observation, not the durable core request.
+        } catch {
+            steeringFailure = "Steering status is unavailable: \(WorkbenchErrorPresentation.describe(error))"
+        }
+    }
+
     var hasActionableComment: Bool { actionableComment != nil }
     var canRequestDeletion: Bool { !isClosing && !agent.hasActiveRun }
     var actionableCommentID: String? { actionableComment?.messageID }
@@ -110,19 +251,23 @@ final class ConversationSession: ObservableObject, Identifiable {
         !isPosting && !isClosing && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-    var transcriptHTML: String {
-        let replies = messages.map { message in
-            let author = message.actor.hasPrefix("codex:") ? "Codex" : Self.actorLabel(message.actor)
-            let initial = message.actor == "local-human" ? "Y" : "C"
-            let timestamp = Self.messageTimestamp(message.recordedAt)
-            return "<article class=\"discussion-message\"><header title=\"\(Self.escapeHTML(message.actor)) · version \(message.version) · \(Self.escapeHTML(timestamp.detail))\"><span class=\"discussion-avatar\" aria-hidden=\"true\">\(initial)</span><strong>\(Self.escapeHTML(author))</strong><time class=\"discussion-message-time\" datetime=\"\(Self.escapeHTML(message.recordedAt))\" title=\"\(Self.escapeHTML(timestamp.detail))\">\(Self.escapeHTML(timestamp.display))</time></header><div class=\"discussion-message-body\">\(message.html)</div></article>"
-        }.joined()
-        return "<section class=\"discussion-transcript\">\(replies)</section>"
-    }
-    var transcriptRevision: String {
-        messages.map { "\($0.id):\($0.version)" }.joined(separator: ",")
+    var canSubmitComposerMessage: Bool {
+        guard canSend, pendingComposerReceipt == nil else { return false }
+        let mode = pendingComposerMode ?? composerMode
+        if mode == .note { return true }
+        guard pendingAgentAction == nil, !isAdmittingAgentAction, !agent.isStarting,
+              steeringTask == nil, steeringRequestID == nil else { return false }
+        if pendingComposerRunID != nil { return true }
+        if agent.hasActiveRun { return agent.activeRun?.status == .running }
+        return agentSettings.canAsk
     }
 
+    var composerSendHelp: String {
+        if composerMode != .note, agent.hasActiveRun {
+            return "Post and steer the current Codex turn; its discussion or proposal mode stays unchanged"
+        }
+        return composerMode.sendHelp
+    }
     /// Returns the persisted author label without inferring authorship from message content or timing.
     static func actorLabel(_ actor: String) -> String {
         if actor == "local-human" { return "You" }
@@ -164,6 +309,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     func refine(_ proposal: ProposalSummary) {
         guard !isClosing, proposal.conversationId == saved.conversationId else { return }
         refinementProposal = proposal
+        composerMode = .proposeChanges
         composerFocus = UUID()
     }
 
@@ -178,10 +324,44 @@ final class ConversationSession: ObservableObject, Identifiable {
         refinementProposal = nil
     }
 
+    /// Starts an explicit durable rename; draft text is never interpreted as a conversation rename.
+    func beginRenamingConversationTitle() {
+        guard !isClosing, !isPosting, let conversation else { return }
+        renamedConversationTitle = conversation.title
+        isRenamingConversationTitle = true
+    }
+
+    func cancelRenamingConversationTitle() {
+        isRenamingConversationTitle = false
+        renamedConversationTitle = ""
+    }
+
+    /// Keeps an explicit human name authoritative over later provider thread metadata.
+    func renameConversationTitle() {
+        guard !isClosing, !isPosting, let conversation else { return }
+        let expectedTitle = conversation.title
+        let requestedTitle = renamedConversationTitle
+        Task {
+            do {
+                let renamed = try await workbench.renameConversation(
+                    conversationId: conversation.id,
+                    expectedTitle: expectedTitle,
+                    title: requestedTitle
+                )
+                applyConversation(renamed)
+                cancelRenamingConversationTitle()
+                failure = nil
+            } catch {
+                failure = "Discussion title was not renamed: \(WorkbenchErrorPresentation.describe(error))"
+            }
+        }
+    }
+
     /// The application awaits this before termination; no pending debounce or
     /// submission acknowledgement is abandoned while the window is closing.
     func prepareToClose() async -> Bool {
         isClosing = true
+        steeringTask?.cancel()
         agent.beginClosingQuestions()
         review.beginClosing()
         await review.prepareToClose()
@@ -193,11 +373,11 @@ final class ConversationSession: ObservableObject, Identifiable {
         await persistInput()
         let questionsSaved = await agent.flushQuestionDrafts()
         await agentActionTask?.value
-        return questionsSaved && !hasUnsavedInput && pendingSubmission == nil && pendingAgentAction == nil
+        return questionsSaved && !hasUnsavedInput && pendingSubmission == nil && !hasPendingAgentAction
             && (editingMessage == nil || editingMessage?.body == correctionText)
     }
 
-    func beginClosing() { isClosing = true; agent.beginClosingQuestions(); review.beginClosing() }
+    func beginClosing() { isClosing = true; steeringTask?.cancel(); agent.beginClosingQuestions(); review.beginClosing() }
     func cancelClose() { isClosing = false; agent.cancelClosingQuestions(); review.cancelClose() }
 
     /// Starts the shared workspace-owned deletion flow after preventing new local mutations.
@@ -229,7 +409,7 @@ final class ConversationSession: ObservableObject, Identifiable {
                 )
                 failure = nil
             } catch {
-                let saveFailure = error.localizedDescription
+                let saveFailure = WorkbenchErrorPresentation.describe(error)
                 do {
                     let current = try await workbench.readDraft(draftId: id)
                     if current.revision == expectedRevision + 1,
@@ -240,7 +420,7 @@ final class ConversationSession: ObservableObject, Identifiable {
                     }
                     failure = "Draft not saved: \(saveFailure)"
                 } catch {
-                    failure = "Draft save could not be reconciled: \(error.localizedDescription). Your input is retained."
+                    failure = "Draft save could not be reconciled: \(WorkbenchErrorPresentation.describe(error)). Your input is retained."
                 }
                 return
             }
@@ -250,7 +430,25 @@ final class ConversationSession: ObservableObject, Identifiable {
     /// Submission keeps its retry identity after an uncertain error and leaves
     /// visible input unchanged until Rust confirms the committed captured version.
     func postComment() {
-        guard canSend else { return }
+        guard canSend, pendingComposerMode == nil || pendingComposerMode == .note else { return }
+        pendingComposerMode = .note
+        postComposerMessage(mode: .note)
+    }
+
+    /// Freezes the selected behavior before saving or configuring a provider. An uncertain
+    /// submission retains that behavior and its receipt, even if the picker changes later.
+    func submitComposerMessage() {
+        guard canSubmitComposerMessage else { return }
+        let mode = pendingComposerMode ?? composerMode
+        if pendingComposerMode == nil {
+            pendingComposerMode = mode
+            pendingComposerRunID = mode == .note ? nil : agent.activeRun?.runId
+            pendingComposerRefinementID = mode == .proposeChanges ? refinementProposal?.proposalId : nil
+        }
+        postComposerMessage(mode: mode)
+    }
+
+    private func postComposerMessage(mode: ComposerMode) {
         isPosting = true
         submissionTask = Task {
             defer {
@@ -261,7 +459,62 @@ final class ConversationSession: ObservableObject, Identifiable {
             await persistInput()
             guard !hasUnsavedInput else { return }
             guard let receipt = await submitHumanMessage() else { return }
-            captureActionableComment(from: receipt)
+            if mode == .note {
+                pendingComposerMode = nil
+                pendingComposerRefinementID = nil
+                await captureActionableComment(from: receipt)
+            } else {
+                pendingComposerReceipt = receipt
+                await admitPostedComposerMessage(mode: mode, receipt: receipt)
+            }
+        }
+    }
+
+    /// Uses the committed receipt rather than a selected or latest transcript row.
+    /// A failed state read retains the receipt so retry cannot create another comment.
+    private func admitPostedComposerMessage(mode: ComposerMode, receipt: Submission) async {
+        do {
+            if let runID = pendingComposerRunID {
+                guard let message = try await submittedMessage(receipt) else {
+                    failure = "Comment was saved, but its steering message is unavailable. Retry the retained action."
+                    return
+                }
+                pendingComposerReceipt = nil
+                pendingComposerMode = nil
+                pendingComposerRefinementID = nil
+                pendingComposerRunID = nil
+                deliverSteering(message: message, runID: runID)
+                return
+            }
+            let current = try await workbench.readConversation(conversationId: receipt.conversationId)
+            let request = PendingAgentAction(
+                runID: UUID().uuidString,
+                conversationID: receipt.conversationId,
+                expectedMessageVersion: current.messageVersion,
+                triggerMessageID: receipt.messageId,
+                intent: mode == .discuss ? .answer : .requestEdit,
+                refinementProposalID: pendingComposerRefinementID
+            )
+            pendingAgentAction = request
+            pendingComposerReceipt = nil
+            pendingComposerMode = nil
+            pendingComposerRefinementID = nil
+            mayDiscardPendingAgentAction = false
+            hasEnteredCoreAdmission = false
+            admitAgentAction(request)
+        } catch {
+            failure = "Comment was saved, but its agent action could not be prepared: \(WorkbenchErrorPresentation.describe(error)). Retry the retained action."
+        }
+    }
+
+    /// Locates the receipt's exact message without assuming it is still the newest or on the visible page.
+    private func submittedMessage(_ receipt: Submission) async throws -> Message? {
+        var after: Int64 = 0
+        while true {
+            let page = try await workbench.listMessages(conversationId: receipt.conversationId, after: after)
+            if let message = page.first(where: { $0.id == receipt.messageId }) { return message }
+            guard page.count == 50, let last = page.last else { return nil }
+            after = last.ordinal
         }
     }
 
@@ -269,13 +522,38 @@ final class ConversationSession: ObservableObject, Identifiable {
     func send() { postComment() }
 
     /// Captures an Answer action from the displayed comment and conversation version without refreshing either.
-    func requestAnswer() { requestAgentAction(intent: .answer) }
+    func requestAnswer() {
+        guard let target = actionableComment else { return }
+        requestAgentAction(intent: .answer, target: target)
+    }
+
+    /// Captures the clicked posted comment synchronously; provider configuration cannot retarget it.
+    func requestAnswer(message: Message) { requestAction(message: message, intent: .answer) }
+
+    func requestEdit(message: Message) { requestAction(message: message, intent: .requestEdit) }
+
+    private func requestAction(message: Message, intent: AgentActionIntent) {
+        guard canStartAgentAction(for: message), let conversation else { return }
+        requestAgentAction(intent: intent, target: ActionableComment(conversationID: conversation.id, message: message))
+    }
 
     /// Captures a Request edit action against the selected proposal without changing the user's comment draft.
-    func requestEdit() { requestAgentAction(intent: .requestEdit) }
+    func requestEdit() {
+        guard let target = actionableComment else { return }
+        requestAgentAction(intent: .requestEdit, target: target)
+    }
 
     /// Retries only the retained action identity. It cannot create another human message or recapture its target.
     func retryAgentAction() {
+        if let receipt = pendingComposerReceipt, let mode = pendingComposerMode {
+            guard !isPosting, !isClosing else { return }
+            isPosting = true
+            submissionTask = Task {
+                defer { isPosting = false; submissionTask = nil }
+                await admitPostedComposerMessage(mode: mode, receipt: receipt)
+            }
+            return
+        }
         guard let request = pendingAgentAction, !isAdmittingAgentAction, !agent.isStarting, !isClosing else { return }
         admitAgentAction(request)
     }
@@ -291,9 +569,8 @@ final class ConversationSession: ObservableObject, Identifiable {
         agent.clearFailure()
     }
 
-    private func requestAgentAction(intent: AgentActionIntent) {
-        guard canStartAgentAction,
-              let target = actionableComment,
+    private func requestAgentAction(intent: AgentActionIntent, target: ActionableComment) {
+        guard canStartAgentAction(for: target.message),
               let displayedConversation = conversation,
               displayedConversation.id == target.conversationID else { return }
         let refinementProposalID: String?
@@ -371,6 +648,21 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
     }
 
+    /// Reveals a newly posted answer while keeping the user's explicit agent target unchanged.
+    func refreshPostedAnswer(messageID: String) async {
+        guard let conversationID = saved.conversationId else { return }
+        do {
+            if let latest = try await workbench.latestHumanMessage(conversationId: conversationID),
+               latest.id == messageID {
+                await loadMessages(after: latest.ordinal - 1)
+            } else {
+                await loadMessages(after: pageAfter)
+            }
+        } catch {
+            failure = "Answer was posted, but the discussion could not refresh: \(WorkbenchErrorPresentation.describe(error))"
+        }
+    }
+
     func loadMessages(after: Int64) async {
         await loadAnchor()
         guard let conversationID = saved.conversationId else { return }
@@ -382,20 +674,47 @@ final class ConversationSession: ObservableObject, Identifiable {
             async let newestHuman = workbench.latestHumanMessage(conversationId: conversationID)
             let (displayedConversation, displayedPage, latestHuman) = try await (current, page, newestHuman)
             guard loadGeneration == generation else { return }
-            conversation = displayedConversation
+            applyConversation(displayedConversation)
+            if pageAfter != after { visibleTranscriptMessageID = displayedPage.first?.id }
             messages = displayedPage
-            actionableComment = latestHuman.map {
-                ActionableComment(conversationID: displayedConversation.id, messageID: $0.id)
+            if let selected = actionableComment {
+                if let refreshed = displayedPage.first(where: { $0.id == selected.messageID }) {
+                    actionableComment = ActionableComment(conversationID: displayedConversation.id, message: refreshed)
+                }
+            } else {
+                actionableComment = latestHuman.map {
+                    ActionableComment(conversationID: displayedConversation.id, message: $0)
+                }
             }
-            transcriptGeneration &+= 1
             pageAfter = after
             hasNextPage = displayedPage.count == 50
             await agent.load(conversationID: conversationID)
             await review.load(conversationID: conversationID)
         } catch {
             guard loadGeneration == generation else { return }
-            failure = error.localizedDescription
+            failure = WorkbenchErrorPresentation.describe(error)
         }
+    }
+
+    /// Refreshes title metadata after a provider turn without changing pending draft input.
+    @discardableResult
+    func refreshConversationTitle() async -> Conversation? {
+        guard let conversationID = saved.conversationId else { return nil }
+        do {
+            let updated = try await workbench.readConversation(conversationId: conversationID)
+            applyConversation(updated)
+            return updated
+        } catch {
+            failure = "Discussion title could not refresh: \(WorkbenchErrorPresentation.describe(error))"
+            return nil
+        }
+    }
+
+    private func applyConversation(_ updated: Conversation) {
+        conversation = updated
+        guard title == saved.title else { return }
+        saved.title = updated.title
+        title = updated.title
     }
 
     private func submitHumanMessage() async -> Submission? {
@@ -414,7 +733,7 @@ final class ConversationSession: ObservableObject, Identifiable {
             await loadMessages(after: 0)
             return receipt
         } catch {
-            failure = "Message not confirmed: \(error.localizedDescription)"
+            failure = "Message not confirmed: \(WorkbenchErrorPresentation.describe(error))"
             return nil
         }
     }
@@ -422,16 +741,22 @@ final class ConversationSession: ObservableObject, Identifiable {
     /// Makes one acknowledged human message eligible for an explicit later action. The receipt remains the
     /// trigger authority even if the retained transcript page does not contain this newest message yet.
     /// The later action captures the displayed conversation version at its click.
-    private func captureActionableComment(from receipt: Submission) {
+    private func captureActionableComment(from receipt: Submission) async {
         guard let displayedConversation = conversation,
               displayedConversation.id == receipt.conversationId else {
             failure = "Comment was saved, but its displayed discussion state is unavailable for an agent action."
             return
         }
-        actionableComment = ActionableComment(
-            conversationID: receipt.conversationId,
-            messageID: receipt.messageId
-        )
+        do {
+            guard let message = try await workbench.latestHumanMessage(conversationId: receipt.conversationId),
+                  message.id == receipt.messageId else {
+                failure = "Comment was saved. Select it in the transcript page to target an agent action."
+                return
+            }
+            actionableComment = ActionableComment(conversationID: receipt.conversationId, message: message)
+        } catch {
+            failure = "Comment was saved, but its action selection could not be loaded: \(WorkbenchErrorPresentation.describe(error))"
+        }
     }
 
     /// Refreshes retained inline evidence without changing the transcript; false leaves the failure visible.
@@ -441,7 +766,7 @@ final class ConversationSession: ObservableObject, Identifiable {
             anchor = try await workbench.readDiscussionAnchor(draftId: id, currentPath: nil)
             return true
         } catch {
-            failure = error.localizedDescription
+            failure = WorkbenchErrorPresentation.describe(error)
             return false
         }
     }
@@ -471,21 +796,23 @@ final class ConversationSession: ObservableObject, Identifiable {
         let task = Task { [workbench] in
             do {
                 let updated = try await workbench.reattachDiscussion(
-                    conversationId: conversationID,
-                    requestId: request.id,
-                    expectedAnchorVersion: request.anchorVersion,
-                    relativePath: snapshot.relativePath,
-                    expectedRevision: snapshot.revision,
-                    startUtf16: UInt64(range.location),
-                    endUtf16: UInt64(NSMaxRange(range)),
-                    kind: kind
+                    request: ReattachDiscussionRequest(
+                        conversationId: conversationID,
+                        requestId: request.id,
+                        expectedAnchorVersion: request.anchorVersion,
+                        relativePath: snapshot.relativePath,
+                        expectedRevision: snapshot.revision,
+                        startUtf16: UInt64(range.location),
+                        endUtf16: UInt64(NSMaxRange(range)),
+                        kind: kind
+                    )
                 )
                 self.anchor = updated
                 self.pendingReattachment = nil
                 self.failure = nil
                 return true
             } catch {
-                self.failure = "Discussion reattachment not confirmed: \(error.localizedDescription)"
+                self.failure = "Discussion reattachment not confirmed: \(WorkbenchErrorPresentation.describe(error))"
                 return false
             }
         }
@@ -511,6 +838,12 @@ final class ConversationSession: ObservableObject, Identifiable {
         correctionText = message.body
     }
 
+    /// Opens the correction sheet only when the transcript action still names the latest editable human message.
+    func edit(messageID: String) {
+        guard let message = messages.first(where: { $0.id == messageID }) else { return }
+        edit(message)
+    }
+
     func saveCorrection() {
         guard let message = editingMessage, !isCorrecting, !isClosing else { return }
         isCorrecting = true
@@ -522,19 +855,7 @@ final class ConversationSession: ObservableObject, Identifiable {
                 editingMessage = nil
                 failure = nil
                 await loadMessages(after: pageAfter)
-            } catch { failure = error.localizedDescription }
-        }
-    }
-
-    func loadHistory(messageID: String, after: Int64 = 0) {
-        historyMessageID = messageID
-        history = []
-        Task {
-            do {
-                let page = try await workbench.messageHistory(messageId: messageID, afterVersion: after)
-                guard historyMessageID == messageID else { return }
-                history = page
-            } catch { failure = error.localizedDescription }
+            } catch { failure = WorkbenchErrorPresentation.describe(error) }
         }
     }
 
@@ -551,17 +872,10 @@ final class ConversationSession: ObservableObject, Identifiable {
                 )
                 failure = nil
             } catch {
-                failure = error.localizedDescription
+                failure = WorkbenchErrorPresentation.describe(error)
                 await loadMessages(after: pageAfter)
             }
         }
     }
 
-    private static func escapeHTML(_ value: String) -> String {
-        value
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-    }
 }

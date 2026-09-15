@@ -1,0 +1,178 @@
+//! Clicked message citations resolve against real repository files without source mutation.
+use peer_spec_core::{Cancellation, Workbench, WorkbenchError, references::ReferenceTarget};
+use std::path::PathBuf;
+
+struct Fixture {
+    root: PathBuf,
+    app: Workbench,
+    spec: String,
+}
+impl Fixture {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("peer-references-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("repo/specs/change/details")).unwrap();
+        std::fs::create_dir_all(root.join("repo/src")).unwrap();
+        std::fs::create_dir(root.join("repo/.git")).unwrap();
+        std::fs::write(
+            root.join("repo/specs/change/tasks.md"),
+            "# Tasks\r\nCafé 🚀\r\nThird\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("repo/specs/change/details/payload-contract.md"),
+            "First\nSecond\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("repo/src/app.rs"), "fn main() {\n}\n").unwrap();
+        let app = Workbench::new(root.join("state").to_str().unwrap()).unwrap();
+        let spec = app
+            .open_specification(root.join("repo/specs/change").to_str().unwrap())
+            .unwrap()
+            .id;
+        Self { root, app, spec }
+    }
+    fn resolve(&self, reference: &str) -> Result<ReferenceTarget, WorkbenchError> {
+        self.app
+            .resolve_reference(&self.spec, reference, &Cancellation::new())
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.root).unwrap();
+    }
+}
+
+#[test]
+fn citations_reveal_spec_source_and_open_repository_code() {
+    let f = Fixture::new();
+    std::fs::write(f.root.join("repo/tasks.md"), "Repository tasks\n").unwrap();
+    for citation in [
+        "tasks.md:2",
+        "specs/change/tasks.md#L2",
+        "tasks.md:2:4",
+        "tasks.md#L2-L3",
+    ] {
+        let ReferenceTarget::Specification {
+            specification_id,
+            relative_path,
+            revision,
+            start_utf8,
+            end_utf8,
+        } = f.resolve(citation).unwrap()
+        else {
+            panic!("expected spec")
+        };
+        let snapshot = f.app.read_document(&f.spec, "tasks.md").unwrap();
+        assert_eq!(specification_id, f.spec);
+        assert_eq!(relative_path, "tasks.md");
+        assert_eq!(revision, snapshot.revision);
+        assert_eq!(
+            &snapshot.source[start_utf8 as usize..end_utf8 as usize],
+            "Café 🚀\r\n"
+        );
+    }
+    assert!(
+        matches!(f.resolve("payload-contract.md:2").unwrap(), ReferenceTarget::Specification { relative_path, .. } if relative_path == "details/payload-contract.md")
+    );
+    for citation in [
+        "src/app.rs:2".to_owned(),
+        "../../src/app.rs:2".to_owned(),
+        format!(
+            "{}:2",
+            f.root
+                .join("repo/src/app.rs")
+                .canonicalize()
+                .unwrap()
+                .display()
+        ),
+    ] {
+        assert!(
+            matches!(f.resolve(&citation).unwrap(), ReferenceTarget::External { path, line: 2 } if path.ends_with("/repo/src/app.rs"))
+        );
+    }
+    let explicit_spec = f.root.join("repo/.build/review");
+    std::fs::create_dir_all(&explicit_spec).unwrap();
+    std::fs::write(explicit_spec.join("README.md"), "Explicit specification\n").unwrap();
+    let explicit_id = f
+        .app
+        .open_specification(explicit_spec.to_str().unwrap())
+        .unwrap()
+        .id;
+    assert!(
+        matches!(f.app.resolve_reference(&explicit_id, "README.md:1", &Cancellation::new()).unwrap(),
+        ReferenceTarget::Specification { specification_id, .. } if specification_id == explicit_id)
+    );
+}
+
+#[test]
+fn citations_reject_ambiguity_missing_lines_escapes_and_symlinks() {
+    let f = Fixture::new();
+    std::fs::create_dir_all(f.root.join("repo/specs/change/other")).unwrap();
+    std::fs::write(
+        f.root.join("repo/specs/change/other/payload-contract.md"),
+        "other\n",
+    )
+    .unwrap();
+    assert!(matches!(
+        f.resolve("payload-contract.md:1"),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert!(matches!(
+        f.resolve("tasks.md:999"),
+        Err(WorkbenchError::NotFound(_))
+    ));
+    for citation in [
+        "tasks.md:0",
+        "https://example.com/tasks.md:2",
+        "../../../outside.md:1",
+        ".git/config:1",
+    ] {
+        assert!(f.resolve(citation).is_err(), "{citation}");
+    }
+    std::fs::write(f.root.join("outside.md"), "outside\n").unwrap();
+    std::os::unix::fs::symlink(f.root.join("outside.md"), f.root.join("repo/src/linked.md"))
+        .unwrap();
+    assert!(f.resolve("src/linked.md:1").is_err());
+    std::fs::write(f.root.join("repo/src/binary.rs"), b"text\0binary").unwrap();
+    assert!(matches!(
+        f.resolve("src/binary.rs:1"),
+        Err(WorkbenchError::InvalidEncoding(_))
+    ));
+    let cancellation = Cancellation::new();
+    cancellation.cancel();
+    assert!(
+        f.app
+            .resolve_reference(&f.spec, "tasks.md:1", &cancellation)
+            .is_err()
+    );
+}
+
+#[test]
+fn stored_messages_render_clickable_citations_without_loading_targets() {
+    let f = Fixture::new();
+    let draft = f
+        .app
+        .start_chat_draft(&f.spec, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let body = "payload-contract.md:723,\u{a0}tasks.md:87. `tasks.md:93` [code](src/app.rs#L2) [web](https://example.com) [space](/tmp/space%20name.md#L2) ../other.md:3\n\n```\ntasks.md:5\n```\n\n<img src=x onerror=evil()>";
+    let draft = f
+        .app
+        .save_draft(&draft.id, draft.revision, "References", body)
+        .unwrap();
+    let receipt = f
+        .app
+        .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let page = f.app.list_messages(&receipt.conversation_id, 0).unwrap();
+    let html = &page[0].html;
+    assert_eq!(html.matches("<a href=").count(), 6, "{html}");
+    assert!(html.contains("peerspec-document:///citation/payload-contract.md#L723"));
+    assert!(html.contains("peerspec-document:///citation/tasks.md#L93"));
+    assert!(html.contains("peerspec-document:///citation/src%2Fapp.rs#L2"));
+    assert!(html.contains("peerspec-document:///citation/%2Ftmp%2Fspace%20name.md#L2"));
+    assert!(html.contains("peerspec-document:///citation/..%2Fother.md#L3"));
+    assert!(!html.contains("href=\"https:"));
+    assert!(!html.contains("<img"));
+    assert!(!html.contains("#L5"));
+    assert_eq!(page[0].body, body);
+}

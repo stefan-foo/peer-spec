@@ -6,6 +6,32 @@ use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+const SCHEMA_VERSION: i64 = 4;
+const SCHEMA: &str = "
+CREATE TABLE projects (
+    id TEXT PRIMARY KEY, identity TEXT NOT NULL UNIQUE, path TEXT NOT NULL,
+    label TEXT NOT NULL, roots TEXT NOT NULL, ordinal INTEGER NOT NULL,
+    opened INTEGER NOT NULL DEFAULT 1 CHECK (opened IN (0,1)),
+    catalog_generation INTEGER NOT NULL DEFAULT 0
+        CHECK (typeof(catalog_generation)='integer' AND catalog_generation>=0)
+);
+CREATE TABLE specifications (
+    id TEXT PRIMARY KEY, identity TEXT NOT NULL UNIQUE,
+    project_id TEXT REFERENCES projects(id), path TEXT NOT NULL,
+    title TEXT NOT NULL, relative_path TEXT NOT NULL, available INTEGER NOT NULL
+);
+CREATE INDEX specifications_project ON specifications(project_id);
+CREATE INDEX specifications_path ON specifications(path);
+CREATE TABLE captured_assets (
+    id TEXT PRIMARY KEY, digest TEXT NOT NULL, mime_type TEXT NOT NULL
+);
+CREATE TABLE creation_operations (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
+    target TEXT NOT NULL, stage TEXT NOT NULL, stage_identity TEXT,
+    state TEXT NOT NULL, parents TEXT NOT NULL,
+    title TEXT, readme_digest TEXT
+);";
+
 /// One serialized writer, owned by the workbench; each connection configures durability explicitly.
 pub(crate) struct Store {
     pub connection: Connection,
@@ -19,17 +45,23 @@ impl Store {
             let inspection =
                 Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let version: i64 = inspection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            if version > 14 {
+            if version != 0
+                && version != 1
+                && version != 2
+                && version != 3
+                && version != SCHEMA_VERSION
+            {
                 return Err(WorkbenchError::Storage(
-                    "This database needs a newer version of Peer Spec.".into(),
+                    "This local Peer Spec state predates the current development schema. Delete the data directory to start with fresh local state.".into(),
                 ));
             }
         }
         let connection = Connection::open(&database)?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > 14 {
+        if version != 0 && version != 1 && version != 2 && version != 3 && version != SCHEMA_VERSION
+        {
             return Err(WorkbenchError::Storage(
-                "This database needs a newer version of Peer Spec.".into(),
+                "This local Peer Spec state predates the current development schema. Delete the data directory to start with fresh local state.".into(),
             ));
         }
         connection.pragma_update(None, "foreign_keys", "ON")?;
@@ -42,62 +74,36 @@ impl Store {
         if version == 0 {
             connection.execute_batch(
                 "BEGIN IMMEDIATE;
-                CREATE TABLE projects (
-                    id TEXT PRIMARY KEY, identity TEXT NOT NULL UNIQUE, path TEXT NOT NULL,
-                    label TEXT NOT NULL, roots TEXT NOT NULL, ordinal INTEGER NOT NULL
-                );
-                CREATE TABLE specifications (
-                    id TEXT PRIMARY KEY, identity TEXT NOT NULL UNIQUE,
-                    project_id TEXT REFERENCES projects(id), path TEXT NOT NULL,
-                    title TEXT NOT NULL, relative_path TEXT NOT NULL, available INTEGER NOT NULL
-                );
-                CREATE INDEX specifications_project ON specifications(project_id);
-                CREATE INDEX specifications_path ON specifications(path);
-                CREATE TABLE captured_assets (
-                    id TEXT PRIMARY KEY, digest TEXT NOT NULL, mime_type TEXT NOT NULL
-                );
-                CREATE TABLE creation_operations (
-                    id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
-                    target TEXT NOT NULL, stage TEXT NOT NULL, stage_identity TEXT,
-                    state TEXT NOT NULL, parents TEXT NOT NULL,
-                    title TEXT, readme_digest TEXT
-                );
-                PRAGMA user_version=2; COMMIT;",
+                ",
             )?;
-        }
-        if (1..14).contains(&version) {
-            backup_before_migration(&connection, directory, version)?;
+            connection.execute_batch(SCHEMA)?;
+            connection.execute_batch(crate::conversations::SCHEMA)?;
+            connection.execute_batch(crate::discussions::SCHEMA)?;
+            crate::agent::install_schema(&connection)?;
+            connection.execute_batch(crate::review::SCHEMA)?;
+            connection.execute_batch(crate::conversations::deletion::SCHEMA)?;
+            connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            connection.execute_batch("COMMIT;")?;
         }
         if version == 1 {
             let transaction = connection.unchecked_transaction()?;
-            transaction.execute_batch(
-                "ALTER TABLE creation_operations ADD COLUMN title TEXT;
-                ALTER TABLE creation_operations ADD COLUMN readme_digest TEXT;
-                PRAGMA user_version=2;",
-            )?;
+            transaction.execute_batch(crate::agent::steering::SCHEMA)?;
+            transaction.execute_batch("ALTER TABLE agent_question_drafts ADD COLUMN resolved INTEGER NOT NULL DEFAULT 0 CHECK(resolved IN (0,1));")?;
+            transaction.pragma_update(None, "user_version", 2)?;
             transaction.commit()?;
         }
-        if version < 3 {
+        if version == 1 || version == 2 {
             let transaction = connection.unchecked_transaction()?;
-            transaction.execute_batch(crate::conversations::SCHEMA)?;
+            transaction.execute_batch("ALTER TABLE agent_answers ADD COLUMN delivery TEXT NOT NULL DEFAULT 'queued'; ALTER TABLE agent_answers ADD COLUMN message_id TEXT; UPDATE agent_answers SET delivery='uncertain';")?;
             transaction.pragma_update(None, "user_version", 3)?;
             transaction.commit()?;
         }
-        if version < 4 {
-            let transaction = connection.unchecked_transaction()?;
-            transaction.execute_batch(crate::discussions::SCHEMA)?;
-            transaction.pragma_update(None, "user_version", 4)?;
-            transaction.commit()?;
-        }
-        if version < 5 {
+        if version == 1 || version == 2 || version == 3 {
             let transaction = connection.unchecked_transaction()?;
             transaction.execute_batch(
-                "ALTER TABLE projects ADD COLUMN opened INTEGER NOT NULL DEFAULT 1
-                    CHECK (opened IN (0,1));
-                ALTER TABLE projects ADD COLUMN catalog_generation INTEGER NOT NULL DEFAULT 0
-                    CHECK (typeof(catalog_generation)='integer' AND catalog_generation>=0);
-                PRAGMA user_version=5;",
+                "ALTER TABLE conversations ADD COLUMN title_origin TEXT NOT NULL DEFAULT 'user' CHECK(title_origin IN ('fallback','provider','user'));",
             )?;
+            transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             transaction.commit()?;
         }
         std::fs::create_dir_all(directory.join("objects"))?;
@@ -105,33 +111,6 @@ impl Store {
             connection,
             directory: directory.to_owned(),
         };
-        if version < 6 {
-            crate::identity_migration::upgrade(&store)?;
-        }
-        if version < 7 {
-            crate::discussions::upgrade_scope(&store)?;
-        }
-        if version < 8 {
-            crate::agent::upgrade(&store)?;
-        }
-        if version < 9 {
-            crate::agent::upgrade_questions(&store)?;
-        }
-        if version < 10 {
-            crate::review::upgrade(&store)?;
-        }
-        if version < 11 {
-            crate::agent::upgrade_admissions(&store)?;
-        }
-        if version < 12 {
-            crate::conversations::deletion::upgrade(&store)?;
-        }
-        if version < 13 {
-            crate::conversations::upgrade_empty_drafts(&store)?;
-        }
-        if version < 14 {
-            crate::agent::upgrade_continuity(&store)?;
-        }
         crate::agent::recover(&store)?;
         Ok(store)
     }
@@ -362,40 +341,4 @@ impl Store {
 pub(crate) fn catalog_generation(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<u64> {
     let value: i64 = row.get(index)?;
     u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, value))
-}
-
-/// Preserve a consistent pre-migration database and immutable objects before changing a supported schema.
-/// A failed migration retains this backup and rolls back the original schema transaction.
-fn backup_before_migration(
-    connection: &Connection,
-    directory: &Path,
-    version: i64,
-) -> Result<(), WorkbenchError> {
-    let backups = directory.join("migration-backups");
-    std::fs::create_dir_all(&backups)?;
-    let backup = backups.join(format!("v{version}-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir(&backup)?;
-    let database = backup.join("workbench.sqlite");
-    connection.execute("VACUUM INTO ?1", [files::path_string(&database)?])?;
-    std::fs::File::open(&database)?.sync_all()?;
-    let objects = backup.join("objects");
-    std::fs::create_dir(&objects)?;
-    let original_objects = directory.join("objects");
-    if original_objects.try_exists()? {
-        for entry in std::fs::read_dir(original_objects)? {
-            let entry = entry?;
-            if !entry.file_type()?.is_file() {
-                return Err(WorkbenchError::Storage(
-                    "A non-regular content object prevents a safe migration backup.".into(),
-                ));
-            }
-            // Objects are immutable; a hard link preserves them independently of later reference cleanup.
-            std::fs::hard_link(entry.path(), objects.join(entry.file_name()))?;
-            std::fs::File::open(entry.path())?.sync_all()?;
-        }
-    }
-    std::fs::File::open(&objects)?.sync_all()?;
-    std::fs::File::open(&backup)?.sync_all()?;
-    std::fs::File::open(&backups)?.sync_all()?;
-    Ok(())
 }

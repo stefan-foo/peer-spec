@@ -2,6 +2,12 @@
 
 Peer Spec is a specification authoring and review application. This directory is its project root. Read `README.md` and the active specification's requirements/design before changing code. Product implementation is not approved by the existence of a task plan; implement only the increment the user authorizes.
 
+## Build the native app
+
+- Build the complete Apple Silicon macOS app with `CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh`. The required toolchain is Rust 1.98.1, Swift 6 and the macOS Command Line Tools; the build runs offline from the checked-in locks and vendored inputs.
+- The script checks Rust formatting, regenerates UniFFI Swift bindings, performs the Swift release build, packages resources and applies/verifies local ad-hoc signing. Its output is `.build/Peer Spec.app`.
+- The script replaces only its generated/build output under `.build` and the ignored generated FFI staging paths. Preserve unrelated tracked working-tree changes.
+
 ## Engineering
 
 - Follow the selected language's idioms and standard tooling. V1 uses a reusable Rust core with a Swift 6/SwiftUI/AppKit macOS UI. Keep domain rules, source/history, persistence and agent orchestration in Rust; Swift owns native presentation/platform integration and the contained web renderer only presents document/message content.

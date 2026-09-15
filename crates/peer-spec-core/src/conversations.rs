@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 pub(crate) mod deletion;
 mod drafts;
 pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
-pub(crate) use drafts::{TransientDraft, TransientInlineAnchor, upgrade_empty_drafts};
+pub(crate) use drafts::{TransientDraft, TransientInlineAnchor};
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE conversations (
@@ -13,16 +13,20 @@ CREATE TABLE conversations (
     id TEXT NOT NULL UNIQUE,
     specification_id TEXT NOT NULL REFERENCES specifications(id),
     title TEXT NOT NULL,
+    title_origin TEXT NOT NULL DEFAULT 'user' CHECK(title_origin IN ('fallback','provider','user')),
     message_version INTEGER NOT NULL DEFAULT 0,
     resolution_version INTEGER NOT NULL DEFAULT 0,
-    resolved INTEGER NOT NULL DEFAULT 0 CHECK(resolved IN (0,1))
+    resolved INTEGER NOT NULL DEFAULT 0 CHECK(resolved IN (0,1)),
+    scope TEXT NOT NULL CHECK(scope IN ('global','inline')),
+    read_message_version INTEGER NOT NULL DEFAULT 0 CHECK(read_message_version>=0 AND read_message_version<=message_version)
 );
 CREATE INDEX conversations_specification ON conversations(specification_id,ordinal);
 CREATE TABLE drafts (
     id TEXT PRIMARY KEY,
     specification_id TEXT NOT NULL REFERENCES specifications(id),
     conversation_id TEXT REFERENCES conversations(id),
-    revision INTEGER NOT NULL CHECK(revision>0)
+    revision INTEGER NOT NULL CHECK(revision>0),
+    scope TEXT NOT NULL CHECK(scope IN ('global','inline'))
 );
 CREATE TABLE draft_versions (
     draft_id TEXT NOT NULL REFERENCES drafts(id),
@@ -432,7 +436,7 @@ impl Workbench {
             None => {
                 let id = uuid::Uuid::new_v4().to_string();
                 transaction.execute(
-                    "INSERT INTO conversations(id,specification_id,title,scope) VALUES(?1,?2,?3,?4)",
+                    "INSERT INTO conversations(id,specification_id,title,title_origin,scope) VALUES(?1,?2,?3,'fallback',?4)",
                     params![id, draft.specification_id, title, draft.scope.as_str()],
                 )?;
                 transaction.execute(
@@ -454,22 +458,7 @@ impl Workbench {
             }
         };
         let message_id = uuid::Uuid::new_v4().to_string();
-        transaction.execute(
-            "INSERT INTO messages(id,conversation_id,version,actor) VALUES(?1,?2,1,'local-human')",
-            params![message_id, conversation_id],
-        )?;
-        transaction.execute(
-            "INSERT INTO message_versions(message_id,version,body,actor) VALUES(?1,1,?2,'local-human')",
-            params![message_id, body],
-        )?;
-        transaction.execute(
-            "UPDATE conversations SET message_version=message_version+1 WHERE id=?1",
-            [&conversation_id],
-        )?;
-        let conversation = required_conversation(&transaction, &conversation_id)?;
-        if conversation.resolved {
-            record_resolution(&transaction, &conversation, false)?;
-        }
+        post_question_answer(&transaction, &conversation_id, &message_id, &body)?;
         transaction.execute(
             "INSERT INTO submissions(id,draft_id,draft_revision,message_id) VALUES(?1,?2,?3,?4)",
             params![submission_id, draft_id, draft_revision, message_id],
@@ -713,6 +702,32 @@ impl Workbench {
         transaction.commit()?;
         Ok(result)
     }
+
+    /// Replaces a discussion's displayed name only when it still has the title the caller observed.
+    /// A manual rename permanently takes precedence over a later provider-supplied thread name.
+    pub fn rename_conversation(
+        &self,
+        conversation_id: &str,
+        expected_title: &str,
+        title: &str,
+    ) -> Result<Conversation, WorkbenchError> {
+        valid_title(title)?;
+        let state = self.state()?;
+        let transaction = state.store.connection.unchecked_transaction()?;
+        let conversation = required_conversation(&transaction, conversation_id)?;
+        if conversation.title != expected_title {
+            return Err(conflict(
+                "The discussion title changed elsewhere. Reload before renaming it.",
+            ));
+        }
+        transaction.execute(
+            "UPDATE conversations SET title=?2,title_origin='user' WHERE id=?1",
+            params![conversation_id, title],
+        )?;
+        let renamed = required_conversation(&transaction, conversation_id)?;
+        transaction.commit()?;
+        Ok(renamed)
+    }
 }
 
 fn record_resolution(
@@ -752,6 +767,27 @@ pub(crate) fn required_conversation(
     connection.query_row(
         "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version FROM conversations WHERE id=?1", [id], conversation_row,
     ).optional()?.ok_or_else(|| WorkbenchError::Unavailable("The conversation does not exist.".into()))
+}
+
+/// Imports a provider title once for a newly created discussion. Invalid provider metadata is ignored;
+/// it must never make an otherwise valid agent turn fail.
+pub(crate) fn adopt_provider_title(
+    connection: &Connection,
+    conversation_id: &str,
+    provider_title: &str,
+) -> Result<Option<Conversation>, WorkbenchError> {
+    let provider_title = provider_title.trim();
+    if valid_title(provider_title).is_err() {
+        return Ok(None);
+    }
+    let changed = connection.execute(
+        "UPDATE conversations SET title=?2,title_origin='provider' WHERE id=?1 AND title_origin='fallback'",
+        params![conversation_id, provider_title],
+    )?;
+    if changed == 0 {
+        return Ok(None);
+    }
+    Ok(Some(required_conversation(connection, conversation_id)?))
 }
 fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
     Ok(Conversation {
@@ -809,6 +845,19 @@ fn valid_text(title: &str, body: &str, submitting: bool) -> Result<(), Workbench
     }
     Ok(())
 }
+fn valid_title(title: &str) -> Result<(), WorkbenchError> {
+    if title.trim().is_empty() {
+        return Err(WorkbenchError::InvalidInput(
+            "A discussion title is required.".into(),
+        ));
+    }
+    if title.len() > 512 {
+        return Err(WorkbenchError::Limit(
+            "Titles allow 512 bytes and human messages allow 64 KiB.".into(),
+        ));
+    }
+    Ok(())
+}
 fn next_version(version: i64) -> Result<i64, WorkbenchError> {
     version
         .checked_add(1)
@@ -862,5 +911,34 @@ pub(crate) fn append_agent_message(
         "UPDATE conversations SET message_version=?2 WHERE id=?1",
         params![conversation_id, version],
     )?;
+    Ok(())
+}
+
+/// Publishes explicit human input within the caller's transaction. The caller owns
+/// its idempotency receipt; publication reopens resolved discussions and never invokes an agent.
+pub(crate) fn post_question_answer(
+    connection: &Connection,
+    conversation_id: &str,
+    message_id: &str,
+    body: &str,
+) -> Result<(), WorkbenchError> {
+    valid_id(message_id)?;
+    let conversation = required_conversation(connection, conversation_id)?;
+    valid_text(&conversation.title, body, true)?;
+    connection.execute(
+        "INSERT INTO messages(id,conversation_id,version,actor) VALUES(?1,?2,1,'local-human')",
+        params![message_id, conversation_id],
+    )?;
+    connection.execute(
+        "INSERT INTO message_versions(message_id,version,body,actor) VALUES(?1,1,?2,'local-human')",
+        params![message_id, body],
+    )?;
+    connection.execute(
+        "UPDATE conversations SET message_version=message_version+1 WHERE id=?1",
+        [conversation_id],
+    )?;
+    if conversation.resolved {
+        record_resolution(connection, &conversation, false)?;
+    }
     Ok(())
 }

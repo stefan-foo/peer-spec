@@ -1,41 +1,21 @@
 //! Durable clarification metadata, versioned drafts and explicit answer admission.
 //! Provider delivery remains in the run worker; saving or reading input never starts that worker.
-use super::{
-    AgentAnswer, AgentQuestionDraft, AgentQuestionRequest, AgentRun, AgentRunStatus, persistence,
-    runner,
-};
-use crate::{Workbench, WorkbenchError, storage::Store};
+use super::AgentAnswerDelivery;
+use super::{AgentAnswer, AgentQuestionDraft, AgentQuestionRequest, AgentRun, persistence, runner};
+use crate::{Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashSet;
 
 #[cfg(test)]
 mod tests;
 
-pub(crate) fn upgrade(store: &Store) -> Result<(), WorkbenchError> {
-    let transaction = store.connection.unchecked_transaction()?;
-    transaction.execute_batch(
-        "ALTER TABLE agent_answers ADD COLUMN admission_id TEXT;
-        CREATE TABLE agent_question_drafts (
+pub(crate) const SCHEMA: &str = "
+CREATE TABLE agent_question_drafts (
         ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
         run_id TEXT NOT NULL REFERENCES agent_runs(id), request_id TEXT NOT NULL,
         request TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0 CHECK(revision>=0),
-        answers TEXT NOT NULL, UNIQUE(run_id,request_id));",
-    )?;
-    let mut query = transaction.prepare("SELECT snapshot FROM agent_runs ORDER BY ordinal")?;
-    let snapshots = query
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(query);
-    for snapshot in snapshots {
-        let run: AgentRun = serde_json::from_str(&snapshot)?;
-        if run.question_request.is_some() {
-            record(&transaction, &run)?;
-        }
-    }
-    transaction.pragma_update(None, "user_version", 9)?;
-    transaction.commit()?;
-    Ok(())
-}
+        answers TEXT NOT NULL, resolved INTEGER NOT NULL DEFAULT 0 CHECK(resolved IN (0,1)),
+        UNIQUE(run_id,request_id));";
 
 /// Publishes metadata with the WaitingForAnswers snapshot in the caller's transaction.
 pub(super) fn record(connection: &Connection, run: &AgentRun) -> Result<(), WorkbenchError> {
@@ -102,15 +82,31 @@ fn load(
     run_id: &str,
     request_id: &str,
 ) -> Result<AgentQuestionDraft, WorkbenchError> {
-    let row = connection.query_row("SELECT request,revision,answers FROM agent_question_drafts WHERE run_id=?1 AND request_id=?2",
-        params![run_id,request_id], |r| Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).optional()?
+    let row = connection.query_row("SELECT request,revision,answers,resolved FROM agent_question_drafts WHERE run_id=?1 AND request_id=?2",
+        params![run_id,request_id], |r| Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,bool>(3)?))).optional()?
         .ok_or_else(|| WorkbenchError::Unavailable("This clarification draft is unavailable.".into()))?;
+    let run = persistence::load(connection, run_id)?
+        .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
+    let receipt = connection
+        .query_row(
+            "SELECT delivery,message_id FROM agent_answers WHERE run_id=?1 AND request_id=?2",
+            params![run_id, request_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+        )
+        .optional()?;
+    let delivery = receipt
+        .as_ref()
+        .map(|(value, _)| parse_delivery(value))
+        .transpose()?;
     Ok(AgentQuestionDraft {
         run_id: run_id.into(),
         request: serde_json::from_str(&row.0)?,
         revision: row.1,
         answers: serde_json::from_str(&row.2)?,
         submitted: submitted_answers(connection, run_id, request_id)?.is_some(),
+        is_live: !row.3 && run.status.is_active(),
+        delivery,
+        answer_message_id: receipt.and_then(|(_, message_id)| message_id),
     })
 }
 
@@ -176,21 +172,39 @@ fn validate_request(request: &AgentQuestionRequest) -> Result<(), WorkbenchError
     Ok(())
 }
 
+/// Validates against the durable request, independently of other pending questions.
 pub(super) fn validate_answers(
+    connection: &Connection,
     run: &AgentRun,
     request_id: &str,
     answers: &[AgentAnswer],
 ) -> Result<(), WorkbenchError> {
-    let request = run
-        .question_request
-        .as_ref()
-        .filter(|q| q.request_id == request_id && run.status == AgentRunStatus::WaitingForAnswers)
-        .ok_or_else(|| {
-            WorkbenchError::Conflict(
-                "This clarification request has expired or belongs to another turn.".into(),
-            )
-        })?;
+    let draft = load(connection, &run.run_id, request_id)?;
+    if !draft.request.is_async_message && (!draft.is_live || !run.status.is_active()) {
+        return Err(WorkbenchError::Conflict(
+            "This clarification request has expired or belongs to another turn.".into(),
+        ));
+    }
+    let request = &draft.request;
     validate_draft(request, answers)?;
+    if answers.iter().any(|answer| {
+        request
+            .questions
+            .iter()
+            .find(|question| question.id == answer.question_id)
+            .is_some_and(|question| {
+                !question.is_other
+                    && !question.options.is_empty()
+                    && answer
+                        .answers
+                        .iter()
+                        .any(|text| !question.options.iter().any(|option| option.label == *text))
+            })
+    }) {
+        return Err(WorkbenchError::InvalidInput(
+            "This question requires one of its offered answers.".into(),
+        ));
+    }
     if answers.len() != request.questions.len()
         || answers
             .iter()
@@ -203,7 +217,110 @@ pub(super) fn validate_answers(
     Ok(())
 }
 
+fn parse_delivery(value: &str) -> Result<AgentAnswerDelivery, WorkbenchError> {
+    match value {
+        "queued" => Ok(AgentAnswerDelivery::Queued),
+        "delivered" => Ok(AgentAnswerDelivery::Delivered),
+        "uncertain" => Ok(AgentAnswerDelivery::Uncertain),
+        "posted" => Ok(AgentAnswerDelivery::Posted),
+        _ => Err(WorkbenchError::RecoveryRequired(
+            "Unknown question answer delivery state.".into(),
+        )),
+    }
+}
+
+/// Records provider acknowledgement separately from the durable local answer admission.
+pub(super) fn mark_answer_delivery(
+    connection: &Connection,
+    run_id: &str,
+    request_id: &str,
+    delivery: AgentAnswerDelivery,
+) -> Result<(), WorkbenchError> {
+    let status = match delivery {
+        AgentAnswerDelivery::Queued => "queued",
+        AgentAnswerDelivery::Delivered => "delivered",
+        AgentAnswerDelivery::Uncertain => "uncertain",
+        AgentAnswerDelivery::Posted => "posted",
+    };
+    connection.execute("UPDATE agent_answers SET delivery=?3 WHERE run_id=?1 AND request_id=?2 AND delivery='queued'", params![run_id, request_id, status])?;
+    Ok(())
+}
+
+fn answer_text(request: &AgentQuestionRequest, answers: &[AgentAnswer]) -> String {
+    let mut text = String::from("Answers to the agent's questions:\n");
+    for question in &request.questions {
+        if let Some(answer) = answers
+            .iter()
+            .find(|answer| answer.question_id == question.id)
+        {
+            text.push_str(&format!(
+                "\n{}\n{}\n",
+                question.question,
+                answer.answers.join("\n")
+            ));
+        }
+    }
+    text
+}
+
+/// Returns the exact question/answer text admitted for an explicit async response.
+pub(super) fn formatted_answers(
+    connection: &Connection,
+    run_id: &str,
+    request_id: &str,
+) -> Result<String, WorkbenchError> {
+    let draft = load(connection, run_id, request_id)?;
+    let answers = submitted_answers(connection, run_id, request_id)?
+        .ok_or_else(|| WorkbenchError::Conflict("These answers were not admitted.".into()))?;
+    Ok(answer_text(&draft.request, &answers))
+}
+
+/// Marks provider clearance without claiming that a user answered it.
+pub(super) fn resolve(
+    connection: &Connection,
+    run_id: &str,
+    request_id: &str,
+) -> Result<(), WorkbenchError> {
+    connection.execute(
+        "UPDATE agent_question_drafts SET resolved=1 WHERE run_id=?1 AND request_id=?2",
+        params![run_id, request_id],
+    )?;
+    Ok(())
+}
+
+/// Terminal runs retain every draft but cannot accept further provider responses.
+pub(super) fn finish(connection: &Connection, run_id: &str) -> Result<(), WorkbenchError> {
+    connection.execute(
+        "UPDATE agent_answers SET delivery='uncertain' WHERE run_id=?1 AND delivery='queued'",
+        [run_id],
+    )?;
+    connection.execute(
+        "UPDATE agent_question_drafts SET resolved=1 WHERE run_id=?1",
+        [run_id],
+    )?;
+    Ok(())
+}
+
 impl Workbench {
+    /// Lists retained requests in arrival order, including concurrent and resolved requests.
+    pub fn list_agent_question_drafts(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<AgentQuestionDraft>, WorkbenchError> {
+        let state = self.state()?;
+        persistence::load(&state.store.connection, run_id)?
+            .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
+        let mut statement = state.store.connection.prepare(
+            "SELECT request_id FROM agent_question_drafts WHERE run_id=?1 ORDER BY ordinal",
+        )?;
+        let ids = statement
+            .query_map([run_id], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        ids.into_iter()
+            .map(|id| load(&state.store.connection, run_id, &id))
+            .collect()
+    }
+
     /// Returns the latest retained question, including an unsent draft from a stopped or interrupted run.
     pub fn latest_agent_question_draft(
         &self,
@@ -289,29 +406,47 @@ impl Workbench {
         }
         let run = persistence::load(&state.store.connection, run_id)?
             .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
-        validate_answers(&run, request_id, &answers)?;
+        validate_answers(&state.store.connection, &run, request_id, &answers)?;
         let active = self.agents.active.lock().map_err(|_| {
             WorkbenchError::Unavailable("Agent lifecycle state is unavailable.".into())
         })?;
-        let worker = active
-            .get(run_id)
-            .filter(|r| !r.worker.is_finished())
-            .ok_or_else(|| {
-                WorkbenchError::Conflict("This question no longer has a live provider turn.".into())
-            })?;
+        let worker = if run.status.is_active() {
+            Some(
+                active
+                    .get(run_id)
+                    .filter(|worker| !worker.worker.is_finished())
+                    .ok_or_else(|| {
+                        WorkbenchError::Conflict(
+                            "This question no longer has a live provider turn.".into(),
+                        )
+                    })?,
+            )
+        } else {
+            None
+        };
         let admission_id = uuid::Uuid::new_v4().to_string();
         let transaction = state.store.connection.unchecked_transaction()?;
+        let message_id = if draft.request.is_async_message {
+            let message_id = uuid::Uuid::new_v4().to_string();
+            crate::conversations::post_question_answer(
+                &transaction,
+                &run.conversation_id,
+                &message_id,
+                &answer_text(&draft.request, &answers),
+            )?;
+            Some(message_id)
+        } else {
+            None
+        };
+        let delivery = if worker.is_some() { "queued" } else { "posted" };
         transaction.execute(
-            "INSERT INTO agent_answers(run_id,request_id,answers,admission_id) VALUES(?1,?2,?3,?4)",
-            params![
-                run_id,
-                request_id,
-                serde_json::to_string(&answers)?,
-                admission_id
-            ],
+            "INSERT INTO agent_answers(run_id,request_id,answers,admission_id,delivery,message_id) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![run_id, request_id, serde_json::to_string(&answers)?, admission_id, delivery, message_id],
         )?;
-        worker.commands.try_send(runner::Command::Answers { request_id: request_id.into(), admission_id })
-            .map_err(|_| WorkbenchError::Conflict("This response could not be queued. Your input is retained; recheck the live request.".into()))?;
+        if let Some(worker) = worker {
+            worker.commands.try_send(runner::Command::Answers { request_id: request_id.into(), admission_id })
+                .map_err(|_| WorkbenchError::Conflict("This response could not be queued. Your input is retained; recheck the live request.".into()))?;
+        }
         transaction.commit()?;
         Ok(())
     }

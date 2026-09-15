@@ -30,22 +30,22 @@ enum AppearancePreference: String, CaseIterable, Identifiable {
 
 /// Menu commands and settings share one app preference; AppKit propagates it to child windows.
 struct AppearanceMenu: View {
-    @AppStorage("appearance-preference") private var appearanceRawValue = AppearancePreference.system.rawValue
+    @ObservedObject var model: WorkbenchViewModel
 
     var body: some View {
         Menu("Appearance") {
             Picker("Appearance", selection: Binding(
-                get: { appearanceRawValue },
+                get: { model.appearancePreference },
                 set: { value in
-                    appearanceRawValue = value
-                    NSApp.appearance = AppearancePreference(rawValue: value)?.nsAppearance
+                    model.savePreferences(appearance: value)
                 }
             )) {
                 ForEach(AppearancePreference.allCases) { choice in
-                    Text(choice.label).tag(choice.rawValue)
+                    Text(choice.label).tag(choice)
                 }
             }
             .pickerStyle(.inline)
+            .disabled(!model.preferencesLoaded || model.isSavingPreferences)
         }
     }
 }

@@ -835,6 +835,8 @@
 
   function positionDiscussionMarkers() {
     const rootRect = documentRoot.getBoundingClientRect();
+    const documentPadding = Number.parseFloat(getComputedStyle(documentRoot).paddingLeft);
+    const baseGutter = Number.isFinite(documentPadding) ? Math.max(0, documentPadding - 32) : 0;
     documentRoot.querySelectorAll(".discussion-marker[data-peer-spec-discussion-marker-owned=\"true\"]").forEach(marker => {
       const markerID = marker.dataset.discussionMarkerId;
       const block = discussionHighlightElement(discussionSourceElement(markerID));
@@ -848,7 +850,7 @@
         return;
       }
       marker.hidden = false;
-      marker.style.left = `${Math.max(0, rect.left - rootRect.left - 32)}px`;
+      marker.style.left = `${baseGutter}px`;
       marker.style.top = `${Math.max(0, rect.top - rootRect.top)}px`;
     });
   }

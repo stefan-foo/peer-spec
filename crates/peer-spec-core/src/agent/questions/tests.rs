@@ -1,7 +1,7 @@
 //! Storage/queue boundary tests; these do not substitute for a live provider clarification test.
 use super::*;
 use crate::Cancellation;
-use crate::agent::{ActiveRun, AgentQuestion};
+use crate::agent::{ActiveRun, AgentQuestion, AgentRunStatus};
 use std::{path::PathBuf, sync::mpsc, time::Duration};
 
 struct Fixture {
@@ -48,6 +48,8 @@ impl Fixture {
             error: None,
             question_request: Some(AgentQuestionRequest {
                 request_id: "request-1".into(),
+                is_blocking: true,
+                is_async_message: false,
                 questions: ["scope", "format"]
                     .map(|id| AgentQuestion {
                         id: id.into(),
@@ -55,6 +57,7 @@ impl Fixture {
                         question: format!("Choose {id}"),
                         options: vec![],
                         is_secret: false,
+                        is_other: true,
                     })
                     .to_vec(),
             }),
@@ -312,4 +315,157 @@ fn a_queued_command_without_a_committed_receipt_cannot_authorize_delivery() {
             .unwrap()
             .submitted
     );
+}
+
+#[test]
+fn concurrent_questions_remain_independent_while_agent_runs() {
+    let f = Fixture::new();
+    let queue = f.attach_queue();
+    let saved = f.save();
+    {
+        let state = f.app.state().unwrap();
+        let mut run = f.run.clone();
+        run.status = AgentRunStatus::Running;
+        let request = run.question_request.as_mut().unwrap();
+        request.request_id = "request-2".into();
+        request.is_blocking = false;
+        record(&state.store.connection, &run).unwrap();
+        persistence::save(&state.store.connection, &run).unwrap();
+    }
+    let drafts = f.app.list_agent_question_drafts(&f.run.run_id).unwrap();
+    assert_eq!(drafts.len(), 2);
+    assert!(drafts.iter().all(|draft| draft.is_live));
+    assert!(!drafts[1].request.is_blocking);
+    // The first request remains answerable after a second request becomes the run snapshot's latest.
+    f.app
+        .answer_agent_questions(&f.run.run_id, "request-1", saved.revision)
+        .unwrap();
+    assert!(
+        matches!(queue.try_recv().unwrap(), runner::Command::Answers { request_id, .. } if request_id == "request-1")
+    );
+    {
+        let state = f.app.state().unwrap();
+        resolve(&state.store.connection, &f.run.run_id, "request-2").unwrap();
+    }
+    let second = f
+        .app
+        .save_agent_question_draft(&f.run.run_id, "request-2", 0, f.answers())
+        .unwrap();
+    assert!(!second.is_live);
+    assert!(!second.submitted);
+    assert!(matches!(
+        f.app
+            .answer_agent_questions(&f.run.run_id, "request-2", second.revision),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    {
+        let state = f.app.state().unwrap();
+        finish(&state.store.connection, &f.run.run_id).unwrap();
+    }
+    let drafts = f.app.list_agent_question_drafts(&f.run.run_id).unwrap();
+    assert!(drafts.iter().all(|draft| !draft.is_live));
+    assert_eq!(drafts[1].answers, second.answers);
+}
+
+#[test]
+fn legacy_question_metadata_keeps_blocking_and_freeform_semantics() {
+    let request: AgentQuestionRequest = serde_json::from_value(serde_json::json!({
+        "request_id":"old", "questions":[{"id":"q","header":"Q","question":"Question?","options":[],"is_secret":false}]
+    })).unwrap();
+    assert!(request.is_blocking);
+    assert!(request.questions[0].is_other);
+}
+
+#[test]
+fn terminal_async_answers_post_once_without_a_provider_worker() {
+    let f = Fixture::new();
+    {
+        let state = f.app.state().unwrap();
+        let mut run = f.run.clone();
+        let request = run.question_request.as_mut().unwrap();
+        request.request_id = "async:item-1".into();
+        request.is_async_message = true;
+        request.is_blocking = false;
+        record(&state.store.connection, &run).unwrap();
+        run.status = AgentRunStatus::Completed;
+        run.question_request = None;
+        persistence::save(&state.store.connection, &run).unwrap();
+        finish(&state.store.connection, &run.run_id).unwrap();
+    }
+    let saved = f
+        .app
+        .save_agent_question_draft(&f.run.run_id, "async:item-1", 0, f.answers())
+        .unwrap();
+    assert!(!saved.is_live);
+    f.app
+        .answer_agent_questions(&f.run.run_id, "async:item-1", saved.revision)
+        .unwrap();
+    f.app
+        .answer_agent_questions(&f.run.run_id, "async:item-1", saved.revision)
+        .unwrap();
+    let posted = f
+        .app
+        .read_agent_question_draft(&f.run.run_id, "async:item-1")
+        .unwrap();
+    assert!(posted.submitted);
+    assert_eq!(posted.delivery, Some(AgentAnswerDelivery::Posted));
+    let messages = f.app.list_messages(&f.run.conversation_id, 0).unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(
+        posted.answer_message_id.as_deref(),
+        Some(messages[1].id.as_str())
+    );
+    assert_eq!(messages[1].actor, "local-human");
+    assert!(messages[1].body.contains("Choose scope"));
+    assert!(messages[1].body.contains("Markdown 🚀"));
+    assert!(f.app.agents.active.lock().unwrap().is_empty());
+    assert_eq!(
+        f.app.agent_run(&f.run.run_id).unwrap().status,
+        AgentRunStatus::Completed
+    );
+}
+
+#[test]
+fn live_async_answers_post_and_queue_atomically_then_record_delivery() {
+    let f = Fixture::new();
+    let queue = f.attach_queue();
+    {
+        let state = f.app.state().unwrap();
+        let mut run = f.run.clone();
+        run.status = AgentRunStatus::Running;
+        let request = run.question_request.as_mut().unwrap();
+        request.request_id = "async:item-2".into();
+        request.is_async_message = true;
+        request.is_blocking = false;
+        record(&state.store.connection, &run).unwrap();
+        persistence::save(&state.store.connection, &run).unwrap();
+    }
+    let saved = f
+        .app
+        .save_agent_question_draft(&f.run.run_id, "async:item-2", 0, f.answers())
+        .unwrap();
+    f.app
+        .answer_agent_questions(&f.run.run_id, "async:item-2", saved.revision)
+        .unwrap();
+    let pending = f
+        .app
+        .read_agent_question_draft(&f.run.run_id, "async:item-2")
+        .unwrap();
+    assert_eq!(pending.delivery, Some(AgentAnswerDelivery::Queued));
+    assert!(
+        matches!(queue.try_recv().unwrap(), runner::Command::Answers { request_id, .. } if request_id == "async:item-2")
+    );
+    let state = f.app.state().unwrap();
+    let body = formatted_answers(&state.store.connection, &f.run.run_id, "async:item-2").unwrap();
+    assert!(body.contains("This specification only"));
+    mark_answer_delivery(
+        &state.store.connection,
+        &f.run.run_id,
+        "async:item-2",
+        AgentAnswerDelivery::Delivered,
+    )
+    .unwrap();
+    finish(&state.store.connection, &f.run.run_id).unwrap();
+    let draft = load(&state.store.connection, &f.run.run_id, "async:item-2").unwrap();
+    assert_eq!(draft.delivery, Some(AgentAnswerDelivery::Delivered));
 }
