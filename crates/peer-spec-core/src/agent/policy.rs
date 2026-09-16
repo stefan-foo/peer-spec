@@ -6,6 +6,7 @@ use super::{
 use crate::WorkbenchError;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// Metadata gathered before creating a thread. No secret-bearing config is retained or logged.
@@ -251,39 +252,12 @@ pub(super) fn run_overrides(
             "Agent captures and scratch must be stored outside global temporary directories.",
         ));
     }
-    // Transport always sets TMPDIR to the managed scratch path. Denying :tmpdir would deny
-    // that same explicit writable path; root denial and global-temp globs still exclude other temps.
-    let mut entries = vec![
-        (":root".to_owned(), "deny"),
-        (":minimal".into(), "read"),
-        (":slash_tmp".into(), "deny"),
-        ("/private/tmp".into(), "deny"),
-        ("/private/tmp{,/**}".into(), "deny"),
-        ("/private/var/tmp".into(), "deny"),
-        ("/private/var/tmp{,/**}".into(), "deny"),
-        (capture.to_string_lossy().into_owned(), "read"),
-        (repository.to_string_lossy().into_owned(), "read"),
-        (scratch.to_string_lossy().into_owned(), "write"),
-    ];
-    // Homebrew's launcher is a symlink; grant its resolved versioned runtime, never all user files.
-    let python = Path::new("/opt/homebrew/bin/python3");
-    if python.is_file() {
-        let resolved = python.canonicalize()?;
-        let version_root = resolved
-            .ancestors()
-            .find(|p| {
-                p.parent().is_some_and(|parent| {
-                    parent
-                        .file_name()
-                        .is_some_and(|n| n.to_string_lossy().starts_with("python@"))
-                })
-            })
-            .ok_or_else(|| {
-                unavailable("The installed Python runtime has an unsupported layout.")
-            })?;
-        entries.push(("/opt/homebrew/bin".into(), "read"));
-        entries.push((version_root.to_string_lossy().into_owned(), "read"));
-    }
+    let global_skills_root = if configuration.skills_enabled {
+        configured_global_skills_root()?
+    } else {
+        None
+    };
+    let entries = filesystem_entries(capture, repository, scratch, global_skills_root.as_deref())?;
     let filesystem = entries
         .into_iter()
         .map(|(path, access)| Ok(format!("{}=\"{access}\"", serde_json::to_string(&path)?)))
@@ -309,6 +283,105 @@ pub(super) fn run_overrides(
         overrides.push(("orchestrator.skills.enabled".into(), "false".into()));
     }
     Ok(overrides)
+}
+
+/// Roots advertised to Codex for runtime capability reads; source writes remain sandbox-controlled.
+pub(super) fn runtime_workspace_roots(
+    repository: &Path,
+    capture: &Path,
+    configuration: &AgentConfiguration,
+) -> Result<Vec<PathBuf>, WorkbenchError> {
+    let mut roots = vec![repository.to_owned(), capture.to_owned()];
+    if configuration.skills_enabled
+        && let Some(skills) = configured_global_skills_root()?
+        && !roots.contains(&skills)
+    {
+        roots.push(skills);
+    }
+    Ok(roots)
+}
+
+fn filesystem_entries(
+    capture: &Path,
+    repository: &Path,
+    scratch: &Path,
+    global_skills_root: Option<&Path>,
+) -> Result<Vec<(String, &'static str)>, WorkbenchError> {
+    // Transport always sets TMPDIR to the managed scratch path. Denying :tmpdir would deny
+    // that same explicit writable path; root denial and global-temp globs still exclude other temps.
+    let mut entries = vec![
+        (":root".to_owned(), "deny"),
+        (":minimal".into(), "read"),
+        (":slash_tmp".into(), "deny"),
+        ("/private/tmp".into(), "deny"),
+        ("/private/tmp{,/**}".into(), "deny"),
+        ("/private/var/tmp".into(), "deny"),
+        ("/private/var/tmp{,/**}".into(), "deny"),
+        (capture.to_string_lossy().into_owned(), "read"),
+        (repository.to_string_lossy().into_owned(), "read"),
+        (scratch.to_string_lossy().into_owned(), "write"),
+    ];
+    if let Some(root) = global_skills_root {
+        entries.push((root.to_string_lossy().into_owned(), "read"));
+    }
+    // Homebrew's launcher is a symlink; grant its resolved versioned runtime, never all user files.
+    let python = Path::new("/opt/homebrew/bin/python3");
+    if python.is_file() {
+        let resolved = python.canonicalize()?;
+        let version_root = resolved
+            .ancestors()
+            .find(|p| {
+                p.parent().is_some_and(|parent| {
+                    parent
+                        .file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with("python@"))
+                })
+            })
+            .ok_or_else(|| {
+                unavailable("The installed Python runtime has an unsupported layout.")
+            })?;
+        entries.push(("/opt/homebrew/bin".into(), "read"));
+        entries.push((version_root.to_string_lossy().into_owned(), "read"));
+    }
+    Ok(entries)
+}
+
+/// Resolves the user-owned Codex skill directory without granting access to the rest of home.
+fn configured_global_skills_root() -> Result<Option<PathBuf>, WorkbenchError> {
+    global_skills_root(std::env::var_os("CODEX_HOME"), std::env::var_os("HOME"))
+}
+
+fn global_skills_root(
+    codex_home: Option<OsString>,
+    home: Option<OsString>,
+) -> Result<Option<PathBuf>, WorkbenchError> {
+    let Some(codex_home) = codex_home
+        .map(PathBuf::from)
+        .or_else(|| home.map(PathBuf::from).map(|home| home.join(".codex")))
+    else {
+        return Ok(None);
+    };
+    if !codex_home.is_absolute() {
+        return Err(unavailable("The configured Codex home must be absolute."));
+    }
+    let skills = codex_home.join("skills");
+    let metadata = match std::fs::metadata(&skills) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    if !metadata.is_dir() {
+        return Err(unavailable(
+            "The configured global Codex skills path is not a directory.",
+        ));
+    }
+    let skills = skills.canonicalize()?;
+    if skills.starts_with("/private/tmp") || skills.starts_with("/private/var/tmp") {
+        return Err(unavailable(
+            "Global Codex skills must be stored outside global temporary directories.",
+        ));
+    }
+    Ok(Some(skills))
 }
 pub(super) fn verify_integrations(
     transport: &mut Transport,
@@ -427,6 +500,78 @@ mod tests {
     }
 
     #[test]
+    fn global_skills_use_codex_home_then_home_and_require_a_safe_directory() {
+        let base = std::env::temp_dir().join(format!("peer-skills-{}", uuid::Uuid::new_v4()));
+        let codex_home = base.join("configured");
+        let fallback_home = base.join("fallback");
+        std::fs::create_dir_all(codex_home.join("skills")).unwrap();
+        std::fs::create_dir_all(fallback_home.join(".codex/skills")).unwrap();
+
+        let configured = global_skills_root(
+            Some(codex_home.clone().into_os_string()),
+            Some(fallback_home.clone().into_os_string()),
+        )
+        .unwrap()
+        .unwrap();
+        let fallback = global_skills_root(None, Some(fallback_home.into_os_string()))
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(
+            configured,
+            codex_home.join("skills").canonicalize().unwrap()
+        );
+        assert!(fallback.ends_with(".codex/skills"));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn global_skills_are_read_only_in_the_filesystem_profile() {
+        let skills = Path::new("/Users/fixture/.codex/skills");
+        let entries = filesystem_entries(
+            Path::new("/capture"),
+            Path::new("/repository"),
+            Path::new("/scratch"),
+            Some(skills),
+        )
+        .unwrap();
+
+        assert!(entries.contains(&(skills.to_string_lossy().into_owned(), "read")));
+        assert!(!entries.contains(&(skills.to_string_lossy().into_owned(), "write")));
+    }
+
+    #[test]
+    fn runtime_roots_include_global_skills_only_when_enabled() {
+        let mut configuration = AgentConfiguration {
+            executable_path: "/fixture/provider".into(),
+            model: "fixture".into(),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: false,
+            debug_diagnostics: false,
+        };
+        let repository = Path::new("/repository");
+        let capture = Path::new("/capture");
+
+        assert_eq!(
+            runtime_workspace_roots(repository, capture, &configuration).unwrap(),
+            vec![repository.to_owned(), capture.to_owned()]
+        );
+
+        configuration.skills_enabled = true;
+        let roots = runtime_workspace_roots(repository, capture, &configuration).unwrap();
+        if let Some(skills) = configured_global_skills_root().unwrap() {
+            assert_eq!(
+                roots,
+                vec![repository.to_owned(), capture.to_owned(), skills]
+            );
+        } else {
+            assert_eq!(roots, vec![repository.to_owned(), capture.to_owned()]);
+        }
+    }
+
+    #[test]
     #[ignore = "Runs the installed Codex sandbox against disposable paths; no model turn"]
     fn real_repository_profile_allows_reads_and_denies_writes_and_sibling_escape() {
         let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -504,13 +649,16 @@ mod tests {
         )
         .unwrap();
         verify_integrations(&mut transport, &base.join("repo/spec")).unwrap();
+        let runtime_workspace_roots =
+            runtime_workspace_roots(&base.join("repo"), &base.join("capture"), &configuration)
+                .unwrap();
         let thread = transport
             .request(
                 "thread/start",
                 json!({
                     "cwd":base.join("repo/spec"), "model":configuration.model,
                     "approvalPolicy":"never", "permissions":"peer-ask",
-                    "runtimeWorkspaceRoots":[base.join("repo"), base.join("capture")],
+                    "runtimeWorkspaceRoots":runtime_workspace_roots,
                     "allowProviderModelFallback":false
                 }),
             )

@@ -5,6 +5,54 @@ use super::*;
 use super::test_support::ProposalFixture as Fixture;
 
 #[test]
+fn accepted_atomic_replacement_preserves_unedited_discussion_after_restart() {
+    use crate::anchors::{AnchorResolution, Utf16Range};
+    use crate::discussions::DiscussionAttachment;
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let document = app
+        .read_document(&fixture.specification_id, "README.md")
+        .unwrap();
+    let draft = app
+        .start_discussion_draft(
+            &fixture.specification_id,
+            &uuid::Uuid::new_v4().to_string(),
+            "README.md",
+            &document.revision,
+            Utf16Range::new(12, 19),
+        )
+        .unwrap();
+    let draft = app
+        .save_draft(
+            &draft.id,
+            draft.revision,
+            "Retain passage",
+            "Discuss this passage",
+        )
+        .unwrap();
+    app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let before = app
+        .read_discussion_anchor(&draft.id, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(before.original.selected_source(), "Café 🚀");
+    let proposal = fixture.propose(&app);
+    fixture.accept(&app, &proposal).unwrap();
+    drop(app);
+    let app = fixture.app();
+    let after = app
+        .read_discussion_anchor(&draft.id, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(before.original, after.original);
+    assert_eq!(after.attachment_version, 1);
+    assert!(
+        matches!(after.current, DiscussionAttachment::Located(AnchorResolution::Attached(attachment)) if attachment.range().start() == 11 && attachment.range().end() == 21)
+    );
+}
+
+#[test]
 fn coherent_acceptance_preserves_exact_bytes_origin_history_and_idempotency() {
     let fixture = Fixture::new();
     let app = fixture.app();

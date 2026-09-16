@@ -66,7 +66,7 @@ struct ConversationEditor: View {
             if presentation == .standard {
                 HStack {
                     if session.saved.conversationId == nil {
-                        TextField("Discussion title", text: Binding(
+                        TextField("Title (optional — uses Codex’s name when available)", text: Binding(
                             get: { session.title },
                             set: { if !session.isClosing && !session.isPosting { session.title = $0 } }
                         ))
@@ -151,7 +151,7 @@ struct ConversationEditor: View {
                 ConversationTranscript(session: session, compact: presentation == .inline)
             }
             if presentation == .inline {
-                InlineProposalSuggestion(review: session.review, refine: session.refine)
+                InlineProposalSuggestion(review: session.review)
             } else {
                 DiscussionProposals(review: session.review)
             }

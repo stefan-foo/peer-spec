@@ -4,7 +4,7 @@ Peer Spec ships the local renderer resources and the pinned Rust/SQLite build
 listed below. The exact Rust package/version/license inventory is
 `vendor/rust-license-inventory.tsv`; the consolidated license and notice text
 is `vendor/RUST_NOTICES.txt`. Both are generated from the committed
-`Cargo.lock`. The application lock has 118 registry packages and the isolated
+`Cargo.lock`. The application lock has 120 registry packages and the isolated
 UniFFI generator lock has 80 registry packages. Both exact OSV batch audits
 returned zero advisory IDs and zero missing license expressions:
 
@@ -33,6 +33,7 @@ The application directly pins these crates in `Cargo.toml`:
 | `serde` | 1.0.229 | MIT OR Apache-2.0 | Typed Rust/FFI data serialization. |
 | `serde_json` | 1.0.151 | MIT OR Apache-2.0 | JSON values at owned boundaries. |
 | `sha2` | 0.11.0 | MIT OR Apache-2.0 | SHA-256 source/object identities. |
+| `similar` | 3.2.0 | Apache-2.0 | Bounded discussion-anchor diff mapping; only `std` and `text` enabled. No runtime dependencies in the selected feature graph. Cargo additionally locks its optional `bstr` 1.13.1 (MIT OR Apache-2.0), which is included in the license/advisory inventory but is not built. |
 | `uuid` | 1.26.1 | Apache-2.0 OR MIT | Stable record identities, feature `v4` (and `serde`). |
 | `unicode-normalization` | 0.1.25 | MIT OR Apache-2.0 | NFD/diacritic normalization. |
 | `unicode-casefold` | 0.2.0 | MIT/Apache-2.0 | Unicode case folding. Its API is verified, but its generated tables target Unicode 9.0; review that staleness before relying on it for current Unicode behavior. |

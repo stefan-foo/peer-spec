@@ -14,6 +14,7 @@ mod projects;
 mod reader;
 pub mod references;
 pub mod review;
+pub mod source_diff;
 mod storage;
 pub use cancellation::Cancellation;
 pub use domain::*;
@@ -218,7 +219,8 @@ impl Workbench {
             cancellation,
         )
     }
-    /// Captures immutable evidence only if saved bytes still match the displayed revision.
+    /// Captures immutable evidence only if saved bytes still match the displayed
+    /// revision, retaining its source object for later relocation.
     pub fn capture_source_anchor(
         &self,
         specification_id: &str,
@@ -235,9 +237,15 @@ impl Workbench {
         snapshot
             .require_revision(expected_revision)
             .map_err(anchor_error)?;
-        anchors::SourceAnchor::capture(&snapshot, range, kind).map_err(anchor_error)
+        let anchor =
+            anchors::SourceAnchor::capture(&snapshot, range, kind).map_err(anchor_error)?;
+        self.state()?
+            .store
+            .install_object(expected_revision, snapshot.source())?;
+        Ok(anchor)
     }
-    /// Converts UTF-16 coordinates in the exact displayed source after checking its saved revision.
+    /// Converts UTF-16 coordinates after checking the saved revision and retains
+    /// the original source object for later relocation.
     pub fn capture_source_anchor_utf16(
         &self,
         specification_id: &str,
@@ -254,9 +262,16 @@ impl Workbench {
         snapshot
             .require_revision(expected_revision)
             .map_err(anchor_error)?;
-        anchors::SourceAnchor::capture_utf16(&snapshot, range, kind).map_err(anchor_error)
+        let anchor =
+            anchors::SourceAnchor::capture_utf16(&snapshot, range, kind).map_err(anchor_error)?;
+        self.state()?
+            .store
+            .install_object(expected_revision, snapshot.source())?;
+        Ok(anchor)
     }
-    /// Resolves an anchor only against a current saved file with the original filesystem identity.
+    /// Resolves an anchor against a verified saved document using retained original bytes.
+    /// Atomic replacement at the original path is eligible; a renamed file must
+    /// retain its identity. Missing/corrupt original evidence fails explicitly.
     pub fn resolve_source_anchor(
         &self,
         specification_id: &str,
@@ -269,7 +284,10 @@ impl Workbench {
             &Cancellation::new(),
         )?;
         files::identity::RecordedIdentity::require_stable(anchor.original_file_identity())?;
-        Ok(anchor.resolve_verified_identity(&snapshot, Some(anchor.original_file_identity())))
+        let source =
+            discussions::retained_source(&self.state()?.store, anchor.original_revision())?;
+        let checked = anchors::SourceAnchor::decode(&anchor.encode()?, &source)?;
+        Ok(checked.resolve_current(&snapshot, Some(&source)))
     }
     fn source_snapshot_with_cancellation(
         &self,

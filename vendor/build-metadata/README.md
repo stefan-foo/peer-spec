@@ -6,11 +6,11 @@ This directory retains the historical metadata and public advisory request/resul
 files used for the Peer Spec M1 dependency review. The application files match
 `Cargo.lock`; generator files match `tools/uniffi-cli/Cargo.lock`.
 
-- `cargo-metadata.json`: locked application metadata, 120 packages (118 registry).
+- `cargo-metadata.json`: locked application metadata, 122 packages (120 registry).
 - `uniffi-generator-cargo-metadata.json`: isolated generator metadata, 81 packages (80 registry).
 - `application-license-inventory.tsv` and `generator-license-inventory.tsv`: package license expressions, including local packages.
 - `../RUST_NOTICES.txt` (under `vendor`): one deterministic file containing each application registry package’s exact license/notice text, source headers, and fallback archive READMEs.
-- `application-osv-querybatch.json` / `application-osv-results.json`: 118 exact crates.io package/version queries and results.
+- `application-osv-querybatch.json` / `application-osv-results.json`: 120 exact crates.io package/version queries and results, refreshed for the anchor-relocation dependency on 2026-09-16.
 - `generator-osv-querybatch.json` / `generator-osv-results.json`: 80 exact generator dependency queries and results.
 
 Both result files contain no advisory IDs. Re-run the queries at release time;

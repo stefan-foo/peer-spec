@@ -25,7 +25,6 @@ struct RenderedDocumentView: View {
 
     var sourceSnapshot: DocumentSnapshot? = nil
     var discussionSessions: [ConversationSession] = []
-    var refineSuggestion: @MainActor (ConversationSession, ProposalSummary) -> Void = { _, _ in }
 
     var startDiscussion: (@MainActor (RenderedSelection, RenderedDiscussionGeometry?, UInt64) -> Void)? = nil
 
@@ -60,7 +59,6 @@ struct RenderedDocumentView: View {
                     onFailure: { rendererFailure = $0 },
                     sourceSnapshot: sourceSnapshot,
                     discussionSessions: discussionSessions,
-                    refineSuggestion: refineSuggestion,
                     startDiscussion: startDiscussion,
                     contentHeightChanged: contentHeightChanged,
                     verticalScrollOwner: verticalScrollOwner
@@ -230,7 +228,6 @@ private struct ContainedWebReader: NSViewRepresentable {
 
     let sourceSnapshot: DocumentSnapshot?
     let discussionSessions: [ConversationSession]
-    let refineSuggestion: @MainActor (ConversationSession, ProposalSummary) -> Void
 
     let startDiscussion: (@MainActor (RenderedSelection, RenderedDiscussionGeometry?, UInt64) -> Void)?
 
@@ -255,7 +252,6 @@ private struct ContainedWebReader: NSViewRepresentable {
         coordinator.discussionRevealID = discussionRevealID
         coordinator.sourceSnapshot = sourceSnapshot
         coordinator.discussionSessions = discussionSessions
-        coordinator.refineSuggestion = refineSuggestion
         coordinator.startDiscussion = startDiscussion
         coordinator.contentHeightChanged = contentHeightChanged
         return coordinator
@@ -325,7 +321,6 @@ private struct ContainedWebReader: NSViewRepresentable {
         context.coordinator.onFailure = onFailure
         context.coordinator.sourceSnapshot = sourceSnapshot
         context.coordinator.discussionSessions = discussionSessions
-        context.coordinator.refineSuggestion = refineSuggestion
         context.coordinator.startDiscussion = startDiscussion
         context.coordinator.contentHeightChanged = contentHeightChanged
         context.coordinator.update(
@@ -377,7 +372,6 @@ private struct ContainedWebReader: NSViewRepresentable {
         var onFailure: @MainActor (String?) -> Void
         var sourceSnapshot: DocumentSnapshot?
         var discussionSessions: [ConversationSession] = []
-        var refineSuggestion: @MainActor (ConversationSession, ProposalSummary) -> Void = { _, _ in }
         var startDiscussion: (@MainActor (RenderedSelection, RenderedDiscussionGeometry?, UInt64) -> Void)?
         private var creationCapability: (generation: UInt64, enabled: Bool)?
         let assetHandler: ReaderAssetSchemeHandler
@@ -883,7 +877,6 @@ private struct ContainedWebReader: NSViewRepresentable {
             inlineFlow.update(
                 snapshot: sourceSnapshot,
                 discussionSessions: discussionSessions,
-                refine: refineSuggestion,
                 generation: generation,
                 ready: didLoadShell,
                 failure: onFailure

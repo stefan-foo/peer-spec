@@ -302,14 +302,6 @@ struct ReaderDetail: View {
                         sourceSnapshot: snapshot,
                         discussionSessions: (model.conversations?.draftIDs[snapshot.specificationId] ?? [])
                             .compactMap { model.conversations?.sessions[$0] },
-                        refineSuggestion: { session, proposal in
-                            session.refine(proposal)
-                            if discussionMarkers.contains(where: { $0.id == session.id }) {
-                                model.focusDiscussion(specificationID: snapshot.specificationId, draftID: session.id)
-                            } else {
-                                model.conversations?.detach(session)
-                            }
-                        },
                         startDiscussion: { selection, geometry, generation in
                             model.startRenderedDiscussion(snapshot: snapshot, selection: selection,
                                                           geometry: geometry, generation: generation)

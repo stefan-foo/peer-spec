@@ -74,7 +74,7 @@ impl From<core::ProposalSummary> for ProposalSummary {
         }
     }
 }
-/// Exact source retains its Unicode and line endings; UI diff computation is presentation only.
+/// Exact source retains its Unicode and line endings; diff computation is presentation only.
 #[derive(uniffi::Record)]
 pub struct ProposalFile {
     pub relative_path: String,
@@ -220,4 +220,88 @@ impl From<core::ProposalCurrentFile> for ProposalCurrentFile {
             revision: value.revision,
         }
     }
+}
+
+/// Semantic state of one bounded, byte-sensitive proposal diff row.
+#[derive(uniffi::Enum)]
+pub enum ProposalDiffRowKind {
+    Context,
+    Removed,
+    Added,
+}
+impl From<peer_spec_core::source_diff::ProposalDiffRowKind> for ProposalDiffRowKind {
+    fn from(value: peer_spec_core::source_diff::ProposalDiffRowKind) -> Self {
+        match value {
+            peer_spec_core::source_diff::ProposalDiffRowKind::Context => Self::Context,
+            peer_spec_core::source_diff::ProposalDiffRowKind::Removed => Self::Removed,
+            peer_spec_core::source_diff::ProposalDiffRowKind::Added => Self::Added,
+        }
+    }
+}
+
+/// Exact source line terminator retained separately from its displayed text.
+#[derive(uniffi::Enum)]
+pub enum ProposalDiffLineEnding {
+    Lf,
+    Crlf,
+    None,
+}
+impl From<peer_spec_core::source_diff::ProposalDiffLineEnding> for ProposalDiffLineEnding {
+    fn from(value: peer_spec_core::source_diff::ProposalDiffLineEnding) -> Self {
+        match value {
+            peer_spec_core::source_diff::ProposalDiffLineEnding::Lf => Self::Lf,
+            peer_spec_core::source_diff::ProposalDiffLineEnding::Crlf => Self::Crlf,
+            peer_spec_core::source_diff::ProposalDiffLineEnding::None => Self::None,
+        }
+    }
+}
+
+/// One proposal diff row returned to native presentation without source authority.
+#[derive(uniffi::Record)]
+pub struct ProposalDiffRow {
+    pub kind: ProposalDiffRowKind,
+    pub before_line_number: Option<u64>,
+    pub after_line_number: Option<u64>,
+    pub source: String,
+    pub line_ending: ProposalDiffLineEnding,
+}
+impl From<peer_spec_core::source_diff::ProposalDiffRow> for ProposalDiffRow {
+    fn from(value: peer_spec_core::source_diff::ProposalDiffRow) -> Self {
+        Self {
+            kind: value.kind.into(),
+            before_line_number: value.before_line_number,
+            after_line_number: value.after_line_number,
+            source: value.source,
+            line_ending: value.line_ending.into(),
+        }
+    }
+}
+
+/// A bounded proposal diff or an explicit reason to show exact source instead.
+#[derive(uniffi::Record)]
+pub struct ProposalDiffOutput {
+    pub rows: Option<Vec<ProposalDiffRow>>,
+    pub diagnostic: Option<String>,
+}
+impl From<peer_spec_core::source_diff::ProposalDiffOutput> for ProposalDiffOutput {
+    fn from(value: peer_spec_core::source_diff::ProposalDiffOutput) -> Self {
+        Self {
+            rows: value
+                .rows
+                .map(|rows| rows.into_iter().map(Into::into).collect()),
+            diagnostic: value.diagnostic,
+        }
+    }
+}
+
+/// Computes presentation-only proposal rows on the bounded native worker pool.
+#[uniffi::export]
+pub async fn proposal_diff(
+    before_source: String,
+    after_source: String,
+) -> Result<ProposalDiffOutput, WorkbenchError> {
+    dispatch(Cancellation::new(), move |_| {
+        Ok(peer_spec_core::source_diff::proposal_diff(&before_source, &after_source).into())
+    })?
+    .await
 }

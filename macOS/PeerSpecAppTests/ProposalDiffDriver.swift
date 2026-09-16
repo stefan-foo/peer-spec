@@ -49,11 +49,14 @@ struct ProposalDiffDriver {
         }
 
         let source = "intro\n日本語 <tag>\nend\n"
-        let snapshot = DocumentSnapshot(relativePath: "review.md", source: source, revision: "r1",
-            sourceSpans: [SourceSpan(startUtf8: 0, endUtf8: 6),
-                          SourceSpan(startUtf8: 6, endUtf8: UInt64(source.utf8.count))])
+        let snapshot = DocumentSnapshot(specificationId: "spec", relativePath: "review.md",
+            source: source, html: "", revision: "r1", outline: [],
+            sourceSpans: [SourceSpan(startUtf8: 0, endUtf8: 6, text: "intro\n", kind: .text),
+                          SourceSpan(startUtf8: 6, endUtf8: UInt64(source.utf8.count),
+                              text: "日本語 <tag>\nend\n", kind: .text)])
         let file = ProposalFile(relativePath: "review.md", beforeSource: source,
-            afterSource: "intro\n日本語 <changed>\nend\n", beforeRevision: "r1")
+            afterSource: "intro\n日本語 <changed>\nend\n", afterHtml: nil,
+            beforeRevision: "r1", afterRevision: "r2")
         let placed = await ProposalFlowContent.compute(file: file, snapshot: snapshot)
         guard placed.diagnostic == nil, placed.placements.count == 1,
               placed.placements[0].spanIndex == 1,
@@ -63,11 +66,13 @@ struct ProposalDiffDriver {
         }
 
         let insertion = ProposalFile(relativePath: "review.md", beforeSource: source,
-            afterSource: "BOF\n" + source, beforeRevision: "r1")
+            afterSource: "BOF\n" + source, afterHtml: nil,
+            beforeRevision: "r1", afterRevision: "r2")
         let bof = await ProposalFlowContent.compute(file: insertion, snapshot: snapshot)
         guard bof.placements.first?.spanIndex == 0 else { throw DriverError.failure("BOF insertion was not placed in the first span") }
         let stale = ProposalFile(relativePath: "review.md", beforeSource: source,
-            afterSource: source + "tail\n", beforeRevision: "old")
+            afterSource: source + "tail\n", afterHtml: nil,
+            beforeRevision: "old", afterRevision: "r2")
         let staleResult = await ProposalFlowContent.compute(file: stale, snapshot: snapshot)
         guard staleResult.placements.isEmpty, staleResult.diagnostic?.contains("older") == true else {
             throw DriverError.failure("stale proposal was not refused")
@@ -84,22 +89,4 @@ struct ProposalDiffDriver {
             }
         }
     }
-}
-
-enum SourceSpanKind { case text }
-struct SourceSpan: Sendable {
-    let startUtf8: UInt64
-    let endUtf8: UInt64
-}
-struct DocumentSnapshot: Sendable {
-    let relativePath: String
-    let source: String
-    let revision: String
-    let sourceSpans: [SourceSpan]
-}
-struct ProposalFile: Sendable {
-    let relativePath: String
-    let beforeSource: String
-    let afterSource: String
-    let beforeRevision: String
 }

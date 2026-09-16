@@ -203,7 +203,10 @@ mod tests {
             )
             .unwrap();
             policy::verify_integrations(&mut transport, &cwd).unwrap();
-            let result = transport.request("thread/start",json!({"cwd":cwd,"model":configuration.model,"approvalPolicy":"never","permissions":"peer-ask","developerInstructions":super::super::continuity::INSTRUCTIONS,"runtimeWorkspaceRoots":[repository,root.join("capture")],"allowProviderModelFallback":false,"ephemeral":false}));
+            let runtime_workspace_roots =
+                policy::runtime_workspace_roots(&repository, &root.join("capture"), &configuration)
+                    .unwrap();
+            let result = transport.request("thread/start",json!({"cwd":cwd,"model":configuration.model,"approvalPolicy":"never","permissions":"peer-ask","developerInstructions":super::super::continuity::INSTRUCTIONS,"runtimeWorkspaceRoots":runtime_workspace_roots,"allowProviderModelFallback":false,"ephemeral":false}));
             eprintln!(
                 "Attempt {attempt}: {:.3}s, thread setup {}",
                 started.elapsed().as_secs_f64(),

@@ -112,12 +112,18 @@ final class ReaderDiscussionOverlay: NSView {
         // Wheel routing must not ask SwiftUI to hit-test every message in the hosted card.
         if !isHidden, let event = NSApp.currentEvent, event.type == .scrollWheel,
            abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX),
-           let transcriptScrollView, !transcriptScrollView.isHiddenOrHasHiddenAncestor,
-           transcriptScrollView.visibleRect.contains(transcriptScrollView.convert(point, from: superview)) {
-            return transcriptScrollView
+           let target = transcriptScrollTarget(at: event.locationInWindow, from: nil) {
+            return target
         }
         let target = super.hitTest(point)
         return target === self ? nil : target
+    }
+
+    /// Claims a vertical wheel only inside the visible transcript, preserving nested proposal scrolling.
+    func transcriptScrollTarget(at point: NSPoint, from coordinateSpace: NSView?) -> ConversationTranscriptScrollView? {
+        guard let transcriptScrollView, !transcriptScrollView.isHiddenOrHasHiddenAncestor else { return nil }
+        let location = transcriptScrollView.convert(point, from: coordinateSpace)
+        return transcriptScrollView.bounds.contains(location) ? transcriptScrollView : nil
     }
 
     // Scrolling the card's chrome must not leak through to the document underneath it.

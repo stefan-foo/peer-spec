@@ -887,9 +887,14 @@ fn open_thread(
                 .as_ref()
                 .is_some_and(|b| b.input_version == 1),
     )?;
+    let runtime_workspace_roots = policy::runtime_workspace_roots(
+        &capture.repository.root,
+        &capture.directory,
+        configuration,
+    )?;
     let mut params = json!({"cwd":capture.repository.working_directory,"model":configuration.model,
         "approvalPolicy":"never","permissions":"peer-ask","developerInstructions":continuity::INSTRUCTIONS,
-        "runtimeWorkspaceRoots":[capture.repository.root,capture.directory]});
+        "runtimeWorkspaceRoots":runtime_workspace_roots});
     let method = if let Some(id) = &continuation.thread_id {
         params["threadId"] = json!(id);
         params["excludeTurns"] = json!(true);

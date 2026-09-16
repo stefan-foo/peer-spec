@@ -9,7 +9,12 @@ test -f "$renderer/index.html" || { printf 'Run scripts/build-app.sh first.\n' >
 
 swiftc -O -parse-as-library -swift-version 6 -strict-concurrency=complete \
   -module-cache-path "$build_root/swift-module-cache" \
+  -I "$repo_root/macOS/PeerSpecApp/GeneratedFFI" \
+  -L "$build_root/cargo/aarch64-apple-darwin/release" \
+  -lpeer_spec_ffi \
+  -Xlinker -rpath -Xlinker "$build_root/cargo/aarch64-apple-darwin/release" \
   -framework SwiftUI -framework AppKit \
+  "$repo_root/macOS/PeerSpecApp/Generated/peer_spec_ffi.swift" \
   "$repo_root/macOS/PeerSpecApp/Features/Review/ProposalDiff.swift" \
   "$repo_root/macOS/PeerSpecApp/Features/Review/ProposalFlowContent.swift" \
   "$repo_root/macOS/PeerSpecAppTests/ProposalDiffDriver.swift" \

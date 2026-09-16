@@ -273,3 +273,10 @@ These bounded tasks implement the authorized M2 behavior while the remaining nat
 
 - [x] Support multiple blocking/asynchronous native question dialogs with explicit answers, resolution handling and retained drafts; verify state and protocol-ordering regressions.
 - [x] Exercise regular RPC questions, true async message questions and steering with the real installed provider. End-to-end acceptance passed; live Default mode emits nonblocking requests, while blocking behavior is covered by deterministic/native tests. See [session reliability evidence](evidence/reports/session-reliability.md).
+
+### On-demand unresolved comment refinement — 2026-09-16
+
+- [x] Freeze specification-scoped unresolved posted discussions and historical anchors; exclude resolved/deleted/foreign threads and drafts, bound the complete snapshot and preserve legacy capture compatibility.
+- [x] Export read-only indexed discussion files with integrity digests and advertise their current locator without injecting other discussion bodies; retain current-thread continuity and source permissions.
+- [x] Verify a global Agent request reads comments on demand and returns an existing-file multi-file proposal; verify exact Accept, unchanged source before acceptance, unresolved status and exclusion of later replies.
+- [x] Build/sign the native app, verify the connected workflow, and document remaining scope and limits. See [on-demand review evidence](evidence/reports/on-demand-review-comments.md).

@@ -109,7 +109,6 @@ final class ReaderProposalFlow {
 struct ReaderProposalActions: View {
     @ObservedObject var review: ProposalReviewSession
     let detail: ProposalDetail
-    let refine: @MainActor () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -120,7 +119,6 @@ struct ReaderProposalActions: View {
                     Label("Full review", systemImage: "arrow.up.left.and.arrow.down.right").labelStyle(.iconOnly)
                 }.help("Review all changed files")
                 Spacer()
-                Button(action: refine) { Label("Refine", systemImage: "bubble.left") }
                 if review.isDeciding { ProgressView().controlSize(.small) }
                 Button { review.decide(displayed: detail, accept: false) } label: {
                     Label("Reject", systemImage: "xmark")

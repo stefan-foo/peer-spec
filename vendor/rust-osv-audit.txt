@@ -1,5 +1,5 @@
 application Cargo.lock
-registry_packages=118
-queries_returned=118
+registry_packages=120
+queries_returned=120
 packages_with_advisories=[]
 missing_license_expressions=[]

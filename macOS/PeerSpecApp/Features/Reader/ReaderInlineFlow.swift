@@ -153,7 +153,6 @@ private final class InlineReaderControl: NSHostingView<AnyView> {
 final class ReaderInlineFlow {
     private weak var host: InlineReaderHost?
     private let proposals = ReaderProposalFlow()
-    private var refine: @MainActor (ConversationSession, ProposalSummary) -> Void = { _, _ in }
     private var generation: UInt64 = 0
     private var ready = false
     private var controls: [String: InlineReaderControl] = [:]
@@ -170,10 +169,8 @@ final class ReaderInlineFlow {
 
     func update(snapshot: DocumentSnapshot?,
                 discussionSessions: [ConversationSession],
-                refine: @escaping @MainActor (ConversationSession, ProposalSummary) -> Void,
                 generation: UInt64, ready: Bool,
                 failure: @escaping @MainActor (String?) -> Void) {
-        self.refine = refine
         proposals.update(snapshot: snapshot, sessions: discussionSessions)
         self.failure = failure
         if self.generation != generation || !self.ready {
@@ -232,8 +229,7 @@ final class ReaderInlineFlow {
                 let actionID = prefix + "-actions"
                 nativeIDs.insert(actionID)
                 install(id: actionID, content: AnyView(ReaderProposalActions(
-                    review: entry.session.review, detail: entry.detail,
-                    refine: { [weak self] in self?.refine(entry.session, entry.detail.summary) }
+                    review: entry.session.review, detail: entry.detail
                 )))
                 descriptors.append(["id": prefix, "spanIndex": placement.spanIndex,
                                     "height": 0, "markup": placement.markup])
