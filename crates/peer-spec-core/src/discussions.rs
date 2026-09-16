@@ -201,7 +201,7 @@ impl Workbench {
         if let Some(conversation_id) = conversation_id {
             return self.read_conversation_anchor(&conversation_id, current_path);
         }
-        let (specification_id, anchor) = {
+        let (specification_id, anchor, source) = {
             let state = self.state()?;
             if let Some(transient) = state.transient_drafts.get(draft_id) {
                 let Some(inline) = &transient.inline else {
@@ -210,6 +210,7 @@ impl Workbench {
                 (
                     transient.draft.specification_id.clone(),
                     inline.anchor.clone(),
+                    inline.source.clone(),
                 )
             } else {
                 let draft = required_draft(&state.store.connection, draft_id)?;
@@ -225,14 +226,23 @@ impl Workbench {
                     }
                     return Ok(None);
                 };
+                let source = retained_source(&state.store, &revision)?;
                 (
                     draft.specification_id,
-                    SourceAnchor::decode(&evidence, &retained_source(&state.store, &revision)?)?,
+                    SourceAnchor::decode(&evidence, &source)?,
+                    source,
                 )
             }
         };
-        self.locate_discussion(&specification_id, anchor.clone(), &anchor, 1, current_path)
-            .map(Some)
+        self.locate_discussion(
+            &specification_id,
+            anchor.clone(),
+            &anchor,
+            &source,
+            1,
+            current_path,
+        )
+        .map(Some)
     }
 
     pub(crate) fn locate_discussion(
@@ -240,12 +250,20 @@ impl Workbench {
         specification_id: &str,
         original: SourceAnchor,
         active: &SourceAnchor,
+        source: &[u8],
         attachment_version: i64,
         current_path: Option<&str>,
     ) -> Result<DiscussionAnchor, WorkbenchError> {
         let path = current_path.unwrap_or(active.relative_path());
-        let current = match self.resolve_source_anchor(specification_id, path, active) {
-            Ok(current) => DiscussionAttachment::Located(current),
+        files::identity::RecordedIdentity::require_stable(active.original_file_identity())?;
+        let current = match self.source_snapshot_with_cancellation(
+            specification_id,
+            path,
+            &Cancellation::new(),
+        ) {
+            Ok(snapshot) => {
+                DiscussionAttachment::Located(active.resolve_current(&snapshot, Some(source)))
+            }
             Err(
                 WorkbenchError::Unavailable(message)
                 | WorkbenchError::Io(message)

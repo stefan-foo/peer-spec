@@ -199,15 +199,18 @@ impl Boundary {
             configuration,
             &capture.repository.working_directory,
         )?;
+        let runtime_workspace_roots = policy::runtime_workspace_roots(
+            &capture.repository.root,
+            &capture.directory,
+            configuration,
+        )?;
         let thread = &response["thread"];
         if thread["id"].as_str().is_none_or(str::is_empty)
             || thread["ephemeral"] != false
             || thread["cwd"] != json!(capture.repository.working_directory)
-            || response["runtimeWorkspaceRoots"]
-                != json!([capture.repository.root, capture.directory])
+            || response["runtimeWorkspaceRoots"] != json!(runtime_workspace_roots)
             || thread["environments"][0]["cwd"] != json!(capture.repository.working_directory)
-            || thread["environments"][0]["runtimeWorkspaceRoots"]
-                != json!([capture.repository.root, capture.directory])
+            || thread["environments"][0]["runtimeWorkspaceRoots"] != json!(runtime_workspace_roots)
             || thread["environments"][0]["environmentId"]
                 .as_str()
                 .is_none_or(str::is_empty)

@@ -15,8 +15,20 @@ struct TranscriptScrollingDriver {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("spec"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         try Data("# Transcript fixture\n".utf8).write(to: root.appendingPathComponent("spec/README.md"))
+        if CommandLine.arguments.contains("--ask") {
+            let git = Process()
+            git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            git.arguments = ["init", "--quiet", root.path]
+            try git.run()
+            git.waitUntilExit()
+            guard git.terminationStatus == 0 else { fatalError("fixture git init failed") }
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("state"), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".peerspec/settings.toml"),
+                                             to: root.appendingPathComponent("state/settings.toml"))
+        }
         let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path)
         let spec = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
+        try await checkGlobalSubmission(root: root)
         var draft = try await workbench.startChatDraft(specificationId: spec.id, draftId: UUID().uuidString)
         for index in 1...10 {
             let paragraphs = (1...5).map { "Paragraph \($0): **Formatted text** with Café 🚀, `code`, and a [citation](README.md:1)." }
@@ -90,6 +102,80 @@ struct TranscriptScrollingDriver {
         try await Task.sleep(for: .milliseconds(100))
         guard restored.contentView.bounds.minY > savedOffset else { fatalError("explicit message navigation did not scroll") }
         print("NATIVE_TRANSCRIPT_MOUNTED_RENDERERS=PASS POSITION_RESTORATION=PASS EXPLICIT_NAVIGATION=PASS")
+    }
+
+    /// Mounts the browser before its first message so empty-to-transcript layout is exercised.
+    @MainActor
+    private static func checkGlobalSubmission(root: URL) async throws {
+        let asksAgent = CommandLine.arguments.contains("--ask")
+        let watchdog = DispatchWorkItem { fatalError("Global discussion exceeded its regression deadline") }
+        DispatchQueue.global().asyncAfter(deadline: .now() + (asksAgent ? 180 : 20), execute: watchdog)
+        defer { watchdog.cancel() }
+        let state = root.appendingPathComponent("global-state")
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        if asksAgent {
+            try FileManager.default.copyItem(at: root.appendingPathComponent("state/settings.toml"),
+                                             to: state.appendingPathComponent("settings.toml"))
+        }
+        let model = WorkbenchViewModel(arguments: ["global-regression", "--data-directory", state.path])
+        await model.start()
+        await model.openSpecification(path: root.appendingPathComponent("spec").path)
+        model.selectDocument(path: "README.md")
+        while model.isLoadingDocument { try await Task.sleep(for: .milliseconds(50)) }
+        guard let workspace = model.conversations, let specificationID = model.selectedSpecification?.id else {
+            fatalError("missing full workbench")
+        }
+        guard let id = await workspace.newGlobalDiscussion(specificationID: specificationID),
+              let session = workspace.sessions[id] else { fatalError("missing global draft") }
+        if asksAgent {
+            while workspace.agentSettings.isDiscovering { try await Task.sleep(for: .milliseconds(100)) }
+            guard workspace.agentSettings.canAsk else { fatalError("Codex discovery failed: \(workspace.agentSettings.failure ?? "unknown")") }
+            session.composerMode = .discuss
+        }
+        workspace.selectDiscussion(specificationID: specificationID, draftID: id)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 680),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: WorkbenchView(model: model))
+        window.orderFront(nil)
+        model.isChatVisible = true
+        try await Task.sleep(for: .milliseconds(300))
+        if let sheet = window.sheets.first, let content = sheet.contentView,
+           let editor = descendants(of: NSTextView.self, in: content).first(where: { $0.isEditable }) {
+            sheet.makeFirstResponder(editor)
+        }
+        session.body = String(repeating: "A longer global discussion message with **formatted content**.\n\n", count: 30)
+        guard session.canSend else { fatalError("Untitled global message must be sendable") }
+        if asksAgent {
+            session.body = "For this disposable UI test, reply with one short sentence confirming receipt. Do not use tools."
+            session.submitComposerMessage()
+        } else {
+            session.postComment()
+        }
+        for _ in 0..<100 {
+            if !session.isPosting && session.messages.count == 1 { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await Task.sleep(for: .seconds(1))
+        guard !session.isPosting, !session.messages.isEmpty, session.failure == nil,
+              session.conversation?.title.isEmpty == false,
+              let root = window.sheets.first?.contentView,
+              !descendants(of: WKWebView.self, in: root).isEmpty else {
+            fatalError("Global message did not render after submission")
+        }
+        print("NATIVE_GLOBAL_FIRST_MESSAGE=PASS")
+        if asksAgent {
+            for _ in 0..<1500 {
+                if let run = session.agent.latestRun, !run.status.isActive { break }
+                if session.failure != nil { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            guard session.agent.latestRun?.status == .completed else {
+                fatalError("Global Ask failed: \(session.failure ?? session.agent.latestRun?.error ?? "no completed run")")
+            }
+            print("NATIVE_GLOBAL_ASK_COMPLETION=PASS")
+        }
     }
 
     @MainActor

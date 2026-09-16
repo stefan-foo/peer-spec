@@ -35,7 +35,7 @@ impl Workbench {
         conversation_id: &str,
         current_path: Option<&str>,
     ) -> Result<Option<DiscussionAnchor>, WorkbenchError> {
-        let (specification_id, original, active, version) = {
+        let (specification_id, original, active, source, version) = {
             let state = self.state()?;
             let conversation = required_conversation(&state.store.connection, conversation_id)?;
             if conversation.scope == DiscussionScope::Global {
@@ -46,10 +46,24 @@ impl Workbench {
             let (active, version) = latest
                 .map(|event| (event.anchor, event.version))
                 .unwrap_or((original.clone(), 1));
-            (conversation.specification_id, original, active, version)
+            let source = retained_source(&state.store, active.original_revision())?;
+            (
+                conversation.specification_id,
+                original,
+                active,
+                source,
+                version,
+            )
         };
-        self.locate_discussion(&specification_id, original, &active, version, current_path)
-            .map(Some)
+        self.locate_discussion(
+            &specification_id,
+            original,
+            &active,
+            &source,
+            version,
+            current_path,
+        )
+        .map(Some)
     }
 
     /// Replays a request only for identical captured input; stale anchor versions conflict.

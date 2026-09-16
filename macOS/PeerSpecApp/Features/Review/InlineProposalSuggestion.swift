@@ -3,7 +3,6 @@ import SwiftUI
 /// Shows exact changed passages and group decisions beside their originating discussion.
 struct InlineProposalSuggestion: View {
     @ObservedObject var review: ProposalReviewSession
-    let refine: (ProposalSummary) -> Void
     @State private var detail: ProposalDetail?
     @State private var failure: String?
 
@@ -45,8 +44,6 @@ struct InlineProposalSuggestion: View {
                                 Label("Other versions", systemImage: "clock.arrow.circlepath").labelStyle(.iconOnly)
                             }.menuStyle(.borderlessButton).fixedSize().help("Other suggestion versions")
                         }
-                        Button { refine(proposal) } label: { Label("Refine", systemImage: "bubble.left") }
-                            .help("Write a follow-up to Codex in this discussion")
                         Spacer()
                         if review.isDeciding { ProgressView().controlSize(.small) }
                         if proposal.status == .pending || proposal.status == .conflicted {

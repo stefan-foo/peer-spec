@@ -905,3 +905,146 @@ fn real_codex_questions_and_explicit_steering() {
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+#[test]
+#[ignore = "Explicit real-account acceptance: on-demand unresolved comment lookup, multi-file proposal and checked Accept in a disposable specification"]
+fn real_global_refinement_reads_unresolved_comments_on_demand() {
+    use peer_spec_core::{anchors::Utf16Range, review::ProposalStatus};
+    let root = std::env::temp_dir().join(format!("peer-comments-{}", id()));
+    std::fs::create_dir_all(root.join("spec")).unwrap();
+    let before = "# Specification\n\nThe colour is blue.\n";
+    std::fs::write(root.join("spec/README.md"), before).unwrap();
+    std::fs::write(root.join("spec/rules.yaml"), "enabled: false\n").unwrap();
+    let app = Workbench::new(root.join("state").to_str().unwrap()).unwrap();
+    let specification_id = app
+        .open_specification(root.join("spec").to_str().unwrap())
+        .unwrap()
+        .id;
+    let f = Fixture {
+        root,
+        app,
+        specification_id,
+    };
+    let setup = f.app.discover_agent().unwrap();
+    assert!(setup.available, "{:?}", setup.diagnostic);
+    f.app
+        .configure_agent(AgentConfiguration {
+            executable_path: setup.executable_path,
+            model: std::env::var("PEER_SPEC_TEST_MODEL").unwrap_or_else(|_| "gpt-5.6-sol".into()),
+            reasoning_effort: "low".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        })
+        .unwrap();
+    let source = f
+        .app
+        .read_document(&f.specification_id, "README.md")
+        .unwrap();
+    let offset = before.find("blue").unwrap() as u64;
+    let draft = f
+        .app
+        .start_discussion_draft(
+            &f.specification_id,
+            &id(),
+            "README.md",
+            &source.revision,
+            Utf16Range::new(offset, offset + 4),
+        )
+        .unwrap();
+    let draft = f.app.save_draft(&draft.id, draft.revision, "Colour correction",
+        "In README.md replace the word blue with amber. Preserve every other byte, including the trailing newline.").unwrap();
+    let inline = f
+        .app
+        .submit_message(&draft.id, draft.revision, &id())
+        .unwrap()
+        .conversation_id;
+    let note = f.submit(None, "In rules.yaml change enabled: false to enabled: true. Preserve the trailing newline and make no other changes.");
+    let resolved = f.submit(None, "Change the colour to red instead.");
+    f.app
+        .set_conversation_resolved(&resolved, 1, 0, true)
+        .unwrap();
+    let private_draft = f.app.start_chat_draft(&f.specification_id, &id()).unwrap();
+    f.app
+        .save_draft(
+            &private_draft.id,
+            private_draft.revision,
+            "Unposted",
+            "Change the colour to purple.",
+        )
+        .unwrap();
+    let conversation = f.submit(None, "Look at all my unresolved review comments and notes, then refine the whole specification. Return one coherent proposal addressing their requested changes. Summarize the discussions you handled. Do not make unrelated changes.");
+    let trigger = f.app.latest_human_message(&conversation).unwrap().unwrap();
+    let run_id = id();
+    f.app
+        .begin_agent_action(
+            &conversation,
+            &run_id,
+            1,
+            &trigger.id,
+            AgentActionIntent::RequestEdit,
+            None,
+        )
+        .unwrap();
+    // This reply is newer than admission and must not alter the frozen request.
+    f.submit(
+        Some(&note),
+        "Later note: change enabled back to false on the next review, not this run.",
+    );
+    let run = f.await_run(&run_id);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    let proposal = f
+        .app
+        .agent_run_proposal(&run_id)
+        .unwrap()
+        .expect("Agent must return a proposal from the on-demand comments");
+    let detail = f.app.read_proposal(&proposal.proposal_id).unwrap();
+    assert_eq!(detail.summary.status, ProposalStatus::Pending);
+    assert_eq!(detail.files.len(), 2);
+    for file in &detail.files {
+        let expected = match file.relative_path.as_str() {
+            "README.md" => before.replace("blue", "amber"),
+            "rules.yaml" => "enabled: true\n".into(),
+            other => panic!("unexpected proposed file: {other}"),
+        };
+        assert_eq!(file.after_source, expected);
+        assert_eq!(
+            std::fs::read_to_string(f.root.join("spec").join(&file.relative_path)).unwrap(),
+            file.before_source
+        );
+    }
+    let accepted = f
+        .app
+        .accept_proposal(
+            &detail.summary.proposal_id,
+            &detail.summary.group_digest,
+            &detail.summary.base_revision,
+        )
+        .unwrap();
+    assert_eq!(accepted.summary.status, ProposalStatus::Accepted);
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("spec/README.md")).unwrap(),
+        before.replace("blue", "amber")
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("spec/rules.yaml")).unwrap(),
+        "enabled: true\n"
+    );
+    for thread in [&inline, &note, &conversation] {
+        assert!(!f.app.read_conversation(thread).unwrap().resolved);
+    }
+    assert_eq!(f.app.read_conversation(&note).unwrap().message_version, 2);
+    assert!(f.app.read_conversation(&resolved).unwrap().resolved);
+    let capture = f
+        .root
+        .join("state/agent-runs")
+        .join(&run_id)
+        .join("capture");
+    let context = std::fs::read_to_string(capture.join("turn-context.json")).unwrap();
+    assert!(!context.contains("replace the word blue"));
+    assert!(!context.contains("change enabled: false"));
+    println!(
+        "REAL_GLOBAL_COMMENT_LOOKUP=PASS MULTIFILE_PROPOSAL=PASS CHECKED_ACCEPT=PASS LATER_REPLY_ISOLATION=PASS"
+    );
+}

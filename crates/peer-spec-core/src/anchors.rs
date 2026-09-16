@@ -9,6 +9,9 @@ use sha2::{Digest, Sha256};
 use std::fmt;
 use std::path::{Component, Path};
 use std::str;
+mod relocation;
+#[cfg(test)]
+mod relocation_tests;
 
 /// Maximum bytes retained on either side of an anchored selection.
 pub const SOURCE_ANCHOR_CONTEXT_BYTES: usize = 256;
@@ -317,29 +320,28 @@ impl SourceAnchor {
 
     /// Resolves this anchor against a newly verified saved snapshot.
     ///
-    /// Same-revision snapshots validate the original byte range directly. A
-    /// changed revision is searched for the exact selected bytes; more than one
-    /// match is always unattached, even when context differs. A single match must
-    /// retain both bounded context slices before it can attach.
+    /// Same-revision snapshots validate the original byte range directly.
+    /// Changed revisions require exact text and an unambiguous correspondence.
     #[cfg(test)]
     pub(crate) fn resolve(&self, current: &SourceSnapshot) -> AnchorResolution {
-        self.resolve_verified_identity(current, Some(&self.original_file_identity))
+        self.resolve_current(current, None)
     }
 
-    /// A verified identity supplements immutable original evidence.
-    /// Missing identity evidence cannot establish correspondence from text alone.
-    pub(crate) fn resolve_verified_identity(
+    /// Same-path atomic saves may replace the filesystem object. A different
+    /// path still requires the original identity. The caller verifies the spec
+    /// root and current saved bytes; this grants no source-write authority.
+    /// Retained original bytes enable diff-based disambiguation when available.
+    pub(crate) fn resolve_current(
         &self,
         current: &SourceSnapshot,
-        verified_original_identity: Option<&str>,
+        original_source: Option<&[u8]>,
     ) -> AnchorResolution {
-        let Some(verified_original_identity) = verified_original_identity else {
-            return AnchorResolution::Unattached(UnattachedReason::UnverifiedFileIdentity);
-        };
         let Some(file_identity) = current.file_identity.as_ref() else {
             return AnchorResolution::Unattached(UnattachedReason::UnverifiedFileIdentity);
         };
-        if file_identity != verified_original_identity {
+        if file_identity != &self.original_file_identity
+            && current.relative_path != self.relative_path
+        {
             return AnchorResolution::Unattached(UnattachedReason::DifferentFileIdentity);
         }
         let text = match str::from_utf8(&current.source) {
@@ -362,21 +364,12 @@ impl SourceAnchor {
             };
         }
 
-        let candidates = matching_ranges(text, self.selected_source.as_bytes());
-        match candidates.as_slice() {
-            [] => AnchorResolution::Unattached(UnattachedReason::RemovedContent),
-            [_first, _second, rest @ ..] => {
-                AnchorResolution::Unattached(UnattachedReason::DuplicateMatch {
-                    occurrences: rest.len() + 2,
-                })
-            }
-            [candidate] if !context_matches(text, *candidate, &self.context) => {
-                AnchorResolution::Unattached(UnattachedReason::ContextMismatch)
-            }
-            [candidate] => AnchorResolution::Attached(AnchorAttachment {
+        match relocation::locate(self, original_source, text) {
+            Err(reason) => AnchorResolution::Unattached(reason),
+            Ok(range) => AnchorResolution::Attached(AnchorAttachment {
                 relative_path: current.relative_path.clone(),
                 revision: current.revision.clone(),
-                range: *candidate,
+                range,
                 basis: AttachmentBasis::UniqueChangedRevision,
             }),
         }
@@ -435,6 +428,7 @@ pub enum UnattachedReason {
     RemovedContent,
     DuplicateMatch { occurrences: usize },
     ContextMismatch,
+    RelocationLimit,
 }
 
 /// Validation failures while constructing a source snapshot, range or anchor.
@@ -558,24 +552,6 @@ fn source_context(text: &str, start: usize, end: usize) -> SourceContext {
     }
 }
 
-fn matching_ranges(text: &str, selected: &[u8]) -> Vec<Utf8Range> {
-    if selected.is_empty() || selected.len() > text.len() {
-        return Vec::new();
-    }
-    let source = text.as_bytes();
-    let mut result = Vec::new();
-    for start in 0..=source.len() - selected.len() {
-        let end = start + selected.len();
-        if &source[start..end] == selected
-            && text.is_char_boundary(start)
-            && text.is_char_boundary(end)
-        {
-            result.push(Utf8Range::new(start as u64, end as u64));
-        }
-    }
-    result
-}
-
 fn context_matches(text: &str, candidate: Utf8Range, context: &SourceContext) -> bool {
     let start = candidate.start as usize;
     let end = candidate.end as usize;
@@ -661,7 +637,9 @@ mod tests {
         let changed_text = format!("x{}selected{}y", "a".repeat(299), "b".repeat(299));
         let changed = verified("renamed.md", &changed_text, "7:11");
 
-        let AnchorResolution::Attached(attachment) = anchor.resolve(&changed) else {
+        let AnchorResolution::Attached(attachment) =
+            anchor.resolve_current(&changed, Some(original.source()))
+        else {
             panic!("the unique identity-checked selection should remain attached")
         };
         assert_eq!(attachment.relative_path(), "renamed.md");
@@ -675,7 +653,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_unverified_changed_identity_duplicate_and_removed_content() {
+    fn refuses_unverified_renamed_identity_duplicate_and_removed_content() {
         let source = "before selected after";
         let original = verified("requirements.md", source, "7:11");
         let start = source.find("selected").unwrap();
@@ -697,13 +675,13 @@ mod tests {
             AnchorResolution::Unattached(UnattachedReason::UnverifiedFileIdentity)
         );
         assert_eq!(
-            anchor.resolve(&verified("requirements.md", source, "8:12")),
+            anchor.resolve(&verified("other.md", source, "8:12")),
             AnchorResolution::Unattached(UnattachedReason::DifferentFileIdentity)
         );
         assert_eq!(
             anchor.resolve(&verified(
                 "requirements.md",
-                "before selected after selected",
+                "before selected after before selected after",
                 "7:11"
             )),
             AnchorResolution::Unattached(UnattachedReason::DuplicateMatch { occurrences: 2 })

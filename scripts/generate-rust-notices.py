@@ -153,8 +153,7 @@ def main() -> int:
     previous_sections: dict[tuple[str, str], str] = {}
     if previous_path.is_file():
         previous_text = previous_path.read_text(encoding="utf-8")
-        if f"# Application lock SHA-256: {lock_digest}" in previous_text:
-            previous_sections = package_sections(previous_text)
+        previous_sections = package_sections(previous_text)
     sections: list[str] = []
     fallback_count = 0
     for package in packages:
@@ -174,7 +173,12 @@ def main() -> int:
         fallback = not files
         if fallback:
             fallback_count += 1
-            blocks = previous_license_blocks(previous_sections.get(key, ""))
+            previous = previous_sections.get(key, "")
+            # A dependency addition changes the lock digest, but unchanged
+            # archives retain their audited attribution by exact checksum.
+            if line_value(previous, "Crate checksum (SHA-256)") != package.get("checksum"):
+                raise SystemExit(f"{package['name']} {package['version']} fallback archive checksum changed")
+            blocks = previous_license_blocks(previous)
             expected_names = fallback_names(audited_package.get("license", ""))
             block_names = [name for name, _ in blocks]
             if not blocks or set(block_names) != set(expected_names):

@@ -64,14 +64,22 @@ struct ProposalDiffHunk: Identifiable, Sendable {
     let rows: [ProposalDiffLine]
 }
 
-/// Computes bounded, byte-sensitive proposal diffs without creating source authority or altering source text.
+/// Requests bounded, byte-sensitive Rust proposal diffs and keeps native-only hunk presentation.
 enum ProposalDiff {
     static let maximumLines = 2_000
     static let maximumUTF8Bytes = 1_000_000
 
     /// Produces a line diff when both sources fit the review bound; otherwise returns a display diagnostic.
     static func compute(before: String, after: String) async -> ProposalDiffResult {
-        await ProposalDiffComputer.shared.compute(before: before, after: after)
+        do {
+            let output = try await proposalDiff(beforeSource: before, afterSource: after)
+            return ProposalDiffResult(rows: output.rows?.map(ProposalDiffLine.init), diagnostic: output.diagnostic)
+        } catch {
+            return ProposalDiffResult(
+                rows: nil,
+                diagnostic: "The proposal diff could not be computed: \(error.localizedDescription)"
+            )
+        }
     }
 
     /// Keeps every addition/removal, merging overlapping three-line context windows.
@@ -105,113 +113,25 @@ enum ProposalDiff {
     }
 }
 
-/// Serializes bounded diff calculation without detached work or hidden source mutations.
-private actor ProposalDiffComputer {
-    static let shared = ProposalDiffComputer()
-
-    func compute(before: String, after: String) -> ProposalDiffResult {
-        guard before.utf8.count <= ProposalDiff.maximumUTF8Bytes,
-              after.utf8.count <= ProposalDiff.maximumUTF8Bytes else {
-            return ProposalDiffResult(
-                rows: nil,
-                diagnostic: "This change exceeds the 1 MB diff limit. Review the exact Before and After source instead."
-            )
+private extension ProposalDiffLine {
+    init(_ row: ProposalDiffRow) {
+        let kind: ProposalDiffLineKind = switch row.kind {
+        case .context: .context
+        case .removed: .removed
+        case .added: .added
         }
-
-        let beforeLines = SourceLine.split(before)
-        let afterLines = SourceLine.split(after)
-        guard beforeLines.count <= ProposalDiff.maximumLines,
-              afterLines.count <= ProposalDiff.maximumLines else {
-            return ProposalDiffResult(
-                rows: nil,
-                diagnostic: "This change exceeds the 2,000-line diff limit. Review the exact Before and After source instead."
-            )
+        let lineEnding: ProposalLineEnding = switch row.lineEnding {
+        case .lf: .lf
+        case .crlf: .crlf
+        case .none: .none
         }
-
-        guard beforeLines.count * afterLines.count <= 1_000_000 else {
-            return ProposalDiffResult(rows: nil,
-                diagnostic: "This comparison exceeds the diff work limit. Review the exact Before and After source instead.")
-        }
-
-        let difference = afterLines.difference(from: beforeLines)
-        var removals: [Int: SourceLine] = [:]
-        var additions: [Int: SourceLine] = [:]
-        for change in difference {
-            switch change {
-            case let .remove(offset, element, _): removals[offset] = element
-            case let .insert(offset, element, _): additions[offset] = element
-            }
-        }
-
-        var rows: [ProposalDiffLine] = []
-        var beforeOffset = 0
-        var afterOffset = 0
-        while beforeOffset < beforeLines.count || afterOffset < afterLines.count {
-            if let line = removals[beforeOffset] {
-                rows.append(ProposalDiffLine(
-                    kind: .removed,
-                    beforeLineNumber: beforeOffset + 1,
-                    afterLineNumber: nil,
-                    source: line.source,
-                    lineEnding: line.lineEnding
-                ))
-                beforeOffset += 1
-                continue
-            }
-            if let line = additions[afterOffset] {
-                rows.append(ProposalDiffLine(
-                    kind: .added,
-                    beforeLineNumber: nil,
-                    afterLineNumber: afterOffset + 1,
-                    source: line.source,
-                    lineEnding: line.lineEnding
-                ))
-                afterOffset += 1
-                continue
-            }
-            guard beforeOffset < beforeLines.count, afterOffset < afterLines.count else {
-                return ProposalDiffResult(rows: nil, diagnostic: "The line diff could not be aligned. Review the exact Before and After source instead.")
-            }
-            let line = beforeLines[beforeOffset]
-            rows.append(ProposalDiffLine(
-                kind: .context,
-                beforeLineNumber: beforeOffset + 1,
-                afterLineNumber: afterOffset + 1,
-                source: line.source,
-                lineEnding: line.lineEnding
-            ))
-            beforeOffset += 1
-            afterOffset += 1
-        }
-        return ProposalDiffResult(rows: rows, diagnostic: nil)
-    }
-}
-
-/// Stores a line as original UTF-8 bytes plus its exact terminator, avoiding canonical Unicode comparison.
-private struct SourceLine: Equatable {
-    let bytes: [UInt8]
-    let lineEnding: ProposalLineEnding
-
-    var source: String { String(decoding: bytes, as: UTF8.self) }
-
-    static func split(_ source: String) -> [SourceLine] {
-        let bytes = Array(source.utf8)
-        guard !bytes.isEmpty else { return [] }
-        var lines: [SourceLine] = []
-        var start = 0
-        for index in bytes.indices where bytes[index] == 0x0A {
-            let isCRLF = index > start && bytes[index - 1] == 0x0D
-            let end = isCRLF ? index - 1 : index
-            lines.append(SourceLine(
-                bytes: Array(bytes[start..<end]),
-                lineEnding: isCRLF ? .crlf : .lf
-            ))
-            start = index + 1
-        }
-        if start < bytes.count {
-            lines.append(SourceLine(bytes: Array(bytes[start...]), lineEnding: .none))
-        }
-        return lines
+        self.init(
+            kind: kind,
+            beforeLineNumber: row.beforeLineNumber.map(Int.init),
+            afterLineNumber: row.afterLineNumber.map(Int.init),
+            source: row.source,
+            lineEnding: lineEnding
+        )
     }
 }
 

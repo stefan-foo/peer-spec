@@ -45,7 +45,7 @@ pub struct ProposalSummary {
     pub diagnostic: Option<String>,
 }
 
-/// Exact UTF-8 source preserves line endings; native diff algorithms have presentation authority only.
+/// Exact UTF-8 source preserves line endings; bounded core diffs have presentation authority only.
 #[derive(Clone, Debug)]
 pub struct ProposalFile {
     pub relative_path: String,
