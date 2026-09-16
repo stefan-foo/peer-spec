@@ -21,7 +21,6 @@ final class AgentSettings: ObservableObject {
     @Published private(set) var isDiscovering = false
     @Published private(set) var isConfiguring = false
     @Published var executablePath = ""
-    @Published var composerMode: ComposerMode = .note
     @Published var defaultModelID = ""
     @Published var defaultReasoningEffort = ""
     @Published var modelID = ""

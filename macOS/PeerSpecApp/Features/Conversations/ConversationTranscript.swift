@@ -187,7 +187,8 @@ final class ConversationTranscriptScrollView: NSScrollView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         if let event = NSApp.currentEvent, event.type == .scrollWheel,
            abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) {
-            return !isHidden && bounds.contains(convert(point, from: superview)) ? self : nil
+            let location = convert(event.locationInWindow, from: nil)
+            return !isHidden && bounds.contains(location) ? self : nil
         }
         return super.hitTest(point)
     }

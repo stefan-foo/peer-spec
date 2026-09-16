@@ -37,6 +37,56 @@ fn id() -> String {
 }
 
 #[test]
+fn unnamed_global_submission_gets_a_durable_provider_replaceable_title() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let draft = app
+        .start_chat_draft(&fixture.specification_id, &id())
+        .unwrap();
+    let body = format!("  Review\n{}  ", "🚀".repeat(100));
+    let draft = app
+        .save_draft(&draft.id, draft.revision, "  ", &body)
+        .unwrap();
+    let submission_id = id();
+    let receipt = app
+        .submit_message(&draft.id, draft.revision, &submission_id)
+        .unwrap();
+    let conversation = app.read_conversation(&receipt.conversation_id).unwrap();
+    assert_eq!(conversation.title.chars().count(), 80);
+    assert!(conversation.title.starts_with("Review 🚀"));
+    assert_eq!(app.read_draft(&draft.id).unwrap().title, conversation.title);
+    assert_eq!(
+        app.list_messages(&conversation.id, 0).unwrap()[0].body,
+        body
+    );
+    assert_eq!(
+        app.submit_message(&draft.id, draft.revision, &submission_id)
+            .unwrap(),
+        receipt
+    );
+    assert_eq!(
+        fixture
+            .database()
+            .query_row(
+                "SELECT title_origin FROM conversations WHERE id=?1",
+                [&conversation.id],
+                |row| row.get::<_, String>(0)
+            )
+            .unwrap(),
+        "fallback"
+    );
+    drop(app);
+    assert_eq!(
+        fixture
+            .app()
+            .read_conversation(&conversation.id)
+            .unwrap()
+            .title,
+        conversation.title
+    );
+}
+
+#[test]
 fn live_reply_revisions_cannot_impersonate_another_instances_durable_revision() {
     let fixture = Fixture::new();
     let first = fixture.app();
@@ -702,7 +752,7 @@ fn message_rendering_preserves_source_without_activating_markup_links_or_command
 
 #[test]
 fn anchored_draft_retains_original_source_across_restart_changes_and_missing_files() {
-    use peer_spec_core::anchors::{AnchorResolution, UnattachedReason, Utf16Range};
+    use peer_spec_core::anchors::{AnchorResolution, Utf16Range};
     use peer_spec_core::discussions::DiscussionAttachment;
     let fixture = Fixture::new();
     let app = fixture.app();
@@ -752,9 +802,8 @@ fn anchored_draft_retains_original_source_across_restart_changes_and_missing_fil
         .unwrap();
     assert!(matches!(
         duplicate.current,
-        DiscussionAttachment::Located(AnchorResolution::Unattached(
-            UnattachedReason::DuplicateMatch { .. }
-        ))
+        DiscussionAttachment::Located(AnchorResolution::Attached(attachment))
+            if attachment.range().start() == 2
     ));
     let retry = restarted
         .start_discussion_draft(

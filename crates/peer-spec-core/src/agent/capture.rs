@@ -1,7 +1,7 @@
 //! Frozen admission owns discussion/configuration values; source copying never borrows workbench state.
 use super::{
     AgentAction, AgentActionIntent, AgentCaptureState, AgentConfiguration,
-    repository::RepositoryContext,
+    repository::RepositoryContext, review_comments,
 };
 use crate::{Cancellation, State, WorkbenchError, files};
 use rusqlite::OptionalExtension;
@@ -58,6 +58,9 @@ pub(super) struct Manifest {
     /// Rendered user template frozen at admission; older captures use the built-in default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rendered_prompt: Option<String>,
+    /// Only the index identity is model-visible here; other thread bodies stay in lookup files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    review_comments: Option<review_comments::Lookup>,
 }
 /// Selected historical source stays separate from the fresh source used as a replacement base.
 #[derive(Clone, Serialize, Deserialize)]
@@ -83,6 +86,8 @@ pub(super) struct FrozenInput {
     source_path: String,
     source_identity: String,
     refinement: Option<crate::review::RefinementEvidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    review_comments: Option<review_comments::Snapshot>,
 }
 #[derive(Deserialize)]
 pub(super) struct CaptureIdentity {
@@ -197,11 +202,17 @@ pub(super) fn freeze(
     )?;
     let (prior_proposals, prior_proposals_omitted) =
         crate::review::capture_proposal_summaries(&state.store, conversation_id)?;
+    let review_comments = if conversation.scope == crate::conversations::DiscussionScope::Global {
+        Some(review_comments::freeze(&state.store.connection, &spec.id)?)
+    } else {
+        None
+    };
     Ok(FrozenInput {
         configuration: configuration.clone(),
         source_path: spec.path,
         source_identity: expected,
         refinement,
+        review_comments,
         manifest: Manifest {
             specification_id: spec.id,
             conversation_id: conversation_id.into(),
@@ -217,6 +228,7 @@ pub(super) fn freeze(
             selected_refinement: None,
             action,
             rendered_prompt: Some(rendered_prompt),
+            review_comments: None,
         },
     })
 }
@@ -353,6 +365,10 @@ pub(super) fn build(
     let mut manifest = input.manifest;
     manifest.sources = sources;
     manifest.selected_refinement = selected_refinement;
+    manifest.review_comments = input
+        .review_comments
+        .map(|snapshot| snapshot.write(&directory, checkpoint))
+        .transpose()?;
     let bytes = serde_json::to_vec_pretty(&manifest)?;
     write_captured(&directory.join("context.json"), &bytes)?;
     sync_directories(&run_root, checkpoint)?;
@@ -423,6 +439,12 @@ impl Capture {
             "peerspec_action".into(),
             serde_json::json!({"kind":"application","value":action}),
         );
+        if let Some(lookup) = &manifest.review_comments {
+            context.insert(
+                "peerspec_review_comments".into(),
+                serde_json::json!({"kind":"application", "value": lookup.instructions(&self.directory)}),
+            );
+        }
         let background: Vec<_> = manifest
             .messages
             .iter()
@@ -550,7 +572,7 @@ pub(super) fn prepare(
         }
     }
 }
-fn write_captured(path: &Path, bytes: &[u8]) -> Result<(), WorkbenchError> {
+pub(super) fn write_captured(path: &Path, bytes: &[u8]) -> Result<(), WorkbenchError> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)

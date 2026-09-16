@@ -11,6 +11,7 @@ mod prompt_protocol;
 pub mod prompts;
 mod questions;
 pub(crate) mod repository;
+mod review_comments;
 mod runner;
 pub(crate) mod steering;
 mod transport;

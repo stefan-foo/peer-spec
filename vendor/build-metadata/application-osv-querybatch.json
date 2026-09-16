@@ -65,6 +65,13 @@
     },
     {
       "package": {
+        "name": "bstr",
+        "ecosystem": "crates.io"
+      },
+      "version": "1.13.1"
+    },
+    {
+      "package": {
         "name": "bumpalo",
         "ecosystem": "crates.io"
       },
@@ -524,6 +531,13 @@
         "ecosystem": "crates.io"
       },
       "version": "2.0.1"
+    },
+    {
+      "package": {
+        "name": "similar",
+        "ecosystem": "crates.io"
+      },
+      "version": "3.2.0"
     },
     {
       "package": {

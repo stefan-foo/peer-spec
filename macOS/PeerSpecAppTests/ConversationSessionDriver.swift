@@ -90,16 +90,20 @@ struct ConversationSessionDriver {
         session.composerMode = .discuss
         sharedSettings.modelID = "session-model"
         sharedSettings.reasoningEffort = "high"
-        guard secondSession.composerMode == .discuss,
+        guard secondSession.composerMode == .note,
               secondSession.agentSettings.modelID == "session-model",
               secondSession.agentSettings.reasoningEffort == "high" else {
-            fatalError("moving to another comment must retain mode, model and reasoning")
+            fatalError("another discussion must keep its own mode while sharing model and reasoning")
         }
         secondSession.composerMode = .proposeChanges
-        guard session.composerMode == .proposeChanges else {
-            fatalError("existing discussions must observe the current session mode")
+        guard session.composerMode == .discuss else {
+            fatalError("changing another discussion must preserve this discussion's mode")
         }
         session.composerMode = .note
+        guard secondSession.composerMode == .proposeChanges else {
+            fatalError("switching to Note must not change another discussion's Agent mode")
+        }
+        print("NATIVE_COMPOSER_MODE_ISOLATION=PASS")
         sharedSettings.modelID = ""
         sharedSettings.reasoningEffort = ""
         session.title = "Durable native chat"
@@ -754,6 +758,15 @@ struct ConversationSessionDriver {
         guard overlay.subviews.isEmpty, host.webView.frame == host.bounds else {
             fatalError("closing the overlay must remove it without changing the document frame")
         }
+        let transcript = ConversationTranscriptScrollView(position: ConversationTranscriptPosition())
+        transcript.frame = NSRect(x: 40, y: 40, width: 240, height: 120)
+        overlay.addSubview(transcript)
+        overlay.transcriptScrollView = transcript
+        guard overlay.transcriptScrollTarget(at: NSPoint(x: 80, y: 80), from: transcript) === transcript,
+              overlay.transcriptScrollTarget(at: NSPoint(x: 400, y: 80), from: transcript) == nil else {
+            fatalError("discussion wheel routing must not capture proposal content outside the transcript")
+        }
+        transcript.removeFromSuperview()
         print("NATIVE_DISCUSSION_OVERLAY=PASS")
     }
 

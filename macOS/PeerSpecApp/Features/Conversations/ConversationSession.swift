@@ -47,10 +47,8 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
     }
     @Published var showSource = false
-    var composerMode: ComposerMode {
-        get { agentSettings.composerMode }
-        set { agentSettings.composerMode = newValue }
-    }
+    /// Retained by this discussion across presentations; affects only its next submission.
+    @Published var composerMode: ComposerMode = .note
     @Published var editingMessage: Message?
     @Published var correctionText = ""
     @Published var isCorrecting = false
@@ -248,7 +246,7 @@ final class ConversationSession: ObservableObject, Identifiable {
             && !isClosing && !agent.hasActiveRun && !agent.isStarting
     }
     var canSend: Bool {
-        !isPosting && !isClosing && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !isPosting && !isClosing
             && !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     var canSubmitComposerMessage: Bool {

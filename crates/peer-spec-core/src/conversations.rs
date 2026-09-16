@@ -431,6 +431,17 @@ impl Workbench {
             .optional()?
             .ok_or_else(|| conflict("The submitted draft version does not exist."))?;
         valid_text(&title, &body, true)?;
+        // A blank initial title uses the first comment until Codex supplies a thread name.
+        let title = if title.trim().is_empty() {
+            body.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(80)
+                .collect()
+        } else {
+            title
+        };
         let conversation_id = match draft.conversation_id {
             Some(id) => id,
             None => {
@@ -838,9 +849,9 @@ fn valid_text(title: &str, body: &str, submitting: bool) -> Result<(), Workbench
             "Titles allow 512 bytes and human messages allow 64 KiB.".into(),
         ));
     }
-    if submitting && (title.trim().is_empty() || body.trim().is_empty()) {
+    if submitting && body.trim().is_empty() {
         return Err(WorkbenchError::InvalidInput(
-            "A title and message are required before submitting.".into(),
+            "A message is required before submitting.".into(),
         ));
     }
     Ok(())

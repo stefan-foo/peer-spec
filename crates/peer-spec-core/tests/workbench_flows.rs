@@ -181,6 +181,14 @@ fn captures_and_resolves_anchors_only_with_verified_file_identity() {
             if attachment.relative_path() == "renamed.md"
     ));
 
+    fixture.write(
+        "spec/renamed.md",
+        "Inserted\n🚀 before selected after changed".as_bytes(),
+    );
+    assert!(matches!(
+        app.resolve_source_anchor(&specification.id, "renamed.md", &anchor).unwrap(),
+        AnchorResolution::Attached(attachment) if attachment.range().start() == "Inserted\n🚀 before ".len() as u64
+    ));
     std::fs::rename(
         fixture.path("spec/renamed.md"),
         fixture.path("original-source"),
