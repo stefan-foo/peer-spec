@@ -28,6 +28,7 @@ struct TranscriptScrollingDriver {
         }
         let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path)
         let spec = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
+        try await NavigationControlsChecks.run(root: root)
         try await checkGlobalSubmission(root: root)
         var draft = try await workbench.startChatDraft(specificationId: spec.id, draftId: UUID().uuidString)
         for index in 1...10 {
@@ -141,9 +142,9 @@ struct TranscriptScrollingDriver {
         window.orderFront(nil)
         model.isChatVisible = true
         try await Task.sleep(for: .milliseconds(300))
-        if let sheet = window.sheets.first, let content = sheet.contentView,
+        if let content = window.contentView,
            let editor = descendants(of: NSTextView.self, in: content).first(where: { $0.isEditable }) {
-            sheet.makeFirstResponder(editor)
+            window.makeFirstResponder(editor)
         }
         session.body = String(repeating: "A longer global discussion message with **formatted content**.\n\n", count: 30)
         guard session.canSend else { fatalError("Untitled global message must be sendable") }
@@ -160,7 +161,7 @@ struct TranscriptScrollingDriver {
         try await Task.sleep(for: .seconds(1))
         guard !session.isPosting, !session.messages.isEmpty, session.failure == nil,
               session.conversation?.title.isEmpty == false,
-              let root = window.sheets.first?.contentView,
+              let root = window.contentView,
               !descendants(of: WKWebView.self, in: root).isEmpty else {
             fatalError("Global message did not render after submission")
         }

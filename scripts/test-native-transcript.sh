@@ -8,7 +8,7 @@ sources=("$repo_root/macOS/PeerSpecApp/Generated/peer_spec_ffi.swift")
 while IFS= read -r source; do
   sources+=("$source")
 done < <(rg --files --hidden -g '!.git' -g '*.swift' -g '!PeerSpecApp.swift' -g '!peer_spec_ffi.swift' "$repo_root/macOS/PeerSpecApp" | sort)
-sources+=("$repo_root/macOS/PeerSpecAppTests/TranscriptScrollingDriver.swift")
+sources+=("$repo_root/macOS/PeerSpecAppTests/NavigationControlsChecks.swift" "$repo_root/macOS/PeerSpecAppTests/TranscriptScrollingDriver.swift")
 ditto "$build_root/Peer Spec.app" "$app"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier local.peerspec.transcript-scrolling-test' "$app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleName Transcript Scrolling Test' "$app/Contents/Info.plist"

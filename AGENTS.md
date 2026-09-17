@@ -25,6 +25,8 @@ Peer Spec is a specification authoring and review application. This directory is
 
 ## Native UI
 
+- For every macOS GUI change, consider Apple's Human Interface Guidelines and established macOS conventions for layout, control placement and sizing, spacing, visual hierarchy, animations and native look and feel. Evaluate the change in the context of the user's workflow, prioritizing clarity, efficiency, accessibility and continuity. Use these principles to resolve unspecified design choices; explicit user requirements take precedence.
+- Use sentence case for user-facing labels, menus, buttons, headings and messages: “Last update time”, “Sort projects”, “Manual order”...
 - Use platform controls, semantic text/colors, menus, keyboard shortcuts, focus behavior, file panels and accessibility. SwiftUI is the default; bridge AppKit only for a concrete missing desktop behavior.
 - Document and message rendering may use WKWebView. Application navigation, project tree, settings, composers and decision controls remain native. Do not recreate them as a web app or import the old Tauri/IntelliJ UI.
 - Preserve drafts and reading positions through navigation. No agent, scan outside configured roots, networking listener or destructive action starts because a view rendered.

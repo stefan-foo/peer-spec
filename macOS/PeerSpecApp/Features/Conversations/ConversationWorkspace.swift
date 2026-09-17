@@ -4,6 +4,7 @@ import SwiftUI
 /// detached presentation share input without creating empty conversations.
 @MainActor
 final class ConversationWorkspace: ObservableObject {
+    var activityDidChange: @MainActor () -> Void = {}
     private let workbench: Workbench
     private let sourceDidChange: @MainActor (String, Set<String>) -> Void
     private let didDelete: @MainActor (ConversationSession) -> Void
@@ -455,6 +456,7 @@ final class ConversationWorkspace: ObservableObject {
     private func makeSession(_ draft: Draft) -> ConversationSession {
         let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: agentSettings,
                                           sourceDidChange: sourceDidChange)
+        session.activityDidChange = { [weak self] in self?.activityDidChange() }
         session.openReference = { [weak self] specificationID, reference in
             guard let self else { throw CancellationError() }
             try await self.openReference(specificationID, reference)

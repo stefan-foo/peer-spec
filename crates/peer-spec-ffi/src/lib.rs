@@ -6,6 +6,7 @@ mod preferences;
 mod prompts;
 mod references;
 mod review;
+mod skills;
 use peer_spec_core as core;
 use std::collections::HashMap;
 use std::future::Future;
@@ -223,6 +224,10 @@ pub struct SpecificationRow {
     pub path: String,
     pub relative_path: String,
     pub available: bool,
+    /// Latest observed subtree modification time in Unix seconds; absent until scanned.
+    pub modified_at: Option<i64>,
+    /// Latest committed comment, correction, agent reply or resolution event, in UTC.
+    pub last_activity_at: Option<String>,
 }
 /// Native filter scope; evaluation belongs to the Rust catalog.
 #[derive(uniffi::Enum)]
@@ -340,6 +345,8 @@ impl From<core::SpecificationRow> for SpecificationRow {
             path: v.path,
             relative_path: v.relative_path,
             available: v.available,
+            modified_at: v.modified_at,
+            last_activity_at: v.last_activity_at,
         }
     }
 }

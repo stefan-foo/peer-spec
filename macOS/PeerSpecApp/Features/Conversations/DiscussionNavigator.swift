@@ -7,7 +7,6 @@ struct DiscussionNavigator: View {
     let revealAnchor: (@MainActor (DiscussionAnchor) -> Void)?
     let requestReattachment: (@MainActor (ConversationSession) -> Void)?
     var openInlineDiscussion: (@MainActor (ConversationSession) -> Void)? = nil
-    var close: (@MainActor () -> Void)? = nil
     @State private var scope: NavigatorScope = .global
     @State private var filter: DiscussionFilter = .open
 
@@ -17,124 +16,85 @@ struct DiscussionNavigator: View {
             .filter { matchesFilter($0) }
     }
 
-    private var showsInlineEditor: Bool {
-        guard scope == .inline, let selectedID = workspace.selectedDraftIDs[specificationID],
-              let session = workspace.sessions[selectedID], session.saved.scope == .inline else { return false }
-        return !opensInDocument(session)
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                if let close { NativeCloseButton(label: "Close discussions", action: close) }
+        HSplitView {
+            VStack(alignment: .leading, spacing: 10) {
                 Text("Discussions").font(.headline)
-                Spacer()
-                Picker("Discussion scope", selection: $scope) {
-                    ForEach(NavigatorScope.allCases) { scope in
-                        Text(scope.rawValue).tag(scope)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 190)
-
-            }
-
-            HStack {
-                Picker("Show", selection: $filter) {
-                    ForEach(DiscussionFilter.allCases) { filter in
-                        Text(filter.rawValue).tag(filter)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .frame(width: 140)
-
-                Spacer()
-
-                if scope == .global {
-                    Button {
-                        Task {
-                            guard let draftID = await workspace.newGlobalDiscussion(specificationID: specificationID) else { return }
-                            workspace.selectDiscussion(specificationID: specificationID, draftID: draftID)
-                        }
-                    } label: {
-                        Label("New Global Discussion", systemImage: "square.and.pencil")
-                            .labelStyle(.iconOnly)
-                    }
-                    .buttonStyle(.bordered)
-                    .help("New global discussion")
-                    .accessibilityIdentifier("new-global-discussion")
-                }
-            }
-
-            if scope == .inline {
-                Label("Select a passage or diagram in the document to start an inline discussion.", systemImage: "text.badge.plus")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            if let failure = workspace.failure {
-                Text(failure)
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
-            }
-
-            if sessions.isEmpty {
-                ContentUnavailableView(
-                    scope == .global ? "No Global Discussions" : "No Inline Discussions",
-                    systemImage: scope == .global ? "bubble.left.and.bubble.right" : "text.bubble"
-                )
-                .frame(maxWidth: .infinity, minHeight: 120)
-            } else {
-                List(sessions) { session in
-                    Button {
-                        workspace.selectDiscussion(specificationID: specificationID, draftID: session.id)
-                        if session.saved.scope == .inline { openInlineDiscussion?(session) }
-                    } label: {
-                        DiscussionRow(
-                            session: session,
-                            conversation: workspace.summary(for: session.saved.conversationId) ?? session.conversation,
-                            isSelected: workspace.selectedDraftIDs[specificationID] == session.id
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("discussion-\(session.id)")
-                }
-                .listStyle(.inset)
-                .frame(height: min(176, max(52, CGFloat(sessions.count) * 52)))
-            }
-
-            if workspace.hasMoreDrafts[specificationID] == true {
-                Button("More Discussions") {
+                Button {
                     Task {
-                        await workspace.load(specificationID: specificationID, nextPage: true)
-                        await workspace.loadDiscussionSummaries(specificationID: specificationID)
-                        await workspace.refreshInlineAnchors(specificationID: specificationID)
+                        guard let id = await workspace.newGlobalDiscussion(specificationID: specificationID) else { return }
+                        scope = .global
+                        filter = .open
+                        workspace.selectDiscussion(specificationID: specificationID, draftID: id)
+                    }
+                } label: {
+                    Label("New", systemImage: "square.and.pencil")
+                }
+                .controlSize(.small)
+                .fixedSize()
+                .help("New global discussion")
+                .accessibilityLabel("New global discussion")
+                .accessibilityIdentifier("new-global-discussion")
+                Picker("Discussion scope", selection: $scope) {
+                    ForEach(NavigatorScope.allCases) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).labelsHidden()
+                Picker("Show", selection: $filter) {
+                    ForEach(DiscussionFilter.allCases) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.menu)
+                if sessions.isEmpty {
+                    ContentUnavailableView("No discussions", systemImage: "bubble.left.and.bubble.right")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List(selection: Binding<String?>(
+                        get: { workspace.selectedDraftIDs[specificationID] },
+                        set: { id in
+                            if let id { workspace.selectDiscussion(specificationID: specificationID, draftID: id) }
+                        }
+                    )) {
+                        ForEach(sessions) { session in
+                            DiscussionRow(session: session,
+                                conversation: workspace.summary(for: session.saved.conversationId) ?? session.conversation,
+                                isSelected: workspace.selectedDraftIDs[specificationID] == session.id)
+                                .tag(session.id)
+                                .accessibilityIdentifier("discussion-\(session.id)")
+                        }
+                    }.listStyle(.sidebar)
+                }
+                if workspace.hasMoreDrafts[specificationID] == true {
+                    Button("More discussions") {
+                        Task {
+                            await workspace.load(specificationID: specificationID, nextPage: true)
+                            await workspace.loadDiscussionSummaries(specificationID: specificationID)
+                            await workspace.refreshInlineAnchors(specificationID: specificationID)
+                        }
                     }
                 }
             }
+            .padding(12)
+            .frame(minWidth: 180, idealWidth: 220, maxWidth: 260, maxHeight: .infinity)
 
-            if let selectedID = workspace.selectedDraftIDs[specificationID],
-               let session = workspace.sessions[selectedID],
-               session.saved.scope == scope.coreValue,
-               !opensInDocument(session) {
-                ConversationEditor(
-                    session: session,
-                    revealAnchor: revealAnchor,
-                    requestReattachment: requestReattachment,
-                    detach: { workspace.detach(session) }
-                )
-                    .id(session.id)
-            } else if scope == .global {
-                ContentUnavailableView("Choose a Discussion", systemImage: "bubble.left.and.bubble.right")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 10) {
+                if let failure = workspace.failure {
+                    Text(failure).foregroundStyle(.red).textSelection(.enabled)
+                }
+                if let id = workspace.selectedDraftIDs[specificationID],
+                   let session = sessions.first(where: { $0.id == id }) {
+                    if let openInlineDiscussion, session.saved.scope == .inline,
+                       let anchor = session.anchor, case .attached = anchor.attachment {
+                        Button("Show in document") { openInlineDiscussion(session) }
+                    }
+                    ConversationEditor(session: session, revealAnchor: revealAnchor,
+                        requestReattachment: requestReattachment, detach: { workspace.detach(session) })
+                        .id(session.id)
+                } else {
+                    ContentUnavailableView("Choose a discussion", systemImage: "bubble.left.and.bubble.right")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
+            .padding(16)
+            .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding()
-        .frame(height: scope == .inline && !showsInlineEditor ? 320 : 680)
+        .frame(minHeight: 400, maxHeight: .infinity)
         .disabled(workspace.isClosing || workspace.suspendedSpecifications.contains(specificationID))
         .task(id: specificationID) {
             await workspace.load(specificationID: specificationID)
@@ -148,14 +108,6 @@ struct DiscussionNavigator: View {
             guard let selectedID, let session = workspace.sessions[selectedID] else { return }
             scope = session.saved.scope == .global ? .global : .inline
         }
-    }
-
-    /// Located inline threads have one full presentation, at their source block.
-    private func opensInDocument(_ session: ConversationSession) -> Bool {
-        guard openInlineDiscussion != nil, session.saved.scope == .inline, session.failure == nil,
-              let anchor = session.anchor else { return false }
-        if case .attached = anchor.attachment { return true }
-        return false
     }
 
     private func matchesFilter(_ session: ConversationSession) -> Bool {

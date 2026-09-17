@@ -70,7 +70,7 @@ struct AgentNotificationBell: View {
                 }
             }
             .padding()
-            .frame(width: 360, height: 360)
+            .frame(width: 360, height: 360, alignment: .topLeading)
         }
     }
 }

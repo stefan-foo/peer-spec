@@ -2,6 +2,7 @@
 //! this module owns the review decision, retained evidence, and durable source reservation.
 mod persistence;
 mod source_changes;
+mod staging;
 mod types;
 use crate::{
     Cancellation, DocumentKind, State, Workbench, WorkbenchError, agent::AgentRun, files,
@@ -209,8 +210,8 @@ impl Workbench {
         Ok(result)
     }
 
-    /// Reconciles prepared operations by observation only. All-after finalizes exactly once;
-    /// mixed or external states remain reserved and visible without overwriting any file.
+    /// Reconciles source by observation. All-after finalizes exactly once; mixed or external states
+    /// remain reserved. Completed operations retry removal of verified redundant private stages.
     pub fn recover_source_review(
         &self,
         specification_id: &str,
@@ -486,6 +487,8 @@ pub(crate) fn recover(store: &Store) -> Result<(), WorkbenchError> {
     source_changes::recover(store, None)
 }
 
+#[cfg(test)]
+mod staging_tests;
 #[cfg(test)]
 mod tests;
 

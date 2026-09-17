@@ -30,6 +30,10 @@ pub struct SpecificationRow {
     pub path: String,
     pub relative_path: String,
     pub available: bool,
+    /// Latest observed subtree modification time in Unix seconds; absent until scanned.
+    pub modified_at: Option<i64>,
+    /// Latest committed comment, correction, agent reply or resolution event, in UTC.
+    pub last_activity_at: Option<String>,
 }
 
 /// Search applies to normalized catalog values, never document bodies or disk enumeration.

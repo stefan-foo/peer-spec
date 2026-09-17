@@ -1,7 +1,9 @@
-import Foundation
+import AppKit
+import SwiftUI
 
-/// Exercises byte-sensitive proposal diff reconstruction and refusal bounds without a live app or provider.
+/// Exercises exact diffs, native text rendering, inline placement and document bounds without a provider.
 @main
+@MainActor
 struct ProposalDiffDriver {
     static func main() async throws {
         let before = "alpha\r\nCafe\u{301}\nfinal"
@@ -19,15 +21,15 @@ struct ProposalDiffDriver {
             throw DriverError.failure("diff rows did not retain CRLF and no-final-newline evidence")
         }
 
-        let passageBefore = (1...80).map { "line \($0)\n" }.joined()
+        let passageBefore = (1...6_000).map { "line \($0)\n" }.joined()
         let passageAfter = passageBefore.replacingOccurrences(of: "line 30\n", with: "revised 30\n")
-            .replacingOccurrences(of: "line 60\n", with: "revised 60\n")
+            .replacingOccurrences(of: "line 5500\n", with: "revised 5500\n")
         guard let passageRows = await ProposalDiff.compute(before: passageBefore, after: passageAfter).rows else {
             throw DriverError.failure("expected a passage diff")
         }
         let hunks = ProposalDiff.hunks(rows: passageRows)
         guard hunks.count == 2, hunks[0].rows.first?.beforeLineNumber == 27,
-              hunks[1].rows.first?.beforeLineNumber == 57,
+              hunks[1].rows.first?.beforeLineNumber == 5_497,
               hunks.flatMap(\.rows).filter({ $0.kind != .context }) == passageRows.filter({ $0.kind != .context }),
               Set(hunks.flatMap(\.rows).compactMap(\.beforeLineNumber)).count
                 == hunks.flatMap(\.rows).compactMap(\.beforeLineNumber).count else {
@@ -37,15 +39,34 @@ struct ProposalDiffDriver {
             throw DriverError.failure("unchanged content must not appear as a suggestion hunk")
         }
 
-        let oversized = String(repeating: "line\n", count: ProposalDiff.maximumLines + 1)
+        guard ProposalDiff.reconstruct(rows: passageRows, side: .before) == passageBefore,
+              ProposalDiff.reconstruct(rows: passageRows, side: .after) == passageAfter else {
+            throw DriverError.failure("large diff did not preserve every source line")
+        }
+        try checkNativeRendering(rows: passageRows, expected: ["− line 5500", "+ revised 5500", "line 6000"])
+        try checkNativeRendering(rows: hunks[1].rows, expected: ["− line 5500", "+ revised 5500"])
+        let oversized = String(repeating: "x", count: 2 * 1024 * 1024 + 1)
         let refused = await ProposalDiff.compute(before: oversized, after: "")
-        guard refused.rows == nil, refused.diagnostic?.contains("2,000-line") == true else {
-            throw DriverError.failure("large line diff was not refused")
+        guard refused.rows == nil, refused.diagnostic?.contains("2,097,152 UTF-8 bytes") == true else {
+            throw DriverError.failure("document byte limit was not enforced or did not identify its units")
         }
         let costly = String(repeating: "line\n", count: 1_001)
         let bounded = await ProposalDiff.compute(before: costly, after: costly)
-        guard bounded.rows == nil, bounded.diagnostic?.contains("work limit") == true else {
-            throw DriverError.failure("diff work limit was not enforced")
+        guard let unchangedRows = bounded.rows, unchangedRows.allSatisfy({ $0.kind == .context }) else {
+            throw DriverError.failure("unchanged source was rejected by the former comparison limit")
+        }
+
+        let largeSnapshot = DocumentSnapshot(specificationId: "spec", relativePath: "large.md",
+            source: passageBefore, html: "", revision: "large-before", outline: [],
+            sourceSpans: [SourceSpan(startUtf8: 0, endUtf8: UInt64(passageBefore.utf8.count),
+                text: passageBefore, kind: .text)])
+        let largeFile = ProposalFile(relativePath: "large.md", beforeSource: passageBefore,
+            afterSource: passageAfter, afterHtml: nil, beforeRevision: "large-before", afterRevision: "large-after")
+        let largeFlow = await ProposalFlowContent.compute(file: largeFile, snapshot: largeSnapshot)
+        guard largeFlow.diagnostic == nil, largeFlow.placements.count == 2,
+              largeFlow.placements[0].markup.contains("revised 30"),
+              largeFlow.placements[1].markup.contains("revised 5500") else {
+            throw DriverError.failure("large-file changes were not available in document flow")
         }
 
         let source = "intro\n日本語 <tag>\nend\n"
@@ -78,6 +99,24 @@ struct ProposalDiffDriver {
             throw DriverError.failure("stale proposal was not refused")
         }
         print("PROPOSAL_DIFF_DRIVER=PASS")
+    }
+
+    private static func checkNativeRendering(rows: [ProposalDiffLine], expected: [String]) throws {
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: ProposalTextView(source: "", lines: rows, fontSize: 12))
+        host.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+        host.layoutSubtreeIfNeeded()
+        func findTextView(_ view: NSView) -> NSTextView? {
+            if let text = view as? NSTextView { return text }
+            for child in view.subviews {
+                if let text = findTextView(child) { return text }
+            }
+            return nil
+        }
+        guard let text = findTextView(host), expected.allSatisfy({ text.string.contains($0) }),
+              text.isSelectable, !text.isEditable else {
+            throw DriverError.failure("native diff view did not expose large-file changes as selectable text")
+        }
     }
 
     private enum DriverError: LocalizedError {

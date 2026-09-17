@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use std::fmt;
 use std::path::{Component, Path};
 use std::str;
+mod edited;
 mod relocation;
 #[cfg(test)]
 mod relocation_tests;
@@ -321,7 +322,7 @@ impl SourceAnchor {
     /// Resolves this anchor against a newly verified saved snapshot.
     ///
     /// Same-revision snapshots validate the original byte range directly.
-    /// Changed revisions require exact text and an unambiguous correspondence.
+    /// Changed revisions require unambiguous text or enclosing-block correspondence.
     #[cfg(test)]
     pub(crate) fn resolve(&self, current: &SourceSnapshot) -> AnchorResolution {
         self.resolve_current(current, None)

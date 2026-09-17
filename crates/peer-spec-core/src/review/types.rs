@@ -105,6 +105,8 @@ pub(super) struct Exchange {
     pub parent_identity: String,
     pub stage_name: String,
     pub stage_identity: Option<String>,
+    #[serde(default)]
+    pub cleaned: bool,
 }
 
 /// A source reservation remains owned until verified application or an all-before failure.
@@ -117,6 +119,13 @@ pub(super) struct SourceOperation {
     pub exchanges: Vec<Exchange>,
     pub status: SourceOperationStatus,
     pub diagnostic: Option<String>,
+    /// Identity of the private `.peer-spec/<operation ID>` directory; only these operations clean up.
+    #[serde(default)]
+    pub staging_directory_identity: Option<String>,
+    #[serde(default)]
+    pub cleanup_complete: bool,
+    #[serde(default)]
+    pub cleanup_diagnostic: Option<String>,
 }
 
 /// Frozen refinement references retain immutable objects without copying/rendering them under admission.

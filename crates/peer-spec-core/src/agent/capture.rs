@@ -20,6 +20,9 @@ pub(super) struct Capture {
     pub digest: String,
     pub manifest: String,
     pub prompt: String,
+    pub skill_inputs: Vec<serde_json::Value>,
+    pub skill_selection_source: String,
+    pub configuration: AgentConfiguration,
     pub repository: RepositoryContext,
 }
 /// Digest and filesystem identity describe inspected bytes, not the truth of an agent answer.
@@ -61,6 +64,9 @@ pub(super) struct Manifest {
     /// Only the index identity is model-visible here; other thread bodies stay in lookup files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     review_comments: Option<review_comments::Lookup>,
+    /// Exact provider skill identities; copied packages retain the selection's evidence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    skill_inputs: Vec<serde_json::Value>,
 }
 /// Selected historical source stays separate from the fresh source used as a replacement base.
 #[derive(Clone, Serialize, Deserialize)]
@@ -229,6 +235,7 @@ pub(super) fn freeze(
             action,
             rendered_prompt: Some(rendered_prompt),
             review_comments: None,
+            skill_inputs: Vec::new(),
         },
     })
 }
@@ -369,16 +376,6 @@ pub(super) fn build(
         .review_comments
         .map(|snapshot| snapshot.write(&directory, checkpoint))
         .transpose()?;
-    let bytes = serde_json::to_vec_pretty(&manifest)?;
-    write_captured(&directory.join("context.json"), &bytes)?;
-    sync_directories(&run_root, checkpoint)?;
-    std::fs::File::open(
-        run_root
-            .parent()
-            .ok_or_else(|| WorkbenchError::InvalidInput("Run path has no parent.".into()))?,
-    )?
-    .sync_all()?;
-    checkpoint()?;
     let trigger = manifest
         .messages
         .iter()
@@ -402,6 +399,26 @@ pub(super) fn build(
             )?
         }
     };
+    let skills = super::skills::capture_mentions(
+        &trigger.body,
+        &input.configuration,
+        &repository,
+        &directory,
+        cancellation,
+    )?;
+    let skill_selection_source = trigger.body.clone();
+    let prompt = super::skills::rewrite_mentions(&skill_selection_source, &prompt)?;
+    manifest.skill_inputs = skills.inputs.clone();
+    let bytes = serde_json::to_vec_pretty(&manifest)?;
+    write_captured(&directory.join("context.json"), &bytes)?;
+    sync_directories(&run_root, checkpoint)?;
+    std::fs::File::open(
+        run_root
+            .parent()
+            .ok_or_else(|| WorkbenchError::InvalidInput("Run path has no parent.".into()))?,
+    )?
+    .sync_all()?;
+    checkpoint()?;
     Ok(Capture {
         directory,
         scratch,
@@ -409,6 +426,9 @@ pub(super) fn build(
         manifest: String::from_utf8(bytes)
             .map_err(|_| WorkbenchError::InvalidInput("Capture is not UTF-8.".into()))?,
         prompt,
+        skill_inputs: skills.inputs,
+        skill_selection_source,
+        configuration: input.configuration,
         repository,
     })
 }
@@ -427,9 +447,9 @@ impl Capture {
         let action = match manifest.action.intent {
             AgentActionIntent::Answer => "Action: Answer. Return proposal: null.".to_owned(),
             AgentActionIntent::RequestEdit => format!(
-                "Action: Request edit. Propose specification changes for review without writing source files. The exact replacement base and proposal history are in {}/turn-context.json; captured source is in {}/specification. Use captured relative_path and digest as expected_revision, with full replacement text as after_source. Only existing captured Markdown and configuration text files are supported. Set predecessor_id to selected_refinement_proposal_id when refining, otherwise the revised prior proposal ID or null. Return proposal: null if no supported change is appropriate.",
+                "Action: Request edit. Canonical repository and captured files remain read-only; prepare changes for review. The exact base and history are in {0}/turn-context.json; source copies are in {0}/specification. Inspect only relevant lines using commands when appropriate. For command-based editing: copy a captured file to {1}/proposals/, edit that copy with scripts/patch commands, compute its SHA-256, and return staged_file: {{relative_path: \"proposals/result.md\", digest: \"SHA-256\"}}. The path is relative to {1}. Do not print the whole file or put its contents into the answer. Alternatively return compact replacements: an array of {{before, after}} objects; each nonempty before must occur exactly once in the original captured file, with enough unchanged context to disambiguate. All replacements refer to the same original base, must not overlap, and apply together (maximum 128 per file). For insertions include adjacent original context; for deletions use empty after. Each edit names captured relative_path and digest as expected_revision, and exactly one of staged_file, replacements, or full text after_source. Prefer staged files for large changes and compact replacements for small changes. Peer Spec materializes the diff, retaining exact bytes for explicit acceptance. Only existing captured Markdown/configuration text files are supported, within 2 MiB per file and 4 MiB per proposal. Never refuse solely because repeating a file is expensive. Set predecessor_id to selected_refinement_proposal_id when refining, otherwise a revised prior proposal ID or null. Return proposal: null if no supported change is appropriate.",
                 self.directory.display(),
-                self.directory.display()
+                self.scratch.display()
             ),
         };
         let action = format!(

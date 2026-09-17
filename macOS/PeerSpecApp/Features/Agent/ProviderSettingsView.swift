@@ -119,7 +119,7 @@ struct ProviderSettingsView: View {
                 settings.discover()
             }
             .disabled(settings.isDiscovering || settings.isConfiguring)
-            Text("Your current model and reasoning carry across comments. Note/Ask/Agent mode stays with each discussion. Changes made in a chat do not overwrite these defaults.")
+            Text("Your current model and reasoning carry across comments. Comment/Ask/Agent mode stays with each discussion. Changes made in a chat do not overwrite these defaults.")
                 .font(.caption).foregroundStyle(.secondary)
         case .capabilities:
             capabilityToggle("MCP servers", description: "Use servers configured directly in Codex.",

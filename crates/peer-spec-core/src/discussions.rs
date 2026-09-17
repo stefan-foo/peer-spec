@@ -8,6 +8,7 @@ use crate::{Cancellation, Workbench, WorkbenchError, files};
 use rusqlite::OptionalExtension;
 use std::io::Read;
 mod reattachment;
+pub(crate) use reattachment::original_anchor;
 pub use reattachment::{DiscussionReattachment, ReattachmentRequest};
 
 pub(crate) const SCHEMA: &str = "

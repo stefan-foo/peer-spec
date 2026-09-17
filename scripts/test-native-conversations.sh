@@ -16,7 +16,7 @@ sources=("$generated")
 while IFS= read -r source; do
   sources+=("$source")
 done < <(rg --files --hidden -g '!.git' -g '*.swift' -g '!PeerSpecApp.swift' "$repo_root/macOS/PeerSpecApp" | sort)
-sources+=("$repo_root/macOS/PeerSpecAppTests/ConversationSessionDriver.swift")
+sources+=("$repo_root/macOS/PeerSpecAppTests/SkillCompletionScrollingChecks.swift" "$repo_root/macOS/PeerSpecAppTests/ConversationSessionDriver.swift")
 
 swiftc -O -swift-version 6 -strict-concurrency=complete \
   -module-cache-path "$build_root/swift-module-cache" \
@@ -25,4 +25,4 @@ swiftc -O -swift-version 6 -strict-concurrency=complete \
   -Xlinker -rpath -Xlinker "$rust_library" \
   -framework SwiftUI -framework AppKit -framework WebKit -framework CoreServices \
   "${sources[@]}" -o "$build_root/conversation-session-driver"
-"$build_root/conversation-session-driver"
+"$build_root/conversation-session-driver" "$@"

@@ -14,23 +14,62 @@ impl Workbench {
         &self,
         cancellation: &Cancellation,
     ) -> Result<CatalogSnapshot, WorkbenchError> {
+        // Metadata walking stays outside the serialized writer, just like project discovery.
+        let specifications = self.state()?.catalog.standalone_specs.clone();
+        let mut observations = Vec::with_capacity(specifications.len());
+        for specification in specifications {
+            cancellation.check()?;
+            let observed = match files::open_root(Path::new(&specification.path), None) {
+                Ok(root) => Some((
+                    files::identity(&root)?,
+                    files::inspect_candidate_with_cancellation(&root, 0, &mut 0, cancellation)?
+                        .modified_at,
+                )),
+                Err(WorkbenchError::NotFound(_)) => None,
+                Err(error) => return Err(error),
+            };
+            observations.push((specification, observed));
+        }
         let mut state = self.state()?;
         let transaction = state.store.connection.unchecked_transaction()?;
-        for specification in &state.catalog.standalone_specs {
+        for (specification, observed) in observations {
             cancellation.check()?;
+            if !state
+                .catalog
+                .standalone_specs
+                .iter()
+                .any(|current| current.id == specification.id && current.path == specification.path)
+            {
+                continue;
+            }
             let path = Path::new(&specification.path);
-            match files::open_root(path, None) {
-                Ok(root) => {
-                    let identity = files::identity(&root)?;
-                    catalog::register_spec(&state.store, path, &identity, None, "")?;
-                }
-                Err(WorkbenchError::NotFound(_)) => {
+            match observed {
+                Some((identity, modified_at)) => {
+                    // A changed or vanished locator belongs to the next filesystem refresh.
+                    let current = match files::open_root(path, None) {
+                        Ok(current) => current,
+                        Err(WorkbenchError::NotFound(_)) => continue,
+                        Err(error) => return Err(error),
+                    };
+                    if files::identity(&current)? != identity {
+                        continue;
+                    }
+                    let id = catalog::register_spec(&state.store, path, &identity, None, "")?;
                     transaction.execute(
-                        "UPDATE specifications SET available=0 WHERE id=?",
-                        [&specification.id],
+                        "UPDATE specifications SET modified_at=?1 WHERE id=?2",
+                        params![modified_at, id],
                     )?;
                 }
-                Err(error) => return Err(error),
+                None => match files::open_root(path, None) {
+                    Ok(_) => continue,
+                    Err(WorkbenchError::NotFound(_)) => {
+                        transaction.execute(
+                            "UPDATE specifications SET available=0 WHERE id=?",
+                            [&specification.id],
+                        )?;
+                    }
+                    Err(error) => return Err(error),
+                },
             }
         }
         cancellation.check()?;

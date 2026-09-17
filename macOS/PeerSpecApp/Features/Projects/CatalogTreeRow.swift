@@ -24,6 +24,16 @@ struct CatalogTreeRow: View {
                 SpecificationLabel(specification: specification)
             case let .document(_, document):
                 DocumentTreeLabel(document: document)
+            case let .showMore(projectID):
+                Button("Show more") { model.showAllSpecificationProjectIDs.insert(projectID) }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityIdentifier("show-more-specifications-\(projectID)")
+            case let .showLess(projectID):
+                Button("Show less") { model.showAllSpecificationProjectIDs.remove(projectID) }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityIdentifier("show-less-specifications-\(projectID)")
             case let .notice(_, message):
                 Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(message)
             }

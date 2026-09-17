@@ -11,6 +11,7 @@ final class AgentQuestionSession: ObservableObject {
     @Published private(set) var isSubmitting = false
     @Published private(set) var isClosing = false
     @Published private(set) var failure: String?
+    @Published private(set) var questionIndex = 0
     private var saveTask: Task<Void, Never>?
     private var submissionTask: Task<Void, Never>?
 
@@ -25,6 +26,8 @@ final class AgentQuestionSession: ObservableObject {
     var hasUnsavedInput: Bool {
         values != Dictionary(uniqueKeysWithValues: saved.answers.map { ($0.questionId, $0.answers) })
     }
+    /// Retained drafts are not pending prompts once answered, resolved, timed out or their run ends.
+    var showsQuestionForm: Bool { isLive && !saved.submitted }
     var canEdit: Bool { (isLive || saved.request.isAsyncMessage) && !saved.submitted && !isSubmitting && !isClosing }
     var postsWithoutAgent: Bool { saved.request.isAsyncMessage && !isLive }
     var deliveryLabel: String? {
@@ -70,6 +73,24 @@ final class AgentQuestionSession: ObservableObject {
         guard canEdit, saved.request.questions.contains(where: { $0.id == questionID }) else { return }
         values[questionID] = [text]
         scheduleSave()
+    }
+
+    func previousQuestion() {
+        guard questionIndex > 0 else { return }
+        questionIndex -= 1
+    }
+
+    func nextQuestion() {
+        guard questionIndex + 1 < saved.request.questions.count else { return }
+        questionIndex += 1
+    }
+
+    /// Enter advances only a nonempty answer, without delivering the request.
+    func advanceAnsweredQuestion() {
+        guard canEdit, saved.request.questions.indices.contains(questionIndex),
+              let answers = values[saved.request.questions[questionIndex].id], !answers.isEmpty,
+              answers.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return }
+        nextQuestion()
     }
 
     func retrySave() { scheduleSave() }
