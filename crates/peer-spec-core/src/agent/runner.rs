@@ -148,7 +148,12 @@ fn turn(
     )?;
     check_cancelled(state, run, cancellation)?;
     policy::validate_selection(configuration, &discovery.models)?;
-    super::prompt_protocol::verify(
+    let verify_protocol = if capture.skill_inputs.is_empty() {
+        super::prompt_protocol::verify
+    } else {
+        super::prompt_protocol::verify_skills
+    };
+    verify_protocol(
         Path::new(&configuration.executable_path),
         &capture.scratch,
         cancellation,
@@ -193,7 +198,18 @@ fn turn(
     run.effective_model = response["model"].as_str().map(str::to_owned);
     run.effective_reasoning_effort = response["reasoningEffort"].as_str().map(str::to_owned);
     check_cancelled(state, run, cancellation)?;
+    if !capture.skill_inputs.is_empty() {
+        skills::validate_mentions(
+            &capture.skill_selection_source,
+            configuration,
+            &capture.repository,
+            &capture.scratch,
+            cancellation,
+        )?;
+    }
     let prompt = capture.turn_prompt()?;
+    let mut input = vec![json!({"type":"text","text":prompt})];
+    input.extend(capture.skill_inputs.iter().cloned());
     let additional_context = capture.additional_context()?;
     {
         let guard = state
@@ -204,7 +220,7 @@ fn turn(
     let start_id = transport.begin_request(
         "turn/start",
         json!({"threadId":thread_id,"model":configuration.model,"effort":configuration.reasoning_effort,
-            "input":[{"type":"text","text":prompt}],"additionalContext":additional_context,
+            "input":input,"additionalContext":additional_context,
             "clientUserMessageId":run.run_id,"outputSchema":output::schema()}),
     )?;
     drive_turn(
@@ -236,6 +252,7 @@ fn drive_turn(
     let mut pending_questions = HashMap::<String, (Value, bool)>::new();
     let mut answered_requests = HashSet::<String>::new();
     let mut pending_steering = None::<(u64, String, Instant)>;
+    let mut skill_preparation = None::<skill_steering::Preparation>;
     let mut async_items = HashSet::<String>::new();
     let mut async_questions = HashSet::<String>::new();
     let mut completed_async_items = HashSet::<String>::new();
@@ -381,6 +398,23 @@ fn drive_turn(
                 )?;
             }
         }
+        if terminal_received {
+            if let Some(preparation) = skill_preparation.take() {
+                let request_id = preparation.request_id.clone();
+                drop(preparation);
+                let guard = state
+                    .lock()
+                    .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                steering::complete(
+                    &guard.store.connection,
+                    &request_id,
+                    AgentSteeringStatus::Rejected,
+                    Some(
+                        "The turn ended before the selected skills were prepared. No steering was sent.",
+                    ),
+                )?;
+            }
+        }
         if terminal_received
             && start_acknowledged
             && pending_steering.is_none()
@@ -402,6 +436,7 @@ fn drive_turn(
             && !terminal_received
             && run.status == AgentRunStatus::Running
             && pending_steering.is_none()
+            && skill_preparation.is_none()
         {
             let delivery = {
                 let guard = state
@@ -415,12 +450,42 @@ fn drive_turn(
                         "Steering belongs to a different provider turn.",
                     ));
                 }
-                let rpc = transport.begin_request("turn/steer", json!({"threadId":thread_id,"expectedTurnId":delivery.turn_id,"input":[{"type":"text","text":delivery.body}]}))?;
-                pending_steering = Some((
-                    rpc,
-                    delivery.receipt.request_id,
-                    Instant::now() + Duration::from_secs(30),
-                ));
+                skill_preparation = Some(skill_steering::Preparation::start(delivery, capture)?);
+            }
+        }
+        if !terminal_received
+            && run.status == AgentRunStatus::Running
+            && skill_preparation
+                .as_ref()
+                .is_some_and(|preparation| preparation.is_finished())
+        {
+            let preparation = skill_preparation
+                .take()
+                .ok_or_else(|| unavailable("Skill preparation is unavailable."))?;
+            let request_id = preparation.request_id.clone();
+            let target = preparation.turn_id.clone();
+            match preparation.finish() {
+                Ok(prepared) => {
+                    let mut input = vec![json!({"type":"text","text":prepared.text})];
+                    input.extend(prepared.inputs);
+                    let rpc = transport.begin_request(
+                        "turn/steer",
+                        json!({"threadId":thread_id,"expectedTurnId":target,"input":input}),
+                    )?;
+                    pending_steering =
+                        Some((rpc, request_id, Instant::now() + Duration::from_secs(30)));
+                }
+                Err(error) => {
+                    let guard = state
+                        .lock()
+                        .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                    steering::complete(
+                        &guard.store.connection,
+                        &request_id,
+                        AgentSteeringStatus::Rejected,
+                        Some(&error.to_string()),
+                    )?;
+                }
             }
         }
         let frame = match transport.receive(Duration::from_millis(100)) {

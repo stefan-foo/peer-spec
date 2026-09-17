@@ -230,6 +230,7 @@
   }
 
   window.peerSpecRender = async function (markup, generationID, discussionMarkers) {
+    stopSelectionScroll();
     const retainedView = String(markup) === renderedMarkup && String(generationID) === sourceGeneration
       ? captureReadingState() : null;
     if (generationID !== undefined) {
@@ -954,6 +955,26 @@
     return true;
   };
 
+  // Reveal the measured native card once on opening, without moving its source attachment.
+  window.peerSpecRevealDiscussionCard = function (markerID, generationID, height, viewportHeight) {
+    if (String(generationID) !== sourceGeneration || markerID !== focusedDiscussionMarkerID
+        || !Number.isFinite(height) || height <= 0 || !Number.isFinite(viewportHeight) || viewportHeight <= 0) return false;
+    const source = discussionHighlightElement(discussionSourceElement(markerID));
+    if (!source) return false;
+    const scale = window.innerHeight / viewportHeight;
+    const top = source.getBoundingClientRect().bottom + 8 * scale;
+    const bottom = top + height * scale;
+    const margin = 8 * scale;
+    // Prefer showing the composer at the bottom when a card exceeds the viewport.
+    if (bottom > window.innerHeight - margin) {
+      window.scrollBy(0, bottom - window.innerHeight + margin);
+    } else if (top < margin) {
+      window.scrollBy(0, top - margin);
+    }
+    scheduleFocusedDiscussionPlacement();
+    return true;
+  };
+
   function clearDiagramSelection() {
     documentRoot.querySelectorAll(".diagram-selected").forEach(node => node.classList.remove("diagram-selected"));
   }
@@ -993,6 +1014,72 @@
     range.setEnd(node, offset);
     return { span: Number(span.getAttribute("data-ps-source")), offset: range.toString().length };
   }
+
+  // Keep drag selection moving at viewport edges. No animation frame runs outside an active edge drag.
+  let selectionDrag = null;
+  let selectionScrollFrame = null;
+  function stopSelectionScroll() {
+    if (selectionScrollFrame !== null) cancelAnimationFrame(selectionScrollFrame);
+    selectionScrollFrame = null;
+    selectionDrag = null;
+  }
+  function selectionScrollDirection(y) {
+    const edge = Math.min(48, window.innerHeight / 4);
+    if (y < edge) return -Math.min(1, (edge - y) / edge);
+    if (y > window.innerHeight - edge) return Math.min(1, (y - window.innerHeight + edge) / edge);
+    return 0;
+  }
+  function scrollSelection(now) {
+    selectionScrollFrame = null;
+    const drag = selectionDrag;
+    const selection = window.getSelection();
+    if (!drag || drag.generation !== sourceGeneration || !selection?.anchorNode
+      || !documentRoot.contains(selection.anchorNode)) { stopSelectionScroll(); return; }
+    const direction = selectionScrollDirection(drag.y);
+    if (!direction) { drag.started = now; drag.previous = now; return; }
+    const elapsed = Math.min(32, Math.max(1, now - drag.previous));
+    drag.previous = now;
+    const speed = 240 + 720 * direction * direction;
+    const acceleration = Math.min(1.8, 1 + (now - drag.started) / 1500);
+    const oldY = window.scrollY;
+    window.scrollBy(0, Math.sign(direction) * speed * acceleration * elapsed / 1000);
+    if (window.scrollY === oldY) return;
+    const caret = document.caretRangeFromPoint(
+      Math.max(1, Math.min(window.innerWidth - 1, drag.x)),
+      Math.max(1, Math.min(window.innerHeight - 2, drag.y)));
+    if (caret && sourceEndpoint(caret.startContainer, caret.startOffset)) {
+      selection.setBaseAndExtent(selection.anchorNode, selection.anchorOffset, caret.startContainer, caret.startOffset);
+    }
+    selectionScrollFrame = requestAnimationFrame(scrollSelection);
+  }
+  documentRoot.addEventListener("pointerdown", event => {
+    stopSelectionScroll();
+    const target = event.target instanceof Element ? event.target : event.target.parentElement;
+    if (event.button !== 0 || documentRoot.querySelector(":scope > .discussion-transcript")
+      || !target?.closest("[data-ps-source]")
+      || target.closest("button, a, .mermaid-container, .peer-spec-inline-slot")) return;
+    selectionDrag = { pointerID: event.pointerId, x: event.clientX, y: event.clientY,
+      started: performance.now(), previous: performance.now(), generation: sourceGeneration };
+    // Capture only an actual pressed pointer; synthetic fixtures don't have an active capture target.
+    if (event.isTrusted) documentRoot.setPointerCapture(event.pointerId);
+  });
+  document.addEventListener("pointermove", event => {
+    if (!selectionDrag || event.pointerId !== selectionDrag.pointerID) return;
+    if (!(event.buttons & 1)) { stopSelectionScroll(); return; }
+    const oldDirection = Math.sign(selectionScrollDirection(selectionDrag.y));
+    selectionDrag.x = event.clientX;
+    selectionDrag.y = event.clientY;
+    const direction = Math.sign(selectionScrollDirection(event.clientY));
+    if (oldDirection !== direction) selectionDrag.started = performance.now();
+    if (direction && selectionScrollFrame === null) {
+      selectionDrag.previous = performance.now();
+      selectionScrollFrame = requestAnimationFrame(scrollSelection);
+    }
+  });
+  document.addEventListener("pointerup", stopSelectionScroll);
+  document.addEventListener("pointercancel", stopSelectionScroll);
+  documentRoot.addEventListener("lostpointercapture", stopSelectionScroll);
+  window.addEventListener("blur", stopSelectionScroll);
 
   document.addEventListener("selectionchange", () => {
     const selection = window.getSelection();

@@ -247,6 +247,17 @@ private struct ConversationMessageRow: View {
                         .font(.caption).foregroundStyle(.secondary)
                         .help(ConversationSession.messageTimestamp(message.recordedAt).detail)
                     Spacer(minLength: 4)
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        if !NSPasteboard.general.setString(message.body, forType: .string) {
+                            session.failure = "The clipboard could not accept this message."
+                        }
+                    } label: {
+                        Label("Copy message", systemImage: "doc.on.doc").labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Copy message as Markdown")
+                    .accessibilityIdentifier("copy-message-\(message.id)")
                     if session.editableMessage?.id == message.id {
                         Button { session.edit(messageID: message.id) } label: {
                             Label("Edit comment", systemImage: "ellipsis").labelStyle(.iconOnly)

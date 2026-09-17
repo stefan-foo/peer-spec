@@ -159,6 +159,7 @@ struct ObservedSpecification {
     path: String,
     identity: String,
     relative: String,
+    modified_at: i64,
 }
 
 /// Observes a project through held descriptors without changing SQLite state.
@@ -248,17 +249,21 @@ pub(crate) fn observe_project(
                     continue;
                 }
             };
-            match files::contains_markdown_with_cancellation(&child, 0, &mut examined, cancellation)
-            {
-                Ok(false) => continue,
+            let metadata = match files::inspect_candidate_with_cancellation(
+                &child,
+                0,
+                &mut examined,
+                cancellation,
+            ) {
+                Ok(metadata) if !metadata.has_markdown => continue,
                 Err(error) => {
                     cancellation.check()?;
                     warnings.push(format!("{relative_root}/{name}: {error}"));
                     complete = false;
                     continue;
                 }
-                Ok(true) => {}
-            }
+                Ok(metadata) => metadata,
+            };
             let relative = path.join(&name);
             let identity = files::identity(&child)?;
             // Reopen from the held project descriptor before publishing an observed identity.
@@ -279,6 +284,7 @@ pub(crate) fn observe_project(
                 path: files::path_string(&Path::new(&project.path).join(&relative))?,
                 identity,
                 relative: files::path_string(&relative)?,
+                modified_at: metadata.modified_at,
             });
         }
         roots.push(RootScan {
@@ -380,7 +386,13 @@ pub(crate) fn publish_project_scan(
                 Some(&project.id),
                 &candidate.relative,
             ) {
-                Ok(id) => observed.push(id),
+                Ok(id) => {
+                    store.connection.execute(
+                        "UPDATE specifications SET modified_at=?1 WHERE id=?2",
+                        params![candidate.modified_at, id],
+                    )?;
+                    observed.push(id);
+                }
                 Err(error) => {
                     warnings.push(error.to_string());
                     root.complete = false;

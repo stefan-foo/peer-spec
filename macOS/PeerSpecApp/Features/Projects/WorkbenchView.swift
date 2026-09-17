@@ -11,8 +11,8 @@ struct WorkbenchView: View {
                 .navigationSplitViewColumnWidth(min: 250, ideal: 310, max: 440)
         } detail: {
             WorkbenchDetail(model: model)
+                .toolbar { toolbar }
         }
-        .toolbar { toolbar }
         .sheet(isPresented: $model.isShowingAddProject) {
             AddProjectSheet(model: model)
         }
@@ -40,56 +40,140 @@ struct WorkbenchView: View {
                 dismissButton: .default(Text(alert.dismissTitle))
             )
         }
-        .sheet(isPresented: $model.isChatVisible) {
-            if let specification = model.selectedSpecification,
-               let conversations = model.conversations {
-                DiscussionNavigator(
-                    workspace: conversations,
-                    specificationID: specification.id,
-                    revealAnchor: { model.revealDiscussionAnchor($0) },
-                    requestReattachment: { model.beginReattachingDiscussion($0) },
-                    openInlineDiscussion: inlineDiscussionAction,
-                    close: { model.isChatVisible = false }
-                )
-                .frame(minWidth: 520, idealWidth: 700)
-            } else {
-                ContentUnavailableView("Choose a Specification", systemImage: "bubble.left.and.bubble.right")
-                    .frame(minWidth: 420, minHeight: 280)
-            }
-        }
-    }
-
-    private var inlineDiscussionAction: (@MainActor (ConversationSession) -> Void)? {
-        guard model.selectedSpecification?.available == true else { return nil }
-        return { session in Task { await model.openInlineDiscussion(session) } }
     }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .navigation) {
+            WorkbenchTitle(model: model)
+        }
+        ToolbarItem(placement: .principal) {
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .accessibilityHidden(true)
+        }
         ToolbarItemGroup(placement: .primaryAction) {
+            Button {
+                model.isChatVisible.toggle()
+            } label: {
+                Label("Discussions", systemImage: "bubble.left.and.bubble.right")
+            }
+            .disabled(model.selectedSpecification == nil)
+            .help(model.isChatVisible ? "Hide discussions (Escape)" : "Browse global and inline discussions")
+            .accessibilityIdentifier("toggle-discussions")
+            .accessibilityValue(model.isChatVisible ? "Shown" : "Hidden")
+            .tint(model.isChatVisible ? .accentColor : nil)
             if let conversations = model.conversations {
                 AgentNotificationBell(workspace: conversations) { await model.openNotification($0) }
             }
-            Button { isShowingProviderSettings = true } label: {
-                Label("Provider Settings", systemImage: "slider.horizontal.3")
-            }
-            .disabled(model.conversations == nil)
-            .help("Configure Codex capabilities")
-            .accessibilityIdentifier("open-provider-settings")
             if let specification = model.selectedSpecification,
                specification.available,
                let document = model.selectedDocument {
                 ExternalFileOpenButton(fileURL: URL(fileURLWithPath: specification.path, isDirectory: true)
                     .appendingPathComponent(document.relativePath), model: model)
             }
-            Button {
-                model.isChatVisible = true
-            } label: {
-                Label("Discussions", systemImage: "bubble.left.and.bubble.right")
+            Picker("Presentation", selection: Binding(
+                get: { model.readerMode },
+                set: { value in model.setReaderMode(value) }
+            )) {
+                ForEach(ReaderMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
             }
-            .disabled(model.selectedSpecification == nil)
-            .help("Browse global and inline discussions")
+            .pickerStyle(.segmented)
+            .frame(width: 150)
+            .disabled(model.documentSnapshot == nil || model.selectedDocument?.kind == .sourceText)
+            .accessibilityIdentifier("reader-mode")
+            ReaderZoomControls(model: model)
+            Button { isShowingProviderSettings = true } label: {
+                Label("Provider settings", systemImage: "slider.horizontal.3")
+            }
+            .disabled(model.conversations == nil)
+            .help("Configure Codex capabilities")
+            .accessibilityIdentifier("open-provider-settings")
+            Button {
+                model.isOutlineVisible.toggle()
+            } label: {
+                Label("Outline", systemImage: "list.bullet.indent")
+            }
+            .help(model.isOutlineVisible ? "Hide outline" : "Show outline")
+            .disabled(model.documentSnapshot?.outline.isEmpty != false)
+            .accessibilityIdentifier("toggle-outline")
         }
+    }
+}
+
+/// Presents the active repository and specification as a compact title-bar breadcrumb.
+private struct WorkbenchTitle: View {
+    @ObservedObject var model: WorkbenchViewModel
+
+    private var specification: SpecificationRow? { model.selectedSpecification }
+    private var document: DocumentEntry? { model.selectedDocument }
+
+    private var repository: ProjectRow? {
+        if let selected = model.selectedProject { return selected }
+        guard let projectID = specification?.projectId else { return nil }
+        return model.catalog?.projects.first { $0.id == projectID }
+    }
+
+    private var accessibilityTitle: String {
+        ["Peer Spec", repository?.label, specification?.title, document?.title]
+            .compactMap { $0 }
+            .joined(separator: ", ")
+    }
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Text("Peer Spec")
+                .font(.headline)
+
+            if repository != nil || specification != nil || document != nil {
+                Divider()
+                    .frame(height: 14)
+                    .padding(.horizontal, 2)
+            }
+            if let repository {
+                Image(systemName: "folder")
+                    .foregroundStyle(.tertiary)
+                Text(repository.label)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(.secondary)
+            }
+            if let specification {
+                BreadcrumbSeparator()
+                Image(systemName: "doc")
+                    .foregroundStyle(.tertiary)
+                Text(specification.title)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(.secondary)
+            }
+            if let document {
+                BreadcrumbSeparator()
+                Image(systemName: "doc.text")
+                    .foregroundStyle(.tertiary)
+                Text(document.title)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .fontWeight(.medium)
+            }
+        }
+        .font(.subheadline)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityTitle)
+        .accessibilityIdentifier("workbench-title")
+        .help(accessibilityTitle)
+    }
+}
+
+/// Separates levels in the title-bar location without adding decorative file-type icons.
+private struct BreadcrumbSeparator: View {
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.tertiary)
+            .accessibilityHidden(true)
     }
 }
 
@@ -139,7 +223,6 @@ private struct CatalogSidebar: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .navigationTitle("Peer Spec")
     }
 }
 
@@ -155,6 +238,9 @@ private struct CatalogSidebarHeader: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             CatalogSearchButton(model: model)
             Menu {
+                CatalogSortMenus(model: model)
+                    .disabled(!model.preferencesLoaded || model.isSavingPreferences)
+                Divider()
                 Button("Specification Archive…") { model.isShowingArchive = true }
                     .accessibilityIdentifier("open-specification-archive")
                 Divider()

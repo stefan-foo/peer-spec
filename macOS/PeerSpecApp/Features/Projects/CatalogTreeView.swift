@@ -20,8 +20,11 @@ struct CatalogTreeView: NSViewRepresentable {
         outline.allowsMultipleSelection = false
         outline.delegate = context.coordinator
         outline.dataSource = context.coordinator
+        outline.registerForDraggedTypes([Coordinator.projectDragType])
+        outline.setDraggingSourceOperationMask(.move, forLocal: true)
         outline.setAccessibilityIdentifier("catalog-tree")
         outline.setAccessibilityLabel("Projects and specifications")
+        outline.findCatalog = { [weak model] in model?.activateCatalogSearch() }
         outline.activateSelection = { [weak coordinator = context.coordinator, weak outline] in
             guard let outline else { return }
             coordinator?.activateSelection(in: outline)
@@ -46,6 +49,7 @@ struct CatalogTreeView: NSViewRepresentable {
         private var roots: [CatalogTreeNode] = []
         private var nodes: [String: CatalogTreeNode] = [:]
         private var isApplying = false
+        static let projectDragType = NSPasteboard.PasteboardType("com.peerspec.project-order")
 
         init(model: WorkbenchViewModel) { self.model = model }
 
@@ -88,9 +92,9 @@ struct CatalogTreeView: NSViewRepresentable {
             default: return
             }
             if expanded {
-                outline.expandItem(node)
+                if !outline.isItemExpanded(node) { outline.expandItem(node) }
                 for child in node.children { restoreExpansion(child, in: outline) }
-            } else {
+            } else if outline.isItemExpanded(node) {
                 outline.collapseItem(node)
             }
         }
@@ -118,7 +122,10 @@ struct CatalogTreeView: NSViewRepresentable {
         }
 
         func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
-            (item as? CatalogTreeNode)?.row.selection != nil
+            guard let row = (item as? CatalogTreeNode)?.row else { return false }
+            if case .showMore = row { return true }
+            if case .showLess = row { return true }
+            return row.selection != nil
         }
 
         func outlineView(_ outlineView: NSOutlineView, shouldCollapseItem item: Any) -> Bool {
@@ -148,9 +155,39 @@ struct CatalogTreeView: NSViewRepresentable {
         }
 
         func activateSelection(in outline: NSOutlineView) {
-            guard let node = outline.item(atRow: outline.selectedRow) as? CatalogTreeNode,
-                  let selection = node.row.selection else { return }
-            model.select(selection)
+            guard let node = outline.item(atRow: outline.selectedRow) as? CatalogTreeNode else { return }
+            if case let .showMore(id) = node.row {
+                model.showAllSpecificationProjectIDs.insert(id)
+            } else if case let .showLess(id) = node.row {
+                model.showAllSpecificationProjectIDs.remove(id)
+            } else if let selection = node.row.selection {
+                model.select(selection)
+            }
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
+            guard model.projectSort == .manual, model.query.isEmpty, !model.isSavingPreferences,
+                  let node = item as? CatalogTreeNode, case let .project(project) = node.row else { return nil }
+            let pasteboard = NSPasteboardItem()
+            pasteboard.setString(project.id, forType: Self.projectDragType)
+            return pasteboard
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo,
+                         proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
+            guard model.projectSort == .manual, model.query.isEmpty, !model.isSavingPreferences,
+                  info.draggingSource as? NSOutlineView === outlineView,
+                  item == nil, index >= 0,
+                  index <= (model.visibleCatalog?.projects.count ?? 0) else { return [] }
+            return .move
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo,
+                         item: Any?, childIndex index: Int) -> Bool {
+            guard self.outlineView(outlineView, validateDrop: info, proposedItem: item, proposedChildIndex: index) == .move,
+                  let id = info.draggingPasteboard.string(forType: Self.projectDragType) else { return false }
+            model.moveProject(id, to: index)
+            return true
         }
 
         func outlineViewItemDidExpand(_ notification: Notification) { recordExpansion(notification, expanded: true) }
@@ -178,8 +215,27 @@ struct CatalogTreeView: NSViewRepresentable {
 }
 
 /// Preserves native arrow-key navigation and gives Return the same action as row selection.
-@MainActor private final class CatalogOutlineView: NSOutlineView {
+@MainActor private final class CatalogOutlineView: NSOutlineView, WorkbenchFindTarget {
+    var findCatalog: (() -> Void)?
+    @discardableResult func performFind(_ action: NSTextFinder.Action) -> Bool {
+        if action == .showFindInterface { findCatalog?() }
+        return true
+    }
     var activateSelection: (() -> Void)?
+    override func expandItem(_ item: Any?, expandChildren: Bool) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
+            context.allowsImplicitAnimation = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            super.expandItem(item, expandChildren: expandChildren)
+        }
+    }
+    override func collapseItem(_ item: Any?, collapseChildren: Bool) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
+            context.allowsImplicitAnimation = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            super.collapseItem(item, collapseChildren: collapseChildren)
+        }
+    }
     override func keyDown(with event: NSEvent) {
         if (event.keyCode == 36 || event.keyCode == 76), event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
             activateSelection?()
@@ -196,6 +252,8 @@ enum CatalogRow: Equatable {
     case specification(SpecificationRow)
     case document(String, DocumentEntry)
     case notice(String, String)
+    case showMore(String)
+    case showLess(String)
 
     var selection: CatalogSelection? {
         switch self {
@@ -213,6 +271,8 @@ enum CatalogRow: Equatable {
         case let .specification(specification): "specification:\(specification.id)"
         case let .document(specificationID, document): "document:\(specificationID):\(document.relativePath)"
         case let .notice(id, _): "notice:\(id)"
+        case let .showMore(id): "show-more:\(id)"
+        case let .showLess(id): "show-less:\(id)"
         }
     }
 }
@@ -236,12 +296,19 @@ private struct CatalogTreeEntry: Equatable {
             return entry
         }
         var entries = catalog.projects.map { project in
-            Self(row: .project(project), children: project.specifications.map(specificationEntry) + project.warnings.enumerated().map {
+            let searching = !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let expanded = model.showAllSpecificationProjectIDs.contains(project.id)
+            let specifications = searching || expanded ? project.specifications : project.specifications.enumerated().compactMap {
+                $0.offset < 5 || $0.element.id == model.selectedSpecification?.id ? $0.element : nil
+            }
+            let more: [Self] = !searching && project.specifications.count > 5
+                ? [Self(row: expanded ? .showLess(project.id) : .showMore(project.id))] : []
+            return Self(row: .project(project), children: specifications.map(specificationEntry) + more + project.warnings.enumerated().map {
                 Self(row: .notice("\(project.id):\($0.offset)", $0.element))
             })
         }
         if !catalog.standaloneSpecs.isEmpty {
-            entries.append(Self(row: .section("Opened Specifications"), children: catalog.standaloneSpecs.map(specificationEntry)))
+            entries.append(Self(row: .section("Opened specifications"), children: catalog.standaloneSpecs.map(specificationEntry)))
         }
         return entries
     }

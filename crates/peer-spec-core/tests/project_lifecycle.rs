@@ -328,3 +328,77 @@ fn failed_removal_keeps_the_opened_catalog_and_current_creation_preview() {
         2
     );
 }
+
+#[test]
+fn filesystem_update_and_posted_activity_are_independent_and_durable() {
+    let fixture = Fixture::new();
+    let source = fixture.root.join("project/specs/Original/README.md");
+    let stamp = std::time::SystemTime::now() + std::time::Duration::from_secs(600);
+    let set_modified = |path: &std::path::Path, time| {
+        std::fs::File::open(path)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(time))
+            .unwrap();
+    };
+    set_modified(&source, stamp);
+    let ignored = fixture.root.join("project/specs/Original/.git");
+    std::fs::create_dir(&ignored).unwrap();
+    std::fs::write(ignored.join("noise"), "ignored").unwrap();
+    set_modified(
+        &ignored.join("noise"),
+        stamp + std::time::Duration::from_secs(10000),
+    );
+    let app = fixture.app();
+    let project = app
+        .add_project(&fixture.path("project"), "Project")
+        .unwrap();
+    let spec = project.catalog.projects[0].specifications[0].clone();
+    let epoch = stamp
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    assert_eq!(spec.modified_at, Some(epoch));
+    assert_eq!(spec.last_activity_at, None);
+    let draft = app
+        .start_chat_draft(&spec.id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, "Discussion", "Posted comment")
+        .unwrap();
+    assert_eq!(
+        app.list_catalog().unwrap().projects[0].specifications[0].last_activity_at,
+        None
+    );
+    let receipt = app
+        .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let posted = app.list_catalog().unwrap().projects[0].specifications[0].clone();
+    assert!(posted.last_activity_at.is_some());
+    assert_eq!(posted.modified_at, spec.modified_at);
+    let conversation = app.read_conversation(&receipt.conversation_id).unwrap();
+    app.mark_conversation_read(&conversation.id, conversation.message_version)
+        .unwrap();
+    assert_eq!(
+        app.list_catalog().unwrap().projects[0].specifications[0].last_activity_at,
+        posted.last_activity_at
+    );
+    set_modified(&source, stamp + std::time::Duration::from_secs(600));
+    let updated =
+        app.refresh_project(&project.project_id).unwrap().projects[0].specifications[0].clone();
+    assert_eq!(updated.modified_at, Some(epoch + 600));
+    assert_eq!(updated.last_activity_at, posted.last_activity_at);
+    drop(app);
+    // Exercise a real schema-4 upgrade, including backfill from existing posted history.
+    let database = fixture.database();
+    database.execute_batch("DROP TRIGGER specification_message_activity; DROP TRIGGER specification_resolution_activity;
+        ALTER TABLE specifications DROP COLUMN modified_at; ALTER TABLE specifications DROP COLUMN last_activity_at; PRAGMA user_version=4;").unwrap();
+    drop(database);
+    let app = fixture.app();
+    let migrated = app.list_catalog().unwrap().projects[0].specifications[0].clone();
+    assert_eq!(migrated.modified_at, None);
+    assert_eq!(migrated.last_activity_at, posted.last_activity_at);
+    assert_eq!(
+        app.refresh_project(&project.project_id).unwrap().projects[0].specifications[0].modified_at,
+        Some(epoch + 600)
+    );
+}

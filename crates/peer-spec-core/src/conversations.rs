@@ -4,6 +4,7 @@ use crate::{Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
 pub(crate) mod deletion;
 mod drafts;
+mod export;
 pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
 pub(crate) use drafts::{TransientDraft, TransientInlineAnchor};
 

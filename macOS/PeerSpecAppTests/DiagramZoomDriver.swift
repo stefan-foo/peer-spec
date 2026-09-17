@@ -1,7 +1,7 @@
 import AppKit
 import WebKit
 
-/// Runs the packaged renderer and verifies diagram zoom state without synthesizing input events.
+/// Runs the packaged renderer and verifies diagram zoom state including interrupted pointer drags.
 @main
 @MainActor
 struct DiagramZoomDriver {
@@ -115,6 +115,44 @@ private final class DiagramZoomProbe: NSObject, WKNavigationDelegate {
                     const panned = canvas.getBoundingClientRect();
                     const panStable = Math.abs(panned.top - Math.max(offRect.bottom - offCanvas.height, offCanvas.top - 20)) < 2
                       && first.querySelector('svg') === svg && otherCanvas.style.transform === initial.other;
+                    // Synthetic pointers cannot acquire WebKit capture; emulate only that API,
+                    // while exercising the real DOM listeners and rendered transforms.
+                    let captured = false;
+                    first.setPointerCapture = () => { captured = true; };
+                    first.hasPointerCapture = () => captured;
+                    first.releasePointerCapture = () => { captured = false; };
+                    const pointer = (target, type, buttons, y) => target.dispatchEvent(new PointerEvent(type,
+                      { pointerId: 7, button: 0, buttons, clientX: center.x, clientY: y, bubbles: true, cancelable: true }));
+                    const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+                    let dragLifecycle = true;
+                    const endings = [
+                      () => pointer(window, 'pointerup', 0, center.y + 12),
+                      () => pointer(first, 'pointermove', 0, center.y + 24),
+                      () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })),
+                      () => window.dispatchEvent(new Event('blur')),
+                      () => pointer(window, 'pointercancel', 0, center.y + 12),
+                      () => pointer(first, 'lostpointercapture', 0, center.y + 12),
+                      () => pointer(document.body, 'pointerdown', 1, center.y),
+                      () => window.peerSpecResetDiagram(firstID, "diagram-generation-1")
+                    ];
+                    for (const end of endings) {
+                      window.peerSpecResetDiagram(firstID, "diagram-generation-1");
+                      window.peerSpecZoomDiagram(firstID, 4, 0.5, 0.5, "diagram-generation-1");
+                      await nextFrame();
+                      const before = canvas.style.transform;
+                      pointer(first, 'pointerdown', 1, center.y);
+                      pointer(first, 'pointermove', 1, center.y + 12);
+                      await nextFrame();
+                      dragLifecycle &&= canvas.style.transform !== before && captured;
+                      end();
+                      await nextFrame();
+                      const stopped = canvas.style.transform;
+                      pointer(first, 'pointermove', 1, center.y + 40);
+                      await nextFrame();
+                      dragLifecycle &&= !captured && !first.classList.contains('diagram-panning')
+                        && canvas.style.transform === stopped;
+                    }
+                    window.peerSpecZoomDiagram(firstID, 4, 0.5, 0.5, "diagram-generation-1");
                     const sameGenerationRender = await window.peerSpecRender(markup, "diagram-generation-1", {});
                     await waitForDiagrams();
                     await new Promise(resolve => requestAnimationFrame(resolve));
@@ -138,7 +176,7 @@ private final class DiagramZoomProbe: NSObject, WKNavigationDelegate {
                     const boundsRespected = upperBound && Math.abs(new DOMMatrix(getComputedStyle(resetCanvas).transform).a - 1) < 0.01;
                     const currentParagraph = document.querySelector('[data-ps-source="1"]');
                     const paragraphStable = currentParagraph && initial.paragraph && Math.abs(currentParagraph.getBoundingClientRect().top - initial.paragraph.top) < 0.5 && Math.abs(currentParagraph.getBoundingClientRect().width - initial.paragraph.width) < 0.5;
-                    return { ok: invalid && centerZoomAccepted && onlyChosenChanged && centerStable && dimensionsStable && offCenterAccepted && offCenterStable && panStable && fitAccepted && fitRestored && appearancePreserved && resetOnGeneration && boundsRespected && paragraphStable, error: JSON.stringify({ invalid, centerZoomAccepted, onlyChosenChanged, centerStable, dimensionsStable, offCenterAccepted, offCenterStable, panStable, fitAccepted, fitRestored, appearancePreserved, resetOnGeneration, boundsRespected, paragraphStable, zoomedWidth: zoomedCanvas.width }) };
+                    return { ok: dragLifecycle && invalid && centerZoomAccepted && onlyChosenChanged && centerStable && dimensionsStable && offCenterAccepted && offCenterStable && panStable && fitAccepted && fitRestored && appearancePreserved && resetOnGeneration && boundsRespected && paragraphStable, error: JSON.stringify({ dragLifecycle, invalid, centerZoomAccepted, onlyChosenChanged, centerStable, dimensionsStable, offCenterAccepted, offCenterStable, panStable, fitAccepted, fitRestored, appearancePreserved, resetOnGeneration, boundsRespected, paragraphStable, zoomedWidth: zoomedCanvas.width }) };
                     """,
                     arguments: [:], in: nil, contentWorld: .page
                 ) as? [String: Any]

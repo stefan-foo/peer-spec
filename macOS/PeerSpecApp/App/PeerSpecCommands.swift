@@ -20,8 +20,17 @@ struct PeerSpecCommands: Commands {
         CommandGroup(after: .sidebar) {
             if let model { AppearanceMenu(model: model) }
             Divider()
-            Button("Search Projects and Specifications") { model?.activateCatalogSearch() }
+            Button("Find…") { WorkbenchFind.perform(.showFindInterface, model: model) }
                 .keyboardShortcut("f", modifiers: .command)
+                .disabled(model == nil)
+            Button("Find next") { WorkbenchFind.perform(.nextMatch, model: model) }
+                .keyboardShortcut("g", modifiers: .command)
+                .disabled(model?.documentSnapshot == nil)
+            Button("Find previous") { WorkbenchFind.perform(.previousMatch, model: model) }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(model?.documentSnapshot == nil)
+            Button("Search projects and specifications") { model?.activateCatalogSearch() }
+                .keyboardShortcut("f", modifiers: [.command, .option])
                 .disabled(model == nil)
             Button("Refresh Project") { model?.refreshSelectedProject() }
                 .keyboardShortcut("r", modifiers: .command)

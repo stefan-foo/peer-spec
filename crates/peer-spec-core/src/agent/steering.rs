@@ -18,6 +18,7 @@ CREATE INDEX agent_steering_run ON agent_steering(run_id, status, ordinal);";
 pub(super) struct Delivery {
     pub receipt: AgentSteering,
     pub body: String,
+    pub source_body: String,
     pub thread_id: String,
     pub turn_id: String,
 }
@@ -163,10 +164,16 @@ pub(super) fn claim(db: &Connection, run_id: &str) -> Result<Option<Delivery>, W
     )?;
     let receipt = load(&tx, &id)?
         .ok_or_else(|| WorkbenchError::Storage("Steering receipt is missing.".into()))?;
+    let source_body = tx.query_row(
+        "SELECT body FROM message_versions WHERE message_id=?1 AND version=?2",
+        params![receipt.message_id, receipt.message_version],
+        |row| row.get(0),
+    )?;
     tx.commit()?;
     Ok(Some(Delivery {
         receipt,
         body,
+        source_body,
         thread_id,
         turn_id,
     }))
@@ -336,7 +343,7 @@ mod tests {
                 if version == 1 {
                     guard.store.connection.execute_batch("DROP TABLE agent_steering; DROP TABLE agent_live_turns; ALTER TABLE agent_question_drafts DROP COLUMN resolved;").unwrap();
                 }
-                guard.store.connection.execute_batch("ALTER TABLE agent_answers DROP COLUMN delivery; ALTER TABLE agent_answers DROP COLUMN message_id; ALTER TABLE conversations DROP COLUMN title_origin;").unwrap();
+                guard.store.connection.execute_batch("ALTER TABLE agent_answers DROP COLUMN delivery; ALTER TABLE agent_answers DROP COLUMN message_id; ALTER TABLE conversations DROP COLUMN title_origin; ALTER TABLE specifications DROP COLUMN modified_at; DROP TRIGGER specification_message_activity; DROP TRIGGER specification_resolution_activity; ALTER TABLE specifications DROP COLUMN last_activity_at;").unwrap();
                 guard
                     .store
                     .connection
@@ -360,7 +367,7 @@ mod tests {
                     .connection
                     .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
                     .unwrap(),
-                4
+                5
             );
             assert!(
                 guard

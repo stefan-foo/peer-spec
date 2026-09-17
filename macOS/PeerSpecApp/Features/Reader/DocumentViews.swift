@@ -5,14 +5,44 @@ import SwiftUI
 struct WorkbenchDetail: View {
     @ObservedObject var model: WorkbenchViewModel
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        if let project = model.selectedProject {
-            ProjectOverview(model: model, project: project)
-        } else if let specification = model.selectedSpecification,
-                  !specification.available {
-            UnavailableSpecificationDetail(model: model, specification: specification)
-        } else {
-            ReaderDetail(model: model)
+        GeometryReader { geometry in
+            ZStack {
+                if model.isChatVisible, let specification = model.selectedSpecification,
+                   let conversations = model.conversations {
+                    DiscussionNavigator(workspace: conversations, specificationID: specification.id,
+                        revealAnchor: { model.isChatVisible = false; model.revealDiscussionAnchor($0) },
+                        requestReattachment: { model.isChatVisible = false; model.beginReattachingDiscussion($0) },
+                        openInlineDiscussion: { session in Task { await model.openInlineDiscussion(session) } })
+                        .background(Color(nsColor: .windowBackgroundColor))
+                        .environment(\.dismissDiscussion, { model.isChatVisible = false })
+                        .onExitCommand { model.isChatVisible = false }
+                        .transaction { $0.animation = nil }
+                        .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+                        .zIndex(1)
+                } else {
+                    Group {
+                        if let project = model.selectedProject {
+                            ProjectOverview(model: model, project: project)
+                        } else if let specification = model.selectedSpecification,
+                                  !specification.available {
+                            UnavailableSpecificationDetail(model: model, specification: specification)
+                        } else {
+                            ReaderDetail(model: model)
+                        }
+                    }
+                    .transaction { $0.animation = nil }
+                    .transition(.opacity)
+                }
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            // Keep the native split view off the safe-area edge so SwiftUI does not
+            // extend it beneath the titlebar and hide its first row.
+            .padding(.top, 1)
+            .clipped()
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: model.isChatVisible)
         }
     }
 }
@@ -53,7 +83,6 @@ private struct ProjectOverview: View {
                 }
             }
         }
-        .navigationTitle(project.label)
         .accessibilityIdentifier("project-overview")
     }
 }
@@ -83,7 +112,6 @@ private struct UnavailableSpecificationDetail: View {
                     .buttonStyle(.bordered)
             }
         }
-        .navigationTitle(specification.title)
     }
 }
 
@@ -143,7 +171,6 @@ struct ReaderDetail: View {
                 )
             }
         }
-        .navigationTitle(model.selectedDocument?.title ?? "Reader")
         .safeAreaInset(edge: .top, spacing: 0) {
             if model.documentChangedOnDisk {
                 HStack {
@@ -192,53 +219,33 @@ struct ReaderDetail: View {
             }
         }
         .toolbar {
-            ToolbarItemGroup {
-                Picker("Presentation", selection: Binding(
-                    get: { model.readerMode },
-                    set: { value in model.setReaderMode(value) }
-                )) {
-                    ForEach(ReaderMode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
+            if sourceSelection != nil || renderedSelection != nil || model.discussionToReattach != nil {
+                ToolbarItemGroup(placement: .navigation) {
+                    Button {
+                        guard let snapshot = model.documentSnapshot else { return }
+                        if model.readerMode == .source, let range = sourceSelection {
+                            model.startSourceDiscussion(
+                                snapshot: snapshot,
+                                range: range,
+                                geometry: sourceSelectionGeometry
+                            )
+                        } else if let selection = renderedSelection {
+                            model.startRenderedDiscussion(
+                                snapshot: snapshot,
+                                selection: selection,
+                                geometry: renderedSelectionGeometry,
+                                generation: selectionGeneration
+                            )
+                        }
+                    } label: {
+                        Label(model.discussionToReattach == nil ? "Discuss Selection" : "Reattach Here", systemImage: "text.bubble")
+                    }
+                    .help(model.discussionToReattach == nil ? "Discuss selected text or diagram" : "Reattach this discussion to the selection")
+                    .disabled(model.readerMode == .source ? sourceSelection == nil : renderedSelection == nil)
+                    if model.discussionToReattach != nil {
+                        Button("Cancel Reattachment") { model.discussionToReattach = nil }
                     }
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 150)
-                .disabled(model.documentSnapshot == nil || model.selectedDocument?.kind == .sourceText)
-                .accessibilityIdentifier("reader-mode")
-
-                Button {
-                    guard let snapshot = model.documentSnapshot else { return }
-                    if model.readerMode == .source, let range = sourceSelection {
-                        model.startSourceDiscussion(
-                            snapshot: snapshot,
-                            range: range,
-                            geometry: sourceSelectionGeometry
-                        )
-                    } else if let selection = renderedSelection {
-                        model.startRenderedDiscussion(
-                            snapshot: snapshot,
-                            selection: selection,
-                            geometry: renderedSelectionGeometry,
-                            generation: selectionGeneration
-                        )
-                    }
-                } label: {
-                    Label(model.discussionToReattach == nil ? "Discuss Selection" : "Reattach Here", systemImage: "text.bubble")
-                }
-                .help(model.discussionToReattach == nil ? "Discuss selected text or diagram" : "Reattach this discussion to the selection")
-                .disabled(model.readerMode == .source ? sourceSelection == nil : renderedSelection == nil)
-                if model.discussionToReattach != nil {
-                    Button("Cancel Reattachment") { model.discussionToReattach = nil }
-                }
-                Button {
-                    model.isOutlineVisible.toggle()
-                } label: {
-                    Label("Outline", systemImage: "list.bullet.indent")
-                }
-                .help(model.isOutlineVisible ? "Hide Outline" : "Show Outline")
-                .disabled(model.documentSnapshot?.outline.isEmpty != false)
-                .accessibilityIdentifier("toggle-outline")
-                ReaderZoomControls(model: model)
             }
         }
     }
@@ -353,7 +360,8 @@ struct ReaderDetail: View {
                     }
                 }
                 .listStyle(.sidebar)
-                .frame(minWidth: 170, idealWidth: 220, maxWidth: 300)
+                .frame(minWidth: 340, idealWidth: 420, maxWidth: 600)
+                .layoutPriority(1)
                 .accessibilityLabel("Document Outline")
                 .accessibilityIdentifier("document-outline")
             }
@@ -506,7 +514,8 @@ struct SourceDocumentView: NSViewRepresentable {
         textView.isEditable = false
         textView.isSelectable = true
         textView.isRichText = false
-        textView.usesFindPanel = true
+        textView.usesFindBar = true
+        textView.isIncrementalSearchingEnabled = true
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize * zoom, weight: .regular)
@@ -731,7 +740,15 @@ struct SourceDocumentView: NSViewRepresentable {
 
 /// Scales source typography from a native pinch while leaving text selection coordinates intact.
 @MainActor
-private final class SourceScrollView: NSScrollView {
+private final class SourceScrollView: NSScrollView, WorkbenchFindTarget {
+    @discardableResult func performFind(_ action: NSTextFinder.Action) -> Bool {
+        guard let textView = documentView as? NSTextView else { return false }
+        let item = NSMenuItem()
+        item.tag = action.rawValue
+        window?.makeFirstResponder(textView)
+        textView.performFindPanelAction(item)
+        return true
+    }
     var magnifySource: @MainActor (CGFloat) -> Void = { _ in }
 
     override func magnify(with event: NSEvent) {

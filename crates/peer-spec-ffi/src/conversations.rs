@@ -259,6 +259,18 @@ impl Workbench {
         .await?;
         Ok(result.into_iter().map(Into::into).collect())
     }
+    /// Returns a complete bounded Markdown transcript for an explicit copy action.
+    pub async fn export_discussion(
+        &self,
+        conversation_id: String,
+    ) -> Result<String, WorkbenchError> {
+        let inner = self.inner.clone();
+        dispatch(Cancellation::new(), move |_| {
+            Ok(inner.export_discussion(&conversation_id)?)
+        })?
+        .await
+    }
+
     pub async fn read_conversation(
         &self,
         conversation_id: String,

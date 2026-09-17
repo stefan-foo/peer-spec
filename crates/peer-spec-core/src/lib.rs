@@ -70,7 +70,10 @@ impl Workbench {
         })
     }
     pub fn list_catalog(&self) -> Result<CatalogSnapshot, WorkbenchError> {
-        Ok(self.state()?.catalog.clone())
+        let mut state = self.state()?;
+        let State { store, catalog, .. } = &mut *state;
+        store.refresh_activity(catalog)?;
+        Ok(catalog.clone())
     }
     pub fn filter_catalog(
         &self,
@@ -81,9 +84,17 @@ impl Workbench {
     }
     pub fn open_specification(&self, path: &str) -> Result<SpecificationRow, WorkbenchError> {
         let (path, identity) = files::canonical_directory(Path::new(path))?;
+        let root = files::open_root(&path, Some(&identity))?;
+        let observed =
+            files::inspect_candidate_with_cancellation(&root, 0, &mut 0, &Cancellation::new())?;
         let mut state = self.state()?;
+        files::open_root(&path, Some(&identity))?;
         state.store.require_open_specification_project(&identity)?;
         let id = catalog::register_spec(&state.store, &path, &identity, None, "")?;
+        state.store.connection.execute(
+            "UPDATE specifications SET modified_at=?1 WHERE id=?2",
+            rusqlite::params![observed.modified_at, id],
+        )?;
         reload(&mut state)?;
         specification(&state, &id)
     }

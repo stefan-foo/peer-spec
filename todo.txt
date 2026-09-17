@@ -1,0 +1,19 @@
+-- agent needs to be able to give back scripts that the peerspec will run - this is more optimal than replacing whole files always. PeerSpec can finish changes and then give the diff view. Some other flows can be considered - as maybe this one is not the best one for optimal usage.This suggestions and requirements is created because of this response from agent when requested to change a file - it refused to change a file because it was very large because it had to completely replace it. That is heavy to expect and better design is to be able to execute scripts.
+
+Because this review action is restricted to proposing changes for review; it explicitly forbids modifying canonical specification files. I can generate the complete replacement proposal for analysis.md, but applying it must be done by the PeerSpec review workflow after approval. The earlier script only transformed a copied file in the permitted scratch area.
+
+-- if there are more than 5 specs in project show button Show more as sixt option below those 5.
+
+-- command F when i am viewing spec should allow me to search that. if i have clicked on the project tab ont he left and then i do command f, then open the project search. But i need to be able to search the file in spec, when it is in focus.
+
+-- I need options to order both projects, and the specs within it. like on the 3 dots next to loop above projects list you should create like Sort projects -> Last update time, Manual order (i get to drag and drop them - do not keep this in the description of order element).  Then i also have Sort specifications, and its just last update time, alphabetical -> asc, desc. Next to selected option i get to have a native checkmark, and it persists when i close the app. probably in config files.
+
+-- when i open discussions tab, i want list of discussions on the left, and the discussion shown on the right. sort of like with projects now, they sit on the far left, while main content is on the right and its primary view
+
+-- make some smooth transitions that could improve user experience that look native, like when i am opening commenting box for inline discussion it quickly drops down instead of just fully appearing, it would look nicer. and this could be applied to when i open the proejct and the way elements drop down. But note that transitions should be fast, i shouldnt have to wait like half a second for comment box to drop down.
+
+--Instead of 'Note' name it comment, it resembles better what it is.
+
+--i should be able to have copy button next to agent responses - as well as how inline discussions which should export it in a very nice way that is free of bloat and can be pasted to another agents to read.
+
+--when i am selecting content and i basically select it to the bottom the expected ux is for the document to scroll and be selected as it goes. mayeb speed itself up as im continuing - the opposite wasy works the same as well. this is very simple UX - and many other things like that have been completely ignored during the development. It should be researched where else some common ux themes have been abandoned.

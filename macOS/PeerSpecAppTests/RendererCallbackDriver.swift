@@ -41,7 +41,7 @@ struct RendererCallbackDriver {
               inlineSlots.generation == "42", inlineSlots.viewportWidth > 0, inlineSlots.viewportHeight > 0,
               inlineSlots.slots.count == 1, inlineSlots.slots[0].id == "negative-slot",
               inlineSlots.slots[0].y < 0, inlineSlots.slots[0].width > 0, inlineSlots.slots[0].height >= 700 else {
-            fatalError(probe.failure ?? "renderer inline slots did not retain document-flow geometry")
+            fatalError(probe.failure ?? "renderer inline slots failed: generation=\(probe.slotGenerationRefused) reserved=\(probe.slotFlowReserved) collapsed=\(probe.slotCollapsedFlow) ordered=\(probe.slotOrderingPreserved) excluded=\(probe.slotSourceMapsExcluded) markup=\(probe.slotMarkupRetained) list=\(probe.listSlotRetainedInListItem) geometry=\(String(describing: probe.receivedInlineSlots))")
         }
         guard probe.creationDefaultDisabled, probe.creationGenerationRefused, probe.creationControlsSeparated,
               probe.creationControlsAligned, probe.discussionMarkersAligned,
@@ -71,7 +71,19 @@ struct RendererCallbackDriver {
         print("RENDERER_APPEARANCE_SELECTION=PASS")
         print("RENDERER_APPEARANCE_DOM_VIEWPORT=PASS")
         print("RENDERER_DISCUSSION_CLOSE_SCROLL=PASS")
+        checkSelectionScrolling(rendererDirectory: rendererDirectory)
         checkMessages(rendererDirectory: rendererDirectory)
+    }
+
+    private static func checkSelectionScrolling(rendererDirectory: URL) {
+        let probe = SelectionScrollingProbe(rendererURL: rendererDirectory.appendingPathComponent("index.html"))
+        probe.start()
+        let deadline = Date().addingTimeInterval(8)
+        while !probe.finished, probe.failure == nil, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        guard probe.finished, probe.failure == nil else { fatalError(probe.failure ?? "selection scrolling timed out") }
+        print("RENDERER_SELECTION_EDGE_SCROLL=PASS DOWN_UP_STOP=PASS")
     }
 
     private static func checkMessages(rendererDirectory: URL) {
@@ -622,6 +634,28 @@ private final class RendererCallbackProbe: NSObject, WKNavigationDelegate, WKScr
                     self.failure = "explicit repeated discussion reveal or stale-generation rejection failed"
                     return
                 }
+                let cardRevealed = try await webView.callAsyncJavaScript(
+                    """
+                    const source = document.querySelector('[data-ps-source="0"]');
+                    const originalHeight = source.style.minHeight;
+                    source.style.minHeight = '1400px';
+                    window.scrollTo(0, 0);
+                    const before = window.scrollY;
+                    const stale = !window.peerSpecRevealDiscussionCard("fixture-marker", "stale", 240, window.innerHeight)
+                      && window.scrollY === before;
+                    const opened = window.peerSpecRevealDiscussionCard("fixture-marker", "42", 240, window.innerHeight);
+                    const bottom = source.getBoundingClientRect().bottom + 8 + 240;
+                    const visible = bottom <= window.innerHeight - 7 && bottom - 240 >= 0 && window.scrollY > before;
+                    const after = window.scrollY;
+                    window.peerSpecRevealDiscussionCard("fixture-marker", "42", 240, window.innerHeight);
+                    const stable = window.scrollY === after;
+                    source.style.minHeight = originalHeight;
+                    return stale && opened && visible && stable;
+                    """, arguments: [:], in: nil, contentWorld: .page)
+                guard cardRevealed as? Bool == true else {
+                    self.failure = "large-block comment reveal, already-visible stability or stale rejection failed"
+                    return
+                }
                 self.finished = true
             } catch {
                 self.failure = "renderer selection setup failed: \(error.localizedDescription)"
@@ -743,6 +777,59 @@ private final class RendererCallbackProbe: NSObject, WKNavigationDelegate, WKScr
             ))
         default:
             failure = "renderer emitted an unexpected callback"
+        }
+    }
+}
+
+/// Exercises edge-drag selection against real layout, including direction reversal and release cleanup.
+@MainActor private final class SelectionScrollingProbe: NSObject, WKNavigationDelegate {
+    let rendererURL: URL
+    var window: NSWindow?
+    var finished = false
+    var failure: String?
+    init(rendererURL: URL) { self.rendererURL = rendererURL }
+    func start() {
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 700, height: 400))
+        web.navigationDelegate = self
+        let window = NSWindow(contentRect: web.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.contentView = web
+        window.orderFrontRegardless()
+        self.window = window
+        web.loadFileURL(rendererURL, allowingReadAccessTo: rendererURL.deletingLastPathComponent())
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        Task { @MainActor in
+            do {
+                let result = try await webView.callAsyncJavaScript("""
+                    await peerSpecRender(Array.from({length:100}, (_, i) => `<p><span data-ps-source="${i}">Paragraph ${i} with enough source text to select and scroll.</span></p>`).join(''), 'edge-scroll', {});
+                    await new Promise(resolve => requestAnimationFrame(resolve));
+                    const text = document.querySelector('[data-ps-source="0"]').firstChild;
+                    const selection = getSelection();
+                    selection.setBaseAndExtent(text, 0, text, 8);
+                    text.parentElement.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerId:1, button:0, buttons:1, clientX:110, clientY:40}));
+                    document.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, pointerId:1, buttons:1, clientX:180, clientY:innerHeight-1}));
+                    await new Promise(resolve => setTimeout(resolve, 350));
+                    const down = scrollY, selected = selection.toString().length;
+                    document.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, pointerId:1, buttons:1, clientX:180, clientY:1}));
+                    await new Promise(resolve => setTimeout(resolve, 140));
+                    const up = scrollY;
+                    document.dispatchEvent(new PointerEvent('pointerup', {bubbles:true, pointerId:1, buttons:0}));
+                    await new Promise(resolve => setTimeout(resolve, 100));
+                    const stopped = scrollY;
+                    await new Promise(resolve => setTimeout(resolve, 100));
+                    return {down, up, stopped, final:scrollY, selected, anchor:selection.anchorNode === text};
+                    """, arguments: [:], in: nil, contentWorld: .page) as? [String: Any]
+                guard let down = result?["down"] as? Double, down > 50,
+                      let up = result?["up"] as? Double, up < down,
+                      result?["stopped"] as? Double == result?["final"] as? Double,
+                      (result?["selected"] as? Int ?? 0) > 8,
+                      result?["anchor"] as? Bool == true else {
+                    failure = "Selection edge scrolling failed: \(String(describing: result))"; return
+                }
+                finished = true
+            } catch { failure = error.localizedDescription }
         }
     }
 }

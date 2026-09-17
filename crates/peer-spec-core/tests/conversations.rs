@@ -849,6 +849,101 @@ fn anchored_draft_retains_original_source_across_restart_changes_and_missing_fil
 }
 
 #[test]
+fn edited_diagram_keeps_thread_and_replies_across_atomic_saves_and_restart() {
+    use peer_spec_core::anchors::{AnchorKind, AnchorResolution, Utf16Range};
+    use peer_spec_core::discussions::DiscussionAttachment;
+    let fixture = Fixture::new();
+    let original = "# Flow\n\n```mermaid\nflowchart TD\nA-->B\n```\n\n# Notes\n";
+    let source_path = fixture.root.join("spec/README.md");
+    std::fs::write(&source_path, original).unwrap();
+    let app = fixture.app();
+    let source = app
+        .read_document(&fixture.specification_id, "README.md")
+        .unwrap();
+    let range = pulldown_cmark::Parser::new(original)
+        .into_offset_iter()
+        .find_map(|(event, range)| {
+            matches!(
+                event,
+                pulldown_cmark::Event::Start(pulldown_cmark::Tag::CodeBlock(_))
+            )
+            .then_some(range)
+        })
+        .unwrap();
+    let draft = app
+        .start_inline_discussion_draft(
+            &fixture.specification_id,
+            &id(),
+            "README.md",
+            &source.revision,
+            Utf16Range::new(range.start as u64, range.end as u64),
+            AnchorKind::WholeDiagram,
+        )
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, "Flow", "Add the retry path.")
+        .unwrap();
+    let receipt = app
+        .submit_message(&draft.id, draft.revision, &id())
+        .unwrap();
+    drop(app);
+
+    for (index, edge) in ["A-->C\nC-->D", "A-->E\nE-->F\nF-->A"].iter().enumerate() {
+        let changed = original.replace("A-->B", edge);
+        let temporary = fixture.root.join("spec/saved.md");
+        std::fs::write(&temporary, &changed).unwrap();
+        std::fs::rename(&temporary, &source_path).unwrap();
+        let app = fixture.app();
+        let anchor = app
+            .read_conversation_anchor(&receipt.conversation_id, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(anchor.original.selected_source(), &original[range.clone()]);
+        assert_eq!(anchor.attachment_version, 1);
+        let DiscussionAttachment::Located(AnchorResolution::Attached(attachment)) = anchor.current
+        else {
+            panic!("edited diagram lost its discussion after reopening");
+        };
+        let selected =
+            &changed[attachment.range().start() as usize..attachment.range().end() as usize];
+        assert!(selected.starts_with("```mermaid"));
+        assert!(selected.contains(edge));
+        assert_eq!(
+            attachment.revision(),
+            app.read_document(&fixture.specification_id, "README.md")
+                .unwrap()
+                .revision
+        );
+        let reply = app
+            .start_reply_draft(&receipt.conversation_id, &id())
+            .unwrap();
+        let reply = app
+            .save_draft(
+                &reply.id,
+                reply.revision,
+                "Flow",
+                "Continue reviewing this diagram.",
+            )
+            .unwrap();
+        let posted = app
+            .submit_message(&reply.id, reply.revision, &id())
+            .unwrap();
+        assert_eq!(posted.conversation_id, receipt.conversation_id);
+        assert_eq!(
+            app.list_messages(&receipt.conversation_id, 0)
+                .unwrap()
+                .len(),
+            index + 2
+        );
+        assert!(
+            app.list_reattachments(&receipt.conversation_id, 0)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
 fn reattachment_preserves_original_and_reconciles_retry_while_read_cursor_is_monotonic() {
     use peer_spec_core::{
         anchors::{AnchorKind, AnchorResolution, Utf16Range},

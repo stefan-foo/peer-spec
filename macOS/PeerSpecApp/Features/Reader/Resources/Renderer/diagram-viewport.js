@@ -110,6 +110,7 @@
     }
 
     reset() {
+      this.endDrag();
       this.scale = 1;
       this.x = (this.width - this.baseWidth) / 2;
       this.y = (this.height - this.baseHeight) / 2;
@@ -138,14 +139,35 @@
         if (event.button !== 0 || this.scale <= 1) return;
         // WebKit otherwise selects SVG text while pointer capture pans the canvas.
         event.preventDefault();
+        this.endDrag();
         this.suppressClick = false;
         this.drag = { id: event.pointerId, x: event.clientX, y: event.clientY,
           originX: event.clientX, originY: event.clientY, moved: false };
         this.viewport.setPointerCapture(event.pointerId);
         this.viewport.classList.add("diagram-panning");
+        // Listen outside the viewport too: native controls and focus changes can interrupt capture.
+        this.dragEvents = new AbortController();
+        const options = { capture: true, signal: this.dragEvents.signal };
+        const endPointer = event => {
+          if (this.drag?.id === event.pointerId) this.endDrag();
+        };
+        window.addEventListener("pointerup", endPointer, options);
+        window.addEventListener("pointercancel", endPointer, options);
+        window.addEventListener("pointerdown", () => this.endDrag(), options);
+        window.addEventListener("blur", () => this.endDrag(), options);
+        window.addEventListener("keydown", event => {
+          if (event.key === "Escape") this.endDrag();
+        }, options);
+        document.addEventListener("visibilitychange", () => {
+          if (document.hidden) this.endDrag();
+        }, options);
       });
       this.viewport.addEventListener("pointermove", event => {
         if (!this.drag || this.drag.id !== event.pointerId) return;
+        if ((event.buttons & 1) === 0) {
+          this.endDrag();
+          return;
+        }
         const dx = event.clientX - this.drag.x, dy = event.clientY - this.drag.y;
         this.drag.moved ||= Math.hypot(event.clientX - this.drag.originX, event.clientY - this.drag.originY) > 2;
         this.drag.x = event.clientX;
@@ -155,16 +177,10 @@
         this.constrain();
         schedule(this);
       });
-      const endDrag = event => {
-        if (!this.drag || this.drag.id !== event.pointerId) return;
-        this.suppressClick = this.drag.moved;
-        this.drag = null;
-        this.viewport.classList.remove("diagram-panning");
-        if (this.viewport.hasPointerCapture(event.pointerId)) this.viewport.releasePointerCapture(event.pointerId);
-      };
-      this.viewport.addEventListener("pointerup", endDrag);
-      this.viewport.addEventListener("pointercancel", endDrag);
-      this.viewport.addEventListener("lostpointercapture", endDrag);
+      this.viewport.addEventListener("lostpointercapture", event => {
+        if (this.drag?.id === event.pointerId) this.endDrag();
+      });
+      this.viewport.addEventListener("dragstart", event => event.preventDefault());
       this.viewport.addEventListener("click", event => {
         if (!this.suppressClick) return;
         this.suppressClick = false;
@@ -173,7 +189,22 @@
       }, true);
     }
 
-    release() { this.resizeObserver.disconnect(); }
+    // Clear ownership before releasing capture, which can synchronously deliver cancellation.
+    endDrag() {
+      if (!this.drag) return;
+      const { id, moved } = this.drag;
+      this.drag = null;
+      this.suppressClick = moved;
+      this.dragEvents?.abort();
+      this.dragEvents = null;
+      this.viewport.classList.remove("diagram-panning");
+      if (this.viewport.hasPointerCapture(id)) this.viewport.releasePointerCapture(id);
+    }
+
+    release() {
+      this.endDrag();
+      this.resizeObserver.disconnect();
+    }
   }
 
   // Only packaged rendering code installs identities; source markup cannot add an actionable viewport.

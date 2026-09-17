@@ -38,9 +38,13 @@ struct DiscussionWindowMenu: View {
                 }
                 Divider()
             }
-            if let session { NewAgentContextButton(session: session, agent: session.agent) }
+            if let session {
+                Button("Copy discussion", action: session.copyDiscussion)
+                    .disabled(session.saved.conversationId == nil || session.isCopyingDiscussion)
+                NewAgentContextButton(session: session, agent: session.agent)
+            }
             Button(action: openWindow) {
-                Label("Open in Window", systemImage: "arrow.up.forward.app")
+                Label("Open in window", systemImage: "arrow.up.forward.app")
             }
         } label: {
             Label("More discussion actions", systemImage: "ellipsis").labelStyle(.iconOnly)
@@ -96,6 +100,11 @@ struct ConversationEditor: View {
                     }
                         .toggleStyle(.button)
                         .help("Show message source")
+                    Button(action: session.copyDiscussion) {
+                        Label("Copy discussion", systemImage: "doc.on.doc").labelStyle(.iconOnly)
+                    }
+                    .help("Copy the complete discussion as Markdown")
+                    .disabled(session.saved.conversationId == nil || session.isCopyingDiscussion)
                     resolutionButton
                     Button(role: .destructive, action: session.requestDeletion) {
                         Label("Delete discussion", systemImage: "trash").labelStyle(.iconOnly)
@@ -259,35 +268,63 @@ struct ConversationEditor: View {
     }
 }
 
+/// Supplies dismissal only to composers inside the main discussion browser.
+private struct DiscussionDismissActionKey: EnvironmentKey {
+    static let defaultValue: (@MainActor @Sendable () -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var dismissDiscussion: (@MainActor @Sendable () -> Void)? {
+        get { self[DiscussionDismissActionKey.self] }
+        set { self[DiscussionDismissActionKey.self] = newValue }
+    }
+}
+
 /// AppKit supplies marked-text aware Enter handling. Shift+Enter remains a newline;
 /// composing input is handled by NSTextView before any submission is considered.
 struct HumanMessageComposer: NSViewRepresentable {
+    @Environment(\.dismissDiscussion) private var dismissDiscussion
     @Binding var text: String
     let isEnabled: Bool
     var focusRequest: UUID? = nil
     let send: @MainActor () -> Void
+    var discoverSkills: (@MainActor (OperationCancellation) async throws -> SkillCatalog)? = nil
+    let completion: SkillCompletionController
 
-    func makeCoordinator() -> Coordinator { Coordinator(text: $text, send: send) }
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text, send: send, skills: completion) }
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSTextView.scrollableTextView()
+        let scrollView = SkillComposerTextView.scrollableTextView()
         guard let textView = scrollView.documentView as? NSTextView else { return scrollView }
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = false
         textView.isRichText = false
+        textView.allowsUndo = true
         textView.drawsBackground = false
         textView.font = .preferredFont(forTextStyle: .body)
         textView.textContainerInset = NSSize(width: 8, height: 8)
+        textView.textStorage?.setAttributedString(SkillMentionProjection.display(text, font: .preferredFont(forTextStyle: .body)))
         textView.delegate = context.coordinator
-        textView.string = text
         textView.setAccessibilityLabel("Message")
         return scrollView
     }
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? NSTextView else { return }
+        context.coordinator.isUpdatingView = true
+        defer { context.coordinator.isUpdatingView = false }
         context.coordinator.text = $text
         context.coordinator.send = send
+        context.coordinator.skills.discover = discoverSkills
+        if !isEnabled, context.coordinator.skills.isVisible {
+            Task { @MainActor [weak coordinator = context.coordinator] in coordinator?.skills.dismiss() }
+        }
+        context.coordinator.dismissDiscussion = dismissDiscussion
         textView.isEditable = isEnabled
-        if textView.string != text, !textView.hasMarkedText() { textView.string = text }
+        if SkillMentionProjection.source(textView.attributedString()) != text, !textView.hasMarkedText() {
+            textView.textStorage?.setAttributedString(SkillMentionProjection.display(text, font: .preferredFont(forTextStyle: .body)))
+            Task { @MainActor [weak textView, weak coordinator = context.coordinator] in
+                if let textView { coordinator?.skills.update(editor: textView, allowDiscovery: false) }
+            }
+        }
         if isEnabled, let focusRequest, context.coordinator.focusRequest != focusRequest,
            let window = textView.window {
             context.coordinator.focusRequest = focusRequest
@@ -295,12 +332,16 @@ struct HumanMessageComposer: NSViewRepresentable {
         }
     }
 
+    static func dismantleNSView(_ view: NSScrollView, coordinator: Coordinator) {
+        coordinator.skills.endEditing()
+    }
+
     /// TextKit measures actual wrapping at the proposed width, including a trailing empty line.
     /// The field grows through fifteen visible lines before its native scroller takes over.
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0,
               let view = nsView.documentView as? NSTextView, let font = view.font else { return nil }
-        let storage = NSTextStorage(string: text + "\n", attributes: [.font: font])
+        let storage = NSTextStorage(attributedString: SkillMentionProjection.display(text + "\n", font: font))
         let layout = NSLayoutManager()
         let container = NSTextContainer(size: NSSize(width: max(1, width - 16), height: .greatestFiniteMagnitude))
         container.lineFragmentPadding = view.textContainer?.lineFragmentPadding ?? 5
@@ -308,25 +349,43 @@ struct HumanMessageComposer: NSViewRepresentable {
         layout.addTextContainer(container)
         layout.ensureLayout(for: container)
         let lineHeight = layout.defaultLineHeight(for: font)
-        let height = min(lineHeight * 15, max(lineHeight * 2, layout.usedRect(for: container).height)) + 16
+        let minimumLines: CGFloat = completion.isVisible ? 1 : 2
+        let height = min(lineHeight * 15, max(lineHeight * minimumLines, layout.usedRect(for: container).height)) + 16
         return CGSize(width: width, height: ceil(height))
     }
 
     /// Main-actor delegate forwards local edits and explicit ready submit actions.
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
+        let skills: SkillCompletionController
+        var isUpdatingView = false
         var text: Binding<String>
         var send: @MainActor () -> Void
         var focusRequest: UUID?
-        init(text: Binding<String>, send: @escaping @MainActor () -> Void) {
+        var dismissDiscussion: (@MainActor @Sendable () -> Void)?
+        init(text: Binding<String>, send: @escaping @MainActor () -> Void, skills: SkillCompletionController) {
             self.text = text
             self.send = send
+            self.skills = skills
         }
         func textDidChange(_ notification: Notification) {
-            guard let view = notification.object as? NSTextView else { return }
-            text.wrappedValue = view.string
+            guard !isUpdatingView, let view = notification.object as? NSTextView else { return }
+            text.wrappedValue = SkillMentionProjection.source(view.attributedString())
+            view.typingAttributes = [.font: view.font ?? NSFont.preferredFont(forTextStyle: .body)]
+            skills.update(editor: view, allowDiscovery: true)
         }
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard !isUpdatingView, let view = notification.object as? NSTextView else { return }
+            skills.update(editor: view, allowDiscovery: false)
+        }
+        func textDidEndEditing(_ notification: Notification) { skills.endEditing() }
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if skills.handle(commandSelector, editor: textView) { return true }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)),
+               !textView.hasMarkedText(), let dismissDiscussion {
+                dismissDiscussion()
+                return true
+            }
             guard commandSelector == #selector(NSResponder.insertNewline(_:)),
                   !textView.hasMarkedText(),
                   NSApp.currentEvent?.modifierFlags.contains(.shift) != true else { return false }

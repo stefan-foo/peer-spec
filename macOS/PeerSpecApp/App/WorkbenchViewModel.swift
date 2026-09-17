@@ -134,6 +134,11 @@ final class WorkbenchViewModel: ObservableObject {
     @Published private(set) var externalApplicationPath = ""
     @Published private(set) var isSavingPreferences = false
     @Published private(set) var preferencesLoaded = false
+    @Published private(set) var projectSort = ProjectSort.manual
+    @Published private(set) var specificationSort = SpecificationSort.alphabeticalAscending
+    @Published private(set) var manualProjectOrder: [String] = []
+    @Published var showAllSpecificationProjectIDs: Set<String> = []
+    private var activityRefreshTask: Task<Void, Never>?
     @Published private(set) var catalog: CatalogSnapshot?
     @Published private(set) var visibleCatalog: CatalogSnapshot?
     @Published var selection: CatalogSelection?
@@ -298,6 +303,13 @@ final class WorkbenchViewModel: ObservableObject {
             }
             appearancePreference = appearance
             externalApplicationPath = preferences.externalApplicationPath
+            guard let projectSort = ProjectSort(rawValue: preferences.projectSort),
+                  let specificationSort = SpecificationSort(rawValue: preferences.specificationSort) else {
+                throw CocoaError(.coderReadCorrupt)
+            }
+            self.projectSort = projectSort
+            self.specificationSort = specificationSort
+            manualProjectOrder = preferences.manualProjectOrder
             preferencesLoaded = true
             workbench = startedWorkbench
             conversations = ConversationWorkspace(workbench: startedWorkbench) { [weak self] specificationID, relativePaths in
@@ -306,6 +318,14 @@ final class WorkbenchViewModel: ObservableObject {
                 guard let self else { return }
                 if self.focusedDiscussionID == session.id { self.dismissFocusedDiscussion() }
                 if self.discussionToReattach?.id == session.id { self.discussionToReattach = nil }
+            }
+            conversations?.activityDidChange = { [weak self] in
+                guard let self else { return }
+                activityRefreshTask?.cancel()
+                activityRefreshTask = Task { [weak self] in
+                    do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                    await self?.reloadCatalog()
+                }
             }
             conversations?.openReference = { [weak self] specificationID, reference in
                 guard let self else { throw CancellationError() }
@@ -326,25 +346,59 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     /// Publishes preferences only after the core confirms persistence; one write is admitted at a time.
-    func savePreferences(appearance: AppearancePreference? = nil, externalApplicationPath: String? = nil) {
+    func savePreferences(appearance: AppearancePreference? = nil, externalApplicationPath: String? = nil,
+                         projectSort: ProjectSort? = nil, specificationSort: SpecificationSort? = nil,
+                         manualProjectOrder: [String]? = nil) {
         guard let workbench, preferencesLoaded, !isSavingPreferences else { return }
         let selectedAppearance = appearance ?? appearancePreference
         let selectedApplication = externalApplicationPath ?? self.externalApplicationPath
+        let selectedProjectSort = projectSort ?? self.projectSort
+        let selectedSpecificationSort = specificationSort ?? self.specificationSort
+        let selectedManualOrder = manualProjectOrder ?? self.manualProjectOrder
         isSavingPreferences = true
         Task {
             defer { isSavingPreferences = false }
             do {
                 try await workbench.savePresentationPreferences(preferences: PresentationPreferences(
                     appearance: selectedAppearance.rawValue,
-                    externalApplicationPath: selectedApplication
+                    externalApplicationPath: selectedApplication,
+                    projectSort: selectedProjectSort.rawValue,
+                    specificationSort: selectedSpecificationSort.rawValue,
+                    manualProjectOrder: selectedManualOrder
                 ))
                 appearancePreference = selectedAppearance
                 self.externalApplicationPath = selectedApplication
+                self.projectSort = selectedProjectSort
+                self.specificationSort = selectedSpecificationSort
+                self.manualProjectOrder = selectedManualOrder
+                scheduleFilter()
                 NSApp.appearance = selectedAppearance.nsAppearance
             } catch {
                 alert = WorkbenchAlert(title: "Unable to Save Preferences", message: Self.describe(error))
             }
         }
+    }
+
+    private func orderedCatalog(_ snapshot: CatalogSnapshot) -> CatalogSnapshot {
+        var ordered = snapshot.ordered(projects: projectSort, specifications: specificationSort, manualOrder: manualProjectOrder)
+        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let catalog {
+            // A matching subset must retain the project order of the whole catalog.
+            let full = catalog.ordered(projects: projectSort, specifications: specificationSort, manualOrder: manualProjectOrder)
+            let ranks = Dictionary(uniqueKeysWithValues: full.projects.enumerated().map { ($0.element.id, $0.offset) })
+            ordered.projects.sort { (ranks[$0.id] ?? Int.max) < (ranks[$1.id] ?? Int.max) }
+        }
+        return ordered
+    }
+
+    /// Commits a move among all opened projects; filtering cannot accidentally reorder hidden rows.
+    func moveProject(_ id: String, to index: Int) {
+        guard projectSort == .manual, query.isEmpty, let catalog else { return }
+        var order = orderedCatalog(catalog).projects.map(\.id)
+        guard let source = order.firstIndex(of: id), (0...order.count).contains(index) else { return }
+        order.remove(at: source)
+        order.insert(id, at: min(order.count, index > source ? index - 1 : index))
+        let closed = manualProjectOrder.filter { saved in !order.contains(saved) }
+        savePreferences(manualProjectOrder: order + closed)
     }
 
     func reloadCatalog() async {
@@ -975,7 +1029,7 @@ final class WorkbenchViewModel: ObservableObject {
         conversations?.resumeOpenedSpecifications(openedSpecificationIDs)
         standaloneSpecificationWatch.replaceSpecifications(snapshot.standaloneSpecs)
         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            visibleCatalog = snapshot.currentSpecifications
+            visibleCatalog = orderedCatalog(snapshot).currentSpecifications
         } else {
             visibleCatalog = nil
             scheduleFilter()
@@ -996,7 +1050,7 @@ final class WorkbenchViewModel: ObservableObject {
         catalogGeneration &+= 1
         let generation = catalogGeneration
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            visibleCatalog = catalog?.currentSpecifications
+            visibleCatalog = catalog.map(orderedCatalog)?.currentSpecifications
             isLoadingCatalog = false
             return
         }
@@ -1008,7 +1062,7 @@ final class WorkbenchViewModel: ObservableObject {
                 try await Task.sleep(for: .milliseconds(100))
                 let filtered = try await workbench.filterCatalog(query: query, scope: .all)
                 guard generation == catalogGeneration, !Task.isCancelled else { return }
-                visibleCatalog = filtered.currentSpecifications
+                visibleCatalog = orderedCatalog(filtered).currentSpecifications
                 catalogFailure = nil
                 isLoadingCatalog = false
             } catch is CancellationError {

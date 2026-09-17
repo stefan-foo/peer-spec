@@ -163,7 +163,7 @@ if (socket(my $socket, AF_INET, SOCK_DGRAM, 0)) {
 print "PEER_POLICY_PASS\n";
 "#;
 
-fn base_overrides() -> Vec<(String, String)> {
+pub(super) fn base_overrides() -> Vec<(String, String)> {
     vec![
         ("notify".into(), "[]".into()),
         ("approval_policy".into(), "\"never\"".into()),
@@ -257,7 +257,13 @@ pub(super) fn run_overrides(
     } else {
         None
     };
-    let entries = filesystem_entries(capture, repository, scratch, global_skills_root.as_deref())?;
+    let mut entries =
+        filesystem_entries(capture, repository, scratch, global_skills_root.as_deref())?;
+    if configuration.skills_enabled
+        && let Some(root) = personal_agent_skills_root()?
+    {
+        entries.push((root.to_string_lossy().into_owned(), "read"));
+    }
     let filesystem = entries
         .into_iter()
         .map(|(path, access)| Ok(format!("{}=\"{access}\"", serde_json::to_string(&path)?)))
@@ -298,7 +304,60 @@ pub(super) fn runtime_workspace_roots(
     {
         roots.push(skills);
     }
+    if configuration.skills_enabled
+        && let Some(skills) = personal_agent_skills_root()?
+        && !roots.contains(&skills)
+    {
+        roots.push(skills);
+    }
     Ok(roots)
+}
+
+/// Existing read grants used to decide whether a discovered package's resources are available.
+/// Metadata discovery without a saved model uses enabled skill roots, without inventing model defaults.
+pub(super) fn skill_read_roots(
+    configuration: Option<&AgentConfiguration>,
+    repository: &Path,
+) -> Result<Vec<PathBuf>, WorkbenchError> {
+    let mut roots = vec![repository.to_owned()];
+    if configuration.is_none_or(|configuration| configuration.skills_enabled) {
+        for root in [
+            configured_global_skills_root()?,
+            personal_agent_skills_root()?,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+    }
+    Ok(roots)
+}
+
+/// Codex's provider-neutral personal skill root remains read-only, like its legacy root.
+fn personal_agent_skills_root() -> Result<Option<PathBuf>, WorkbenchError> {
+    let Some(home) = std::env::var_os("HOME") else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(home).join(".agents/skills");
+    match std::fs::metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+        Ok(metadata) if !metadata.is_dir() => {
+            Err(unavailable("Personal .agents/skills is not a directory."))
+        }
+        Ok(_) => {
+            let path = path.canonicalize()?;
+            if path.starts_with("/private/tmp") || path.starts_with("/private/var/tmp") {
+                return Err(unavailable(
+                    "Personal skills must be stored outside global temporary directories.",
+                ));
+            }
+            Ok(Some(path))
+        }
+    }
 }
 
 fn filesystem_entries(
@@ -561,14 +620,16 @@ mod tests {
 
         configuration.skills_enabled = true;
         let roots = runtime_workspace_roots(repository, capture, &configuration).unwrap();
+        let mut expected = vec![repository.to_owned(), capture.to_owned()];
         if let Some(skills) = configured_global_skills_root().unwrap() {
-            assert_eq!(
-                roots,
-                vec![repository.to_owned(), capture.to_owned(), skills]
-            );
-        } else {
-            assert_eq!(roots, vec![repository.to_owned(), capture.to_owned()]);
+            expected.push(skills);
         }
+        if let Some(skills) = personal_agent_skills_root().unwrap()
+            && !expected.contains(&skills)
+        {
+            expected.push(skills);
+        }
+        assert_eq!(roots, expected);
     }
 
     #[test]
