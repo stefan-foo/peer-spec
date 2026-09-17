@@ -864,6 +864,24 @@ private struct ContainedWebReader: NSViewRepresentable {
             synchronizeDiscussionCreation(in: webView)
             if let host = webView.superview as? InlineReaderHost {
                 let attached = discussionMarkers.contains { $0.id == focusedDiscussion?.id }
+                let openingID = focusedDiscussion?.id
+                let openingGeneration = generation
+                host.discussionOverlay.revealOpeningCard = { [weak self, weak webView] height in
+                    Task { @MainActor [weak self, weak webView] in
+                        guard let self, let webView, let openingID,
+                              self.generation == openingGeneration,
+                              self.focusedDiscussion?.id == openingID else { return }
+                        do {
+                            _ = try await webView.callAsyncJavaScript(
+                                "return window.peerSpecRevealDiscussionCard(markerID, generationID, height, viewportHeight)",
+                                arguments: ["markerID": openingID, "generationID": String(openingGeneration),
+                                            "height": Double(height), "viewportHeight": Double(webView.bounds.height)],
+                                in: nil, contentWorld: .page)
+                        } catch {
+                            self.onFailure("The comment box could not be revealed: \(error.localizedDescription)")
+                        }
+                    }
+                }
                 host.discussionOverlay.update(
                     session: didLoadShell && attached ? focusedDiscussion : nil,
                     placement: inlineDiscussionPlacement,

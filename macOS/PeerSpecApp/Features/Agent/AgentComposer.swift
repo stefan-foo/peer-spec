@@ -54,9 +54,12 @@ struct AgentComposer: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                ForEach(agent.visibleQuestionSessions, id: \.saved.request.requestId) { question in
-                    AgentQuestionDiscussionForm(question: question, conversation: session, stop: { agent.stop() })
-                        .disabled(session.isClosing)
+                if run.status.isActive {
+                    ForEach(agent.visibleQuestionSessions.filter { $0.saved.runId == run.runId },
+                            id: \.saved.request.requestId) { question in
+                        AgentQuestionDiscussionForm(question: question, conversation: session, stop: { agent.stop() })
+                            .disabled(session.isClosing)
+                    }
                 }
             }
             if session.hasPendingAgentAction {
@@ -110,17 +113,12 @@ struct AgentComposer: View {
                     .disabled(session.isClosing)
                     .help("Check the same request; never resend uncertain input")
             }
-            HumanMessageComposer(text: Binding(
+            SkillMessageInput(text: Binding(
                 get: { session.body },
                 set: { if !session.isClosing && !session.isPosting { session.body = $0 } }
-            ), isEnabled: !session.isPosting && !session.isClosing, focusRequest: session.composerFocus) { session.submitComposerMessage() }
+            ), isEnabled: !session.isPosting && !session.isClosing, focusRequest: session.composerFocus,
+                send: { session.submitComposerMessage() }, discoverSkills: session.discoverSkills)
                 .fixedSize(horizontal: false, vertical: true)
-                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(Color(nsColor: .separatorColor).opacity(0.75))
-                }
                 .accessibilityLabel("Comment")
             HStack(spacing: 8) {
                 if session.composerMode != .note || agent.hasActiveRun {
@@ -185,7 +183,11 @@ private struct AgentQuestionDiscussionForm: View {
     let stop: () -> Void
 
     var body: some View {
-        AgentQuestionForm(session: question, stop: stop)
+        Group {
+            if question.showsQuestionForm {
+                AgentQuestionForm(session: question, stop: stop)
+            }
+        }
             .onChange(of: question.saved.answerMessageId) { _, messageID in
                 guard let messageID else { return }
                 Task { await conversation.refreshPostedAnswer(messageID: messageID) }

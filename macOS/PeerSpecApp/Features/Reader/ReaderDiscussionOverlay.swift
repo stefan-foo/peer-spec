@@ -7,12 +7,17 @@ import SwiftUI
 final class ReaderDiscussionOverlay: NSView {
     private var content: NSHostingView<AnyView>?
     weak var transcriptScrollView: ConversationTranscriptScrollView?
+    weak var skillCompletionView: SkillCompletionListView?
     private var discussionID: String?
     private var generation: UInt64?
     private var placement: RenderedDiscussionPlacement?
     private var preferredHeight: CGFloat = 150
     private var preferredWidth: CGFloat?
     private var resizeHandle: DiscussionResizeHandle?
+    private var needsOpeningAnimation = false
+    private var needsOpeningReveal = false
+    /// Reports the measured opening height once; subsequent resizing does not steal document scrolling.
+    var revealOpeningCard: (@MainActor (CGFloat) -> Void)?
 
     override var isFlipped: Bool { true }
 
@@ -48,7 +53,12 @@ final class ReaderDiscussionOverlay: NSView {
         let measuredEditor = AnyView(editor
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] height in
-                guard let self, height.isFinite, height > 0, abs(self.preferredHeight - height) > 0.5 else { return }
+                guard let self, height.isFinite, height > 0 else { return }
+                if self.needsOpeningReveal {
+                    self.needsOpeningReveal = false
+                    self.revealOpeningCard?(height)
+                }
+                guard abs(self.preferredHeight - height) > 0.5 else { return }
                 self.preferredHeight = height
                 self.needsLayout = true
             })
@@ -65,6 +75,8 @@ final class ReaderDiscussionOverlay: NSView {
             card.layer?.shadowOffset = NSSize(width: 0, height: -2)
             card.layer?.masksToBounds = false
             content = card
+            needsOpeningAnimation = true
+            needsOpeningReveal = true
             addSubview(card)
             let handle = DiscussionResizeHandle()
             handle.resize = { @MainActor [weak self] delta in
@@ -98,6 +110,22 @@ final class ReaderDiscussionOverlay: NSView {
         resizeHandle?.frame = NSRect(x: content.frame.maxX - 8, y: content.frame.minY + 12,
                                     width: 12, height: max(0, content.frame.height - 24))
         resizeHandle?.isHidden = content.isHidden
+        if needsOpeningAnimation, !content.isHidden {
+            needsOpeningAnimation = false
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                let drop = CABasicAnimation(keyPath: "transform.translation.y")
+                drop.fromValue = -8
+                drop.toValue = 0
+                drop.duration = 0.12
+                drop.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                content.layer?.add(drop, forKey: "discussion-open")
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 0
+                fade.toValue = 1
+                fade.duration = 0.10
+                content.layer?.add(fade, forKey: "discussion-appear")
+            }
+        }
         content.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         content.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.7).cgColor
         content.layer?.shadowColor = NSColor.black.cgColor
@@ -111,16 +139,21 @@ final class ReaderDiscussionOverlay: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         // Wheel routing must not ask SwiftUI to hit-test every message in the hosted card.
         if !isHidden, let event = NSApp.currentEvent, event.type == .scrollWheel,
-           abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX),
-           let target = transcriptScrollTarget(at: event.locationInWindow, from: nil) {
-            return target
+           abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) {
+            if let target = skillCompletionView?.scrollTarget(at: event.locationInWindow, from: nil) {
+                return target
+            }
+            if let target = transcriptScrollTarget(at: event.locationInWindow, from: nil) {
+                return target
+            }
         }
         let target = super.hitTest(point)
         return target === self ? nil : target
     }
 
-    /// Claims a vertical wheel only inside the visible transcript, preserving nested proposal scrolling.
+    /// Claims a vertical wheel inside the transcript unless the floating skill picker covers it.
     func transcriptScrollTarget(at point: NSPoint, from coordinateSpace: NSView?) -> ConversationTranscriptScrollView? {
+        guard skillCompletionView?.scrollTarget(at: point, from: coordinateSpace) == nil else { return nil }
         guard let transcriptScrollView, !transcriptScrollView.isHiddenOrHasHiddenAncestor else { return nil }
         let location = transcriptScrollView.convert(point, from: coordinateSpace)
         return transcriptScrollView.bounds.contains(location) ? transcriptScrollView : nil

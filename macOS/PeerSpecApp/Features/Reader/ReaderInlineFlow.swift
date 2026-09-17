@@ -9,7 +9,7 @@ enum ReaderVerticalScrollOwner {
 
 /// WebKit owns document flow; native proposal actions and a stable discussion overlay sit above it.
 @MainActor
-final class InlineReaderHost: NSView {
+final class InlineReaderHost: NSView, WorkbenchFindTarget {
     let webView: WKWebView
     var verticalScrollOwner: ReaderVerticalScrollOwner = .webContent
     private let controls = InlineReaderControlLayer()
@@ -17,6 +17,7 @@ final class InlineReaderHost: NSView {
     private var notice: NSHostingView<ReaderUnplacedProposals>?
     private var noticeHeight: CGFloat = 0
     private var noticeKey = ""
+    private var findBar: ReaderFindBar?
 
     init(webView: WKWebView) {
         self.webView = webView
@@ -33,12 +34,31 @@ final class InlineReaderHost: NSView {
     override func layout() {
         super.layout()
         notice?.frame = CGRect(x: 0, y: 0, width: bounds.width, height: noticeHeight)
-        let readerBounds = CGRect(x: 0, y: noticeHeight, width: bounds.width,
-                                  height: max(0, bounds.height - noticeHeight))
+        let findHeight: CGFloat = findBar?.isHidden == false ? 36 : 0
+        findBar?.frame = CGRect(x: 0, y: noticeHeight, width: bounds.width, height: findHeight)
+        let readerBounds = CGRect(x: 0, y: noticeHeight + findHeight, width: bounds.width,
+                                  height: max(0, bounds.height - noticeHeight - findHeight))
         webView.frame = readerBounds
         controls.frame = readerBounds
         discussionOverlay.frame = readerBounds
     }
+    @discardableResult func performFind(_ action: NSTextFinder.Action) -> Bool {
+        guard verticalScrollOwner == .webContent else { return false }
+        if findBar == nil {
+            let bar = ReaderFindBar(webView: webView)
+            bar.close = { [weak self, weak bar] in bar?.isHidden = true; self?.needsLayout = true }
+            bar.isHidden = true
+            findBar = bar
+            addSubview(bar)
+        }
+        findBar?.isHidden = false
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        if action == .showFindInterface { findBar?.focus() }
+        else { findBar?.search(backwards: action == .previousMatch) }
+        return true
+    }
+
     /// Intercept vertical wheels before WebKit's internal content view can consume them.
     /// Mouse selection, links and horizontal code/table scrolling still reach WebKit.
     override func hitTest(_ point: NSPoint) -> NSView? {

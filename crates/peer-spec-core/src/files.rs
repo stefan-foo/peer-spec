@@ -192,7 +192,7 @@ pub(crate) fn names_with_cancellation(
 pub(crate) fn skipped(name: &str) -> bool {
     matches!(
         name,
-        ".git" | ".build" | "node_modules" | "DerivedData" | ".DS_Store"
+        ".git" | ".build" | ".peer-spec" | "node_modules" | "DerivedData" | ".DS_Store"
     ) || name.starts_with(".peer-spec-create-")
         || name.starts_with(".peer-spec-apply-")
 }
@@ -302,18 +302,26 @@ fn walk(
     }
     Ok(())
 }
-pub(crate) fn contains_markdown_with_cancellation(
+/// Metadata gathered by the existing bounded discovery walk; no source bytes are loaded.
+pub(crate) struct CandidateMetadata {
+    pub has_markdown: bool,
+    pub modified_at: i64,
+}
+pub(crate) fn inspect_candidate_with_cancellation(
     dir: &File,
     depth: usize,
     examined: &mut usize,
     cancellation: &Cancellation,
-) -> Result<bool, WorkbenchError> {
+) -> Result<CandidateMetadata, WorkbenchError> {
     if depth > 20 {
         return Err(WorkbenchError::Limit(
             "A candidate exceeds 20 directory levels.".into(),
         ));
     }
-    let mut found = false;
+    let mut result = CandidateMetadata {
+        has_markdown: false,
+        modified_at: dir.metadata()?.mtime(),
+    };
     for name in names_with_cancellation(dir, cancellation)? {
         cancellation.check()?;
         *examined += 1;
@@ -334,12 +342,16 @@ pub(crate) fn contains_markdown_with_cancellation(
         };
         let metadata = child.metadata()?;
         if metadata.is_dir() {
-            found |= contains_markdown_with_cancellation(&child, depth + 1, examined, cancellation)?
-        } else if metadata.is_file() && matches!(kind(&name), DocumentKind::Markdown) {
-            found = true
+            let child =
+                inspect_candidate_with_cancellation(&child, depth + 1, examined, cancellation)?;
+            result.has_markdown |= child.has_markdown;
+            result.modified_at = result.modified_at.max(child.modified_at);
+        } else if metadata.is_file() {
+            result.modified_at = result.modified_at.max(metadata.mtime());
+            result.has_markdown |= matches!(kind(&name), DocumentKind::Markdown);
         }
     }
-    Ok(found)
+    Ok(result)
 }
 pub(crate) fn read_verified_with_cancellation(
     root: &File,

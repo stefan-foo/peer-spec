@@ -34,7 +34,31 @@ struct Suggestion {
 struct Replacement {
     relative_path: String,
     expected_revision: String,
-    after_source: String,
+    #[serde(
+        default,
+        deserialize_with = "present_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    after_source: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    replacements: Option<Vec<super::text_edits::TextReplacement>>,
+    #[serde(
+        default,
+        deserialize_with = "present_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    staged_file: Option<super::text_edits::StagedFile>,
+}
+fn present_value<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 fn required_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
@@ -52,10 +76,25 @@ pub(super) fn schema() -> Value {
         "proposal":{"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,
             "required":["rationale","predecessor_id","edits"],"properties":{
                 "rationale":{"type":"string"},"predecessor_id":{"type":["string","null"]},
-                "edits":{"type":"array","items":{"type":"object","additionalProperties":false,
-                    "required":["relative_path","expected_revision","after_source"],"properties":{
-                        "relative_path":{"type":"string"},"expected_revision":{"type":"string"},"after_source":{"type":"string"}
-                    }}}
+                "edits":{"type":"array","items":{"anyOf":[
+                    {"type":"object","additionalProperties":false,
+                        "required":["relative_path","expected_revision","staged_file"],"properties":{
+                            "relative_path":{"type":"string"},"expected_revision":{"type":"string"},
+                            "staged_file":{"type":"object","additionalProperties":false,
+                                "required":["relative_path","digest"],"properties":{
+                                    "relative_path":{"type":"string"},"digest":{"type":"string"}}}
+                        }},
+                    {"type":"object","additionalProperties":false,
+                        "required":["relative_path","expected_revision","replacements"],"properties":{
+                            "relative_path":{"type":"string"},"expected_revision":{"type":"string"},
+                            "replacements":{"type":"array","items":{"type":"object","additionalProperties":false,
+                                "required":["before","after"],"properties":{"before":{"type":"string"},"after":{"type":"string"}}}}
+                        }},
+                    {"type":"object","additionalProperties":false,
+                        "required":["relative_path","expected_revision","after_source"],"properties":{
+                            "relative_path":{"type":"string"},"expected_revision":{"type":"string"},"after_source":{"type":"string"}
+                        }}
+                ]}}
             }}]}
     }})
 }
@@ -78,6 +117,17 @@ impl CompletedOutput {
                 || proposal.rationale.len() > 64 * 1024
                 || proposal.edits.is_empty()
                 || proposal.edits.len() > files::INVENTORY_LIMIT
+                || proposal.edits.iter().any(|edit| {
+                    [
+                        edit.after_source.is_some(),
+                        edit.replacements.is_some(),
+                        edit.staged_file.is_some(),
+                    ]
+                    .into_iter()
+                    .filter(|present| *present)
+                    .count()
+                        != 1
+                })
                 || serde_json::to_vec(proposal)?.len() > PROPOSAL_LIMIT)
         {
             return Err(unavailable(
@@ -333,6 +383,7 @@ pub(super) fn commit(
                 "The proposed predecessor was not captured in this discussion turn.".into(),
             ));
         }
+        let mut materialized_bytes = 0usize;
         crate::review::publish(
             state,
             &run.run_id,
@@ -342,12 +393,37 @@ pub(super) fn commit(
             proposal
                 .edits
                 .iter()
-                .map(|edit| ProposedEdit {
-                    relative_path: edit.relative_path.clone(),
-                    expected_revision: edit.expected_revision.clone(),
-                    after_source: edit.after_source.clone(),
+                .map(|edit| {
+                    let after_source =
+                        match (&edit.after_source, &edit.replacements, &edit.staged_file) {
+                            (Some(source), None, None) => source.clone(),
+                            (None, Some(replacements), None) => super::text_edits::materialize(
+                                state,
+                                &run.run_id,
+                                &edit.relative_path,
+                                &edit.expected_revision,
+                                replacements,
+                            )?,
+                            (None, None, Some(staged)) => {
+                                super::text_edits::read_staged(state, &run.run_id, staged)?
+                            }
+                            _ => {
+                                return Err(unavailable(
+                                    "Choose exactly one edit representation per file.",
+                                ));
+                            }
+                        };
+                    materialized_bytes += after_source.len();
+                    if materialized_bytes > PROPOSAL_LIMIT {
+                        return Err(unavailable("Materialized proposal text exceeds 4 MiB."));
+                    }
+                    Ok(ProposedEdit {
+                        relative_path: edit.relative_path.clone(),
+                        expected_revision: edit.expected_revision.clone(),
+                        after_source,
+                    })
                 })
-                .collect(),
+                .collect::<Result<Vec<_>, WorkbenchError>>()?,
         )?;
         Some(context.proposal_id)
     } else {
@@ -478,6 +554,126 @@ mod tests {
             .is_err()
         );
         assert!(CompletedOutput::parse(&" ".repeat(FINAL_LIMIT + 1)).is_err());
+    }
+
+    #[test]
+    fn staged_command_results_are_digest_bound_and_retained_before_acceptance() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = active(&fixture, &app);
+        let scratch = fixture
+            .root
+            .join("state/agent-runs")
+            .join(&run.run_id)
+            .join("scratch");
+        std::fs::create_dir_all(scratch.join("proposals")).unwrap();
+        let after = "# Script result\r\nCafé 🚀\r\n";
+        std::fs::write(scratch.join("proposals/result.md"), after).unwrap();
+        let mut value = json!({"answer":"Ready", "proposal":{"rationale":"Command-produced edit", "predecessor_id":null,
+            "edits":[{"relative_path":"README.md", "expected_revision":fixture.edits()[0].expected_revision,
+                "staged_file":{"relative_path":"proposals/result.md", "digest":files::digest(after.as_bytes())}}]}});
+        for path in [
+            "../capture/specification/README.md",
+            "/etc/passwd",
+            "result.md",
+            "proposals/missing.md",
+        ] {
+            value["proposal"]["edits"][0]["staged_file"]["relative_path"] = json!(path);
+            assert!(
+                commit(
+                    &app.state().unwrap(),
+                    &run,
+                    &CompletedOutput::parse(&value.to_string()).unwrap()
+                )
+                .is_err()
+            );
+        }
+        std::os::unix::fs::symlink(
+            fixture.root.join("spec/README.md"),
+            scratch.join("proposals/link.md"),
+        )
+        .unwrap();
+        value["proposal"]["edits"][0]["staged_file"]["relative_path"] = json!("proposals/link.md");
+        assert!(
+            commit(
+                &app.state().unwrap(),
+                &run,
+                &CompletedOutput::parse(&value.to_string()).unwrap()
+            )
+            .is_err()
+        );
+        value["proposal"]["edits"][0]["staged_file"]["relative_path"] =
+            json!("proposals/result.md");
+        std::fs::write(scratch.join("proposals/result.md"), "changed after digest").unwrap();
+        assert!(
+            commit(
+                &app.state().unwrap(),
+                &run,
+                &CompletedOutput::parse(&value.to_string()).unwrap()
+            )
+            .is_err()
+        );
+        std::fs::write(scratch.join("proposals/result.md"), after).unwrap();
+        let output = CompletedOutput::parse(&value.to_string()).unwrap();
+        commit(&app.state().unwrap(), &run, &output).unwrap();
+        let summary = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+        std::fs::remove_dir_all(scratch).unwrap();
+        commit(&app.state().unwrap(), &run, &output).unwrap();
+        let proposal = app.read_proposal(&summary.proposal_id).unwrap();
+        assert_eq!(proposal.files[0].after_source, after);
+        assert!(
+            std::fs::read_to_string(fixture.root.join("spec/README.md"))
+                .unwrap()
+                .contains("Original")
+        );
+        fixture.accept(&app, &proposal).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
+            after
+        );
+    }
+
+    #[test]
+    fn compact_edits_commit_exact_review_and_require_acceptance() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = active(&fixture, &app);
+        let original = "# Original\r\nCafé 🚀\r\n";
+        let mut value = json!({"answer":"Ready", "proposal":{"rationale":"Rename heading", "predecessor_id":null,
+            "edits":[{"relative_path":"README.md", "expected_revision":files::digest(original.as_bytes()),
+                "replacements":[{"before":"# Original", "after":"# Revised"}]}]}});
+        value["proposal"]["edits"][0]["replacements"][0]["before"] = json!("absent");
+        let invalid = CompletedOutput::parse(&value.to_string()).unwrap();
+        assert!(commit(&app.state().unwrap(), &run, &invalid).is_err());
+        assert_eq!(
+            app.agent_run(&run.run_id).unwrap().status,
+            AgentRunStatus::Running
+        );
+        assert_eq!(
+            app.list_messages(&fixture.conversation_id, 0)
+                .unwrap()
+                .len(),
+            1
+        );
+        value["proposal"]["edits"][0]["replacements"][0]["before"] = json!("# Original");
+        let output = CompletedOutput::parse(&value.to_string()).unwrap();
+        commit(&app.state().unwrap(), &run, &output).unwrap();
+        commit(&app.state().unwrap(), &run, &output).unwrap();
+        let summary = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+        let proposal = app.read_proposal(&summary.proposal_id).unwrap();
+        assert_eq!(proposal.files[0].before_source, original);
+        assert_eq!(proposal.files[0].after_source, "# Revised\r\nCafé 🚀\r\n");
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
+            original
+        );
+        fixture.accept(&app, &proposal).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
+            proposal.files[0].after_source
+        );
+        value["proposal"]["edits"][0]["after_source"] = json!("also supplied");
+        assert!(CompletedOutput::parse(&value.to_string()).is_err());
     }
 
     #[test]

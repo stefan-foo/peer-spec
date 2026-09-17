@@ -66,10 +66,7 @@ struct ProposalDiffHunk: Identifiable, Sendable {
 
 /// Requests bounded, byte-sensitive Rust proposal diffs and keeps native-only hunk presentation.
 enum ProposalDiff {
-    static let maximumLines = 2_000
-    static let maximumUTF8Bytes = 1_000_000
-
-    /// Produces a line diff when both sources fit the review bound; otherwise returns a display diagnostic.
+    /// Produces a complete line diff within the core document limit, with time-bounded matching.
     static func compute(before: String, after: String) async -> ProposalDiffResult {
         do {
             let output = try await proposalDiff(beforeSource: before, afterSource: after)

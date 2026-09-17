@@ -183,7 +183,10 @@ impl Workbench {
     }
 }
 
-fn original_anchor(store: &Store, conversation_id: &str) -> Result<SourceAnchor, WorkbenchError> {
+pub(crate) fn original_anchor(
+    store: &Store,
+    conversation_id: &str,
+) -> Result<SourceAnchor, WorkbenchError> {
     let (revision,evidence): (String,String) = store.connection.query_row("SELECT a.source_revision,a.original_evidence FROM conversation_anchors c JOIN discussion_anchors a ON a.draft_id=c.draft_id WHERE c.conversation_id=?1",[conversation_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||WorkbenchError::RecoveryRequired("Inline conversation has no original evidence.".into()))?;
     SourceAnchor::decode(&evidence, &retained_source(store, &revision)?)
 }

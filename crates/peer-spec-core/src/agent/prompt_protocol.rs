@@ -15,6 +15,24 @@ pub(super) fn verify(
     scratch: &Path,
     cancellation: &Cancellation,
 ) -> Result<(), WorkbenchError> {
+    verify_contract(executable, scratch, cancellation, false)
+}
+
+/// Checks both explicit activation routes before a selected skill reaches Codex.
+pub(super) fn verify_skills(
+    executable: &Path,
+    scratch: &Path,
+    cancellation: &Cancellation,
+) -> Result<(), WorkbenchError> {
+    verify_contract(executable, scratch, cancellation, true)
+}
+
+fn verify_contract(
+    executable: &Path,
+    scratch: &Path,
+    cancellation: &Cancellation,
+    require_skills: bool,
+) -> Result<(), WorkbenchError> {
     cancellation.check()?;
     let directory = scratch.join(format!("prompt-protocol-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&directory)?;
@@ -69,12 +87,45 @@ pub(super) fn verify(
                 "Codex prompt protocol schema exceeds its limit.",
             ));
         }
-        validate(&serde_json::from_slice(&bytes)?)
+        let schema = serde_json::from_slice(&bytes)?;
+        validate(&schema)?;
+        if require_skills {
+            validate_skill_input(&schema)?;
+            let mut bytes = Vec::new();
+            std::fs::File::open(directory.join("v2/TurnSteerParams.json"))?
+                .take(2 * 1024 * 1024 + 1)
+                .read_to_end(&mut bytes)?;
+            if bytes.len() > 2 * 1024 * 1024 {
+                return Err(unavailable(
+                    "Codex skill protocol schema exceeds its limit.",
+                ));
+            }
+            validate_skill_input(&serde_json::from_slice(&bytes)?)?;
+        }
+        Ok(())
     })();
     let cleanup = std::fs::remove_dir_all(directory);
     result?;
     cleanup?;
     Ok(())
+}
+
+fn validate_skill_input(schema: &Value) -> Result<(), WorkbenchError> {
+    if schema["definitions"]["UserInput"]["oneOf"]
+        .as_array()
+        .is_some_and(|variants| {
+            variants.iter().any(|variant| {
+                variant["properties"]["type"]["enum"] == serde_json::json!(["skill"])
+                    && variant["properties"]["name"]["type"] == "string"
+                    && variant["properties"]["path"]["type"] == "string"
+            })
+        })
+    {
+        return Ok(());
+    }
+    Err(unavailable(
+        "Installed Codex does not advertise explicit skill activation. No skill input was submitted.",
+    ))
 }
 
 fn validate(schema: &Value) -> Result<(), WorkbenchError> {
@@ -102,6 +153,17 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn explicit_skill_contract_requires_name_and_path() {
+        let mut schema = json!({"definitions":{"UserInput":{"oneOf":[{"properties":{
+            "type":{"enum":["skill"]},"name":{"type":"string"},"path":{"type":"string"}
+        }}]}}});
+        validate_skill_input(&schema).unwrap();
+        schema["definitions"]["UserInput"]["oneOf"][0]["properties"]["path"] = json!({});
+        assert!(validate_skill_input(&schema).is_err());
+        assert!(validate_skill_input(&json!({})).is_err());
+    }
+
+    #[test]
     fn missing_or_incompatible_context_contract_is_rejected() {
         let mut schema = json!({
             "properties":{"additionalContext":{"additionalProperties":{"$ref":"#/definitions/AdditionalContextEntry"}}},
@@ -118,11 +180,11 @@ mod tests {
 
     #[test]
     #[ignore = "Requires an installed Codex schema generator; never starts a model"]
-    fn installed_codex_advertises_separate_context() {
+    fn installed_codex_advertises_context_and_skills() {
         let root = std::env::temp_dir().join(format!("peer-protocol-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
-        verify(
-            Path::new("/opt/homebrew/bin/codex"),
+        verify_skills(
+            &super::super::policy::default_executable(),
             &root,
             &Cancellation::new(),
         )

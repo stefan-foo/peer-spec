@@ -27,17 +27,54 @@ impl InlineChatDefaults {
 pub struct PresentationPreferences {
     pub appearance: String,
     pub external_application_path: String,
+    #[serde(default = "default_project_sort")]
+    pub project_sort: String,
+    #[serde(default = "default_specification_sort")]
+    pub specification_sort: String,
+    #[serde(default)]
+    pub manual_project_order: Vec<String>,
+}
+fn default_project_sort() -> String {
+    "manual".into()
+}
+fn default_specification_sort() -> String {
+    "alphabetical_ascending".into()
 }
 impl Default for PresentationPreferences {
     fn default() -> Self {
         Self {
             appearance: "system".into(),
             external_application_path: String::new(),
+            project_sort: default_project_sort(),
+            specification_sort: default_specification_sort(),
+            manual_project_order: Vec::new(),
         }
     }
 }
 impl PresentationPreferences {
     fn validate(&self) -> Result<(), WorkbenchError> {
+        if !matches!(
+            self.project_sort.as_str(),
+            "manual" | "last_update" | "last_activity"
+        ) || !matches!(
+            self.specification_sort.as_str(),
+            "last_update" | "last_activity" | "alphabetical_ascending" | "alphabetical_descending"
+        ) || self.manual_project_order.len() > 100
+            || self
+                .manual_project_order
+                .iter()
+                .any(|id| uuid::Uuid::parse_str(id).is_err())
+            || self
+                .manual_project_order
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                != self.manual_project_order.len()
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "Invalid catalog ordering preference.".into(),
+            ));
+        }
         if !matches!(self.appearance.as_str(), "system" | "light" | "dark") {
             return Err(WorkbenchError::InvalidInput(
                 "Unknown appearance preference.".into(),
@@ -170,6 +207,42 @@ mod tests {
     }
 
     #[test]
+    fn legacy_preferences_gain_order_defaults_and_new_orders_survive_restart() {
+        let root = std::env::temp_dir().join(format!("peer-order-{}", uuid::Uuid::new_v4()));
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        std::fs::write(
+            root.join("presentation.json"),
+            br#"{"appearance":"dark","external_application_path":""}"#,
+        )
+        .unwrap();
+        let mut preferences = app.presentation_preferences().unwrap();
+        assert_eq!(preferences.project_sort, "manual");
+        assert_eq!(preferences.specification_sort, "alphabetical_ascending");
+        preferences.project_sort = "last_activity".into();
+        preferences.specification_sort = "last_update".into();
+        preferences.manual_project_order = vec![
+            uuid::Uuid::new_v4().to_string(),
+            uuid::Uuid::new_v4().to_string(),
+        ];
+        app.save_presentation_preferences(preferences.clone())
+            .unwrap();
+        drop(app);
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        assert_eq!(app.presentation_preferences().unwrap(), preferences);
+        let mut invalid = preferences.clone();
+        invalid
+            .manual_project_order
+            .push(invalid.manual_project_order[0].clone());
+        assert!(app.save_presentation_preferences(invalid).is_err());
+        let mut invalid = preferences.clone();
+        invalid.specification_sort = "unknown".into();
+        assert!(app.save_presentation_preferences(invalid).is_err());
+        assert_eq!(app.presentation_preferences().unwrap(), preferences);
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn preferences_are_isolated_durable_and_reject_invalid_data() {
         let root = std::env::temp_dir().join(format!("peer-preferences-{}", uuid::Uuid::new_v4()));
         let first = root.join("first");
@@ -177,6 +250,7 @@ mod tests {
         let preferences = PresentationPreferences {
             appearance: "dark".into(),
             external_application_path: "/Applications/TextEdit.app".into(),
+            ..PresentationPreferences::default()
         };
         {
             let app = Workbench::new(first.to_str().unwrap()).unwrap();

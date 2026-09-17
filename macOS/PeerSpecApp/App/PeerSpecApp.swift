@@ -18,6 +18,7 @@ struct PeerSpecApp: App {
                 .onChange(of: model.appearancePreference) { _, _ in NSApp.appearance = appearance.nsAppearance }
         }
         .defaultSize(width: 1280, height: 820)
+        .windowToolbarStyle(.unified(showsTitle: false))
         .commands { PeerSpecCommands() }
         Settings {
             AppearanceSettingsView(preference: Binding(get: { appearance }, set: { model.savePreferences(appearance: $0) }))

@@ -14,6 +14,9 @@ pub struct InlineChatDefaults {
 pub struct PresentationPreferences {
     pub appearance: String,
     pub external_application_path: String,
+    pub project_sort: String,
+    pub specification_sort: String,
+    pub manual_project_order: Vec<String>,
 }
 
 #[uniffi::export]
@@ -54,6 +57,9 @@ impl Workbench {
             Ok(PresentationPreferences {
                 appearance: value.appearance,
                 external_application_path: value.external_application_path,
+                project_sort: value.project_sort,
+                specification_sort: value.specification_sort,
+                manual_project_order: value.manual_project_order,
             })
         })?
         .await
@@ -69,6 +75,9 @@ impl Workbench {
                 inner.save_presentation_preferences(core::PresentationPreferences {
                     appearance: preferences.appearance,
                     external_application_path: preferences.external_application_path,
+                    project_sort: preferences.project_sort,
+                    specification_sort: preferences.specification_sort,
+                    manual_project_order: preferences.manual_project_order,
                 })?,
             )
         })?

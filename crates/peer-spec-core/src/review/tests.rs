@@ -375,15 +375,10 @@ fn edit_racing_the_atomic_exchange_is_preserved_in_displaced_file_and_never_acce
         fixture.accept(&app, &proposal),
         Err(WorkbenchError::RecoveryRequired(_))
     ));
-    let displaced = std::fs::read_dir(fixture.root.join("spec"))
+    let displaced = std::fs::read_dir(fixture.root.join("spec/.peer-spec"))
         .unwrap()
-        .filter_map(Result::ok)
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with(".peer-spec-apply-")
-        })
+        .flat_map(|entry| std::fs::read_dir(entry.unwrap().path()).unwrap())
+        .map(Result::unwrap)
         .map(|entry| std::fs::read_to_string(entry.path()).unwrap())
         .collect::<Vec<_>>();
     assert!(

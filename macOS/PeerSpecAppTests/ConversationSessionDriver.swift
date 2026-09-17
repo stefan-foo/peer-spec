@@ -1,4 +1,5 @@
 import Combine
+import SwiftUI
 import AppKit
 import Foundation
 import WebKit
@@ -7,6 +8,244 @@ import WebKit
 /// This validates state/persistence behavior, not Accessibility or keyboard interaction.
 @main
 struct ConversationSessionDriver {
+    /// Exercises caret/range semantics and origin ordering without starting a provider or scanning personal files.
+    @MainActor
+    private static func checkSkillCompletion() {
+        let text = "Café 🚀 $rev suffix"
+        let caret = ("Café 🚀 $rev" as NSString).length
+        guard let token = SkillCompletionToken.find(in: text, selection: NSRange(location: caret, length: 0)),
+              token.query == "rev", (text as NSString).substring(with: token.range) == "$rev" else {
+            fatalError("skill token must use UTF-16 and leave suffix text untouched")
+        }
+        guard SkillCompletionToken.find(in: "$", selection: NSRange(location: 1, length: 0))?.query == "",
+              SkillCompletionToken.find(in: "cost$thing", selection: NSRange(location: 10, length: 0)) == nil,
+              SkillCompletionToken.find(in: "[$review](path)", selection: NSRange(location: 8, length: 0)) == nil,
+              SkillCompletionToken.find(in: "$review words", selection: NSRange(location: 13, length: 0)) == nil,
+              SkillCompletionToken.find(in: "$review", selection: NSRange(location: 1, length: 3)) == nil else {
+            fatalError("completion must require a caret-local dollar token outside an existing mention")
+        }
+        guard let middle = SkillCompletionToken.find(in: "$review suffix", selection: NSRange(location: 4, length: 0)),
+              middle.query == "rev", middle.range == NSRange(location: 0, length: 7) else {
+            fatalError("completion in the middle of a token must replace the entire skill word")
+        }
+        let personal = AgentSkill(name: "review", description: "Check requirements", path: "/personal/SKILL.md",
+                                  origin: "Personal", isProject: false, mention: "[$review](</personal/SKILL.md#peer-skill=a>)")
+        let project = AgentSkill(name: "review", description: "Project conventions", path: "/project/SKILL.md",
+                                 origin: "example-storefront", isProject: true, mention: "[$review](</project/SKILL.md#peer-skill=b>)")
+        let rows = SkillCompletionController.filtered([personal, project], query: "REV")
+        guard rows.map(\.path) == [project.path, personal.path],
+              SkillCompletionController.filtered(rows, query: "conventions").map(\.path) == [project.path],
+              SkillCompletionController.filtered(rows, query: "storefront").map(\.path) == [project.path],
+              SkillCompletionController.filtered(rows, query: "unmatched").isEmpty else {
+            fatalError("completion must keep duplicate origins, project-first order and description filtering")
+        }
+        let hyphenated = AgentSkill(name: "sdd-update-change", description: "Update an SDD change",
+                                    path: "/project/sdd-update-change/SKILL.md",
+                                    origin: "example-storefront", isProject: true,
+                                    mention: "[$sdd-update-change](</project/sdd-update-change/SKILL.md#peer-skill=c>)")
+        let nameAndDescription = AgentSkill(name: "release-helper", description: "Review sdd-change notes",
+                                            path: "/project/release-helper/SKILL.md",
+                                            origin: "example-storefront", isProject: true,
+                                            mention: "[$release-helper](</project/release-helper/SKILL.md#peer-skill=d>)")
+        guard SkillCompletionController.filtered([hyphenated], query: "sdd-u").map(\.path) == [hyphenated.path],
+              SkillCompletionController.filtered([hyphenated], query: "sdd-change").map(\.path) == [hyphenated.path],
+              SkillCompletionController.filtered([hyphenated], query: ".").isEmpty,
+              SkillCompletionController.filtered([hyphenated, nameAndDescription], query: "sdd-change").map(\.path)
+                == [hyphenated.path, nameAndDescription.path] else {
+            fatalError("completion must match hyphenated name tokens before description text")
+        }
+        print("NATIVE_SKILL_COMPLETION=PASS")
+    }
+
+    /// Throwing assertions preserve the clipboard restoration defer when a mounted check fails.
+    private enum SkillCompletionCheckError: Error {
+        case failed(String)
+    }
+
+    /// Publishes every keystroke just like a live conversation, exposing SwiftUI/coordinator races.
+    @MainActor
+    private final class SkillCompletionTestDraft: ObservableObject {
+        @Published var body = ""
+    }
+
+    /// Places the real composer at a fixed window's bottom so suggestions must float above it.
+    private struct SkillCompletionTestHost: View {
+        @ObservedObject var draft: SkillCompletionTestDraft
+        let send: @MainActor () -> Void
+        let discover: @MainActor (OperationCancellation) async throws -> SkillCatalog
+        var body: some View {
+            VStack {
+                Spacer(minLength: 0)
+                SkillMessageInput(text: $draft.body, isEnabled: true, send: send, discoverSkills: discover)
+            }.padding(12).frame(width: 480, height: 420)
+        }
+    }
+
+    /// Mounts the production editor and same-window inline list, exercising selection, dismissal,
+    /// canonical clipboard text and undo without discovering skills on the user's filesystem.
+    @MainActor
+    private static func checkMountedSkillCompletion() async throws {
+        _ = NSApplication.shared
+        let originalPasteboard = (NSPasteboard.general.pasteboardItems ?? []).map { original in
+            let copy = NSPasteboardItem()
+            for type in original.types {
+                if let data = original.data(forType: type) { copy.setData(data, forType: type) }
+            }
+            return copy
+        }
+        defer {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.writeObjects(originalPasteboard)
+        }
+        let mention = "[$review](</fixture/project/.agents/skills/review/SKILL.md#peer-skill=abcdef>)"
+        let project = AgentSkill(name: "review", description: "Review project requirements and design against implementation evidence, verify invariants and identify missing acceptance scenarios", path: "/fixture/project/.agents/skills/review/SKILL.md",
+                                 origin: "example-storefront", isProject: true, mention: mention)
+        let personal = AgentSkill(name: "review", description: "Review personal writing", path: "/fixture/personal/review/SKILL.md",
+                                  origin: "Personal", isProject: false, mention: "[$review](</fixture/personal/review/SKILL.md#peer-skill=123456>)")
+        let spec = AgentSkill(name: "spec-new", description: "Create implementation-ready specifications with detailed requirements and architecture", path: "/fixture/project/spec-new/SKILL.md",
+                              origin: "example-storefront", isProject: true, mention: "[$spec-new](</fixture/project/spec-new/SKILL.md#peer-skill=abcd>)")
+        let descriptionMatch = AgentSkill(name: "feature-development", description: "Use spec-new to plan a feature", path: "/fixture/project/feature/SKILL.md",
+                                          origin: "example-storefront", isProject: true, mention: "[$feature-development](</fixture/project/feature/SKILL.md#peer-skill=abcd>)")
+        let draft = SkillCompletionTestDraft()
+        var body: String { draft.body }
+        var sends = 0
+        var scans = 0
+        let host = NSHostingView(rootView: SkillCompletionTestHost(draft: draft, send: { sends += 1 }, discover: { _ in
+            scans += 1
+            return SkillCatalog(skills: [personal, project, descriptionMatch, spec], diagnostics: [])
+        }))
+        let window = NSWindow(contentRect: NSRect(x: 160, y: 180, width: 480, height: 420),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.title = "Skill completion regression"
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        func findEditor(_ view: NSView) -> SkillComposerTextView? {
+            if let editor = view as? SkillComposerTextView { return editor }
+            for child in view.subviews { if let result = findEditor(child) { return result } }
+            return nil
+        }
+        guard let editor = findEditor(host), let delegate = editor.delegate as? HumanMessageComposer.Coordinator else {
+            throw SkillCompletionCheckError.failed("production skill editor must be mounted")
+        }
+        window.makeFirstResponder(editor)
+        guard scans == 0 else { throw SkillCompletionCheckError.failed("rendering a composer must not discover skills") }
+        func findOptions(_ view: NSView) -> NSView? {
+            if view.identifier?.rawValue == "skill-completion-options" { return view }
+            for child in view.subviews { if let result = findOptions(child) { return result } }
+            return nil
+        }
+        guard let scroll = editor.enclosingScrollView else { throw SkillCompletionCheckError.failed("missing native scroll view") }
+        let beforeField = window.convertToScreen(scroll.convert(scroll.bounds, to: nil))
+        editor.insertText("$rev", replacementRange: NSRange(location: 0, length: 0))
+        for _ in 0..<100 {
+            host.layoutSubtreeIfNeeded()
+            if !delegate.skills.isLoading, findOptions(host) != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard scans == 1, delegate.skills.matches.map(\.path) == [project.path, personal.path],
+              let options = findOptions(host), options.window === window,
+              window.childWindows?.isEmpty != false, window.firstResponder === editor else {
+            throw SkillCompletionCheckError.failed("suggestions must remain inline in the editor's window without taking focus")
+        }
+        let fieldFrame = window.convertToScreen(scroll.convert(scroll.bounds, to: nil))
+        let optionsFrame = window.convertToScreen(options.convert(options.bounds, to: nil))
+        guard optionsFrame.minY >= fieldFrame.maxY - 1, abs(fieldFrame.minY - beforeField.minY) < 1,
+              host.bounds.contains(host.convert(options.bounds, from: options)) else {
+            throw SkillCompletionCheckError.failed("skill suggestions must float above the field without moving the composer")
+        }
+        let capture = host.convert(scroll.bounds, from: scroll).union(host.convert(options.bounds, from: options)).insetBy(dx: -4, dy: -4)
+        if let bitmap = host.bitmapImageRepForCachingDisplay(in: capture) {
+            host.cacheDisplay(in: capture, to: bitmap)
+            let destination = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+                .appendingPathComponent(".build/skill-completion-popup.png")
+            try bitmap.representation(using: .png, properties: [:])?.write(to: destination)
+        }
+        guard delegate.textView(editor, doCommandBy: #selector(NSResponder.moveDown(_:))),
+              delegate.skills.selectedIndex == 1,
+              delegate.textView(editor, doCommandBy: #selector(NSResponder.moveUp(_:))),
+              delegate.skills.selectedIndex == 0,
+              delegate.textView(editor, doCommandBy: #selector(NSResponder.insertNewline(_:))),
+              sends == 0, editor.string == "$review ", body == mention + " ",
+              !delegate.skills.isVisible else {
+            throw SkillCompletionCheckError.failed("completion arrows/Enter must select an exact compact skill without sending")
+        }
+        editor.undoManager?.undo()
+        guard editor.string == "$rev" else { throw SkillCompletionCheckError.failed("skill insertion must be undoable") }
+        editor.undoManager?.redo()
+        guard SkillMentionProjection.source(editor.attributedString()) == mention + " " else {
+            throw SkillCompletionCheckError.failed("redo must retain the exact skill identity")
+        }
+        editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+        editor.insertText("suffix", replacementRange: editor.selectedRange())
+        guard body == mention + " suffix" else { throw SkillCompletionCheckError.failed("typed suffix must not inherit skill identity") }
+        editor.setSelectedRange(NSRange(location: 0, length: 7))
+        editor.copy(nil)
+        guard NSPasteboard.general.string(forType: .string) == mention else {
+            throw SkillCompletionCheckError.failed("copy must preserve origin and digest in canonical Markdown")
+        }
+        // Native commands arrive in separate event groups; this programmatic driver runs them in one turn.
+        while let undo = editor.undoManager, undo.groupingLevel > 0 { undo.endUndoGrouping() }
+        editor.undoManager?.beginUndoGrouping()
+        editor.cut(nil)
+        guard SkillMentionProjection.source(editor.attributedString()) == " suffix" else {
+            throw SkillCompletionCheckError.failed("cut must remove exactly the selected skill")
+        }
+        editor.undoManager?.undo()
+        guard SkillMentionProjection.source(editor.attributedString()) == mention + " suffix" else {
+            throw SkillCompletionCheckError.failed("undoing a cut must restore the selected skill's identity: \(SkillMentionProjection.source(editor.attributedString()))")
+        }
+        editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+        editor.paste(nil)
+        guard SkillMentionProjection.source(editor.attributedString()) == mention + " suffix" + mention else {
+            throw SkillCompletionCheckError.failed("pasted canonical Markdown must project compactly without losing identity")
+        }
+        editor.undoManager?.undo()
+        guard SkillMentionProjection.source(editor.attributedString()) == mention + " suffix" else {
+            throw SkillCompletionCheckError.failed("pasting a skill must be undoable")
+        }
+        let edited = NSMutableAttributedString(attributedString: editor.attributedString())
+        edited.deleteCharacters(in: NSRange(location: 2, length: 1))
+        guard !SkillMentionProjection.source(edited).contains("#peer-skill="),
+              !SkillMentionProjection.isIntactMention(at: 0, in: edited) else {
+            throw SkillCompletionCheckError.failed("partially editing a skill name must dissolve its captured identity")
+        }
+        editor.setSelectedRange(NSRange(location: 0, length: editor.string.utf16.count))
+        editor.insertText("Café 🚀 $spec-", replacementRange: editor.selectedRange())
+        for _ in 0..<100 where delegate.skills.isLoading { try await Task.sleep(for: .milliseconds(10)) }
+        let progressiveScanCount = scans
+        for character in ["n", "e", "w"] {
+            editor.insertText(character, replacementRange: editor.selectedRange())
+            try await Task.sleep(for: .milliseconds(20))
+            host.layoutSubtreeIfNeeded()
+            guard delegate.skills.matches.first?.path == spec.path, delegate.skills.isVisible,
+                  window.firstResponder === editor, window.childWindows?.isEmpty != false,
+                  scans == progressiveScanCount else {
+                throw SkillCompletionCheckError.failed("successive $spec-n/e/w typing must retain the prefix match, catalog and focused inline list")
+            }
+        }
+        guard body == "Café 🚀 $spec-new", editor.string == body,
+              delegate.textView(editor, doCommandBy: #selector(NSResponder.insertTab(_:))),
+              body == "Café 🚀 " + spec.mention + " ", sends == 0, window.firstResponder === editor else {
+            throw SkillCompletionCheckError.failed("progressive Unicode-prefixed typing and Tab selection must preserve text and exact skill identity")
+        }
+        editor.setSelectedRange(NSRange(location: 0, length: editor.string.utf16.count))
+        editor.insertText("$", replacementRange: editor.selectedRange())
+        for _ in 0..<100 where delegate.skills.isLoading { try await Task.sleep(for: .milliseconds(10)) }
+        var dismissedDiscussion = false
+        delegate.dismissDiscussion = { dismissedDiscussion = true }
+        guard delegate.textView(editor, doCommandBy: #selector(NSResponder.cancelOperation(_:))),
+              !delegate.skills.isVisible, !dismissedDiscussion else {
+            throw SkillCompletionCheckError.failed("first Escape must dismiss completion, preserving the discussion")
+        }
+        guard delegate.textView(editor, doCommandBy: #selector(NSResponder.cancelOperation(_:))), dismissedDiscussion else {
+            throw SkillCompletionCheckError.failed("second Escape must retain ordinary discussion dismissal")
+        }
+        print("NATIVE_MOUNTED_SKILL_COMPLETION=PASS")
+    }
+
     @MainActor
     private static func checkPromptSettings(workbench: Workbench) async throws {
         let editor = PromptSettings(workbench: workbench)
@@ -58,6 +297,10 @@ struct ConversationSessionDriver {
 
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.contains("--skills-scrolling-only") {
+            try await SkillCompletionScrollingChecks.run()
+            return
+        }
         guard WorkbenchErrorPresentation.describe(WorkbenchError.Unavailable(message: "Provider unavailable"))
             == "Provider unavailable" else {
             fatalError("native diagnostics must show the core message without generated enum syntax")
@@ -75,6 +318,9 @@ struct ConversationSessionDriver {
         try Data("# Another document\n".utf8).write(to: fixture.appendingPathComponent("spec/other.md"))
         let workbench = try await Workbench(dataDirectory: fixture.appendingPathComponent("state").path)
         checkQuestionLiveness(workbench: workbench)
+        checkSkillCompletion()
+        try await checkMountedSkillCompletion()
+        try await SkillCompletionScrollingChecks.run()
         try await checkPromptSettings(workbench: workbench)
         let specification = try await workbench.openSpecification(path: fixture.appendingPathComponent("spec").path)
         try await checkEmptyDraftLifecycle(workbench: workbench, specificationID: specification.id,
@@ -82,7 +328,19 @@ struct ConversationSessionDriver {
         let draft = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
         let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: AgentSettings(workbench: workbench))
         checkTranscriptInvalidation(session: session)
+        let invalidSkillMention = "[$missing](</missing/SKILL.md#peer-skill=invalid>)"
+        session.body = invalidSkillMention
+        session.submitComposerMessage()
+        try await waitUntil { !session.isPosting && !session.isSaving }
+        guard session.body == invalidSkillMention, session.saved.conversationId == nil,
+              session.messages.isEmpty, session.failure != nil else {
+            fatalError("invalid skill preflight must preserve the unposted draft and report its failure")
+        }
+        session.body = ""
+        try await waitUntil { !session.isSaving }
+        print("NATIVE_SKILL_PREFLIGHT_DRAFT=PASS")
         checkDiscussionOverlay(session: session)
+        await checkOpeningDiscussionReveal(session: session)
         checkMessageScrollRouting()
         let sharedSettings = session.agentSettings
         let secondDraft = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
@@ -597,28 +855,38 @@ struct ConversationSessionDriver {
                 answers: [AgentAnswer(questionId: question.id, answers: ["Second"])],
                 submitted: false, isLive: true, delivery: nil, answerMessageId: nil)
             let session = AgentQuestionSession(workbench: workbench, draft: draft, run: run)
-            guard session.canEdit, session.canSubmit,
+            guard session.canEdit, session.canSubmit, session.showsQuestionForm,
                   session.values[question.id] == ["Second"],
                   session.saved.request.questions[0].options == question.options else {
                 fatalError("live blocking and nonblocking RPC option dialogs must preserve choices and allow submission")
             }
             draft.isLive = false
             session.refresh(draft: draft, run: run)
-            guard !session.canEdit, !session.canSubmit, session.values[question.id] == ["Second"] else {
+            guard !session.canEdit, !session.canSubmit, !session.showsQuestionForm, session.values[question.id] == ["Second"] else {
                 fatalError("resolved provider requests must retain answers without remaining editable")
             }
             draft.isLive = true
+            draft.submitted = true
+            draft.delivery = .queued
             session.refresh(draft: draft, run: run)
-            run.status = .completed
-            session.update(run: run)
-            guard !session.canEdit, !session.canSubmit else {
-                fatalError("terminal turns must disable blocking and nonblocking RPC dialogs")
+            guard !session.showsQuestionForm else { fatalError("submitted answers must immediately hide the form") }
+            draft.submitted = false
+            draft.delivery = nil
+            for status: AgentRunStatus in [.completed, .stopped, .failed, .interrupted] {
+                run.status = .running
+                session.refresh(draft: draft, run: run)
+                guard session.showsQuestionForm else { fatalError("pending live questions must remain visible") }
+                run.status = status
+                session.update(run: run)
+                guard !session.canEdit, !session.canSubmit, !session.showsQuestionForm else {
+                    fatalError("every terminal state must hide blocking and nonblocking question forms")
+                }
             }
             if !blocking {
                 draft.request.isAsyncMessage = true
                 draft.isLive = false
                 let asyncSession = AgentQuestionSession(workbench: workbench, draft: draft, run: run)
-                guard asyncSession.canEdit, asyncSession.canSubmit, asyncSession.postsWithoutAgent else {
+                guard asyncSession.canEdit, asyncSession.canSubmit, asyncSession.postsWithoutAgent, !asyncSession.showsQuestionForm else {
                     fatalError("terminal async message questions must allow posting answers without restarting the agent")
                 }
                 draft.submitted = true
@@ -631,7 +899,36 @@ struct ConversationSessionDriver {
                 }
             }
         }
-        print("SYNC_ASYNC_QUESTION_LIVENESS=PASS")
+        let questions = [question, AgentQuestion(id: "custom", header: "Details", question: "Details?",
+            options: [], isSecret: false, isOther: true)]
+        let request = AgentQuestionRequest(requestId: UUID().uuidString,
+            questions: questions, isBlocking: true, isAsyncMessage: false)
+        let run = AgentRun(runId: UUID().uuidString, conversationId: "fixture", specificationId: "fixture",
+            capturedMessageVersion: 1, contextId: "fixture", status: .waitingForAnswers,
+            requestedModel: "fixture", requestedReasoningEffort: "high", effectiveModel: nil,
+            effectiveReasoningEffort: nil, provisionalText: "", error: nil, questionRequest: nil, capture: .pending)
+        let draft = AgentQuestionDraft(runId: run.runId, request: request, revision: 0,
+            answers: [], submitted: false, isLive: true, delivery: nil, answerMessageId: nil)
+        let pager = AgentQuestionSession(workbench: workbench, draft: draft, run: run)
+        pager.previousQuestion()
+        pager.advanceAnsweredQuestion()
+        guard pager.questionIndex == 0 else { fatalError("empty answers must not advance") }
+        pager.selectOption(questionID: "choice", text: "Second")
+        pager.advanceAnsweredQuestion()
+        guard pager.questionIndex == 1, !pager.canSubmit else { fatalError("option selection must advance without submitting") }
+        pager.setAnswer(questionID: "custom", text: "My details")
+        pager.advanceAnsweredQuestion()
+        pager.nextQuestion()
+        guard pager.questionIndex == 1, pager.canSubmit, !pager.saved.submitted else {
+            fatalError("the last answer must remain available for explicit submission")
+        }
+        pager.previousQuestion()
+        guard pager.questionIndex == 0, pager.values["choice"] == ["Second"],
+              pager.values["custom"] == ["My details"] else { fatalError("navigation must retain all answers") }
+        pager.setAnswer(questionID: "choice", text: "  ")
+        pager.advanceAnsweredQuestion()
+        guard pager.questionIndex == 0 else { fatalError("whitespace must not advance") }
+        print("SYNC_ASYNC_QUESTION_LIVENESS=PASS QUESTION_NAVIGATION=PASS QUESTION_FORM_LIFECYCLE=PASS")
     }
 
     /// Verifies that vertical message wheels reach native scrolling while horizontal/document wheels stay in WebKit.
@@ -663,6 +960,39 @@ struct ConversationSessionDriver {
     private final class ScrollEventProbe: NSScrollView {
         var events = 0
         override func scrollWheel(with event: NSEvent) { events += 1 }
+    }
+
+    /// An initially offscreen native card must measure and request reveal exactly once.
+    @MainActor
+    private static func checkOpeningDiscussionReveal(session: ConversationSession) async {
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 900, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = InlineReaderHost(webView: WKWebView())
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        var heights: [CGFloat] = []
+        host.discussionOverlay.revealOpeningCard = { heights.append($0) }
+        let placement = RenderedDiscussionPlacement(documentX: 80, documentY: 40, width: 700,
+            height: 1400, viewportWidth: 900, scrollX: 0, scrollY: 0)
+        host.discussionOverlay.update(session: session, placement: placement, generation: 1,
+            dismiss: {}, detach: { _ in }, revealAnchor: nil, requestReattachment: nil)
+        host.layoutSubtreeIfNeeded()
+        for _ in 0..<20 {
+            if !heights.isEmpty { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard heights.count == 1, let height = heights.first, height > 0 else {
+            fatalError("an offscreen comment card must report its measured opening height")
+        }
+        host.discussionOverlay.update(session: session, placement: placement, generation: 1,
+            dismiss: {}, detach: { _ in }, revealAnchor: nil, requestReattachment: nil)
+        host.layoutSubtreeIfNeeded()
+        try? await Task.sleep(for: .milliseconds(100))
+        guard heights.count == 1 else { fatalError("ordinary updates must not repeat opening reveal") }
+        print("NATIVE_OFFSCREEN_COMMENT_REVEAL=PASS")
     }
 
     /// Exercises source-attached overlay placement without document reflow.

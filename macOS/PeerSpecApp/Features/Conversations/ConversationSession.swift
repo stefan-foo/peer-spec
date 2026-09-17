@@ -6,7 +6,7 @@ enum ComposerMode: String, CaseIterable, Identifiable {
     case note, discuss, proposeChanges
     var id: Self { self }
     var label: String {
-        switch self { case .note: "Note"; case .discuss: "Ask"; case .proposeChanges: "Agent" }
+        switch self { case .note: "Comment"; case .discuss: "Ask"; case .proposeChanges: "Agent" }
     }
     var sendHelp: String {
         switch self {
@@ -63,6 +63,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     @Published private(set) var mayDiscardPendingAgentAction = false
     private var saveTask: Task<Void, Never>?
     private var submissionTask: Task<Void, Never>?
+    private var skillValidationCancellation: OperationCancellation?
     private var correctionTask: Task<Void, Never>?
     private var reattachmentTask: Task<Bool, Never>?
     private var resolutionTask: Task<Void, Never>?
@@ -359,6 +360,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     /// submission acknowledgement is abandoned while the window is closing.
     func prepareToClose() async -> Bool {
         isClosing = true
+        skillValidationCancellation?.cancel()
         steeringTask?.cancel()
         agent.beginClosingQuestions()
         review.beginClosing()
@@ -375,7 +377,7 @@ final class ConversationSession: ObservableObject, Identifiable {
             && (editingMessage == nil || editingMessage?.body == correctionText)
     }
 
-    func beginClosing() { isClosing = true; steeringTask?.cancel(); agent.beginClosingQuestions(); review.beginClosing() }
+    func beginClosing() { isClosing = true; skillValidationCancellation?.cancel(); steeringTask?.cancel(); agent.beginClosingQuestions(); review.beginClosing() }
     func cancelClose() { isClosing = false; agent.cancelClosingQuestions(); review.cancelClose() }
 
     /// Starts the shared workspace-owned deletion flow after preventing new local mutations.
@@ -446,14 +448,36 @@ final class ConversationSession: ObservableObject, Identifiable {
         postComposerMessage(mode: mode)
     }
 
+    /// Explicit dollar-token interaction requests Rust-owned metadata discovery in this draft's scope.
+    func discoverSkills(cancellation: OperationCancellation) async throws -> SkillCatalog {
+        try await workbench.discoverSkills(specificationId: saved.specificationId, cancellation: cancellation)
+    }
+
     private func postComposerMessage(mode: ComposerMode) {
         isPosting = true
         submissionTask = Task {
             defer {
                 isPosting = false
                 submissionTask = nil
+                skillValidationCancellation = nil
             }
             await saveTask?.value
+            if body.contains("#peer-skill=") {
+                let cancellation = OperationCancellation()
+                skillValidationCancellation = cancellation
+                do {
+                    try await workbench.validateSkillMentions(
+                        specificationId: saved.specificationId, body: body, cancellation: cancellation
+                    )
+                } catch {
+                    failure = "Skill selection could not be validated: \(WorkbenchErrorPresentation.describe(error)). Your draft is retained; select the skill again."
+                    pendingComposerMode = nil
+                    pendingComposerRunID = nil
+                    pendingComposerRefinementID = nil
+                    return
+                }
+            }
+            guard !isClosing else { return }
             await persistInput()
             guard !hasUnsavedInput else { return }
             guard let receipt = await submitHumanMessage() else { return }
@@ -708,7 +732,30 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
     }
 
+    @Published private(set) var isCopyingDiscussion = false
+
+    /// Reads all posted pages from one core snapshot; the pasteboard is changed only after success.
+    func copyDiscussion() {
+        guard let conversationID = saved.conversationId, !isCopyingDiscussion else { return }
+        isCopyingDiscussion = true
+        Task {
+            defer { isCopyingDiscussion = false }
+            do {
+                let markdown = try await workbench.exportDiscussion(conversationId: conversationID)
+                NSPasteboard.general.clearContents()
+                guard NSPasteboard.general.setString(markdown, forType: .string) else {
+                    throw WorkbenchError.Unavailable(message: "The clipboard could not accept this discussion.")
+                }
+            } catch { failure = WorkbenchErrorPresentation.describe(error) }
+        }
+    }
+
+    var activityDidChange: @MainActor () -> Void = {}
+
     private func applyConversation(_ updated: Conversation) {
+        if conversation?.messageVersion != updated.messageVersion || conversation?.resolutionVersion != updated.resolutionVersion {
+            activityDidChange()
+        }
         conversation = updated
         guard title == saved.title else { return }
         saved.title = updated.title
@@ -862,12 +909,13 @@ final class ConversationSession: ObservableObject, Identifiable {
         resolutionTask = Task {
             defer { resolutionTask = nil }
             do {
-                conversation = try await workbench.setConversationResolved(
+                let updated = try await workbench.setConversationResolved(
                     conversationId: observed.id,
                     messageVersion: observed.messageVersion,
                     resolutionVersion: observed.resolutionVersion,
                     resolved: !observed.resolved
                 )
+                applyConversation(updated)
                 failure = nil
             } catch {
                 failure = WorkbenchErrorPresentation.describe(error)

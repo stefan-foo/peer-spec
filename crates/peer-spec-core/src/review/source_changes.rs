@@ -1,6 +1,6 @@
 //! Checked source replacement uses descriptor-relative atomic exchange and a durable journal.
-//! The displaced file is retained at the private staging name: no concurrent bytes are discarded.
-use super::{persistence, types::*};
+//! Displaced files remain private until durable completion permits verified staging cleanup.
+use super::{persistence, staging, types::*};
 use crate::{Cancellation, WorkbenchError, files, storage::Store};
 use rusqlite::params;
 use std::ffi::CString;
@@ -87,6 +87,9 @@ pub(super) fn apply(
         exchanges: Vec::new(),
         status: SourceOperationStatus::Preparing,
         diagnostic: None,
+        staging_directory_identity: None,
+        cleanup_complete: false,
+        cleanup_diagnostic: None,
     };
     for (index, replacement) in proposal.replacements.iter().enumerate() {
         let (parent, _) = parent(&root, &replacement.relative_path)?;
@@ -107,6 +110,7 @@ pub(super) fn apply(
             parent_identity: files::identity(&parent)?,
             stage_name: format!(".peer-spec-apply-{id}-{index}"),
             stage_identity: None,
+            cleaned: false,
         });
     }
     let transaction = rusqlite::Transaction::new_unchecked(
@@ -134,7 +138,8 @@ pub(super) fn apply(
             })?,
         ));
     }
-    finalize(store, proposal, &mut operation)
+    finalize(store, proposal, &mut operation)?;
+    staging::cleanup(store, proposal, &mut operation)
 }
 
 fn apply_prepared(
@@ -143,6 +148,7 @@ fn apply_prepared(
     root: &File,
     operation: &mut SourceOperation,
 ) -> Result<(), WorkbenchError> {
+    let staging = staging::create(store, root, operation)?;
     for index in 0..operation.exchanges.len() {
         let exchange = &operation.exchanges[index];
         let (parent, name) = parent(root, &exchange.relative_path)?;
@@ -155,11 +161,11 @@ fn apply_prepared(
         let mode = source.metadata()?.permissions().mode() & 0o777;
         let stage_name = CString::new(exchange.stage_name.as_str())
             .map_err(|_| WorkbenchError::InvalidInput("Invalid staging name.".into()))?;
-        // SAFETY: the held parent descriptor and NUL-terminated private name remain live. O_EXCL
+        // SAFETY: the held staging descriptor and NUL-terminated private name remain live. O_EXCL
         // refuses collisions; a successful descriptor has exactly one File owner.
         let fd = unsafe {
             libc::openat(
-                parent.as_raw_fd(),
+                staging.as_raw_fd(),
                 stage_name.as_ptr(),
                 libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
                 mode,
@@ -175,7 +181,7 @@ fn apply_prepared(
         )?)?;
         stage.set_permissions(std::fs::Permissions::from_mode(mode))?;
         stage.sync_all()?;
-        parent.sync_all()?;
+        staging.sync_all()?;
         operation.exchanges[index].stage_identity = Some(files::identity(&stage)?);
         persistence::save_operation(store, operation)?;
     }
@@ -187,6 +193,7 @@ fn apply_prepared(
     for index in 0..operation.exchanges.len() {
         let exchange = &operation.exchanges[index];
         let replacement = &proposal.replacements[index];
+        let staging = staging::directory(root, operation)?;
         files::open_root(
             Path::new(&operation.root_path),
             Some(&proposal.root_identity),
@@ -209,7 +216,7 @@ fn apply_prepared(
             WorkbenchError::RecoveryRequired("Source staging identity was not journalled.".into())
         })?;
         require_file(
-            &parent,
+            &staging,
             &exchange.stage_name,
             stage_identity,
             &replacement.after_digest,
@@ -220,7 +227,7 @@ fn apply_prepared(
                 hook();
             }
         });
-        exchange_names(&parent, &name, &exchange.stage_name)?;
+        exchange_names(&parent, &name, &staging, &exchange.stage_name)?;
         #[cfg(test)]
         AFTER_EXCHANGE.with(|hook| {
             if let Some(hook) = hook.borrow_mut().take() {
@@ -228,9 +235,10 @@ fn apply_prepared(
             }
         });
         parent.sync_all()?;
+        staging.sync_all()?;
         // Exchange retains a racing editor's displaced file. Never unlink or blindly swap it back.
         require_file(
-            &parent,
+            &staging,
             &exchange.stage_name,
             &before.identity,
             &replacement.before_digest,
@@ -239,7 +247,7 @@ fn apply_prepared(
     }
     require_after(proposal, root, operation)
 }
-fn require_file(
+pub(super) fn require_file(
     parent: &File,
     name: &str,
     identity: &str,
@@ -307,8 +315,9 @@ fn require_after(
             .ok_or_else(|| {
                 WorkbenchError::RecoveryRequired("Missing displaced source evidence.".into())
             })?;
+        let staging = staging::directory(root, operation)?;
         require_file(
-            &parent,
+            &staging,
             &exchange.stage_name,
             &before.identity,
             &replacement.before_digest,
@@ -322,18 +331,23 @@ fn require_after(
     Ok(())
 }
 /// macOS atomic exchange preserves both names and their bytes, including an external race.
-fn exchange_names(parent: &File, source: &str, stage: &str) -> Result<(), WorkbenchError> {
+fn exchange_names(
+    parent: &File,
+    source: &str,
+    staging: &File,
+    stage: &str,
+) -> Result<(), WorkbenchError> {
     let source = CString::new(source)
         .map_err(|_| WorkbenchError::InvalidInput("Invalid source name.".into()))?;
     let stage = CString::new(stage)
         .map_err(|_| WorkbenchError::InvalidInput("Invalid stage name.".into()))?;
     #[cfg(target_os = "macos")]
-    // SAFETY: both names are NUL terminated and relative to the same held directory descriptor.
+    // SAFETY: both single-component names are relative to held, verified directory descriptors.
     let result = unsafe {
         libc::renameatx_np(
             parent.as_raw_fd(),
             source.as_ptr(),
-            parent.as_raw_fd(),
+            staging.as_raw_fd(),
             stage.as_ptr(),
             libc::RENAME_SWAP,
         )
@@ -344,7 +358,7 @@ fn exchange_names(parent: &File, source: &str, stage: &str) -> Result<(), Workbe
         libc::renameat2(
             parent.as_raw_fd(),
             source.as_ptr(),
-            parent.as_raw_fd(),
+            staging.as_raw_fd(),
             stage.as_ptr(),
             libc::RENAME_EXCHANGE,
         )
@@ -398,7 +412,7 @@ pub(super) fn recover(store: &Store, specification_id: Option<&str>) -> Result<(
             }
         }
     }
-    Ok(())
+    staging::resume_cleanup(store, specification_id)
 }
 fn observe_recovery(
     store: &Store,
@@ -421,7 +435,7 @@ fn observe_recovery(
         return finalize(store, proposal, operation);
     }
     if stable_inventory(&root)? == proposal.inventory {
-        // No canonical replacement is present. Staging files remain retained for explicit reclamation.
+        // No canonical replacement is present. Only verified redundant stages can be reclaimed.
         let transaction = store.connection.unchecked_transaction()?;
         operation.status = SourceOperationStatus::Failed;
         operation.diagnostic=Some("The complete original inventory remains unchanged. This attempt applied no source result; request a new proposal version before retrying.".into());

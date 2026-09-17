@@ -1,12 +1,10 @@
 //! Bounded source comparisons shared by core state reconciliation and native presentation.
-use similar::{Algorithm, ChangeTag, TextDiff, TextDiffConfig};
-use std::time::Instant;
+use similar::{Algorithm, ChangeTag, TextDiff};
+use std::time::{Duration, Instant};
 
-/// Maximum source lines on either side of a proposal comparison.
-pub const MAX_PROPOSAL_DIFF_LINES: usize = 2_000;
-/// Maximum UTF-8 bytes on either side of a proposal comparison.
-pub const MAX_PROPOSAL_DIFF_BYTES: usize = 1_000_000;
-const MAX_PROPOSAL_DIFF_COMPARISONS: usize = 1_000_000;
+/// Maximum UTF-8 bytes per side, matching the editable document boundary.
+pub const MAX_PROPOSAL_DIFF_BYTES: usize = crate::files::TEXT_LIMIT as usize;
+const PROPOSAL_DIFF_BUDGET: Duration = Duration::from_millis(250);
 
 /// Semantic state of one line emitted by a proposal comparison.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,27 +40,20 @@ pub struct ProposalDiffOutput {
 }
 
 /// Computes a byte-sensitive line comparison without granting source-write authority.
+/// The matching deadline may produce broader replacement blocks, never partial source.
+/// Tokenization and row materialization remain bounded by the document byte limit.
 pub fn proposal_diff(before: &str, after: &str) -> ProposalDiffOutput {
+    proposal_diff_with_deadline(before, after, Instant::now() + PROPOSAL_DIFF_BUDGET)
+}
+
+fn proposal_diff_with_deadline(before: &str, after: &str, deadline: Instant) -> ProposalDiffOutput {
     if before.len() > MAX_PROPOSAL_DIFF_BYTES || after.len() > MAX_PROPOSAL_DIFF_BYTES {
         return refused(
-            "This change exceeds the 1 MB diff limit. Review the exact Before and After source instead.",
+            "A file exceeds the 2 MiB (2,097,152 UTF-8 bytes) document limit. Review the exact Before and After source instead.",
         );
     }
 
-    let before_lines = line_count(before);
-    let after_lines = line_count(after);
-    if before_lines > MAX_PROPOSAL_DIFF_LINES || after_lines > MAX_PROPOSAL_DIFF_LINES {
-        return refused(
-            "This change exceeds the 2,000-line diff limit. Review the exact Before and After source instead.",
-        );
-    }
-    if before_lines.saturating_mul(after_lines) > MAX_PROPOSAL_DIFF_COMPARISONS {
-        return refused(
-            "This comparison exceeds the diff work limit. Review the exact Before and After source instead.",
-        );
-    }
-
-    let rows = configured_line_diff(before, after)
+    let rows = line_diff_with_deadline(before, after, deadline)
         .iter_all_changes()
         .map(|change| {
             let (source, line_ending) = split_line(change.value());
@@ -92,27 +83,10 @@ pub(crate) fn line_diff_with_deadline<'old, 'new>(
     new: &'new str,
     deadline: Instant,
 ) -> TextDiff<'old, 'new, str> {
-    let mut configuration = line_diff_configuration();
-    configuration.deadline(deadline);
-    configuration.diff_lines(old, new)
-}
-
-fn configured_line_diff<'old, 'new>(old: &'old str, new: &'new str) -> TextDiff<'old, 'new, str> {
-    line_diff_configuration().diff_lines(old, new)
-}
-
-fn line_diff_configuration() -> TextDiffConfig {
-    let mut configuration = TextDiff::configure();
-    configuration.algorithm(Algorithm::Patience);
-    configuration
-}
-
-fn line_count(source: &str) -> usize {
-    if source.is_empty() {
-        0
-    } else {
-        source.split_inclusive('\n').count()
-    }
+    TextDiff::configure()
+        .algorithm(Algorithm::Patience)
+        .deadline(deadline)
+        .diff_lines(old, new)
 }
 
 fn split_line(line: &str) -> (&str, ProposalDiffLineEnding) {
@@ -156,16 +130,75 @@ mod tests {
     }
 
     #[test]
-    fn proposal_diff_retains_limits_before_library_work() {
-        let oversized = "line\n".repeat(MAX_PROPOSAL_DIFF_LINES + 1);
-        let output = proposal_diff(&oversized, "");
-        assert!(output.rows.is_none());
-        assert!(output.diagnostic.unwrap().contains("2,000-line"));
+    fn large_proposal_preserves_separated_edits_and_line_numbers() {
+        let before = (1..=6_000)
+            .map(|i| format!("line {i}\n"))
+            .collect::<String>();
+        let after = before
+            .replace("line 30\n", "revised 30\n")
+            .replace("line 5500\n", "revised 5500\n");
+        let rows = proposal_diff(&before, &after).rows.expect("large diff");
+        assert_eq!(reconstruct(&rows, true), before.as_bytes());
+        assert_eq!(reconstruct(&rows, false), after.as_bytes());
+        let changes = rows
+            .iter()
+            .filter(|row| row.kind != ProposalDiffRowKind::Context)
+            .collect::<Vec<_>>();
+        assert_eq!(changes.len(), 4);
+        assert_eq!(changes[0].before_line_number, Some(30));
+        assert_eq!(changes[1].after_line_number, Some(30));
+        assert_eq!(changes[2].before_line_number, Some(5_500));
+        assert_eq!(changes[3].after_line_number, Some(5_500));
+    }
 
-        let costly = "line\n".repeat(1_001);
-        let output = proposal_diff(&costly, &costly);
-        assert!(output.rows.is_none());
-        assert!(output.diagnostic.unwrap().contains("work limit"));
+    #[test]
+    fn large_unchanged_inserted_deleted_and_rewritten_sources_remain_complete() {
+        let before = "repeated\r\n".repeat(3_000);
+        let rewritten = "replacement\n".repeat(3_000) + "final without newline";
+        for (old, new) in [
+            (before.as_str(), before.as_str()),
+            ("", before.as_str()),
+            (before.as_str(), ""),
+            (before.as_str(), rewritten.as_str()),
+        ] {
+            let rows = proposal_diff(old, new).rows.expect("complete diff");
+            assert_eq!(reconstruct(&rows, true), old.as_bytes());
+            assert_eq!(reconstruct(&rows, false), new.as_bytes());
+            if old == new {
+                assert!(
+                    rows.iter()
+                        .all(|row| row.kind == ProposalDiffRowKind::Context)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn proposal_diff_supports_the_full_document_byte_limit() {
+        let before = "é".repeat(MAX_PROPOSAL_DIFF_BYTES / 2);
+        let after = format!("{}ab", &before[..before.len() - 2]);
+        let rows = proposal_diff(&before, &after).rows.expect("2 MiB diff");
+        assert_eq!(reconstruct(&rows, true), before.as_bytes());
+        assert_eq!(reconstruct(&rows, false), after.as_bytes());
+
+        let oversized = before + "x";
+        for (old, new) in [(oversized.as_str(), ""), ("", oversized.as_str())] {
+            let output = proposal_diff(old, new);
+            assert!(output.rows.is_none());
+            assert!(output.diagnostic.unwrap().contains("2,097,152 UTF-8 bytes"));
+        }
+    }
+
+    #[test]
+    fn expired_matching_deadline_preserves_every_source_byte() {
+        let before = "a\r\nb\nCafe\u{301}\n".repeat(3_000) + "old tail";
+        let after = "b\na\r\nCafé\n".repeat(3_000) + "new tail\n";
+        let output =
+            proposal_diff_with_deadline(&before, &after, Instant::now() - Duration::from_secs(1));
+        assert!(output.diagnostic.is_none());
+        let rows = output.rows.expect("complete diff after deadline");
+        assert_eq!(reconstruct(&rows, true), before.as_bytes());
+        assert_eq!(reconstruct(&rows, false), after.as_bytes());
     }
 
     fn reconstruct(rows: &[ProposalDiffRow], before: bool) -> Vec<u8> {

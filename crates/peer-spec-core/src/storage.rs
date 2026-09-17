@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 const SCHEMA: &str = "
 CREATE TABLE projects (
     id TEXT PRIMARY KEY, identity TEXT NOT NULL UNIQUE, path TEXT NOT NULL,
@@ -18,7 +18,7 @@ CREATE TABLE projects (
 CREATE TABLE specifications (
     id TEXT PRIMARY KEY, identity TEXT NOT NULL UNIQUE,
     project_id TEXT REFERENCES projects(id), path TEXT NOT NULL,
-    title TEXT NOT NULL, relative_path TEXT NOT NULL, available INTEGER NOT NULL
+    title TEXT NOT NULL, relative_path TEXT NOT NULL, available INTEGER NOT NULL, modified_at INTEGER, last_activity_at TEXT
 );
 CREATE INDEX specifications_project ON specifications(project_id);
 CREATE INDEX specifications_path ON specifications(path);
@@ -31,6 +31,17 @@ CREATE TABLE creation_operations (
     state TEXT NOT NULL, parents TEXT NOT NULL,
     title TEXT, readme_digest TEXT
 );";
+
+// Activity is independent of file time and does not include reading or unposted draft saves.
+const ACTIVITY_TRIGGERS: &str = "
+CREATE TRIGGER specification_message_activity AFTER INSERT ON message_versions BEGIN
+    UPDATE specifications SET last_activity_at=MAX(COALESCE(last_activity_at,NEW.recorded_at),NEW.recorded_at)
+    WHERE id=(SELECT c.specification_id FROM conversations c JOIN messages m ON m.conversation_id=c.id WHERE m.id=NEW.message_id);
+END;
+CREATE TRIGGER specification_resolution_activity AFTER INSERT ON resolution_events BEGIN
+    UPDATE specifications SET last_activity_at=MAX(COALESCE(last_activity_at,NEW.recorded_at),NEW.recorded_at)
+    WHERE id=(SELECT specification_id FROM conversations WHERE id=NEW.conversation_id);
+END;";
 
 /// One serialized writer, owned by the workbench; each connection configures durability explicitly.
 pub(crate) struct Store {
@@ -49,6 +60,7 @@ impl Store {
                 && version != 1
                 && version != 2
                 && version != 3
+                && version != 4
                 && version != SCHEMA_VERSION
             {
                 return Err(WorkbenchError::Storage(
@@ -58,7 +70,12 @@ impl Store {
         }
         let connection = Connection::open(&database)?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version != 0 && version != 1 && version != 2 && version != 3 && version != SCHEMA_VERSION
+        if version != 0
+            && version != 1
+            && version != 2
+            && version != 3
+            && version != 4
+            && version != SCHEMA_VERSION
         {
             return Err(WorkbenchError::Storage(
                 "This local Peer Spec state predates the current development schema. Delete the data directory to start with fresh local state.".into(),
@@ -82,6 +99,7 @@ impl Store {
             crate::agent::install_schema(&connection)?;
             connection.execute_batch(crate::review::SCHEMA)?;
             connection.execute_batch(crate::conversations::deletion::SCHEMA)?;
+            connection.execute_batch(ACTIVITY_TRIGGERS)?;
             connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             connection.execute_batch("COMMIT;")?;
         }
@@ -103,6 +121,16 @@ impl Store {
             transaction.execute_batch(
                 "ALTER TABLE conversations ADD COLUMN title_origin TEXT NOT NULL DEFAULT 'user' CHECK(title_origin IN ('fallback','provider','user'));",
             )?;
+            transaction.pragma_update(None, "user_version", 4)?;
+            transaction.commit()?;
+        }
+        if (1..=4).contains(&version) {
+            let transaction = connection.unchecked_transaction()?;
+            transaction.execute_batch("ALTER TABLE specifications ADD COLUMN modified_at INTEGER; ALTER TABLE specifications ADD COLUMN last_activity_at TEXT;")?;
+            transaction.execute_batch("UPDATE specifications SET last_activity_at=(SELECT MAX(recorded_at) FROM (
+                SELECT v.recorded_at FROM conversations c JOIN messages m ON m.conversation_id=c.id JOIN message_versions v ON v.message_id=m.id WHERE c.specification_id=specifications.id
+                UNION ALL SELECT r.recorded_at FROM conversations c JOIN resolution_events r ON r.conversation_id=c.id WHERE c.specification_id=specifications.id));")?;
+            transaction.execute_batch(ACTIVITY_TRIGGERS)?;
             transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             transaction.commit()?;
         }
@@ -160,7 +188,7 @@ impl Store {
             });
         }
         let mut query = self.connection.prepare(
-            "SELECT id,project_id,title,path,relative_path,available FROM specifications",
+            "SELECT id,project_id,title,path,relative_path,available,modified_at,last_activity_at FROM specifications",
         )?;
         let rows = query.query_map([], |r| {
             Ok(SpecificationRow {
@@ -170,6 +198,8 @@ impl Store {
                 path: r.get(3)?,
                 relative_path: r.get(4)?,
                 available: r.get(5)?,
+                modified_at: r.get(6)?,
+                last_activity_at: r.get(7)?,
             })
         })?;
         for row in rows {
@@ -195,6 +225,23 @@ impl Store {
         crate::catalog::sort_specs(&mut catalog.standalone_specs);
         Ok(catalog)
     }
+    pub fn refresh_activity(&self, catalog: &mut CatalogSnapshot) -> Result<(), WorkbenchError> {
+        let mut query = self.connection.prepare(
+            "SELECT id,last_activity_at FROM specifications WHERE last_activity_at IS NOT NULL",
+        )?;
+        let rows = query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let activity = rows.collect::<Result<std::collections::HashMap<_, _>, _>>()?;
+        for row in catalog
+            .projects
+            .iter_mut()
+            .flat_map(|p| &mut p.specifications)
+            .chain(&mut catalog.standalone_specs)
+        {
+            row.last_activity_at = activity.get(&row.id).cloned();
+        }
+        Ok(())
+    }
+
     pub fn project_identity(&self, id: &str) -> Result<String, WorkbenchError> {
         self.connection
             .query_row("SELECT identity FROM projects WHERE id=?", [id], |r| {

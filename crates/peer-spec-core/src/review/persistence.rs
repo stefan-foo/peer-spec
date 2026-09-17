@@ -61,7 +61,10 @@ pub(super) fn load(store: &Store, id: &str) -> Result<Proposal, WorkbenchError> 
     proposal.summary.status = serde_json::from_str(&record.2)?;
     if let Some(operation) = operation(store, id)? {
         proposal.summary.operation_status = Some(operation.status);
-        proposal.summary.diagnostic = operation.diagnostic;
+        proposal.summary.diagnostic = match (operation.diagnostic, operation.cleanup_diagnostic) {
+            (Some(source), Some(cleanup)) => Some(format!("{source} {cleanup}")),
+            (source, cleanup) => source.or(cleanup),
+        };
     }
     Ok(proposal)
 }

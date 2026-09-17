@@ -16,7 +16,7 @@ pub(super) fn locate(
 ) -> Result<Utf8Range, UnattachedReason> {
     let candidates = occurrences(current, &anchor.selected_source, MAX_CANDIDATES + 1);
     if candidates.is_empty() {
-        return Err(UnattachedReason::RemovedContent);
+        return super::edited::locate(anchor, original, current);
     }
     if candidates.len() > MAX_CANDIDATES {
         return Err(UnattachedReason::RelocationLimit);

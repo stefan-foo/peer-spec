@@ -219,7 +219,7 @@ fn title_origin_upgrade_preserves_existing_conversation_names() {
 
     let database = fixture.database();
     database
-        .execute_batch("ALTER TABLE conversations DROP COLUMN title_origin; PRAGMA user_version=3;")
+        .execute_batch("ALTER TABLE conversations DROP COLUMN title_origin; ALTER TABLE specifications DROP COLUMN modified_at; DROP TRIGGER specification_message_activity; DROP TRIGGER specification_resolution_activity; ALTER TABLE specifications DROP COLUMN last_activity_at; PRAGMA user_version=3;")
         .unwrap();
     drop(database);
 
@@ -245,7 +245,7 @@ fn title_origin_upgrade_preserves_existing_conversation_names() {
         .connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
 }
 
 #[test]
