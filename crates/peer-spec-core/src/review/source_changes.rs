@@ -1,6 +1,6 @@
 //! Checked source replacement uses descriptor-relative atomic exchange and a durable journal.
 //! Displaced files remain private until durable completion permits verified staging cleanup.
-use super::{persistence, staging, types::*};
+use super::{persistence, preview, staging, types::*};
 use crate::{Cancellation, WorkbenchError, files, storage::Store};
 use rusqlite::params;
 use std::ffi::CString;
@@ -68,15 +68,10 @@ pub(super) fn apply(
     root_path: &str,
 ) -> Result<(), WorkbenchError> {
     let root = files::open_root(Path::new(root_path), Some(&proposal.root_identity))?;
-    let current = stable_inventory(&root)?;
-    if current != proposal.inventory {
-        retain_conflict(store, proposal, &root, &current)?;
-        persistence::set_status(
-            store,
-            &proposal.summary.proposal_id,
-            ProposalStatus::Conflicted,
-        )?;
-        return Err(WorkbenchError::Conflict("The source inventory changed after the agent capture. Current source and retained before/proposed bytes require fresh review.".into()));
+    if preview::target_inventory(&root, proposal)? != proposal.inventory {
+        return Err(WorkbenchError::Conflict(
+            "An affected file changed after review. Refresh the suggestion.".into(),
+        ));
     }
     let id = uuid::Uuid::new_v4().to_string();
     let mut operation = SourceOperation {
@@ -90,6 +85,10 @@ pub(super) fn apply(
         staging_directory_identity: None,
         cleanup_complete: false,
         cleanup_diagnostic: None,
+        application: Some(SourceApplication {
+            inventory: proposal.inventory.clone(),
+            replacements: proposal.replacements.clone(),
+        }),
     };
     for (index, replacement) in proposal.replacements.iter().enumerate() {
         let (parent, _) = parent(&root, &replacement.relative_path)?;
@@ -119,6 +118,18 @@ pub(super) fn apply(
     )?;
     crate::conversations::deletion::require_live(&transaction, &proposal.summary.conversation_id)?;
     super::require_no_reservation(store, &operation.specification_id)?;
+    // Another workbench may have posted a continuation while this preview was prepared.
+    // Decide eligibility under the same writer transaction that acquires source authority.
+    let current = persistence::load(store, &proposal.summary.proposal_id)?;
+    if !matches!(
+        current.summary.status,
+        ProposalStatus::Pending | ProposalStatus::Conflicted
+    ) || current.summary.operation_status.is_some()
+    {
+        return Err(WorkbenchError::Conflict(
+            "This suggestion is no longer available for acceptance.".into(),
+        ));
+    }
     transaction.execute("INSERT INTO source_operations(id,proposal_id,specification_id,journal) VALUES(?1,?2,?3,?4)",params![operation.id,operation.proposal_id,operation.specification_id,serde_json::to_string(&operation)?])?;
     transaction.execute(
         "INSERT INTO source_reservations(specification_id,operation_id) VALUES(?1,?2)",
@@ -185,7 +196,7 @@ fn apply_prepared(
         operation.exchanges[index].stage_identity = Some(files::identity(&stage)?);
         persistence::save_operation(store, operation)?;
     }
-    if stable_inventory(root)? != proposal.inventory {
+    if operation_inventory(root, proposal, operation)? != proposal.inventory {
         return Err(WorkbenchError::Conflict(
             "Source changed during proposal preparation.".into(),
         ));
@@ -323,9 +334,9 @@ fn require_after(
             &replacement.before_digest,
         )?;
     }
-    if stable_inventory(root)? != expected {
+    if operation_inventory(root, proposal, operation)? != expected {
         return Err(WorkbenchError::Conflict(
-            "Current source is not the journalled complete after inventory.".into(),
+            "An affected file differs from the journalled after state.".into(),
         ));
     }
     Ok(())
@@ -392,7 +403,7 @@ fn finalize(
 }
 
 pub(super) fn recover(store: &Store, specification_id: Option<&str>) -> Result<(), WorkbenchError> {
-    let mut query=store.connection.prepare("SELECT o.proposal_id FROM source_reservations r JOIN source_operations o ON o.id=r.operation_id WHERE (?1 IS NULL OR o.specification_id=?1)")?;
+    let mut query = store.connection.prepare("SELECT o.proposal_id FROM source_reservations r JOIN source_operations o ON o.id=r.operation_id WHERE (?1 IS NULL OR o.specification_id=?1)")?;
     let ids = query
         .query_map([specification_id], |r| r.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
@@ -401,6 +412,7 @@ pub(super) fn recover(store: &Store, specification_id: Option<&str>) -> Result<(
         let mut operation = persistence::operation(store, &id)?.ok_or_else(|| {
             WorkbenchError::RecoveryRequired("A source reservation lost its journal.".into())
         })?;
+        let proposal = operation.application_proposal(&proposal);
         match observe_recovery(store, &proposal, &mut operation) {
             Ok(()) => {}
             Err(error) => {
@@ -434,11 +446,11 @@ fn observe_recovery(
     if require_after(proposal, &root, operation).is_ok() {
         return finalize(store, proposal, operation);
     }
-    if stable_inventory(&root)? == proposal.inventory {
+    if operation_inventory(&root, proposal, operation)? == proposal.inventory {
         // No canonical replacement is present. Only verified redundant stages can be reclaimed.
         let transaction = store.connection.unchecked_transaction()?;
         operation.status = SourceOperationStatus::Failed;
-        operation.diagnostic=Some("The complete original inventory remains unchanged. This attempt applied no source result; request a new proposal version before retrying.".into());
+        operation.diagnostic = Some("The journalled original files remain unchanged. This attempt applied no source result; request a new proposal version before retrying.".into());
         persistence::save_operation(store, operation)?;
         persistence::set_status(
             store,
@@ -498,4 +510,31 @@ fn retain_conflict(
         ],
     )?;
     Ok(())
+}
+
+/// Legacy operations retain their full-inventory checks; new operations own only affected files.
+fn operation_inventory(
+    root: &File,
+    proposal: &Proposal,
+    operation: &SourceOperation,
+) -> Result<Vec<SourceEntry>, WorkbenchError> {
+    if operation.application.is_some() {
+        preview::target_inventory(root, proposal)
+    } else {
+        stable_inventory(root)
+    }
+}
+
+pub(super) fn record_conflict(
+    store: &Store,
+    proposal: &Proposal,
+    root_path: &str,
+) -> Result<(), WorkbenchError> {
+    let root = files::open_root(Path::new(root_path), Some(&proposal.root_identity))?;
+    retain_conflict(store, proposal, &root, &stable_inventory(&root)?)?;
+    persistence::set_status(
+        store,
+        &proposal.summary.proposal_id,
+        ProposalStatus::Conflicted,
+    )
 }

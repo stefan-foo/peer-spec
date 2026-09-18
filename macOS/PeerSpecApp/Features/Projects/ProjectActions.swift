@@ -87,3 +87,44 @@ struct RenameProjectSheet: View {
         .onAppear { isNameFocused = true }
     }
 }
+
+/// Edits a persistent display name through the main-actor workbench model.
+struct RenameSpecificationSheet: View {
+    @ObservedObject var model: WorkbenchViewModel
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var isNameFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Rename specification").font(.title2.bold())
+            TextField("Name", text: Binding(
+                get: { model.renameSpecificationDraft?.title ?? "" },
+                set: { model.renameSpecificationDraft?.title = $0 }
+            ))
+            .textFieldStyle(.roundedBorder)
+            .focused($isNameFocused)
+            .disabled(model.isRenamingSpecification)
+            .accessibilityIdentifier("rename-specification-label")
+            if let failure = model.renameSpecificationFailure {
+                Label(failure, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red).textSelection(.enabled)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(model.isRenamingSpecification)
+                Button("Rename") { Task { await model.renameSpecification() } }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.isRenamingSpecification || model.renameSpecificationDraft?.title
+                        .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false)
+                    .accessibilityIdentifier("rename-specification-submit")
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .interactiveDismissDisabled(model.isRenamingSpecification)
+        .onAppear { isNameFocused = true }
+    }
+}

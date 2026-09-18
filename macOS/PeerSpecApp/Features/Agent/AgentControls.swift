@@ -1,13 +1,14 @@
 import SwiftUI
 
 /// Native model and reasoning menus sit beside the actions that use their selected values.
-/// Selecting an option changes shared composer state; admission persists the exact configuration.
+/// Selecting an option autosaves this discussion’s choices without changing provider defaults.
 struct AgentControls: View {
+    @ObservedObject var session: ConversationSession
     @ObservedObject var settings: AgentSettings
     @ObservedObject var presentation: AgentRunPresentation
 
     private var modelName: String {
-        settings.selectedModel?.displayName ?? (settings.modelID.isEmpty ? "Choose model" : settings.modelID)
+        session.selectedModel?.displayName ?? (session.modelID.isEmpty ? "Choose model" : session.modelID)
     }
     private var isBusy: Bool { settings.isDiscovering || settings.isConfiguring || presentation.hasActiveRun }
     var body: some View {
@@ -21,7 +22,7 @@ struct AgentControls: View {
                 .disabled(isBusy)
             } else {
                 Menu {
-                    Picker("Model", selection: Binding(get: { settings.modelID }, set: { settings.selectModel($0) })) {
+                    Picker("Model", selection: Binding(get: { session.modelID }, set: { session.selectModel($0) })) {
                         ForEach(settings.setup?.models ?? [], id: \.id) { model in
                             Text(model.displayName).tag(model.id)
                         }
@@ -40,20 +41,20 @@ struct AgentControls: View {
                 .accessibilityIdentifier("codex-model-picker")
                 .disabled(isBusy)
 
-                if settings.selectedModel != nil {
+                if session.selectedModel != nil {
                     Menu {
-                        Picker("Reasoning", selection: $settings.reasoningEffort) {
-                            ForEach(settings.supportedEfforts, id: \.self) { effort in
+                        Picker("Reasoning", selection: Binding(get: { session.reasoningEffort }, set: { session.selectReasoningEffort($0) })) {
+                            ForEach(session.supportedEfforts, id: \.self) { effort in
                                 Text(effort.capitalized).tag(effort)
                             }
                         }.pickerStyle(.inline)
                     } label: {
-                        Text(settings.reasoningEffort.isEmpty ? "Reasoning" : settings.reasoningEffort.capitalized)
+                        Text(session.reasoningEffort.isEmpty ? "Reasoning" : session.reasoningEffort.capitalized)
                     }
                     .fixedSize()
                     .help("Choose reasoning effort")
                     .accessibilityLabel("Reasoning effort")
-                    .accessibilityValue(settings.reasoningEffort)
+                    .accessibilityValue(session.reasoningEffort)
                     .accessibilityIdentifier("codex-reasoning-picker")
                     .disabled(isBusy)
                 }

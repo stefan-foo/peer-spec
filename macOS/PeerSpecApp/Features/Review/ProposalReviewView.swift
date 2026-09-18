@@ -19,44 +19,6 @@ extension ProposalStatus {
     }
 }
 
-/// Small thread-local entry points open immutable versions without granting file writes.
-struct DiscussionProposals: View {
-    @ObservedObject var review: ProposalReviewSession
-
-    var body: some View {
-        if !review.proposals.isEmpty {
-            ScrollView {
-                VStack(spacing: 4) {
-                    ForEach(review.proposals, id: \.proposalId) { proposal in
-                        Button { review.show(proposal) } label: {
-                            HStack {
-                                Image(systemName: "doc.text.magnifyingglass")
-                                Text(proposal.affectedPaths.count == 1 ? proposal.affectedPaths[0] : "\(proposal.affectedPaths.count) files")
-                                    .lineLimit(1).truncationMode(.middle)
-                                Spacer()
-                                Label(proposal.status.label, systemImage: proposal.status.symbol).font(.caption)
-                                Image(systemName: "arrow.up.forward")
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .help("Review this version’s additions and removals")
-                        .disabled(review.isClosing || review.isDeciding)
-                    }
-                    if review.hasMore {
-                        Button { review.nextPage() } label: {
-                            Label("More versions", systemImage: "ellipsis").labelStyle(.iconOnly)
-                        }.help("Load older proposal versions")
-                    }
-                }
-            }
-            .frame(height: min(110, CGFloat(review.proposals.count * 30 + (review.hasMore ? 28 : 0))))
-        }
-        if let failure = review.failure, review.detail == nil {
-            Text(failure).font(.caption).foregroundStyle(.red).textSelection(.enabled)
-        }
-    }
-}
-
 /// Display modes never change the immutable source passed to a review decision.
 private enum ProposalDisplay: String, CaseIterable {
     case changes = "Changes"
@@ -121,17 +83,18 @@ struct ProposalReviewView: View {
                     Label(diagnostic, systemImage: "exclamationmark.triangle")
                         .font(.callout).foregroundStyle(.orange).textSelection(.enabled)
                 }
+                ProposalSourceNotice(detail: detail)
                 HStack {
                     if session.isDeciding { ProgressView().controlSize(.small) }
                     Spacer()
                     if detail.summary.status == .pending || detail.summary.status == .conflicted {
                         Button { session.decide(accept: false) } label: { Label("Reject", systemImage: "xmark") }
                             .disabled(session.isDeciding || session.isClosing || requiresRecovery(detail.summary))
-                    }
-                    if detail.summary.status == .pending {
+                        Button("Refresh") { session.refresh(detail.summary) }
+                            .disabled(session.isDeciding || session.isClosing || requiresRecovery(detail.summary))
                         Button { session.decide(accept: true) } label: { Label("Accept", systemImage: "checkmark") }
                             .buttonStyle(.borderedProminent)
-                            .disabled(session.isDeciding || session.isClosing)
+                            .disabled(session.isDeciding || session.isClosing || detail.acceptanceDigest == nil || requiresRecovery(detail.summary))
                     }
                 }
             }

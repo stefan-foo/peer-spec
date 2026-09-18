@@ -280,3 +280,12 @@ These bounded tasks implement the authorized M2 behavior while the remaining nat
 - [x] Export read-only indexed discussion files with integrity digests and advertise their current locator without injecting other discussion bodies; retain current-thread continuity and source permissions.
 - [x] Verify a global Agent request reads comments on demand and returns an existing-file multi-file proposal; verify exact Accept, unchanged source before acceptance, unresolved status and exclusion of later replies.
 - [x] Build/sign the native app, verify the connected workflow, and document remaining scope and limits. See [on-demand review evidence](evidence/reports/on-demand-review-comments.md).
+
+### Concurrent proposals and suggestion history — 2026-09-18
+
+- [x] Scope preview and acceptance to affected files, relocate unambiguous line changes with an affected-file warning, and bind acceptance to the exact reviewed current bytes.
+- [x] Retain immutable proposal evidence separately from application journals; verify recovery and legacy full-inventory journal behavior, duplicate ambiguity, group refusal and continuation racing source admission.
+- [x] Reject outstanding suggestions when a human continuation commits, preserve retry isolation and original answer placement, and default decided suggestions to expandable history without decision controls.
+- [x] Verify native relocation/acceptance, collapse, disclosure and detached review across proposal pages; build/sign the application and record concurrent-workspace validation limits in [concurrent proposal review](evidence/reports/concurrent-proposal-review.md).
+
+- [x] Specification names follow filesystem renames until explicitly named through the native row menu; retain manual names across discovery and restart. Schema 7 requires fresh state without legacy migration. [Validation](evidence/reports/specification-names.md).

@@ -551,6 +551,19 @@ impl Workbench {
         .await?
         .into())
     }
+    /// Persists an explicit specification name without changing its source folder.
+    pub async fn rename_specification(
+        &self,
+        specification_id: String,
+        title: String,
+    ) -> Result<CatalogSnapshot, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(dispatch(self.cancellation(None)?, move |_| {
+            Ok(inner.rename_specification(&specification_id, &title)?)
+        })?
+        .await?
+        .into())
+    }
     /// Persists only the displayed project label against the observed lifecycle generation.
     pub async fn rename_project(
         &self,

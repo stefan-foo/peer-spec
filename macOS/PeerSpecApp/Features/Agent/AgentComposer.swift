@@ -122,7 +122,7 @@ struct AgentComposer: View {
                 .accessibilityLabel("Comment")
             HStack(spacing: 8) {
                 if session.composerMode != .note || agent.hasActiveRun {
-                    AgentControls(settings: settings, presentation: agent)
+                    AgentControls(session: session, settings: settings, presentation: agent)
                         .disabled(session.isClosing || session.isAdmittingAgentAction)
                 }
                 Spacer(minLength: 0)

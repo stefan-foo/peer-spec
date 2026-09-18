@@ -54,6 +54,30 @@ struct ProjectLifecycleDriver {
         let documentKey = DocumentKey(specificationID: specification.id, relativePath: "README.md")
         model.setReadingPosition(CGPoint(x: 0, y: 120), for: documentKey, mode: .read)
 
+        let initialSpecFolder = alpha.appendingPathComponent(".specs/example")
+        let renamedSpecFolder = alpha.appendingPathComponent(".specs/renamed")
+        try FileManager.default.moveItem(at: initialSpecFolder, to: renamedSpecFolder)
+        try await waitUntil("filesystem specification name") { model.selectedSpecification?.title == "renamed" }
+        model.showRenameSpecification(model.selectedSpecification ?? specification)
+        model.renameSpecificationDraft?.title = "Pinned specification"
+        await model.renameSpecification()
+        guard model.renameSpecificationDraft == nil, model.renameSpecificationFailure == nil,
+              model.selectedSpecification?.title == "Pinned specification" else {
+            fatalError("manual specification rename failed")
+        }
+        try FileManager.default.moveItem(at: renamedSpecFolder, to: initialSpecFolder)
+        try await waitUntil("manual name after filesystem rename") {
+            model.selectedSpecification?.relativePath == ".specs/example"
+        }
+        guard model.selectedSpecification?.title == "Pinned specification",
+              model.selectedSpecification?.id == specification.id,
+              model.readingPosition(for: documentKey, mode: .read) == CGPoint(x: 0, y: 120) else {
+            fatalError("filesystem rename lost the manual name, identity or reading position")
+        }
+        let reopenedNames = try await Workbench(dataDirectory: storage).listCatalog()
+        precondition(reopenedNames.projects.first { $0.id == project.id }?.specifications.first?.title == "Pinned specification")
+        print("SPECIFICATION_FILESYSTEM_NAME_AND_MANUAL_OVERRIDE=PASS")
+
         let initialGeneration = model.documentGeneration
         let initialSnapshot = model.documentSnapshot
         let unrelatedFile = alpha.appendingPathComponent("source.swift")

@@ -5,8 +5,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 pub(crate) mod deletion;
 mod drafts;
 mod export;
+mod preferences;
 pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
 pub(crate) use drafts::{TransientDraft, TransientInlineAnchor};
+pub use preferences::{ComposerPreferences, DiscussionComposerMode};
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE conversations (
@@ -14,6 +16,7 @@ CREATE TABLE conversations (
     id TEXT NOT NULL UNIQUE,
     specification_id TEXT NOT NULL REFERENCES specifications(id),
     title TEXT NOT NULL,
+    composer_preferences TEXT NOT NULL DEFAULT '{\"mode\":\"comment\",\"model\":null}',
     title_origin TEXT NOT NULL DEFAULT 'user' CHECK(title_origin IN ('fallback','provider','user')),
     message_version INTEGER NOT NULL DEFAULT 0,
     resolution_version INTEGER NOT NULL DEFAULT 0,
@@ -27,6 +30,7 @@ CREATE TABLE drafts (
     specification_id TEXT NOT NULL REFERENCES specifications(id),
     conversation_id TEXT REFERENCES conversations(id),
     revision INTEGER NOT NULL CHECK(revision>0),
+    composer_preferences TEXT NOT NULL DEFAULT '{\"mode\":\"comment\",\"model\":null}',
     scope TEXT NOT NULL CHECK(scope IN ('global','inline'))
 );
 CREATE TABLE draft_versions (
@@ -100,6 +104,7 @@ impl rusqlite::types::FromSql for DiscussionScope {
 /// A shared persisted composer identity. The revision is a compare-and-set token.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Draft {
+    pub composer_preferences: ComposerPreferences,
     pub scope: DiscussionScope,
     pub id: String,
     pub specification_id: String,
@@ -181,6 +186,7 @@ impl Workbench {
             return Ok(existing.draft.clone());
         }
         let draft = Draft {
+            composer_preferences: ComposerPreferences::default(),
             scope: DiscussionScope::Global,
             id: draft_id.to_owned(),
             specification_id: specification_id.to_owned(),
@@ -229,7 +235,10 @@ impl Workbench {
                 state.transient_drafts.remove(draft_id);
                 return required_draft(&state.store.connection, draft_id);
             } else {
-                return Ok(existing.draft.clone());
+                let mut current = existing.draft;
+                current.composer_preferences =
+                    preferences::for_conversation(connection, conversation_id)?;
+                return Ok(current);
             }
         }
         if let Some(existing) = load_draft(connection, draft_id)? {
@@ -241,6 +250,7 @@ impl Workbench {
             return Ok(existing);
         }
         let draft = Draft {
+            composer_preferences: preferences::for_conversation(connection, conversation_id)?,
             scope: conversation.scope,
             id: draft_id.to_owned(),
             specification_id: conversation.specification_id,
@@ -270,7 +280,12 @@ impl Workbench {
             if durable.as_ref().map(|durable| durable.revision) != draft.durable_revision {
                 state.transient_drafts.remove(draft_id);
             } else {
-                return Ok(draft.draft.clone());
+                let mut current = draft.draft.clone();
+                if let Some(conversation_id) = &current.conversation_id {
+                    current.composer_preferences =
+                        preferences::for_conversation(&state.store.connection, conversation_id)?;
+                }
+                return Ok(current);
             }
         }
         required_draft(&state.store.connection, draft_id)
@@ -448,8 +463,8 @@ impl Workbench {
             None => {
                 let id = uuid::Uuid::new_v4().to_string();
                 transaction.execute(
-                    "INSERT INTO conversations(id,specification_id,title,title_origin,scope) VALUES(?1,?2,?3,'fallback',?4)",
-                    params![id, draft.specification_id, title, draft.scope.as_str()],
+                    "INSERT INTO conversations(id,specification_id,title,title_origin,scope,composer_preferences) VALUES(?1,?2,?3,'fallback',?4,?5)",
+                    params![id, draft.specification_id, title, draft.scope.as_str(), serde_json::to_string(&draft.composer_preferences)?],
                 )?;
                 transaction.execute(
                     "UPDATE drafts SET conversation_id=?2 WHERE id=?1",
@@ -761,9 +776,9 @@ fn record_resolution(
 
 fn load_draft(connection: &Connection, id: &str) -> Result<Option<Draft>, WorkbenchError> {
     Ok(connection.query_row(
-        "SELECT d.id,d.specification_id,d.conversation_id,d.revision,v.title,v.body,d.scope
-         FROM drafts d JOIN draft_versions v ON v.draft_id=d.id AND v.revision=d.revision WHERE d.id=?1", [id],
-        |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)?,scope:r.get(6)? }),
+        "SELECT d.id,d.specification_id,d.conversation_id,d.revision,v.title,v.body,d.scope,COALESCE(c.composer_preferences,d.composer_preferences)
+         FROM drafts d JOIN draft_versions v ON v.draft_id=d.id AND v.revision=d.revision LEFT JOIN conversations c ON c.id=d.conversation_id WHERE d.id=?1", [id],
+        |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)?,scope:r.get(6)?,composer_preferences:r.get(7)? }),
     ).optional()?)
 }
 pub(crate) fn required_draft(connection: &Connection, id: &str) -> Result<Draft, WorkbenchError> {
@@ -947,6 +962,15 @@ pub(crate) fn post_question_answer(
     )?;
     connection.execute(
         "UPDATE conversations SET message_version=message_version+1 WHERE id=?1",
+        [conversation_id],
+    )?;
+    // Continuing the discussion declines its outstanding suggestions in the same transaction.
+    // An already prepared source operation retains its recovery authority and evidence.
+    connection.execute(
+        "UPDATE proposals SET status='\"Rejected\"'
+         WHERE conversation_id=?1 AND status IN ('\"Pending\"','\"Conflicted\"')
+         AND NOT EXISTS(SELECT 1 FROM source_operations o WHERE o.proposal_id=proposals.id
+             AND json_extract(o.journal,'$.status') IN ('Preparing','RecoveryRequired'))",
         [conversation_id],
     )?;
     if conversation.resolved {
