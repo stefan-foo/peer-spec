@@ -18,7 +18,7 @@ while IFS= read -r source; do
 done < <(rg --files --hidden -g '!.git' -g '*.swift' -g '!PeerSpecApp.swift' "$repo_root/macOS/PeerSpecApp" | sort)
 sources+=("$repo_root/macOS/PeerSpecAppTests/ProjectLifecycleDriver.swift")
 
-swiftc -O -swift-version 6 -strict-concurrency=complete \
+python3 -B "$script_dir/build-native-test.py" -O -swift-version 6 -strict-concurrency=complete \
   -module-cache-path "$build_root/swift-module-cache" \
   -I "$repo_root/macOS/PeerSpecApp/GeneratedFFI" \
   -L "$rust_library" -lpeer_spec_ffi \

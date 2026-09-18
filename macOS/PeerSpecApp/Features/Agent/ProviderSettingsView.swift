@@ -1,24 +1,58 @@
 import SwiftUI
 
+/// Hosts app preferences in the native Settings scene using the workbench's shared state.
+struct AppSettingsView: View {
+    @ObservedObject var model: WorkbenchViewModel
+
+    var body: some View {
+        Group {
+            if let settings = model.conversations?.agentSettings {
+                ProviderSettingsView(settings: settings, model: model)
+            } else {
+                VStack(spacing: 20) {
+                    AppearanceSettingsView(preference: Binding(
+                        get: { model.appearancePreference },
+                        set: { model.savePreferences(appearance: $0) }
+                    ))
+                    .disabled(!model.preferencesLoaded || model.isSavingPreferences)
+                    Text(model.catalogFailure ?? "Agent settings are loading…")
+                        .foregroundStyle(.secondary)
+                }
+                .padding()
+                .frame(width: 720, height: 480)
+            }
+        }
+        .alert(item: $model.alert) { alert in
+            Alert(title: Text(alert.title), message: Text(alert.message),
+                  dismissButton: .default(Text(alert.dismissTitle)))
+        }
+    }
+}
+
 /// Groups persistent Codex preferences into native navigation sections and retains drafts until saved.
 struct ProviderSettingsView: View {
     @ObservedObject var settings: AgentSettings
-    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var model: WorkbenchViewModel
     @State private var showsPromptSettings = false
-    @State private var section: Section = .inlineChat
+    @State private var showsRefinementSettings = false
+    @State private var section: Section = .appearance
 
     /// Identifies the independently browsable groups in provider settings.
     private enum Section: String, CaseIterable {
-        case inlineChat = "Inline Chat"
+        case appearance = "Appearance"
+        case inlineChat = "Inline chat"
         case capabilities = "Capabilities"
         case prompts = "Prompts"
+        case refinement = "Prompt refiner"
         case diagnostics = "Diagnostics"
 
         var icon: String {
             switch self {
+            case .appearance: "paintpalette"
             case .inlineChat: "bubble.left.and.bubble.right"
             case .capabilities: "puzzlepiece.extension"
             case .prompts: "text.alignleft"
+            case .refinement: "wand.and.stars"
             case .diagnostics: "ladybug"
             }
         }
@@ -26,13 +60,6 @@ struct ProviderSettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                NativeCloseButton(label: "Close provider settings") { dismiss() }
-                Text("Provider Settings").font(.title2.bold())
-                Spacer()
-            }
-            .padding(20)
-            Divider()
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Section.allCases, id: \.self) { item in
@@ -66,34 +93,42 @@ struct ProviderSettingsView: View {
                     .padding(24)
                 }
             }
-            Divider()
-            HStack {
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(settings.isConfiguring)
-                Spacer()
-                Button("Save") {
-                    Task { if await settings.saveProviderSettings() { dismiss() } }
+            if section == .inlineChat || section == .capabilities || section == .diagnostics {
+                Divider()
+                HStack {
+                    Spacer()
+                    Button("Save") {
+                        Task { _ = await settings.saveProviderSettings() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!settings.canSaveProviderSettings)
+                    .accessibilityIdentifier("save-provider-settings")
                 }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(!settings.canSaveProviderSettings)
-                .accessibilityIdentifier("save-provider-settings")
+                .padding(16)
             }
-            .padding(16)
         }
         .frame(width: 720, height: 480)
-        .onExitCommand { dismiss() }
         .sheet(isPresented: $showsPromptSettings) {
             PromptSettingsView(settings: settings.makePromptSettings())
+        }
+        .sheet(isPresented: $showsRefinementSettings) {
+            RefinementSettingsView(settings: settings.makeRefinementSettings(specificationID: model.selectedSpecification?.id),
+                                   agentSettings: settings)
         }
     }
 
     @ViewBuilder
     private var sectionContent: some View {
         switch section {
+        case .appearance:
+            AppearanceSettingsView(preference: Binding(
+                get: { model.appearancePreference },
+                set: { model.savePreferences(appearance: $0) }
+            ))
+            .disabled(!model.preferencesLoaded || model.isSavingPreferences)
         case .inlineChat:
-            Text("Choose the model and reasoning used at the start of an app session.")
+            Text("Choose the default model and reasoning for new discussions.")
                 .foregroundStyle(.secondary)
             if let models = settings.setup?.models, !models.isEmpty {
                 Picker("Default model", selection: Binding(
@@ -115,11 +150,11 @@ struct ProviderSettingsView: View {
                 Text("Load available Codex models to choose a default.")
                     .font(.callout).foregroundStyle(.secondary)
             }
-            Button(settings.isDiscovering ? "Loading models…" : "Refresh Models") {
+            Button(settings.isDiscovering ? "Loading models…" : "Refresh models") {
                 settings.discover()
             }
             .disabled(settings.isDiscovering || settings.isConfiguring)
-            Text("Your current model and reasoning carry across comments. Comment/Ask/Agent mode stays with each discussion. Changes made in a chat do not overwrite these defaults.")
+            Text("Each discussion retains its own model, reasoning and Comment/Ask/Agent mode. Changes made in a chat do not overwrite these defaults.")
                 .font(.caption).foregroundStyle(.secondary)
         case .capabilities:
             capabilityToggle("MCP servers", description: "Use servers configured directly in Codex.",
@@ -135,10 +170,16 @@ struct ProviderSettingsView: View {
         case .prompts:
             Text("Customize the instructions sent with comments for discussion, proposed changes, and steering.")
                 .foregroundStyle(.secondary)
-            Button("Edit Comment Prompts…") { showsPromptSettings = true }
+            Button("Edit comment prompts…") { showsPromptSettings = true }
                 .accessibilityIdentifier("edit-comment-prompts")
             Text("Preview templates and their variables before saving. Prompts are stored in a local configuration file and can be edited while Codex is offline.")
                 .font(.caption).foregroundStyle(.secondary)
+        case .refinement:
+            HStack(spacing: 8) {
+                Button("Configure prompt refiner…") { showsRefinementSettings = true }
+                    .accessibilityIdentifier("edit-refinement-settings")
+                InfoHelp("Prompt refiner help", details: "Set the prompt, skills, model and reasoning for Refine in every discussion. Refinement runs in the background and replaces the unsent draft. Review before sending, or use Undo refinement.")
+            }
         case .diagnostics:
             capabilityToggle("Debug diagnostics",
                              description: "Save startup logs and prompt copies for new runs. Off by default; existing diagnostic files are retained.",

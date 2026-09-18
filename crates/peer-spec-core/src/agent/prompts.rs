@@ -169,6 +169,32 @@ pub(super) fn render(
     repository_path: &str,
     specification_path: &str,
 ) -> Result<String, WorkbenchError> {
+    render_template(template, comment, repository_path, specification_path, true)
+}
+
+/// Refinement accepts the same variables, appending the draft once when its token is absent.
+pub(super) fn render_optional_comment(
+    template: &str,
+    comment: &str,
+    repository_path: &str,
+    specification_path: &str,
+) -> Result<String, WorkbenchError> {
+    render_template(
+        template,
+        comment,
+        repository_path,
+        specification_path,
+        false,
+    )
+}
+
+fn render_template(
+    template: &str,
+    comment: &str,
+    repository_path: &str,
+    specification_path: &str,
+    comment_required: bool,
+) -> Result<String, WorkbenchError> {
     if template.trim().is_empty() {
         return Err(WorkbenchError::InvalidInput(
             "A prompt template must not be blank.".into(),
@@ -215,12 +241,16 @@ pub(super) fn render(
             "Unexpected closing template delimiter.".into(),
         ));
     }
-    if comments != 1 {
+    if comments > 1 || (comment_required && comments != 1) {
         return Err(WorkbenchError::InvalidInput(
             "A prompt template must contain exactly one {{comment}} variable.".into(),
         ));
     }
     output.push_str(rest);
+    if comments == 0 {
+        output.push_str("\n\n");
+        output.push_str(comment);
+    }
     Ok(output)
 }
 

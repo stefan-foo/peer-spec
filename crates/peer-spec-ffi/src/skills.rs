@@ -6,7 +6,7 @@ use std::sync::Arc;
 /// A native owner cancels discovery when its composer closes or its request becomes stale.
 #[derive(uniffi::Object)]
 pub struct OperationCancellation {
-    inner: Cancellation,
+    pub(crate) inner: Cancellation,
 }
 
 #[uniffi::export]

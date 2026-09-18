@@ -89,12 +89,16 @@ done
 generated_swift_dir="$repo_root/macOS/PeerSpecApp/Generated"
 generated_ffi_dir="$repo_root/macOS/PeerSpecApp/GeneratedFFI"
 mkdir -p "$generated_swift_dir" "$generated_ffi_dir"
-rm -f "$generated_swift_dir/peer_spec_ffi.swift" \
-      "$generated_ffi_dir/peer_spec_ffiFFI.h" \
-      "$generated_ffi_dir/module.modulemap"
-cp "$staging/peer_spec_ffi.swift" "$generated_swift_dir/peer_spec_ffi.swift"
-cp "$staging/peer_spec_ffiFFI.h" "$generated_ffi_dir/peer_spec_ffiFFI.h"
-cp "$staging/peer_spec_ffiFFI.modulemap" "$generated_ffi_dir/module.modulemap"
+# Preserve mtimes so identical generated bindings do not invalidate SwiftPM.
+for mapping in "peer_spec_ffi.swift:$generated_swift_dir/peer_spec_ffi.swift" \
+               "peer_spec_ffiFFI.h:$generated_ffi_dir/peer_spec_ffiFFI.h" \
+               "peer_spec_ffiFFI.modulemap:$generated_ffi_dir/module.modulemap"; do
+  source_name=${mapping%%:*}
+  destination=${mapping#*:}
+  if ! cmp -s "$staging/$source_name" "$destination"; then
+    cp "$staging/$source_name" "$destination"
+  fi
+done
 
 test -f "$repo_root/macOS/PeerSpecApp/Features/Reader/Resources/Renderer/index.html" || {
   printf 'Native renderer host resource is missing: macOS/PeerSpecApp/Features/Reader/Resources/Renderer/index.html\n' >&2

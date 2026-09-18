@@ -282,6 +282,7 @@ struct HumanMessageComposer: NSViewRepresentable {
     @Binding var text: String
     let isEnabled: Bool
     var focusRequest: UUID? = nil
+    var submitsOnReturn = true
     let send: @MainActor () -> Void
     var discoverSkills: (@MainActor (OperationCancellation) async throws -> SkillCatalog)? = nil
     let completion: SkillCompletionController
@@ -308,6 +309,7 @@ struct HumanMessageComposer: NSViewRepresentable {
         defer { context.coordinator.isUpdatingView = false }
         context.coordinator.text = $text
         context.coordinator.send = send
+        context.coordinator.submitsOnReturn = submitsOnReturn
         context.coordinator.skills.discover = discoverSkills
         if !isEnabled, context.coordinator.skills.isVisible {
             Task { @MainActor [weak coordinator = context.coordinator] in coordinator?.skills.dismiss() }
@@ -356,6 +358,7 @@ struct HumanMessageComposer: NSViewRepresentable {
         var isUpdatingView = false
         var text: Binding<String>
         var send: @MainActor () -> Void
+        var submitsOnReturn = true
         var focusRequest: UUID?
         var dismissDiscussion: (@MainActor @Sendable () -> Void)?
         init(text: Binding<String>, send: @escaping @MainActor () -> Void, skills: SkillCompletionController) {
@@ -366,7 +369,7 @@ struct HumanMessageComposer: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard !isUpdatingView, let view = notification.object as? NSTextView else { return }
             text.wrappedValue = SkillMentionProjection.source(view.attributedString())
-            view.typingAttributes = [.font: view.font ?? NSFont.preferredFont(forTextStyle: .body)]
+            view.typingAttributes = [.font: view.font ?? NSFont.preferredFont(forTextStyle: .body), .foregroundColor: NSColor.textColor]
             skills.update(editor: view, allowDiscovery: true)
         }
         func textViewDidChangeSelection(_ notification: Notification) {
@@ -381,7 +384,7 @@ struct HumanMessageComposer: NSViewRepresentable {
                 dismissDiscussion()
                 return true
             }
-            guard commandSelector == #selector(NSResponder.insertNewline(_:)),
+            guard submitsOnReturn, commandSelector == #selector(NSResponder.insertNewline(_:)),
                   !textView.hasMarkedText(),
                   NSApp.currentEvent?.modifierFlags.contains(.shift) != true else { return false }
             send()

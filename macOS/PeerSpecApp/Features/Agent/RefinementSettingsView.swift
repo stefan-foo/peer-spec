@@ -1,0 +1,123 @@
+import SwiftUI
+
+/// Independent native settings draft; core owns persistence and execution uses its saved snapshot.
+@MainActor
+final class RefinementSettings: ObservableObject {
+    private let workbench: Workbench
+    let specificationID: String?
+    @Published var instructions = ""
+    @Published var modelID = ""
+    @Published var effort = ""
+    @Published private(set) var isLoaded = false
+    @Published private(set) var isBusy = false
+    @Published private(set) var failure: String?
+
+    init(workbench: Workbench, specificationID: String?) {
+        self.workbench = workbench
+        self.specificationID = specificationID
+    }
+
+    func load() async {
+        guard !isLoaded, !isBusy else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let value = try await workbench.promptRefinementSettings()
+            instructions = value.instructions
+            modelID = value.model?.model ?? ""
+            effort = value.model?.reasoningEffort ?? ""
+            isLoaded = true
+            failure = nil
+        } catch { failure = WorkbenchErrorPresentation.describe(error) }
+    }
+
+    func discoverSkills(cancellation: OperationCancellation) async throws -> SkillCatalog {
+        try await workbench.discoverRefinementSkills(specificationId: specificationID, cancellation: cancellation)
+    }
+
+    func selectModel(_ id: String, models: [AgentModel]) {
+        modelID = id
+        if let model = models.first(where: { $0.id == id }), !model.reasoningEfforts.contains(effort) {
+            effort = model.defaultReasoningEffort
+        }
+    }
+
+    /// Save is local and works offline for an existing model selection; availability is checked at execution.
+    func save() async -> Bool {
+        guard isLoaded, !isBusy else { return false }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            guard !modelID.isEmpty, !effort.isEmpty else {
+                throw WorkbenchError.InvalidInput(message: "Choose a model and reasoning effort for refinement.")
+            }
+            try await workbench.savePromptRefinementSettings(settings: PromptRefinementSettings(
+                instructions: instructions, model: InlineChatDefaults(model: modelID, reasoningEffort: effort)))
+            failure = nil
+            return true
+        } catch {
+            failure = WorkbenchErrorPresentation.describe(error)
+            return false
+        }
+    }
+}
+
+/// Uses the same native skill-aware editor as discussions, with one model choice for every session.
+struct RefinementSettingsView: View {
+    @StateObject var settings: RefinementSettings
+    @ObservedObject var agentSettings: AgentSettings
+    @Environment(\.dismiss) private var dismiss
+
+    private var models: [AgentModel] { agentSettings.setup?.models ?? [] }
+    private var efforts: [String] { models.first { $0.id == settings.modelID }?.reasoningEfforts ?? [] }
+    private var promptHelp: String {
+        "Type $ to select skills. Use {{comment}} to place the draft, or leave it out to append the draft once at the end. Project skills must be available in the discussion being refined. These settings apply to every discussion."
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Prompt refiner").font(.title2.bold())
+            HStack(spacing: 6) {
+                Text("Prompt").font(.headline)
+                InfoHelp("Prompt help", details: promptHelp)
+            }
+            SkillMessageInput(text: $settings.instructions, isEnabled: settings.isLoaded && !settings.isBusy,
+                              submitsOnReturn: false,
+                              send: {}, discoverSkills: settings.discoverSkills)
+                .accessibilityLabel("Prompt refiner instructions")
+            Picker("Model", selection: Binding(get: { settings.modelID }, set: { settings.selectModel($0, models: models) })) {
+                Text("Choose a model").tag("")
+                if !settings.modelID.isEmpty && !models.contains(where: { $0.id == settings.modelID }) {
+                    Text("\(settings.modelID) (saved)").tag(settings.modelID)
+                }
+                ForEach(models, id: \.id) { Text($0.displayName).tag($0.id) }
+            }.accessibilityIdentifier("refinement-model")
+            Picker("Reasoning", selection: $settings.effort) {
+                if settings.effort.isEmpty { Text("Choose reasoning").tag("") }
+                if !settings.effort.isEmpty && !efforts.contains(settings.effort) {
+                    Text("\(settings.effort.capitalized) (saved)").tag(settings.effort)
+                }
+                ForEach(efforts, id: \.self) { Text($0.capitalized).tag($0) }
+            }.accessibilityIdentifier("refinement-reasoning")
+            Button(agentSettings.isDiscovering ? "Loading models…" : "Refresh models") { agentSettings.discover() }
+                .disabled(agentSettings.isDiscovering || agentSettings.isConfiguring)
+            if let failure = settings.failure ?? agentSettings.failure {
+                Text(failure).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+            }
+            HStack {
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                if !settings.isLoaded {
+                    Button("Retry loading") { Task { await settings.load() } }
+                }
+                Spacer()
+                if settings.isBusy { ProgressView().controlSize(.small) }
+                Button("Save") { Task { if await settings.save() { dismiss() } } }
+                    .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                    .disabled(!settings.isLoaded || settings.isBusy || settings.modelID.isEmpty || settings.effort.isEmpty)
+                    .accessibilityIdentifier("save-refinement-settings")
+            }.disabled(settings.isBusy)
+        }
+        .padding(24).frame(width: 580)
+        .task { await settings.load() }
+    }
+}
