@@ -123,6 +123,7 @@ pub(super) fn resume_cleanup(
     for journal in journals {
         let mut operation: SourceOperation = serde_json::from_str(&journal)?;
         let proposal = persistence::load(store, &operation.proposal_id)?;
+        let proposal = operation.application_proposal(&proposal);
         cleanup(store, &proposal, &mut operation)?;
     }
     Ok(())

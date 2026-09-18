@@ -565,3 +565,117 @@ fn standalone_removal_and_recreation_reconcile_only_registered_paths() {
             .all(|s| s.path == original.path)
     );
 }
+
+#[test]
+fn specification_folder_names_refresh_until_explicitly_renamed() {
+    let fixture = Fixture::new();
+    fixture.write("project/specs/Original/README.md", b"# Source\n");
+    let app = fixture.app();
+    let added = app
+        .add_project(text(&fixture.path("project")), "Project")
+        .unwrap();
+    let original = added.catalog.projects[0].specifications[0].clone();
+    let source = app.read_document(&original.id, "README.md").unwrap();
+    std::fs::rename(
+        fixture.path("project/specs/Original"),
+        fixture.path("project/specs/Renamed"),
+    )
+    .unwrap();
+    let refreshed = app.refresh_project(&added.project_id).unwrap();
+    let renamed = &refreshed.projects[0].specifications[0];
+    assert_eq!(renamed.id, original.id);
+    assert_eq!(renamed.title, "Renamed");
+    assert_eq!(renamed.relative_path, "specs/Renamed");
+    assert!(
+        app.filter_catalog("Original", SearchScope::Specifications)
+            .unwrap()
+            .projects
+            .is_empty()
+    );
+    assert_eq!(
+        app.filter_catalog("Renamed", SearchScope::Specifications)
+            .unwrap()
+            .projects[0]
+            .specifications
+            .len(),
+        1
+    );
+    // Saving the current folder name must still record explicit user intent.
+    app.rename_specification(&original.id, "  Renamed  ")
+        .unwrap();
+    assert!(matches!(
+        app.rename_specification(&original.id, " \n"),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+    assert!(app.rename_specification("missing", "Name").is_err());
+    std::fs::rename(
+        fixture.path("project/specs/Renamed"),
+        fixture.path("project/specs/Latest"),
+    )
+    .unwrap();
+    let refreshed = app.refresh_project(&added.project_id).unwrap();
+    assert_eq!(refreshed.projects[0].specifications[0].title, "Renamed");
+    assert_eq!(
+        refreshed.projects[0].specifications[0].relative_path,
+        "specs/Latest"
+    );
+    assert_eq!(
+        app.read_document(&original.id, "README.md")
+            .unwrap()
+            .revision,
+        source.revision
+    );
+    drop(app);
+    let app = fixture.app();
+    assert_eq!(
+        app.refresh_project(&added.project_id).unwrap().projects[0].specifications[0].title,
+        "Renamed"
+    );
+    assert_eq!(
+        app.read_document(&original.id, "README.md").unwrap().source,
+        "# Source\n"
+    );
+}
+
+#[test]
+fn standalone_name_follows_verified_locate_and_created_title_remains_manual() {
+    let fixture = Fixture::new();
+    fixture.write("Standalone/README.md", b"# Source\n");
+    std::fs::create_dir(fixture.path("project")).unwrap();
+    let app = fixture.app();
+    let original = app
+        .open_specification(text(&fixture.path("Standalone")))
+        .unwrap();
+    std::fs::rename(fixture.path("Standalone"), fixture.path("Moved")).unwrap();
+    let moved = app
+        .repair_specification(&original.id, text(&fixture.path("Moved")))
+        .unwrap();
+    assert_eq!(moved.title, "Moved");
+    assert_eq!(moved.id, original.id);
+    let project = app
+        .add_project(text(&fixture.path("project")), "Project")
+        .unwrap();
+    let preview = app
+        .preview_creation(&project.project_id, "specs", "Folder")
+        .unwrap();
+    let created = app
+        .create_specification(
+            &project.project_id,
+            "specs",
+            "Chosen title",
+            "Folder",
+            &preview.plan_id,
+        )
+        .unwrap();
+    std::fs::rename(
+        fixture.path("project/specs/Folder"),
+        fixture.path("project/specs/New folder"),
+    )
+    .unwrap();
+    let refreshed = app.refresh_project(&project.project_id).unwrap();
+    assert_eq!(refreshed.projects[0].specifications[0].id, created.id);
+    assert_eq!(
+        refreshed.projects[0].specifications[0].title,
+        "Chosen title"
+    );
+}

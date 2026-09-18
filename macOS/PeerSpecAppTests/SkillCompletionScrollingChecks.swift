@@ -169,8 +169,7 @@ enum SkillCompletionScrollingChecks {
     }
 
     private static func options(in view: NSView) -> NSView? {
-        if view.identifier?.rawValue == "skill-completion-options" { return view }
-        return view.subviews.lazy.compactMap { options(in: $0) }.first
+        descendants(of: SkillCompletionListView.self, in: view.window?.contentView ?? view).first
     }
 
     private static func descendants<T: NSView>(of type: T.Type, in view: NSView) -> [T] {

@@ -159,11 +159,6 @@ struct ConversationEditor: View {
             } else {
                 ConversationTranscript(session: session, compact: presentation == .inline)
             }
-            if presentation == .inline {
-                InlineProposalSuggestion(review: session.review)
-            } else {
-                DiscussionProposals(review: session.review)
-            }
             if !session.messages.isEmpty && showsMessageActions {
                 HStack {
                     Menu {
@@ -378,7 +373,7 @@ struct HumanMessageComposer: NSViewRepresentable {
             guard !isUpdatingView, let view = notification.object as? NSTextView else { return }
             skills.update(editor: view, allowDiscovery: false)
         }
-        func textDidEndEditing(_ notification: Notification) { skills.endEditing() }
+        func textDidEndEditing(_ notification: Notification) { skills.dismiss() }
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             if skills.handle(commandSelector, editor: textView) { return true }
             if commandSelector == #selector(NSResponder.cancelOperation(_:)),

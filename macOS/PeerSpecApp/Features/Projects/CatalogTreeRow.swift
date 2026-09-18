@@ -21,7 +21,28 @@ struct CatalogTreeRow: View {
                 }
                 .contextMenu { ProjectRowActions(model: model, project: project) }
             case let .specification(specification):
-                SpecificationLabel(specification: specification)
+                HStack(spacing: 6) {
+                    SpecificationLabel(specification: specification)
+                    Spacer(minLength: 4)
+                    Menu {
+                        Button("Rename…") { model.showRenameSpecification(specification) }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .frame(width: 28, height: 24)
+                    .help("Actions for \(specification.title)")
+                    .accessibilityLabel("Actions for \(specification.title)")
+                    .accessibilityIdentifier("specification-actions-\(specification.id)")
+                }
+                .contextMenu {
+                    Button("Rename…") { model.showRenameSpecification(specification) }
+                }
             case let .document(_, document):
                 DocumentTreeLabel(document: document)
             case let .showMore(projectID):

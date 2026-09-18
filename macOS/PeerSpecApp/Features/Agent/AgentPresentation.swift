@@ -59,7 +59,13 @@ final class AgentSettings: ObservableObject {
     var selectedModel: AgentModel? { setup?.models.first { $0.id == modelID } }
     var supportedEfforts: [String] { selectedModel?.reasoningEfforts ?? [] }
     var canAsk: Bool {
-        setup?.available == true && selectedModel != nil && supportedEfforts.contains(reasoningEffort) && !isConfiguring && !isDiscovering
+        canAsk(selection: InlineChatDefaults(model: modelID, reasoningEffort: reasoningEffort))
+    }
+
+    func canAsk(selection: InlineChatDefaults) -> Bool {
+        setup?.available == true
+            && setup?.models.first(where: { $0.id == selection.model })?.reasoningEfforts.contains(selection.reasoningEffort) == true
+            && !isConfiguring && !isDiscovering
     }
 
     /// Startup and the native refresh action discover metadata without starting a provider turn.
@@ -137,15 +143,16 @@ final class AgentSettings: ObservableObject {
     }
 
     /// Stores the exact advertised model and effort. It never replaces an unavailable choice.
-    func configure() async -> Bool {
-        guard canAsk, !isConfiguring else { return false }
+    func configure(selection: InlineChatDefaults? = nil) async -> Bool {
+        let selection = selection ?? InlineChatDefaults(model: modelID, reasoningEffort: reasoningEffort)
+        guard canAsk(selection: selection) else { return false }
         isConfiguring = true
         defer { isConfiguring = false }
         do {
             try await workbench.configureAgent(configuration: AgentConfiguration(
                 executablePath: executablePath,
-                model: modelID,
-                reasoningEffort: reasoningEffort,
+                model: selection.model,
+                reasoningEffort: selection.reasoningEffort,
                 mcpServersEnabled: mcpServersEnabled,
                 pluginsEnabled: pluginsEnabled,
                 skillsEnabled: skillsEnabled,

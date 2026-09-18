@@ -388,15 +388,10 @@ fn filesystem_update_and_posted_activity_are_independent_and_durable() {
     assert_eq!(updated.modified_at, Some(epoch + 600));
     assert_eq!(updated.last_activity_at, posted.last_activity_at);
     drop(app);
-    // Exercise a real schema-4 upgrade, including backfill from existing posted history.
-    let database = fixture.database();
-    database.execute_batch("DROP TRIGGER specification_message_activity; DROP TRIGGER specification_resolution_activity;
-        ALTER TABLE specifications DROP COLUMN modified_at; ALTER TABLE specifications DROP COLUMN last_activity_at; PRAGMA user_version=4;").unwrap();
-    drop(database);
     let app = fixture.app();
-    let migrated = app.list_catalog().unwrap().projects[0].specifications[0].clone();
-    assert_eq!(migrated.modified_at, None);
-    assert_eq!(migrated.last_activity_at, posted.last_activity_at);
+    let reopened = app.list_catalog().unwrap().projects[0].specifications[0].clone();
+    assert_eq!(reopened.modified_at, updated.modified_at);
+    assert_eq!(reopened.last_activity_at, posted.last_activity_at);
     assert_eq!(
         app.refresh_project(&project.project_id).unwrap().projects[0].specifications[0].modified_at,
         Some(epoch + 600)

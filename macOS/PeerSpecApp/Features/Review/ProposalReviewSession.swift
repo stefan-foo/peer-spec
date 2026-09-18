@@ -35,9 +35,21 @@ final class ProposalReviewSession: ObservableObject {
         do {
             let page = try await workbench.listProposals(conversationId: conversationID, afterOrdinal: cursor)
             let latest = try await workbench.latestProposal(conversationId: conversationID)
-            guard loadGeneration == generation, !isClosing else { return }
+            guard loadGeneration == generation, !isClosing, !isDeciding else { return }
             proposals = nextPage ? proposals + page : page
             latestProposal = latest
+            if let selected = detail {
+                let selection = selectionGeneration
+                // A detached review can show a version outside the loaded history page.
+                let retained = try await workbench.readProposal(proposalId: selected.summary.proposalId)
+                guard loadGeneration == generation, !isClosing, !isDeciding else { return }
+                if selectionGeneration == selection,
+                   detail?.summary.proposalId == selected.summary.proposalId,
+                   retained.summary.status != selected.summary.status
+                    || retained.summary.operationStatus != selected.summary.operationStatus {
+                    detail = retained
+                }
+            }
             hasMore = page.count == 50
         } catch {
             guard loadGeneration == generation else { return }
@@ -50,12 +62,12 @@ final class ProposalReviewSession: ObservableObject {
         Task { await load(conversationID: conversationID, nextPage: true) }
     }
 
-    /// Reads retained exact content for an inline suggestion card without opening or accepting it.
+    /// Reads a current preview for outstanding suggestions and retained evidence for decided versions.
     func readInlineSuggestion(_ proposal: ProposalSummary) async throws -> ProposalDetail {
         guard proposal.conversationId == conversationID else {
             throw WorkbenchError.Conflict(message: "The suggestion belongs to a different discussion.")
         }
-        return try await workbench.readProposal(proposalId: proposal.proposalId)
+        return try await workbench.previewProposal(proposalId: proposal.proposalId)
     }
 
     /// Opens retained evidence in its own native window so the document remains visible beside it.
@@ -73,7 +85,7 @@ final class ProposalReviewSession: ObservableObject {
         Task {
             defer { if selectionGeneration == generation { isLoading = false } }
             do {
-                let loaded = try await workbench.readProposal(proposalId: proposal.proposalId)
+                let loaded = try await workbench.previewProposal(proposalId: proposal.proposalId)
                 guard selectionGeneration == generation, !isClosing else { return }
                 detail = loaded
             } catch {
@@ -92,8 +104,8 @@ final class ProposalReviewSession: ObservableObject {
     /// Inline and window decisions carry the exact evidence displayed by that presentation.
     func decide(displayed: ProposalDetail, accept: Bool) {
         guard !isDeciding, !isClosing, displayed.summary.conversationId == conversationID,
-              (accept ? displayed.summary.status == .pending
-                : displayed.summary.status == .pending || displayed.summary.status == .conflicted),
+              (displayed.summary.status == .pending || displayed.summary.status == .conflicted),
+              !accept || displayed.acceptanceDigest != nil,
               displayed.summary.operationStatus != .preparing,
               displayed.summary.operationStatus != .recoveryRequired else { return }
         isDeciding = true
@@ -105,9 +117,10 @@ final class ProposalReviewSession: ObservableObject {
             defer { isDeciding = false; decisionTask = nil }
             do {
                 let result: ProposalDetail
-                if accept {
-                    result = try await workbench.acceptProposal(proposalId: displayed.summary.proposalId,
-                        groupDigest: displayed.summary.groupDigest, expectedBaseRevision: displayed.summary.baseRevision)
+                if accept, let acceptanceDigest = displayed.acceptanceDigest {
+                    result = try await workbench.acceptReviewedProposal(proposalId: displayed.summary.proposalId,
+                        groupDigest: displayed.summary.groupDigest, expectedBaseRevision: displayed.summary.baseRevision,
+                        acceptanceDigest: acceptanceDigest)
                 } else {
                     result = try await workbench.rejectProposal(proposalId: displayed.summary.proposalId,
                         groupDigest: displayed.summary.groupDigest, expectedBaseRevision: displayed.summary.baseRevision)
@@ -116,7 +129,7 @@ final class ProposalReviewSession: ObservableObject {
             } catch {
                 failure = "Decision not confirmed: \(error.localizedDescription)"
                 do {
-                    let retained = try await workbench.readProposal(proposalId: displayed.summary.proposalId)
+                    let retained = try await workbench.previewProposal(proposalId: displayed.summary.proposalId)
                     apply(retained)
                     if retained.summary.status == (accept ? .accepted : .rejected) { failure = nil }
                 } catch {
@@ -135,6 +148,33 @@ final class ProposalReviewSession: ObservableObject {
         if result.summary.status == .accepted {
             sourceDidChange(result.summary.specificationId, Set(result.files.map(\.relativePath)))
         }
+    }
+
+    /// Refreshes explicit review after a source change without accepting any recalculated content.
+    func refresh(_ proposal: ProposalSummary) {
+        guard !isDeciding, !isClosing else { return }
+        selectionGeneration &+= 1
+        let generation = selectionGeneration
+        Task {
+            do {
+                let updated = try await workbench.previewProposal(proposalId: proposal.proposalId)
+                guard generation == selectionGeneration, !isClosing else { return }
+                detail = updated
+                failure = nil
+            } catch {
+                guard generation == selectionGeneration, !isClosing else { return }
+                failure = error.localizedDescription
+            }
+        }
+    }
+
+    /// Placement follows the committed answer, or the last message at proposal publication.
+    func suggestions(after messageID: String) -> [ProposalSummary] {
+        var all = proposals
+        if let latestProposal, !all.contains(where: { $0.proposalId == latestProposal.proposalId }) {
+            all.append(latestProposal)
+        }
+        return all.filter { ($0.afterMessageId ?? $0.runId) == messageID }
     }
 
     func beginClosing() { isClosing = true }
@@ -156,7 +196,7 @@ private final class ProposalReviewWindow: NSObject, NSWindowDelegate {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 880, height: 680),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init()
-        window.title = "Suggested Changes"
+        window.title = "Suggested changes"
         window.minSize = NSSize(width: 620, height: 420)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: ProposalReviewView(session: session))

@@ -33,6 +33,9 @@ struct WorkbenchView: View {
         .sheet(item: $model.renameProjectDraft) { _ in
             RenameProjectSheet(model: model)
         }
+        .sheet(item: $model.renameSpecificationDraft) { _ in
+            RenameSpecificationSheet(model: model)
+        }
         .alert(item: $model.alert) { alert in
             Alert(
                 title: Text(alert.title),

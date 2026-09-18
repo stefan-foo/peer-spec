@@ -77,6 +77,13 @@ struct RenameProjectDraft: Identifiable {
     var id: String { project.id }
 }
 
+/// Retains a specification's identity and visible input while its name is edited.
+struct RenameSpecificationDraft: Identifiable {
+    let specification: SpecificationRow
+    var title: String
+    var id: String { specification.id }
+}
+
 /// User-editable creation input and the core-produced destination preview.
 struct CreationDraft: Equatable {
     var projectID = ""
@@ -170,6 +177,9 @@ final class WorkbenchViewModel: ObservableObject {
     @Published var addProjectDraft = AddProjectDraft()
     @Published var addProjectFailure: String?
     @Published private(set) var isAddingProject = false
+    @Published var renameSpecificationDraft: RenameSpecificationDraft?
+    @Published private(set) var renameSpecificationFailure: String?
+    @Published private(set) var isRenamingSpecification = false
     @Published var renameProjectDraft: RenameProjectDraft?
     @Published private(set) var renameProjectFailure: String?
     @Published private(set) var isRenamingProject = false
@@ -605,6 +615,28 @@ final class WorkbenchViewModel: ObservableObject {
     func showAddProject() {
         addProjectFailure = nil
         isShowingAddProject = true
+    }
+
+    func showRenameSpecification(_ specification: SpecificationRow) {
+        guard !isRenamingSpecification,
+              !removingProjectIDs.contains(specification.projectId ?? "") else { return }
+        renameSpecificationFailure = nil
+        renameSpecificationDraft = RenameSpecificationDraft(specification: specification, title: specification.title)
+    }
+
+    func renameSpecification() async {
+        guard let workbench, let draft = renameSpecificationDraft, !isRenamingSpecification else { return }
+        isRenamingSpecification = true
+        renameSpecificationFailure = nil
+        defer { isRenamingSpecification = false }
+        do {
+            _ = try await workbench.renameSpecification(specificationId: draft.id, title: draft.title)
+            invalidateCatalogRequests()
+            await reloadCatalog()
+            renameSpecificationDraft = nil
+        } catch {
+            renameSpecificationFailure = Self.describe(error)
+        }
     }
 
     func showRenameProject(_ project: ProjectRow) {

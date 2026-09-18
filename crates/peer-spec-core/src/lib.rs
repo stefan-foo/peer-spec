@@ -98,6 +98,29 @@ impl Workbench {
         reload(&mut state)?;
         specification(&state, &id)
     }
+    /// Saves an explicit display name, including when it equals the current folder name.
+    /// Subsequent discovery preserves it. This does not rename or write source files.
+    pub fn rename_specification(
+        &self,
+        specification_id: &str,
+        title: &str,
+    ) -> Result<CatalogSnapshot, WorkbenchError> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(WorkbenchError::InvalidInput(
+                "Give the specification a name.".into(),
+            ));
+        }
+        let mut state = self.state()?;
+        specification(&state, specification_id)?;
+        state.store.connection.execute(
+            "UPDATE specifications SET title=?1,title_is_manual=1 WHERE id=?2",
+            rusqlite::params![title, specification_id],
+        )?;
+        reload(&mut state)?;
+        Ok(state.catalog.clone())
+    }
+
     /// Repairs a locator only when the selected folder retains the exact registered filesystem identity.
     pub fn repair_specification(
         &self,

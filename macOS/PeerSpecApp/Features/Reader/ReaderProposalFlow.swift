@@ -69,7 +69,9 @@ final class ReaderProposalFlow {
                   summary.status == .pending || summary.status == .conflicted else { return nil }
             return (session, summary)
         }
-        let key = candidates.map { "\($0.1.proposalId)/\($0.1.status)/\(String(describing: $0.1.operationStatus))" }.joined(separator: ";")
+        let key = candidates.map {
+            "\($0.1.proposalId)/\($0.1.status)/\(String(describing: $0.1.operationStatus))/\($0.0.review.detail?.acceptanceDigest ?? "")"
+        }.joined(separator: ";")
         guard key != contentKey else { return }
         contentKey = key
         requestVersion &+= 1
@@ -123,12 +125,13 @@ struct ReaderProposalActions: View {
                 Button { review.decide(displayed: detail, accept: false) } label: {
                     Label("Reject", systemImage: "xmark")
                 }
-                if detail.summary.status == .pending {
+                if detail.summary.status == .pending || detail.summary.status == .conflicted {
                     Button { review.decide(displayed: detail, accept: true) } label: {
                         Label("Accept", systemImage: "checkmark")
-                    }.buttonStyle(.borderedProminent)
+                    }.buttonStyle(.borderedProminent).disabled(detail.acceptanceDigest == nil)
                 }
             }
+            ProposalSourceNotice(detail: detail)
             if let diagnostic = detail.summary.diagnostic { Text(diagnostic).font(.caption).foregroundStyle(.orange) }
             if let failure = review.failure { Text(failure).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
         }

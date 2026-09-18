@@ -166,7 +166,7 @@ fn rejection_and_revised_versions_never_rewrite_earlier_evidence_or_source() {
 }
 
 #[test]
-fn changed_inventory_and_same_path_new_identity_refuse_the_whole_group() {
+fn unrelated_new_files_and_same_bytes_atomic_saves_allow_acceptance() {
     for replace_identity in [false, true] {
         let fixture = Fixture::new();
         let app = fixture.app();
@@ -185,20 +185,20 @@ fn changed_inventory_and_same_path_new_identity_refuse_the_whole_group() {
         } else {
             std::fs::write(fixture.root.join("spec/new.json"), "{}\n").unwrap();
         }
-        assert!(matches!(
-            fixture.accept(&app, &proposal),
-            Err(WorkbenchError::Conflict(_))
-        ));
+        let preview = app.preview_proposal(&proposal.summary.proposal_id).unwrap();
+        assert!(preview.changed_paths.is_empty());
+        assert!(preview.acceptance_digest.is_some());
+        fixture.accept(&app, &proposal).unwrap();
         assert_eq!(
             app.read_proposal(&proposal.summary.proposal_id)
                 .unwrap()
                 .summary
                 .status,
-            ProposalStatus::Conflicted
+            ProposalStatus::Accepted
         );
         assert_eq!(
             std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
-            "enabled: false\n"
+            "enabled: true\n"
         );
     }
 }
@@ -444,6 +444,33 @@ fn seed_native_proposal_fixture() {
     let root = fixture.root.clone();
     // This fixture owns only strings/path values; forgetting it suppresses its test cleanup.
     // No provider, open database, worker or source outside this new directory is retained.
+    std::mem::forget(fixture);
+    println!("NATIVE_PROPOSAL_FIXTURE={}", root.display());
+}
+
+#[test]
+#[ignore = "Explicit disposable native history fixture; retains its printed UUID temporary directory"]
+fn seed_native_proposal_history_fixture() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    for _ in 0..52 {
+        fixture.propose(&app);
+    }
+    {
+        let state = app.state().unwrap();
+        let transaction = state.store.connection.unchecked_transaction().unwrap();
+        crate::conversations::append_agent_message(
+            &transaction,
+            &fixture.conversation_id,
+            &fixture.run_id,
+            "Suggested changes are ready.",
+            "codex:fixture",
+        )
+        .unwrap();
+        transaction.commit().unwrap();
+    }
+    drop(app);
+    let root = fixture.root.clone();
     std::mem::forget(fixture);
     println!("NATIVE_PROPOSAL_FIXTURE={}", root.display());
 }

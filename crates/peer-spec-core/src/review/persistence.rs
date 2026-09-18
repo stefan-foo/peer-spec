@@ -59,6 +59,17 @@ pub(super) fn load(store: &Store, id: &str) -> Result<Proposal, WorkbenchError> 
     }
     proposal.summary.ordinal = record.0;
     proposal.summary.status = serde_json::from_str(&record.2)?;
+    let answer: Option<String> = store
+        .connection
+        .query_row(
+            "SELECT id FROM messages WHERE id=?1 AND conversation_id=?2",
+            params![proposal.summary.run_id, proposal.summary.conversation_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if answer.is_some() {
+        proposal.summary.after_message_id = answer;
+    }
     if let Some(operation) = operation(store, id)? {
         proposal.summary.operation_status = Some(operation.status);
         proposal.summary.diagnostic = match (operation.diagnostic, operation.cleanup_diagnostic) {
@@ -188,5 +199,8 @@ pub(super) fn detail(store: &Store, proposal: Proposal) -> Result<ProposalDetail
         summary: proposal.summary,
         files,
         current_files,
+        acceptance_digest: None,
+        changed_paths: Vec::new(),
+        acceptance_diagnostic: None,
     })
 }
