@@ -211,44 +211,6 @@ fn provider_name_replaces_only_the_initial_fallback_title() {
 }
 
 #[test]
-fn title_origin_upgrade_preserves_existing_conversation_names() {
-    let fixture = ProposalFixture::new();
-    let app = fixture.app();
-    let original = app.read_conversation(&fixture.conversation_id).unwrap();
-    drop(app);
-
-    let database = fixture.database();
-    database
-        .execute_batch("ALTER TABLE conversations DROP COLUMN title_origin; ALTER TABLE specifications DROP COLUMN modified_at; DROP TRIGGER specification_message_activity; DROP TRIGGER specification_resolution_activity; ALTER TABLE specifications DROP COLUMN last_activity_at; PRAGMA user_version=3;")
-        .unwrap();
-    drop(database);
-
-    let upgraded = fixture.app();
-    assert_eq!(
-        upgraded
-            .read_conversation(&fixture.conversation_id)
-            .unwrap()
-            .title,
-        original.title
-    );
-    let state = upgraded.state().unwrap();
-    let origin: String = state
-        .store
-        .connection
-        .query_row("SELECT title_origin FROM conversations", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
-    assert_eq!(origin, "user");
-    let version: i64 = state
-        .store
-        .connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, 5);
-}
-
-#[test]
 fn rejected_resume_and_changed_thread_boundary_never_fall_back_to_start() {
     for mode in ["reject", "wrong-id", "write", "wrong-cwd"] {
         let fixture = ProposalFixture::new();

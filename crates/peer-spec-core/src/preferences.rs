@@ -3,7 +3,7 @@ use crate::{Workbench, WorkbenchError};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 
-/// Initial inline-chat model and effort, separate from transient session selections.
+/// Model and effort used for initial defaults or an explicit discussion selection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InlineChatDefaults {
@@ -12,7 +12,7 @@ pub struct InlineChatDefaults {
 }
 
 impl InlineChatDefaults {
-    fn validate(&self) -> Result<(), WorkbenchError> {
+    pub(crate) fn validate(&self) -> Result<(), WorkbenchError> {
         if self.model.trim().is_empty() || self.reasoning_effort.trim().is_empty() {
             return Err(WorkbenchError::InvalidInput(
                 "Inline chat defaults require a model and reasoning effort.".into(),

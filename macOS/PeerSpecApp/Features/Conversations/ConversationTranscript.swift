@@ -21,13 +21,39 @@ struct ConversationTranscript: View {
                         measuredMessages.insert(message.id)
                     })
                     .background(TranscriptMessageAnchor(messageID: message.id).allowsHitTesting(false))
+                    ConversationProposalRows(review: session.review, messageID: message.id,
+                        hasFollowingMessage: session.messages.contains { $0.ordinal > message.ordinal && $0.actor == "local-human" })
                 }
+                ConversationProposalHistoryPaging(review: session.review)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 4))
         )
         .frame(height: compact ? min(250, contentHeight) : nil)
         .frame(maxHeight: compact ? 250 : .infinity)
+    }
+}
+
+/// Keeps additional retained proposal versions reachable while message paging remains independent.
+private struct ConversationProposalHistoryPaging: View {
+    @ObservedObject var review: ProposalReviewSession
+    var body: some View {
+        if review.hasMore {
+            Button("More suggestions") { review.nextPage() }.controlSize(.small)
+        }
+    }
+}
+
+/// Observes proposal decisions independently of message rendering and keeps their original ordering.
+private struct ConversationProposalRows: View {
+    @ObservedObject var review: ProposalReviewSession
+    let messageID: String
+    let hasFollowingMessage: Bool
+
+    var body: some View {
+        ForEach(review.suggestions(after: messageID), id: \.proposalId) { proposal in
+            InlineProposalSuggestion(review: review, proposal: proposal, hasFollowingMessage: hasFollowingMessage)
+        }
     }
 }
 

@@ -54,6 +54,7 @@ pub struct ProposalSummary {
     pub status: ProposalStatus,
     pub operation_status: Option<SourceOperationStatus>,
     pub diagnostic: Option<String>,
+    pub after_message_id: Option<String>,
 }
 impl From<core::ProposalSummary> for ProposalSummary {
     fn from(v: core::ProposalSummary) -> Self {
@@ -71,6 +72,7 @@ impl From<core::ProposalSummary> for ProposalSummary {
             status: v.status.into(),
             operation_status: v.operation_status.map(Into::into),
             diagnostic: v.diagnostic,
+            after_message_id: v.after_message_id,
         }
     }
 }
@@ -102,6 +104,9 @@ pub struct ProposalDetail {
     pub summary: ProposalSummary,
     pub files: Vec<ProposalFile>,
     pub current_files: Vec<ProposalCurrentFile>,
+    pub acceptance_digest: Option<String>,
+    pub changed_paths: Vec<String>,
+    pub acceptance_diagnostic: Option<String>,
 }
 impl From<core::ProposalDetail> for ProposalDetail {
     fn from(v: core::ProposalDetail) -> Self {
@@ -109,6 +114,9 @@ impl From<core::ProposalDetail> for ProposalDetail {
             summary: v.summary.into(),
             files: v.files.into_iter().map(Into::into).collect(),
             current_files: v.current_files.into_iter().map(Into::into).collect(),
+            acceptance_digest: v.acceptance_digest,
+            changed_paths: v.changed_paths,
+            acceptance_diagnostic: v.acceptance_diagnostic,
         }
     }
 }
@@ -173,6 +181,39 @@ impl Workbench {
         let inner = self.inner.clone();
         Ok(dispatch(Cancellation::new(), move |_| {
             Ok(inner.accept_proposal(&proposal_id, &group_digest, &expected_base_revision)?)
+        })?
+        .await?
+        .into())
+    }
+    /// Computes a current, target-only review, preserving the original proposal's immutable identity.
+    pub async fn preview_proposal(
+        &self,
+        proposal_id: String,
+    ) -> Result<ProposalDetail, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(dispatch(Cancellation::new(), move |_| {
+            Ok(inner.preview_proposal(&proposal_id)?)
+        })?
+        .await?
+        .into())
+    }
+
+    /// Accepts only the exact reviewed target bytes; a changed target requires another preview.
+    pub async fn accept_reviewed_proposal(
+        &self,
+        proposal_id: String,
+        group_digest: String,
+        expected_base_revision: String,
+        acceptance_digest: String,
+    ) -> Result<ProposalDetail, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(dispatch(Cancellation::new(), move |_| {
+            Ok(inner.accept_reviewed_proposal(
+                &proposal_id,
+                &group_digest,
+                &expected_base_revision,
+                &acceptance_digest,
+            )?)
         })?
         .await?
         .into())

@@ -25,8 +25,8 @@ struct SkillCompletionToken: Equatable {
     }
 }
 
-/// Owns one editor's transient inline suggestions. Discovery begins only after a dollar token edit;
-/// cancellation and generation checks prevent a dismissed list from receiving late scan results.
+/// Prepares one editor's skill catalog and retains it across completion requests. Metadata discovery
+/// never starts a model turn; generation checks reject results after the editor is removed.
 @MainActor
 final class SkillCompletionController: ObservableObject {
     @Published private(set) var matches: [AgentSkill] = []
@@ -45,6 +45,12 @@ final class SkillCompletionController: ObservableObject {
     private var loaded = false
     private var filteredQuery: String?
     var discover: (@MainActor (OperationCancellation) async throws -> SkillCatalog)?
+
+    /// Opening the composer prepares metadata quietly, before the first dollar token is typed.
+    func prepare() {
+        guard !loaded, !isLoading else { return }
+        load()
+    }
 
     var listHeight: CGFloat {
         min(260, max(54, CGFloat(max(1, matches.count)) * 48 + 8 + (diagnostic == nil ? 0 : 44)))
@@ -152,8 +158,8 @@ final class SkillCompletionController: ObservableObject {
             if selectedIndex != 0 { selectedIndex = 0 }
             resultsRevision &+= 1
         }
-        show(editor: editor)
-        if !loaded, !isLoading { load() }
+        prepare()
+        if loaded { show(editor: editor) }
     }
 
     private func load() {
@@ -172,20 +178,23 @@ final class SkillCompletionController: ObservableObject {
                 self.filteredQuery = nil
                 self.loaded = true
                 self.isLoading = false
+                self.cancellation = nil
                 self.diagnostic = result.diagnostics.isEmpty ? nil : result.diagnostics.joined(separator: "\n")
                 if let editor = self.editor { self.update(editor: editor, allowDiscovery: false) }
             } catch {
                 guard let self, self.generation == request else { return }
                 self.isLoading = false
                 self.loaded = true
+                self.cancellation = nil
                 self.diagnostic = WorkbenchErrorPresentation.describe(error)
+                if let editor = self.editor { self.update(editor: editor, allowDiscovery: false) }
             }
         }
     }
 
-    /// Returns true only for commands consumed by the open skill list.
+    /// Pending completion also consumes Enter/Tab so a slow catalog cannot submit the draft.
     func handle(_ command: Selector, editor: NSTextView) -> Bool {
-        guard isVisible, !editor.hasMarkedText() else { return false }
+        guard token != nil, !editor.hasMarkedText() else { return false }
         switch command {
         case #selector(NSResponder.cancelOperation(_:)):
             dismissedToken = token
@@ -212,7 +221,12 @@ final class SkillCompletionController: ObservableObject {
     /// Stops owned work synchronously, but avoids publishing while SwiftUI destroys its view graph.
     func endEditing() {
         cancelDiscovery()
-        Task { @MainActor [weak self] in self?.dismiss() }
+        let endedGeneration = generation
+        Task { @MainActor [weak self] in
+            guard let self, self.generation == endedGeneration else { return }
+            self.isLoading = false
+            self.dismiss()
+        }
     }
 
     private func cancelDiscovery() {
@@ -222,13 +236,11 @@ final class SkillCompletionController: ObservableObject {
     }
 
     func dismiss(resetSuppression: Bool = true) {
-        cancelDiscovery()
         if isVisible { isVisible = false }
         token = nil
-        loaded = false
-        if isLoading { isLoading = false }
-        catalog = []
         filteredQuery = nil
+        // An unavailable catalog can be retried with the next explicit completion request.
+        if loaded, catalog.isEmpty, diagnostic != nil { loaded = false }
         if resetSuppression { dismissedToken = nil }
     }
 
@@ -242,7 +254,7 @@ final class SkillCompletionController: ObservableObject {
     }
 }
 
-/// Keeps suggestions in a same-window overlay above the native field without changing chat layout.
+/// Keeps suggestions in a same-window overlay anchored to the field without changing chat layout.
 struct SkillMessageInput: View {
     @Binding var text: String
     let isEnabled: Bool
@@ -262,15 +274,10 @@ struct SkillMessageInput: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .stroke(Color(nsColor: .separatorColor).opacity(0.75))
             }
-            .overlay(alignment: .topLeading) {
-                if completion.isVisible {
-                    SkillCompletionOptions(controller: completion)
-                        .frame(height: completion.listHeight)
-                        .padding(.leading, completion.leadingInset)
-                        .padding(.trailing, 4)
-                        .offset(y: -completion.listHeight - 6)
-                        .zIndex(1)
-                }
+            .background(SkillCompletionPopup(controller: completion))
+            .task {
+                completion.discover = discoverSkills
+                completion.prepare()
             }
             .onDisappear { completion.endEditing() }
             .zIndex(completion.isVisible ? 1 : 0)

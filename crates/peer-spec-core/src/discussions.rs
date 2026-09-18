@@ -169,6 +169,7 @@ impl Workbench {
             ));
         }
         let draft = Draft {
+            composer_preferences: Default::default(),
             scope: crate::conversations::DiscussionScope::Inline,
             id: draft_id.to_owned(),
             specification_id: specification_id.to_owned(),

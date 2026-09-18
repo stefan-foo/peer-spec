@@ -43,6 +43,9 @@ pub struct ProposalSummary {
     pub status: ProposalStatus,
     pub operation_status: Option<SourceOperationStatus>,
     pub diagnostic: Option<String>,
+    /// Transcript placement; the committed run answer takes precedence over this publication anchor.
+    #[serde(default)]
+    pub after_message_id: Option<String>,
 }
 
 /// Exact UTF-8 source preserves line endings; bounded core diffs have presentation authority only.
@@ -62,6 +65,10 @@ pub struct ProposalDetail {
     pub summary: ProposalSummary,
     pub files: Vec<ProposalFile>,
     pub current_files: Vec<ProposalCurrentFile>,
+    /// Present only for a current, applicable preview; binds the exact target identities and bytes.
+    pub acceptance_digest: Option<String>,
+    pub changed_paths: Vec<String>,
+    pub acceptance_diagnostic: Option<String>,
 }
 
 /// First stable conflict observation retains raw bytes, including invalid UTF-8 or an absent file.
@@ -126,6 +133,28 @@ pub(super) struct SourceOperation {
     pub cleanup_complete: bool,
     #[serde(default)]
     pub cleanup_diagnostic: Option<String>,
+    /// Current target-only before/after evidence. Older journals retain their full captured inventory.
+    #[serde(default)]
+    pub application: Option<SourceApplication>,
+}
+
+/// Exact application evidence is separate from immutable agent authorship and survives recovery.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct SourceApplication {
+    pub inventory: Vec<SourceEntry>,
+    pub replacements: Vec<Replacement>,
+}
+
+impl SourceOperation {
+    /// Projects journalled application bytes without changing the original proposal record.
+    pub(super) fn application_proposal(&self, proposal: &Proposal) -> Proposal {
+        let mut result = proposal.clone();
+        if let Some(application) = &self.application {
+            result.inventory = application.inventory.clone();
+            result.replacements = application.replacements.clone();
+        }
+        result
+    }
 }
 
 /// Frozen refinement references retain immutable objects without copying/rendering them under admission.

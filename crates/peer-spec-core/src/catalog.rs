@@ -90,6 +90,9 @@ pub(crate) fn register_spec(
 ) -> Result<String, WorkbenchError> {
     let existing_id = store.spec_by_identity(folder_identity)?;
     let path_text = files::path_string(path)?;
+    let title = path.file_name().and_then(|v| v.to_str()).ok_or_else(|| {
+        WorkbenchError::InvalidInput("Choose a named specification folder.".into())
+    })?;
     for ancestor in path.ancestors().skip(1) {
         let exists: bool = store.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM specifications WHERE path=?1 AND identity!=?2)",
@@ -113,7 +116,7 @@ pub(crate) fn register_spec(
         ));
     }
     if let Some(id) = existing_id {
-        store.connection.execute("UPDATE specifications SET path=?1,available=1,project_id=COALESCE(?2,project_id),relative_path=CASE WHEN ?2 IS NULL THEN relative_path ELSE ?3 END WHERE id=?4",params![files::path_string(path)?,project_id,relative,id])?;
+        store.connection.execute("UPDATE specifications SET path=?1,title=CASE WHEN title_is_manual=1 THEN title ELSE ?5 END,available=1,project_id=COALESCE(?2,project_id),relative_path=CASE WHEN ?2 IS NULL THEN relative_path ELSE ?3 END WHERE id=?4",params![files::path_string(path)?,project_id,relative,id,title])?;
         return Ok(id);
     }
     store.connection.execute(
@@ -130,9 +133,6 @@ pub(crate) fn register_spec(
         ));
     }
     let id = uuid::Uuid::new_v4().to_string();
-    let title = path.file_name().and_then(|v| v.to_str()).ok_or_else(|| {
-        WorkbenchError::InvalidInput("Choose a named specification folder.".into())
-    })?;
     store.connection.execute("INSERT INTO specifications(id,identity,project_id,path,title,relative_path,available) VALUES(?1,?2,?3,?4,?5,?6,1)",params![id,folder_identity,project_id,files::path_string(path)?,title,relative])?;
     Ok(id)
 }

@@ -5,6 +5,12 @@ import SwiftUI
 enum ComposerMode: String, CaseIterable, Identifiable {
     case note, discuss, proposeChanges
     var id: Self { self }
+    init(_ stored: DiscussionComposerMode) {
+        switch stored { case .comment: self = .note; case .ask: self = .discuss; case .agent: self = .proposeChanges }
+    }
+    var stored: DiscussionComposerMode {
+        switch self { case .note: .comment; case .discuss: .ask; case .proposeChanges: .agent }
+    }
     var label: String {
         switch self { case .note: "Comment"; case .discuss: "Ask"; case .proposeChanges: "Agent" }
     }
@@ -47,8 +53,32 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
     }
     @Published var showSource = false
-    /// Retained by this discussion across presentations; affects only its next submission.
-    @Published var composerMode: ComposerMode = .note
+    /// Autosaved per discussion; affects only its next submission.
+    @Published var composerMode: ComposerMode { didSet { scheduleSave() } }
+    @Published private(set) var modelSelection: InlineChatDefaults? { didSet { scheduleSave() } }
+    private var savedComposerPreferences: ComposerPreferences
+
+    var modelID: String { modelSelection?.model ?? agentSettings.modelID }
+    var reasoningEffort: String { modelSelection?.reasoningEffort ?? agentSettings.reasoningEffort }
+    var selectedModel: AgentModel? { agentSettings.setup?.models.first { $0.id == modelID } }
+    var supportedEfforts: [String] { selectedModel?.reasoningEfforts ?? [] }
+    private var currentModelSelection: InlineChatDefaults {
+        InlineChatDefaults(model: modelID, reasoningEffort: reasoningEffort)
+    }
+    private var composerPreferences: ComposerPreferences {
+        ComposerPreferences(mode: composerMode.stored, model: modelSelection)
+    }
+
+    func selectModel(_ id: String) {
+        guard !isClosing, let model = agentSettings.setup?.models.first(where: { $0.id == id }) else { return }
+        modelSelection = InlineChatDefaults(model: id, reasoningEffort:
+            model.reasoningEfforts.contains(reasoningEffort) ? reasoningEffort : model.defaultReasoningEffort)
+    }
+
+    func selectReasoningEffort(_ effort: String) {
+        guard !isClosing, supportedEfforts.contains(effort) else { return }
+        modelSelection = InlineChatDefaults(model: modelID, reasoningEffort: effort)
+    }
     @Published var editingMessage: Message?
     @Published var correctionText = ""
     @Published var isCorrecting = false
@@ -70,6 +100,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     private var pendingSubmission: (id: String, revision: Int64)?
     private var pendingAgentAction: PendingAgentAction?
     private var pendingComposerMode: ComposerMode?
+    private var pendingComposerModel: InlineChatDefaults?
     private var pendingComposerReceipt: Submission?
     private var pendingComposerRefinementID: String?
     private var pendingComposerRunID: String?
@@ -114,6 +145,9 @@ final class ConversationSession: ObservableObject, Identifiable {
         self.saved = draft
         self.title = draft.title
         self.body = draft.body
+        self.composerMode = ComposerMode(draft.composerPreferences.mode)
+        self.modelSelection = draft.composerPreferences.model
+        self.savedComposerPreferences = draft.composerPreferences
     }
 
     /// One acknowledged human comment that may explicitly trigger the next agent action.
@@ -131,9 +165,12 @@ final class ConversationSession: ObservableObject, Identifiable {
         let triggerMessageID: String
         let intent: AgentActionIntent
         let refinementProposalID: String?
+        let model: InlineChatDefaults
     }
 
-    var hasUnsavedInput: Bool { title != saved.title || body != saved.body }
+    var hasUnsavedInput: Bool {
+        title != saved.title || body != saved.body || composerPreferences != savedComposerPreferences
+    }
     var hasPendingAgentAction: Bool { pendingAgentAction != nil || pendingComposerReceipt != nil }
     var canRetirePendingAgentAction: Bool {
         pendingAgentAction != nil && mayDiscardPendingAgentAction && !isAdmittingAgentAction
@@ -258,7 +295,7 @@ final class ConversationSession: ObservableObject, Identifiable {
               steeringTask == nil, steeringRequestID == nil else { return false }
         if pendingComposerRunID != nil { return true }
         if agent.hasActiveRun { return agent.activeRun?.status == .running }
-        return agentSettings.canAsk
+        return agentSettings.canAsk(selection: currentModelSelection)
     }
 
     var composerSendHelp: String {
@@ -398,7 +435,23 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
 
     private func persistInput() async {
+        if modelSelection == nil, !modelID.isEmpty, !reasoningEffort.isEmpty {
+            modelSelection = currentModelSelection
+        }
         while hasUnsavedInput {
+            let capturedPreferences = composerPreferences
+            if capturedPreferences != savedComposerPreferences {
+                do {
+                    try await workbench.saveComposerPreferences(draftId: id, preferences: capturedPreferences)
+                    savedComposerPreferences = capturedPreferences
+                    saved.composerPreferences = capturedPreferences
+                    failure = nil
+                } catch {
+                    failure = "Discussion choices not saved: \(WorkbenchErrorPresentation.describe(error)). Your choices are retained."
+                    return
+                }
+            }
+            guard title != saved.title || body != saved.body else { continue }
             let capturedTitle = title
             let capturedBody = body
             let expectedRevision = saved.revision
@@ -442,13 +495,14 @@ final class ConversationSession: ObservableObject, Identifiable {
         let mode = pendingComposerMode ?? composerMode
         if pendingComposerMode == nil {
             pendingComposerMode = mode
+            pendingComposerModel = currentModelSelection
             pendingComposerRunID = mode == .note ? nil : agent.activeRun?.runId
             pendingComposerRefinementID = mode == .proposeChanges ? refinementProposal?.proposalId : nil
         }
         postComposerMessage(mode: mode)
     }
 
-    /// Explicit dollar-token interaction requests Rust-owned metadata discovery in this draft's scope.
+    /// Prepares Rust-owned skill metadata in this draft's scope without starting a model turn.
     func discoverSkills(cancellation: OperationCancellation) async throws -> SkillCatalog {
         try await workbench.discoverSkills(specificationId: saved.specificationId, cancellation: cancellation)
     }
@@ -460,6 +514,7 @@ final class ConversationSession: ObservableObject, Identifiable {
                 isPosting = false
                 submissionTask = nil
                 skillValidationCancellation = nil
+                scheduleSave()
             }
             await saveTask?.value
             if body.contains("#peer-skill=") {
@@ -472,6 +527,7 @@ final class ConversationSession: ObservableObject, Identifiable {
                 } catch {
                     failure = "Skill selection could not be validated: \(WorkbenchErrorPresentation.describe(error)). Your draft is retained; select the skill again."
                     pendingComposerMode = nil
+                    pendingComposerModel = nil
                     pendingComposerRunID = nil
                     pendingComposerRefinementID = nil
                     return
@@ -483,6 +539,7 @@ final class ConversationSession: ObservableObject, Identifiable {
             guard let receipt = await submitHumanMessage() else { return }
             if mode == .note {
                 pendingComposerMode = nil
+                pendingComposerModel = nil
                 pendingComposerRefinementID = nil
                 await captureActionableComment(from: receipt)
             } else {
@@ -503,9 +560,14 @@ final class ConversationSession: ObservableObject, Identifiable {
                 }
                 pendingComposerReceipt = nil
                 pendingComposerMode = nil
+                pendingComposerModel = nil
                 pendingComposerRefinementID = nil
                 pendingComposerRunID = nil
                 deliverSteering(message: message, runID: runID)
+                return
+            }
+            guard let model = pendingComposerModel else {
+                failure = "Comment was saved, but its captured model choice is unavailable."
                 return
             }
             let current = try await workbench.readConversation(conversationId: receipt.conversationId)
@@ -515,11 +577,13 @@ final class ConversationSession: ObservableObject, Identifiable {
                 expectedMessageVersion: current.messageVersion,
                 triggerMessageID: receipt.messageId,
                 intent: mode == .discuss ? .answer : .requestEdit,
-                refinementProposalID: pendingComposerRefinementID
+                refinementProposalID: pendingComposerRefinementID,
+                model: model
             )
             pendingAgentAction = request
             pendingComposerReceipt = nil
             pendingComposerMode = nil
+            pendingComposerModel = nil
             pendingComposerRefinementID = nil
             mayDiscardPendingAgentAction = false
             hasEnteredCoreAdmission = false
@@ -610,7 +674,8 @@ final class ConversationSession: ObservableObject, Identifiable {
             expectedMessageVersion: displayedConversation.messageVersion,
             triggerMessageID: target.messageID,
             intent: intent,
-            refinementProposalID: refinementProposalID
+            refinementProposalID: refinementProposalID,
+            model: currentModelSelection
         )
         pendingAgentAction = request
         mayDiscardPendingAgentAction = false
@@ -627,7 +692,7 @@ final class ConversationSession: ObservableObject, Identifiable {
                 agentActionTask = nil
             }
             if !hasEnteredCoreAdmission {
-                guard await agentSettings.configure() else {
+                guard await agentSettings.configure(selection: request.model) else {
                     if pendingAgentAction?.runID == request.runID {
                         mayDiscardPendingAgentAction = true
                     }

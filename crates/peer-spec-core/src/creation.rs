@@ -281,7 +281,7 @@ fn register_created(
         &files::path_string(relative)?,
     )?;
     store.connection.execute(
-        "UPDATE specifications SET title=?1 WHERE id=?2",
+        "UPDATE specifications SET title=?1,title_is_manual=1 WHERE id=?2",
         params![title, id],
     )?;
     store.connection.execute(

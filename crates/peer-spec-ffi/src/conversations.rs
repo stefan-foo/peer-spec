@@ -2,6 +2,69 @@
 use crate::{Workbench, WorkbenchError, dispatch};
 use peer_spec_core::{Cancellation, conversations as core};
 
+/// Restored behavior for the next explicit submission; reading preferences never starts a turn.
+#[derive(uniffi::Enum)]
+pub enum DiscussionComposerMode {
+    Comment,
+    Ask,
+    Agent,
+}
+
+/// Per-discussion model/effort and mode, independent of provider defaults and message versions.
+#[derive(uniffi::Record)]
+pub struct ComposerPreferences {
+    pub mode: DiscussionComposerMode,
+    pub model: Option<crate::preferences::InlineChatDefaults>,
+}
+
+impl From<core::ComposerPreferences> for ComposerPreferences {
+    fn from(value: core::ComposerPreferences) -> Self {
+        Self {
+            mode: match value.mode {
+                core::DiscussionComposerMode::Comment => DiscussionComposerMode::Comment,
+                core::DiscussionComposerMode::Ask => DiscussionComposerMode::Ask,
+                core::DiscussionComposerMode::Agent => DiscussionComposerMode::Agent,
+            },
+            model: value
+                .model
+                .map(|model| crate::preferences::InlineChatDefaults {
+                    model: model.model,
+                    reasoning_effort: model.reasoning_effort,
+                }),
+        }
+    }
+}
+
+#[uniffi::export]
+impl Workbench {
+    pub async fn save_composer_preferences(
+        &self,
+        draft_id: String,
+        preferences: ComposerPreferences,
+    ) -> Result<(), WorkbenchError> {
+        let inner = self.inner.clone();
+        dispatch(Cancellation::new(), move |_| {
+            Ok(inner.save_composer_preferences(
+                &draft_id,
+                core::ComposerPreferences {
+                    mode: match preferences.mode {
+                        DiscussionComposerMode::Comment => core::DiscussionComposerMode::Comment,
+                        DiscussionComposerMode::Ask => core::DiscussionComposerMode::Ask,
+                        DiscussionComposerMode::Agent => core::DiscussionComposerMode::Agent,
+                    },
+                    model: preferences.model.map(|model| {
+                        peer_spec_core::preferences::InlineChatDefaults {
+                            model: model.model,
+                            reasoning_effort: model.reasoning_effort,
+                        }
+                    }),
+                },
+            )?)
+        })?
+        .await
+    }
+}
+
 /// Specification-wide or source-anchored conversation scope.
 #[derive(uniffi::Enum)]
 pub enum DiscussionScope {
@@ -75,6 +138,7 @@ pub struct ReattachDiscussionRequest {
 /// Persisted composer input with a revision token shared across native views.
 #[derive(uniffi::Record)]
 pub struct Draft {
+    pub composer_preferences: ComposerPreferences,
     pub scope: DiscussionScope,
     pub id: String,
     pub specification_id: String,
@@ -86,6 +150,7 @@ pub struct Draft {
 impl From<core::Draft> for Draft {
     fn from(value: core::Draft) -> Self {
         Self {
+            composer_preferences: value.composer_preferences.into(),
             scope: value.scope.into(),
             id: value.id,
             specification_id: value.specification_id,

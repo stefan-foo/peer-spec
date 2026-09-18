@@ -110,9 +110,10 @@ struct ConversationSessionDriver {
         var body: String { draft.body }
         var sends = 0
         var scans = 0
+        var discovery: CheckedContinuation<SkillCatalog, Error>?
         let host = NSHostingView(rootView: SkillCompletionTestHost(draft: draft, send: { sends += 1 }, discover: { _ in
             scans += 1
-            return SkillCatalog(skills: [personal, project, descriptionMatch, spec], diagnostics: [])
+            return try await withCheckedThrowingContinuation { discovery = $0 }
         }))
         let window = NSWindow(contentRect: NSRect(x: 160, y: 180, width: 480, height: 420),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -131,7 +132,10 @@ struct ConversationSessionDriver {
             throw SkillCompletionCheckError.failed("production skill editor must be mounted")
         }
         window.makeFirstResponder(editor)
-        guard scans == 0 else { throw SkillCompletionCheckError.failed("rendering a composer must not discover skills") }
+        for _ in 0..<100 where discovery == nil { try await Task.sleep(for: .milliseconds(10)) }
+        guard scans == 1, delegate.skills.isLoading, !delegate.skills.isVisible else {
+            throw SkillCompletionCheckError.failed("opening the composer must prepare skills quietly before typing")
+        }
         func findOptions(_ view: NSView) -> NSView? {
             if view.identifier?.rawValue == "skill-completion-options" { return view }
             for child in view.subviews { if let result = findOptions(child) { return result } }
@@ -139,7 +143,20 @@ struct ConversationSessionDriver {
         }
         guard let scroll = editor.enclosingScrollView else { throw SkillCompletionCheckError.failed("missing native scroll view") }
         let beforeField = window.convertToScreen(scroll.convert(scroll.bounds, to: nil))
-        editor.insertText("$rev", replacementRange: NSRange(location: 0, length: 0))
+        editor.insertText("$", replacementRange: NSRange(location: 0, length: 0))
+        host.layoutSubtreeIfNeeded()
+        guard findOptions(host) == nil, !delegate.skills.isVisible,
+              delegate.textView(editor, doCommandBy: #selector(NSResponder.insertNewline(_:))), sends == 0 else {
+            throw SkillCompletionCheckError.failed("pending discovery must show no loading popup or submit the dollar token")
+        }
+        editor.insertText(" ordinary text", replacementRange: editor.selectedRange())
+        editor.setSelectedRange(NSRange(location: 0, length: editor.string.utf16.count))
+        editor.insertText("$rev", replacementRange: editor.selectedRange())
+        guard scans == 1, delegate.skills.isLoading else {
+            throw SkillCompletionCheckError.failed("leaving and reentering a dollar token must reuse pending discovery")
+        }
+        discovery?.resume(returning: SkillCatalog(skills: [personal, project, descriptionMatch, spec], diagnostics: []))
+        discovery = nil
         for _ in 0..<100 {
             host.layoutSubtreeIfNeeded()
             if !delegate.skills.isLoading, findOptions(host) != nil { break }
@@ -233,7 +250,10 @@ struct ConversationSessionDriver {
         }
         editor.setSelectedRange(NSRange(location: 0, length: editor.string.utf16.count))
         editor.insertText("$", replacementRange: editor.selectedRange())
-        for _ in 0..<100 where delegate.skills.isLoading { try await Task.sleep(for: .milliseconds(10)) }
+        guard scans == 1, !delegate.skills.isLoading, delegate.skills.isVisible,
+              delegate.skills.matches.count == 4 else {
+            throw SkillCompletionCheckError.failed("reopening dollar completion must show the retained catalog immediately")
+        }
         var dismissedDiscussion = false
         delegate.dismissDiscussion = { dismissedDiscussion = true }
         guard delegate.textView(editor, doCommandBy: #selector(NSResponder.cancelOperation(_:))),
@@ -244,6 +264,112 @@ struct ConversationSessionDriver {
             throw SkillCompletionCheckError.failed("second Escape must retain ordinary discussion dismissal")
         }
         print("NATIVE_MOUNTED_SKILL_COMPLETION=PASS")
+    }
+
+    @MainActor
+    private static func checkInstalledSkillCompletion() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("peer-skills-installed-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let workbench = try await Workbench(dataDirectory: directory.path)
+        let specification = try await workbench.openSpecification(
+            path: FileManager.default.currentDirectoryPath + "/.specs/SPEC-001-local-macos-workbench")
+        let draft = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
+        let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: AgentSettings(workbench: workbench))
+        let host = ReaderDiscussionOverlay(frame: NSRect(x: 0, y: 0, width: 900, height: 650))
+        let window = NSWindow(contentRect: NSRect(x: 160, y: 180, width: 900, height: 650),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.update(session: session, placement: RenderedDiscussionPlacement(
+            documentX: 20, documentY: 20, width: 600, height: 40, viewportWidth: 900, scrollX: 0, scrollY: 0
+        ), generation: 1, dismiss: {}, detach: { _ in }, revealAnchor: nil, requestReattachment: nil)
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+            if let match = view as? T { return match }
+            for child in view.subviews { if let match = find(type, in: child) { return match } }
+            return nil
+        }
+        host.layoutSubtreeIfNeeded()
+        guard let editor = find(SkillComposerTextView.self, in: host),
+              let delegate = editor.delegate as? HumanMessageComposer.Coordinator else {
+            throw SkillCompletionCheckError.failed("installed-catalog composer was not mounted")
+        }
+        window.makeFirstResponder(editor)
+        editor.insertText("$", replacementRange: NSRange(location: 0, length: 0))
+        for _ in 0..<3_500 {
+            if !delegate.skills.isLoading, delegate.skills.isVisible { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        host.layoutSubtreeIfNeeded()
+        guard let options = find(SkillCompletionListView.self, in: host),
+              let table = find(NSTableView.self, in: options), table.numberOfRows > 0,
+              let selected = delegate.skills.matches.first else {
+            throw SkillCompletionCheckError.failed("installed skill rows must be available: \(delegate.skills.diagnostic ?? "no diagnostic")")
+        }
+        if let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try bitmap.representation(using: .png, properties: [:])?.write(to:
+                URL(fileURLWithPath: FileManager.default.currentDirectoryPath + "/.build/installed-skill-completion.png"))
+        }
+        let firstRow = table.rect(ofRow: 0)
+        let point = table.convert(NSPoint(x: firstRow.midX, y: firstRow.midY), to: host)
+        let hit = host.hitTest(host.convert(point, to: host.superview))
+        guard table.visibleRect.contains(firstRow),
+              let hit, hit === table || hit.isDescendant(of: table), options.superview === host else {
+            throw SkillCompletionCheckError.failed("the empty inline card must not clip skill rows or prevent mouse hit testing")
+        }
+        guard let field = editor.enclosingScrollView else {
+            throw SkillCompletionCheckError.failed("inline field has no viewport")
+        }
+        let initialFieldFrame = field.convert(field.bounds, to: nil)
+        let initialOptionsFrame = options.convert(options.bounds, to: nil)
+        guard initialOptionsFrame.maxY <= initialFieldFrame.minY else {
+            throw SkillCompletionCheckError.failed("a card near the window top must place the complete picker below the field")
+        }
+        host.update(session: session, placement: RenderedDiscussionPlacement(
+            documentX: 20, documentY: 380, width: 600, height: 40, viewportWidth: 900, scrollX: 0, scrollY: 0
+        ), generation: 1, dismiss: {}, detach: { _ in }, revealAnchor: nil, requestReattachment: nil)
+        host.layoutSubtreeIfNeeded()
+        window.update()
+        let movedFieldFrame = field.convert(field.bounds, to: nil)
+        let movedOptionsFrame = options.convert(options.bounds, to: nil)
+        guard movedOptionsFrame.minY >= movedFieldFrame.maxY,
+              host.bounds.contains(host.convert(options.bounds, from: options)), window.firstResponder === editor else {
+            throw SkillCompletionCheckError.failed("the picker must follow card movement and use the available space above it")
+        }
+        window.setContentSize(NSSize(width: 640, height: 650))
+        host.layoutSubtreeIfNeeded()
+        window.update()
+        guard host.bounds.contains(host.convert(options.bounds, from: options)) else {
+            throw SkillCompletionCheckError.failed("the picker must remain inside the resized window")
+        }
+        let clickPoint = table.convert(NSPoint(x: firstRow.midX, y: firstRow.midY), to: nil)
+        guard let event = NSEvent.mouseEvent(with: .leftMouseDown, location: clickPoint, modifierFlags: [],
+                                            timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                            eventNumber: 0, clickCount: 1, pressure: 1) else {
+            throw SkillCompletionCheckError.failed("could not create inline skill click")
+        }
+        window.sendEvent(event)
+        try await Task.sleep(for: .milliseconds(30))
+        guard session.body == selected.mention + " ", window.firstResponder === editor,
+              options.superview == nil else {
+            throw SkillCompletionCheckError.failed("clicking the floating skill must preserve its exact identity and focus, then dismiss")
+        }
+        editor.insertText("$", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        try await Task.sleep(for: .milliseconds(30))
+        guard options.superview === host else {
+            throw SkillCompletionCheckError.failed("completion must reopen from the prepared catalog")
+        }
+        host.update(session: nil, placement: nil, generation: 1, dismiss: {}, detach: { _ in },
+                    revealAnchor: nil, requestReattachment: nil)
+        try await Task.sleep(for: .milliseconds(30))
+        guard options.superview == nil else {
+            throw SkillCompletionCheckError.failed("closing the inline card must remove its window-level popup")
+        }
+        print("NATIVE_INSTALLED_SKILL_COMPLETION=PASS rows=\(table.numberOfRows)")
     }
 
     @MainActor
@@ -295,8 +421,83 @@ struct ConversationSessionDriver {
         print("NATIVE_TRANSCRIPT_INVALIDATION=PASS")
     }
 
+    /// Exercises autosave, restart restoration, isolation and refused quit through the real async bridge.
+    @MainActor
+    private static func checkComposerPreferences() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("peer-composer-choices-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("spec"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("# Choices\n".utf8).write(to: root.appendingPathComponent("spec/README.md"))
+        let directory = root.appendingPathComponent("state").path
+        let workbench = try await Workbench(dataDirectory: directory)
+        let spec = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
+        let settings = AgentSettings(workbench: workbench)
+        settings.modelID = "first-model"
+        settings.reasoningEffort = "high"
+        let draft = try await workbench.startChatDraft(specificationId: spec.id, draftId: UUID().uuidString)
+        let first = ConversationSession(workbench: workbench, draft: draft, agentSettings: settings)
+        first.composerMode = .proposeChanges
+        try await waitUntil { !first.isSaving }
+        guard (try await workbench.listDrafts(specificationId: spec.id, afterId: "")).isEmpty else {
+            fatalError("selecting a mode/model must not make an empty discussion durable")
+        }
+        first.body = "A posted discussion"
+        first.postComment()
+        try await waitUntil { !first.isPosting && !first.isSaving }
+        guard first.failure == nil, let conversationID = first.saved.conversationId else {
+            fatalError("preference fixture must post one comment")
+        }
+        settings.modelID = "second-model"
+        settings.reasoningEffort = "low"
+        let secondDraft = try await workbench.startChatDraft(specificationId: spec.id, draftId: UUID().uuidString)
+        let second = ConversationSession(workbench: workbench, draft: secondDraft, agentSettings: settings)
+        second.body = "An unposted draft"
+        second.composerMode = .discuss
+        guard await second.prepareToClose(), first.modelID == "first-model", first.reasoningEffort == "high" else {
+            fatalError("discussions must retain independent model selections and flush draft choices at quit")
+        }
+        // Change mode and quit immediately, before the debounce can fire.
+        for mode in ComposerMode.allCases {
+            first.cancelClose()
+            first.composerMode = mode
+            guard await first.prepareToClose() else { fatalError("quit must flush the selected mode") }
+            let reopened = try await Workbench(dataDirectory: directory)
+            let workspace = ConversationWorkspace(workbench: reopened)
+            workspace.agentSettings.modelID = "changed-startup-default"
+            workspace.agentSettings.reasoningEffort = "medium"
+            await workspace.load(specificationID: spec.id)
+            guard let restored = workspace.sessions[first.id], let other = workspace.sessions[second.id],
+                  restored.composerMode == mode, restored.modelID == "first-model", restored.reasoningEffort == "high",
+                  other.composerMode == .discuss, other.modelID == "second-model", other.reasoningEffort == "low",
+                  !restored.canSubmitComposerMessage,
+                  (try await reopened.listAgentRuns(conversationId: conversationID)).isEmpty else {
+                fatalError("restart must restore each discussion's choices without substituting defaults or starting a provider")
+            }
+        }
+        first.cancelClose()
+        let database = root.appendingPathComponent("state/workbench.sqlite").path
+        try runSQLite(database: database, statement: "CREATE TRIGGER refuse_choices BEFORE UPDATE OF composer_preferences ON conversations BEGIN SELECT RAISE(ABORT,'fixture choice failure'); END;")
+        first.composerMode = .note
+        guard !(await first.prepareToClose()), first.hasUnsavedInput, first.failure != nil, first.composerMode == .note else {
+            fatalError("failed preference saves must preserve input and block quit")
+        }
+        try runSQLite(database: database, statement: "DROP TRIGGER refuse_choices;")
+        first.cancelClose()
+        first.retrySave()
+        guard await first.prepareToClose(), first.failure == nil else { fatalError("choice retry must recover") }
+        print("NATIVE_COMPOSER_PREFERENCES_RESTART=PASS")
+    }
+
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.contains("--composer-preferences-only") {
+            try await checkComposerPreferences()
+            return
+        }
+        if CommandLine.arguments.contains("--skills-provider-only") {
+            try await checkInstalledSkillCompletion()
+            return
+        }
         if CommandLine.arguments.contains("--skills-scrolling-only") {
             try await SkillCompletionScrollingChecks.run()
             return
@@ -322,6 +523,7 @@ struct ConversationSessionDriver {
         try await checkMountedSkillCompletion()
         try await SkillCompletionScrollingChecks.run()
         try await checkPromptSettings(workbench: workbench)
+        try await checkComposerPreferences()
         let specification = try await workbench.openSpecification(path: fixture.appendingPathComponent("spec").path)
         try await checkEmptyDraftLifecycle(workbench: workbench, specificationID: specification.id,
                                           stateDirectory: fixture.appendingPathComponent("state").path)
@@ -349,9 +551,9 @@ struct ConversationSessionDriver {
         sharedSettings.modelID = "session-model"
         sharedSettings.reasoningEffort = "high"
         guard secondSession.composerMode == .note,
-              secondSession.agentSettings.modelID == "session-model",
-              secondSession.agentSettings.reasoningEffort == "high" else {
-            fatalError("another discussion must keep its own mode while sharing model and reasoning")
+              secondSession.modelID == "session-model",
+              secondSession.reasoningEffort == "high" else {
+            fatalError("a new discussion must keep its own mode and use the initial model defaults")
         }
         secondSession.composerMode = .proposeChanges
         guard session.composerMode == .discuss else {
@@ -786,7 +988,7 @@ struct ConversationSessionDriver {
         let suggestion = ProposalSummary(ordinal: 1, proposalId: UUID().uuidString, predecessorId: nil,
             conversationId: notificationConversation.id, specificationId: modelSpecification.id,
             runId: notificationRun.runId, rationale: "Fixture", groupDigest: "fixture", baseRevision: "fixture",
-            affectedPaths: ["README.md"], status: .pending, operationStatus: nil, diagnostic: nil)
+            affectedPaths: ["README.md"], status: .pending, operationStatus: nil, diagnostic: nil, afterMessageId: nil)
         let editOutcome = AgentActionOutcome(action: AgentAction(intent: .requestEdit,
             triggerMessageId: "fixture", triggerMessageVersion: notificationConversation.messageVersion), proposal: suggestion)
         modelConversations.recordCompletion(notificationRun, outcome: editOutcome, session: blockDraft)

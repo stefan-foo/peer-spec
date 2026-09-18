@@ -1,17 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Bridges the popup's value updates; AppKit owns scrolling and reuses only the visible rows.
-struct SkillCompletionOptions: NSViewRepresentable {
-    @ObservedObject var controller: SkillCompletionController
-
-    func makeNSView(context: Context) -> SkillCompletionListView { SkillCompletionListView() }
-
-    func updateNSView(_ view: SkillCompletionListView, context: Context) {
-        view.update(controller: controller)
-    }
-}
-
 /// A same-window completion surface. Scrolling neither publishes composer state nor takes editor focus.
 @MainActor
 final class SkillCompletionListView: NSVisualEffectView, NSTableViewDataSource, NSTableViewDelegate {
@@ -82,7 +71,7 @@ final class SkillCompletionListView: NSVisualEffectView, NSTableViewDataSource, 
         }
         scrollView.isHidden = skills.isEmpty
         status.isHidden = !skills.isEmpty
-        status.stringValue = controller.isLoading ? "Loading skills…" : "No matching skills"
+        status.stringValue = "No matching skills"
         diagnostic.stringValue = controller.diagnostic ?? ""
         diagnostic.toolTip = controller.diagnostic
         diagnostic.isHidden = controller.diagnostic == nil

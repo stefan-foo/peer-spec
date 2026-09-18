@@ -69,12 +69,13 @@ pub(crate) fn save_transient_draft(
             ));
         }
         transaction.execute(
-            "INSERT INTO drafts(id,specification_id,revision,scope) VALUES(?1,?2,?3,?4)",
+            "INSERT INTO drafts(id,specification_id,revision,scope,composer_preferences) VALUES(?1,?2,?3,?4,?5)",
             params![
                 transient.draft.id,
                 transient.draft.specification_id,
                 revision,
-                transient.draft.scope.as_str()
+                transient.draft.scope.as_str(),
+                serde_json::to_string(&transient.draft.composer_preferences)?
             ],
         )?;
         transaction.execute(

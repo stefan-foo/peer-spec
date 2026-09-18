@@ -1,6 +1,8 @@
 //! Immutable discussion proposals and exact-byte acceptance. Provider output supplies suggestions;
 //! this module owns the review decision, retained evidence, and durable source reservation.
 mod persistence;
+mod preview;
+mod relocation;
 mod source_changes;
 mod staging;
 mod types;
@@ -64,7 +66,9 @@ impl Workbench {
         }
         let state = self.state()?;
         crate::conversations::required_conversation(&state.store.connection, conversation_id)?;
-        let mut query=state.store.connection.prepare("SELECT id FROM proposals WHERE conversation_id=?1 AND ordinal>?2 ORDER BY ordinal LIMIT 50")?;
+        let mut query = state.store.connection.prepare(
+            "SELECT id FROM proposals WHERE conversation_id=?1 AND ordinal>?2 ORDER BY ordinal LIMIT 50",
+        )?;
         let ids = query
             .query_map(params![conversation_id, after_ordinal], |r| {
                 r.get::<_, String>(0)
@@ -132,13 +136,47 @@ impl Workbench {
         persistence::detail(&state.store, persistence::load(&state.store, proposal_id)?)
     }
 
-    /// Applies only the displayed immutable coherent group and complete expected source inventory.
-    /// Once the durable journal is prepared, interruption is handled by recovery, never cancellation.
+    /// Previews current affected files without modifying canonical source. Conflicts remain inspectable.
+    pub fn preview_proposal(&self, proposal_id: &str) -> Result<ProposalDetail, WorkbenchError> {
+        let state = self.state()?;
+        let proposal = persistence::load(&state.store, proposal_id)?;
+        let row = crate::specification(&state, &proposal.summary.specification_id)?;
+        preview::detail(&state.store, proposal, &row.path)
+    }
+
+    /// Accepts captured bytes only. Changed target content requires a current reviewed preview.
     pub fn accept_proposal(
         &self,
         proposal_id: &str,
         group_digest: &str,
         expected_base_revision: &str,
+    ) -> Result<ProposalDetail, WorkbenchError> {
+        self.accept_review(proposal_id, group_digest, expected_base_revision, None)
+    }
+
+    /// Applies the exact current preview. Subsequent target changes require refreshed review;
+    /// unrelated files never invalidate acceptance. Prepared journals finish through recovery.
+    pub fn accept_reviewed_proposal(
+        &self,
+        proposal_id: &str,
+        group_digest: &str,
+        expected_base_revision: &str,
+        acceptance_digest: &str,
+    ) -> Result<ProposalDetail, WorkbenchError> {
+        self.accept_review(
+            proposal_id,
+            group_digest,
+            expected_base_revision,
+            Some(acceptance_digest),
+        )
+    }
+
+    fn accept_review(
+        &self,
+        proposal_id: &str,
+        group_digest: &str,
+        expected_base_revision: &str,
+        acceptance_digest: Option<&str>,
     ) -> Result<ProposalDetail, WorkbenchError> {
         let state = self.state()?;
         let proposal = checked_proposal(
@@ -154,14 +192,29 @@ impl Workbench {
         if proposal.summary.status == ProposalStatus::Accepted {
             return persistence::detail(&state.store, proposal);
         }
-        if proposal.summary.status != ProposalStatus::Pending {
+        if !matches!(
+            proposal.summary.status,
+            ProposalStatus::Pending | ProposalStatus::Conflicted
+        ) || proposal.summary.operation_status.is_some()
+        {
             return Err(WorkbenchError::Conflict(
-                "This version is no longer pending. Review a new proposal before accepting.".into(),
+                "This suggestion is no longer available for acceptance.".into(),
             ));
         }
         let row = crate::specification(&state, &proposal.summary.specification_id)?;
         require_no_reservation(&state.store, &proposal.summary.specification_id)?;
-        source_changes::apply(&state.store, &proposal, &row.path)?;
+        let prepared = preview::prepare(&state.store, &proposal, &row.path);
+        if acceptance_digest.is_none()
+            && (prepared.is_err() || prepared.as_ref().is_ok_and(|p| !p.changed_paths.is_empty()))
+        {
+            source_changes::record_conflict(&state.store, &proposal, &row.path)?;
+            return Err(WorkbenchError::Conflict("An affected file changed. Refresh and review the relocated suggestion before accepting.".into()));
+        }
+        let prepared = prepared?;
+        if acceptance_digest.is_some_and(|digest| digest != prepared.digest) {
+            return Err(WorkbenchError::Conflict("An affected file changed after this preview. Refresh and review the updated suggestion.".into()));
+        }
+        source_changes::apply(&state.store, &prepared.proposal, &row.path)?;
         persistence::detail(&state.store, persistence::load(&state.store, proposal_id)?)
     }
 
@@ -361,13 +414,17 @@ pub(crate) fn publish(
                 "Proposal replacements support Markdown and configuration text files.".into(),
             ));
         }
-        let before=manifest.sources.iter().find(|entry|entry.relative_path==edit.relative_path).ok_or_else(||WorkbenchError::InvalidInput("New, renamed or deleted files require a scope-preview workflow that is not yet available.".into()))?;
-        if before.digest != edit.expected_revision {
+        let captured_entry = manifest
+            .sources
+            .iter()
+            .find(|entry| entry.relative_path == edit.relative_path)
+            .ok_or_else(|| WorkbenchError::InvalidInput("New, renamed or deleted files require a scope-preview workflow that is not yet available.".into()))?;
+        if captured_entry.digest != edit.expected_revision {
             return Err(WorkbenchError::Conflict(
                 "The suggestion does not name its captured source revision.".into(),
             ));
         }
-        let bytes = persistence::object(&state.store, &before.digest)?;
+        let bytes = persistence::object(&state.store, &captured_entry.digest)?;
         if bytes.len() as u64 > files::TEXT_LIMIT
             || edit.after_source.len() as u64 > files::TEXT_LIMIT
             || std::str::from_utf8(&bytes).is_err()
@@ -379,7 +436,7 @@ pub(crate) fn publish(
             ));
         }
         let after_digest = files::digest(edit.after_source.as_bytes());
-        if after_digest == before.digest {
+        if after_digest == captured_entry.digest {
             return Err(WorkbenchError::InvalidInput(
                 "A proposal replacement must change the captured bytes.".into(),
             ));
@@ -389,7 +446,7 @@ pub(crate) fn publish(
             .install_object(&after_digest, edit.after_source.as_bytes())?;
         replacements.push(Replacement {
             relative_path: edit.relative_path,
-            before_digest: before.digest.clone(),
+            before_digest: captured_entry.digest.clone(),
             after_digest,
         });
     }
@@ -399,7 +456,7 @@ pub(crate) fn publish(
             ordinal: 0,
             proposal_id: proposal_id.into(),
             predecessor_id,
-            conversation_id: run.conversation_id,
+            conversation_id: run.conversation_id.clone(),
             specification_id: run.specification_id.clone(),
             run_id: run_id.into(),
             rationale: rationale.into(),
@@ -412,6 +469,10 @@ pub(crate) fn publish(
             status: ProposalStatus::Pending,
             operation_status: None,
             diagnostic: None,
+            after_message_id: state.store.connection.query_row(
+                "SELECT id FROM messages WHERE conversation_id=?1 ORDER BY ordinal DESC LIMIT 1",
+                [&run.conversation_id], |row| row.get(0),
+            ).optional()?,
         },
         root_identity: state.store.spec_identity(&run.specification_id)?,
         inventory: manifest.sources,
@@ -487,6 +548,8 @@ pub(crate) fn recover(store: &Store) -> Result<(), WorkbenchError> {
     source_changes::recover(store, None)
 }
 
+#[cfg(test)]
+mod concurrent_tests;
 #[cfg(test)]
 mod staging_tests;
 #[cfg(test)]

@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 7;
 const SCHEMA: &str = "
 CREATE TABLE projects (
     id TEXT PRIMARY KEY, identity TEXT NOT NULL UNIQUE, path TEXT NOT NULL,
@@ -18,7 +18,7 @@ CREATE TABLE projects (
 CREATE TABLE specifications (
     id TEXT PRIMARY KEY, identity TEXT NOT NULL UNIQUE,
     project_id TEXT REFERENCES projects(id), path TEXT NOT NULL,
-    title TEXT NOT NULL, relative_path TEXT NOT NULL, available INTEGER NOT NULL, modified_at INTEGER, last_activity_at TEXT
+    title TEXT NOT NULL, title_is_manual INTEGER NOT NULL DEFAULT 0 CHECK(title_is_manual IN (0,1)), relative_path TEXT NOT NULL, available INTEGER NOT NULL, modified_at INTEGER, last_activity_at TEXT
 );
 CREATE INDEX specifications_project ON specifications(project_id);
 CREATE INDEX specifications_path ON specifications(path);
@@ -56,13 +56,7 @@ impl Store {
             let inspection =
                 Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let version: i64 = inspection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            if version != 0
-                && version != 1
-                && version != 2
-                && version != 3
-                && version != 4
-                && version != SCHEMA_VERSION
-            {
+            if version != 0 && version != SCHEMA_VERSION {
                 return Err(WorkbenchError::Storage(
                     "This local Peer Spec state predates the current development schema. Delete the data directory to start with fresh local state.".into(),
                 ));
@@ -70,13 +64,7 @@ impl Store {
         }
         let connection = Connection::open(&database)?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version != 0
-            && version != 1
-            && version != 2
-            && version != 3
-            && version != 4
-            && version != SCHEMA_VERSION
-        {
+        if version != 0 && version != SCHEMA_VERSION {
             return Err(WorkbenchError::Storage(
                 "This local Peer Spec state predates the current development schema. Delete the data directory to start with fresh local state.".into(),
             ));
@@ -102,37 +90,6 @@ impl Store {
             connection.execute_batch(ACTIVITY_TRIGGERS)?;
             connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             connection.execute_batch("COMMIT;")?;
-        }
-        if version == 1 {
-            let transaction = connection.unchecked_transaction()?;
-            transaction.execute_batch(crate::agent::steering::SCHEMA)?;
-            transaction.execute_batch("ALTER TABLE agent_question_drafts ADD COLUMN resolved INTEGER NOT NULL DEFAULT 0 CHECK(resolved IN (0,1));")?;
-            transaction.pragma_update(None, "user_version", 2)?;
-            transaction.commit()?;
-        }
-        if version == 1 || version == 2 {
-            let transaction = connection.unchecked_transaction()?;
-            transaction.execute_batch("ALTER TABLE agent_answers ADD COLUMN delivery TEXT NOT NULL DEFAULT 'queued'; ALTER TABLE agent_answers ADD COLUMN message_id TEXT; UPDATE agent_answers SET delivery='uncertain';")?;
-            transaction.pragma_update(None, "user_version", 3)?;
-            transaction.commit()?;
-        }
-        if version == 1 || version == 2 || version == 3 {
-            let transaction = connection.unchecked_transaction()?;
-            transaction.execute_batch(
-                "ALTER TABLE conversations ADD COLUMN title_origin TEXT NOT NULL DEFAULT 'user' CHECK(title_origin IN ('fallback','provider','user'));",
-            )?;
-            transaction.pragma_update(None, "user_version", 4)?;
-            transaction.commit()?;
-        }
-        if (1..=4).contains(&version) {
-            let transaction = connection.unchecked_transaction()?;
-            transaction.execute_batch("ALTER TABLE specifications ADD COLUMN modified_at INTEGER; ALTER TABLE specifications ADD COLUMN last_activity_at TEXT;")?;
-            transaction.execute_batch("UPDATE specifications SET last_activity_at=(SELECT MAX(recorded_at) FROM (
-                SELECT v.recorded_at FROM conversations c JOIN messages m ON m.conversation_id=c.id JOIN message_versions v ON v.message_id=m.id WHERE c.specification_id=specifications.id
-                UNION ALL SELECT r.recorded_at FROM conversations c JOIN resolution_events r ON r.conversation_id=c.id WHERE c.specification_id=specifications.id));")?;
-            transaction.execute_batch(ACTIVITY_TRIGGERS)?;
-            transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-            transaction.commit()?;
         }
         std::fs::create_dir_all(directory.join("objects"))?;
         let store = Self {

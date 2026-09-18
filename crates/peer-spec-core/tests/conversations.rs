@@ -1125,3 +1125,132 @@ fn whole_diagram_requires_exact_closed_mermaid_fence() {
         );
     }
 }
+
+#[test]
+fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
+    use peer_spec_core::conversations::{ComposerPreferences, DiscussionComposerMode};
+    use peer_spec_core::preferences::InlineChatDefaults;
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let first = app
+        .start_chat_draft(&fixture.specification_id, &id())
+        .unwrap();
+    let second = app
+        .start_chat_draft(&fixture.specification_id, &id())
+        .unwrap();
+    let choices = ComposerPreferences {
+        mode: DiscussionComposerMode::Agent,
+        model: Some(InlineChatDefaults {
+            model: "retained-model".into(),
+            reasoning_effort: "high".into(),
+        }),
+    };
+    app.save_composer_preferences(&first.id, choices.clone())
+        .unwrap();
+    assert!(
+        app.list_drafts(&fixture.specification_id, "")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(app.read_draft(&first.id).unwrap().revision, first.revision);
+    assert_eq!(
+        app.read_draft(&second.id).unwrap().composer_preferences,
+        ComposerPreferences::default()
+    );
+    let first = app
+        .save_draft(&first.id, first.revision, "Thread", "Comment")
+        .unwrap();
+    assert_eq!(first.composer_preferences, choices);
+    drop(app);
+    let app = fixture.app();
+    assert_eq!(
+        app.read_draft(&first.id).unwrap().composer_preferences,
+        choices
+    );
+    let receipt = app
+        .submit_message(&first.id, first.revision, &id())
+        .unwrap();
+    let before = app.read_conversation(&receipt.conversation_id).unwrap();
+    let reply = app.start_reply_draft(&before.id, &id()).unwrap();
+    assert_eq!(reply.composer_preferences, choices);
+    let sibling = app.start_reply_draft(&before.id, &id()).unwrap();
+    let changed = ComposerPreferences {
+        mode: DiscussionComposerMode::Ask,
+        ..choices
+    };
+    app.save_composer_preferences(&reply.id, changed.clone())
+        .unwrap();
+    assert_eq!(
+        app.read_draft(&sibling.id).unwrap().composer_preferences,
+        changed
+    );
+    assert_eq!(
+        app.start_reply_draft(&before.id, &sibling.id)
+            .unwrap()
+            .composer_preferences,
+        changed
+    );
+    assert_eq!(
+        app.read_draft(&first.id).unwrap().composer_preferences,
+        changed
+    );
+    let reply = app
+        .save_draft(&reply.id, reply.revision, "Thread", "Unsent reply")
+        .unwrap();
+    app.save_draft(&reply.id, reply.revision, "Thread", "")
+        .unwrap();
+    assert_eq!(app.read_conversation(&before.id).unwrap(), before);
+    assert!(app.list_agent_runs(&before.id).unwrap().is_empty());
+    drop(app);
+    let app = fixture.app();
+    assert_eq!(
+        app.read_draft(&first.id).unwrap().composer_preferences,
+        changed
+    );
+    assert_eq!(
+        app.start_reply_draft(&before.id, &id())
+            .unwrap()
+            .composer_preferences,
+        changed
+    );
+    let invalid = ComposerPreferences {
+        model: Some(InlineChatDefaults {
+            model: " ".into(),
+            reasoning_effort: "high".into(),
+        }),
+        ..changed.clone()
+    };
+    assert!(app.save_composer_preferences(&first.id, invalid).is_err());
+    assert_eq!(
+        app.read_draft(&first.id).unwrap().composer_preferences,
+        changed
+    );
+    fixture.database().execute_batch("CREATE TRIGGER refuse_choices BEFORE UPDATE OF composer_preferences ON conversations BEGIN SELECT RAISE(ABORT,'fixture save failure'); END;").unwrap();
+    assert!(
+        app.save_composer_preferences(&first.id, ComposerPreferences::default())
+            .is_err()
+    );
+    assert_eq!(
+        app.read_draft(&first.id).unwrap().composer_preferences,
+        changed
+    );
+}
+
+#[test]
+fn previous_schema_is_rejected_without_changing_saved_state() {
+    let fixture = Fixture::new();
+    let database = fixture.database();
+    database.execute_batch("PRAGMA user_version=6;").unwrap();
+    drop(database);
+    assert!(matches!(
+        Workbench::new(fixture.root.join("state").to_str().unwrap()),
+        Err(WorkbenchError::Storage(_))
+    ));
+    assert_eq!(
+        fixture
+            .database()
+            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+            .unwrap(),
+        6
+    );
+}
