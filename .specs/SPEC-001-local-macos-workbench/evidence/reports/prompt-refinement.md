@@ -1,0 +1,35 @@
+# Prompt refiner validation — 2026-09-18
+
+The shared composer exposes a small bordered Refine button, with a separate Undo action after replacement and no settings shortcut. Settings → Prompt refiner configures one global prompt, model and reasoning choice; its native prompt editor supports pinned `$` skill selections, including personal skills with no specification open. Optional help uses accessible info buttons with native popovers on hover or activation, following AGENTS.md.
+
+Rust owns a separate version-1 `prompt-refinement.json` file and ephemeral provider turns. Existing database, prompt-template and discussion-continuity contracts are unchanged. A separate bounded executor leaves storage/UI workers available. Refinement uses the established read-only execution profile, verifies effective provider settings, and requires a matching successful final response. It never posts or steers a discussion. Edits, Send, cancellation and closure invalidate the captured draft; a successful replacement has a local Undo refinement action.
+
+## Automated checks
+
+- Full `scripts/test-core.sh`: 190 passed, 13 existing opt-in tests ignored. New checks cover configuration round trips, invalid settings, bounds, cancellation, output attribution and completion ordering, malformed/blank/oversized/conflicting output, and preserving exact draft skill selections.
+- `scripts/test-native-conversations.sh`: passed with normal macOS access. Native checks cover replacement/undo, late results after editing/cancellation, provider failure retaining the draft, offline settings persistence and multiline prompt editing, alongside existing composer, skill, scrolling, autosave and deletion checks. The sandboxed launch could not complete its existing system-pasteboard check; the unsandboxed run passed.
+- The final native suite also passed from a frozen copy of the current production sources, generated bindings and matching library after the color/help changes. A direct repeat had been interrupted by concurrent edits to an unrelated deletion test, so `.build/test-refiner-snapshot.sh` applies the same checked-in compilation/test procedure to `.build/refiner-native-snapshot` with normal macOS access. The checkout was not reverted or locked.
+- `.build/conversation-session-driver --refine-provider-only`: passed against the installed Codex provider in a disposable repository, including a freshly discovered project skill. Verified replacement, retained facts, undo, unchanged normal provider settings, no posted conversation message and unchanged specification source. Repeated after adding effective thread-policy verification. Normal provider access is required; the sandboxed metadata launch disconnected before a model turn.
+- The complete offline build regenerated UniFFI Swift bindings, compiled Rust and Swift 6, packaged resources and verified ad-hoc signing.
+
+## Native walkthrough
+
+The initial walkthrough used a disposable bundle running the rebuilt production executable with its actual SwiftUI Window/Settings scenes and unified toolbar, using data seeded with `.build/conversation-session-driver --refine-ui-fixture`. Verified the compact Refine control, first-use configuration, model and reasoning selection, `$` completion in the settings prompt, ordinary Return for multiline instructions, saving, native-button background progress, inline replacement with no posted message, and Undo refinement. A dark-appearance check identified missing semantic text colors in the shared attributed editor; loaded and newly typed ordinary text now use `NSColor.textColor` while selected skills retain accent styling.
+
+The final rebuilt settings editor was visually checked in Light and Dark with the explanatory paragraphs removed, visible info icons and their accessible native Help values. The empty inline composer disables Refine; a populated Ask composer keeps model, reasoning, Refine, mode and Send visible at its default and minimum supported card widths. The detached-window presentation and minimum whole-window size were not separately rechecked. Shared-workspace deletion edits briefly blocked the final build; two missing return statements in the new deletion confirmation switch were corrected without changing that work's behavior.
+
+Refinement intentionally does not resume after app termination and does not maintain a separate transcript. A project-specific skill saved globally must be available in the target discussion; unavailable or changed skill selections fail explicitly. General long-running skill behavior and every provider/model combination are not claimed by these focused checks.
+
+## Follow-up corrections — 2026-09-18
+
+Global Settings previously disconnected skill discovery when there was no selected specification, while the composer shortcut supplied one. The additive `discover_refinement_skills` API now uses specification discovery when available and otherwise lists personal skills from an app-owned metadata cwd, excluding ancestor repository entries. Package bounds and configured read roots remain enforced.
+
+The refiner now shares the existing prompt-variable parser. A single optional `{{comment}}` places the draft; absence appends it once. Duplicate placeholders and invalid variables are rejected before saving, and variables inside the draft remain literal. Existing version-1 instructions without a placeholder retain their end-of-prompt placement; no data migration is required. The composer settings menu and automatic setup sheet were removed. Missing model configuration is an ordinary visible execution error.
+
+Validation for these corrections:
+
+- Agent core tests: 87 passed, 4 opt-in tests ignored. New cases cover absent/present/duplicate placeholders, single-pass substitution, saved-file preservation on invalid templates and pre-cancelled global discovery.
+- Complete native conversation regression suite passed against a fresh source/bindings/library snapshot, including optional-placeholder saves and duplicate rejection.
+- Live provider fixture passed with a configured `{{comment}}`, selected project skill, and personal skill discovery with no selected specification. The actual rebuilt app also refined an existing no-placeholder prompt and restored it with Undo, with no posted message.
+- Full offline native build and ad-hoc signing passed. Actual production Window/Settings scenes were inspected in disposable apps. In global Settings with an empty project catalog, typing `$concise` displayed and filtered personal skills. Help activation exposed the expected native popover and its complete text through accessibility. The automation surface has no hover-only operation and its window screenshots omit separate native popover windows, so hover-only visibility was not independently established.
+- The bordered Refine control and adjacent mode/model/reasoning/Send controls were visually checked in the global discussion and inline Ask composer, including minimum inline width. No composer settings shortcut remained. Detached windows and minimum whole-window size were not rechecked.

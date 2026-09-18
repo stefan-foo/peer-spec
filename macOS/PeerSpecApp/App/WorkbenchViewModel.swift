@@ -455,17 +455,9 @@ final class WorkbenchViewModel: ObservableObject {
             guard specification(id: id) != nil else { return }
         case .none: break
         }
+        dismissDiscussionPresentation()
         guard selection != newSelection else { return }
         let previousSpecificationID = selectedSpecification?.id
-        let nextSpecificationID: String?
-        switch newSelection {
-        case let .specification(id), let .document(id, _): nextSpecificationID = id
-        case .project, .none: nextSpecificationID = nil
-        }
-        if previousSpecificationID != nextSpecificationID {
-            focusedDiscussionID = nil
-            focusedDiscussionGeometry = nil
-        }
         selection = newSelection
         requestedOutline = nil
         switch newSelection {
@@ -526,8 +518,8 @@ final class WorkbenchViewModel: ObservableObject {
             selection = .document(specificationID: specification.id, relativePath: path)
             expandedSpecificationIDs.insert(specification.id)
         }
+        dismissDiscussionPresentation()
         guard selectedDocumentPath != path else { return }
-        dismissFocusedDiscussion()
         selectedDocumentPath = path
         documentChangedOnDisk = false
         documentSnapshot = nil
@@ -610,6 +602,12 @@ final class WorkbenchViewModel: ObservableObject {
     func dismissFocusedDiscussion() {
         focusedDiscussionID = nil
         focusedDiscussionGeometry = nil
+    }
+
+    /// Closes in-window discussion presentations before navigation while retaining their drafts and history.
+    func dismissDiscussionPresentation() {
+        isChatVisible = false
+        dismissFocusedDiscussion()
     }
 
     func showAddProject() {
@@ -964,6 +962,7 @@ final class WorkbenchViewModel: ObservableObject {
             )
             return
         }
+        dismissDiscussionPresentation()
         setReaderMode(.read)
         issueOutlineRequest(anchor: entry.anchor)
     }

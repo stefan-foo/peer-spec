@@ -31,9 +31,7 @@ case $("$rustc_bin" --version) in
   *) printf 'Rust compiler 1.98.1 is required; got %s\n' "$($rustc_bin --version)" >&2; exit 2 ;;
 esac
 
-if ! test -f "$sqlite_prefix/lib/libsqlite3.a" || ! test -f "$sqlite_prefix/include/sqlite3.h"; then
-  "$script_dir/prepare-sqlite.sh" "$sqlite_prefix"
-fi
+"$script_dir/prepare-sqlite.sh" "$sqlite_prefix"
 
 export LIBSQLITE3_SYS_USE_PKG_CONFIG=1
 export SQLITE3_LIB_DIR="$sqlite_prefix/lib"
@@ -42,7 +40,18 @@ export SQLITE3_STATIC=1
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$build_root/cargo-tests}"
 export RUSTFLAGS="${RUSTFLAGS:-} -C strip=none"
 
-"$cargo_bin" test \
-  --manifest-path "$repo_root/Cargo.toml" \
-  --workspace --locked --offline --target aarch64-apple-darwin \
-  -- --test-threads=1
+# Arguments follow cargo test syntax, including an optional -- for harness flags.
+# Retain serial execution by default until process-global test state is audited.
+select_workspace=true
+for argument in "$@"; do
+  case "$argument" in
+    --) break ;;
+    -p|--package|--package=*|-p?*) select_workspace=false ;;
+  esac
+done
+export RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}"
+cargo_args=(test --manifest-path "$repo_root/Cargo.toml" --locked --offline --target aarch64-apple-darwin)
+if "$select_workspace"; then
+  cargo_args+=(--workspace)
+fi
+"$cargo_bin" "${cargo_args[@]}" "$@"

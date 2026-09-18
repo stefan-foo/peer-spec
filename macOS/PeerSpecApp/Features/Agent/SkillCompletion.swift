@@ -259,12 +259,14 @@ struct SkillMessageInput: View {
     @Binding var text: String
     let isEnabled: Bool
     var focusRequest: UUID? = nil
+    var submitsOnReturn = true
     let send: @MainActor () -> Void
     var discoverSkills: (@MainActor (OperationCancellation) async throws -> SkillCatalog)? = nil
     @StateObject private var completion = SkillCompletionController()
 
     var body: some View {
         HumanMessageComposer(text: $text, isEnabled: isEnabled, focusRequest: focusRequest,
+                             submitsOnReturn: submitsOnReturn,
                              send: send, discoverSkills: discoverSkills, completion: completion)
             .fixedSize(horizontal: false, vertical: true)
             .background(Color(nsColor: .textBackgroundColor),

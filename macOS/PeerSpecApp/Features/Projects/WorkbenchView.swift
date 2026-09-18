@@ -3,7 +3,6 @@ import SwiftUI
 /// Hosts the native project tree and active reader in one window.
 struct WorkbenchView: View {
     @ObservedObject var model: WorkbenchViewModel
-    @State private var isShowingProviderSettings = false
 
     var body: some View {
         NavigationSplitView {
@@ -18,11 +17,6 @@ struct WorkbenchView: View {
         }
         .sheet(isPresented: $model.isShowingArchive) {
             SpecificationArchive(model: model)
-        }
-        .sheet(isPresented: $isShowingProviderSettings) {
-            if let settings = model.conversations?.agentSettings {
-                ProviderSettingsView(settings: settings)
-            }
         }
         .sheet(item: $model.rootSettingsDraft) { _ in
             RootSettingsSheet(model: model)
@@ -50,10 +44,8 @@ struct WorkbenchView: View {
         ToolbarItemGroup(placement: .navigation) {
             WorkbenchTitle(model: model)
         }
-        ToolbarItem(placement: .principal) {
-            Color.clear
-                .frame(maxWidth: .infinity)
-                .accessibilityHidden(true)
+        ToolbarItem(placement: .automatic) {
+            Spacer()
         }
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
@@ -88,12 +80,6 @@ struct WorkbenchView: View {
             .disabled(model.documentSnapshot == nil || model.selectedDocument?.kind == .sourceText)
             .accessibilityIdentifier("reader-mode")
             ReaderZoomControls(model: model)
-            Button { isShowingProviderSettings = true } label: {
-                Label("Provider settings", systemImage: "slider.horizontal.3")
-            }
-            .disabled(model.conversations == nil)
-            .help("Configure Codex capabilities")
-            .accessibilityIdentifier("open-provider-settings")
             Button {
                 model.isOutlineVisible.toggle()
             } label: {

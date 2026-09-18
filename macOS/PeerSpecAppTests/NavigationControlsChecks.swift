@@ -10,12 +10,13 @@ import WebKit
             let spec = project.appendingPathComponent(".specs/spec-\(index)")
             try FileManager.default.createDirectory(at: spec, withIntermediateDirectories: true)
             try Data("# Spec \(index)\n\nFind this needle in the document.\n".utf8).write(to: spec.appendingPathComponent("README.md"))
+            try Data("# Notes \(index)\n\nA second file for navigation checks.\n".utf8).write(to: spec.appendingPathComponent("NOTES.md"))
             try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2_000_000_000 + Double(index))],
                 ofItemAtPath: spec.appendingPathComponent("README.md").path)
         }
         let storage = root.appendingPathComponent("navigation-state")
         let workbench = try await Workbench(dataDirectory: storage.path)
-        let added = try await workbench.addProject(path: project.path, label: "Navigation")
+        let added = try await workbench.addProject(path: project.path, label: "Navigation toolbar breadcrumb")
         let secondPath = root.appendingPathComponent("second-project")
         try FileManager.default.createDirectory(at: secondPath, withIntermediateDirectories: true)
         let second = try await workbench.addProject(path: secondPath.path, label: "Second")
@@ -23,6 +24,8 @@ import WebKit
         await model.start()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1350, height: 850),
             styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.toolbarStyle = .unified
+        window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.contentViewController = NSHostingController(rootView: WorkbenchView(model: model))
@@ -85,11 +88,51 @@ import WebKit
             if text?.contains("needle") == true { break }
             try await Task.sleep(for: .milliseconds(30))
         }
+        guard let snapshot = model.documentSnapshot else { fatalError("missing discussion test snapshot") }
+        model.startSourceDiscussion(snapshot: snapshot, range: NSRange(location: 0, length: 5))
+        try await wait("inline discussion") { model.focusedDiscussionID != nil }
+        model.isChatVisible = true
+        model.select(.specification(spec.id))
+        require(model.focusedDiscussionID == nil && !model.isChatVisible,
+                "selecting a specification must close discussion presentations")
+        model.isChatVisible = true
+        model.selectDocument(path: "NOTES.md")
+        require(model.focusedDiscussionID == nil && !model.isChatVisible,
+                "selecting another file must close discussion presentations")
+        model.isChatVisible = true
+        model.select(.specification(retainedSpec.id))
+        require(model.focusedDiscussionID == nil && !model.isChatVisible,
+                "selecting another specification must close discussion presentations")
+        model.select(.document(specificationID: spec.id, relativePath: "README.md"))
+        try await wait("reader reload after discussion navigation") {
+            model.selectedSpecification?.id == spec.id && model.documentSnapshot?.relativePath == "README.md"
+        }
+        if let outlineEntry = model.documentSnapshot?.outline.first {
+            model.isChatVisible = true
+            model.requestOutline(outlineEntry)
+            require(model.focusedDiscussionID == nil && !model.isChatVisible,
+                    "selecting a specification element must close discussion presentations")
+        }
         window.setContentSize(NSSize(width: 1350, height: 850))
         model.isOutlineVisible = true
         try await Task.sleep(for: .milliseconds(300))
         window.contentView?.layoutSubtreeIfNeeded()
+        guard let host = find(InlineReaderHost.self, in: window.contentView) else {
+            fatalError("missing reader after navigation")
+        }
         let readerFrame = host.convert(host.bounds, to: nil)
+        guard let toolbar = window.toolbar else { fatalError("missing workbench toolbar") }
+        require(!toolbar.items.contains { $0.view?.accessibilityIdentifier() == "open-provider-settings" },
+                "provider settings must not appear in the reader toolbar")
+        require(toolbar.items.contains { $0.itemIdentifier == .flexibleSpace },
+                "a native flexible space must separate the path from reader controls")
+        let toolbarViews = toolbar.visibleItems?.filter { $0.itemIdentifier != .flexibleSpace }.compactMap(\.view) ?? []
+        require(toolbarViews.contains { $0.bounds.width > 360 },
+                "the long breadcrumb must use available space beyond the former 360-point cap")
+        let trailingEdge = toolbarViews.map { $0.convert($0.bounds, to: nil).maxX }.max() ?? 0
+        require(window.frame.width - trailingEdge < 35,
+                "reader controls must align to the right edge: \(trailingEdge), width=\(window.frame.width)")
+        print("NATIVE_TOOLBAR_RIGHT_ALIGNMENT=PASS")
         if let capture = window.contentView?.superview,
            let bitmap = capture.bitmapImageRepForCachingDisplay(in: capture.bounds) {
             capture.cacheDisplay(in: capture.bounds, to: bitmap)
@@ -143,6 +186,17 @@ import WebKit
             try bitmap.representation(using: .png, properties: [:])?.write(
                 to: URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build/discussion-layout.png"))
         }
+        try await wait("discussion transcript") { find(ConversationTranscriptScrollView.self, in: window.contentView) != nil }
+        guard let transcript = find(ConversationTranscriptScrollView.self, in: window.contentView),
+              let transcriptEscape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: false, keyCode: 53) else { fatalError("missing discussion transcript or Escape event") }
+        require(window.makeFirstResponder(transcript), "discussion transcript accepts keyboard focus")
+        transcript.keyDown(with: transcriptEscape)
+        try await wait("Escape dismisses discussions from the transcript") { !model.isChatVisible }
+        model.isChatVisible = true
+        try await wait("reopened discussion editor after transcript Escape") { session.visibleEditorCount > 0 }
         session.body = "Retain this unsent reply through dismissal."
         guard let composer = textViews(in: window.contentView).first(where: { $0.isEditable && $0.accessibilityLabel() == "Message" }),
               let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],

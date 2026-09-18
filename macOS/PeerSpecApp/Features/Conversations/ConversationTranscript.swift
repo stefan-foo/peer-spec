@@ -5,6 +5,7 @@ import SwiftUI
 struct ConversationTranscript: View {
     @ObservedObject var session: ConversationSession
     var compact: Bool
+    @Environment(\.dismissDiscussion) private var dismissDiscussion
     @State private var measuredMessages: Set<String> = []
     @State private var contentHeight: CGFloat = 250
 
@@ -15,6 +16,7 @@ struct ConversationTranscript: View {
             contentHeightChanged: { height in
                 if abs(contentHeight - height) > 0.5 { contentHeight = height }
             },
+            onEscape: dismissDiscussion,
             content: AnyView(VStack(alignment: .leading, spacing: 0) {
                 ForEach(session.messages, id: \.id) { message in
                     ConversationMessageRow(session: session, message: message, measured: {
@@ -82,6 +84,7 @@ private struct NativeConversationTranscript: NSViewRepresentable {
     @ObservedObject var position: ConversationTranscriptPosition
     let ready: Bool
     let contentHeightChanged: (CGFloat) -> Void
+    let onEscape: (@MainActor @Sendable () -> Void)?
     let content: AnyView
 
     func makeNSView(context: Context) -> ConversationTranscriptScrollView {
@@ -89,7 +92,7 @@ private struct NativeConversationTranscript: NSViewRepresentable {
     }
 
     func updateNSView(_ view: ConversationTranscriptScrollView, context: Context) {
-        view.update(content: content, ready: ready, contentHeightChanged: contentHeightChanged)
+        view.update(content: content, ready: ready, contentHeightChanged: contentHeightChanged, onEscape: onEscape)
     }
 }
 
@@ -105,6 +108,7 @@ final class ConversationTranscriptScrollView: NSScrollView {
     private var restoring = false
     private var navigationRevision: UInt64 = 0
     private var heightChanged: (CGFloat) -> Void = { _ in }
+    private var onEscape: (@MainActor @Sendable () -> Void)?
 
     init(position: ConversationTranscriptPosition) {
         self.position = position
@@ -123,11 +127,13 @@ final class ConversationTranscriptScrollView: NSScrollView {
     required init?(coder: NSCoder) { nil }
     deinit { NotificationCenter.default.removeObserver(self) }
 
-    func update(content: AnyView, ready: Bool, contentHeightChanged: @escaping (CGFloat) -> Void) {
+    func update(content: AnyView, ready: Bool, contentHeightChanged: @escaping (CGFloat) -> Void,
+                onEscape: (@MainActor @Sendable () -> Void)?) {
         let becameReady = !self.ready && ready
         self.content = content
         self.ready = ready
         heightChanged = contentHeightChanged
+        self.onEscape = onEscape
         updateContent()
         if becameReady || navigationRevision != position.navigationRevision {
             navigationRevision = position.navigationRevision
@@ -205,6 +211,12 @@ final class ConversationTranscriptScrollView: NSScrollView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53,
+           event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
+           let onEscape {
+            onEscape()
+            return
+        }
         super.keyDown(with: event)
         didScroll()
     }

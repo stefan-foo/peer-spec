@@ -7,7 +7,7 @@ enum SkillMentionProjection {
     static let identityAttribute = NSAttributedString.Key("PeerSpecSkillMention")
 
     static func display(_ source: String, font: NSFont) -> NSAttributedString {
-        let output = NSMutableAttributedString(string: source, attributes: [.font: font])
+        let output = NSMutableAttributedString(string: source, attributes: [.font: font, .foregroundColor: NSColor.textColor])
         guard let pattern = try? NSRegularExpression(pattern: #"\[\$([^\]\r\n]+)\]\(<([^>\r\n]+#peer-skill=[0-9a-f]+)>\)"#) else { return output }
         let input = source as NSString
         for match in pattern.matches(in: source, range: NSRange(location: 0, length: input.length)).reversed() {
@@ -55,7 +55,7 @@ enum SkillMentionProjection {
         guard editor.shouldChangeText(in: range, replacementString: replacement.string) else { return }
         editor.textStorage?.replaceCharacters(in: range, with: replacement)
         editor.setSelectedRange(NSRange(location: range.location + replacement.length, length: 0))
-        editor.typingAttributes = [.font: editor.font ?? NSFont.preferredFont(forTextStyle: .body)]
+        editor.typingAttributes = [.font: editor.font ?? NSFont.preferredFont(forTextStyle: .body), .foregroundColor: NSColor.textColor]
         editor.didChangeText()
         editor.breakUndoCoalescing()
     }

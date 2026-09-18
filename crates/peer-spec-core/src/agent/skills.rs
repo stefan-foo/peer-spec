@@ -99,6 +99,37 @@ struct Package {
 }
 
 impl Workbench {
+    /// Global refinement settings can select personal skills without an open specification.
+    /// A selected specification also supplies its project catalog; neither path starts a model turn.
+    pub fn discover_refinement_skills(
+        &self,
+        specification_id: Option<&str>,
+        cancellation: &Cancellation,
+    ) -> Result<SkillCatalog, WorkbenchError> {
+        if let Some(id) = specification_id {
+            return self.discover_skills(id, cancellation);
+        }
+        cancellation.check()?;
+        let (configuration, scratch) = {
+            let state = self.state()?;
+            (
+                persistence::configuration(&state.store)?,
+                state.store.directory.join("skill-discovery/global"),
+            )
+        };
+        fs::create_dir_all(&scratch)?;
+        let (cwd, identity) = files::canonical_directory(&scratch)?;
+        let mut response = discover_at(configuration.as_ref(), &cwd, &cwd, cancellation)?;
+        files::open_root(&cwd, Some(&identity))?;
+        // The app-owned metadata cwd must not make ancestor project skills globally selectable.
+        response.skills.retain(|skill| skill.scope != "repo");
+        let roots = policy::skill_read_roots(configuration.as_ref(), &cwd)?
+            .into_iter()
+            .filter(|root| root != &cwd)
+            .collect::<Vec<_>>();
+        catalog(response, "", &roots, cancellation)
+    }
+
     /// Starts only Codex metadata discovery for this specification, then verifies selectable packages.
     /// Cancellation terminates the metadata child and stops bounded filesystem reads.
     pub fn discover_skills(
@@ -204,13 +235,30 @@ fn discover(
     scratch: &Path,
     cancellation: &Cancellation,
 ) -> Result<SkillEntry, WorkbenchError> {
+    repository.verify()?;
+    let result = discover_at(
+        configuration,
+        &repository.working_directory,
+        scratch,
+        cancellation,
+    )?;
+    repository.verify()?;
+    Ok(result)
+}
+
+/// Metadata discovery owns only its child process and scratch directory, independent of execution grants.
+fn discover_at(
+    configuration: Option<&AgentConfiguration>,
+    working_directory: &Path,
+    scratch: &Path,
+    cancellation: &Cancellation,
+) -> Result<SkillEntry, WorkbenchError> {
     cancellation.check()?;
     if configuration.is_some_and(|value| !value.skills_enabled) {
         return Err(WorkbenchError::Unavailable(
             "Skills are disabled in Provider Settings.".into(),
         ));
     }
-    repository.verify()?;
     fs::create_dir_all(scratch)?;
     let scratch = scratch.canonicalize()?;
     let executable = configuration
@@ -223,7 +271,7 @@ fn discover(
     }
     let mut transport = Transport::spawn(
         &executable,
-        &repository.working_directory,
+        working_directory,
         &scratch,
         &overrides,
         cancellation,
@@ -231,15 +279,15 @@ fn discover(
     )?;
     let response: SkillResponse = serde_json::from_value(transport.request(
         "skills/list",
-        json!({"cwds":[repository.working_directory],"forceReload":true}),
+        json!({"cwds":[working_directory],"forceReload":true}),
     )?)?;
     let mut entries = response.data.into_iter();
     let entry = entries.next().ok_or_else(|| {
         WorkbenchError::Unavailable(
-            "Codex returned no skill catalog for this specification.".into(),
+            "Codex returned no skill catalog for the requested directory.".into(),
         )
     })?;
-    if entries.next().is_some() || Path::new(&entry.cwd) != repository.working_directory {
+    if entries.next().is_some() || Path::new(&entry.cwd) != working_directory {
         return Err(WorkbenchError::Unavailable(
             "Codex returned a skill catalog for a different working directory.".into(),
         ));
@@ -249,7 +297,6 @@ fn discover(
             "The Codex skill catalog exceeds 2,000 entries.".into(),
         ));
     }
-    repository.verify()?;
     cancellation.check()?;
     Ok(entry)
 }
@@ -395,6 +442,27 @@ fn readable_package(path: &str, roots: &[PathBuf]) -> Result<PathBuf, WorkbenchE
         return Err(WorkbenchError::Unavailable("This skill's resources are outside the repository and personal skill folders permitted by the current read-only profile.".into()));
     }
     Ok(directory)
+}
+
+/// A background rewrite must not remove, change or introduce explicit skill activations in the draft.
+pub(super) fn validate_refined_mentions(
+    original: &str,
+    refined: &str,
+) -> Result<(), WorkbenchError> {
+    let mentions = |body: &str| -> Result<Vec<String>, WorkbenchError> {
+        let mut values: Vec<_> = selections(body)?
+            .into_iter()
+            .map(|selection| body[selection.range].to_owned())
+            .collect();
+        values.sort();
+        Ok(values)
+    };
+    if mentions(original)? != mentions(refined)? {
+        return Err(WorkbenchError::Conflict(
+            "Refinement changed an explicit skill selection. Your original draft was kept.".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Revalidates original provider package authority immediately before dispatch without copying evidence.

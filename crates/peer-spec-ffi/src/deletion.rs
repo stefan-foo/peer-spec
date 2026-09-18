@@ -58,6 +58,15 @@ impl From<core::DraftDeletionPreview> for DraftDeletionPreview {
 
 #[uniffi::export]
 impl Workbench {
+    /// Returns confirmed retirement only; a missing draft is not evidence of deletion.
+    pub async fn is_draft_deleted(&self, draft_id: String) -> Result<bool, WorkbenchError> {
+        let inner = self.inner.clone();
+        dispatch(Cancellation::new(), move |_| {
+            Ok(inner.is_draft_deleted(&draft_id)?)
+        })?
+        .await
+    }
+
     pub async fn preview_discussion_deletion(
         &self,
         conversation_id: String,

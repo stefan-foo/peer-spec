@@ -69,6 +69,18 @@ pub(crate) fn require_draft_identity(
 }
 
 impl Workbench {
+    /// Checks the durable retirement record without treating a missing or unsaved draft as deleted.
+    /// Native editors use this after a failed operation to reconcile an already committed deletion.
+    pub fn is_draft_deleted(&self, draft_id: &str) -> Result<bool, WorkbenchError> {
+        valid_id(draft_id)?;
+        let state = self.state()?;
+        Ok(state.store.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM deleted_drafts WHERE id=?1)",
+            [draft_id],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Reads a consistent deletion scope. Source mutation/recovery and active runs require completion first.
     pub fn preview_discussion_deletion(
         &self,

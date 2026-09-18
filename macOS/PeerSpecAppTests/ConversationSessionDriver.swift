@@ -490,6 +490,18 @@ struct ConversationSessionDriver {
 
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.contains("--discussion-deletion-only") {
+            try await DiscussionDeletionChecks.run()
+            return
+        }
+        if CommandLine.arguments.contains("--refine-ui-fixture") {
+            try await RefinementChecks.prepareUIFixture()
+            return
+        }
+        if CommandLine.arguments.contains("--refine-provider-only") {
+            try await RefinementChecks.runProvider()
+            return
+        }
         if CommandLine.arguments.contains("--composer-preferences-only") {
             try await checkComposerPreferences()
             return
@@ -519,10 +531,12 @@ struct ConversationSessionDriver {
         try Data("# Another document\n".utf8).write(to: fixture.appendingPathComponent("spec/other.md"))
         let workbench = try await Workbench(dataDirectory: fixture.appendingPathComponent("state").path)
         checkQuestionLiveness(workbench: workbench)
+        try await DiscussionDeletionChecks.run()
         checkSkillCompletion()
         try await checkMountedSkillCompletion()
         try await SkillCompletionScrollingChecks.run()
         try await checkPromptSettings(workbench: workbench)
+        try await RefinementChecks.run(workbench: workbench)
         try await checkComposerPreferences()
         let specification = try await workbench.openSpecification(path: fixture.appendingPathComponent("spec").path)
         try await checkEmptyDraftLifecycle(workbench: workbench, specificationID: specification.id,

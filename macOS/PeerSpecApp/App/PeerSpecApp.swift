@@ -21,8 +21,7 @@ struct PeerSpecApp: App {
         .windowToolbarStyle(.unified(showsTitle: false))
         .commands { PeerSpecCommands() }
         Settings {
-            AppearanceSettingsView(preference: Binding(get: { appearance }, set: { model.savePreferences(appearance: $0) }))
-                .disabled(!model.preferencesLoaded || model.isSavingPreferences)
+            AppSettingsView(model: model)
         }
     }
 }
