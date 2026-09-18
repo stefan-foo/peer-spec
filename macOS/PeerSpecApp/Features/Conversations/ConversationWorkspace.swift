@@ -224,14 +224,16 @@ final class ConversationWorkspace: ObservableObject {
         selectedDraftIDs[specificationID] = draftID
         Task {
             await session.loadMessages(after: session.pageAfter)
-            guard let observed = session.conversation else { return }
+            guard sessions[session.id] === session, let observed = session.conversation else { return }
             do {
                 let updated = try await workbench.markConversationRead(
                     conversationId: observed.id, observedMessageVersion: observed.messageVersion
                 )
+                guard sessions[session.id] === session else { return }
                 discussionSummaries[updated.id] = updated
                 failure = nil
             } catch {
+                guard sessions[session.id] === session else { return }
                 failure = error.localizedDescription
             }
         }
@@ -273,20 +275,21 @@ final class ConversationWorkspace: ObservableObject {
 
     /// Drains one shared session before the core previews and token-checks its exact deletion scope.
     func requestDeletion(of session: ConversationSession) {
+        Task { [weak self, weak session] in
+            guard let self, let session else { return }
+            await self.delete(session)
+        }
+    }
+
+    /// Reconciles retired drafts; discarding any newer unsaved input still requires confirmation.
+    func delete(_ session: ConversationSession,
+                confirm: @MainActor (DiscussionDeletion) async -> Bool = { await $0.confirm() }) async {
         guard sessions[session.id] === session,
               !deletingDraftIDs.contains(session.id),
               !isClosing,
               !suspendedSpecifications.contains(session.saved.specificationId) else { return }
         deletingDraftIDs.insert(session.id)
-        Task { [weak self, weak session] in
-            guard let self, let session else { return }
-            defer { self.deletingDraftIDs.remove(session.id) }
-            await self.delete(session)
-        }
-    }
-
-    private func delete(_ session: ConversationSession) async {
-        guard sessions[session.id] === session else { return }
+        defer { deletingDraftIDs.remove(session.id) }
         let specificationID = session.saved.specificationId
         let affected = deletionSessions(for: session)
         guard !affected.contains(where: { $0.agent.hasActiveRun }) else {
@@ -294,12 +297,9 @@ final class ConversationWorkspace: ObservableObject {
             return
         }
         affected.forEach { $0.beginClosing() }
+        var savedAll = true
         for affectedSession in affected {
-            guard await affectedSession.prepareToClose() else {
-                affected.forEach { $0.cancelClose() }
-                reportDeletionFailure("Discussion changes could not be saved. Delete was cancelled.", to: affectedSession)
-                return
-            }
+            if !(await affectedSession.prepareToClose()) { savedAll = false }
         }
         guard sessions[session.id] === session else { return }
         guard !affected.contains(where: { $0.agent.hasActiveRun }) else {
@@ -308,6 +308,9 @@ final class ConversationWorkspace: ObservableObject {
             return
         }
         do {
+            guard savedAll else {
+                throw WorkbenchError.Conflict(message: "Discussion changes could not be saved. Delete was cancelled.")
+            }
             if let conversationID = session.saved.conversationId {
                 let preview = try await workbench.previewDiscussionDeletion(conversationId: conversationID)
                 guard preview.specificationId == specificationID else {
@@ -315,7 +318,7 @@ final class ConversationWorkspace: ObservableObject {
                     reportDeletionFailure("Deletion preview did not match this specification.", to: session)
                     return
                 }
-                guard await DiscussionDeletion.confirm(preview) else {
+                guard await confirm(.discussion(preview)) else {
                     affected.forEach { $0.cancelClose() }
                     return
                 }
@@ -327,15 +330,32 @@ final class ConversationWorkspace: ObservableObject {
                     reportDeletionFailure("Deletion preview did not match this draft.", to: session)
                     return
                 }
-                guard await DiscussionDeletion.confirm(preview) else {
+                guard await confirm(.draft(preview)) else {
                     affected.forEach { $0.cancelClose() }
                     return
                 }
                 try await deleteConfirmedDraft(of: session, preview: preview)
             }
         } catch {
+            guard sessions[session.id] === session else { return }
+            let deletionFailure = WorkbenchErrorPresentation.describe(error)
+            do {
+                if try await workbench.isDraftDeleted(draftId: session.id) {
+                    if !savedAll || affected.contains(where: { $0.hasUnsavedInput }),
+                       !(await confirm(.alreadyDeleted(session.saved))) {
+                        affected.forEach { $0.cancelClose() }
+                        return
+                    }
+                    completeDeletion(of: session)
+                    return
+                }
+            } catch {
+                affected.forEach { $0.cancelClose() }
+                reportDeletionFailure("Deletion state could not be verified: \(WorkbenchErrorPresentation.describe(error))", to: session)
+                return
+            }
             affected.forEach { $0.cancelClose() }
-            reportDeletionFailure("Discussion was not deleted: \(error.localizedDescription)", to: session)
+            reportDeletionFailure("Discussion was not deleted: \(deletionFailure)", to: session)
         }
     }
 
@@ -386,6 +406,7 @@ final class ConversationWorkspace: ObservableObject {
         draftCursors.removeValue(forKey: specificationID)
         hasMoreDrafts[specificationID] = false
         for id in deletedIDs {
+            sessions[id]?.completeDeletion()
             detachedWindows[id]?.closeForDeletion()
             detachedWindows.removeValue(forKey: id)
             sessions[id]?.review.closeWindow()

@@ -5,6 +5,7 @@ mod deletion;
 mod preferences;
 mod prompts;
 mod references;
+mod refinement;
 mod review;
 mod skills;
 use peer_spec_core as core;
@@ -110,11 +111,24 @@ where
     T: Send + 'static,
     F: FnOnce(core::Cancellation) -> Result<T, WorkbenchError> + Send + 'static,
 {
+    dispatch_on(Dispatcher::global()?, cancellation, operation)
+}
+
+/// Separate bounded queues keep long background transformations from occupying storage/UI workers.
+fn dispatch_on<T, F>(
+    dispatcher: &Dispatcher,
+    cancellation: core::Cancellation,
+    operation: F,
+) -> Result<NativeTask<T>, WorkbenchError>
+where
+    T: Send + 'static,
+    F: FnOnce(core::Cancellation) -> Result<T, WorkbenchError> + Send + 'static,
+{
     let (sender, receiver) = mpsc::sync_channel(1);
     let waker = Arc::new(Mutex::new(None::<Waker>));
     let wake_on_finish = waker.clone();
     let task_cancellation = cancellation.clone();
-    Dispatcher::global()?
+    dispatcher
         .queue
         .try_send(Box::new(move || {
             let result = match task_cancellation.check() {

@@ -35,9 +35,10 @@ final class ConversationSession: ObservableObject, Identifiable {
     let agent: AgentRunPresentation
     let agentSettings: AgentSettings
     let review: ProposalReviewSession
+    let draftRefinement: DraftRefinement
     @Published private(set) var saved: Draft
     @Published var title: String { didSet { scheduleSave() } }
-    @Published var body: String { didSet { scheduleSave() } }
+    @Published var body: String { didSet { if body != oldValue { draftRefinement.draftDidChange() }; scheduleSave() } }
     @Published private(set) var messages: [Message] = []
     @Published private(set) var conversation: Conversation?
     @Published private(set) var anchor: DiscussionAnchor?
@@ -92,6 +93,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     @Published private(set) var isAdmittingAgentAction = false
     @Published private(set) var mayDiscardPendingAgentAction = false
     private var saveTask: Task<Void, Never>?
+    private var isDeleted = false
     private var submissionTask: Task<Void, Never>?
     private var skillValidationCancellation: OperationCancellation?
     private var correctionTask: Task<Void, Never>?
@@ -141,6 +143,7 @@ final class ConversationSession: ObservableObject, Identifiable {
         self.agentSettings = agentSettings
         agent = AgentRunPresentation(workbench: workbench)
         review = ProposalReviewSession(workbench: workbench, sourceDidChange: sourceDidChange)
+        draftRefinement = DraftRefinement(workbench: workbench, specificationID: draft.specificationId)
         self.id = draft.id
         self.saved = draft
         self.title = draft.title
@@ -397,6 +400,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     /// submission acknowledgement is abandoned while the window is closing.
     func prepareToClose() async -> Bool {
         isClosing = true
+        await draftRefinement.finishClosing()
         skillValidationCancellation?.cancel()
         steeringTask?.cancel()
         agent.beginClosingQuestions()
@@ -414,8 +418,22 @@ final class ConversationSession: ObservableObject, Identifiable {
             && (editingMessage == nil || editingMessage?.body == correctionText)
     }
 
-    func beginClosing() { isClosing = true; skillValidationCancellation?.cancel(); steeringTask?.cancel(); agent.beginClosingQuestions(); review.beginClosing() }
-    func cancelClose() { isClosing = false; agent.cancelClosingQuestions(); review.cancelClose() }
+    func beginClosing() { isClosing = true; draftRefinement.cancel(); skillValidationCancellation?.cancel(); steeringTask?.cancel(); agent.beginClosingQuestions(); review.beginClosing() }
+    func cancelClose() {
+        guard !isDeleted else { return }
+        isClosing = false
+        agent.cancelClosingQuestions()
+        review.cancelClose()
+    }
+
+    /// Permanently retires this editor after a confirmed deletion; late view callbacks cannot autosave it.
+    func completeDeletion() {
+        isDeleted = true
+        beginClosing()
+        saveTask?.cancel()
+        loadGeneration &+= 1
+        failure = nil
+    }
 
     /// Starts the shared workspace-owned deletion flow after preventing new local mutations.
     func requestDeletion() {
@@ -424,7 +442,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
 
     private func scheduleSave() {
-        guard saveTask == nil, hasUnsavedInput, !isPosting else { return }
+        guard !isDeleted, saveTask == nil, hasUnsavedInput, !isPosting else { return }
         isSaving = true
         saveTask = Task {
             try? await Task.sleep(for: .milliseconds(200))
@@ -435,10 +453,11 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
 
     private func persistInput() async {
+        guard !isDeleted else { return }
         if modelSelection == nil, !modelID.isEmpty, !reasoningEffort.isEmpty {
             modelSelection = currentModelSelection
         }
-        while hasUnsavedInput {
+        while !isDeleted && hasUnsavedInput {
             let capturedPreferences = composerPreferences
             if capturedPreferences != savedComposerPreferences {
                 do {
@@ -507,7 +526,17 @@ final class ConversationSession: ObservableObject, Identifiable {
         try await workbench.discoverSkills(specificationId: saved.specificationId, cancellation: cancellation)
     }
 
+    /// A rewrite stays in this session and cannot post or change its normal agent/model choices.
+    func refineDraft() {
+        guard canSend else { return }
+        draftRefinement.start(draft: body) { [weak self] refined in
+            guard let self, !isClosing, !isPosting else { return }
+            body = refined
+        }
+    }
+
     private func postComposerMessage(mode: ComposerMode) {
+        draftRefinement.cancel()
         isPosting = true
         submissionTask = Task {
             defer {
@@ -751,8 +780,9 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
 
     func loadMessages(after: Int64) async {
+        guard !isDeleted else { return }
         await loadAnchor()
-        guard let conversationID = saved.conversationId else { return }
+        guard !isDeleted, let conversationID = saved.conversationId else { return }
         loadGeneration &+= 1
         let generation = loadGeneration
         do {
@@ -786,12 +816,14 @@ final class ConversationSession: ObservableObject, Identifiable {
     /// Refreshes title metadata after a provider turn without changing pending draft input.
     @discardableResult
     func refreshConversationTitle() async -> Conversation? {
-        guard let conversationID = saved.conversationId else { return nil }
+        guard !isDeleted, let conversationID = saved.conversationId else { return nil }
         do {
             let updated = try await workbench.readConversation(conversationId: conversationID)
+            guard !isDeleted else { return nil }
             applyConversation(updated)
             return updated
         } catch {
+            guard !isDeleted else { return nil }
             failure = "Discussion title could not refresh: \(WorkbenchErrorPresentation.describe(error))"
             return nil
         }
@@ -872,10 +904,14 @@ final class ConversationSession: ObservableObject, Identifiable {
     /// Refreshes retained inline evidence without changing the transcript; false leaves the failure visible.
     @discardableResult
     func loadAnchor() async -> Bool {
+        guard !isDeleted else { return false }
         do {
-            anchor = try await workbench.readDiscussionAnchor(draftId: id, currentPath: nil)
+            let updated = try await workbench.readDiscussionAnchor(draftId: id, currentPath: nil)
+            guard !isDeleted else { return false }
+            anchor = updated
             return true
         } catch {
+            guard !isDeleted else { return false }
             failure = WorkbenchErrorPresentation.describe(error)
             return false
         }

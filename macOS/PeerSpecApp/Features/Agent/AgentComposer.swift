@@ -113,6 +113,7 @@ struct AgentComposer: View {
                     .disabled(session.isClosing)
                     .help("Check the same request; never resend uncertain input")
             }
+            DraftRefinementFailure(refinement: session.draftRefinement)
             SkillMessageInput(text: Binding(
                 get: { session.body },
                 set: { if !session.isClosing && !session.isPosting { session.body = $0 } }
@@ -126,6 +127,8 @@ struct AgentComposer: View {
                         .disabled(session.isClosing || session.isAdmittingAgentAction)
                 }
                 Spacer(minLength: 0)
+                DraftRefinementControls(session: session, refinement: session.draftRefinement)
+                    .disabled(session.isClosing || session.isPosting)
                 Menu {
                     Picker("Message mode", selection: $session.composerMode) {
                         ForEach(ComposerMode.allCases) { mode in

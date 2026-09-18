@@ -36,6 +36,10 @@ final class AgentSettings: ObservableObject {
     /// Creates an independent settings draft without contacting the provider.
     func makePromptSettings() -> PromptSettings { PromptSettings(workbench: workbench) }
 
+    func makeRefinementSettings(specificationID: String?) -> RefinementSettings {
+        RefinementSettings(workbench: workbench, specificationID: specificationID)
+    }
+
     /// Restores local selections before startup discovery contacts Codex for model metadata.
     func loadConfiguration() async {
         do {

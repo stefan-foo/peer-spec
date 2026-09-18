@@ -10,6 +10,7 @@ mod policy;
 mod prompt_protocol;
 pub mod prompts;
 mod questions;
+pub mod refinement;
 pub(crate) mod repository;
 mod review_comments;
 mod runner;
