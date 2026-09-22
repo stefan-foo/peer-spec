@@ -167,7 +167,16 @@ final class ConversationWorkspace: ObservableObject {
             guard generation == loadGenerations[specificationID, default: 0],
                   !isClosing, !suspendedSpecifications.contains(specificationID) else { return }
             for draft in page where sessions[draft.id] == nil {
-                sessions[draft.id] = makeSession(draft)
+                let session = makeSession(draft)
+                sessions[draft.id] = session
+                // Observe active runs even when their discussion has never had a mounted editor.
+                if let conversationID = draft.conversationId {
+                    await session.agent.load(conversationID: conversationID)
+                    await session.review.load(conversationID: conversationID)
+                    await session.refreshConversationTitle()
+                    guard generation == loadGenerations[specificationID, default: 0],
+                          !isClosing, !suspendedSpecifications.contains(specificationID) else { return }
+                }
             }
             let existing = draftIDs[specificationID] ?? []
             loadedSpecifications.insert(specificationID)
@@ -431,7 +440,7 @@ final class ConversationWorkspace: ObservableObject {
                 let session = makeSession(draft)
                 if isClosing || suspendedSpecifications.contains(specificationID) { session.beginClosing() }
                 sessions[draft.id] = session
-                draftIDs[specificationID, default: []].append(draft.id)
+                draftIDs[specificationID, default: []].insert(draft.id, at: 0)
                 return draft.id
             } catch {
                 failure = error.localizedDescription
@@ -485,7 +494,8 @@ final class ConversationWorkspace: ObservableObject {
         session.agent.didComplete = { [weak self, weak session] run, outcome in
             guard let self, let session else { return }
             Task { @MainActor in
-                if let updated = await session.refreshConversationTitle() {
+                await session.loadMessages(after: session.pageAfter)
+                if let updated = session.conversation {
                     self.discussionSummaries[updated.id] = updated
                 }
                 self.recordCompletion(run, outcome: outcome, session: session)

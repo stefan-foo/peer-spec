@@ -64,9 +64,10 @@ fn parent(root: &File, relative: &str) -> Result<(File, String), WorkbenchError>
 
 pub(super) fn apply(
     store: &Store,
-    proposal: &Proposal,
+    preview: &preview::PreparedPreview,
     root_path: &str,
 ) -> Result<(), WorkbenchError> {
+    let proposal = &preview.proposal;
     let root = files::open_root(Path::new(root_path), Some(&proposal.root_identity))?;
     if preview::target_inventory(&root, proposal)? != proposal.inventory {
         return Err(WorkbenchError::Conflict(
@@ -85,6 +86,8 @@ pub(super) fn apply(
         staging_directory_identity: None,
         cleanup_complete: false,
         cleanup_diagnostic: None,
+        remaining: Some(preview.remaining.clone()),
+        accepted_block_count: preview.accepted_block_count,
         application: Some(SourceApplication {
             inventory: proposal.inventory.clone(),
             replacements: proposal.replacements.clone(),
@@ -128,6 +131,13 @@ pub(super) fn apply(
     {
         return Err(WorkbenchError::Conflict(
             "This suggestion is no longer available for acceptance.".into(),
+        ));
+    }
+    if persistence::operation(store, &proposal.summary.proposal_id)?.map(|op| op.id)
+        != preview.previous_operation_id
+    {
+        return Err(WorkbenchError::Conflict(
+            "Another block decision completed. Review the remaining changes.".into(),
         ));
     }
     transaction.execute("INSERT INTO source_operations(id,proposal_id,specification_id,journal) VALUES(?1,?2,?3,?4)",params![operation.id,operation.proposal_id,operation.specification_id,serde_json::to_string(&operation)?])?;
@@ -392,7 +402,11 @@ fn finalize(
     persistence::set_status(
         store,
         &proposal.summary.proposal_id,
-        ProposalStatus::Accepted,
+        if operation.remaining.as_ref().is_some_and(|r| !r.is_empty()) {
+            ProposalStatus::Pending
+        } else {
+            ProposalStatus::Accepted
+        },
     )?;
     transaction.execute(
         "DELETE FROM source_reservations WHERE specification_id=?1 AND operation_id=?2",

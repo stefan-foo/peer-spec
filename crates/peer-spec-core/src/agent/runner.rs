@@ -618,10 +618,7 @@ fn drive_turn(
             continue;
         }
         if method == "thread/name/updated" {
-            if let Some(name) = params["thread"]["name"]
-                .as_str()
-                .or_else(|| params["name"].as_str())
-            {
+            if let Some(name) = params["threadName"].as_str() {
                 let guard = state
                     .lock()
                     .map_err(|_| unavailable("Workbench storage is unavailable."))?;

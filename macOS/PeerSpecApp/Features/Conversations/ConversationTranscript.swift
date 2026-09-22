@@ -23,7 +23,7 @@ struct ConversationTranscript: View {
                         measuredMessages.insert(message.id)
                     })
                     .background(TranscriptMessageAnchor(messageID: message.id).allowsHitTesting(false))
-                    ConversationProposalRows(review: session.review, messageID: message.id,
+                    ConversationProposalRows(session: session, review: session.review, messageID: message.id,
                         hasFollowingMessage: session.messages.contains { $0.ordinal > message.ordinal && $0.actor == "local-human" })
                 }
                 ConversationProposalHistoryPaging(review: session.review)
@@ -48,13 +48,14 @@ private struct ConversationProposalHistoryPaging: View {
 
 /// Observes proposal decisions independently of message rendering and keeps their original ordering.
 private struct ConversationProposalRows: View {
+    let session: ConversationSession
     @ObservedObject var review: ProposalReviewSession
     let messageID: String
     let hasFollowingMessage: Bool
 
     var body: some View {
         ForEach(review.suggestions(after: messageID), id: \.proposalId) { proposal in
-            InlineProposalSuggestion(review: review, proposal: proposal, hasFollowingMessage: hasFollowingMessage)
+            InlineProposalSuggestion(session: session, review: review, proposal: proposal, hasFollowingMessage: hasFollowingMessage)
         }
     }
 }

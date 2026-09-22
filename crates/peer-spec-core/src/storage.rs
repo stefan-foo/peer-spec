@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 const SCHEMA: &str = "
 CREATE TABLE projects (
     id TEXT PRIMARY KEY, identity TEXT NOT NULL UNIQUE, path TEXT NOT NULL,
@@ -56,7 +56,7 @@ impl Store {
             let inspection =
                 Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let version: i64 = inspection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            if version != 0 && version != SCHEMA_VERSION {
+            if version != 0 && version != 7 && version != SCHEMA_VERSION {
                 return Err(WorkbenchError::Storage(
                     "This local Peer Spec state predates the current development schema. Delete the data directory to start with fresh local state.".into(),
                 ));
@@ -64,7 +64,7 @@ impl Store {
         }
         let connection = Connection::open(&database)?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version != 0 && version != SCHEMA_VERSION {
+        if version != 0 && version != 7 && version != SCHEMA_VERSION {
             return Err(WorkbenchError::Storage(
                 "This local Peer Spec state predates the current development schema. Delete the data directory to start with fresh local state.".into(),
             ));
@@ -91,6 +91,44 @@ impl Store {
             connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             connection.execute_batch("COMMIT;")?;
         }
+        if version == 7 {
+            // Rebuild only the operation table: multiple accepted blocks retain separate journals.
+            // Reservations keep their original IDs and references; rollback preserves schema 7.
+            connection.pragma_update(None, "foreign_keys", "OFF")?;
+            let transaction = rusqlite::Transaction::new_unchecked(
+                &connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            let current: i64 =
+                transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
+            if current == 7 {
+                transaction.execute_batch("CREATE TABLE source_operations_v8 (
+                id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL REFERENCES proposals(id),
+                specification_id TEXT NOT NULL REFERENCES specifications(id), journal TEXT NOT NULL);
+                INSERT INTO source_operations_v8 SELECT * FROM source_operations ORDER BY rowid;
+                DROP TABLE source_operations;
+                ALTER TABLE source_operations_v8 RENAME TO source_operations;
+                CREATE INDEX source_operations_proposal ON source_operations(proposal_id);")?;
+                let violations: i64 = transaction.query_row(
+                    "SELECT COUNT(*) FROM pragma_foreign_key_check",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if violations != 0 {
+                    return Err(WorkbenchError::Storage(
+                        "Source review migration failed its reference check.".into(),
+                    ));
+                }
+                transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            } else if current != SCHEMA_VERSION {
+                return Err(WorkbenchError::Storage(
+                    "The database schema changed while opening source review.".into(),
+                ));
+            }
+            transaction.commit()?;
+            connection.pragma_update(None, "foreign_keys", "ON")?;
+        }
+        crate::conversations::repair_placeholder_titles(&connection)?;
         std::fs::create_dir_all(directory.join("objects"))?;
         let store = Self {
             connection,

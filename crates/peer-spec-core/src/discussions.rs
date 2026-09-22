@@ -175,7 +175,7 @@ impl Workbench {
             specification_id: specification_id.to_owned(),
             conversation_id: None,
             revision: 1,
-            title: "Source discussion".into(),
+            title: String::new(),
             body: String::new(),
         };
         state.transient_drafts.insert(

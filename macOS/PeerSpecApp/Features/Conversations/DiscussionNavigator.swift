@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Presents specification-scoped global and inline discussion navigation beside the active document.
@@ -71,7 +72,8 @@ struct DiscussionNavigator: View {
                 }
             }
             .padding(12)
-            .frame(minWidth: 180, idealWidth: 220, maxWidth: 260, maxHeight: .infinity)
+            .frame(minWidth: 180, idealWidth: 260, maxHeight: .infinity)
+            .background(DiscussionSplitDefaults())
 
             VStack(alignment: .leading, spacing: 10) {
                 if let failure = workspace.failure {
@@ -79,12 +81,9 @@ struct DiscussionNavigator: View {
                 }
                 if let id = workspace.selectedDraftIDs[specificationID],
                    let session = sessions.first(where: { $0.id == id }) {
-                    if let openInlineDiscussion, session.saved.scope == .inline,
-                       let anchor = session.anchor, case .attached = anchor.attachment {
-                        Button("Show in document") { openInlineDiscussion(session) }
-                    }
                     ConversationEditor(session: session, revealAnchor: revealAnchor,
-                        requestReattachment: requestReattachment, detach: { workspace.detach(session) })
+                        requestReattachment: requestReattachment, detach: { workspace.detach(session) },
+                        showInDocument: openInlineDiscussion)
                         .id(session.id)
                 } else {
                     ContentUnavailableView("Choose a discussion", systemImage: "bubble.left.and.bubble.right")
@@ -129,6 +128,36 @@ struct DiscussionNavigator: View {
             }
         case .resolved:
             return conversation?.resolved == true
+        }
+    }
+}
+
+/// Sets the native split's initial list width without imposing a maximum on divider dragging.
+private struct DiscussionSplitDefaults: NSViewRepresentable {
+    func makeNSView(context: Context) -> SplitAnchor { SplitAnchor() }
+    func updateNSView(_ nsView: SplitAnchor, context: Context) {}
+
+    /// Main-actor attachment hook configures each enclosing split once, after SwiftUI lays it out.
+    final class SplitAnchor: NSView {
+        private weak var configuredSplit: NSSplitView?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window != nil else { return }
+                var ancestor = self.superview
+                while let view = ancestor {
+                    if let split = view as? NSSplitView {
+                        guard self.configuredSplit !== split, split.arrangedSubviews.count == 2 else { return }
+                        self.configuredSplit = split
+                        split.layoutSubtreeIfNeeded()
+                        split.setPosition(260, ofDividerAt: 0)
+                        return
+                    }
+                    ancestor = view.superview
+                }
+            }
         }
     }
 }

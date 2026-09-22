@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 
 /// Exercises stale native editors against real retirement records in disposable local storage.
@@ -14,6 +15,7 @@ enum DiscussionDeletionChecks {
         let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path)
         let opened = try await workbench.openSpecification(path: specification.path)
         let snapshot = try await workbench.readDocument(specificationId: opened.id, relativePath: "README.md")
+        try await checkAbandonedInlineMarker(specification: specification, root: root)
 
         for inline in [false, true] {
             for unsavedInput in [false, true] {
@@ -124,5 +126,55 @@ enum DiscussionDeletionChecks {
             fatalError("unsaved message corrections need confirmation even with an unchanged composer")
         }
         print("NATIVE_DISCUSSION_DELETION_RECONCILIATION=PASS")
+    }
+
+    /// The reader must receive a new render after asynchronous empty-draft removal, even after focus is gone.
+    private static func checkAbandonedInlineMarker(specification: URL, root: URL) async throws {
+        let model = WorkbenchViewModel(arguments: ["discussion-deletion-check",
+            "--data-directory", root.appendingPathComponent("reader-state").path])
+        await model.start()
+        await model.openSpecification(path: specification.path)
+        guard let workspace = model.conversations, let core = model.workbench,
+              let specificationID = model.selectedSpecification?.id else {
+            fatalError("abandoned marker fixture must open its specification")
+        }
+        let snapshot = try await core.readDocument(specificationId: specificationID, relativePath: "README.md")
+        guard let id = await workspace.newDiscussion(snapshot: snapshot, range: NSRange(location: 2, length: 6)),
+              let session = workspace.sessions[id] else { fatalError("missing inline composer") }
+        await session.loadAnchor()
+        let overlay = ReaderDiscussionOverlay(frame: NSRect(x: 0, y: 0, width: 900, height: 650))
+        let window = NSWindow(contentRect: overlay.frame, styleMask: [.titled, .closable, .resizable],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = overlay
+        window.orderFront(nil)
+        defer { window.close() }
+        overlay.update(session: session, placement: RenderedDiscussionPlacement(
+            documentX: 20, documentY: 20, width: 600, height: 40, viewportWidth: 900, scrollX: 0, scrollY: 0
+        ), generation: 1, dismiss: {}, detach: { _ in }, revealAnchor: nil, requestReattachment: nil)
+        overlay.layoutSubtreeIfNeeded()
+        for _ in 0..<100 where session.visibleEditorCount == 0 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard session.visibleEditorCount == 1 else { fatalError("inline editor must register exactly once") }
+        model.focusDiscussion(specificationID: specificationID, draftID: id)
+        model.dismissFocusedDiscussion()
+        var readerObservedRemoval = false
+        let observation = model.objectWillChange.sink {
+            if workspace.sessions[id] == nil,
+               workspace.draftIDs[specificationID]?.contains(id) != true {
+                readerObservedRemoval = true
+            }
+        }
+        overlay.update(session: nil, placement: nil, generation: 1,
+                       dismiss: {}, detach: { _ in }, revealAnchor: nil, requestReattachment: nil)
+        for _ in 0..<100 where !readerObservedRemoval {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard readerObservedRemoval, session.visibleEditorCount == 0, model.focusedDiscussion == nil else {
+            fatalError("discarding an unfocused empty inline draft must invalidate reader markers without navigation")
+        }
+        observation.cancel()
+        print("NATIVE_ABANDONED_INLINE_MARKER=PASS")
     }
 }

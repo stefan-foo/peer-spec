@@ -19,10 +19,8 @@ enum NativeValidationCapture {
         let requestedDraftID = argumentValue("--validation-chat-draft-id", arguments: arguments)
         if requestedDraftID != nil { model.isChatVisible = true }
         if model.selection == nil {
-            let available = model.catalog?.projects
-                .lazy
-                .flatMap(\.specifications)
-                .filter(\.available) ?? []
+            let available = ((model.catalog?.projects.flatMap(\.specifications) ?? [])
+                + (model.catalog?.standaloneSpecs ?? [])).filter(\.available)
             let requestedTitle = argumentValue("--validation-specification-title", arguments: arguments)
             let specification = requestedTitle.flatMap { title in
                 available.first { $0.title == title }
@@ -54,6 +52,7 @@ enum NativeValidationCapture {
             }
             await session.loadMessages(after: 0)
             conversations.selectedDraftIDs[specification.id] = requestedDraftID
+            model.isChatVisible = true
         }
 
         NSApp.activate()

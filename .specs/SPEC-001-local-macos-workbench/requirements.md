@@ -59,6 +59,10 @@ These clarifications define required v1 behavior, not a claim that the current i
 
 8. The Comment/Ask/Agent selector SHALL use text-only choices at the same compact native size as the model/reasoning controls. Vertical scrolling over a formatted message SHALL scroll the conversation rather than an individual message viewport. A scroll that starts over proposal content or another independently scrollable control SHALL remain with that control instead of being captured by the discussion transcript. Scrolling through loaded messages SHALL retain their rendered views and measured heights to avoid blank-content flicker and scrollbar jumps; horizontal code/table scrolling SHALL remain available.
 
+9. The Discussions browser SHALL list both global and inline discussions newest first, including after restart and across pages. New composers SHALL appear at the top; saved drafts SHALL retain their first durable creation order when edited or replied to.
+
+10. Users SHALL resize the discussion list with its native divider, retaining its current default width and usable space for the conversation. The discussion header SHALL show a leading, wrapping title above grouped actions and retained source details. Show in document SHALL remain directly accessible for attached inline discussions. Narrow layouts SHALL preserve all actions without clipping the title or composer.
+
 ### REQ-004: Ground answers in captured context
 
 1. Ask SHALL capture its originating messages, selected source revision and permitted repository evidence. Replies SHALL retain references to that exact context.
@@ -78,10 +82,12 @@ These clarifications define required v1 behavior, not a claim that the current i
 2. Proposal versions SHALL be immutable; revised suggestions SHALL create another identifiable version. Rejection SHALL preserve the discussion/history and change no files.
 3. Explicit Request edit turns in either discussion scope MAY produce proposals; Ask agent SHALL return an answer without publishing a proposal. Each proposal SHALL be accessible from its originating thread with its exact diff, rationale and pending/accepted/rejected/conflicted state. Continued conversation SHALL be able to produce a revised proposal version without replacing the earlier evidence.
 
+4. When a proposing run completes and publishes its proposal, the visible chat and specification reader SHALL automatically load the diff and native Accept, Accept all, Reject and Resolve controls, including when its conversation has never been opened. Opening the conversation and manual Refresh SHALL not be prerequisites. Confirmed decisions SHALL update all shared presentations and refresh affected source immediately; application errors SHALL remain readable and actionable.
+
 ### REQ-006: Accept independent or coherent changes
 
-1. Independent edits SHALL be separately acceptable; dependent edits, including cross-file dependency cycles, SHALL form one coherent acceptance group.
-2. Acceptance SHALL name the displayed version/group/digest and expected source revision. It SHALL apply exactly that group after current-file checks, never another unseen proposal version.
+1. Each displayed changed block SHALL offer Accept for only that block. Accept all SHALL accept all remaining changes in the displayed proposal across its files. Accepted blocks SHALL remain applied when remaining changes are rejected or superseded by continued discussion. This user clarification of 2026-09-22 replaces whole-proposal-only acceptance for existing-file suggestions.
+2. Acceptance SHALL name the displayed version/group/digest and expected source revision, plus the exact block identity for partial acceptance. It SHALL apply only that reviewed scope after current-file checks, never another unseen proposal version.
 3. Acceptance, source persistence and discussion resolution SHALL be separately observable. Failed/unknown application SHALL not be labelled Saved.
 4. Users SHALL be able to inspect and explicitly accept or reject a proposal from its discussion workflow without copying the proposed edits into an external tool. Viewing a diff or sending another reply SHALL not approve changes. After acceptance the reader SHALL show the verified saved result, while the originating discussion and proposal history remain available.
 

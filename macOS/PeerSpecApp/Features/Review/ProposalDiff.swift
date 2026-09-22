@@ -110,7 +110,7 @@ enum ProposalDiff {
     }
 }
 
-private extension ProposalDiffLine {
+extension ProposalDiffLine {
     init(_ row: ProposalDiffRow) {
         let kind: ProposalDiffLineKind = switch row.kind {
         case .context: .context
