@@ -97,7 +97,7 @@ final class ReaderProposalFlow {
                 } catch {
                     guard !Task.isCancelled, version == requestVersion else { return }
                     // The shared review exposes failures and retained evidence in its full native review.
-                    session.failure = "Suggestion unavailable: \(error.localizedDescription)"
+                    session.failure = "Suggestion unavailable: \(WorkbenchErrorPresentation.describe(error))"
                 }
             }
             guard version == requestVersion else { return }
@@ -107,15 +107,18 @@ final class ReaderProposalFlow {
     }
 }
 
-/// Compact native decisions apply the entire displayed immutable group, never an isolated visual hunk.
+/// Native block and whole-proposal decisions share the exact preview; resolution remains separate.
 struct ReaderProposalActions: View {
+    @ObservedObject var session: ConversationSession
     @ObservedObject var review: ProposalReviewSession
     let detail: ProposalDetail
+    let relativePath: String
+    let blockID: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Text(detail.files.count == 1 ? "Suggestion" : "\(detail.files.count) files · accepted together")
+                Text("Suggestion")
                     .font(.caption).foregroundStyle(.secondary)
                 Button { review.show(detail.summary) } label: {
                     Label("Full review", systemImage: "arrow.up.left.and.arrow.down.right").labelStyle(.iconOnly)
@@ -126,13 +129,19 @@ struct ReaderProposalActions: View {
                     Label("Reject", systemImage: "xmark")
                 }
                 if detail.summary.status == .pending || detail.summary.status == .conflicted {
-                    Button { review.decide(displayed: detail, accept: true) } label: {
+                    Button("Accept all") { review.decide(displayed: detail, accept: true) }
+                        .help("Accept all remaining changes in this proposal, across all files")
+                        .disabled(detail.acceptanceDigest == nil)
+                    Button { review.decide(displayed: detail, accept: true, block: (relativePath, blockID)) } label: {
                         Label("Accept", systemImage: "checkmark")
                     }.buttonStyle(.borderedProminent).disabled(detail.acceptanceDigest == nil)
+                        .help("Accept only this changed block")
                 }
             }
+            ProposalResolutionAction(session: session)
             ProposalSourceNotice(detail: detail)
             if let diagnostic = detail.summary.diagnostic { Text(diagnostic).font(.caption).foregroundStyle(.orange) }
+            if let failure = session.failure { Text(failure).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
             if let failure = review.failure { Text(failure).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
         }
         .controlSize(.small).padding(.vertical, 8)
@@ -148,17 +157,31 @@ struct ReaderUnplacedProposals: View {
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(entries, id: \.detail.summary.proposalId) { entry in
-                    HStack(spacing: 12) {
-                        Label(entry.diagnostic ?? "This suggestion cannot be shown inline.",
-                              systemImage: "text.badge.magnifyingglass")
-                            .font(.caption).lineLimit(2)
-                        Spacer()
-                        Button { entry.session.review.show(entry.detail.summary) } label: {
-                            Label("Full review", systemImage: "arrow.up.left.and.arrow.down.right")
-                        }.controlSize(.small)
-                    }.padding(.horizontal, 12).frame(height: 52)
+                    ReaderUnplacedProposal(entry: entry, review: entry.session.review)
                 }
             }
         }.background(.bar)
+    }
+}
+
+
+/// Keeps application failures readable when changed source prevents inline placement.
+private struct ReaderUnplacedProposal: View {
+    let entry: ReaderProposalEntry
+    @ObservedObject var review: ProposalReviewSession
+    private var message: String {
+        review.failure ?? entry.detail.acceptanceDiagnostic ?? entry.diagnostic
+            ?? "This suggestion cannot be shown inline."
+    }
+    var body: some View {
+        HStack(spacing: 12) {
+            Label(message, systemImage: review.failure == nil ? "text.badge.magnifyingglass" : "exclamationmark.triangle")
+                .font(.caption).foregroundStyle(review.failure == nil ? Color.primary : Color.red)
+                .lineLimit(3).help(message).textSelection(.enabled)
+            Spacer()
+            Button { review.show(entry.detail.summary) } label: {
+                Label("Full review", systemImage: "arrow.up.left.and.arrow.down.right")
+            }.controlSize(.small)
+        }.padding(.horizontal, 12).frame(height: 72)
     }
 }

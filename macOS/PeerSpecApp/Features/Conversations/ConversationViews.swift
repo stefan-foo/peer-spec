@@ -63,12 +63,13 @@ struct ConversationEditor: View {
     var requestReattachment: (@MainActor (ConversationSession) -> Void)? = nil
     var presentation: ConversationEditorPresentation = .standard
     var detach: (@MainActor () -> Void)? = nil
+    var showInDocument: (@MainActor (ConversationSession) -> Void)? = nil
     var showsMessageActions = true
 
     var body: some View {
         VStack(spacing: presentation == .inline ? 6 : 8) {
             if presentation == .standard {
-                HStack {
+                HStack(alignment: .top, spacing: 8) {
                     if session.saved.conversationId == nil {
                         TextField("Title (optional — uses Codex’s name when available)", text: Binding(
                             get: { session.title },
@@ -85,8 +86,12 @@ struct ConversationEditor: View {
                         Button("Cancel", action: session.cancelRenamingConversationTitle)
                     } else {
                         Text(session.title.isEmpty ? "Untitled discussion" : session.title)
-                            .lineLimit(1)
-                            .foregroundStyle(.secondary)
+                            .font(.headline)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .help(session.title)
+                            .accessibilityIdentifier("discussion-title")
                         Button(action: session.beginRenamingConversationTitle) {
                             Label("Rename discussion", systemImage: "pencil")
                                 .labelStyle(.iconOnly)
@@ -94,27 +99,20 @@ struct ConversationEditor: View {
                         .help("Rename discussion")
                         .disabled(session.isPosting || session.isClosing)
                     }
-                    Toggle(isOn: $session.showSource) {
-                        Label("Show message source", systemImage: "chevron.left.forwardslash.chevron.right")
-                            .labelStyle(.iconOnly)
+                }
+                .controlSize(.small)
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        showInDocumentButton
+                        Spacer(minLength: 12)
+                        headerActions
                     }
-                        .toggleStyle(.button)
-                        .help("Show message source")
-                    Button(action: session.copyDiscussion) {
-                        Label("Copy discussion", systemImage: "doc.on.doc").labelStyle(.iconOnly)
-                    }
-                    .help("Copy the complete discussion as Markdown")
-                    .disabled(session.saved.conversationId == nil || session.isCopyingDiscussion)
-                    resolutionButton
-                    Button(role: .destructive, action: session.requestDeletion) {
-                        Label("Delete discussion", systemImage: "trash").labelStyle(.iconOnly)
-                    }
-                    .help(session.agent.hasActiveRun ? "Stop the active Codex Ask before deleting this discussion" : "Delete discussion")
-                    .disabled(!session.canRequestDeletion)
-                    if let detach {
-                        DiscussionWindowMenu(session: session, openWindow: detach)
+                    VStack(alignment: .leading, spacing: 8) {
+                        showInDocumentButton
+                        HStack { Spacer(minLength: 0); headerActions }
                     }
                 }
+                .controlSize(.small)
             }
             if let anchor = session.anchor, presentation == .standard {
                 DisclosureGroup("Source: \(anchor.relativePath)") {
@@ -148,7 +146,9 @@ struct ConversationEditor: View {
                             .disabled(session.isClosing || session.isReattaching)
                     }
                 }
+                .font(.callout)
             }
+            if presentation == .standard { Divider() }
             if session.messages.isEmpty {
                 if presentation == .standard {
                     ContentUnavailableView("No Messages Yet", systemImage: "bubble.left")
@@ -244,6 +244,42 @@ struct ConversationEditor: View {
         case .attached(_, _, _, _): false
         case .unattached, .sourceUnavailable: true
         }
+    }
+
+    @ViewBuilder
+    private var showInDocumentButton: some View {
+        if let showInDocument, session.saved.scope == .inline,
+           let anchor = session.anchor, case .attached = anchor.attachment {
+            Button { showInDocument(session) } label: {
+                Label("Show in document", systemImage: "text.viewfinder")
+            }
+            .fixedSize()
+            .help("Open this discussion at its passage in the document")
+        }
+    }
+
+    private var headerActions: some View {
+        HStack(spacing: 8) {
+            Toggle(isOn: $session.showSource) {
+                Label("Show message source", systemImage: "chevron.left.forwardslash.chevron.right")
+                    .labelStyle(.iconOnly)
+            }
+            .toggleStyle(.button)
+            .help("Show message source")
+            Button(action: session.copyDiscussion) {
+                Label("Copy discussion", systemImage: "doc.on.doc").labelStyle(.iconOnly)
+            }
+            .help("Copy the complete discussion as Markdown")
+            .disabled(session.saved.conversationId == nil || session.isCopyingDiscussion)
+            resolutionButton
+            Button(role: .destructive, action: session.requestDeletion) {
+                Label("Delete discussion", systemImage: "trash").labelStyle(.iconOnly)
+            }
+            .help(session.agent.hasActiveRun ? "Stop the active Codex Ask before deleting this discussion" : "Delete discussion")
+            .disabled(!session.canRequestDeletion)
+            if let detach { DiscussionWindowMenu(session: session, openWindow: detach) }
+        }
+        .fixedSize()
     }
 
     @ViewBuilder

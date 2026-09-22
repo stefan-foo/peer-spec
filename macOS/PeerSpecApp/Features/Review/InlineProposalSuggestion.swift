@@ -2,6 +2,7 @@ import SwiftUI
 
 /// A suggestion stays at its publication point. Continuing the discussion or deciding collapses it.
 struct InlineProposalSuggestion: View {
+    @ObservedObject var session: ConversationSession
     @ObservedObject var review: ProposalReviewSession
     let proposal: ProposalSummary
     let hasFollowingMessage: Bool
@@ -42,17 +43,20 @@ struct InlineProposalSuggestion: View {
                 if let displayed, displayed.summary.proposalId == proposal.proposalId {
                     Text(displayed.summary.rationale).font(.callout).textSelection(.enabled)
                     ProposalSourceNotice(detail: displayed)
-                    ForEach(displayed.files, id: \.relativePath) { file in InlineProposalFile(file: file) }
+                    ForEach(displayed.files, id: \.relativePath) { file in
+                        InlineProposalFile(file: file, review: review, detail: displayed, canDecide: canDecide)
+                    }
                     if canDecide {
                         HStack {
                             Button("Refresh") { review.refresh(proposal) }
                                 .help("Check current files and recalculate non-conflicting changes")
                             Spacer()
                             Button("Reject", systemImage: "xmark") { review.decide(displayed: displayed, accept: false) }
-                            Button("Accept", systemImage: "checkmark") { review.decide(displayed: displayed, accept: true) }
+                            Button("Accept all", systemImage: "checkmark") { review.decide(displayed: displayed, accept: true) }
                                 .buttonStyle(.borderedProminent).disabled(displayed.acceptanceDigest == nil)
                         }.controlSize(.small)
                     }
+                    ProposalResolutionAction(session: session)
                     if let diagnostic = proposal.diagnostic {
                         Text(diagnostic).font(.caption).foregroundStyle(.orange)
                     }
@@ -83,7 +87,7 @@ struct InlineProposalSuggestion: View {
                 detail = loaded
             } catch {
                 guard !Task.isCancelled else { return }
-                failure = error.localizedDescription
+                failure = WorkbenchErrorPresentation.describe(error)
             }
         }
     }
@@ -93,6 +97,10 @@ struct InlineProposalSuggestion: View {
 struct ProposalSourceNotice: View {
     let detail: ProposalDetail
     var body: some View {
+        if detail.acceptedBlockCount > 0 {
+            Text("\(detail.acceptedBlockCount) \(detail.acceptedBlockCount == 1 ? "block accepted" : "blocks accepted")")
+                .font(.caption).foregroundStyle(.secondary)
+        }
         if let diagnostic = detail.acceptanceDiagnostic {
             Label(diagnostic, systemImage: "exclamationmark.triangle")
                 .font(.caption).foregroundStyle(.orange).textSelection(.enabled)
@@ -105,32 +113,43 @@ struct ProposalSourceNotice: View {
 }
 
 /// Starts at actual changes, keeping distant passages visibly separate with source line numbers.
-private struct InlineProposalFile: View {
+struct InlineProposalFile: View {
     let file: ProposalFile
-    @State private var diff: ProposalDiffResult?
+    @ObservedObject var review: ProposalReviewSession
+    let detail: ProposalDetail
+    let canDecide: Bool
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 4) {
             Label(file.relativePath, systemImage: "doc.text")
                 .font(.caption).textSelection(.enabled)
-            if let rows = diff?.rows {
-                ForEach(ProposalDiff.hunks(rows: rows)) { hunk in
-                    if hunk.id > 0 {
-                        Text("···").font(.caption.monospaced()).foregroundStyle(.secondary)
-                            .accessibilityLabel("Unchanged lines omitted")
+            ForEach(file.blocks, id: \.id) { block in
+                ProposalTextView(source: "", lines: block.rows.map(ProposalDiffLine.init), fontSize: 12)
+                    .frame(height: min(180, max(56, CGFloat(block.rows.count) * 18 + 24)))
+                if canDecide {
+                    HStack {
+                        Spacer()
+                        Button("Accept", systemImage: "checkmark") {
+                            review.decide(displayed: detail, accept: true, block: (file.relativePath, block.id))
+                        }.controlSize(.small).disabled(detail.acceptanceDigest == nil || review.isDeciding || review.isClosing)
+                            .help("Accept only this changed block")
+                            .accessibilityIdentifier("accept-block-\(block.id)")
                     }
-                    ProposalTextView(source: "", lines: hunk.rows, fontSize: 12)
-                        .frame(height: min(180, max(56, CGFloat(hunk.rows.count) * 18 + 24)))
                 }
-            } else if let diagnostic = diff?.diagnostic {
-                Text(diagnostic).font(.caption).foregroundStyle(.secondary)
-            } else { ProgressView().controlSize(.small) }
+            }
         }
-        .task(id: "\(file.beforeRevision)/\(file.afterRevision)") {
-            diff = nil
-            let result = await ProposalDiff.compute(before: file.beforeSource, after: file.afterSource)
-            guard !Task.isCancelled else { return }
-            diff = result
+    }
+}
+
+/// Explicit discussion resolution shared by proposal controls in the reader and transcript.
+struct ProposalResolutionAction: View {
+    @ObservedObject var session: ConversationSession
+    var body: some View {
+        if let conversation = session.conversation {
+            Button(conversation.resolved ? "Reopen" : "Resolve", systemImage: conversation.resolved ? "arrow.uturn.backward" : "checkmark.circle") {
+                session.toggleResolution()
+            }.controlSize(.small).disabled(session.isClosing || session.isResolving)
+                .help("Change discussion status without accepting or rejecting source changes")
         }
     }
 }

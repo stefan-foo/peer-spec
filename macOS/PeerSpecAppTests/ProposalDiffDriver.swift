@@ -61,7 +61,7 @@ struct ProposalDiffDriver {
             sourceSpans: [SourceSpan(startUtf8: 0, endUtf8: UInt64(passageBefore.utf8.count),
                 text: passageBefore, kind: .text)])
         let largeFile = ProposalFile(relativePath: "large.md", beforeSource: passageBefore,
-            afterSource: passageAfter, afterHtml: nil, beforeRevision: "large-before", afterRevision: "large-after")
+            afterSource: passageAfter, afterHtml: nil, beforeRevision: "large-before", afterRevision: "large-after", blocks: try await fixtureBlocks(before: passageBefore, after: passageAfter))
         let largeFlow = await ProposalFlowContent.compute(file: largeFile, snapshot: largeSnapshot)
         guard largeFlow.diagnostic == nil, largeFlow.placements.count == 2,
               largeFlow.placements[0].markup.contains("revised 30"),
@@ -77,7 +77,7 @@ struct ProposalDiffDriver {
                               text: "日本語 <tag>\nend\n", kind: .text)])
         let file = ProposalFile(relativePath: "review.md", beforeSource: source,
             afterSource: "intro\n日本語 <changed>\nend\n", afterHtml: nil,
-            beforeRevision: "r1", afterRevision: "r2")
+            beforeRevision: "r1", afterRevision: "r2", blocks: try await fixtureBlocks(before: source, after: "intro\n日本語 <changed>\nend\n"))
         let placed = await ProposalFlowContent.compute(file: file, snapshot: snapshot)
         guard placed.diagnostic == nil, placed.placements.count == 1,
               placed.placements[0].spanIndex == 1,
@@ -88,17 +88,46 @@ struct ProposalDiffDriver {
 
         let insertion = ProposalFile(relativePath: "review.md", beforeSource: source,
             afterSource: "BOF\n" + source, afterHtml: nil,
-            beforeRevision: "r1", afterRevision: "r2")
+            beforeRevision: "r1", afterRevision: "r2", blocks: try await fixtureBlocks(before: source, after: "BOF\n" + source))
         let bof = await ProposalFlowContent.compute(file: insertion, snapshot: snapshot)
         guard bof.placements.first?.spanIndex == 0 else { throw DriverError.failure("BOF insertion was not placed in the first span") }
         let stale = ProposalFile(relativePath: "review.md", beforeSource: source,
             afterSource: source + "tail\n", afterHtml: nil,
-            beforeRevision: "old", afterRevision: "r2")
+            beforeRevision: "old", afterRevision: "r2", blocks: [])
         let staleResult = await ProposalFlowContent.compute(file: stale, snapshot: snapshot)
         guard staleResult.placements.isEmpty, staleResult.diagnostic?.contains("older") == true else {
             throw DriverError.failure("stale proposal was not refused")
         }
         print("PROPOSAL_DIFF_DRIVER=PASS")
+    }
+
+    /// Supplies exact synthetic review blocks for placement-only fixtures.
+    private static func fixtureBlocks(before: String, after: String) async throws -> [ProposalBlock] {
+        guard let rows = try await proposalDiff(beforeSource: before, afterSource: after).rows else {
+            throw DriverError.failure("Fixture comparison unavailable")
+        }
+        func text(_ row: ProposalDiffRow) -> String {
+            row.source + (row.lineEnding == .lf ? "\n" : row.lineEnding == .crlf ? "\r\n" : "")
+        }
+        var blocks: [ProposalBlock] = []
+        var index = 0
+        var offset: UInt64 = 0
+        while index < rows.count {
+            if rows[index].kind == .context {
+                offset += UInt64(text(rows[index]).utf8.count); index += 1; continue
+            }
+            let first = index
+            let start = offset
+            var replacement = ""
+            while index < rows.count, rows[index].kind != .context {
+                if rows[index].kind == .removed { offset += UInt64(text(rows[index]).utf8.count) }
+                else { replacement += text(rows[index]) }
+                index += 1
+            }
+            blocks.append(ProposalBlock(id: String(blocks.count), beforeStart: start, beforeEnd: offset,
+                afterSource: replacement, rows: Array(rows[first..<index])))
+        }
+        return blocks
     }
 
     private static func checkNativeRendering(rows: [ProposalDiffLine], expected: [String]) throws {

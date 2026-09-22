@@ -69,7 +69,10 @@ for line in sys.stdin:
         assert 'peerspec_discussion' not in context
         assert 'peerspec_inline_source' not in context
         emit({'id':r['id'],'result':{'turn':{'id':turn}}})
-        event('thread/name/updated',{'thread':{'name':'Provider thread title'}})
+        emit({'method':'thread/name/updated','params':{'threadId':'other-thread','threadName':'Wrong discussion'}})
+        event('thread/name/updated',{'threadName':None})
+        event('thread/name/updated',{'threadName':'  '})
+        event('thread/name/updated',{'threadName':'Provider thread title'})
         event('error',{'turnId':turn,'willRetry':True,'error':{'message':'transient fixture failure'}})
         question(10,False); question(11,False); question(12,True)
         event('serverRequest/resolved',{'requestId':11})

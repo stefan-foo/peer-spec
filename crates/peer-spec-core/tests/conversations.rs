@@ -37,6 +37,64 @@ fn id() -> String {
 }
 
 #[test]
+fn drafts_page_newest_first_across_restart_and_edits() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let mut created = Vec::new();
+    for index in 0..55 {
+        // UUID order deliberately differs from creation order.
+        let draft_id = uuid::Uuid::from_u128(((index * 17) % 55 + 1) as u128).to_string();
+        let draft = app
+            .start_chat_draft(&fixture.specification_id, &draft_id)
+            .unwrap();
+        let saved = app
+            .save_draft(&draft.id, draft.revision, "Discussion", "Comment")
+            .unwrap();
+        app.submit_message(&saved.id, saved.revision, &id())
+            .unwrap();
+        created.push(saved.id);
+    }
+    let oldest = app.read_draft(&created[0]).unwrap();
+    let edited = app
+        .save_draft(&oldest.id, oldest.revision, "Older discussion", "New reply")
+        .unwrap();
+    app.submit_message(&edited.id, edited.revision, &id())
+        .unwrap();
+    drop(app);
+    let app = fixture.app();
+    let first = app.list_drafts(&fixture.specification_id, "").unwrap();
+    assert_eq!(first.len(), 50);
+    let draft = app
+        .start_chat_draft(&fixture.specification_id, &id())
+        .unwrap();
+    let newest = app
+        .save_draft(&draft.id, draft.revision, "Newest", "Comment")
+        .unwrap();
+    let second = app
+        .list_drafts(&fixture.specification_id, &first.last().unwrap().id)
+        .unwrap();
+    let actual: Vec<_> = first
+        .iter()
+        .chain(&second)
+        .map(|draft| draft.id.clone())
+        .collect();
+    assert_eq!(actual, created.into_iter().rev().collect::<Vec<_>>());
+    assert_eq!(
+        app.list_drafts(&fixture.specification_id, "").unwrap()[0].id,
+        newest.id
+    );
+    assert!(
+        app.list_drafts(&fixture.specification_id, &second.last().unwrap().id)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(matches!(
+        app.list_drafts(&fixture.specification_id, &id()),
+        Err(WorkbenchError::Conflict(_))
+    ));
+}
+
+#[test]
 fn unnamed_global_submission_gets_a_durable_provider_replaceable_title() {
     let fixture = Fixture::new();
     let app = fixture.app();
@@ -84,6 +142,98 @@ fn unnamed_global_submission_gets_a_durable_provider_replaceable_title() {
             .title,
         conversation.title
     );
+}
+
+#[test]
+fn inline_title_uses_first_sentence_and_repairs_only_automatic_placeholders() {
+    use peer_spec_core::{anchors::Utf16Range, conversations::DiscussionScope};
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let source = app
+        .read_document(&fixture.specification_id, "README.md")
+        .unwrap();
+    let body = "  Review\nthis passage? More detail follows.";
+    let mut conversations = Vec::new();
+    for legacy in [false, true, true] {
+        let draft = app
+            .start_discussion_draft(
+                &fixture.specification_id,
+                &id(),
+                "README.md",
+                &source.revision,
+                Utf16Range::new(2, 11),
+            )
+            .unwrap();
+        assert!(draft.title.is_empty());
+        let draft = app
+            .save_draft(
+                &draft.id,
+                draft.revision,
+                if legacy {
+                    "Source discussion"
+                } else {
+                    &draft.title
+                },
+                body,
+            )
+            .unwrap();
+        let receipt = app
+            .submit_message(&draft.id, draft.revision, &id())
+            .unwrap();
+        let conversation = app.read_conversation(&receipt.conversation_id).unwrap();
+        assert_eq!(conversation.title, "Review this passage?");
+        assert_eq!(app.read_draft(&draft.id).unwrap().title, conversation.title);
+        conversations.push(conversation);
+    }
+    // Reproduce already-posted records from the buggy build, including an explicit same-name Rename.
+    fixture
+        .database()
+        .execute(
+            "UPDATE conversations SET title='Source discussion' WHERE id=?1",
+            [&conversations[1].id],
+        )
+        .unwrap();
+    app.rename_conversation(
+        &conversations[2].id,
+        &conversations[2].title,
+        "Source discussion",
+    )
+    .unwrap();
+    drop(app);
+    for _ in 0..2 {
+        let restarted = fixture.app();
+        let listed = restarted
+            .list_discussions(&fixture.specification_id, DiscussionScope::Inline, 0)
+            .unwrap();
+        assert_eq!(listed[0].title, "Review this passage?");
+        assert_eq!(listed[1].title, "Review this passage?");
+        assert_eq!(listed[2].title, "Source discussion");
+        for draft in restarted
+            .list_drafts(&fixture.specification_id, "")
+            .unwrap()
+        {
+            let conversation = listed
+                .iter()
+                .find(|conversation| Some(&conversation.id) == draft.conversation_id.as_ref())
+                .unwrap();
+            assert_eq!(draft.title, conversation.title);
+        }
+        assert_eq!(
+            restarted.list_messages(&listed[1].id, 0).unwrap()[0].body,
+            body
+        );
+        assert_eq!(
+            fixture
+                .database()
+                .query_row(
+                    "SELECT title_origin FROM conversations WHERE id=?1",
+                    [&listed[1].id],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap(),
+            "fallback"
+        );
+    }
 }
 
 #[test]

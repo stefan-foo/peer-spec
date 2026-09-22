@@ -23,9 +23,10 @@ CREATE TABLE proposals (
             proposal_id TEXT PRIMARY KEY REFERENCES proposals(id), inventory TEXT NOT NULL
         );
         CREATE TABLE source_operations (
-            id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL UNIQUE REFERENCES proposals(id),
+            id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL REFERENCES proposals(id),
             specification_id TEXT NOT NULL REFERENCES specifications(id), journal TEXT NOT NULL
         );
+        CREATE INDEX source_operations_proposal ON source_operations(proposal_id);
         CREATE TABLE source_reservations (
             specification_id TEXT PRIMARY KEY REFERENCES specifications(id),
             operation_id TEXT NOT NULL UNIQUE REFERENCES source_operations(id)
@@ -71,7 +72,14 @@ pub(super) fn load(store: &Store, id: &str) -> Result<Proposal, WorkbenchError> 
         proposal.summary.after_message_id = answer;
     }
     if let Some(operation) = operation(store, id)? {
-        proposal.summary.operation_status = Some(operation.status);
+        // Applied partial decisions leave the remaining proposal available.
+        proposal.summary.operation_status = if operation.status == SourceOperationStatus::Applied
+            && operation.remaining.as_ref().is_some_and(|r| !r.is_empty())
+        {
+            None
+        } else {
+            Some(operation.status)
+        };
         proposal.summary.diagnostic = match (operation.diagnostic, operation.cleanup_diagnostic) {
             (Some(source), Some(cleanup)) => Some(format!("{source} {cleanup}")),
             (source, cleanup) => source.or(cleanup),
@@ -87,7 +95,7 @@ pub(super) fn operation(
     store
         .connection
         .query_row(
-            "SELECT journal FROM source_operations WHERE proposal_id=?1",
+            "SELECT journal FROM source_operations WHERE proposal_id=?1 ORDER BY rowid DESC LIMIT 1",
             [proposal_id],
             |r| r.get::<_, String>(0),
         )
@@ -144,6 +152,13 @@ pub(super) fn object_at(
 }
 
 pub(super) fn detail(store: &Store, proposal: Proposal) -> Result<ProposalDetail, WorkbenchError> {
+    let accepted_block_count: i64 = store.connection.query_row(
+        "SELECT COALESCE(MAX(CAST(json_extract(journal,'$.accepted_block_count') AS INTEGER)),0)
+         FROM source_operations WHERE proposal_id=?1 AND json_extract(journal,'$.status')='Applied'",
+        [&proposal.summary.proposal_id], |row| row.get(0))?;
+    let accepted_block_count = u64::try_from(accepted_block_count).map_err(|_| {
+        WorkbenchError::RecoveryRequired("Invalid accepted block count in source history.".into())
+    })?;
     let files = proposal
         .replacements
         .iter()
@@ -161,9 +176,12 @@ pub(super) fn detail(store: &Store, proposal: Proposal) -> Result<ProposalDetail
                 crate::DocumentKind::Markdown
             )
             .then(|| crate::reader::render_message(&after_source));
+            let before_source = source(&replacement.before_digest)?;
+            let blocks = super::blocks::compute(&before_source, &after_source)?;
             Ok(ProposalFile {
                 relative_path: replacement.relative_path.clone(),
-                before_source: source(&replacement.before_digest)?,
+                before_source,
+                blocks,
                 after_source,
                 after_html,
                 before_revision: replacement.before_digest.clone(),
@@ -174,7 +192,7 @@ pub(super) fn detail(store: &Store, proposal: Proposal) -> Result<ProposalDetail
     let conflict: Option<String> = store
         .connection
         .query_row(
-            "SELECT inventory FROM proposal_conflicts WHERE proposal_id=?1",
+            "SELECT inventory FROM proposal_conflicts WHERE proposal_id=?1 ORDER BY rowid DESC LIMIT 1",
             [&proposal.summary.proposal_id],
             |r| r.get(0),
         )
@@ -202,5 +220,6 @@ pub(super) fn detail(store: &Store, proposal: Proposal) -> Result<ProposalDetail
         acceptance_digest: None,
         changed_paths: Vec::new(),
         acceptance_diagnostic: None,
+        accepted_block_count,
     })
 }

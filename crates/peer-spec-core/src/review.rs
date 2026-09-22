@@ -1,5 +1,6 @@
 //! Immutable discussion proposals and exact-byte acceptance. Provider output supplies suggestions;
 //! this module owns the review decision, retained evidence, and durable source reservation.
+mod blocks;
 mod persistence;
 mod preview;
 mod relocation;
@@ -16,8 +17,8 @@ use std::collections::HashSet;
 pub(crate) use types::RefinementEvidence;
 use types::*;
 pub use types::{
-    ProposalCurrentFile, ProposalDetail, ProposalFile, ProposalStatus, ProposalSummary,
-    ProposedEdit, SourceOperationStatus,
+    ProposalBlock, ProposalCurrentFile, ProposalDetail, ProposalFile, ProposalStatus,
+    ProposalSummary, ProposedEdit, SourceOperationStatus,
 };
 pub(crate) const SCHEMA: &str = persistence::SCHEMA;
 
@@ -151,7 +152,13 @@ impl Workbench {
         group_digest: &str,
         expected_base_revision: &str,
     ) -> Result<ProposalDetail, WorkbenchError> {
-        self.accept_review(proposal_id, group_digest, expected_base_revision, None)
+        self.accept_review(
+            proposal_id,
+            group_digest,
+            expected_base_revision,
+            None,
+            None,
+        )
     }
 
     /// Applies the exact current preview. Subsequent target changes require refreshed review;
@@ -168,6 +175,26 @@ impl Workbench {
             group_digest,
             expected_base_revision,
             Some(acceptance_digest),
+            None,
+        )
+    }
+
+    /// Applies one exact displayed block, leaving all other changes pending.
+    pub fn accept_proposal_block(
+        &self,
+        proposal_id: &str,
+        group_digest: &str,
+        expected_base_revision: &str,
+        acceptance_digest: &str,
+        relative_path: &str,
+        block_id: &str,
+    ) -> Result<ProposalDetail, WorkbenchError> {
+        self.accept_review(
+            proposal_id,
+            group_digest,
+            expected_base_revision,
+            Some(acceptance_digest),
+            Some((relative_path, block_id)),
         )
     }
 
@@ -177,6 +204,7 @@ impl Workbench {
         group_digest: &str,
         expected_base_revision: &str,
         acceptance_digest: Option<&str>,
+        block: Option<(&str, &str)>,
     ) -> Result<ProposalDetail, WorkbenchError> {
         let state = self.state()?;
         let proposal = checked_proposal(
@@ -210,12 +238,17 @@ impl Workbench {
             source_changes::record_conflict(&state.store, &proposal, &row.path)?;
             return Err(WorkbenchError::Conflict("An affected file changed. Refresh and review the relocated suggestion before accepting.".into()));
         }
-        let prepared = prepared?;
+        let mut prepared = prepared?;
         if acceptance_digest.is_some_and(|digest| digest != prepared.digest) {
             return Err(WorkbenchError::Conflict("An affected file changed after this preview. Refresh and review the updated suggestion.".into()));
         }
-        source_changes::apply(&state.store, &prepared.proposal, &row.path)?;
-        persistence::detail(&state.store, persistence::load(&state.store, proposal_id)?)
+        prepared.select(&state.store, block)?;
+        source_changes::apply(&state.store, &prepared, &row.path)?;
+        preview::detail(
+            &state.store,
+            persistence::load(&state.store, proposal_id)?,
+            &row.path,
+        )
     }
 
     /// Records rejection without changing files or the discussion's open/resolved state.
@@ -272,7 +305,7 @@ impl Workbench {
         let state = self.state()?;
         source_changes::recover(&state.store, Some(specification_id))?;
         let mut query = state.store.connection.prepare(
-            "SELECT proposal_id FROM source_operations WHERE specification_id=?1 ORDER BY rowid",
+            "SELECT proposal_id FROM source_operations WHERE specification_id=?1 GROUP BY proposal_id ORDER BY MIN(rowid)",
         )?;
         let ids = query
             .query_map([specification_id], |r| r.get::<_, String>(0))?

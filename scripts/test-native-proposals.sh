@@ -25,19 +25,36 @@ python3 -B "$script_dir/build-native-test.py" -O -swift-version 6 -strict-concur
   -framework SwiftUI -framework AppKit -framework WebKit -framework CoreServices \
   "${sources[@]}" -o "$build_root/proposal-review-driver"
 
+# The production reader resolves its inert renderer from Bundle.main.
+test_bundle="$build_root/Proposal Review Tests.app"
+mkdir -p "$test_bundle/Contents/MacOS" "$test_bundle/Contents/Resources"
+cp "$build_root/proposal-review-driver" "$test_bundle/Contents/MacOS/ProposalReviewTests"
+rsync -a "$build_root/Peer Spec.app/Contents/Resources/Renderer/" "$test_bundle/Contents/Resources/Renderer/"
+cat > "$test_bundle/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.peerspec.proposal-review-tests</string>
+<key>CFBundleExecutable</key><string>ProposalReviewTests</string>
+<key>CFBundleName</key><string>Proposal Review Tests</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+PLIST
+driver="$test_bundle/Contents/MacOS/ProposalReviewTests"
+
 if test "$#" -eq 0; then
   fixture_root=$(mktemp -d "$build_root/proposal-fixtures.XXXXXX")
   trap 'rm -rf "$fixture_root"' EXIT
   fixtures=()
-  for fixture_test in seed_native_proposal_fixture seed_native_proposal_fixture seed_native_proposal_history_fixture; do
+  for fixture_test in seed_native_proposal_fixture seed_native_proposal_fixture seed_native_proposal_history_fixture seed_native_proposal_fixture; do
     log="$fixture_root/seed-${#fixtures[@]}.log"
     TMPDIR="$fixture_root" "$script_dir/test-core.sh" -p peer-spec-core --lib "review::tests::$fixture_test" \
       -- --exact --ignored --nocapture >"$log"
-    fixture=$(sed -n 's/^NATIVE_PROPOSAL_FIXTURE=//p' "$log")
+    fixture=$(sed -n 's/.*NATIVE_PROPOSAL_FIXTURE=//p' "$log")
     test -d "$fixture" || { cat "$log" >&2; exit 1; }
     fixtures+=("$fixture")
   done
-  "$build_root/proposal-review-driver" "${fixtures[@]}"
+  "$driver" "${fixtures[@]}"
 else
-  "$build_root/proposal-review-driver" "$@"
+  "$driver" "$@"
 fi

@@ -29,6 +29,8 @@ final class ReaderDiscussionOverlay: NSView {
         requestReattachment: (@MainActor (ConversationSession) -> Void)?
     ) {
         if discussionID != session?.id || self.generation != generation {
+            // End the SwiftUI editor lifecycle before releasing its AppKit host.
+            content?.rootView = AnyView(EmptyView())
             content?.removeFromSuperview()
             resizeHandle?.removeFromSuperview()
             resizeHandle = nil

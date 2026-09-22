@@ -16,7 +16,7 @@ struct ProposalReviewDriver {
     static func runChecks() async throws {
         // SwiftUI creates its Accessibility nodes only when a client requests the enhanced UI.
         NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
-        guard CommandLine.arguments.count == 4 else { fatalError("Pass two proposal fixtures and one paged history fixture") }
+        guard CommandLine.arguments.count == 5 else { fatalError("Pass two proposal fixtures, one paged history fixture and one completion fixture") }
         for (index, argument) in CommandLine.arguments.dropFirst().prefix(2).enumerated() {
             let root = URL(fileURLWithPath: argument)
             let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path)
@@ -51,7 +51,19 @@ struct ProposalReviewDriver {
                 try await waitUntil { session.review.detail?.acceptanceDigest == preview.acceptanceDigest }
                 try await waitUntil { labels(window).contains { $0.contains("Changed since this suggestion") } }
                 try snapshot(window, name: "proposal-relocated")
-                session.review.decide(displayed: preview, accept: true)
+                guard let block = preview.files.first?.blocks.first else { fatalError("Missing native block") }
+                let blockButton = element(window, identifier: "accept-block-\(block.id)")
+                guard let blockButton else { fatalError("Missing inline block acceptance") }
+                _ = blockButton.perform(NSSelectorFromString("accessibilityPerformPress"))
+                try await waitUntil { session.review.detail?.acceptedBlockCount == 1 && !session.review.isDeciding }
+                guard session.review.latestProposal?.status == .pending,
+                      try String(contentsOf: root.appendingPathComponent("spec/rules.yaml"), encoding: .utf8) == "enabled: false\n" else {
+                    fatalError("Block acceptance applied another file")
+                }
+                try await waitUntil { labels(window).contains("Accept all") }
+                try snapshot(window, name: "proposal-partial")
+                guard let remaining = session.review.detail else { fatalError("Missing remaining preview") }
+                session.review.decide(displayed: remaining, accept: true)
                 try await waitUntil { !session.review.isDeciding }
                 guard session.review.latestProposal?.status == .accepted,
                       try String(contentsOf: source, encoding: .utf8) == "prefix\n# Revised\r\nCafé 🚀\r\n" else {
@@ -68,7 +80,7 @@ struct ProposalReviewDriver {
                     fatalError("Continuation must reject and preserve suggestion placement")
                 }
             }
-            try await waitUntil { !labels(window).contains("Accept") && !labels(window).contains("Reject") }
+            try await waitUntil { !labels(window).contains("Accept") && !labels(window).contains("Accept all") && !labels(window).contains("Reject") }
             let toggleID = "suggestion-toggle-\(proposal.proposalId)"
             try await waitUntil { label(element(window, identifier: toggleID))?.contains("Expand") == true }
             try snapshot(window, name: "proposal-collapsed-\(index)")
@@ -84,7 +96,81 @@ struct ProposalReviewDriver {
             window.close()
         }
         try await checkPagedReview(root: URL(fileURLWithPath: CommandLine.arguments[3]))
+        try await checkUnopenedCompletion(root: URL(fileURLWithPath: CommandLine.arguments[4]))
         print("NATIVE_PROPOSAL_RELOCATION=PASS ACCEPTED_COLLAPSE=PASS CONTINUATION_REJECTION=PASS HISTORY_DISCLOSURE=PASS PAGED_REVIEW_REJECTION=PASS")
+    }
+
+    /// Exercises the real completion poller while only the specification reader is mounted.
+    private static func checkUnopenedCompletion(root: URL) async throws {
+        let database = root.appendingPathComponent("state/workbench.sqlite")
+        try sql(database, "CREATE TABLE fixture_proposals AS SELECT * FROM proposals; DELETE FROM proposals;")
+        let model = WorkbenchViewModel(arguments: ["proposal-completion", "--data-directory", root.appendingPathComponent("state").path])
+        await model.start()
+        // Publish the fixture's active state only after startup recovery. No provider is launched.
+        try sql(database, "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.status','Running');")
+        await model.openSpecification(path: root.appendingPathComponent("spec").path)
+        model.selectDocument(path: "README.md")
+        try await waitUntil { !model.isLoadingDocument && model.documentSnapshot != nil }
+        guard let workspace = model.conversations, let specID = model.selectedSpecification?.id else { fatalError("Missing workbench") }
+        await workspace.load(specificationID: specID)
+        guard let session = workspace.sessions.values.first, let workbench = model.workbench else { fatalError("Missing session") }
+        guard session.visibleEditorCount == 0, session.messages.isEmpty, session.review.latestProposal == nil,
+              session.agent.hasActiveRun else { fatalError("Fixture conversation was opened or never observed") }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.toolbar = NSToolbar(identifier: "proposal-workbench")
+        window.toolbarStyle = .unified
+        window.titleVisibility = .hidden
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: WorkbenchView(model: model).frame(minWidth: 900, minHeight: 600))
+        window.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(300))
+        try sql(database, """
+            BEGIN IMMEDIATE;
+            INSERT INTO proposals SELECT * FROM fixture_proposals;
+            INSERT INTO agent_result_receipts(run_id,digest,proposal_id) SELECT run_id,'fixture',id FROM proposals;
+            UPDATE agent_runs SET snapshot=json_set(snapshot,'$.status','Completed');
+            COMMIT;
+            """)
+        try await waitUntil { session.review.latestProposal != nil && !session.messages.isEmpty }
+        try await waitUntil { labels(window).contains("Accept") && labels(window).contains("Accept all") && labels(window).contains("Resolve") }
+        guard session.visibleEditorCount == 0, workspace.unreadNotificationCount == 1 else { fatalError("Completion required opening its conversation") }
+        try snapshot(window, name: "proposal-unopened-completion")
+        window.setContentSize(NSSize(width: 900, height: 600))
+        try await Task.sleep(for: .milliseconds(150))
+        try snapshot(window, name: "proposal-unopened-narrow")
+        guard let proposal = session.review.latestProposal else { fatalError("Missing proposal") }
+        let preview = try await workbench.previewProposal(proposalId: proposal.proposalId)
+        // An external edit between display and click must surface a readable application error.
+        try Data("prefix\n# Original\r\nCafé 🚀\r\n".utf8).write(to: root.appendingPathComponent("spec/README.md"))
+        session.review.decide(displayed: preview, accept: true)
+        try await waitUntil { !session.review.isDeciding && session.review.failure != nil }
+        guard session.review.failure?.contains("changed") == true else { fatalError("Application error is not actionable") }
+        try await waitUntil { labels(window).contains { $0.contains("Decision not confirmed") } }
+        try snapshot(window, name: "proposal-application-error")
+        guard let refreshed = session.review.detail, let file = refreshed.files.first,
+              let block = file.blocks.first else { fatalError("Missing refreshed block") }
+        session.review.decide(displayed: refreshed, accept: true, block: (file.relativePath, block.id))
+        try await waitUntil { !session.review.isDeciding && model.documentSnapshot?.source == "prefix\n# Revised\r\nCafé 🚀\r\n" }
+        guard session.review.latestProposal?.status == .pending else { fatalError("One reader block accepted all files") }
+        session.toggleResolution()
+        try await waitUntil { session.conversation?.resolved == true && !session.isResolving }
+        guard session.review.latestProposal?.status == .pending else { fatalError("Resolve accepted source") }
+        session.review.decide(displayed: preview, accept: false)
+        try await waitUntil { session.review.latestProposal?.status == .rejected && !session.review.isDeciding }
+        try await waitUntil { !labels(window).contains("Accept all") }
+        window.close()
+        print("UNOPENED_COMPLETION=PASS INLINE_BLOCK=PASS ACCEPT_ALL=PASS INLINE_RESOLVE=PASS APPLICATION_ERROR=PASS READER_REFRESH=PASS")
+    }
+
+    /// Mutates only the disposable fixture database to model publication at a controlled boundary.
+    private static func sql(_ database: URL, _ statement: String) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        process.arguments = [database.path, statement]
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { fatalError("Fixture database setup failed") }
     }
 
     private static func checkPagedReview(root: URL) async throws {

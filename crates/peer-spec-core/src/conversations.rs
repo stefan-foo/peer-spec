@@ -236,6 +236,7 @@ impl Workbench {
                 return required_draft(&state.store.connection, draft_id);
             } else {
                 let mut current = existing.draft;
+                current.title = conversation.title;
                 current.composer_preferences =
                     preferences::for_conversation(connection, conversation_id)?;
                 return Ok(current);
@@ -282,6 +283,8 @@ impl Workbench {
             } else {
                 let mut current = draft.draft.clone();
                 if let Some(conversation_id) = &current.conversation_id {
+                    current.title =
+                        required_conversation(&state.store.connection, conversation_id)?.title;
                     current.composer_preferences =
                         preferences::for_conversation(&state.store.connection, conversation_id)?;
                 }
@@ -292,7 +295,9 @@ impl Workbench {
     }
 
     /// Discovers saved composer identities after restart. Pages contain at most
-    /// 50 rows ordered by stable UUID; navigation never creates replacement drafts.
+    /// 50 rows in newest-first durable creation order. `after_id` is the last
+    /// draft of the preceding page; a removed cursor requires restarting paging.
+    /// Editing or replying does not change a draft's position.
     pub fn list_drafts(
         &self,
         specification_id: &str,
@@ -300,11 +305,27 @@ impl Workbench {
     ) -> Result<Vec<Draft>, WorkbenchError> {
         let state = self.state()?;
         state.store.spec_identity(specification_id)?;
+        let before_rowid = if after_id.is_empty() {
+            i64::MAX
+        } else {
+            state
+                .store
+                .connection
+                .query_row(
+                    "SELECT rowid FROM drafts WHERE specification_id=?1 AND id=?2",
+                    params![specification_id, after_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?
+                .ok_or_else(|| {
+                    conflict("The discussion page changed. Reload discussions before continuing.")
+                })?
+        };
         let mut query = state.store.connection.prepare(
-            "SELECT id FROM drafts WHERE specification_id=?1 AND id>?2 ORDER BY id LIMIT 50",
+            "SELECT id FROM drafts WHERE specification_id=?1 AND rowid<?2 ORDER BY rowid DESC LIMIT 50",
         )?;
         let ids = query
-            .query_map(params![specification_id, after_id], |r| {
+            .query_map(params![specification_id, before_rowid], |r| {
                 r.get::<_, String>(0)
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -448,13 +469,12 @@ impl Workbench {
             .ok_or_else(|| conflict("The submitted draft version does not exist."))?;
         valid_text(&title, &body, true)?;
         // A blank initial title uses the first comment until Codex supplies a thread name.
-        let title = if title.trim().is_empty() {
-            body.split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .chars()
-                .take(80)
-                .collect()
+        let title = if title.trim().is_empty()
+            || (draft.conversation_id.is_none()
+                && draft.scope == DiscussionScope::Inline
+                && title == "Source discussion")
+        {
+            initial_title(&body)
         } else {
             title
         };
@@ -776,7 +796,7 @@ fn record_resolution(
 
 fn load_draft(connection: &Connection, id: &str) -> Result<Option<Draft>, WorkbenchError> {
     Ok(connection.query_row(
-        "SELECT d.id,d.specification_id,d.conversation_id,d.revision,v.title,v.body,d.scope,COALESCE(c.composer_preferences,d.composer_preferences)
+        "SELECT d.id,d.specification_id,d.conversation_id,d.revision,COALESCE(c.title,v.title),v.body,d.scope,COALESCE(c.composer_preferences,d.composer_preferences)
          FROM drafts d JOIN draft_versions v ON v.draft_id=d.id AND v.revision=d.revision LEFT JOIN conversations c ON c.id=d.conversation_id WHERE d.id=?1", [id],
         |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)?,scope:r.get(6)?,composer_preferences:r.get(7)? }),
     ).optional()?)
@@ -794,6 +814,51 @@ pub(crate) fn required_conversation(
     connection.query_row(
         "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version FROM conversations WHERE id=?1", [id], conversation_row,
     ).optional()?.ok_or_else(|| WorkbenchError::Unavailable("The conversation does not exist.".into()))
+}
+
+/// Uses the opening sentence (or its first 80 Unicode characters) as the provisional name.
+fn initial_title(body: &str) -> String {
+    let normalized = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut characters = normalized.chars().peekable();
+    let mut title = String::new();
+    for _ in 0..80 {
+        let Some(character) = characters.next() else {
+            break;
+        };
+        title.push(character);
+        if matches!(character, '.' | '!' | '?' | '。' | '！' | '？')
+            && characters.peek().is_none_or(|next| next.is_whitespace())
+        {
+            break;
+        }
+    }
+    title.trim_end().to_owned()
+}
+
+/// Repairs only automatically owned inline placeholders from earlier builds.
+/// Original message and draft versions stay immutable; explicit Rename remains authoritative.
+pub(crate) fn repair_placeholder_titles(connection: &Connection) -> Result<(), WorkbenchError> {
+    let transaction = connection.unchecked_transaction()?;
+    {
+        let mut query = transaction.prepare(
+            "SELECT c.id,v.body FROM conversations c
+             JOIN messages m ON m.ordinal=(SELECT MIN(ordinal) FROM messages WHERE conversation_id=c.id)
+             JOIN message_versions v ON v.message_id=m.id AND v.version=1
+             WHERE c.scope='inline' AND c.title_origin='fallback' AND c.title='Source discussion'",
+        )?;
+        let rows = query.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (id, body) = row?;
+            transaction.execute(
+                "UPDATE conversations SET title=?2 WHERE id=?1 AND title_origin='fallback' AND title='Source discussion'",
+                params![id, initial_title(&body)],
+            )?;
+        }
+    }
+    transaction.commit()?;
+    Ok(())
 }
 
 /// Imports a provider title once for a newly created discussion. Invalid provider metadata is ignored;

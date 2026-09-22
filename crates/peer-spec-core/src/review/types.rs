@@ -57,6 +57,18 @@ pub struct ProposalFile {
     pub after_html: Option<String>,
     pub before_revision: String,
     pub after_revision: String,
+    pub blocks: Vec<ProposalBlock>,
+}
+
+/// One contiguous line edit in the displayed preview, identified by its exact bytes and offsets.
+/// Context rows are presentation only; acceptance revalidates the ID and complete preview digest.
+#[derive(Clone, Debug)]
+pub struct ProposalBlock {
+    pub id: String,
+    pub before_start: u64,
+    pub before_end: u64,
+    pub after_source: String,
+    pub rows: Vec<crate::source_diff::ProposalDiffRow>,
 }
 
 /// A review reads retained objects even when the canonical folder is unavailable or has changed.
@@ -69,6 +81,7 @@ pub struct ProposalDetail {
     pub acceptance_digest: Option<String>,
     pub changed_paths: Vec<String>,
     pub acceptance_diagnostic: Option<String>,
+    pub accepted_block_count: u64,
 }
 
 /// First stable conflict observation retains raw bytes, including invalid UTF-8 or an absent file.
@@ -88,7 +101,7 @@ pub(super) struct SourceEntry {
     pub size: usize,
 }
 
-/// One immutable coherent group; every member is accepted or rejected together.
+/// Immutable proposal authorship; source operations separately retain accepted blocks and remaining work.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Proposal {
     pub summary: ProposalSummary,
@@ -136,6 +149,12 @@ pub(super) struct SourceOperation {
     /// Current target-only before/after evidence. Older journals retain their full captured inventory.
     #[serde(default)]
     pub application: Option<SourceApplication>,
+    /// Residual exact evidence after this decision; None denotes a legacy whole-group decision.
+    #[serde(default)]
+    pub remaining: Option<Vec<Replacement>>,
+    /// Cumulative confirmed blocks, committed with this operation's source outcome.
+    #[serde(default)]
+    pub accepted_block_count: u64,
 }
 
 /// Exact application evidence is separate from immutable agent authorship and survives recovery.
