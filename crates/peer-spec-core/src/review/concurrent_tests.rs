@@ -337,7 +337,7 @@ fn continuation_during_acceptance_preparation_revokes_source_authority() {
     assert!(matches!(
         source_changes::apply(
             &state.store,
-            &prepared.proposal,
+            &prepared,
             fixture.root.join("spec").to_str().unwrap()
         ),
         Err(WorkbenchError::Conflict(_))

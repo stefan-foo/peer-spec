@@ -326,6 +326,8 @@ final class WorkbenchViewModel: ObservableObject {
                 self?.reloadAcceptedSource(specificationID: specificationID, relativePaths: relativePaths)
             } didDelete: { [weak self] session in
                 guard let self else { return }
+                // The reader derives markers from the workspace, which it does not observe directly.
+                self.objectWillChange.send()
                 if self.focusedDiscussionID == session.id { self.dismissFocusedDiscussion() }
                 if self.discussionToReattach?.id == session.id { self.discussionToReattach = nil }
             }

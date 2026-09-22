@@ -99,6 +99,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     private var correctionTask: Task<Void, Never>?
     private var reattachmentTask: Task<Bool, Never>?
     private var resolutionTask: Task<Void, Never>?
+    @Published private(set) var isResolving = false
     private var pendingSubmission: (id: String, revision: Int64)?
     private var pendingAgentAction: PendingAgentAction?
     private var pendingComposerMode: ComposerMode?
@@ -1007,8 +1008,9 @@ final class ConversationSession: ObservableObject, Identifiable {
 
     func toggleResolution() {
         guard !isClosing, resolutionTask == nil, let observed = conversation else { return }
+        isResolving = true
         resolutionTask = Task {
-            defer { resolutionTask = nil }
+            defer { resolutionTask = nil; isResolving = false }
             do {
                 let updated = try await workbench.setConversationResolved(
                     conversationId: observed.id,

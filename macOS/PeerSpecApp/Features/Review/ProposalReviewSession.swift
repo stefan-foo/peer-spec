@@ -19,6 +19,7 @@ final class ProposalReviewSession: ObservableObject {
     private var loadGeneration: UInt64 = 0
     private var selectionGeneration: UInt64 = 0
     private var decisionTask: Task<Void, Never>?
+    private var pendingReload: String?
     private var reviewWindow: ProposalReviewWindow?
 
     init(workbench: Workbench, sourceDidChange: @escaping @MainActor (String, Set<String>) -> Void) {
@@ -27,7 +28,8 @@ final class ProposalReviewSession: ObservableObject {
     }
 
     func load(conversationID: String, nextPage: Bool = false) async {
-        guard !isClosing, !isDeciding else { return }
+        guard !isClosing else { return }
+        guard !isDeciding else { pendingReload = conversationID; return }
         self.conversationID = conversationID
         loadGeneration &+= 1
         let generation = loadGeneration
@@ -41,19 +43,21 @@ final class ProposalReviewSession: ObservableObject {
             if let selected = detail {
                 let selection = selectionGeneration
                 // A detached review can show a version outside the loaded history page.
-                let retained = try await workbench.readProposal(proposalId: selected.summary.proposalId)
+                let retained = try await workbench.previewProposal(proposalId: selected.summary.proposalId)
                 guard loadGeneration == generation, !isClosing, !isDeciding else { return }
                 if selectionGeneration == selection,
                    detail?.summary.proposalId == selected.summary.proposalId,
-                   retained.summary.status != selected.summary.status
-                    || retained.summary.operationStatus != selected.summary.operationStatus {
+                   (retained.summary.status != selected.summary.status
+                    || retained.summary.operationStatus != selected.summary.operationStatus
+                    || retained.acceptanceDigest != selected.acceptanceDigest) {
                     detail = retained
                 }
             }
             hasMore = page.count == 50
+            failure = nil
         } catch {
             guard loadGeneration == generation else { return }
-            failure = error.localizedDescription
+            failure = WorkbenchErrorPresentation.describe(error)
         }
     }
 
@@ -90,7 +94,7 @@ final class ProposalReviewSession: ObservableObject {
                 detail = loaded
             } catch {
                 guard selectionGeneration == generation else { return }
-                failure = error.localizedDescription
+                failure = WorkbenchErrorPresentation.describe(error)
             }
         }
     }
@@ -102,7 +106,7 @@ final class ProposalReviewSession: ObservableObject {
     }
 
     /// Inline and window decisions carry the exact evidence displayed by that presentation.
-    func decide(displayed: ProposalDetail, accept: Bool) {
+    func decide(displayed: ProposalDetail, accept: Bool, block: (path: String, id: String)? = nil) {
         guard !isDeciding, !isClosing, displayed.summary.conversationId == conversationID,
               (displayed.summary.status == .pending || displayed.summary.status == .conflicted),
               !accept || displayed.acceptanceDigest != nil,
@@ -114,26 +118,46 @@ final class ProposalReviewSession: ObservableObject {
         isLoading = false
         failure = nil
         decisionTask = Task {
-            defer { isDeciding = false; decisionTask = nil }
+            defer {
+                isDeciding = false
+                decisionTask = nil
+                if let conversationID = pendingReload {
+                    pendingReload = nil
+                    Task { await load(conversationID: conversationID) }
+                }
+            }
             do {
                 let result: ProposalDetail
                 if accept, let acceptanceDigest = displayed.acceptanceDigest {
-                    result = try await workbench.acceptReviewedProposal(proposalId: displayed.summary.proposalId,
-                        groupDigest: displayed.summary.groupDigest, expectedBaseRevision: displayed.summary.baseRevision,
-                        acceptanceDigest: acceptanceDigest)
+                    if let block {
+                        result = try await workbench.acceptProposalBlock(proposalId: displayed.summary.proposalId,
+                            groupDigest: displayed.summary.groupDigest, expectedBaseRevision: displayed.summary.baseRevision,
+                            acceptanceDigest: acceptanceDigest, relativePath: block.path, blockId: block.id)
+                    } else {
+                        result = try await workbench.acceptReviewedProposal(proposalId: displayed.summary.proposalId,
+                            groupDigest: displayed.summary.groupDigest, expectedBaseRevision: displayed.summary.baseRevision,
+                            acceptanceDigest: acceptanceDigest)
+                    }
                 } else {
                     result = try await workbench.rejectProposal(proposalId: displayed.summary.proposalId,
                         groupDigest: displayed.summary.groupDigest, expectedBaseRevision: displayed.summary.baseRevision)
                 }
                 apply(result)
+                if accept {
+                    sourceDidChange(result.summary.specificationId, block.map { Set([$0.path]) }
+                        ?? Set(displayed.files.map(\.relativePath)))
+                }
             } catch {
-                failure = "Decision not confirmed: \(error.localizedDescription)"
+                failure = "Decision not confirmed: \(WorkbenchErrorPresentation.describe(error))"
                 do {
                     let retained = try await workbench.previewProposal(proposalId: displayed.summary.proposalId)
                     apply(retained)
                     if retained.summary.status == (accept ? .accepted : .rejected) { failure = nil }
+                    if accept && (retained.summary.status == .accepted || retained.acceptedBlockCount > displayed.acceptedBlockCount) {
+                        sourceDidChange(retained.summary.specificationId, Set(displayed.files.map(\.relativePath)))
+                    }
                 } catch {
-                    failure = "Decision could not be reconciled: \(error.localizedDescription). Review this version again before retrying."
+                    failure = "Decision could not be reconciled: \(WorkbenchErrorPresentation.describe(error)). Review this version again before retrying."
                 }
             }
         }
@@ -144,9 +168,6 @@ final class ProposalReviewSession: ObservableObject {
         if latestProposal?.proposalId == result.summary.proposalId { latestProposal = result.summary }
         if let index = proposals.firstIndex(where: { $0.proposalId == result.summary.proposalId }) {
             proposals[index] = result.summary
-        }
-        if result.summary.status == .accepted {
-            sourceDidChange(result.summary.specificationId, Set(result.files.map(\.relativePath)))
         }
     }
 
@@ -163,7 +184,7 @@ final class ProposalReviewSession: ObservableObject {
                 failure = nil
             } catch {
                 guard generation == selectionGeneration, !isClosing else { return }
-                failure = error.localizedDescription
+                failure = WorkbenchErrorPresentation.describe(error)
             }
         }
     }

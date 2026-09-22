@@ -87,7 +87,7 @@ final class InlineReaderHost: NSView, WorkbenchFindTarget {
         noticeKey = key
         notice?.removeFromSuperview()
         notice = nil
-        noticeHeight = min(156, CGFloat(entries.count) * 52)
+        noticeHeight = min(216, CGFloat(entries.count) * 72)
         if !entries.isEmpty {
             let view = NSHostingView(rootView: ReaderUnplacedProposals(entries: entries))
             notice = view
@@ -249,7 +249,8 @@ final class ReaderInlineFlow {
                 let actionID = prefix + "-actions"
                 nativeIDs.insert(actionID)
                 install(id: actionID, content: AnyView(ReaderProposalActions(
-                    review: entry.session.review, detail: entry.detail
+                    session: entry.session, review: entry.session.review, detail: entry.detail,
+                    relativePath: placement.relativePath, blockID: placement.id
                 )))
                 descriptors.append(["id": prefix, "spanIndex": placement.spanIndex,
                                     "height": 0, "markup": placement.markup])

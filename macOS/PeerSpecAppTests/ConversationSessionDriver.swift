@@ -488,8 +488,51 @@ struct ConversationSessionDriver {
         print("NATIVE_COMPOSER_PREFERENCES_RESTART=PASS")
     }
 
+    /// Checks durable paging and new composer placement through the production workspace.
+    @MainActor
+    private static func checkDiscussionOrdering() async throws {
+        let retainedRoot = ProcessInfo.processInfo.environment["PEER_SPEC_DISCUSSION_FIXTURE_ROOT"]
+        let root = retainedRoot.map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("peer-spec-ordering-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("spec"), withIntermediateDirectories: true)
+        defer { if retainedRoot == nil { try? FileManager.default.removeItem(at: root) } }
+        try Data("# Discussion ordering\n\nReview discussions from newest to oldest.\n".utf8)
+            .write(to: root.appendingPathComponent("spec/README.md"))
+        let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path)
+        let specification = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
+        var created: [String] = []
+        for index in 1...52 {
+            let draft = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
+            let saved = try await workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision,
+                title: "Discussion \(index)", body: "Created in position \(index).")
+            _ = try await workbench.submitMessage(draftId: saved.id, draftRevision: saved.revision, submissionId: UUID().uuidString)
+            created.append(draft.id)
+        }
+        let workspace = ConversationWorkspace(workbench: workbench)
+        await workspace.load(specificationID: specification.id)
+        guard workspace.draftIDs[specification.id] == Array(created.reversed().prefix(50)),
+              workspace.selectedDraftIDs[specification.id] == created.last else {
+            fatalError("first page must show and select the newest discussion")
+        }
+        workspace.selectDiscussion(specificationID: specification.id, draftID: created[30])
+        guard let newest = await workspace.newGlobalDiscussion(specificationID: specification.id) else {
+            fatalError("new composer must open")
+        }
+        await workspace.load(specificationID: specification.id, nextPage: true)
+        guard workspace.draftIDs[specification.id] == [newest] + created.reversed(),
+              workspace.selectedDraftIDs[specification.id] == created[30],
+              workspace.hasMoreDrafts[specification.id] == false else {
+            fatalError("new composers must stay above older pages without changing selection")
+        }
+        print("NATIVE_DISCUSSION_ORDERING=PASS")
+    }
+
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.contains("--discussion-ordering-only") {
+            try await checkDiscussionOrdering()
+            return
+        }
         if CommandLine.arguments.contains("--discussion-deletion-only") {
             try await DiscussionDeletionChecks.run()
             return

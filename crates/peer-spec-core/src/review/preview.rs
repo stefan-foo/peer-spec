@@ -9,6 +9,9 @@ pub(super) struct PreparedPreview {
     pub proposal: Proposal,
     pub digest: String,
     pub changed_paths: Vec<String>,
+    pub previous_operation_id: Option<String>,
+    pub remaining: Vec<Replacement>,
+    pub accepted_block_count: u64,
 }
 
 pub(super) fn prepare(
@@ -16,12 +19,18 @@ pub(super) fn prepare(
     proposal: &Proposal,
     root_path: &str,
 ) -> Result<PreparedPreview, WorkbenchError> {
+    let previous = persistence::operation(store, &proposal.summary.proposal_id)?;
+    let remaining = previous
+        .as_ref()
+        .filter(|op| op.status == SourceOperationStatus::Applied)
+        .and_then(|op| op.remaining.as_ref())
+        .unwrap_or(&proposal.replacements);
     let root = files::open_root(Path::new(root_path), Some(&proposal.root_identity))?;
     let mut application = proposal.clone();
     application.inventory.clear();
     application.replacements.clear();
     let mut changed_paths = Vec::new();
-    for replacement in &proposal.replacements {
+    for replacement in remaining {
         let relative = files::relative_path(&replacement.relative_path)?;
         let current = files::read_verified_file_with_cancellation(
             &root,
@@ -70,6 +79,7 @@ pub(super) fn prepare(
     }
     let digest = files::digest(&serde_json::to_vec(&(
         &proposal.summary.group_digest,
+        previous.as_ref().map(|op| &op.id),
         &application.inventory,
         &application.replacements,
     ))?);
@@ -77,7 +87,80 @@ pub(super) fn prepare(
         proposal: application,
         digest,
         changed_paths,
+        previous_operation_id: previous.as_ref().map(|op| op.id.clone()),
+        accepted_block_count: previous.as_ref().map_or(0, |op| op.accepted_block_count),
+        remaining: Vec::new(),
     })
+}
+
+impl PreparedPreview {
+    /// Restricts application to one validated block, retaining the full remaining exact result.
+    pub(super) fn select(
+        &mut self,
+        store: &Store,
+        selection: Option<(&str, &str)>,
+    ) -> Result<(), WorkbenchError> {
+        let mut application = Vec::new();
+        let mut remaining = Vec::new();
+        let mut selected = false;
+        for replacement in &self.proposal.replacements {
+            let before = String::from_utf8(persistence::object(store, &replacement.before_digest)?)
+                .map_err(|_| WorkbenchError::RecoveryRequired("Invalid preview UTF-8.".into()))?;
+            let after = String::from_utf8(persistence::object(store, &replacement.after_digest)?)
+                .map_err(|_| {
+                WorkbenchError::RecoveryRequired("Invalid preview UTF-8.".into())
+            })?;
+            let blocks = super::blocks::compute(&before, &after)?;
+            if let Some((path, id)) = selection {
+                if path != replacement.relative_path {
+                    remaining.push(replacement.clone());
+                    continue;
+                }
+                let block = blocks.iter().find(|block| block.id == id).ok_or_else(|| {
+                    WorkbenchError::Conflict(
+                        "This block changed after review. Refresh the suggestion.".into(),
+                    )
+                })?;
+                let mut applied = before.clone();
+                applied.replace_range(
+                    block.before_start as usize..block.before_end as usize,
+                    &block.after_source,
+                );
+                let digest = files::digest(applied.as_bytes());
+                store.install_object(&digest, applied.as_bytes())?;
+                application.push(Replacement {
+                    relative_path: path.into(),
+                    before_digest: replacement.before_digest.clone(),
+                    after_digest: digest.clone(),
+                });
+                if digest != replacement.after_digest {
+                    remaining.push(Replacement {
+                        relative_path: path.into(),
+                        before_digest: digest,
+                        after_digest: replacement.after_digest.clone(),
+                    });
+                }
+                selected = true;
+                self.accepted_block_count += 1;
+            } else {
+                application.push(replacement.clone());
+                self.accepted_block_count += blocks.len() as u64;
+            }
+        }
+        if selection.is_some() && !selected {
+            return Err(WorkbenchError::Conflict(
+                "This block is no longer pending.".into(),
+            ));
+        }
+        self.proposal.inventory.retain(|entry| {
+            application
+                .iter()
+                .any(|r| r.relative_path == entry.relative_path)
+        });
+        self.proposal.replacements = application;
+        self.remaining = remaining;
+        Ok(())
+    }
 }
 
 /// Rechecks only affected regular files; unrelated documents never enter application validation.
@@ -136,7 +219,15 @@ pub(super) fn detail(
             Ok(detail)
         }
         Err(error) => {
-            let mut detail = persistence::detail(store, proposal)?;
+            let mut pending = proposal;
+            if let Some(previous) = persistence::operation(store, &pending.summary.proposal_id)? {
+                if previous.status == SourceOperationStatus::Applied {
+                    if let Some(remaining) = previous.remaining {
+                        pending.replacements = remaining;
+                    }
+                }
+            }
+            let mut detail = persistence::detail(store, pending)?;
             detail.acceptance_diagnostic = Some(format!("Cannot apply this suggestion: {error}"));
             Ok(detail)
         }

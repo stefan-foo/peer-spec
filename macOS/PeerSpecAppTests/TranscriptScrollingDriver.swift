@@ -29,6 +29,7 @@ struct TranscriptScrollingDriver {
         let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path)
         let spec = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
         try await NavigationControlsChecks.run(root: root)
+        if CommandLine.arguments.contains("--navigation-only") { return }
         try await checkGlobalSubmission(root: root)
         var draft = try await workbench.startChatDraft(specificationId: spec.id, draftId: UUID().uuidString)
         for index in 1...10 {

@@ -177,6 +177,18 @@ import WebKit
         guard let discussionSplit = splitViews(in: window.contentView).last else {
             fatalError("missing discussion split")
         }
+        let initialListWidth = discussionSplit.subviews[0].frame.width
+        require(abs(initialListWidth - 260) < 4,
+                "discussion list must retain its 260-point default: \(initialListWidth)")
+        discussionSplit.setPosition(380, ofDividerAt: 0)
+        try await Task.sleep(for: .milliseconds(100))
+        window.contentView?.layoutSubtreeIfNeeded()
+        require(abs(discussionSplit.subviews[0].frame.width - 380) < 4,
+                "discussion list must widen beyond the former 260-point limit: \(discussionSplit.subviews[0].frame.width)")
+        require(discussionSplit.subviews[1].frame.width >= 340,
+                "resizing must preserve the conversation's minimum width")
+        discussionSplit.setPosition(initialListWidth, ofDividerAt: 0)
+        window.contentView?.layoutSubtreeIfNeeded()
         require(abs(discussionSplit.convert(discussionSplit.bounds, to: nil).maxY
                     - window.contentLayoutRect.maxY) < 4,
                 "discussions must begin immediately below the toolbar")
@@ -210,7 +222,7 @@ import WebKit
         model.isChatVisible = true
         try await wait("reopened discussion editor") { session.visibleEditorCount > 0 }
         require(session.body == "Retain this unsent reply through dismissal.", "reply retained after Escape")
-        print("NATIVE_DISCUSSION_TWO_COLUMN_LAYOUT=PASS DISCUSSION_ESCAPE_AND_DRAFT=PASS")
+        print("NATIVE_DISCUSSION_TWO_COLUMN_LAYOUT=PASS DISCUSSION_RESIZING=PASS DISCUSSION_ESCAPE_AND_DRAFT=PASS")
     }
 
     private static func require(_ condition: Bool, _ message: String) {

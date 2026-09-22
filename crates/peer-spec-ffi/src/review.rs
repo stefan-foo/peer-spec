@@ -85,6 +85,7 @@ pub struct ProposalFile {
     pub after_html: Option<String>,
     pub before_revision: String,
     pub after_revision: String,
+    pub blocks: Vec<ProposalBlock>,
 }
 impl From<core::ProposalFile> for ProposalFile {
     fn from(v: core::ProposalFile) -> Self {
@@ -95,9 +96,31 @@ impl From<core::ProposalFile> for ProposalFile {
             after_html: v.after_html,
             before_revision: v.before_revision,
             after_revision: v.after_revision,
+            blocks: v.blocks.into_iter().map(Into::into).collect(),
         }
     }
 }
+/// One exact selectable block, with presentation context supplied by the core comparison.
+#[derive(uniffi::Record)]
+pub struct ProposalBlock {
+    pub id: String,
+    pub before_start: u64,
+    pub before_end: u64,
+    pub after_source: String,
+    pub rows: Vec<ProposalDiffRow>,
+}
+impl From<core::ProposalBlock> for ProposalBlock {
+    fn from(v: core::ProposalBlock) -> Self {
+        Self {
+            id: v.id,
+            before_start: v.before_start,
+            before_end: v.before_end,
+            after_source: v.after_source,
+            rows: v.rows.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 /// Retained comparison content is inspectable after decisions, source divergence and restart.
 #[derive(uniffi::Record)]
 pub struct ProposalDetail {
@@ -107,6 +130,7 @@ pub struct ProposalDetail {
     pub acceptance_digest: Option<String>,
     pub changed_paths: Vec<String>,
     pub acceptance_diagnostic: Option<String>,
+    pub accepted_block_count: u64,
 }
 impl From<core::ProposalDetail> for ProposalDetail {
     fn from(v: core::ProposalDetail) -> Self {
@@ -117,6 +141,7 @@ impl From<core::ProposalDetail> for ProposalDetail {
             acceptance_digest: v.acceptance_digest,
             changed_paths: v.changed_paths,
             acceptance_diagnostic: v.acceptance_diagnostic,
+            accepted_block_count: v.accepted_block_count,
         }
     }
 }
@@ -218,6 +243,31 @@ impl Workbench {
         .await?
         .into())
     }
+    /// Accepts exactly one block from the current reviewed preview.
+    pub async fn accept_proposal_block(
+        &self,
+        proposal_id: String,
+        group_digest: String,
+        expected_base_revision: String,
+        acceptance_digest: String,
+        relative_path: String,
+        block_id: String,
+    ) -> Result<ProposalDetail, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(dispatch(Cancellation::new(), move |_| {
+            Ok(inner.accept_proposal_block(
+                &proposal_id,
+                &group_digest,
+                &expected_base_revision,
+                &acceptance_digest,
+                &relative_path,
+                &block_id,
+            )?)
+        })?
+        .await?
+        .into())
+    }
+
     pub async fn reject_proposal(
         &self,
         proposal_id: String,

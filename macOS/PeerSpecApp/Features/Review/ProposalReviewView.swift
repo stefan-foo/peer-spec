@@ -43,7 +43,7 @@ struct ProposalReviewView: View {
                 HStack {
                     Label(detail.summary.status.label, systemImage: detail.summary.status.symbol).font(.headline)
                     if detail.files.count > 1 {
-                        Text("\(detail.files.count) files · one group").font(.caption).foregroundStyle(.secondary)
+                        Text("\(detail.files.count) files").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                     if detail.summary.predecessorId != nil { Text("Revised suggestion").font(.caption).foregroundStyle(.secondary) }
@@ -75,9 +75,16 @@ struct ProposalReviewView: View {
                     }.fixedSize()
                 }
                 if let file = detail.files.first(where: { $0.relativePath == selectedPath }) {
+                    if mode == .changes {
+                        ScrollView {
+                            InlineProposalFile(file: file, review: session, detail: detail,
+                                canDecide: detail.summary.status == .pending || detail.summary.status == .conflicted)
+                        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
                     ProposalFileContent(file: file, current: detail.currentFiles.first { $0.relativePath == selectedPath },
                                         mode: mode, fontSize: fontSize)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
                 if let diagnostic = detail.summary.diagnostic {
                     Label(diagnostic, systemImage: "exclamationmark.triangle")
@@ -92,7 +99,7 @@ struct ProposalReviewView: View {
                             .disabled(session.isDeciding || session.isClosing || requiresRecovery(detail.summary))
                         Button("Refresh") { session.refresh(detail.summary) }
                             .disabled(session.isDeciding || session.isClosing || requiresRecovery(detail.summary))
-                        Button { session.decide(accept: true) } label: { Label("Accept", systemImage: "checkmark") }
+                        Button { session.decide(accept: true) } label: { Label("Accept all", systemImage: "checkmark") }
                             .buttonStyle(.borderedProminent)
                             .disabled(session.isDeciding || session.isClosing || detail.acceptanceDigest == nil || requiresRecovery(detail.summary))
                     }
@@ -104,6 +111,9 @@ struct ProposalReviewView: View {
         .onChange(of: session.detail?.summary.proposalId, initial: true) { _, _ in
             selectedPath = session.detail?.files.first?.relativePath ?? ""
             mode = .changes
+        }
+        .onChange(of: session.detail?.files.map(\.relativePath)) { _, paths in
+            if let paths, !paths.contains(selectedPath) { selectedPath = paths.first ?? "" }
         }
         .onChange(of: selectedPath) { _, path in
             if mode == .current, session.detail?.currentFiles.contains(where: { $0.relativePath == path }) != true {

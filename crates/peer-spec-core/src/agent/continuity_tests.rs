@@ -184,9 +184,41 @@ fn provider_name_replaces_only_the_initial_fallback_title() {
     let run = app.agent_run(&fixture.run_id).unwrap();
     bind_context(&app, &run);
     let capture = captured(&app, &run);
+    let reply = app
+        .start_reply_draft(&run.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let saved_reply = app
+        .start_reply_draft(&run.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let saved_reply = app
+        .save_draft(
+            &saved_reply.id,
+            saved_reply.revision,
+            &saved_reply.title,
+            "Pending reply",
+        )
+        .unwrap();
     establish(&app, &run, &capture, &Provider::new(&fixture.root, "named")).unwrap();
     let imported = app.read_conversation(&run.conversation_id).unwrap();
     assert_eq!(imported.title, "Codex review title");
+    assert_eq!(app.read_draft(&reply.id).unwrap().title, imported.title);
+    assert_eq!(
+        app.start_reply_draft(&run.conversation_id, &reply.id)
+            .unwrap()
+            .title,
+        imported.title
+    );
+    let loaded_reply = app.read_draft(&saved_reply.id).unwrap();
+    assert_eq!(loaded_reply.title, imported.title);
+    assert_eq!(loaded_reply.body, "Pending reply");
+    assert_eq!(loaded_reply.revision, saved_reply.revision);
+    assert!(
+        app.list_drafts(&imported.specification_id, "")
+            .unwrap()
+            .iter()
+            .filter(|draft| draft.conversation_id.as_deref() == Some(&run.conversation_id))
+            .all(|draft| draft.title == imported.title)
+    );
 
     let renamed = app
         .rename_conversation(&run.conversation_id, &imported.title, "Human title")
