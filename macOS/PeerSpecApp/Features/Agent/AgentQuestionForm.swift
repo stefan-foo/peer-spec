@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Renders one shared draft; choosing an option or editing text cannot submit it.
+/// Renders one shared draft with its full question visible or scrollable; editing never submits it.
 struct AgentQuestionForm: View {
     @ObservedObject var session: AgentQuestionSession
     let stop: () -> Void
@@ -27,44 +27,13 @@ struct AgentQuestionForm: View {
                     .disabled(questionIndex + 1 >= session.saved.request.questions.count)
                 }
                 .controlSize(.small)
-                VStack(alignment: .leading, spacing: 6) {
-                    if !question.header.isEmpty {
-                        Text(question.header).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                // Give ordinary questions their full height; scroll only when the editor cannot fit them.
+                ViewThatFits(in: .vertical) {
+                    questionContent(for: question)
+                    ScrollView {
+                        questionContent(for: question)
                     }
-                    Text(question.question).textSelection(.enabled)
-                    ForEach(question.options, id: \.label) { option in
-                        Button {
-                            session.selectOption(questionID: question.id, text: option.label)
-                            session.advanceAnsweredQuestion()
-                        } label: {
-                            HStack(alignment: .top, spacing: 8) {
-                                Image(systemName: session.values[question.id] == [option.label] ? "largecircle.fill.circle" : "circle")
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(option.label).fontWeight(.medium)
-                                    Text(option.description).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(6)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!session.canEdit)
-                    }
-                    if question.isOther || question.options.isEmpty {
-                        ForEach(0..<max(1, session.values[question.id]?.count ?? 0), id: \.self) { index in
-                            TextField(question.options.isEmpty ? "Your answer" : "Other answer", text: Binding(
-                                get: {
-                                    guard let values = session.values[question.id], values.indices.contains(index) else { return "" }
-                                    return values[index]
-                                },
-                                set: { session.setAnswer(questionID: question.id, index: index, text: $0) }
-                            ))
-                            .onSubmit { session.advanceAnsweredQuestion() }
-                            .disabled(!session.canEdit)
-                        }
-                    }
+                    .frame(maxHeight: 320)
                 }
                 .id(question.id)
             }
@@ -100,6 +69,56 @@ struct AgentQuestionForm: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .layoutPriority(1)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func questionContent(for question: AgentQuestion) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !question.header.isEmpty {
+                Text(question.header).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            Text(question.question)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            ForEach(question.options, id: \.label) { option in
+                Button {
+                    session.selectOption(questionID: question.id, text: option.label)
+                    session.advanceAnsweredQuestion()
+                } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: session.values[question.id] == [option.label] ? "largecircle.fill.circle" : "circle")
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(option.label).fontWeight(.medium)
+                            Text(option.description)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!session.canEdit)
+            }
+            if question.isOther || question.options.isEmpty {
+                ForEach(0..<max(1, session.values[question.id]?.count ?? 0), id: \.self) { index in
+                    TextField(question.options.isEmpty ? "Your answer" : "Other answer", text: Binding(
+                        get: {
+                            guard let values = session.values[question.id], values.indices.contains(index) else { return "" }
+                            return values[index]
+                        },
+                        set: { session.setAnswer(questionID: question.id, index: index, text: $0) }
+                    ))
+                    .onSubmit { session.advanceAnsweredQuestion() }
+                    .disabled(!session.canEdit)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
