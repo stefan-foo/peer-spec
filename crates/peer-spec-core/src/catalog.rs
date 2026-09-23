@@ -20,11 +20,7 @@ pub(crate) fn sort_specs(specs: &mut [SpecificationRow]) {
             .then(a.id.cmp(&b.id))
     });
 }
-pub(crate) fn filter(
-    catalog: &CatalogSnapshot,
-    query: &str,
-    scope: SearchScope,
-) -> CatalogSnapshot {
+pub(crate) fn filter(catalog: &CatalogSnapshot, query: &str) -> CatalogSnapshot {
     let tokens: Vec<String> = query.split_whitespace().map(folded).collect();
     if tokens.is_empty() {
         return catalog.clone();
@@ -36,32 +32,21 @@ pub(crate) fn filter(
     let spec_matches = |s: &SpecificationRow| matches(&format!("{} {}", s.title, s.relative_path));
     let mut result = CatalogSnapshot::default();
     for project in &catalog.projects {
-        let project_match = matches(&project.label);
         let mut row = project.clone();
-        match scope {
-            SearchScope::Projects => {
-                if !project_match {
-                    continue;
-                }
-            }
-            SearchScope::All if project_match => {}
-            _ => {
-                row.specifications.retain(&spec_matches);
-                if row.specifications.is_empty() {
-                    continue;
-                }
+        if !matches(&project.label) {
+            row.specifications.retain(&spec_matches);
+            if row.specifications.is_empty() {
+                continue;
             }
         }
         result.projects.push(row);
     }
-    if !matches!(scope, SearchScope::Projects) {
-        result.standalone_specs = catalog
-            .standalone_specs
-            .iter()
-            .filter(|s| spec_matches(s))
-            .cloned()
-            .collect()
-    }
+    result.standalone_specs = catalog
+        .standalone_specs
+        .iter()
+        .filter(|s| spec_matches(s))
+        .cloned()
+        .collect();
     result
 }
 pub(crate) fn validate_roots(roots: &[String]) -> Result<Vec<String>, WorkbenchError> {

@@ -228,17 +228,22 @@ final class ConversationWorkspace: ObservableObject {
     }
 
     /// Selects one retained composer then acknowledges only its observed message version as read.
-    func selectDiscussion(specificationID: String, draftID: String) {
+    func selectDiscussion(specificationID: String, draftID: String, refreshMessages: Bool = true) {
         guard let session = sessions[draftID], session.saved.specificationId == specificationID else { return }
         selectedDraftIDs[specificationID] = draftID
         Task {
-            await session.loadMessages(after: session.pageAfter)
+            if refreshMessages {
+                await session.loadMessages(after: session.pageAfter)
+            } else {
+                await session.ensureMessagesLoaded(after: session.pageAfter)
+            }
             guard sessions[session.id] === session, let observed = session.conversation else { return }
             do {
                 let updated = try await workbench.markConversationRead(
                     conversationId: observed.id, observedMessageVersion: observed.messageVersion
                 )
                 guard sessions[session.id] === session else { return }
+                session.applyReadReceipt(updated)
                 discussionSummaries[updated.id] = updated
                 failure = nil
             } catch {
@@ -275,11 +280,6 @@ final class ConversationWorkspace: ObservableObject {
                 specificationId: specificationID, draftId: UUID().uuidString
             )
         }
-    }
-
-    /// Preserves the existing native entry point while global discussion naming is adopted by the navigator.
-    func newChat(specificationID: String) async -> String? {
-        await newGlobalDiscussion(specificationID: specificationID)
     }
 
     /// Drains one shared session before the core previews and token-checks its exact deletion scope.

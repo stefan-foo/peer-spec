@@ -130,6 +130,22 @@ struct ProviderSettingsView: View {
         case .inlineChat:
             Text("Choose the default model and reasoning for new discussions.")
                 .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Text("Discussion tabs").font(.headline)
+                InfoHelp("Discussion tab layout help", details: "When several discussions share a document block, keep their tabs on one row with arrow buttons, or wrap them into rows. This choice is saved immediately.")
+            }
+            Picker("When tabs overflow", selection: Binding(
+                get: { model.inlineDiscussionTabLayout },
+                set: { model.savePreferences(inlineDiscussionTabLayout: $0) }
+            )) {
+                ForEach(InlineDiscussionTabLayout.allCases) { layout in
+                    Text(layout.title).tag(layout)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(!model.preferencesLoaded || model.isSavingPreferences)
+            .accessibilityIdentifier("inline-discussion-tab-layout")
+            Divider()
             if let models = settings.setup?.models, !models.isEmpty {
                 Picker("Default model", selection: Binding(
                     get: { settings.defaultModelID }, set: { settings.selectDefaultModel($0) }

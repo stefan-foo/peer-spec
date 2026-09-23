@@ -441,18 +441,6 @@ impl Workbench {
         .await
     }
 
-    pub async fn latest_agent_question_draft(
-        &self,
-        run_id: String,
-    ) -> Result<Option<AgentQuestionDraft>, WorkbenchError> {
-        let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.latest_agent_question_draft(&run_id)?)
-        })?
-        .await?
-        .map(Into::into))
-    }
-
     pub async fn read_agent_question_draft(
         &self,
         run_id: String,

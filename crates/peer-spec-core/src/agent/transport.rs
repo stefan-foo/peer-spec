@@ -2,21 +2,14 @@
 use crate::{Cancellation, WorkbenchError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
-};
-use std::thread::JoinHandle;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-// A 4 MiB structured proposal may be escaped again in its JSON-RPC text field.
-// Typed result and commentary budgets remain substantially smaller than this frame envelope.
-const FRAME_LIMIT: u64 = 32 * 1024 * 1024;
+mod process;
+use process::ProviderProcess;
 // Thread hydration has a separate cold-start budget from initialization and metadata.
 // A late response belongs to this request, never to an automatically retried launch.
 const SETUP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -37,14 +30,10 @@ pub(super) struct Frame {
     pub result: Option<Value>,
     pub error: Option<Value>,
 }
-/// Owned app-server lifecycle. Drop closes stdin, terminates its process group and reaps it.
+/// Correlates bounded JSON-RPC requests and owns one provider process through setup and turns.
+/// Process teardown also runs when setup, tracing or initialization fails.
 pub(super) struct Transport {
-    child: Child,
-    input: Option<ChildStdin>,
-    receiver: Receiver<Result<Frame, String>>,
-    reader: Option<JoinHandle<()>>,
-    stderr_reader: Option<JoinHandle<()>>,
-    stderr_bytes: Arc<AtomicU64>,
+    process: ProviderProcess,
     next_id: u64,
     cancellation: Cancellation,
     trace: super::diagnostics::StartupTrace,
@@ -65,96 +54,9 @@ impl Transport {
             "spawn_requested",
             json!({"executable":executable,"cwd":cwd,"scratch":scratch}),
         )?;
-        let mut command = Command::new(executable);
-        command
-            .args(["app-server", "--stdio"])
-            .current_dir(cwd)
-            .env("TMPDIR", scratch)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            // Provider diagnostics may contain private source or transcript bytes.
-            // Product failures come from the bounded protocol, never an inherited log stream.
-            .stderr(Stdio::piped())
-            .process_group(0);
-        for (key, value) in overrides {
-            command.arg("-c").arg(format!("{key}={value}"));
-        }
-        // Dispatch workers block SIGCHLD, and Rust workers inherit their caller's mask.
-        // Codex needs child-exit delivery during thread setup. Change only the child mask.
-        // SAFETY: pre_exec runs after fork; these signal operations are async-signal-safe,
-        // use initialized stack storage, and do not allocate or acquire application locks.
-        unsafe {
-            command.pre_exec(|| {
-                let mut signals = std::mem::zeroed();
-                if libc::sigemptyset(&mut signals) != 0
-                    || libc::sigaddset(&mut signals, libc::SIGCHLD) != 0
-                    || libc::sigprocmask(libc::SIG_UNBLOCK, &signals, std::ptr::null_mut()) != 0
-                {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        let mut child = command.spawn()?;
-        let input = child
-            .stdin
-            .take()
-            .ok_or_else(|| unavailable("Provider stdin unavailable."))?;
-        let output = child
-            .stdout
-            .take()
-            .ok_or_else(|| unavailable("Provider stdout unavailable."))?;
-        let mut stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| unavailable("Provider stderr unavailable."))?;
-        let stderr_bytes = Arc::new(AtomicU64::new(0));
-        let stderr_count = stderr_bytes.clone();
-        // Count and discard bounded chunks: even debug mode never stores arbitrary stderr.
-        let stderr_reader = std::thread::Builder::new()
-            .name("peer-codex-stderr".into())
-            .spawn(move || {
-                let mut buffer = [0u8; 8192];
-                while let Ok(count) = stderr.read(&mut buffer) {
-                    if count == 0 {
-                        break;
-                    }
-                    stderr_count.fetch_add(count as u64, Ordering::Relaxed);
-                }
-            })?;
-        let (sender, receiver) = mpsc::sync_channel(64);
-        let reader = std::thread::Builder::new()
-            .name("peer-codex-jsonl".into())
-            .spawn(move || {
-                let mut output = BufReader::new(output);
-                loop {
-                    let mut bytes = Vec::new();
-                    let result = output
-                        .by_ref()
-                        .take(FRAME_LIMIT + 1)
-                        .read_until(b'\n', &mut bytes);
-                    let frame = match result {
-                        Ok(0) => break,
-                        Ok(_) if bytes.len() as u64 > FRAME_LIMIT => {
-                            Err("Provider frame exceeded 32 MiB.".into())
-                        }
-                        Ok(_) => serde_json::from_slice(&bytes)
-                            .map_err(|_| "Provider sent invalid JSONL.".into()),
-                        Err(_) => Err("Provider output could not be read.".into()),
-                    };
-                    let failed = frame.is_err();
-                    if sender.send(frame).is_err() || failed {
-                        break;
-                    }
-                }
-            })?;
+        let process = ProviderProcess::spawn(executable, cwd, scratch, overrides)?;
         let mut transport = Self {
-            child,
-            input: Some(input),
-            receiver,
-            reader: Some(reader),
-            stderr_reader: Some(stderr_reader),
-            stderr_bytes,
+            process,
             next_id: 1,
             cancellation: cancellation.clone(),
             trace,
@@ -163,20 +65,13 @@ impl Transport {
         };
         transport
             .trace
-            .record("spawned", json!({"pid":transport.child.id()}))?;
+            .record("spawned", json!({"pid":transport.process.child.id()}))?;
         transport.request("initialize", json!({"clientInfo":{"name":"peer_spec","version":"0.1"},"capabilities":{"experimentalApi":true}}))?;
         transport.send(&json!({"method":"initialized"}))?;
         Ok(transport)
     }
     pub fn send(&mut self, value: &impl Serialize) -> Result<(), WorkbenchError> {
-        let input = self
-            .input
-            .as_mut()
-            .ok_or_else(|| unavailable("Provider has stopped."))?;
-        serde_json::to_writer(&mut *input, value)?;
-        input.write_all(b"\n")?;
-        input.flush()?;
-        Ok(())
+        self.process.send(value)
     }
     /// True only when the last synchronous request received an explicit JSON-RPC rejection.
     /// A send error, timeout, cancellation or disconnect never establishes rejected delivery.
@@ -290,7 +185,7 @@ impl Transport {
         )))
     }
     pub fn receive(&mut self, wait: Duration) -> Result<Option<Frame>, WorkbenchError> {
-        match self.receiver.recv_timeout(wait) {
+        match self.process.receiver.recv_timeout(wait) {
             Ok(Ok(frame)) => {
                 // Deltas and tool output are high-volume and irrelevant to startup diagnosis.
                 if !self.turn_submitted
@@ -308,12 +203,12 @@ impl Transport {
             }
             Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                let status = self.child.try_wait()?;
+                let status = self.process.child.try_wait()?;
                 let code = status.and_then(|status| status.code());
                 let signal = status.and_then(|status| status.signal());
                 self.trace.record(
                     "provider_disconnected",
-                    json!({"exit_code":code,"signal":signal,"stderr_bytes":self.stderr_bytes.load(Ordering::Relaxed)}),
+                    json!({"exit_code":code,"signal":signal,"stderr_bytes":self.process.stderr_bytes.load(Ordering::Relaxed)}),
                 )?;
                 Err(unavailable(&format!(
                     "Codex disconnected before reporting completion (exit code {code:?}, signal {signal:?}). Delivery may be uncertain; the action was not retried."
@@ -322,41 +217,7 @@ impl Transport {
         }
     }
     pub fn terminate(&mut self) {
-        self.input.take();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < deadline {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        // SAFETY: process_group(0) creates an exclusive group with the spawned child's PID.
-        // No process ID supplied by provider output or user text is accepted here.
-        unsafe {
-            libc::kill(-(self.child.id() as i32), libc::SIGKILL);
-        }
-        let _ = self.child.wait();
-        // Drain the bounded reader queue while it observes EOF so a full queue cannot deadlock join.
-        while self
-            .reader
-            .as_ref()
-            .is_some_and(|reader| !reader.is_finished())
-        {
-            let _ = self.receiver.recv_timeout(Duration::from_millis(20));
-        }
-        if let Some(reader) = self.reader.take() {
-            let _ = reader.join();
-        }
-        if let Some(reader) = self.stderr_reader.take() {
-            let _ = reader.join();
-        }
-    }
-}
-impl Drop for Transport {
-    fn drop(&mut self) {
-        if self.reader.is_some() {
-            self.terminate();
-        }
+        self.process.terminate();
     }
 }
 /// Describes an explicit provider rejection using safe protocol metadata, never arbitrary payload text.

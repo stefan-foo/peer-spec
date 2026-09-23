@@ -145,10 +145,13 @@ extension WorkbenchViewModel {
             dismissFocusedDiscussion()
             return
         }
+        inlineDiscussionNavigationGeneration &+= 1
+        let navigationGeneration = inlineDiscussionNavigationGeneration
         let sourceSpan = snapshot.sourceSpans[marker.spanIndex]
         Task {
             await session.loadAnchor()
             guard generation == documentGeneration,
+                  navigationGeneration == inlineDiscussionNavigationGeneration,
                   let anchor = session.anchor,
                   case let .attached(path, revision, start, end) = anchor.attachment,
                   path == snapshot.relativePath,
@@ -158,6 +161,34 @@ extension WorkbenchViewModel {
                   start < sourceSpan.endUtf8 else { return }
             focusDiscussion(specificationID: snapshot.specificationId, draftID: session.id, geometry: geometry)
         }
+    }
+
+    /// Switches within the open block using attachment evidence already verified for this reader revision.
+    func selectInlineDiscussionTab(
+        markerID: String,
+        markers: [RenderedDiscussionMarker],
+        snapshot: DocumentSnapshot,
+        generation: UInt64
+    ) {
+        guard generation == documentGeneration,
+              selectedSpecification?.id == snapshot.specificationId,
+              let focusedDiscussionID,
+              let current = markers.first(where: { $0.id == focusedDiscussionID }),
+              let selected = markers.first(where: { $0.id == markerID }),
+              current.spanIndex == selected.spanIndex,
+              selected.spanIndex < snapshot.sourceSpans.count,
+              let session = conversations?.sessions[markerID],
+              session.saved.scope == .inline,
+              session.saved.specificationId == snapshot.specificationId,
+              let anchor = session.anchor,
+              case let .attached(path, revision, start, end) = anchor.attachment,
+              path == snapshot.relativePath,
+              revision == snapshot.revision,
+              start < end else { return }
+        let span = snapshot.sourceSpans[selected.spanIndex]
+        guard span.startUtf8 < end, start < span.endUtf8 else { return }
+        focusDiscussion(specificationID: snapshot.specificationId, draftID: markerID,
+                        refreshMessages: false)
     }
 
     func revealDiscussionAnchor(_ anchor: DiscussionAnchor) {

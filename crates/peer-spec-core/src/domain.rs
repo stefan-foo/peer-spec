@@ -36,14 +36,6 @@ pub struct SpecificationRow {
     pub last_activity_at: Option<String>,
 }
 
-/// Search applies to normalized catalog values, never document bodies or disk enumeration.
-#[derive(Clone, Copy, Debug)]
-pub enum SearchScope {
-    All,
-    Projects,
-    Specifications,
-}
-
 /// Supported presentation kinds; unsupported files remain explicit inventory entries.
 #[derive(Clone, Copy, Debug)]
 pub enum DocumentKind {

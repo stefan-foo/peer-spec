@@ -60,6 +60,10 @@ struct TranscriptScrollingDriver {
         }
         mount()
         let scroll = try await readyScroll(in: window)
+        let initialBottom = max(0, (scroll.documentView?.bounds.height ?? 0) - scroll.contentView.bounds.height)
+        guard initialBottom > 0, abs(scroll.contentView.bounds.minY - initialBottom) < 2 else {
+            fatalError("first opening did not show the latest messages")
+        }
         let originalViews = descendants(of: WKWebView.self, in: scroll)
         let identities = originalViews.map(ObjectIdentifier.init)
         let heights = originalViews.map { $0.frame.height }
@@ -103,7 +107,7 @@ struct TranscriptScrollingDriver {
         session.visibleTranscriptMessageID = session.messages.last?.id
         try await Task.sleep(for: .milliseconds(100))
         guard restored.contentView.bounds.minY > savedOffset else { fatalError("explicit message navigation did not scroll") }
-        print("NATIVE_TRANSCRIPT_MOUNTED_RENDERERS=PASS POSITION_RESTORATION=PASS EXPLICIT_NAVIGATION=PASS")
+        print("NATIVE_TRANSCRIPT_MOUNTED_RENDERERS=PASS INITIAL_BOTTOM=PASS POSITION_RESTORATION=PASS EXPLICIT_NAVIGATION=PASS")
     }
 
     /// Mounts the browser before its first message so empty-to-transcript layout is exercised.

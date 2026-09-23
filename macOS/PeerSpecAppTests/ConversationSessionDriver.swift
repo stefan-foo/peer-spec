@@ -437,6 +437,17 @@ struct ConversationSessionDriver {
         let draft = try await workbench.startChatDraft(specificationId: spec.id, draftId: UUID().uuidString)
         let first = ConversationSession(workbench: workbench, draft: draft, agentSettings: settings)
         first.composerMode = .proposeChanges
+        guard first.showsResumeAction else { fatalError("empty Agent must show the play action") }
+        first.composerMode = .discuss
+        guard first.showsResumeAction else { fatalError("empty Ask must show the play action") }
+        first.body = "A question"
+        guard !first.showsResumeAction else { fatalError("typing must restore the send action") }
+        first.body = "  \n"
+        guard first.showsResumeAction else { fatalError("whitespace must not become a submitted message") }
+        first.body = ""
+        first.composerMode = .note
+        guard !first.showsResumeAction else { fatalError("Comment must retain its send action") }
+        first.composerMode = .proposeChanges
         try await waitUntil { !first.isSaving }
         guard (try await workbench.listDrafts(specificationId: spec.id, afterId: "")).isEmpty else {
             fatalError("selecting a mode/model must not make an empty discussion durable")
@@ -447,6 +458,18 @@ struct ConversationSessionDriver {
         guard first.failure == nil, let conversationID = first.saved.conversationId else {
             fatalError("preference fixture must post one comment")
         }
+        first.composerMode = .discuss
+        guard first.showsResumeAction, first.selectedComment?.id == first.messages.first?.id,
+              first.messages.first.map({ first.canStartAgentAction(for: $0) }) == true,
+              !first.canResumeAgentAction else {
+            fatalError("empty Ask must target the posted comment and require a configured provider")
+        }
+        first.activateComposerAction()
+        guard first.messages.count == 1, first.body.isEmpty,
+              (try await workbench.listAgentRuns(conversationId: conversationID)).isEmpty else {
+            fatalError("disabled play must not post a duplicate message or start Codex")
+        }
+        first.composerMode = .proposeChanges
         settings.modelID = "second-model"
         settings.reasoningEffort = "low"
         let secondDraft = try await workbench.startChatDraft(specificationId: spec.id, draftId: UUID().uuidString)
@@ -515,6 +538,10 @@ struct ConversationSessionDriver {
             fatalError("first page must show and select the newest discussion")
         }
         workspace.selectDiscussion(specificationID: specification.id, draftID: created[30])
+        try await waitUntil {
+            guard let conversation = workspace.sessions[created[30]]?.conversation else { return false }
+            return conversation.readMessageVersion == conversation.messageVersion
+        }
         guard let newest = await workspace.newGlobalDiscussion(specificationID: specification.id) else {
             fatalError("new composer must open")
         }
@@ -535,6 +562,10 @@ struct ConversationSessionDriver {
         }
         if CommandLine.arguments.contains("--discussion-deletion-only") {
             try await DiscussionDeletionChecks.run()
+            return
+        }
+        if CommandLine.arguments.contains("--inline-tabs-only") {
+            try await InlineDiscussionTabChecks.run()
             return
         }
         if CommandLine.arguments.contains("--refine-ui-fixture") {
@@ -784,7 +815,7 @@ struct ConversationSessionDriver {
         for _ in 0..<10 {
             let concurrentWorkspace = ConversationWorkspace(workbench: reopened)
             async let initialLoad: Void = concurrentWorkspace.load(specificationID: specification.id)
-            let newID = await concurrentWorkspace.newChat(specificationID: specification.id)
+            let newID = await concurrentWorkspace.newGlobalDiscussion(specificationID: specification.id)
             await initialLoad
             guard let newID,
                   concurrentWorkspace.draftIDs[specification.id]?.contains(newID) == true,

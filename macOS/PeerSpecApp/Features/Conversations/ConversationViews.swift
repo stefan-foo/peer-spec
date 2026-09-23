@@ -1,21 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Preserves the prior entry point while the docked navigator presents both discussion scopes.
-struct ConversationsView: View {
-    @ObservedObject var workspace: ConversationWorkspace
-    let specificationID: String
-
-    var body: some View {
-        DiscussionNavigator(
-            workspace: workspace,
-            specificationID: specificationID,
-            revealAnchor: nil,
-            requestReattachment: nil
-        )
-    }
-}
-
 /// Chooses the amount of thread chrome appropriate for a full navigator or a source-attached review popover.
 enum ConversationEditorPresentation {
     case standard
@@ -207,7 +192,7 @@ struct ConversationEditor: View {
         }
         .onAppear { session.editorAppeared() }
         .onDisappear { session.editorDisappeared() }
-        .task { await session.loadMessages(after: session.pageAfter) }
+        .task { await session.ensureMessagesLoaded(after: session.pageAfter) }
         .sheet(isPresented: Binding(
             get: { session.editingMessage != nil },
             set: { if !$0 && !session.isClosing && !session.isCorrecting { session.editingMessage = nil } }
