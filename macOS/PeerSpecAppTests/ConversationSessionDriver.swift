@@ -556,6 +556,13 @@ struct ConversationSessionDriver {
 
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.contains("--question-layout-only") {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("peer-spec-question-layout-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let workbench = try await Workbench(dataDirectory: directory.path)
+            checkQuestionLayout(workbench: workbench)
+            return
+        }
         if CommandLine.arguments.contains("--discussion-ordering-only") {
             try await checkDiscussionOrdering()
             return
@@ -1219,6 +1226,43 @@ struct ConversationSessionDriver {
         pager.advanceAnsweredQuestion()
         guard pager.questionIndex == 0 else { fatalError("whitespace must not advance") }
         print("SYNC_ASYNC_QUESTION_LIVENESS=PASS QUESTION_NAVIGATION=PASS QUESTION_FORM_LIFECYCLE=PASS")
+    }
+
+    /// A mounted form must grow for ordinary wrapped text and bound an unusually long prompt.
+    @MainActor
+    private static func checkQuestionLayout(workbench: Workbench) {
+        func form(for text: String, width: CGFloat) -> some View {
+            let question = AgentQuestion(id: "layout", header: "Review", question: text,
+                options: [AgentQuestionOption(label: "Continue", description: "Keep the current approach."),
+                          AgentQuestionOption(label: "Revise", description: "Change the proposed behavior before proceeding.")],
+                isSecret: false, isOther: true)
+            let request = AgentQuestionRequest(requestId: UUID().uuidString,
+                questions: [question], isBlocking: true, isAsyncMessage: false)
+            let run = AgentRun(runId: UUID().uuidString, conversationId: "layout",
+                specificationId: "layout", capturedMessageVersion: 1, contextId: "layout",
+                status: .waitingForAnswers, requestedModel: "fixture", requestedReasoningEffort: "high",
+                effectiveModel: nil, effectiveReasoningEffort: nil, provisionalText: "", error: nil,
+                questionRequest: nil, capture: .pending)
+            let draft = AgentQuestionDraft(runId: run.runId, request: request, revision: 0,
+                answers: [], submitted: false, isLive: true, delivery: nil, answerMessageId: nil)
+            let session = AgentQuestionSession(workbench: workbench, draft: draft, run: run)
+            return AgentQuestionForm(session: session, stop: {})
+                .frame(width: width).frame(maxHeight: 470)
+        }
+        func height(for text: String) -> CGFloat {
+            let host = NSHostingView(rootView: form(for: text, width: 360))
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+
+        let short = height(for: "Should we continue with this design?")
+        let wrapped = height(for: String(repeating: "Check the complete requirement and its effect on the current design. ", count: 4))
+        let longText = String(repeating: "Check the complete requirement and its effect on the current design. ", count: 40)
+        let longHeight = height(for: longText)
+        guard wrapped > short + 20, longHeight <= 470, longHeight > wrapped else {
+            fatalError("question form must expand for wrapped text and bound long content: \(short), \(wrapped), \(longHeight)")
+        }
+        print("QUESTION_LAYOUT=PASS short=\(short) wrapped=\(wrapped) long=\(longHeight)")
     }
 
     /// Verifies that vertical message wheels reach native scrolling while horizontal/document wheels stay in WebKit.

@@ -164,6 +164,7 @@ struct AgentComposer: View {
             }
             .controlSize(.small)
         }
+        .layoutPriority(agent.visibleQuestionSessions.contains(where: \.showsQuestionForm) ? 1 : 0)
         .onChange(of: agent.latestRun?.status) { _, status in
             guard let status, !status.isActive else { return }
             Task { await session.loadMessages(after: session.pageAfter) }
