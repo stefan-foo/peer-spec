@@ -86,6 +86,70 @@ pub(super) fn reply(
 }
 
 #[test]
+fn acknowledged_comment_resumes_without_repeating_its_request() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    configure(&fixture);
+    let comment = app
+        .list_messages(&fixture.conversation_id, 0)
+        .unwrap()
+        .remove(0);
+    fn prompt_for(app: &Workbench, conversation_id: &str, trigger: &str) -> String {
+        let state = app.state().unwrap();
+        let configuration = persistence::configuration(&state.store).unwrap().unwrap();
+        let version =
+            crate::conversations::required_conversation(&state.store.connection, conversation_id)
+                .unwrap()
+                .message_version;
+        let frozen = crate::agent::capture::freeze(
+            &state,
+            conversation_id,
+            version,
+            &configuration,
+            None,
+            (AgentActionIntent::Answer, trigger),
+        )
+        .unwrap();
+        serde_json::to_value(frozen).unwrap()["manifest"]["rendered_prompt"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+    assert!(prompt_for(&app, &fixture.conversation_id, &comment.id).contains(&comment.body));
+    {
+        let context_id = uuid::Uuid::new_v4().to_string();
+        let state = app.state().unwrap();
+        state
+            .store
+            .connection
+            .execute(
+                "INSERT INTO agent_contexts(conversation_id,context_id) VALUES(?1,?2)",
+                rusqlite::params![fixture.conversation_id, context_id],
+            )
+            .unwrap();
+        state
+            .store
+            .connection
+            .execute(
+                "INSERT INTO agent_continuity(context_id,sent_messages) VALUES(?1,?2)",
+                rusqlite::params![
+                    context_id,
+                    serde_json::to_string(&vec![(&comment.id, comment.version)]).unwrap()
+                ],
+            )
+            .unwrap();
+    }
+    let continued = prompt_for(&app, &fixture.conversation_id, &comment.id);
+    assert!(continued.contains("Continue this discussion from the last reply"));
+    assert!(!continued.contains(&comment.body));
+    let new_comment = reply(&app, &fixture.conversation_id, "A new follow-up question");
+    assert!(
+        prompt_for(&app, &fixture.conversation_id, &new_comment.message_id)
+            .contains("A new follow-up question")
+    );
+}
+
+#[test]
 fn explicit_action_freezes_corrected_human_trigger_and_isolates_later_comments() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();

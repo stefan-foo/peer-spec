@@ -1,4 +1,8 @@
 //! Durable catalog records and immutable captured objects. No SQLite value escapes into a view.
+mod settings;
+
+pub(crate) use settings::write_personal_settings;
+
 use crate::domain::*;
 use crate::files;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};

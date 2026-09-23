@@ -14,7 +14,9 @@ struct RenderedDocumentView: View {
     let documentLink: @MainActor (String, String?, UInt64) -> Void
     var selectionChanged: @MainActor (RenderedSelection?, RenderedDiscussionGeometry?, UInt64) -> Void = { _, _, _ in }
     var discussionMarkers: [RenderedDiscussionMarker] = []
+    var tabLayout: InlineDiscussionTabLayout = .arrows
     var markerSelected: @MainActor (String, RenderedDiscussionGeometry?, UInt64) -> Void = { _, _, _ in }
+    var tabSelected: @MainActor (String, UInt64) -> Void = { _, _ in }
     var focusedDiscussion: ConversationSession? = nil
     var discussionRevealID: UUID? = nil
     var focusedDiscussionGeometry: RenderedDiscussionGeometry? = nil
@@ -48,7 +50,9 @@ struct RenderedDocumentView: View {
                     documentLink: documentLink,
                     selectionChanged: selectionChanged,
                     discussionMarkers: discussionMarkers,
+                    tabLayout: tabLayout,
                     markerSelected: markerSelected,
+                    tabSelected: tabSelected,
                     focusedDiscussion: focusedDiscussion,
                     discussionRevealID: discussionRevealID,
                     focusedDiscussionGeometry: focusedDiscussionGeometry,
@@ -216,7 +220,9 @@ private struct ContainedWebReader: NSViewRepresentable {
     let documentLink: @MainActor (String, String?, UInt64) -> Void
     let selectionChanged: @MainActor (RenderedSelection?, RenderedDiscussionGeometry?, UInt64) -> Void
     let discussionMarkers: [RenderedDiscussionMarker]
+    let tabLayout: InlineDiscussionTabLayout
     let markerSelected: @MainActor (String, RenderedDiscussionGeometry?, UInt64) -> Void
+    let tabSelected: @MainActor (String, UInt64) -> Void
     let focusedDiscussion: ConversationSession?
     var discussionRevealID: UUID? = nil
     let focusedDiscussionGeometry: RenderedDiscussionGeometry?
@@ -241,6 +247,7 @@ private struct ContainedWebReader: NSViewRepresentable {
             documentLink: documentLink,
             selectionChanged: selectionChanged,
             markerSelected: markerSelected,
+            tabSelected: tabSelected,
             focusedDiscussion: focusedDiscussion,
             focusedDiscussionGeometry: focusedDiscussionGeometry,
             dismissFocusedDiscussion: dismissFocusedDiscussion,
@@ -252,6 +259,7 @@ private struct ContainedWebReader: NSViewRepresentable {
         coordinator.discussionRevealID = discussionRevealID
         coordinator.sourceSnapshot = sourceSnapshot
         coordinator.discussionSessions = discussionSessions
+        coordinator.tabLayout = tabLayout
         coordinator.startDiscussion = startDiscussion
         coordinator.contentHeightChanged = contentHeightChanged
         return coordinator
@@ -311,6 +319,7 @@ private struct ContainedWebReader: NSViewRepresentable {
         context.coordinator.documentLink = documentLink
         context.coordinator.selectionChanged = selectionChanged
         context.coordinator.markerSelected = markerSelected
+        context.coordinator.tabSelected = tabSelected
         context.coordinator.focusedDiscussion = focusedDiscussion
         context.coordinator.discussionRevealID = discussionRevealID
         context.coordinator.focusedDiscussionGeometry = focusedDiscussionGeometry
@@ -321,6 +330,7 @@ private struct ContainedWebReader: NSViewRepresentable {
         context.coordinator.onFailure = onFailure
         context.coordinator.sourceSnapshot = sourceSnapshot
         context.coordinator.discussionSessions = discussionSessions
+        context.coordinator.tabLayout = tabLayout
         context.coordinator.startDiscussion = startDiscussion
         context.coordinator.contentHeightChanged = contentHeightChanged
         context.coordinator.update(
@@ -363,7 +373,9 @@ private struct ContainedWebReader: NSViewRepresentable {
         var documentLink: @MainActor (String, String?, UInt64) -> Void
         var selectionChanged: @MainActor (RenderedSelection?, RenderedDiscussionGeometry?, UInt64) -> Void
         var markerSelected: @MainActor (String, RenderedDiscussionGeometry?, UInt64) -> Void
+        var tabSelected: @MainActor (String, UInt64) -> Void
         var focusedDiscussion: ConversationSession?
+        var tabLayout: InlineDiscussionTabLayout = .arrows
         var focusedDiscussionGeometry: RenderedDiscussionGeometry?
         var dismissFocusedDiscussion: @MainActor () -> Void
         var detachFocusedDiscussion: @MainActor (ConversationSession) -> Void
@@ -390,6 +402,7 @@ private struct ContainedWebReader: NSViewRepresentable {
         private var focusedPlacementID: String?
         private var suppliedFocusedGeometry: RenderedDiscussionGeometry?
         private var inlineDiscussionPlacement: RenderedDiscussionPlacement?
+        private var focusedBlockDiscussionIDs: [String] = []
         private var liveFocusedGeometry: RenderedDiscussionGeometry?
         private var usesLiveFocusedGeometry = false
         private var hasObservedFocusedMarker = false
@@ -400,6 +413,7 @@ private struct ContainedWebReader: NSViewRepresentable {
             documentLink: @escaping @MainActor (String, String?, UInt64) -> Void,
             selectionChanged: @escaping @MainActor (RenderedSelection?, RenderedDiscussionGeometry?, UInt64) -> Void,
             markerSelected: @escaping @MainActor (String, RenderedDiscussionGeometry?, UInt64) -> Void,
+            tabSelected: @escaping @MainActor (String, UInt64) -> Void,
             focusedDiscussion: ConversationSession?,
             focusedDiscussionGeometry: RenderedDiscussionGeometry?,
             dismissFocusedDiscussion: @escaping @MainActor () -> Void,
@@ -413,6 +427,7 @@ private struct ContainedWebReader: NSViewRepresentable {
             self.documentLink = documentLink
             self.selectionChanged = selectionChanged
             self.markerSelected = markerSelected
+            self.tabSelected = tabSelected
             self.focusedDiscussion = focusedDiscussion
             self.focusedDiscussionGeometry = focusedDiscussionGeometry
             self.dismissFocusedDiscussion = dismissFocusedDiscussion
@@ -474,6 +489,7 @@ private struct ContainedWebReader: NSViewRepresentable {
                 self.html = html
                 self.generation = generation
                 lastPlacementSequence = 0
+                focusedBlockDiscussionIDs = []
                 (webView as? MagnifyingWebReader)?.resetDiagramPresentation(generation: generation)
                 self.requestedOutline = requestedOutline
                 self.discussionMarkers = discussionMarkers
@@ -541,24 +557,10 @@ private struct ContainedWebReader: NSViewRepresentable {
                       markerIDs.count <= discussionMarkers.count,
                       Set(markerIDs).count == markerIDs.count,
                       markerIDs.allSatisfy({ id in discussionMarkers.contains { $0.id == id } }) else { return }
-                if markerIDs.count == 1 {
-                    markerSelected(markerID, geometry, generation)
-                    return
-                }
                 let sessions = discussionSessions.filter { markerIDs.contains($0.id) }
-                guard sessions.count == markerIDs.count, let webView,
-                      let rect = Self.geometry(body["menuGeometry"])?.rect(in: webView.bounds, isFlipped: webView.isFlipped) else { return }
-                let menuGeneration = generation
-                let chooser = ReaderDiscussionMenu()
-                let choice = chooser.choose(
-                    sessions: sessions, focusedID: focusedDiscussion?.id,
-                    at: NSPoint(x: rect.minX, y: webView.isFlipped ? rect.maxY : rect.minY), in: webView
-                )
-                withExtendedLifetime(chooser) {}
-                guard generation == menuGeneration, let choice,
-                      discussionMarkers.contains(where: { $0.id == choice }) else { return }
-                // Choosing the checked row leaves its editor open; the card close button dismisses it.
-                if choice != focusedDiscussion?.id { markerSelected(choice, geometry, generation) }
+                guard sessions.count == markerIDs.count, let first = sessions.first else { return }
+                let choice = focusedDiscussion.flatMap { markerIDs.contains($0.id) ? $0.id : nil } ?? first.id
+                markerSelected(choice, geometry, generation)
                 return
             }
             if message.name == "focusedDiscussionPlacement" {
@@ -568,6 +570,12 @@ private struct ContainedWebReader: NSViewRepresentable {
                 guard let markerID = body["markerID"] as? String,
                       markerID == focusedPlacementID,
                       discussionMarkers.contains(where: { $0.id == markerID }) else { return }
+                guard let markerIDs = body["markerIDs"] as? [String],
+                      markerIDs.contains(markerID),
+                      markerIDs.count <= discussionMarkers.count,
+                      Set(markerIDs).count == markerIDs.count,
+                      markerIDs.allSatisfy({ id in discussionMarkers.contains { $0.id == id } }) else { return }
+                focusedBlockDiscussionIDs = markerIDs
                 hasObservedFocusedMarker = true
                 usesLiveFocusedGeometry = true
                 liveFocusedGeometry = Self.geometry(body["geometry"])
@@ -889,7 +897,17 @@ private struct ContainedWebReader: NSViewRepresentable {
                     dismiss: dismissFocusedDiscussion,
                     detach: detachFocusedDiscussion,
                     revealAnchor: revealFocusedDiscussionAnchor,
-                    requestReattachment: requestFocusedDiscussionReattachment
+                    requestReattachment: requestFocusedDiscussionReattachment,
+                    blockSessions: discussionSessions.filter { focusedBlockDiscussionIDs.contains($0.id) },
+                    tabLayout: tabLayout,
+                    selectDiscussion: { [weak self] id in
+                        guard let self, self.focusedBlockDiscussionIDs.contains(id),
+                              self.discussionMarkers.contains(where: { $0.id == id }) else { return }
+                        self.tabSelected(id, self.generation)
+                    },
+                    addDiscussion: { [weak self] in
+                        self?.startDiscussionOnFocusedBlock()
+                    }
                 )
             }
             inlineFlow.update(
@@ -928,13 +946,45 @@ private struct ContainedWebReader: NSViewRepresentable {
             }
         }
 
+        /// Reuses the renderer's existing block-creation control and core-validated source selection.
+        private func startDiscussionOnFocusedBlock() {
+            guard let webView, didLoadShell, let markerID = focusedDiscussion?.id,
+                  focusedBlockDiscussionIDs.contains(markerID), startDiscussion != nil,
+                  sourceSnapshot?.revision == revision else {
+                onFailure("This source block is not available for a new discussion.")
+                return
+            }
+            let requestedGeneration = generation
+            Task { @MainActor [weak self, weak webView] in
+                guard let self, let webView, self.webView === webView,
+                      self.generation == requestedGeneration,
+                      self.focusedDiscussion?.id == markerID else { return }
+                do {
+                    let started = try await webView.callAsyncJavaScript(
+                        "return window.peerSpecStartDiscussionOnFocusedBlock(markerID, generationID)",
+                        arguments: ["markerID": markerID, "generationID": String(requestedGeneration)],
+                        in: nil, contentWorld: .page
+                    )
+                    if started as? Bool != true {
+                        self.onFailure("This source block is not available for a new discussion.")
+                    }
+                } catch {
+                    self.onFailure("A new discussion could not start: \(error.localizedDescription)")
+                }
+            }
+        }
+
         /// Keeps the popover tied to a renderer-owned marker rectangle without making it source authority.
         private func synchronizeFocusedPlacement(in webView: WKWebView, forceRendererUpdate: Bool = false) {
             let discussionID = focusedDiscussion?.id
             let changedDiscussion = focusedPlacementID != discussionID
             let changedGeometry = suppliedFocusedGeometry != focusedDiscussionGeometry
+            let staysOnBlock = changedDiscussion && discussionID.map { focusedBlockDiscussionIDs.contains($0) } == true
             if changedDiscussion || changedGeometry {
-                if changedDiscussion { inlineDiscussionPlacement = nil }
+                if changedDiscussion && !staysOnBlock {
+                    inlineDiscussionPlacement = nil
+                    focusedBlockDiscussionIDs = []
+                }
                 focusedPlacementID = discussionID
                 suppliedFocusedGeometry = focusedDiscussionGeometry
                 liveFocusedGeometry = focusedDiscussionGeometry

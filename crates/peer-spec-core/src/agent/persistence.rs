@@ -6,7 +6,6 @@ use super::{
 use crate::{WorkbenchError, storage::Store};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
-use std::io::Write;
 
 const SETTINGS_FILE: &str = "settings.toml";
 
@@ -100,19 +99,7 @@ pub(super) fn save_configuration(
         configuration.skills_enabled,
         configuration.debug_diagnostics,
     );
-    let path = store.directory.join(SETTINGS_FILE);
-    let staged = store
-        .directory
-        .join(format!(".settings-{}.toml", uuid::Uuid::new_v4()));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&staged)?;
-    file.write_all(body.as_bytes())?;
-    file.sync_all()?;
-    std::fs::rename(&staged, &path)?;
-    std::fs::File::open(&store.directory)?.sync_all()?;
-    Ok(())
+    crate::storage::write_personal_settings(&store.directory, SETTINGS_FILE, body.as_bytes(), 0o666)
 }
 
 fn parse_configuration(source: &str) -> Result<AgentConfiguration, WorkbenchError> {

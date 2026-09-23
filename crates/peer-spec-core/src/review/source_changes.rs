@@ -416,6 +416,14 @@ fn finalize(
     Ok(())
 }
 
+/// Observation distinguishes verified terminal source states from evidence that must remain reserved.
+/// It never writes the journal, proposal status, reservation, or retained conflict objects.
+enum RecoveryOutcome {
+    Applied,
+    Failed,
+    Conflict(Vec<SourceEntry>),
+}
+
 pub(super) fn recover(store: &Store, specification_id: Option<&str>) -> Result<(), WorkbenchError> {
     let mut query = store.connection.prepare("SELECT o.proposal_id FROM source_reservations r JOIN source_operations o ON o.id=r.operation_id WHERE (?1 IS NULL OR o.specification_id=?1)")?;
     let ids = query
@@ -427,20 +435,15 @@ pub(super) fn recover(store: &Store, specification_id: Option<&str>) -> Result<(
             WorkbenchError::RecoveryRequired("A source reservation lost its journal.".into())
         })?;
         let proposal = operation.application_proposal(&proposal);
-        match observe_recovery(store, &proposal, &mut operation) {
-            Ok(()) => {}
-            Err(error) => {
-                operation.status = SourceOperationStatus::RecoveryRequired;
-                operation.diagnostic = Some(format!(
-                    "Recovery requires review: {error}. No file was overwritten."
-                ));
-                persistence::save_operation(store, &operation)?;
-            }
+        if let Err(error) = recover_operation(store, &proposal, &mut operation) {
+            record_recovery_required(store, &mut operation, error)?;
         }
     }
     staging::resume_cleanup(store, specification_id)
 }
-fn observe_recovery(
+
+/// Observes and settles one operation while retaining the verified root descriptor for conflict capture.
+fn recover_operation(
     store: &Store,
     proposal: &Proposal,
     operation: &mut SourceOperation,
@@ -453,35 +456,76 @@ fn observe_recovery(
     )?;
     let root = files::open_root(Path::new(&path), Some(&proposal.root_identity))?;
     operation.root_path = path;
+    let outcome = observe_recovery(store, proposal, operation, &root)?;
+    settle_recovery(store, proposal, operation, &root, outcome)
+}
+
+fn observe_recovery(
+    store: &Store,
+    proposal: &Proposal,
+    operation: &SourceOperation,
+    root: &File,
+) -> Result<RecoveryOutcome, WorkbenchError> {
     for replacement in &proposal.replacements {
         persistence::object(store, &replacement.before_digest)?;
         persistence::object(store, &replacement.after_digest)?;
     }
-    if require_after(proposal, &root, operation).is_ok() {
-        return finalize(store, proposal, operation);
+    if require_after(proposal, root, operation).is_ok() {
+        return Ok(RecoveryOutcome::Applied);
     }
-    if operation_inventory(&root, proposal, operation)? == proposal.inventory {
-        // No canonical replacement is present. Only verified redundant stages can be reclaimed.
-        let transaction = store.connection.unchecked_transaction()?;
-        operation.status = SourceOperationStatus::Failed;
-        operation.diagnostic = Some("The journalled original files remain unchanged. This attempt applied no source result; request a new proposal version before retrying.".into());
-        persistence::save_operation(store, operation)?;
-        persistence::set_status(
-            store,
-            &proposal.summary.proposal_id,
-            ProposalStatus::Conflicted,
-        )?;
-        transaction.execute(
-            "DELETE FROM source_reservations WHERE operation_id=?1",
-            [&operation.id],
-        )?;
-        transaction.commit()?;
-        return Ok(());
+    let current = operation_inventory(root, proposal, operation)?;
+    if current == proposal.inventory {
+        return Ok(RecoveryOutcome::Failed);
     }
-    retain_conflict(store, proposal, &root, &stable_inventory(&root)?)?;
-    Err(WorkbenchError::RecoveryRequired(
-        "The source is mixed or differs from both retained inventories.".into(),
-    ))
+    Ok(RecoveryOutcome::Conflict(stable_inventory(root)?))
+}
+
+/// Commits one observed outcome, keeping the operation journal, proposal decision, and reservation aligned.
+fn settle_recovery(
+    store: &Store,
+    proposal: &Proposal,
+    operation: &mut SourceOperation,
+    root: &File,
+    outcome: RecoveryOutcome,
+) -> Result<(), WorkbenchError> {
+    match outcome {
+        RecoveryOutcome::Applied => finalize(store, proposal, operation),
+        RecoveryOutcome::Failed => {
+            let transaction = store.connection.unchecked_transaction()?;
+            operation.status = SourceOperationStatus::Failed;
+            operation.diagnostic = Some("The journalled original files remain unchanged. This attempt applied no source result; request a new proposal version before retrying.".into());
+            persistence::save_operation(store, operation)?;
+            persistence::set_status(
+                store,
+                &proposal.summary.proposal_id,
+                ProposalStatus::Conflicted,
+            )?;
+            transaction.execute(
+                "DELETE FROM source_reservations WHERE operation_id=?1",
+                [&operation.id],
+            )?;
+            transaction.commit().map_err(Into::into)
+        }
+        RecoveryOutcome::Conflict(current_inventory) => {
+            retain_conflict(store, proposal, root, &current_inventory)?;
+            Err(WorkbenchError::RecoveryRequired(
+                "The source is mixed or differs from both retained inventories.".into(),
+            ))
+        }
+    }
+}
+
+/// Records every failed observation or settlement without releasing the source reservation.
+fn record_recovery_required(
+    store: &Store,
+    operation: &mut SourceOperation,
+    error: WorkbenchError,
+) -> Result<(), WorkbenchError> {
+    operation.status = SourceOperationStatus::RecoveryRequired;
+    operation.diagnostic = Some(format!(
+        "Recovery requires review: {error}. No file was overwritten."
+    ));
+    persistence::save_operation(store, operation)
 }
 
 #[cfg(test)]

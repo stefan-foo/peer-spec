@@ -60,7 +60,8 @@ private struct ConversationProposalRows: View {
     }
 }
 
-/// Main-actor reading position shared across presentations. Only explicit navigation publishes changes.
+/// Main-actor reading position shared across presentations. An unset anchor opens at the transcript bottom.
+/// Only explicit navigation publishes changes.
 @MainActor
 final class ConversationTranscriptPosition: ObservableObject {
     private(set) var messageID: String?
@@ -184,11 +185,16 @@ final class ConversationTranscriptScrollView: NSScrollView {
     func register(_ anchor: ConversationTranscriptAnchorView) { anchors.add(anchor) }
 
     private func restorePosition() {
-        guard ready, let id = position.messageID,
-              let anchor = anchors.allObjects.first(where: { $0.messageID == id }) else { return }
+        guard ready else { return }
         hostedContent.layoutSubtreeIfNeeded()
-        let y = anchor.convert(anchor.bounds, to: hostedContent).minY + position.offset
         let maximum = max(0, hostedContent.bounds.height - contentView.bounds.height)
+        let y: CGFloat
+        if let id = position.messageID {
+            guard let anchor = anchors.allObjects.first(where: { $0.messageID == id }) else { return }
+            y = anchor.convert(anchor.bounds, to: hostedContent).minY + position.offset
+        } else {
+            y = maximum
+        }
         restoring = true
         contentView.scroll(to: NSPoint(x: 0, y: min(maximum, max(0, y))))
         reflectScrolledClipView(contentView)

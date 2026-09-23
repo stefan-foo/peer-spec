@@ -2,6 +2,7 @@
 use super::*;
 use crate::review::test_support::ProposalFixture;
 use std::os::unix::fs::PermissionsExt;
+use std::time::{Duration, Instant};
 
 fn wait_for(mut condition: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -12,6 +13,136 @@ fn wait_for(mut condition: impl FnMut() -> bool) {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn terminal_output_before_start_ack_is_retained_but_not_published() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let mut run = app.agent_run(&fixture.run_id).unwrap();
+    let config = AgentConfiguration {
+        executable_path: "/fixture".into(),
+        model: "fixture".into(),
+        reasoning_effort: "high".into(),
+        mcp_servers_enabled: true,
+        plugins_enabled: true,
+        skills_enabled: true,
+        debug_diagnostics: false,
+    };
+    let capture = {
+        let guard = app.state().unwrap();
+        capture::prepare(
+            &guard,
+            &run.conversation_id,
+            run.captured_message_version,
+            &run.run_id,
+            &config,
+        )
+        .unwrap()
+    };
+    run.capture = AgentCaptureState::Ready {
+        digest: capture.digest.clone(),
+    };
+    capture.write_turn_context(&json!([]), false).unwrap();
+    let executable = fixture.root.join("pre-ack-provider.py");
+    let events_sent = fixture.root.join("pre-ack-events-sent");
+    let release_ack = fixture.root.join("release-start-ack");
+    std::fs::write(
+        &executable,
+        r#"#!/usr/bin/python3
+import json,os,sys,time
+thread='fixture-thread'; turn='fixture-turn'
+root=os.path.dirname(__file__)
+def emit(v): print(json.dumps(v),flush=True)
+for line in sys.stdin:
+    request=json.loads(line)
+    if request.get('method')=='initialize':
+        emit({'id':request['id'],'result':{}})
+    elif request.get('method')=='turn/start':
+        emit({'method':'turn/started','params':{'threadId':thread,'turn':{'id':turn}}})
+        item={'id':'final','type':'agentMessage','phase':'final_answer','text':json.dumps({'answer':'Completed before acknowledgement','proposal':None})}
+        emit({'method':'item/completed','params':{'threadId':thread,'turnId':turn,'item':item}})
+        emit({'method':'turn/completed','params':{'threadId':thread,'turn':{'id':turn,'status':'completed'}}})
+        emit({'id':991,'method':'fixture/terminalBarrier','params':{'threadId':thread,'turnId':turn}})
+        rejection=json.loads(sys.stdin.readline())
+        assert rejection['id']==991
+        assert rejection['error']['code']==-32601
+        open(os.path.join(root,'pre-ack-events-sent'),'w').close()
+        while not os.path.exists(os.path.join(root,'release-start-ack')):
+            time.sleep(0.01)
+        emit({'id':request['id'],'result':{'turn':{'id':turn}}})
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let cancellation = Cancellation::new();
+    let mut transport = Transport::spawn(
+        &executable,
+        &fixture.root,
+        &capture.scratch,
+        &[],
+        &cancellation,
+        false,
+    )
+    .unwrap();
+    {
+        let guard = app.state().unwrap();
+        continuity::pending(&guard.store.connection, &run).unwrap();
+    }
+    let rpc = transport
+        .begin_request("turn/start", json!({"input":[]}))
+        .unwrap();
+    let initial_messages = app.list_messages(&run.conversation_id, 0).unwrap().len();
+    let (_sender, receiver) = mpsc::sync_channel(1);
+    let state = app.state.clone();
+    let worker_state = state.clone();
+    let cancel = cancellation.clone();
+    let worker = std::thread::spawn(move || {
+        let outcome = drive_turn(
+            &worker_state,
+            &mut run,
+            &capture,
+            &cancel,
+            &receiver,
+            transport,
+            "fixture-thread".into(),
+            rpc,
+        )
+        .and_then(|output| finish(&worker_state, &run, &output));
+        (run, outcome)
+    });
+
+    wait_for(|| events_sent.exists());
+    wait_for(|| {
+        app.agent_run(&fixture.run_id).unwrap().provisional_text
+            == "Preparing response and suggested changes…"
+    });
+    assert!(
+        !worker.is_finished(),
+        "terminal output published before turn/start ACK"
+    );
+    assert_eq!(
+        app.list_messages(&fixture.conversation_id, 0)
+            .unwrap()
+            .len(),
+        initial_messages,
+        "terminal output entered the conversation before turn/start ACK"
+    );
+
+    std::fs::write(&release_ack, []).unwrap();
+    wait_for(|| worker.is_finished());
+    let (_run, outcome) = worker.join().unwrap();
+    outcome.unwrap();
+    assert_eq!(
+        app.agent_run(&fixture.run_id).unwrap().status,
+        AgentRunStatus::Completed
+    );
+    assert_eq!(
+        app.list_messages(&fixture.conversation_id, 0)
+            .unwrap()
+            .len(),
+        initial_messages + 1
+    );
 }
 
 #[test]

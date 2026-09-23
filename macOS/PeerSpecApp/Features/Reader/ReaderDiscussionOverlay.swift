@@ -26,9 +26,16 @@ final class ReaderDiscussionOverlay: NSView {
         dismiss: @escaping @MainActor () -> Void,
         detach: @escaping @MainActor (ConversationSession) -> Void,
         revealAnchor: (@MainActor (DiscussionAnchor) -> Void)?,
-        requestReattachment: (@MainActor (ConversationSession) -> Void)?
+        requestReattachment: (@MainActor (ConversationSession) -> Void)?,
+        blockSessions: [ConversationSession] = [],
+        tabLayout: InlineDiscussionTabLayout = .arrows,
+        selectDiscussion: @escaping @MainActor (String) -> Void = { _ in },
+        addDiscussion: @escaping @MainActor () -> Void = {}
     ) {
-        if discussionID != session?.id || self.generation != generation {
+        let staysOnBlock = self.generation == generation
+            && discussionID.map { oldID in blockSessions.contains(where: { $0.id == oldID }) } == true
+            && session.map { newSession in blockSessions.contains(where: { $0.id == newSession.id }) } == true
+        if self.generation != generation || (discussionID != session?.id && !staysOnBlock) {
             // End the SwiftUI editor lifecycle before releasing its AppKit host.
             content?.rootView = AnyView(EmptyView())
             content?.removeFromSuperview()
@@ -36,9 +43,9 @@ final class ReaderDiscussionOverlay: NSView {
             resizeHandle = nil
             content = nil
             self.placement = nil
-            discussionID = session?.id
-            self.generation = generation
         }
+        discussionID = session?.id
+        self.generation = generation
         guard let session else { return }
         if self.placement != placement {
             self.placement = placement
@@ -50,7 +57,9 @@ final class ReaderDiscussionOverlay: NSView {
         }
         let editor = InlineDiscussionPopover(
             session: session, dismiss: dismiss, detach: { detach(session) },
-            revealAnchor: revealAnchor, requestReattachment: requestReattachment
+            revealAnchor: revealAnchor, requestReattachment: requestReattachment,
+            blockSessions: blockSessions, tabLayout: tabLayout,
+            selectDiscussion: selectDiscussion, addDiscussion: addDiscussion
         )
         let measuredEditor = AnyView(editor
             .fixedSize(horizontal: false, vertical: true)

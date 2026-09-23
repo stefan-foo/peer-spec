@@ -1,8 +1,8 @@
 //! Personal steering templates are file-backed; runtime permissions remain provider-owned settings.
 use crate::{Workbench, WorkbenchError};
 use serde::{Deserialize, Serialize};
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::fs::OpenOptions;
+use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -72,23 +72,7 @@ impl Workbench {
         })?;
         let state = self.state()?;
         let directory = &state.store.directory;
-        let staged = directory.join(format!(".prompts-{}.json", uuid::Uuid::new_v4()));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&staged)?;
-        let result = (|| {
-            file.write_all(&body)?;
-            file.sync_all()?;
-            std::fs::rename(&staged, directory.join(FILE_NAME))?;
-            File::open(directory)?.sync_all()?;
-            Ok::<(), WorkbenchError>(())
-        })();
-        if result.is_err() && staged.exists() {
-            std::fs::remove_file(&staged)?;
-        }
-        result
+        crate::storage::write_personal_settings(directory, FILE_NAME, &body, 0o600)
     }
 
     /// Validates and previews with example paths `/example/project` and
@@ -360,7 +344,7 @@ mod tests {
         std::fs::create_dir_all(root.join(FILE_NAME)).unwrap();
         assert!(load(&root).is_err());
         std::fs::remove_dir(root.join(FILE_NAME)).unwrap();
-        let file = File::create(root.join(FILE_NAME)).unwrap();
+        let file = std::fs::File::create(root.join(FILE_NAME)).unwrap();
         file.set_len(FILE_LIMIT + 1).unwrap();
         assert!(load(&root).is_err());
         std::fs::remove_dir_all(root).unwrap();

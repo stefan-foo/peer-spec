@@ -118,7 +118,7 @@ struct AgentComposer: View {
                 get: { session.body },
                 set: { if !session.isClosing && !session.isPosting { session.body = $0 } }
             ), isEnabled: !session.isPosting && !session.isClosing, focusRequest: session.composerFocus,
-                send: { session.submitComposerMessage() }, discoverSkills: session.discoverSkills)
+                send: { session.activateComposerAction() }, discoverSkills: session.discoverSkills)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel("Comment")
             HStack(spacing: 8) {
@@ -146,12 +146,21 @@ struct AgentComposer: View {
                 .accessibilityValue(session.composerMode.label)
                 .accessibilityIdentifier("composer-mode")
                 .disabled(session.isClosing)
-                Button { session.submitComposerMessage() } label: {
-                    Label(session.composerMode.label, systemImage: "arrow.up").labelStyle(.iconOnly)
+                Button {
+                    if agent.hasActiveRun {
+                        agent.stop()
+                    } else {
+                        session.activateComposerAction()
+                    }
+                } label: {
+                    Label(agent.hasActiveRun ? "Stop Codex" : session.showsResumeAction ? "Continue conversation" : session.composerMode.label,
+                          systemImage: agent.hasActiveRun ? "stop.fill" : session.showsResumeAction ? "play.fill" : "arrow.up")
+                        .labelStyle(.iconOnly)
                 }
-                .buttonStyle(.borderedProminent).disabled(!session.canSubmitComposerMessage)
-                .help("\(session.composerSendHelp) (Enter); Shift–Enter adds a line")
-                .accessibilityIdentifier("post-comment")
+                .buttonStyle(.borderedProminent)
+                .disabled(agent.hasActiveRun ? session.isClosing : session.showsResumeAction ? !session.canResumeAgentAction : !session.canSubmitComposerMessage)
+                .help(agent.hasActiveRun ? "Stop the active Codex turn" : "\(session.composerSendHelp) (Enter); Shift–Enter adds a line")
+                .accessibilityIdentifier(agent.hasActiveRun ? "stop-codex" : "post-comment")
             }
             .controlSize(.small)
         }

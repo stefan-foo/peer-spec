@@ -138,6 +138,7 @@ struct WorkbenchLaunchConfiguration {
 @MainActor
 final class WorkbenchViewModel: ObservableObject {
     @Published private(set) var appearancePreference = AppearancePreference.system
+    @Published private(set) var inlineDiscussionTabLayout = InlineDiscussionTabLayout.arrows
     @Published private(set) var externalApplicationPath = ""
     @Published private(set) var isSavingPreferences = false
     @Published private(set) var preferencesLoaded = false
@@ -199,6 +200,8 @@ final class WorkbenchViewModel: ObservableObject {
     @Published private(set) var conversations: ConversationWorkspace?
     /// Identifies the one inline thread currently presented over the reader.
     @Published private(set) var focusedDiscussionID: String?
+    /// Invalidates older asynchronous marker selections when the visible inline editor changes.
+    var inlineDiscussionNavigationGeneration: UInt64 = 0
     /// A current renderer rectangle used only for native inline presentation placement.
     @Published private(set) var focusedDiscussionGeometry: RenderedDiscussionGeometry?
     @Published var isChatVisible = false
@@ -314,11 +317,13 @@ final class WorkbenchViewModel: ObservableObject {
             appearancePreference = appearance
             externalApplicationPath = preferences.externalApplicationPath
             guard let projectSort = ProjectSort(rawValue: preferences.projectSort),
-                  let specificationSort = SpecificationSort(rawValue: preferences.specificationSort) else {
+                  let specificationSort = SpecificationSort(rawValue: preferences.specificationSort),
+                  let tabLayout = InlineDiscussionTabLayout(rawValue: preferences.inlineDiscussionTabLayout) else {
                 throw CocoaError(.coderReadCorrupt)
             }
             self.projectSort = projectSort
             self.specificationSort = specificationSort
+            inlineDiscussionTabLayout = tabLayout
             manualProjectOrder = preferences.manualProjectOrder
             preferencesLoaded = true
             workbench = startedWorkbench
@@ -360,13 +365,15 @@ final class WorkbenchViewModel: ObservableObject {
     /// Publishes preferences only after the core confirms persistence; one write is admitted at a time.
     func savePreferences(appearance: AppearancePreference? = nil, externalApplicationPath: String? = nil,
                          projectSort: ProjectSort? = nil, specificationSort: SpecificationSort? = nil,
-                         manualProjectOrder: [String]? = nil) {
+                         manualProjectOrder: [String]? = nil,
+                         inlineDiscussionTabLayout: InlineDiscussionTabLayout? = nil) {
         guard let workbench, preferencesLoaded, !isSavingPreferences else { return }
         let selectedAppearance = appearance ?? appearancePreference
         let selectedApplication = externalApplicationPath ?? self.externalApplicationPath
         let selectedProjectSort = projectSort ?? self.projectSort
         let selectedSpecificationSort = specificationSort ?? self.specificationSort
         let selectedManualOrder = manualProjectOrder ?? self.manualProjectOrder
+        let selectedTabLayout = inlineDiscussionTabLayout ?? self.inlineDiscussionTabLayout
         isSavingPreferences = true
         Task {
             defer { isSavingPreferences = false }
@@ -374,12 +381,14 @@ final class WorkbenchViewModel: ObservableObject {
                 try await workbench.savePresentationPreferences(preferences: PresentationPreferences(
                     appearance: selectedAppearance.rawValue,
                     externalApplicationPath: selectedApplication,
+                    inlineDiscussionTabLayout: selectedTabLayout.rawValue,
                     projectSort: selectedProjectSort.rawValue,
                     specificationSort: selectedSpecificationSort.rawValue,
                     manualProjectOrder: selectedManualOrder
                 ))
                 appearancePreference = selectedAppearance
                 self.externalApplicationPath = selectedApplication
+                self.inlineDiscussionTabLayout = selectedTabLayout
                 self.projectSort = selectedProjectSort
                 self.specificationSort = selectedSpecificationSort
                 self.manualProjectOrder = selectedManualOrder
@@ -589,19 +598,23 @@ final class WorkbenchViewModel: ObservableObject {
     func focusDiscussion(
         specificationID: String,
         draftID: String,
-        geometry: RenderedDiscussionGeometry? = nil
+        geometry: RenderedDiscussionGeometry? = nil,
+        refreshMessages: Bool = true
     ) {
         guard selectedSpecification?.id == specificationID,
               let conversations,
               let session = conversations.sessions[draftID],
               session.saved.specificationId == specificationID else { return }
-        conversations.selectDiscussion(specificationID: specificationID, draftID: draftID)
+        inlineDiscussionNavigationGeneration &+= 1
+        conversations.selectDiscussion(specificationID: specificationID, draftID: draftID,
+                                       refreshMessages: refreshMessages)
         focusedDiscussionID = draftID
         focusedDiscussionGeometry = geometry
     }
 
     /// Dismisses only the local inline presentation; the retained draft and thread remain available.
     func dismissFocusedDiscussion() {
+        inlineDiscussionNavigationGeneration &+= 1
         focusedDiscussionID = nil
         focusedDiscussionGeometry = nil
     }
@@ -953,7 +966,15 @@ final class WorkbenchViewModel: ObservableObject {
         case .none: projectID = nil
         }
         guard let projectID else { return }
-        refreshProjectAfterFileEvent(projectID: projectID)
+        refreshProject(projectID: projectID)
+    }
+
+    /// Manual refresh adopts this project's open document without changing selection.
+    /// Keep this reader intent independent of scans that filesystem events can supersede.
+    func refreshProject(projectID: String) {
+        guard startProjectRefresh(projectID: projectID) != nil,
+              selectedSpecification?.projectId == projectID else { return }
+        reloadOpenDocument()
     }
 
     func requestOutline(_ entry: OutlineEntry) {
@@ -1093,7 +1114,7 @@ final class WorkbenchViewModel: ObservableObject {
         searchTask = Task {
             do {
                 try await Task.sleep(for: .milliseconds(100))
-                let filtered = try await workbench.filterCatalog(query: query, scope: .all)
+                let filtered = try await workbench.filterCatalog(query: query)
                 guard generation == catalogGeneration, !Task.isCancelled else { return }
                 visibleCatalog = orderedCatalog(filtered).currentSpecifications
                 catalogFailure = nil
@@ -1173,6 +1194,7 @@ final class WorkbenchViewModel: ObservableObject {
     func reloadOpenDocument() {
         guard let specification = selectedSpecification, let path = selectedDocumentPath else { return }
         loadDocument(specificationID: specification.id, relativePath: path, clearsStaleSourceReveal: true)
+        Task { await self.loadDiscussions(specificationID: specification.id) }
     }
 
     private func loadDocuments(specificationID: String) {

@@ -30,6 +30,9 @@ struct DiscussionControlsApp: App {
         }
         .defaultSize(width: 1280, height: 820)
         .commands { PeerSpecCommands() }
+        Settings {
+            AppSettingsView(model: model)
+        }
     }
 
     @MainActor
@@ -73,10 +76,40 @@ struct DiscussionControlsApp: App {
             _ = try await workbench.submitMessage(draftId: saved.id, draftRevision: saved.revision, submissionId: UUID().uuidString)
         }
         await workspace.load(specificationID: opened.id)
+        let fixtureDirectory = Bundle.main.object(forInfoDictionaryKey: "PeerSpecFixtureDirectory") as? String ?? ""
+        if isNewFixture, fixtureDirectory.hasPrefix("inline-tabs") {
+            let snapshot = try await workbench.readDocument(specificationId: opened.id, relativePath: "README.md")
+            let source = snapshot.source as NSString
+            let examples = [
+                ("Discuss a passage", "Discuss passage wording"),
+                ("ask a question", "Clarify review questions"),
+                ("whole specification", "Check specification scope"),
+                ("Discuss a passage", "Review how discussion titles appear when they are longer than one tab"),
+                ("ask a question", "Confirm source attachment"),
+                ("whole specification", "Check the proposed terminology"),
+                ("Discuss a passage", "Compare follow-up options"),
+                ("ask a question", "Inspect remaining questions")
+            ]
+            let count = fixtureDirectory.contains("single") ? 1 : fixtureDirectory.contains("overflow") ? examples.count : 3
+            for (passage, title) in examples.prefix(count) {
+                guard let draftID = await workspace.newDiscussion(snapshot: snapshot, range: source.range(of: passage)),
+                      let session = workspace.sessions[draftID] else { throw CocoaError(.fileReadUnknown) }
+                session.title = title
+                session.body = title
+                session.submitComposerMessage()
+                for _ in 0..<50 where session.isPosting || session.saved.conversationId == nil {
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                guard session.saved.conversationId != nil else { throw CocoaError(.fileWriteUnknown) }
+            }
+        }
         model.select(.document(specificationID: opened.id, relativePath: "README.md"))
         model.isChatVisible = false
         if let draftID = workspace.draftIDs[opened.id]?.first {
             workspace.selectDiscussion(specificationID: opened.id, draftID: draftID)
+            if fixtureDirectory.hasPrefix("inline-tabs") {
+                model.focusDiscussion(specificationID: opened.id, draftID: draftID)
+            }
         }
     }
 }
