@@ -41,7 +41,7 @@ struct ProjectRowActions: View {
             Button(project.roots.isEmpty ? "Configure Specification Locations…" : "Specification Locations…") {
                 model.showRootSettings(for: project)
             }
-            Button("Refresh") { model.select(.project(project.id)); model.refreshSelectedProject() }
+            Button("Refresh") { model.refreshProject(projectID: project.id) }
         }
         .disabled(model.removingProjectIDs.contains(project.id))
     }

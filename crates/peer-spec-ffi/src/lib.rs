@@ -243,13 +243,6 @@ pub struct SpecificationRow {
     /// Latest committed comment, correction, agent reply or resolution event, in UTC.
     pub last_activity_at: Option<String>,
 }
-/// Native filter scope; evaluation belongs to the Rust catalog.
-#[derive(uniffi::Enum)]
-pub enum SearchScope {
-    All,
-    Projects,
-    Specifications,
-}
 /// Supported file presentation, with unsupported formats represented explicitly.
 #[derive(uniffi::Enum)]
 pub enum DocumentKind {
@@ -369,15 +362,6 @@ impl From<core::AddProjectResult> for AddProjectResult {
         Self {
             project_id: v.project_id,
             catalog: v.catalog.into(),
-        }
-    }
-}
-impl From<SearchScope> for core::SearchScope {
-    fn from(v: SearchScope) -> Self {
-        match v {
-            SearchScope::All => Self::All,
-            SearchScope::Projects => Self::Projects,
-            SearchScope::Specifications => Self::Specifications,
         }
     }
 }
@@ -518,14 +502,11 @@ impl Workbench {
                 .into(),
         )
     }
-    pub async fn filter_catalog(
-        &self,
-        query: String,
-        scope: SearchScope,
-    ) -> Result<CatalogSnapshot, WorkbenchError> {
+    /// Searches the cached project/specification catalog and retains matching parent context.
+    pub async fn filter_catalog(&self, query: String) -> Result<CatalogSnapshot, WorkbenchError> {
         let inner = self.inner.clone();
         Ok(dispatch(self.cancellation(None)?, move |_| {
-            Ok(inner.filter_catalog(&query, scope.into())?)
+            Ok(inner.filter_catalog(&query)?)
         })?
         .await?
         .into())

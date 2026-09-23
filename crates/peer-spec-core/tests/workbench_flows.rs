@@ -1,6 +1,6 @@
 //! Behavioral checks exercise the same persisted commands exposed to the native application.
 use peer_spec_core::{
-    SearchScope, Workbench, WorkbenchError,
+    Workbench, WorkbenchError,
     anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason, Utf16Range},
 };
 use std::path::{Path, PathBuf};
@@ -55,16 +55,12 @@ fn discovers_both_roots_filters_cached_catalog_and_reopens_exact_source() {
         .unwrap();
     assert_eq!(added.catalog.projects[0].specifications.len(), 2);
     assert_eq!(
-        app.filter_catalog("PAYMENTS", SearchScope::Projects)
-            .unwrap()
-            .projects[0]
+        app.filter_catalog("PAYMENTS").unwrap().projects[0]
             .specifications
             .len(),
         2
     );
-    let filtered = app
-        .filter_catalog("retry policy", SearchScope::Specifications)
-        .unwrap();
+    let filtered = app.filter_catalog("retry policy").unwrap();
     assert_eq!(filtered.projects[0].specifications.len(), 1);
     let specification = filtered.projects[0].specifications[0].clone();
     let read = app.read_document(&specification.id, "README.md").unwrap();
@@ -91,6 +87,61 @@ fn discovers_both_roots_filters_cached_catalog_and_reopens_exact_source() {
             .unwrap()
             .revision,
         read.revision
+    );
+}
+
+#[test]
+fn catalog_search_matches_projects_and_specifications_without_rescanning_source() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "project/.specs/Rétry policy/README.md",
+        b"# Content-only phrase\n",
+    );
+    fixture.write("project/specs/Accounts/README.md", b"# Accounts\n");
+    fixture.write("standalone/Retry notes/README.md", b"# Notes\n");
+    let app = fixture.app();
+    let project = app
+        .add_project(text(&fixture.path("project")), "Páyments")
+        .unwrap()
+        .catalog
+        .projects
+        .remove(0);
+    let standalone = app
+        .open_specification(text(&fixture.path("standalone/Retry notes")))
+        .unwrap();
+
+    // Search uses the published catalog even before discovery reconciles a missing folder.
+    std::fs::remove_dir_all(fixture.path("project")).unwrap();
+    std::fs::remove_dir_all(fixture.path("standalone")).unwrap();
+
+    let all = app.filter_catalog(" \n\t ").unwrap();
+    assert_eq!(all.projects[0].specifications.len(), 2);
+    assert_eq!(all.standalone_specs[0].id, standalone.id);
+
+    let project_match = app.filter_catalog("PAYMENTS").unwrap();
+    assert_eq!(project_match.projects[0].id, project.id);
+    assert_eq!(project_match.projects[0].specifications.len(), 2);
+    assert!(project_match.standalone_specs.is_empty());
+
+    let specification_matches = app.filter_catalog(" RETRY ").unwrap();
+    assert_eq!(specification_matches.projects[0].id, project.id);
+    assert_eq!(specification_matches.projects[0].specifications.len(), 1);
+    assert_eq!(
+        specification_matches.projects[0].specifications[0].title,
+        "Rétry policy"
+    );
+    assert_eq!(specification_matches.standalone_specs[0].id, standalone.id);
+
+    let path_match = app.filter_catalog(".specs policy").unwrap();
+    assert_eq!(path_match.projects[0].specifications.len(), 1);
+    assert!(path_match.standalone_specs.is_empty());
+
+    let no_match = app.filter_catalog("Content-only phrase").unwrap();
+    assert!(no_match.projects.is_empty());
+    assert!(no_match.standalone_specs.is_empty());
+    assert_eq!(
+        app.list_catalog().unwrap().projects[0].specifications.len(),
+        2
     );
 }
 
@@ -586,16 +637,9 @@ fn specification_folder_names_refresh_until_explicitly_renamed() {
     assert_eq!(renamed.id, original.id);
     assert_eq!(renamed.title, "Renamed");
     assert_eq!(renamed.relative_path, "specs/Renamed");
-    assert!(
-        app.filter_catalog("Original", SearchScope::Specifications)
-            .unwrap()
-            .projects
-            .is_empty()
-    );
+    assert!(app.filter_catalog("Original").unwrap().projects.is_empty());
     assert_eq!(
-        app.filter_catalog("Renamed", SearchScope::Specifications)
-            .unwrap()
-            .projects[0]
+        app.filter_catalog("Renamed").unwrap().projects[0]
             .specifications
             .len(),
         1

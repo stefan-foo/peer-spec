@@ -1,7 +1,6 @@
 //! Personal native presentation choices live beside the workbench database, owned by the core.
 use crate::{Workbench, WorkbenchError};
 use serde::{Deserialize, Serialize};
-use std::io::Write;
 
 /// Model and effort used for initial defaults or an explicit discussion selection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +26,8 @@ impl InlineChatDefaults {
 pub struct PresentationPreferences {
     pub appearance: String,
     pub external_application_path: String,
+    #[serde(default = "default_inline_discussion_tab_layout")]
+    pub inline_discussion_tab_layout: String,
     #[serde(default = "default_project_sort")]
     pub project_sort: String,
     #[serde(default = "default_specification_sort")]
@@ -37,6 +38,9 @@ pub struct PresentationPreferences {
 fn default_project_sort() -> String {
     "manual".into()
 }
+fn default_inline_discussion_tab_layout() -> String {
+    "arrows".into()
+}
 fn default_specification_sort() -> String {
     "alphabetical_ascending".into()
 }
@@ -45,6 +49,7 @@ impl Default for PresentationPreferences {
         Self {
             appearance: "system".into(),
             external_application_path: String::new(),
+            inline_discussion_tab_layout: default_inline_discussion_tab_layout(),
             project_sort: default_project_sort(),
             specification_sort: default_specification_sort(),
             manual_project_order: Vec::new(),
@@ -80,6 +85,14 @@ impl PresentationPreferences {
                 "Unknown appearance preference.".into(),
             ));
         }
+        if !matches!(
+            self.inline_discussion_tab_layout.as_str(),
+            "arrows" | "wrap"
+        ) {
+            return Err(WorkbenchError::InvalidInput(
+                "Unknown inline discussion tab layout.".into(),
+            ));
+        }
         if !self.external_application_path.is_empty()
             && !std::path::Path::new(&self.external_application_path).is_absolute()
         {
@@ -111,20 +124,12 @@ impl Workbench {
     ) -> Result<(), WorkbenchError> {
         defaults.validate()?;
         let state = self.state()?;
-        let directory = &state.store.directory;
-        let staged = directory.join(format!(
-            ".inline-chat-defaults-{}.json",
-            uuid::Uuid::new_v4()
-        ));
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&staged)?;
-        file.write_all(&serde_json::to_vec_pretty(&defaults)?)?;
-        file.sync_all()?;
-        std::fs::rename(staged, directory.join("inline-chat-defaults.json"))?;
-        std::fs::File::open(directory)?.sync_all()?;
-        Ok(())
+        crate::storage::write_personal_settings(
+            &state.store.directory,
+            "inline-chat-defaults.json",
+            &serde_json::to_vec_pretty(&defaults)?,
+            0o666,
+        )
     }
 
     /// Reads saved choices. Invalid or unreadable data is reported rather than replaced with defaults.
@@ -146,17 +151,12 @@ impl Workbench {
     ) -> Result<(), WorkbenchError> {
         preferences.validate()?;
         let state = self.state()?;
-        let directory = &state.store.directory;
-        let staged = directory.join(format!(".presentation-{}.json", uuid::Uuid::new_v4()));
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&staged)?;
-        file.write_all(&serde_json::to_vec_pretty(&preferences)?)?;
-        file.sync_all()?;
-        std::fs::rename(staged, directory.join("presentation.json"))?;
-        std::fs::File::open(directory)?.sync_all()?;
-        Ok(())
+        crate::storage::write_personal_settings(
+            &state.store.directory,
+            "presentation.json",
+            &serde_json::to_vec_pretty(&preferences)?,
+            0o666,
+        )
     }
 }
 
@@ -218,8 +218,10 @@ mod tests {
         let mut preferences = app.presentation_preferences().unwrap();
         assert_eq!(preferences.project_sort, "manual");
         assert_eq!(preferences.specification_sort, "alphabetical_ascending");
+        assert_eq!(preferences.inline_discussion_tab_layout, "arrows");
         preferences.project_sort = "last_activity".into();
         preferences.specification_sort = "last_update".into();
+        preferences.inline_discussion_tab_layout = "wrap".into();
         preferences.manual_project_order = vec![
             uuid::Uuid::new_v4().to_string(),
             uuid::Uuid::new_v4().to_string(),
@@ -236,6 +238,9 @@ mod tests {
         assert!(app.save_presentation_preferences(invalid).is_err());
         let mut invalid = preferences.clone();
         invalid.specification_sort = "unknown".into();
+        assert!(app.save_presentation_preferences(invalid).is_err());
+        let mut invalid = preferences.clone();
+        invalid.inline_discussion_tab_layout = "unknown".into();
         assert!(app.save_presentation_preferences(invalid).is_err());
         assert_eq!(app.presentation_preferences().unwrap(), preferences);
         drop(app);

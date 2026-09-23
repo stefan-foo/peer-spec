@@ -166,8 +166,7 @@ fn drafts_reject_stale_overwrite_and_survive_interruption_without_delivery() {
     );
     let restarted = Workbench::new(f.root.join("state").to_str().unwrap()).unwrap();
     let retained = restarted
-        .latest_agent_question_draft(&f.run.run_id)
-        .unwrap()
+        .read_agent_question_draft(&f.run.run_id, "request-1")
         .unwrap();
     assert_eq!(retained.request.questions.len(), 2);
     assert_eq!(retained.answers, saved.answers);

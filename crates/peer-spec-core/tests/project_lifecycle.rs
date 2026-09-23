@@ -1,5 +1,5 @@
 //! Project lifecycle contracts use real catalog, conversation and recovery persistence.
-use peer_spec_core::{SearchScope, Workbench, WorkbenchError, anchors::Utf16Range};
+use peer_spec_core::{Workbench, WorkbenchError, anchors::Utf16Range};
 use rusqlite::{Connection, params};
 use std::path::PathBuf;
 
@@ -54,14 +54,11 @@ fn rename_is_persistent_label_only_and_rejects_blank_or_stale_commands() {
     assert_eq!(current.specifications[0].id, specification.id);
     assert!(current.catalog_generation > project.catalog_generation);
     assert_eq!(
-        app.filter_catalog("renamed cafe", SearchScope::Projects)
-            .unwrap()
-            .projects
-            .len(),
+        app.filter_catalog("renamed cafe").unwrap().projects.len(),
         1
     );
     assert!(
-        app.filter_catalog("Original label", SearchScope::Projects)
+        app.filter_catalog("Original label")
             .unwrap()
             .projects
             .is_empty()

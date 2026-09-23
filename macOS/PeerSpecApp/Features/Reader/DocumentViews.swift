@@ -287,6 +287,7 @@ struct ReaderDetail: View {
                             renderedSelectionGeometry = geometry
                         },
                         discussionMarkers: discussionMarkers,
+                        tabLayout: model.inlineDiscussionTabLayout,
                         markerSelected: { markerID, geometry, generation in
                             guard let marker = discussionMarkers.first(where: { $0.id == markerID }) else { return }
                             model.openDiscussionMarker(
@@ -294,6 +295,14 @@ struct ReaderDetail: View {
                                 marker: marker,
                                 snapshot: snapshot,
                                 geometry: geometry,
+                                generation: generation
+                            )
+                        },
+                        tabSelected: { markerID, generation in
+                            model.selectInlineDiscussionTab(
+                                markerID: markerID,
+                                markers: discussionMarkers,
+                                snapshot: snapshot,
                                 generation: generation
                             )
                         },
@@ -396,6 +405,10 @@ struct InlineDiscussionPopover: View {
     let detach: @MainActor () -> Void
     let revealAnchor: (@MainActor (DiscussionAnchor) -> Void)?
     let requestReattachment: (@MainActor (ConversationSession) -> Void)?
+    var blockSessions: [ConversationSession] = []
+    var tabLayout: InlineDiscussionTabLayout = .arrows
+    var selectDiscussion: @MainActor (String) -> Void = { _ in }
+    var addDiscussion: @MainActor () -> Void = {}
 
     var body: some View {
         VStack(spacing: 0) {
@@ -428,6 +441,11 @@ struct InlineDiscussionPopover: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             .background(Color.primary.opacity(0.025))
+            if !blockSessions.isEmpty {
+                InlineDiscussionTabs(sessions: blockSessions, selectedID: session.id,
+                                     layout: tabLayout, selectDiscussion: selectDiscussion,
+                                     addDiscussion: addDiscussion)
+            }
             Divider()
             ConversationEditor(
                 session: session,
@@ -442,6 +460,214 @@ struct InlineDiscussionPopover: View {
         .onExitCommand(perform: dismiss)
         .background(Color(nsColor: .windowBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// Native navigation for discussions attached to one rendered block, including creation of another thread.
+private struct InlineDiscussionTabs: View {
+    let sessions: [ConversationSession]
+    let selectedID: String
+    let layout: InlineDiscussionTabLayout
+    let selectDiscussion: @MainActor (String) -> Void
+    let addDiscussion: @MainActor () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var contentWidth: CGFloat = 0
+    @State private var viewportWidth: CGFloat = 0
+    @State private var wrappedHeight: CGFloat = 32
+    @State private var tabFrames: [String: CGRect] = [:]
+
+    private var arrowsNeeded: Bool { viewportWidth > 0 && contentWidth > viewportWidth + 1 }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 5) {
+            if layout == .wrap {
+                ScrollView(.vertical) {
+                    InlineDiscussionFlowLayout(spacing: 5) { tabs }
+                        .padding(.leading, 10)
+                        .padding(.vertical, 6)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { wrappedHeight = $0 }
+                }
+                .frame(height: min(max(32, wrappedHeight), 112))
+                .accessibilityIdentifier("inline-discussion-tabs")
+            } else {
+                scrollingTabs
+            }
+            Button(action: addDiscussion) {
+                Label("New discussion on this block", systemImage: "plus")
+                    .labelStyle(.iconOnly)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help("New discussion on this block")
+            .accessibilityIdentifier("new-inline-discussion-on-block")
+            .padding(.trailing, 10)
+            .padding(.top, 6)
+        }
+        .task(id: selectedID) {
+            guard let selectedIndex = sessions.firstIndex(where: { $0.id == selectedID }) else { return }
+            let nearby = sessions.indices.filter { $0 != selectedIndex }.sorted {
+                abs($0 - selectedIndex) < abs($1 - selectedIndex)
+            }.prefix(4)
+            await withTaskGroup(of: Void.self) { group in
+                for index in nearby {
+                    let sibling = sessions[index]
+                    let page = sibling.pageAfter
+                    group.addTask { await sibling.ensureMessagesLoaded(after: page) }
+                }
+            }
+        }
+    }
+
+    private var tabs: some View {
+        ForEach(Array(sessions.enumerated()), id: \.element.id) { index, session in
+            InlineDiscussionTab(session: session, position: index + 1,
+                                count: sessions.count, selected: session.id == selectedID,
+                                selectDiscussion: selectDiscussion)
+                .id(session.id)
+        }
+    }
+
+    private var measuredTabs: some View {
+        ForEach(Array(sessions.enumerated()), id: \.element.id) { index, session in
+            InlineDiscussionTab(session: session, position: index + 1,
+                                count: sessions.count, selected: session.id == selectedID,
+                                selectDiscussion: selectDiscussion)
+                .id(session.id)
+                .onGeometryChange(for: CGRect.self) {
+                    $0.frame(in: .named("inline-discussion-tab-viewport"))
+                } action: { tabFrames[session.id] = $0 }
+        }
+    }
+
+    private func clippedTabID(in direction: Int) -> String? {
+        if direction < 0 {
+            return sessions.last(where: { (tabFrames[$0.id]?.minX ?? 0) < -1 })?.id
+        }
+        return sessions.first(where: { (tabFrames[$0.id]?.maxX ?? 0) > viewportWidth + 1 })?.id
+    }
+
+    private var scrollingTabs: some View {
+        ScrollViewReader { reader in
+            HStack(spacing: 3) {
+                if arrowsNeeded { arrowButton(-1, reader: reader) }
+                ScrollView(.horizontal) {
+                    HStack(spacing: 5) { measuredTabs }
+                        .padding(.leading, 10)
+                        .padding(.vertical, 6)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
+                }
+                .scrollIndicators(.hidden)
+                .coordinateSpace(name: "inline-discussion-tab-viewport")
+                .accessibilityIdentifier("inline-discussion-tabs")
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
+                .onAppear { reader.scrollTo(selectedID, anchor: .leading) }
+                .onChange(of: selectedID) { _, id in reader.scrollTo(id, anchor: .leading) }
+                if arrowsNeeded { arrowButton(1, reader: reader) }
+            }
+        }
+    }
+
+    private func arrowButton(_ direction: Int, reader: ScrollViewProxy) -> some View {
+        let destination = clippedTabID(in: direction)
+        return Button {
+            guard let destination else { return }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                reader.scrollTo(destination, anchor: direction < 0 ? .leading : .trailing)
+            }
+        } label: {
+            Label(direction < 0 ? "Scroll tabs left" : "Scroll tabs right",
+                  systemImage: direction < 0 ? "chevron.left" : "chevron.right")
+                .labelStyle(.iconOnly)
+        }
+        .buttonStyle(.borderless)
+        .controlSize(.small)
+        .disabled(destination == nil)
+        .help(direction < 0 ? "Scroll tabs left" : "Scroll tabs right")
+        .frame(width: 24)
+        .padding(.vertical, 9)
+    }
+}
+
+/// Places compact discussion tabs on as many rows as the available card width needs.
+private struct InlineDiscussionFlowLayout: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = max(1, proposal.width ?? 420)
+        let result = positions(for: subviews, width: width)
+        return CGSize(width: width, height: result.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let result = positions(for: subviews, width: bounds.width)
+        for (index, subview) in subviews.enumerated() {
+            subview.place(at: CGPoint(x: bounds.minX + result.origins[index].x,
+                                      y: bounds.minY + result.origins[index].y), proposal: .unspecified)
+        }
+    }
+
+    private func positions(for subviews: Subviews, width: CGFloat) -> (origins: [CGPoint], height: CGFloat) {
+        var origins: [CGPoint] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            origins.append(CGPoint(x: x, y: y))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return (origins, y + rowHeight)
+    }
+}
+
+/// Observes its own retained session so unread activity and titles update while another tab is open.
+private struct InlineDiscussionTab: View {
+    @ObservedObject var session: ConversationSession
+    let position: Int
+    let count: Int
+    let selected: Bool
+    let selectDiscussion: @MainActor (String) -> Void
+
+    var body: some View {
+        let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = title.isEmpty ? "New discussion" : title
+        let unread = session.conversation.map { $0.messageVersion > $0.readMessageVersion } == true
+        return Button {
+            if !selected { selectDiscussion(session.id) }
+        } label: {
+            HStack(spacing: 6) {
+                Text(label)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 150, alignment: .leading)
+                if unread {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 7, height: 7)
+                        .accessibilityHidden(true)
+                }
+            }
+            .font(.caption)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.055),
+                        in: RoundedRectangle(cornerRadius: 7))
+            .overlay {
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(selected ? Color.accentColor.opacity(0.7) : Color.clear)
+            }
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel("\(label), discussion \(position) of \(count)\(unread ? ", unread" : "")")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("inline-discussion-tab-\(session.id)")
     }
 }
 

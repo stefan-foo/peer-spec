@@ -223,6 +223,24 @@ fn interrupted_preparation_reclaims_verified_unused_stages_after_restart() {
         detail.summary.operation_status,
         Some(SourceOperationStatus::Failed)
     );
+    assert_eq!(detail.summary.status, ProposalStatus::Conflicted);
+    assert_eq!(
+        fixture
+            .database()
+            .query_row("SELECT count(*) FROM source_reservations", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    app.recover_source_review(&fixture.specification_id)
+        .unwrap();
+    assert_eq!(
+        app.read_proposal(&proposal.summary.proposal_id)
+            .unwrap()
+            .summary
+            .operation_status,
+        Some(SourceOperationStatus::Failed)
+    );
     assert_eq!(
         std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
         "enabled: false\n"

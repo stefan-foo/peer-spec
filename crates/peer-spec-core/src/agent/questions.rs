@@ -321,20 +321,6 @@ impl Workbench {
             .collect()
     }
 
-    /// Returns the latest retained question, including an unsent draft from a stopped or interrupted run.
-    pub fn latest_agent_question_draft(
-        &self,
-        run_id: &str,
-    ) -> Result<Option<AgentQuestionDraft>, WorkbenchError> {
-        let state = self.state()?;
-        persistence::load(&state.store.connection, run_id)?
-            .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
-        let id = state.store.connection.query_row("SELECT request_id FROM agent_question_drafts WHERE run_id=?1 ORDER BY ordinal DESC LIMIT 1",
-            [run_id], |r| r.get::<_,String>(0)).optional()?;
-        id.map(|id| load(&state.store.connection, run_id, &id))
-            .transpose()
-    }
-
     pub fn read_agent_question_draft(
         &self,
         run_id: &str,

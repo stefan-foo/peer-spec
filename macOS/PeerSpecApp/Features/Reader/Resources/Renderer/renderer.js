@@ -326,14 +326,16 @@
     if (handler) handler.postMessage({ generation: sourceGeneration, selection: selection || null, geometry: geometry || null });
   }
 
-  function sendDiscussionMarker(markerID, geometry, markerIDs, menuGeometry) {
+  function sendDiscussionMarker(markerID, geometry, markerIDs) {
     const handler = window.webkit?.messageHandlers?.discussionMarker;
-    if (handler) handler.postMessage({ generation: sourceGeneration, markerID, markerIDs, menuGeometry, geometry: geometry || null });
+    if (handler) handler.postMessage({ generation: sourceGeneration, markerID, markerIDs, geometry: geometry || null });
   }
 
   function sendFocusedDiscussionPlacement(markerID, geometry) {
     const handler = window.webkit?.messageHandlers?.focusedDiscussionPlacement;
-    if (handler) handler.postMessage({ generation: sourceGeneration, sequence: ++placementSequence, markerID, geometry: geometry || null, inlineGeometry: inlineDiscussionGeometry(markerID) });
+    const marker = focusedDiscussionMarker();
+    const markerIDs = marker ? discussionMarkerGroups.get(marker) || [] : [];
+    if (handler) handler.postMessage({ generation: sourceGeneration, sequence: ++placementSequence, markerID, markerIDs, geometry: geometry || null, inlineGeometry: inlineDiscussionGeometry(markerID) });
   }
 
   function normalizedGeometry(rect) {
@@ -754,9 +756,20 @@
     return true;
   };
 
+  // The native card's plus button uses the same source-mapped block control as the gutter plus.
+  window.peerSpecStartDiscussionOnFocusedBlock = function (markerID, generationID) {
+    if (String(generationID) !== sourceGeneration || markerID !== focusedDiscussionMarkerID
+        || !discussionCreationEnabled || discussionCreationGeneration !== sourceGeneration) return false;
+    const block = discussionHighlightElement(discussionSourceElement(markerID));
+    const control = block && discussionCreationControlsByBlock.get(block);
+    if (!control || !discussionCreationSelection(block)) return false;
+    control.click();
+    return true;
+  };
+
   function setDiscussionMarkerExpanded(marker, expanded) {
     const count = discussionMarkerGroups.get(marker)?.length || 1;
-    const label = count > 1 ? `Choose from ${count} discussions on this passage`
+    const label = count > 1 ? expanded ? "Collapse discussions on this passage" : `Open ${count} discussions on this passage`
       : expanded ? "Collapse inline discussion" : "Expand inline discussion";
     marker.setAttribute("aria-label", label);
     marker.title = label;
@@ -807,7 +820,6 @@
       setDiscussionMarkerExpanded(marker, false);
       marker.appendChild(discussionMarkerIcon());
       if (markerIDs.length > 1) {
-        marker.setAttribute("aria-haspopup", "menu");
         const count = document.createElement("span");
         count.className = "discussion-marker-count";
         count.setAttribute("aria-hidden", "true");
@@ -817,7 +829,7 @@
       marker.addEventListener("click", event => {
         event.preventDefault();
         event.stopPropagation();
-        sendDiscussionMarker(markerID, discussionPlacementGeometry(markerID), markerIDs, normalizedGeometry(marker.getBoundingClientRect()));
+        sendDiscussionMarker(markerID, discussionPlacementGeometry(markerID), markerIDs);
       });
       documentRoot.appendChild(marker);
     });

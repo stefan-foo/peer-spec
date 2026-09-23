@@ -40,13 +40,13 @@ struct ProjectLifecycleDriver {
               let otherProject = model.catalog?.projects.first(where: { $0.id == addedBeta.projectId }),
               let otherSpecification = otherProject.specifications.first,
               let workspace = model.conversations else { fatalError("fixture catalog missing") }
-        guard let draftID = await workspace.newChat(specificationID: specification.id),
+        guard let draftID = await workspace.newGlobalDiscussion(specificationID: specification.id),
               let session = workspace.sessions[draftID],
-              let otherDraftID = await workspace.newChat(specificationID: otherSpecification.id),
+              let otherDraftID = await workspace.newGlobalDiscussion(specificationID: otherSpecification.id),
               let otherSession = workspace.sessions[otherDraftID] else { fatalError("fixture drafts missing") }
         session.title = "Project discussion"
         session.body = "Original message"
-        session.send()
+        session.postComment()
         try await waitUntil("message submission") { !session.isPosting }
         guard let original = session.messages.first else { fatalError("fixture submission failed") }
         model.select(.document(specificationID: specification.id, relativePath: "README.md"))
@@ -115,6 +115,46 @@ struct ProjectLifecycleDriver {
         guard model.sourceReveal == nil else {
             fatalError("Reload must discard a stale source reveal without modifying its discussion anchor")
         }
+        session.body = "Keep this unsent reply during project refresh."
+        let refreshedSource = "# Refreshed project\n\nRetained source.\n"
+        try Data(refreshedSource.utf8).write(to: openFile)
+        model.sourceReveal = SourceRevealRequest(
+            relativePath: "README.md", revision: "stale-reveal", startUtf8: 0, endUtf8: 1
+        )
+        model.refreshSelectedProject()
+        try await waitUntil("manual project refresh adopts source") {
+            model.documentSnapshot?.source == refreshedSource && !model.isLoadingDocument
+        }
+        guard model.sourceReveal == nil, !model.documentChangedOnDisk,
+              session.body == "Keep this unsent reply during project refresh.",
+              model.readingPosition(for: documentKey, mode: .read) == CGPoint(x: 0, y: 120) else {
+            fatalError("Refresh Project must clear stale locations and preserve drafts and reading positions")
+        }
+        model.sourceReveal = SourceRevealRequest(
+            relativePath: "README.md", revision: "stale-reveal", startUtf8: 0, endUtf8: 1
+        )
+        let refreshGeneration = model.documentGeneration
+        model.refreshSelectedProject()
+        try await waitUntil("manual refresh with unchanged source") {
+            model.documentGeneration > refreshGeneration && !model.isLoadingDocument
+        }
+        guard model.sourceReveal == nil, model.documentSnapshot?.source == refreshedSource else {
+            fatalError("Refresh Project must clear an obsolete location even when disk content is unchanged")
+        }
+        let retainedSelection = model.selection
+        model.refreshProject(projectID: otherProject.id)
+        guard model.documentGeneration == refreshGeneration + 1, model.selection == retainedSelection else {
+            fatalError("Refreshing another project must preserve the current reader")
+        }
+        model.sourceReveal = SourceRevealRequest(
+            relativePath: "README.md", revision: "stale-reveal", startUtf8: 0, endUtf8: 1
+        )
+        model.refreshProject(projectID: project.id)
+        try await waitUntil("sidebar project refresh") { !model.isLoadingDocument }
+        guard model.selection == retainedSelection, model.sourceReveal == nil else {
+            fatalError("The sidebar Refresh action must preserve selection and clear stale locations")
+        }
+        print("MANUAL_PROJECT_SOURCE_REFRESH=PASS")
         try FileManager.default.removeItem(at: alpha.appendingPathComponent(".specs/example/other.md"))
         print("BACKGROUND_DOCUMENT_RELOAD=PASS")
 
@@ -166,7 +206,7 @@ struct ProjectLifecycleDriver {
         guard let conversationID = retainedDraft.conversationId else { fatalError("retained conversation missing") }
         let messages = try await reopened.listMessages(conversationId: conversationID, after: 0)
         guard messages.count == 1, messages[0].id == original.id,
-              try String(contentsOf: alpha.appendingPathComponent(".specs/example/README.md"), encoding: .utf8) == "# Project review\n\nRetained source.\n" else { fatalError("project actions changed history/source") }
+              try String(contentsOf: openFile, encoding: .utf8) == refreshedSource else { fatalError("project actions changed history/source") }
         var observedEvents = 0
         let watches = ProjectWatchSet { _ in observedEvents += 1 }
         watches.replaceProjects([restored])

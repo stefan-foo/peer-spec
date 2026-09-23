@@ -75,12 +75,10 @@ impl Workbench {
         store.refresh_activity(catalog)?;
         Ok(catalog.clone())
     }
-    pub fn filter_catalog(
-        &self,
-        query: &str,
-        scope: SearchScope,
-    ) -> Result<CatalogSnapshot, WorkbenchError> {
-        Ok(catalog::filter(&self.state()?.catalog, query, scope))
+    /// Searches cached project and specification names and paths without reading source files.
+    /// A matching project retains all children; a matching specification retains its parent.
+    pub fn filter_catalog(&self, query: &str) -> Result<CatalogSnapshot, WorkbenchError> {
+        Ok(catalog::filter(&self.state()?.catalog, query))
     }
     pub fn open_specification(&self, path: &str) -> Result<SpecificationRow, WorkbenchError> {
         let (path, identity) = files::canonical_directory(Path::new(path))?;

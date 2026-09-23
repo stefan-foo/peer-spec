@@ -185,31 +185,6 @@ impl Workbench {
         .await?
         .map(Into::into))
     }
-    pub async fn read_proposal(
-        &self,
-        proposal_id: String,
-    ) -> Result<ProposalDetail, WorkbenchError> {
-        let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.read_proposal(&proposal_id)?)
-        })?
-        .await?
-        .into())
-    }
-    /// Names the exact displayed version, digest and base. Cancellation cannot abandon a prepared journal.
-    pub async fn accept_proposal(
-        &self,
-        proposal_id: String,
-        group_digest: String,
-        expected_base_revision: String,
-    ) -> Result<ProposalDetail, WorkbenchError> {
-        let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.accept_proposal(&proposal_id, &group_digest, &expected_base_revision)?)
-        })?
-        .await?
-        .into())
-    }
     /// Computes a current, target-only review, preserving the original proposal's immutable identity.
     pub async fn preview_proposal(
         &self,
@@ -280,19 +255,6 @@ impl Workbench {
         })?
         .await?
         .into())
-    }
-    pub async fn recover_source_review(
-        &self,
-        specification_id: String,
-    ) -> Result<Vec<ProposalSummary>, WorkbenchError> {
-        let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.recover_source_review(&specification_id)?)
-        })?
-        .await?
-        .into_iter()
-        .map(Into::into)
-        .collect())
     }
 }
 

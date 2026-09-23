@@ -5,8 +5,8 @@ mod provider;
 use super::{persistence, repository::RepositoryContext};
 use crate::{Cancellation, Workbench, WorkbenchError, preferences::InlineChatDefaults};
 use serde::{Deserialize, Serialize};
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::fs::OpenOptions;
+use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -74,23 +74,7 @@ impl Workbench {
         })?;
         let state = self.state()?;
         let directory = &state.store.directory;
-        let staged = directory.join(format!(".prompt-refinement-{}.json", uuid::Uuid::new_v4()));
-        let result = (|| {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&staged)?;
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            std::fs::rename(&staged, directory.join(FILE_NAME))?;
-            File::open(directory)?.sync_all()?;
-            Ok::<_, WorkbenchError>(())
-        })();
-        if result.is_err() && staged.exists() {
-            std::fs::remove_file(staged)?;
-        }
-        result
+        crate::storage::write_personal_settings(directory, FILE_NAME, &bytes, 0o600)
     }
 
     /// Explicitly refines an unsent draft in a fresh provider thread using global settings.

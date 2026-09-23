@@ -88,6 +88,10 @@ final class ConversationSession: ObservableObject, Identifiable {
     @Published var renamedConversationTitle = ""
     @Published private(set) var pageAfter: Int64 = 0
     @Published private(set) var hasNextPage = false
+    private var loadedMessageConversationID: String?
+    private var loadedMessageVersion: Int64?
+    private var loadedMessagePage: Int64?
+    private var pendingMessageLoad: (id: UUID, conversationID: String, page: Int64, task: Task<Void, Never>)?
     @Published private(set) var refinementProposal: ProposalSummary?
     @Published private(set) var composerFocus: UUID?
     @Published private(set) var isAdmittingAgentAction = false
@@ -283,13 +287,20 @@ final class ConversationSession: ObservableObject, Identifiable {
     var hasActionableComment: Bool { actionableComment != nil }
     var canRequestDeletion: Bool { !isClosing && !agent.hasActiveRun }
     var actionableCommentID: String? { actionableComment?.messageID }
-    var canStartAgentAction: Bool {
-        actionableComment != nil && pendingAgentAction == nil && !isAdmittingAgentAction
-            && !isClosing && !agent.hasActiveRun && !agent.isStarting
-    }
     var canSend: Bool {
         !isPosting && !isClosing
             && !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    var showsResumeAction: Bool {
+        composerMode != .note && body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    var canResumeAgentAction: Bool {
+        guard showsResumeAction, let target = actionableComment,
+              conversation?.id == target.conversationID,
+              pendingComposerReceipt == nil, pendingComposerMode == nil,
+              steeringTask == nil, steeringRequestID == nil else { return false }
+        return canStartAgentAction(for: target.message)
+            && agentSettings.canAsk(selection: currentModelSelection)
     }
     var canSubmitComposerMessage: Bool {
         guard canSend, pendingComposerReceipt == nil else { return false }
@@ -303,6 +314,11 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
 
     var composerSendHelp: String {
+        if showsResumeAction {
+            return composerMode == .discuss
+                ? "Ask Codex about the selected comment"
+                : "Ask Codex to propose changes from the selected comment"
+        }
         if composerMode != .note, agent.hasActiveRun {
             return "Post and steer the current Codex turn; its discussion or proposal mode stays unchanged"
         }
@@ -522,6 +538,16 @@ final class ConversationSession: ObservableObject, Identifiable {
         postComposerMessage(mode: mode)
     }
 
+    /// An empty Ask or Agent composer acts on the selected posted comment without adding a message.
+    func activateComposerAction() {
+        if showsResumeAction {
+            guard canResumeAgentAction, let target = actionableComment else { return }
+            requestAgentAction(intent: composerMode == .discuss ? .answer : .requestEdit, target: target)
+        } else {
+            submitComposerMessage()
+        }
+    }
+
     /// Prepares Rust-owned skill metadata in this draft's scope without starting a model turn.
     func discoverSkills(cancellation: OperationCancellation) async throws -> SkillCatalog {
         try await workbench.discoverSkills(specificationId: saved.specificationId, cancellation: cancellation)
@@ -632,31 +658,6 @@ final class ConversationSession: ObservableObject, Identifiable {
             guard page.count == 50, let last = page.last else { return nil }
             after = last.ordinal
         }
-    }
-
-    /// Preserves the prior programmatic entry point while native controls use comment-first terminology.
-    func send() { postComment() }
-
-    /// Captures an Answer action from the displayed comment and conversation version without refreshing either.
-    func requestAnswer() {
-        guard let target = actionableComment else { return }
-        requestAgentAction(intent: .answer, target: target)
-    }
-
-    /// Captures the clicked posted comment synchronously; provider configuration cannot retarget it.
-    func requestAnswer(message: Message) { requestAction(message: message, intent: .answer) }
-
-    func requestEdit(message: Message) { requestAction(message: message, intent: .requestEdit) }
-
-    private func requestAction(message: Message, intent: AgentActionIntent) {
-        guard canStartAgentAction(for: message), let conversation else { return }
-        requestAgentAction(intent: intent, target: ActionableComment(conversationID: conversation.id, message: message))
-    }
-
-    /// Captures a Request edit action against the selected proposal without changing the user's comment draft.
-    func requestEdit() {
-        guard let target = actionableComment else { return }
-        requestAgentAction(intent: .requestEdit, target: target)
     }
 
     /// Retries only the retained action identity. It cannot create another human message or recapture its target.
@@ -780,6 +781,30 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
     }
 
+    /// Reuses a loaded page for quick editor navigation, sharing an in-flight first load.
+    func ensureMessagesLoaded(after: Int64) async {
+        guard !isDeleted, let conversationID = saved.conversationId else { return }
+        if loadedMessageConversationID == conversationID,
+           loadedMessagePage == after,
+           loadedMessageVersion == conversation?.messageVersion { return }
+        if let pending = pendingMessageLoad,
+           pending.conversationID == conversationID,
+           pending.page == after {
+            await pending.task.value
+            return
+        }
+        let loadID = UUID()
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.loadMessages(after: after)
+        }
+        pendingMessageLoad = (loadID, conversationID, after, task)
+        await task.value
+        if pendingMessageLoad?.id == loadID {
+            pendingMessageLoad = nil
+        }
+    }
+
     func loadMessages(after: Int64) async {
         guard !isDeleted else { return }
         await loadAnchor()
@@ -806,6 +831,9 @@ final class ConversationSession: ObservableObject, Identifiable {
             }
             pageAfter = after
             hasNextPage = displayedPage.count == 50
+            loadedMessageConversationID = conversationID
+            loadedMessageVersion = displayedConversation.messageVersion
+            loadedMessagePage = after
             await agent.load(conversationID: conversationID)
             await review.load(conversationID: conversationID)
         } catch {
@@ -858,6 +886,14 @@ final class ConversationSession: ObservableObject, Identifiable {
         guard title == saved.title else { return }
         saved.title = updated.title
         title = updated.title
+    }
+
+    /// Applies a confirmed read receipt without hiding a newer message observed meanwhile.
+    func applyReadReceipt(_ updated: Conversation) {
+        guard let current = conversation, current.id == updated.id,
+              current.messageVersion <= updated.messageVersion,
+              current.readMessageVersion <= updated.readMessageVersion else { return }
+        applyConversation(updated)
     }
 
     private func submitHumanMessage() async -> Submission? {

@@ -59,15 +59,6 @@ struct AgentControls: View {
                     .disabled(isBusy)
                 }
             }
-
-            if presentation.hasActiveRun {
-                Button { presentation.stop() } label: {
-                    Label("Stop Codex", systemImage: "stop.fill").labelStyle(.iconOnly)
-                }
-                .buttonStyle(.bordered)
-                .help("Stop the active Codex turn")
-                .accessibilityIdentifier("stop-codex")
-            }
         }.controlSize(.small)
     }
 }

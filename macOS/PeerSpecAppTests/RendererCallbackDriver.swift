@@ -60,7 +60,10 @@ struct RendererCallbackDriver {
             fatalError(probe.failure ?? "renderer discussion-start controls failed: disabled=\(probe.creationDefaultDisabled), generation=\(probe.creationGenerationRefused), separated=\(probe.creationControlsSeparated), aligned=\(probe.creationControlsAligned)/\(probe.discussionMarkersAligned), excluded=\(probe.creationSlotsExcluded), described=\(probe.creationControlsDescribed), reveal=\(probe.revealGenerationRefused)/\(probe.revealUnknownIDRefused)/\(probe.revealOwnedSlotAccepted), callbacks=\(probe.startDiscussions)")
         }
         guard probe.groupedMarkerIDs == ["fixture-marker", "second", "third"] else {
-            fatalError("grouped marker did not deliver every discussion to the native chooser")
+            fatalError("grouped marker did not identify every discussion for the native card")
+        }
+        guard probe.sawGroupedFocusedPlacement else {
+            fatalError("focused placement did not identify the other discussions on its block")
         }
         print("RENDERER_GROUPED_DISCUSSIONS=PASS")
         print("RENDERER_SELECTION_CALLBACK=PASS")
@@ -292,6 +295,7 @@ private final class RendererCallbackProbe: NSObject, WKNavigationDelegate, WKScr
     var failure: String?
     var finished = false
     var groupedMarkerIDs: [String]?
+    var sawGroupedFocusedPlacement = false
 
     init(rendererURL: URL) {
         self.rendererURL = rendererURL
@@ -589,13 +593,17 @@ private final class RendererCallbackProbe: NSObject, WKNavigationDelegate, WKScr
                     const markers = [...document.querySelectorAll('.discussion-marker')];
                     const first = markers.find(marker => marker.dataset.discussionMarkerId === "fixture-marker");
                     const grouped = markers.length === 2 && first.querySelector('.discussion-marker-count').textContent === "3"
-                      && first.getAttribute('aria-haspopup') === 'menu'
-                      && first.getAttribute('aria-label').includes('3 discussions');
+                      && first.getAttribute('aria-label').includes('3 discussions')
+                      && !first.hasAttribute('aria-haspopup');
                     const source = document.querySelector('[data-ps-source="0"]');
                     const top = source.getBoundingClientRect().top;
                     const allFocusable = ['fixture-marker', 'second', 'third'].every(id =>
                       window.peerSpecSetFocusedDiscussion(id) && first.classList.contains('discussion-marker-focused'));
                     first.click();
+                    window.peerSpecSetFocusedDiscussion("fixture-marker");
+                    const groupedPlus = !window.peerSpecStartDiscussionOnFocusedBlock("fixture-marker", "stale")
+                      && window.peerSpecStartDiscussionOnFocusedBlock("fixture-marker", "42");
+                    await new Promise(resolve => window.requestAnimationFrame(resolve));
                     window.peerSpecSetFocusedDiscussion("second");
                     window.peerSpecSetDiscussionMarkers({ "second": 0 }, "42");
                     const remaining = document.querySelector('.discussion-marker');
@@ -603,12 +611,13 @@ private final class RendererCallbackProbe: NSObject, WKNavigationDelegate, WKScr
                       && !remaining.querySelector('.discussion-marker-count')
                       && !remaining.hasAttribute('aria-haspopup')
                       && remaining.classList.contains('discussion-marker-focused');
+                    const singlePlus = window.peerSpecStartDiscussionOnFocusedBlock("second", "42");
                     const stable = source === document.querySelector('[data-ps-source="0"]')
                       && source.getBoundingClientRect().top === top;
                     window.peerSpecSetDiscussionMarkers({ "fixture-marker": 0 }, "42");
                     window.peerSpecSetFocusedDiscussion("fixture-marker");
                     window.scrollTo(0, originalScrollY);
-                    return grouped && allFocusable && reduced && stable;
+                    return grouped && allFocusable && reduced && stable && groupedPlus && singlePlus;
                     """, arguments: [:], in: nil, contentWorld: .page
                 )
                 guard grouped as? Bool == true else {
@@ -706,6 +715,11 @@ private final class RendererCallbackProbe: NSObject, WKNavigationDelegate, WKScr
             guard let markerID = body["markerID"] as? String else {
                 failure = "renderer emitted a focused placement without its marker identity"
                 return
+            }
+            if markerID == "fixture-marker",
+               let markerIDs = body["markerIDs"] as? [String],
+               markerIDs == ["fixture-marker", "second", "third"] {
+                sawGroupedFocusedPlacement = true
             }
             receivedPlacement = Placement(
                 generation: generation,
