@@ -1,6 +1,12 @@
-//! Native snapshots for core-owned presentation preference persistence.
+//! Native snapshots for core-owned personal preferences and agent edit approval.
 use crate::{Workbench, WorkbenchError, dispatch};
 use peer_spec_core::{Cancellation, preferences as core};
+
+/// Saved app-wide approval for automatic application of completed agent edit requests.
+#[derive(uniffi::Record)]
+pub struct AgentEditPreferences {
+    pub automatically_apply: bool,
+}
 
 /// Saved initial inline-chat selection, independent of current-session choices.
 #[derive(uniffi::Record)]
@@ -22,6 +28,62 @@ pub struct PresentationPreferences {
 
 #[uniffi::export]
 impl Workbench {
+    pub async fn agent_edit_preferences(&self) -> Result<AgentEditPreferences, WorkbenchError> {
+        let inner = self.inner.clone();
+        dispatch(Cancellation::new(), move |_| {
+            Ok(AgentEditPreferences {
+                automatically_apply: inner.agent_edit_preferences()?.automatically_apply,
+            })
+        })?
+        .await
+    }
+
+    pub async fn save_agent_edit_preferences(
+        &self,
+        preferences: AgentEditPreferences,
+    ) -> Result<(), WorkbenchError> {
+        let inner = self.inner.clone();
+        dispatch(Cancellation::new(), move |_| {
+            Ok(
+                inner.save_agent_edit_preferences(core::AgentEditPreferences {
+                    automatically_apply: preferences.automatically_apply,
+                })?,
+            )
+        })?
+        .await
+    }
+
+    pub async fn diagram_repair_defaults(
+        &self,
+    ) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
+        let inner = self.inner.clone();
+        dispatch(Cancellation::new(), move |_| {
+            Ok(inner
+                .diagram_repair_defaults()?
+                .map(|value| InlineChatDefaults {
+                    model: value.model,
+                    reasoning_effort: value.reasoning_effort,
+                }))
+        })?
+        .await
+    }
+
+    pub async fn save_diagram_repair_defaults(
+        &self,
+        defaults: InlineChatDefaults,
+    ) -> Result<(), WorkbenchError> {
+        let inner = self.inner.clone();
+        dispatch(Cancellation::new(), move |_| {
+            Ok(
+                inner.save_diagram_repair_defaults(core::InlineChatDefaults {
+                    model: defaults.model,
+                    reasoning_effort: defaults.reasoning_effort,
+                })?,
+            )
+        })?
+        .await
+    }
+
     pub async fn inline_chat_defaults(&self) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
         let inner = self.inner.clone();
         dispatch(Cancellation::new(), move |_| {

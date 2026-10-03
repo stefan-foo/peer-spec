@@ -1,10 +1,14 @@
 import AppKit
 import SwiftUI
+import WebKit
 
 /// Presents discussion rows in a native scrolling viewport; message rendering never owns vertical scrolling.
 struct ConversationTranscript: View {
     @ObservedObject var session: ConversationSession
     var compact: Bool
+    var find: ConversationFind
+    /// A floating card may allocate its transcript height explicitly while source cards remain content-sized.
+    var compactHeight: CGFloat? = nil
     @Environment(\.dismissDiscussion) private var dismissDiscussion
     @State private var measuredMessages: Set<String> = []
     @State private var contentHeight: CGFloat = 250
@@ -12,6 +16,7 @@ struct ConversationTranscript: View {
     var body: some View {
         NativeConversationTranscript(
             position: session.transcriptPosition,
+            session: session, find: find,
             ready: session.showSource || measuredMessages.isSuperset(of: session.messages.map(\.id)),
             contentHeightChanged: { height in
                 if abs(contentHeight - height) > 0.5 { contentHeight = height }
@@ -31,8 +36,8 @@ struct ConversationTranscript: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 4))
         )
-        .frame(height: compact ? min(250, contentHeight) : nil)
-        .frame(maxHeight: compact ? 250 : .infinity)
+        .frame(height: compact ? (compactHeight ?? min(250, contentHeight)) : nil)
+        .frame(maxHeight: compact ? (compactHeight ?? 250) : .infinity)
     }
 }
 
@@ -84,6 +89,8 @@ final class ConversationTranscriptPosition: ObservableObject {
 /// Bridges the native viewport without observing or publishing user scroll offsets.
 private struct NativeConversationTranscript: NSViewRepresentable {
     @ObservedObject var position: ConversationTranscriptPosition
+    let session: ConversationSession
+    let find: ConversationFind
     let ready: Bool
     let contentHeightChanged: (CGFloat) -> Void
     let onEscape: (@MainActor @Sendable () -> Void)?
@@ -94,13 +101,66 @@ private struct NativeConversationTranscript: NSViewRepresentable {
     }
 
     func updateNSView(_ view: ConversationTranscriptScrollView, context: Context) {
+        view.find = find
+        find.attach(session: session, viewport: view)
         view.update(content: content, ready: ready, contentHeightChanged: contentHeightChanged, onEscape: onEscape)
     }
 }
 
 /// AppKit owns wheel movement and clipping; SwiftUI measures only when message content or width changes.
 @MainActor
-final class ConversationTranscriptScrollView: NSScrollView {
+final class ConversationTranscriptScrollView: NSScrollView, WorkbenchFindTarget {
+    weak var find: ConversationFind?
+    var isReadyForFind: Bool { ready }
+    var messageReaders: [InlineReaderHost] { descendants(InlineReaderHost.self, in: hostedContent) }
+
+    @discardableResult func performFind(_ action: NSTextFinder.Action) -> Bool {
+        guard let find else { return false }
+        find.perform(action)
+        return true
+    }
+
+    func clearFindHighlight() {
+        for host in messageReaders {
+            host.webView.evaluateJavaScript("window.peerSpecClearDiscussionFind?.()", completionHandler: nil)
+        }
+        for text in descendants(ConversationSourceTextView.self, in: hostedContent) {
+            text.setSelectedRange(NSRange(location: 0, length: 0))
+        }
+    }
+
+    /// Reveals the measured match in the enclosing viewport, including matches deep inside a long message.
+    func highlightFind(_ match: ConversationFind.Match, source: Bool) async throws -> Bool {
+        clearFindHighlight()
+        if source {
+            guard let text = descendants(ConversationSourceTextView.self, in: hostedContent)
+                .first(where: { $0.messageID == match.messageID }),
+                  NSMaxRange(match.range) <= (text.string as NSString).length,
+                  let layout = text.layoutManager, let container = text.textContainer else { return false }
+            text.setSelectedRange(match.range)
+            text.showFindIndicator(for: match.range)
+            let glyphs = layout.glyphRange(forCharacterRange: match.range, actualCharacterRange: nil)
+            var rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+            rect.origin.y += text.textContainerOrigin.y
+            hostedContent.scrollToVisible(text.convert(rect, to: hostedContent).insetBy(dx: 0, dy: -12))
+        } else {
+            guard let host = messageReaders.first(where: { $0.discussionMessageID == match.messageID }) else { return false }
+            let value = try await host.webView.callAsyncJavaScript(
+                "return window.peerSpecHighlightDiscussionFind?.(start, length) ?? null",
+                arguments: ["start": match.range.location, "length": match.range.length],
+                in: nil, contentWorld: .page)
+            try Task.checkCancellation()
+            guard let rect = value as? [String: Double], let y = rect["y"], let height = rect["height"] else { return false }
+            hostedContent.scrollToVisible(host.convert(NSRect(x: 0, y: y, width: host.bounds.width, height: height),
+                to: hostedContent).insetBy(dx: 0, dy: -12))
+        }
+        didScroll()
+        return true
+    }
+
+    private func descendants<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { descendants(type, in: $0) }
+    }
     private let position: ConversationTranscriptPosition
     private let hostedContent = NSHostingView(rootView: AnyView(EmptyView()))
     private let anchors = NSHashTable<ConversationTranscriptAnchorView>.weakObjects()
@@ -218,6 +278,10 @@ final class ConversationTranscriptScrollView: NSScrollView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53, find?.isVisible == true {
+            find?.close()
+            return
+        }
         if event.keyCode == 53,
            event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
            let onEscape {
@@ -313,9 +377,8 @@ private struct ConversationMessageRow: View {
                 .padding(.horizontal, bodyInset)
                 .padding(.top, 8)
                 if session.showSource {
-                    Text(message.body).font(.system(.body, design: .monospaced))
-                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(bodyInset)
+                    ConversationSourceMessage(message: message)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     RenderedDocumentView(
                         html: "<section class=\"discussion-transcript native-message-body\"><div class=\"discussion-message-body\">\(message.html)</div></section>",
@@ -342,13 +405,15 @@ private struct ConversationMessageRow: View {
                             if abs(contentHeight - height) > 0.5 { contentHeight = height }
                             measured()
                         },
-                        verticalScrollOwner: .enclosingScrollView
+                        verticalScrollOwner: .enclosingScrollView,
+                        discussionMessageID: message.id
                     )
                     .frame(height: contentHeight)
                 }
             }
         }
         .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
+        .textSelection(.enabled)
         .padding(.vertical, 5)
         .overlay(alignment: .top) {
             if session.messages.first?.id != message.id { Divider() }

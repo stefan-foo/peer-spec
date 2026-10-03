@@ -108,6 +108,7 @@ struct ProposalReviewView: View {
             if let failure = session.failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
         }
         .padding(14)
+        .textSelection(.enabled)
         .onChange(of: session.detail?.summary.proposalId, initial: true) { _, _ in
             selectedPath = session.detail?.files.first?.relativePath ?? ""
             mode = .changes

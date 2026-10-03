@@ -1,0 +1,17 @@
+# Specification location Tab completion — 2026-10-02
+
+The location sheet now completes project-relative folder paths on Tab. A unique match or shared prefix replaces the input; another Tab offers AppKit completion choices when ambiguity remains. Arrow keys and Return select a choice. Repeated Tab descends into folders, including hidden roots such as `.specs`. Each replacement retains a separate native Undo action. Shift-Tab moves backward between editable location rows, including after the native field editor is reused.
+
+Rust owns explicit completion through the registered project identity and held no-follow directory descriptors. Only the typed parent is enumerated, under the existing 10,000-entry limit and cooperative cancellation. Files, symlinks and discovery exclusions are omitted. Invalid paths, missing/inaccessible parents and replaced projects remain explicit failures. Completion saves no settings, creates no folders and starts no agent. Save retains existing validation and persistence. The additive UniFFI command requires regenerated matching bindings but changes no database or serialized source contract.
+
+Validation completed:
+
+- `scripts/test-core.sh -p peer-spec-core --test location_completion`: two tests passed for matching/ordering, hidden and nested folders, spaces, Unicode, no-match and missing-parent behavior, path escapes, symlinks, cancellation, project replacement and unchanged discovery settings.
+- Focused native driver: Tab through the production sheet and Rust bridge, repeated nested completion, common prefixes, Unicode, separate Undo, visible invalid-input errors, rejecting late completion after typing, backward focus, explicit Save and reopening persisted settings passed.
+- Mounted production split view and unified toolbar: location sheets remained contained and inputs/Remove/Add/Cancel/Save retained usable layout at 1280×820/light and 900×600/dark. Captures are under `.build/location-ui-validation`. The command-line driver does not package the document renderer; its captures validate native navigation and the sheet rather than rendered Markdown.
+- Rebuilt app walkthrough with disposable data: `.sp` → `.specs/` → `.specs/example/`, common-prefix/native choices for names with spaces, arrow-key/Return selection, native Undo, completion help popover and explicit Save were exercised. The exact final executable also verified backward focus from the second location to the first, an empty location offering `.specs/` and `docs/`, and Escape dismissing choices without dismissing the sheet. The user's live projects/drafts were not used as test fixtures.
+- Complete offline app build, regenerated Swift bindings and local signing passed. `git diff --check` passed.
+
+Concurrent edits to catalog/reader sources repeatedly invalidated direct Swift test compilation. The successful focused driver was compiled from a fixed source copy and bridge regenerated from the matching built Rust library. The changed location field and sheet were checked against their working-tree source. Unrelated in-progress storage work briefly blocked a build; the later complete build passed without changing that work.
+
+The normal focused entry point is `scripts/test-native-projects.sh --location-completion-only`. Native window-session access is required for the mounted checks. `--retain-location-fixture` retains disposable state for a follow-up walkthrough. No full native suite, provider/model turn or filesystem-remount check was selected for this increment.

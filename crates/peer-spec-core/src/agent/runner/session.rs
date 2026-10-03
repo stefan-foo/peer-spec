@@ -28,6 +28,7 @@ pub(super) fn drive_turn(
     let mut session = TurnSession::new(transport, thread_id, start_id);
     loop {
         session.stop_if_cancelled(state, run, cancellation)?;
+        session.flush_preview(state, run)?;
         session.deliver_queued_answers(state, run, commands)?;
         session.expire_pending_acknowledgements(state, run)?;
         session.reject_unsubmitted_steering_after_terminal(state)?;
@@ -99,6 +100,7 @@ struct TurnSession {
     terminal_received: bool,
     output: output::OutputStream,
     last_save: Instant,
+    preview_dirty: bool,
 }
 
 /// Distinguishes a request awaiting its durable acknowledgement from an active provider turn.
@@ -143,6 +145,29 @@ impl TurnSession {
             terminal_received: false,
             output: output::OutputStream::default(),
             last_save: Instant::now(),
+            preview_dirty: false,
+        }
+    }
+
+    /// Flushes throttled previews even when the provider pauses after its latest chunk.
+    fn flush_preview(
+        &mut self,
+        state: &Arc<Mutex<State>>,
+        run: &AgentRun,
+    ) -> Result<(), WorkbenchError> {
+        if self.preview_dirty && self.last_save.elapsed() >= Duration::from_millis(200) {
+            persist(state, run)?;
+            self.last_save = Instant::now();
+            self.preview_dirty = false;
+        }
+        Ok(())
+    }
+
+    fn refresh_preview(&mut self, run: &mut AgentRun) {
+        let preview = self.output.provisional();
+        if run.provisional_text != preview {
+            run.provisional_text = preview;
+            self.preview_dirty = true;
         }
     }
 
@@ -800,6 +825,7 @@ impl TurnSession {
                         self.async_items.insert(id.to_owned());
                     } else {
                         self.output.started(&params["item"])?;
+                        self.refresh_preview(run);
                     }
                 }
             }
@@ -814,11 +840,7 @@ impl TurnSession {
                     .as_str()
                     .ok_or_else(|| unavailable("Agent output delta is invalid."))?;
                 self.output.delta(id, delta)?;
-                run.provisional_text = self.output.provisional();
-                if self.last_save.elapsed() > Duration::from_millis(200) {
-                    persist(state, run)?;
-                    self.last_save = Instant::now();
-                }
+                self.refresh_preview(run);
             }
             "item/completed" => self.complete_item(state, run, &params["item"])?,
             "turn/completed" => {
@@ -902,7 +924,10 @@ impl TurnSession {
         }
         self.output.completed(item)?;
         run.provisional_text = self.output.provisional();
-        persist(state, run)
+        persist(state, run)?;
+        self.preview_dirty = false;
+        self.last_save = Instant::now();
+        Ok(())
     }
 }
 

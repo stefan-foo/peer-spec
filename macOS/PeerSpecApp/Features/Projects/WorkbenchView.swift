@@ -12,6 +12,7 @@ struct WorkbenchView: View {
             WorkbenchDetail(model: model)
                 .toolbar { toolbar }
         }
+        .textSelection(.enabled)
         .sheet(isPresented: $model.isShowingAddProject) {
             AddProjectSheet(model: model)
         }
@@ -30,6 +31,7 @@ struct WorkbenchView: View {
         .sheet(item: $model.renameSpecificationDraft) { _ in
             RenameSpecificationSheet(model: model)
         }
+        .background { RepositoryPresentationHost(workspace: model.repositories) }
         .alert(item: $model.alert) { alert in
             Alert(
                 title: Text(alert.title),
@@ -65,7 +67,8 @@ struct WorkbenchView: View {
                specification.available,
                let document = model.selectedDocument {
                 ExternalFileOpenButton(fileURL: URL(fileURLWithPath: specification.path, isDirectory: true)
-                    .appendingPathComponent(document.relativePath), model: model)
+                    .appendingPathComponent(document.relativePath), model: model,
+                    useDefaultApplication: document.kind == .unsupported)
             }
             Picker("Presentation", selection: Binding(
                 get: { model.readerMode },
@@ -115,6 +118,7 @@ private struct WorkbenchTitle: View {
         HStack(spacing: 7) {
             Text("Peer Spec")
                 .font(.headline)
+                .fixedSize()
 
             if repository != nil || specification != nil || document != nil {
                 Divider()
@@ -146,6 +150,7 @@ private struct WorkbenchTitle: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .fontWeight(.medium)
+                    .layoutPriority(1)
             }
         }
         .font(.subheadline)
@@ -210,6 +215,10 @@ private struct CatalogSidebar: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let project = model.repositoryProject {
+                RepositorySidebarControl(workspace: model.repositories, project: project)
+                    .id(project.id)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

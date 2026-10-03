@@ -11,6 +11,7 @@ enum ReaderVerticalScrollOwner {
 @MainActor
 final class InlineReaderHost: NSView, WorkbenchFindTarget {
     let webView: WKWebView
+    var discussionMessageID: String?
     var verticalScrollOwner: ReaderVerticalScrollOwner = .webContent
     private let controls = InlineReaderControlLayer()
     let discussionOverlay = ReaderDiscussionOverlay()

@@ -126,8 +126,8 @@ struct ReaderDetail: View {
 
     private var fallbackFocusedDiscussionBinding: Binding<Bool> {
         Binding(
-            get: { model.readerMode != .read && model.focusedDiscussion != nil && model.focusedDiscussionGeometry == nil },
-            set: { if !$0 { model.dismissFocusedDiscussion() } }
+            get: { model.readerMode != .read && model.inlineChatRailDiscussionID == nil && model.focusedDiscussion != nil && model.focusedDiscussionGeometry == nil },
+            set: { if !$0 && model.inlineChatRailDiscussionID == nil { model.dismissFocusedDiscussion() } }
         )
     }
 
@@ -141,7 +141,7 @@ struct ReaderDetail: View {
                     systemImage: "doc",
                     description: Text(model.documentFailure ?? "\(specification.title) has no supported files.")
                 )
-            } else if model.isLoadingDocument {
+            } else if model.isLoadingDocument && model.documentSnapshot == nil && model.selectedAsset == nil {
                 ProgressView("Loading document…")
             } else if let failure = model.documentFailure {
                 ContentUnavailableView {
@@ -153,7 +153,18 @@ struct ReaderDetail: View {
                         }
                         Text(failure).textSelection(.enabled)
                     }
+                } actions: {
+                    externalOpenAction
                 }
+            } else if let document = model.selectedDocument, document.kind == .unsupported {
+                ContentUnavailableView {
+                    Label(document.title, systemImage: "doc")
+                } description: {
+                    Text("Peer Spec can’t preview this file.")
+                } actions: {
+                    externalOpenAction
+                }
+                .accessibilityIdentifier("external-file-preview")
             } else if let asset = model.selectedAsset {
                 RasterAssetView(asset: asset, zoom: model.readerZoom)
             } else if let snapshot = model.documentSnapshot,
@@ -200,6 +211,7 @@ struct ReaderDetail: View {
             sourceSelectionGeometry = nil
             renderedSelection = nil
             renderedSelectionGeometry = nil
+            model.inlineChatRailDiscussionID = nil
         }
         .task(id: model.selectedSpecification?.id) {
             guard let specificationID = model.selectedSpecification?.id else { return }
@@ -247,6 +259,18 @@ struct ReaderDetail: View {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var externalOpenAction: some View {
+        if let specification = model.selectedSpecification, specification.available,
+           let document = model.selectedDocument {
+            let fileURL = URL(fileURLWithPath: specification.path, isDirectory: true)
+                .appendingPathComponent(document.relativePath)
+            ExternalFileOpenButton(fileURL: fileURL, model: model, useDefaultApplication: true,
+                label: ExternalEditor.isHTML(fileURL) ? "Open in browser" : "Open in native app")
+                .buttonStyle(.borderedProminent)
         }
     }
 
@@ -307,6 +331,7 @@ struct ReaderDetail: View {
                             )
                         },
                         focusedDiscussion: model.focusedDiscussion,
+                        showsFocusedDiscussionCard: model.inlineChatRailDiscussionID != model.focusedDiscussion?.id || model.inlineChatRailDiscussionID == nil,
                         discussionRevealID: model.discussionRevealID,
                         focusedDiscussionGeometry: model.focusedDiscussionGeometry,
                         dismissFocusedDiscussion: { model.dismissFocusedDiscussion() },
@@ -321,7 +346,12 @@ struct ReaderDetail: View {
                         startDiscussion: { selection, geometry, generation in
                             model.startRenderedDiscussion(snapshot: snapshot, selection: selection,
                                                           geometry: geometry, generation: generation)
-                        }
+                        },
+                        repairDiagram: { span, error, generation in
+                            model.repairRenderedDiagram(snapshot: snapshot, span: span,
+                                                        error: error, generation: generation)
+                        },
+                        scrollOverview: model.readerScrollOverview
                     )
                 case .source:
                     SourceDocumentView(
@@ -338,18 +368,35 @@ struct ReaderDetail: View {
                             sourceSelection = selection
                             sourceSelectionGeometry = geometry
                         },
-                        focusedDiscussion: model.focusedDiscussion,
+                        focusedDiscussion: model.inlineChatRailDiscussionID == nil ? model.focusedDiscussion : nil,
                         focusedDiscussionGeometry: model.focusedDiscussionGeometry,
                         dismissFocusedDiscussion: { model.dismissFocusedDiscussion() },
                         detachFocusedDiscussion: { session in
                             model.conversations?.detach(session)
                         },
                         revealFocusedDiscussionAnchor: { model.revealDiscussionAnchor($0) },
-                        requestFocusedDiscussionReattachment: { model.beginReattachingDiscussion($0) }
+                        requestFocusedDiscussionReattachment: { model.beginReattachingDiscussion($0) },
+                        scrollOverview: model.readerScrollOverview,
+                        discussionLocations: ReaderDiscussionLocation.locations(snapshot: snapshot,
+                            sessions: (model.conversations?.draftIDs[snapshot.specificationId] ?? [])
+                                .compactMap { model.conversations?.sessions[$0] })
                     )
                 }
             }
+            // WebKit must lay out at the final width, without animating intermediate line breaks.
+            // The rail owns its presentation transition independently of the mounted reader.
+            .padding(.trailing, model.isInlineChatRailDocked && model.isInlineChatRailExpanded
+                     ? ReaderDiscussionRail.dockedWidth : 0)
             .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+            .layoutPriority(model.isInlineChatRailDocked && model.isInlineChatRailExpanded ? 2 : 0)
+            .transaction { $0.animation = nil }
+            .overlay(alignment: .trailing) {
+                if let workspace = model.conversations {
+                    ReaderDiscussionRail(model: model, workspace: workspace, snapshot: snapshot,
+                                         selectedID: $model.inlineChatRailDiscussionID,
+                                         isExpanded: $model.isInlineChatRailExpanded)
+                }
+            }
 
             if model.isOutlineVisible, !snapshot.outline.isEmpty {
                 List(selection: Binding<String?>(
@@ -393,7 +440,11 @@ struct ReaderDetail: View {
                       let span = snapshot.sourceSpans[index]
                       return span.startUtf8 < end && start < span.endUtf8
                   }) else { return nil }
-            return RenderedDiscussionMarker(id: session.id, spanIndex: index)
+            let lastIndex = snapshot.sourceSpans.indices.last(where: { index in
+                let span = snapshot.sourceSpans[index]
+                return span.startUtf8 < end && start < span.endUtf8
+            })
+            return RenderedDiscussionMarker(id: session.id, spanIndex: index, endSpanIndex: lastIndex)
         }
     }
 }
@@ -409,11 +460,16 @@ struct InlineDiscussionPopover: View {
     var tabLayout: InlineDiscussionTabLayout = .arrows
     var selectDiscussion: @MainActor (String) -> Void = { _ in }
     var addDiscussion: @MainActor () -> Void = {}
+    var heading: String? = nil
+    var transcriptHeight: CGFloat? = nil
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 NativeCloseButton(label: "Close inline discussion", action: dismiss)
+                if let heading {
+                    Text(heading).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
                 Spacer()
                 if let conversation = session.conversation {
                     Button { session.toggleResolution() } label: {
@@ -452,7 +508,8 @@ struct InlineDiscussionPopover: View {
                 revealAnchor: revealAnchor,
                 requestReattachment: requestReattachment,
                 presentation: .inline,
-                showsMessageActions: false
+                showsMessageActions: false,
+                inlineTranscriptHeight: transcriptHeight
             )
             .id(session.id)
             .padding(10)
@@ -713,6 +770,9 @@ struct SourceDocumentView: NSViewRepresentable {
     var revealFocusedDiscussionAnchor: (@MainActor (DiscussionAnchor) -> Void)? = nil
     var requestFocusedDiscussionReattachment: (@MainActor (ConversationSession) -> Void)? = nil
 
+    var scrollOverview: ReaderScrollOverview? = nil
+    var discussionLocations: [ReaderDiscussionLocation] = []
+
     func makeCoordinator() -> Coordinator {
         Coordinator(
             position: $position,
@@ -729,17 +789,26 @@ struct SourceDocumentView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = SourceScrollView()
         scrollView.magnifySource = magnify
-        scrollView.hasVerticalScroller = true
+        let coordinator = context.coordinator
+        scrollView.sourceLayoutChanged = { [weak scrollView, weak coordinator] in
+            guard let scrollView, let coordinator else { return }
+            coordinator.scheduleOverviewMeasurement(in: scrollView)
+        }
+        scrollView.hasVerticalScroller = scrollOverview == nil
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = true
         scrollView.backgroundColor = .textBackgroundColor
 
-        let textView = NSTextView()
+        // Source selection and overview geometry use NSLayoutManager. Select that engine up front
+        // rather than switching a live TextKit 2 view during its first layout/reveal.
+        let textView = NSTextView(usingTextLayoutManager: false)
         textView.delegate = context.coordinator
         textView.isEditable = false
         textView.isSelectable = true
         textView.isRichText = false
+        textView.textColor = .textColor
+        textView.backgroundColor = .textBackgroundColor
         textView.usesFindBar = true
         textView.isIncrementalSearchingEnabled = true
         textView.isAutomaticQuoteSubstitutionEnabled = false
@@ -752,16 +821,22 @@ struct SourceDocumentView: NSViewRepresentable {
         textView.isHorizontallyResizable = true
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = false
+        textView.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude,
+                                                     height: CGFloat.greatestFiniteMagnitude)
         scrollView.documentView = textView
 
         scrollView.contentView.postsBoundsChangedNotifications = true
+        context.coordinator.scrollOverview = scrollOverview
+        context.coordinator.discussionLocations = discussionLocations
+        context.coordinator.installScrollOverview(in: scrollView)
         context.coordinator.observe(scrollView.contentView)
         textView.string = source
         context.coordinator.revision = revision
         selectionChanged(nil, nil)
-        let coordinator = context.coordinator
         DispatchQueue.main.async {
             if coordinator.revealID == nil { scrollView.contentView.scroll(to: position) }
+            coordinator.measureOverviewMarkers(in: scrollView)
+            coordinator.reportScrollOverview(in: scrollView)
         }
         return scrollView
     }
@@ -802,11 +877,15 @@ struct SourceDocumentView: NSViewRepresentable {
                 textView.showFindIndicator(for: range)
             }
         }
+        context.coordinator.scrollOverview = scrollOverview
+        context.coordinator.discussionLocations = discussionLocations
+        context.coordinator.scheduleOverviewMeasurement(in: scrollView)
         context.coordinator.updateInlinePopover(in: scrollView)
     }
 
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
         coordinator.position.wrappedValue = scrollView.contentView.bounds.origin
+        coordinator.scrollOverview?.remove(owner: coordinator.scrollOwner)
         coordinator.stopObserving()
         coordinator.dismissInlinePopover()
     }
@@ -816,6 +895,12 @@ struct SourceDocumentView: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var position: Binding<CGPoint>
         var revision = ""
+        var scrollOverview: ReaderScrollOverview?
+        let scrollOwner = UUID()
+        var discussionLocations: [ReaderDiscussionLocation] = []
+        private var overviewMarkers: [String: ClosedRange<CGFloat>] = [:]
+        private var overviewMeasurementKey: OverviewMeasurementKey?
+        private var overviewMeasurementScheduled = false
         var revealID: UUID?
         private var observer: NSObjectProtocol?
         private var focusedPlacementID: String?
@@ -942,6 +1027,74 @@ struct SourceDocumentView: NSViewRepresentable {
             inlinePopover.dismiss()
         }
 
+        func installScrollOverview(in scrollView: NSScrollView) {
+            scrollOverview?.install(owner: scrollOwner) { [weak scrollView, weak self] request in
+                guard let scrollView, let self, let document = scrollView.documentView else { return }
+                let clip = scrollView.contentView
+                clip.scroll(to: CGPoint(x: clip.bounds.minX,
+                    y: request.value * max(0, document.frame.height - clip.bounds.height)))
+                scrollView.reflectScrolledClipView(clip)
+                self.reportScrollOverview(in: scrollView, acknowledging: request.id)
+            }
+        }
+
+        /// Captures the value inputs to source glyph mapping so unrelated view updates reuse measurements.
+        private struct OverviewMeasurementKey: Equatable {
+            let revision: String
+            let fontSize: CGFloat?
+            let size: NSSize
+            let ids: [String]
+            let attachments: [DiscussionAttachment?]
+        }
+
+        /// Coalesces layout and representable updates into one measurement of the latest native state.
+        func scheduleOverviewMeasurement(in scrollView: NSScrollView) {
+            guard !overviewMeasurementScheduled else { return }
+            overviewMeasurementScheduled = true
+            DispatchQueue.main.async { [weak self, weak scrollView] in
+                guard let self else { return }
+                self.overviewMeasurementScheduled = false
+                guard let scrollView else { return }
+                self.measureOverviewMarkers(in: scrollView)
+                self.reportScrollOverview(in: scrollView)
+            }
+        }
+
+        /// Source glyph mapping is refreshed for content/layout changes, never for each wheel event.
+        func measureOverviewMarkers(in scrollView: NSScrollView) {
+            guard let text = scrollView.documentView as? NSTextView,
+                  let layout = text.layoutManager, let container = text.textContainer else { return }
+            let key = OverviewMeasurementKey(revision: revision, fontSize: text.font?.pointSize,
+                size: text.frame.size, ids: discussionLocations.map(\.id),
+                attachments: discussionLocations.map { $0.session.anchor?.attachment })
+            guard key != overviewMeasurementKey else { return }
+            layout.ensureLayout(for: container)
+            let height = text.frame.height
+            guard height > 0 else { return }
+            var markers: [String: ClosedRange<CGFloat>] = [:]
+            for entry in discussionLocations {
+                guard let anchor = entry.session.anchor,
+                      case let .attached(path, revision, start, end) = anchor.attachment,
+                      revision == self.revision,
+                      let range = SourceRevealRequest(relativePath: path, revision: revision,
+                          startUtf8: start, endUtf8: end).range(in: text.string) else { continue }
+                let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+                let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+                let top = min(1, max(0, (rect.minY + text.textContainerInset.height) / height))
+                let bottom = min(1, max(top, (rect.maxY + text.textContainerInset.height) / height))
+                markers[entry.id] = top...bottom
+            }
+            overviewMarkers = markers
+            overviewMeasurementKey = key
+        }
+
+        func reportScrollOverview(in scrollView: NSScrollView, acknowledging requestID: UUID? = nil) {
+            guard let text = scrollView.documentView as? NSTextView else { return }
+            scrollOverview?.update(owner: scrollOwner, offset: scrollView.contentView.bounds.minY,
+                viewport: scrollView.contentView.bounds.height, height: text.frame.height,
+                markers: overviewMarkers, acknowledging: requestID)
+        }
+
         func observe(_ clipView: NSClipView) {
             observer = NotificationCenter.default.addObserver(
                 forName: NSView.boundsDidChangeNotification,
@@ -951,6 +1104,7 @@ struct SourceDocumentView: NSViewRepresentable {
                 MainActor.assumeIsolated {
                     guard let self, let clipView, let scrollView = clipView.enclosingScrollView else { return }
                     self.position.wrappedValue = clipView.bounds.origin
+                    self.reportScrollOverview(in: scrollView)
                     self.updateInlinePopover(in: scrollView)
                 }
             }
@@ -976,6 +1130,23 @@ private final class SourceScrollView: NSScrollView, WorkbenchFindTarget {
         return true
     }
     var magnifySource: @MainActor (CGFloat) -> Void = { _ in }
+    var sourceLayoutChanged: @MainActor () -> Void = {}
+
+    override func layout() {
+        super.layout()
+        guard let text = documentView as? NSTextView,
+              let layout = text.layoutManager, let container = text.textContainer else { return }
+        layout.ensureLayout(for: container)
+        let used = layout.usedRect(for: container)
+        let size = NSSize(width: max(contentSize.width, ceil(used.maxX) + text.textContainerInset.width * 2),
+                          height: max(contentSize.height, ceil(used.maxY) + text.textContainerInset.height * 2))
+        // An unwrapped, horizontally resizable text view must have a concrete drawable frame,
+        // including when its vertical scroller is supplied by the surrounding overview.
+        if text.frame.size != size {
+            text.setFrameSize(size)
+            sourceLayoutChanged()
+        }
+    }
 
     override func magnify(with event: NSEvent) {
         magnifySource(1 + event.magnification)

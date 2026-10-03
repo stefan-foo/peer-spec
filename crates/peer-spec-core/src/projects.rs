@@ -1,5 +1,6 @@
 //! Project lifecycle and discovery commands own opened state and stale-observation rejection.
 //! Catalog inspection uses files; all publication and retained settings use the serialized store.
+mod root_completion;
 use crate::{
     AddProjectResult, Cancellation, CatalogSnapshot, Workbench, WorkbenchError, catalog, creation,
     files, project, reload, storage::Store,
@@ -319,7 +320,7 @@ fn project_label(label: &str) -> Result<&str, WorkbenchError> {
     Ok(label)
 }
 
-fn next_generation(generation: u64) -> Result<i64, WorkbenchError> {
+pub(crate) fn next_generation(generation: u64) -> Result<i64, WorkbenchError> {
     i64::try_from(generation)
         .ok()
         .and_then(|value| value.checked_add(1))

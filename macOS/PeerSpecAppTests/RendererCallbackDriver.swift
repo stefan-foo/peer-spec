@@ -9,8 +9,29 @@ struct RendererCallbackDriver {
         guard let rendererDirectory = rendererDirectory(arguments: CommandLine.arguments) else {
             fatalError("pass --renderer-directory with the packaged Renderer directory")
         }
+        if CommandLine.arguments.contains("--selection-only") {
+            checkTextSelection(rendererDirectory: rendererDirectory)
+            return
+        }
+        if CommandLine.arguments.contains("--refresh-only") {
+            checkDocumentRefresh(rendererDirectory: rendererDirectory)
+            return
+        }
         if CommandLine.arguments.contains("--messages-only") {
             checkMessages(rendererDirectory: rendererDirectory)
+            return
+        }
+        if CommandLine.arguments.contains("--diagram-repair-only") {
+            let probe = RendererCallbackProbe(rendererURL: rendererDirectory.appendingPathComponent("index.html"), repairOnly: true)
+            probe.start()
+            let deadline = Date().addingTimeInterval(8)
+            while (!probe.finished || !probe.receivedDiagramRepair), probe.failure == nil, Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+            }
+            guard probe.finished, probe.receivedDiagramRepair, probe.failure == nil else {
+                fatalError(probe.failure ?? "failed diagram repair callback was absent")
+            }
+            print("RENDERER_DIAGRAM_REPAIR_CALLBACK=PASS")
             return
         }
         let probe = RendererCallbackProbe(rendererURL: rendererDirectory.appendingPathComponent("index.html"))
@@ -74,8 +95,34 @@ struct RendererCallbackDriver {
         print("RENDERER_APPEARANCE_SELECTION=PASS")
         print("RENDERER_APPEARANCE_DOM_VIEWPORT=PASS")
         print("RENDERER_DISCUSSION_CLOSE_SCROLL=PASS")
+        checkDocumentRefresh(rendererDirectory: rendererDirectory)
         checkSelectionScrolling(rendererDirectory: rendererDirectory)
+        checkTextSelection(rendererDirectory: rendererDirectory)
         checkMessages(rendererDirectory: rendererDirectory)
+    }
+
+    private static func checkTextSelection(rendererDirectory: URL) {
+        let probe = TextSelectionProbe(rendererURL: rendererDirectory.appendingPathComponent("index.html"))
+        probe.start()
+        let deadline = Date().addingTimeInterval(10)
+        while !probe.finished, probe.failure == nil, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        guard probe.finished, probe.failure == nil else {
+            fatalError(probe.failure ?? "text selection probe timed out")
+        }
+        print("RENDERER_TEXT_SELECTION_AND_COPY=PASS")
+    }
+
+    private static func checkDocumentRefresh(rendererDirectory: URL) {
+        let probe = DocumentRefreshProbe(rendererURL: rendererDirectory.appendingPathComponent("index.html"))
+        probe.start()
+        let deadline = Date().addingTimeInterval(15)
+        while !probe.finished, probe.failure == nil, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        guard probe.finished, probe.failure == nil else { fatalError(probe.failure ?? "document refresh timed out") }
+        print("RENDERER_DOCUMENT_REFRESH=PASS ATOMIC_DIAGRAMS=PASS LIVE_READING_POSITION=PASS SUPERSEDED_REFRESH=PASS")
     }
 
     private static func checkSelectionScrolling(rendererDirectory: URL) {
@@ -296,9 +343,12 @@ private final class RendererCallbackProbe: NSObject, WKNavigationDelegate, WKScr
     var finished = false
     var groupedMarkerIDs: [String]?
     var sawGroupedFocusedPlacement = false
+    var receivedDiagramRepair = false
+    let repairOnly: Bool
 
-    init(rendererURL: URL) {
+    init(rendererURL: URL, repairOnly: Bool = false) {
         self.rendererURL = rendererURL
+        self.repairOnly = repairOnly
     }
 
     func start() {
@@ -310,6 +360,7 @@ private final class RendererCallbackProbe: NSObject, WKNavigationDelegate, WKScr
         configuration.userContentController.add(self, name: "inlineSlots")
         configuration.userContentController.add(self, name: "startDiscussion")
         configuration.userContentController.add(self, name: "discussionMarker")
+        configuration.userContentController.add(self, name: "repairDiagram")
         let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
         webView.navigationDelegate = self
         let window = NSWindow(
@@ -330,6 +381,30 @@ private final class RendererCallbackProbe: NSObject, WKNavigationDelegate, WKScr
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor [weak self, weak webView] in
             guard let self, let webView else { return }
+            if repairOnly {
+                do {
+                    let valid = try await webView.callAsyncJavaScript(
+                        """
+                        await window.peerSpecRender('<pre data-ps-source="8"><code class="language-mermaid">flowchart TD\\nA--&gt;B</code></pre>', 'valid-generation', {});
+                        const validHasNoRepair = document.querySelector('.diagram-repair-control') === null;
+                        await window.peerSpecRender('<pre data-ps-source="9"><code class="language-mermaid">%%{init: {}}%%\\nflowchart TD\\nA--&gt;B</code></pre>', 'repair-generation', {});
+                        const failed = document.querySelector('.diagram-error');
+                        const button = failed?.querySelector('.diagram-repair-control');
+                        const visible = failed?.querySelector('code')?.textContent.includes('flowchart TD')
+                          && button?.getAttribute('aria-label') === 'Fix diagram with agent';
+                        const hiddenUntilHover = getComputedStyle(button).opacity === '0'
+                          && getComputedStyle(button).pointerEvents === 'none';
+                        button?.click();
+                        return validHasNoRepair && visible && hiddenUntilHover;
+                        """, arguments: [:], in: nil, contentWorld: .page)
+                    guard valid as? Bool == true else {
+                        failure = "failed diagram did not retain source and its accessible repair action"
+                        return
+                    }
+                    finished = true
+                } catch { failure = "diagram repair render failed: \(error.localizedDescription)" }
+                return
+            }
             do {
                 let renderState = try await webView.callAsyncJavaScript(
                     """
@@ -682,6 +757,13 @@ private final class RendererCallbackProbe: NSObject, WKNavigationDelegate, WKScr
             return
         }
         switch message.name {
+        case "repairDiagram":
+            guard generation == "repair-generation", (body["sourceSpan"] as? NSNumber)?.uint32Value == 9,
+                  (body["error"] as? String)?.contains("configuration directives are not supported") == true else {
+                failure = "diagram repair lost the current span or rendering error"
+                return
+            }
+            receivedDiagramRepair = true
         case "discussionMarker":
             guard generation == "42", body["markerID"] as? String == "fixture-marker",
                   body["geometry"] is [String: Any] else {
@@ -844,6 +926,255 @@ private final class RendererCallbackProbe: NSObject, WKNavigationDelegate, WKScr
                 }
                 finished = true
             } catch { failure = error.localizedDescription }
+        }
+    }
+}
+
+/// Checks refresh continuity and superseded renders against actual WebKit layout and Mermaid output.
+@MainActor
+private final class DocumentRefreshProbe: NSObject, WKNavigationDelegate {
+    private let rendererURL: URL
+    private var webView: WKWebView?
+    private var window: NSWindow?
+    var finished = false
+    var failure: String?
+
+    init(rendererURL: URL) { self.rendererURL = rendererURL }
+
+    func start() {
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        view.navigationDelegate = self
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.contentView = view
+        window.orderFrontRegardless()
+        self.window = window
+        webView = view
+        view.loadFileURL(rendererURL, allowingReadAccessTo: rendererURL.deletingLastPathComponent())
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        Task {
+            do {
+                let result = try await webView.callAsyncJavaScript("""
+                    const paragraph = (i, span = i) => `<p><span data-ps-source="${span}">Reading passage ${i} with enough content to identify its position.</span></p>`;
+                    const paragraphs = Array.from({length:80}, (_, i) => paragraph(i));
+                    const diagram = '<pre data-ps-source="80"><code class="language-mermaid">flowchart TD\\nA--&gt;B</code></pre>';
+                    const original = paragraphs.join('') + diagram;
+                    await peerSpecRender(original, 'refresh-1', {});
+                    const target = document.querySelector('[data-ps-source="30"]');
+                    scrollTo(0, target.getBoundingClientRect().top + scrollY - 20);
+                    const oldSVG = document.querySelector('.mermaid-diagram svg');
+                    const oldY = scrollY;
+                    const renderDiagram = mermaid.render.bind(mermaid);
+                    let release;
+                    const gate = new Promise(resolve => { release = resolve; });
+                    mermaid.render = async (...args) => { await gate; return renderDiagram(...args); };
+                    const inserted = Array.from({length:10}, (_, i) => paragraph(`inserted-${i}`, i));
+                    const updated = inserted.join('') + paragraphs.map((_, i) => paragraph(i, i + 10)).join('')
+                      + diagram.replace('"80"', '"90"');
+                    const pending = peerSpecRender(updated, 'refresh-2', {}, true, {x:0, y:0});
+                    await Promise.resolve();
+                    if (!target.isConnected || oldSVG !== document.querySelector('.mermaid-diagram svg') || scrollY !== oldY)
+                      throw Error('refresh replaced visible content before diagrams finished');
+                    scrollBy(0, 70);
+                    const liveTop = target.getBoundingClientRect().top;
+                    release();
+                    await pending;
+                    mermaid.render = renderDiagram;
+                    const newTarget = document.querySelector('[data-ps-source="40"]');
+                    if (Math.abs(newTarget.getBoundingClientRect().top - liveTop) > 1 || scrollY <= oldY
+                      || document.querySelector('pre > code.language-mermaid') || !document.querySelector('.diagram-viewport'))
+                      throw Error('refresh lost the live passage or committed an unfinished diagram');
+                    if (peerSpecSetDiscussionMarkers({'stale':30}, 'refresh-1') !== false)
+                      throw Error('old source generation retained marker authority');
+                    let releaseStale;
+                    const staleGate = new Promise(resolve => { releaseStale = resolve; });
+                    mermaid.render = async (...args) => { await staleGate; return renderDiagram(...args); };
+                    const stale = peerSpecRender(original, 'stale-refresh', {}, true);
+                    await Promise.resolve();
+                    await peerSpecRender('<p><span data-ps-source="0">Newest document</span></p>', 'newest-refresh', {}, false, {x:0,y:0});
+                    releaseStale();
+                    const staleResult = await stale;
+                    mermaid.render = renderDiagram;
+                    if (!staleResult.superseded || !document.getElementById('document').textContent.includes('Newest document') || scrollY !== 0)
+                      throw Error('superseded refresh replaced the newer document or navigation retained old scroll');
+                    await peerSpecRender(Array.from({length:80}, (_, i) => '<p>Repeated passage</p>').join(''), 'duplicates-1', {});
+                    scrollTo(0, 500);
+                    await peerSpecRender(Array.from({length:90}, (_, i) => '<p>Repeated passage</p>').join(''), 'duplicates-2', {}, true);
+                    if (scrollY !== 500) throw Error('ambiguous passages must retain numeric scroll position');
+                    await peerSpecRender('<p>Short replacement</p>', 'short-refresh', {}, true);
+                    if (scrollY !== 0) throw Error('short replacement must clamp to available content');
+                    return true;
+                    """, arguments: [:], in: nil, contentWorld: .page) as? Bool
+                guard result == true else { failure = "document refresh probe returned no result"; return }
+                finished = true
+                window?.orderOut(nil)
+            } catch { failure = "document refresh failed: \(error.localizedDescription)" }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        failure = "refresh renderer failed: \(error.localizedDescription)"
+    }
+}
+
+/// Verifies text survives diagram activation and reaches the native Copy responder without granting source authority.
+@MainActor
+private final class TextSelectionProbe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    private let rendererURL: URL
+    private var window: NSWindow?
+    private var selections: [[String: Any]] = []
+    private var repairCount = 0
+    var finished = false
+    var failure: String?
+
+    init(rendererURL: URL) { self.rendererURL = rendererURL }
+
+    func start() {
+        _ = NSApplication.shared
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.add(self, name: "sourceSelection")
+        configuration.userContentController.add(self, name: "repairDiagram")
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
+        web.navigationDelegate = self
+        let window = NSWindow(contentRect: web.frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.contentView = web
+        window.makeKeyAndOrderFront(nil)
+        self.window = window
+        web.loadFileURL(rendererURL, allowingReadAccessTo: rendererURL.deletingLastPathComponent())
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any] else { return }
+        if message.name == "repairDiagram" { repairCount += 1 }
+        if message.name == "sourceSelection", let selection = body["selection"] as? [String: Any] {
+            selections.append(selection)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        Task { @MainActor in
+            do {
+                let result = try await webView.callAsyncJavaScript("""
+                    await peerSpecRender(`<p data-ps-source="0">Ordinary paragraph</p>
+                      <ul><li data-ps-source="1">List item</li></ul>
+                      <table><tr><td data-ps-source="2">Table cell</td></tr></table>
+                      <pre data-ps-source="3"><code>Code block</code></pre>
+                      <pre data-ps-source="4"><code class="language-mermaid">flowchart TD\nA--&gt;</code></pre>
+                      <pre data-ps-source="5"><code class="language-mermaid">%%{init: {}}%%\nflowchart TD\nA--&gt;B</code></pre>
+                      <pre data-ps-source="6"><code class="language-mermaid">flowchart TD\nA[Selectable label]--&gt;B</code></pre>`, 'copy', {});
+                    const select = element => {
+                      const range = document.createRange();
+                      range.selectNodeContents(element);
+                      getSelection().removeAllRanges();
+                      getSelection().addRange(range);
+                      return getSelection().toString();
+                    };
+                    const failures = [];
+                    for (const span of [0, 1, 2, 3]) {
+                      const element = document.querySelector(`[data-ps-source="${span}"]`);
+                      const expected = select(element);
+                      element.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+                      if (!expected || getSelection().toString() !== expected) failures.push('ordinary block ' + span);
+                      await new Promise(resolve => setTimeout(resolve, 20));
+                    }
+                    for (const span of [4, 5]) {
+                      const error = document.querySelector(`.diagram-error[data-ps-source="${span}"]`);
+                      if (!error) { failures.push('missing error ' + span); continue; }
+                      for (const element of [error.querySelector('p'), error.querySelector('code')]) {
+                        const expected = select(element);
+                        element.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+                        if (!expected || getSelection().toString() !== expected
+                          || error.classList.contains('diagram-selected')) failures.push('failed diagram selection ' + span);
+                        element.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+                        if (getSelection().toString() !== expected) failures.push('failed diagram double click ' + span);
+                      }
+                    }
+                    getSelection().removeAllRanges();
+                    const error = document.querySelector('.diagram-error[data-ps-source="4"]');
+                    error.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+                    if (!error.classList.contains('diagram-selected')) failures.push('whole diagram anchor');
+                    await new Promise(resolve => setTimeout(resolve, 20));
+                    const repair = error.querySelector('button');
+                    repair.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' }));
+                    repair.click();
+                    const diagram = document.querySelector('.mermaid-diagram');
+                    const label = Array.from(diagram.querySelectorAll('text')).find(node => node.textContent.trim());
+                    const id = diagram.dataset.peerSpecDiagramId;
+                    for (const scale of [1, 2]) {
+                      peerSpecZoomDiagram(id, scale, 0.5, 0.5, 'copy');
+                      const expected = select(label);
+                      const pointer = new PointerEvent('pointerdown', { bubbles: true, cancelable: true,
+                        pointerId: 7, button: 0, buttons: 1 });
+                      label.dispatchEvent(pointer);
+                      label.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+                      if (pointer.defaultPrevented || !expected || getSelection().toString() !== expected
+                        || getComputedStyle(label).webkitUserSelect !== 'text'
+                        || diagram.querySelector('.diagram-panning')) failures.push('diagram label at ' + scale + ': ' + JSON.stringify({prevented:pointer.defaultPrevented,expected,selected:getSelection().toString(),style:getComputedStyle(label).webkitUserSelect,panning:!!diagram.querySelector('.diagram-panning')}));
+                    }
+                    await new Promise(resolve => setTimeout(resolve, 20));
+                    await peerSpecRender('<section class="discussion-transcript native-message-body"><div class="discussion-message-body"><p>Formatted message</p><pre><code class="language-mermaid">flowchart TD\\nA--&gt;</code></pre></div></section>', 'message-copy', {});
+                    const paragraph = document.querySelector('.discussion-message-body p');
+                    const expectedMessage = select(paragraph);
+                    paragraph.click();
+                    if (getSelection().toString() !== expectedMessage) failures.push('formatted message');
+                    const source = document.querySelector('.diagram-error code');
+                    const expected = select(source);
+                    source.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+                    await new Promise(resolve => setTimeout(resolve, 20));
+                    if (getSelection().toString() !== expected) failures.push('message diagram source');
+                    return { failures, expected };
+                    """, arguments: [:], in: nil, contentWorld: .page) as? [String: Any]
+                guard let failures = result?["failures"] as? [String], failures.isEmpty,
+                      let expected = result?["expected"] as? String, !expected.isEmpty,
+                      selections.count == 5, repairCount == 1,
+                      selections.compactMap({ $0["startSpan"] as? Int }) == [0, 1, 2, 3, 4] else {
+                    failure = "selection interference or invalid anchor callback: \(String(describing: result)), callbacks=\(selections.count), repairs=\(repairCount)"
+                    return
+                }
+                let pasteboard = NSPasteboard.general
+                let retained = (pasteboard.pasteboardItems ?? []).map { item in
+                    let copy = NSPasteboardItem()
+                    for type in item.types {
+                        if let data = item.data(forType: type) { copy.setData(data, forType: type) }
+                    }
+                    return copy
+                }
+                defer {
+                    pasteboard.clearContents()
+                    if !retained.isEmpty { pasteboard.writeObjects(retained) }
+                    window?.close()
+                }
+                pasteboard.clearContents()
+                NSApp.setActivationPolicy(.regular)
+                NSApp.activate()
+                window?.makeKeyAndOrderFront(nil)
+                try await Task.sleep(for: .milliseconds(100))
+                let copyAction = NSSelectorFromString("copy:")
+                @MainActor func contentResponder(in view: NSView) -> NSView? {
+                    if view.responds(to: copyAction) { return view }
+                    return view.subviews.lazy.compactMap { contentResponder(in: $0) }.first
+                }
+                guard let responder = contentResponder(in: webView) else {
+                    failure = "WebKit has no native Copy responder"
+                    return
+                }
+                window?.makeFirstResponder(responder)
+                let dispatched = NSApp.sendAction(copyAction, to: responder, from: nil)
+                for _ in 0..<50 where pasteboard.string(forType: .string) != expected {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                guard dispatched, pasteboard.string(forType: .string) == expected else {
+                    failure = "native Copy failed: dispatched=\(dispatched), responder=\(String(describing: window?.firstResponder)), copied=\(String(describing: pasteboard.string(forType: .string)))"
+                    return
+                }
+                finished = true
+            } catch { failure = "text selection failed: \(error.localizedDescription)" }
         }
     }
 }

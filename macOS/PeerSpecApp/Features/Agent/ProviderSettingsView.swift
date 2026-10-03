@@ -22,6 +22,7 @@ struct AppSettingsView: View {
                 .frame(width: 720, height: 480)
             }
         }
+        .textSelection(.enabled)
         .alert(item: $model.alert) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message),
                   dismissButton: .default(Text(alert.dismissTitle)))
@@ -36,6 +37,8 @@ struct ProviderSettingsView: View {
     @State private var showsPromptSettings = false
     @State private var showsRefinementSettings = false
     @State private var section: Section = .appearance
+    @State private var isSaving = false
+    @State private var showsSavedConfirmation = false
 
     /// Identifies the independently browsable groups in provider settings.
     private enum Section: String, CaseIterable {
@@ -44,7 +47,10 @@ struct ProviderSettingsView: View {
         case capabilities = "Capabilities"
         case prompts = "Prompts"
         case refinement = "Prompt refiner"
+        case diagramRepair = "Diagram repair"
         case diagnostics = "Diagnostics"
+        case agentEdits = "Agent edits"
+        case storage = "Storage"
 
         var icon: String {
             switch self {
@@ -53,7 +59,10 @@ struct ProviderSettingsView: View {
             case .capabilities: "puzzlepiece.extension"
             case .prompts: "text.alignleft"
             case .refinement: "wand.and.stars"
+            case .diagramRepair: "wrench.and.screwdriver"
             case .diagnostics: "ladybug"
+            case .agentEdits: "pencil.and.outline"
+            case .storage: "internaldrive"
             }
         }
     }
@@ -93,22 +102,46 @@ struct ProviderSettingsView: View {
                     .padding(24)
                 }
             }
-            if section == .inlineChat || section == .capabilities || section == .diagnostics {
+            .disabled(isSaving)
+            if section == .inlineChat || section == .capabilities || section == .diagnostics || section == .diagramRepair {
                 Divider()
                 HStack {
                     Spacer()
+                    if isSaving {
+                        ProgressView().controlSize(.small)
+                        Text("Saving…").foregroundStyle(.secondary)
+                    } else if showsSavedConfirmation {
+                        Label("Settings saved", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("settings-saved-confirmation")
+                    }
                     Button("Save") {
-                        Task { _ = await settings.saveProviderSettings() }
+                        isSaving = true
+                        showsSavedConfirmation = false
+                        Task {
+                            if section == .diagramRepair {
+                                showsSavedConfirmation = await settings.saveDiagramRepairSettings()
+                            } else {
+                                showsSavedConfirmation = await settings.saveProviderSettings()
+                            }
+                            isSaving = false
+                        }
                     }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!settings.canSaveProviderSettings)
+                    .disabled(isSaving || (section == .diagramRepair ? !settings.canSaveDiagramRepairSettings : !settings.canSaveProviderSettings))
                     .accessibilityIdentifier("save-provider-settings")
                 }
                 .padding(16)
             }
         }
         .frame(width: 720, height: 480)
+        .onChange(of: section) { _, _ in showsSavedConfirmation = false }
+        .onChange(of: [settings.defaultModelID, settings.defaultReasoningEffort,
+                       settings.diagramRepairModelID, settings.diagramRepairReasoningEffort,
+                       settings.executablePath]) { _, _ in showsSavedConfirmation = false }
+        .onChange(of: [settings.mcpServersEnabled, settings.pluginsEnabled,
+                       settings.skillsEnabled, settings.debugDiagnostics]) { _, _ in showsSavedConfirmation = false }
         .sheet(isPresented: $showsPromptSettings) {
             PromptSettingsView(settings: settings.makePromptSettings())
         }
@@ -121,6 +154,25 @@ struct ProviderSettingsView: View {
     @ViewBuilder
     private var sectionContent: some View {
         switch section {
+        case .storage:
+            if let workbench = model.workbench {
+                StorageSettingsView(workbench: workbench)
+            }
+        case .agentEdits:
+            HStack(spacing: 8) {
+                Toggle("Auto-approve agent changes", isOn: Binding(
+                    get: { settings.automaticallyApplyEdits },
+                    set: { enabled in Task { await settings.saveAutomaticEditApproval(enabled) } }
+                ))
+                .toggleStyle(.switch)
+                .disabled(!settings.editPreferencesLoaded || settings.isSavingEditPreferences)
+                .accessibilityIdentifier("automatic-agent-edits")
+                InfoHelp("Automatic agent edits help", details: "Agent requests apply completed edits to existing specification files without an Accept step. The choice is saved immediately as the default for new requests. Each session can choose its own approval beside the model selector. Ask stays read-only. Changed target files stop automatic application with a visible error; source history and recovery evidence are retained.")
+            }
+            if let failure = settings.editPreferencesFailure {
+                Label(failure, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red).textSelection(.enabled)
+            }
         case .appearance:
             AppearanceSettingsView(preference: Binding(
                 get: { model.appearancePreference },
@@ -196,6 +248,40 @@ struct ProviderSettingsView: View {
                     .accessibilityIdentifier("edit-refinement-settings")
                 InfoHelp("Prompt refiner help", details: "Set the prompt, skills, model and reasoning for Refine in every discussion. Refinement runs in the background and replaces the unsent draft. Review before sending, or use Undo refinement.")
             }
+        case .diagramRepair:
+            HStack(spacing: 8) {
+                Text("Fix failed Mermaid diagrams").font(.headline)
+                InfoHelp("Diagram repair help", details: "The Fix diagram button creates a diagram discussion and asks Codex to propose a correction for review. It includes the rendering error and uses this model and reasoning choice. The source changes only after you accept a proposal.")
+            }
+            Picker("Model", selection: Binding(
+                get: { settings.diagramRepairModelID },
+                set: { settings.selectDiagramRepairModel($0) }
+            )) {
+                Text("Choose a model").tag("")
+                if !settings.diagramRepairModelID.isEmpty &&
+                    !(settings.setup?.models.contains { $0.id == settings.diagramRepairModelID } ?? false) {
+                    Text("\(settings.diagramRepairModelID) (saved)").tag(settings.diagramRepairModelID)
+                }
+                ForEach(settings.setup?.models ?? [], id: \.id) { model in
+                    Text(model.displayName).tag(model.id)
+                }
+            }
+            .accessibilityIdentifier("diagram-repair-model")
+            Picker("Reasoning", selection: $settings.diagramRepairReasoningEffort) {
+                Text("Choose reasoning").tag("")
+                if !settings.diagramRepairReasoningEffort.isEmpty &&
+                    !settings.diagramRepairEfforts.contains(settings.diagramRepairReasoningEffort) {
+                    Text("\(settings.diagramRepairReasoningEffort.capitalized) (saved)")
+                        .tag(settings.diagramRepairReasoningEffort)
+                }
+                ForEach(settings.diagramRepairEfforts, id: \.self) { effort in
+                    Text(effort.capitalized).tag(effort)
+                }
+            }
+            .disabled(settings.diagramRepairModelID.isEmpty)
+            .accessibilityIdentifier("diagram-repair-reasoning")
+            Button(settings.isDiscovering ? "Loading models…" : "Refresh models") { settings.discover() }
+                .disabled(settings.isDiscovering || settings.isConfiguring)
         case .diagnostics:
             capabilityToggle("Debug diagnostics",
                              description: "Save startup logs and prompt copies for new runs. Off by default; existing diagnostic files are retained.",

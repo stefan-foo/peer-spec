@@ -15,6 +15,7 @@ struct InlineProposalSuggestion: View {
         return detail
     }
     private var isOutstanding: Bool { proposal.status == .pending || proposal.status == .conflicted }
+    private var title: String { proposal.status == .accepted ? "Applied changes" : "Suggestion" }
     private var canDecide: Bool {
         isOutstanding && !hasFollowingMessage && !review.isDeciding && !review.isClosing
             && proposal.operationStatus == nil
@@ -26,13 +27,13 @@ struct InlineProposalSuggestion: View {
                 Button { isExpanded.toggle() } label: {
                     HStack(spacing: 6) {
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        Text("Suggestion")
+                        Text(title)
                         Text(proposal.status.label).foregroundStyle(.secondary)
                         Text("· \(proposal.affectedPaths.count) \(proposal.affectedPaths.count == 1 ? "file" : "files")")
                             .foregroundStyle(.secondary)
                     }.font(.caption)
                 }.buttonStyle(.plain)
-                    .accessibilityLabel("\(isExpanded ? "Collapse" : "Expand") suggestion, \(proposal.status.label)")
+                    .accessibilityLabel("\(isExpanded ? "Collapse" : "Expand") \(title.lowercased()), \(proposal.status.label)")
                     .accessibilityIdentifier("suggestion-toggle-\(proposal.proposalId)")
                 Spacer()
                 Button { review.show(proposal) } label: {

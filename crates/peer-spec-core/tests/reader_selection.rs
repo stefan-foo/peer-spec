@@ -111,6 +111,57 @@ fn configuration_files_keep_exact_source_and_inert_content() {
 }
 
 #[test]
+fn dot_config_files_are_discovered_and_rendered_as_inert_plaintext() {
+    let fixture = Fixture::new();
+    let source = "# Café 🚀\r\nenabled=true\r\n<script>x()</script>\r\n";
+    std::fs::create_dir(fixture.root.join("spec/nested")).unwrap();
+    std::fs::create_dir(fixture.root.join("spec/uppercase")).unwrap();
+    let paths = [".config", "nested/.config", "uppercase/.CONFIG"];
+    for path in paths {
+        fixture.write(path, source.as_bytes());
+    }
+    fixture.write(".otherconfig", b"unsupported\n");
+    let (app, spec) = fixture.app();
+    let entries = app.list_documents(&spec).unwrap();
+    for path in paths {
+        assert!(matches!(
+            entries
+                .iter()
+                .find(|e| e.relative_path == path)
+                .unwrap()
+                .kind,
+            DocumentKind::SourceText
+        ));
+        let snapshot = app.read_document(&spec, path).unwrap();
+        assert_eq!(snapshot.source.as_bytes(), source.as_bytes());
+        assert_eq!(
+            snapshot.html,
+            "<pre><code># Café 🚀\r\nenabled=true\r\n&lt;script&gt;x()&lt;/script&gt;\r\n</code></pre>"
+        );
+        assert!(snapshot.outline.is_empty());
+        assert_eq!(
+            std::fs::read(fixture.root.join("spec").join(path)).unwrap(),
+            source.as_bytes()
+        );
+    }
+    assert!(matches!(
+        app.read_document(&spec, ".otherconfig"),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+    for bytes in [&[0xff][..], b"hello\0world"] {
+        fixture.write(".config", bytes);
+        assert!(matches!(
+            app.read_document(&spec, ".config"),
+            Err(WorkbenchError::InvalidEncoding(_))
+        ));
+        assert_eq!(
+            std::fs::read(fixture.root.join("spec/.config")).unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
 fn rendered_unicode_and_diagram_selections_bind_exact_revision_ranges() {
     let fixture = Fixture::new();
     let source = "# Title\n\nCafé 🚀 **important** text &amp; more.\n\n```mermaid\nflowchart LR\n A --> B\n```\n";

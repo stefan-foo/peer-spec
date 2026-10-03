@@ -45,6 +45,20 @@ The user selected **local macOS → live macOS LAN → portable/offline collabor
 | REQ-037 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Modular idiomatic documented code |
 | REQ-038 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Native macOS local pilot |
 
+## Phase 2 planning extension — 2026-10-02
+
+The [updated Phase 2 plan](.specs/SPEC-002-live-macos-collaboration/design.md) preserves the existing collaboration scenario IDs and adds these proposed requirements and scenarios. The user confirmed shared review/proposal workflows and plugin-like activation/deactivation. This is planning, not implementation or native acceptance evidence.
+
+| IDs | Owner | Purpose |
+|---|---|---|
+| REQ-041; SCN-126 | [SPEC-002 requirements](.specs/SPEC-002-live-macos-collaboration/requirements.md) | Measurable LAN responsiveness and isolation from bulk transfer/slow guests. |
+| REQ-042; SCN-127–134 | [SPEC-002 requirements](.specs/SPEC-002-live-macos-collaboration/requirements.md) | Retry, snapshot/transfer integrity, compatibility, object scope, private output and shared-root safety; also extends REQ-018–020. |
+| REQ-043; SCN-135–138 | [SPEC-002 requirements](.specs/SPEC-002-live-macos-collaboration/requirements.md) | Disabled-by-default optional capability, independent session start, deactivation and callback/source-recovery fencing. |
+| REQ-044; SCN-139–143/150/151 | [SPEC-002 requirements](.specs/SPEC-002-live-macos-collaboration/requirements.md) | Confirmed personal conversations, full reviewed Make public, ordinary public behavior afterward, private proposals, undisclosed migration and bounded atomic publication. |
+| REQ-018; SCN-144 | [SPEC-002 requirements](.specs/SPEC-002-live-macos-collaboration/requirements.md) | Share/Resume waits for private source writes, manual review and recovery before fresh disclosure. |
+| REQ-042; SCN-145–148 | [SPEC-002 requirements](.specs/SPEC-002-live-macos-collaboration/requirements.md) | Independent authority continuity after restore, interrupted security transitions, and freshly authorized ended-session receipt recovery without replay. |
+| REQ-021; SCN-149 | [SPEC-002 requirements](.specs/SPEC-002-live-macos-collaboration/requirements.md) | Explicit local agent continuation includes every eligible shared human actor once; private context remains excluded from shared-only capture. |
+
 ## Scenario ownership
 
 Each previous SCN-001–101 occurs in exactly one current requirements table. SCN-102–112 add explicit project discovery/filtering cases. The behavior manifests retain all 41 previously selected scenarios and add five catalog cases; native tests do not exist yet.

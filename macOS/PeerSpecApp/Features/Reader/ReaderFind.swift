@@ -1,7 +1,7 @@
 import AppKit
 import WebKit
 
-/// A focused native region chooses whether Find searches the catalog or its document.
+/// A focused native region chooses whether Find searches the catalog, a document or a discussion.
 @MainActor protocol WorkbenchFindTarget: AnyObject {
     @discardableResult func performFind(_ action: NSTextFinder.Action) -> Bool
 }
@@ -15,9 +15,24 @@ import WebKit
             if let target = current as? WorkbenchFindTarget, target.performFind(action) { return }
             responder = current.nextResponder
         }
+        if let root = targetWindow?.contentView, let discussion = findDiscussion(in: root),
+           discussion.performFind(action) { return }
         if model?.selectedDocumentPath != nil, let root = targetWindow?.contentView,
            findDocument(in: root, action: action) { return }
         if action == .showFindInterface { model?.activateCatalogSearch() }
+    }
+
+    /// Ctrl-F explicitly targets the visible discussion, including when the composer has focus.
+    static func performDiscussion(window: NSWindow? = nil) {
+        if let root = (window ?? NSApp.keyWindow)?.contentView {
+            findDiscussion(in: root)?.performFind(.showFindInterface)
+        }
+    }
+
+    private static func findDiscussion(in view: NSView) -> ConversationTranscriptScrollView? {
+        guard !view.isHiddenOrHasHiddenAncestor else { return nil }
+        if let transcript = view as? ConversationTranscriptScrollView { return transcript }
+        return view.subviews.lazy.compactMap { findDiscussion(in: $0) }.first
     }
 
     private static func findDocument(in view: NSView, action: NSTextFinder.Action) -> Bool {

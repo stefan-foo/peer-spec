@@ -1,0 +1,772 @@
+//! Local Git inspection and explicit checkout commands. Rust owns subprocesses and file authority;
+//! native clients receive snapshots and explicitly choose which worktrees to open in the catalog.
+mod deletion;
+mod process;
+mod selection;
+pub use selection::ProjectSpecificationSelection;
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    AddProjectResult, Cancellation, CatalogSnapshot, Workbench, WorkbenchError, files, project,
+    projects, reload,
+};
+use rusqlite::params;
+use std::path::Path;
+
+/// A fresh Git view of one registered project's enclosing worktree. Revision binds mutations to
+/// its exact root identity, shared repository identity, HEAD and attached branch; absence means non-Git.
+#[derive(Clone, Debug)]
+pub struct RepositorySnapshot {
+    pub root: String,
+    pub common_directory: String,
+    pub project_relative_path: String,
+    pub revision: String,
+    pub branch: Option<String>,
+    pub head: Option<String>,
+    pub has_changes: bool,
+    pub branches: Vec<RepositoryBranch>,
+    pub worktrees: Vec<RepositoryWorktree>,
+}
+
+/// One exact local or remote ref. A checked-out local branch names the worktree already owning it.
+#[derive(Clone, Debug)]
+pub struct RepositoryBranch {
+    pub reference: String,
+    pub name: String,
+    pub remote: bool,
+    pub worktree_path: Option<String>,
+}
+
+/// Git's registered worktree, including missing/prunable entries and detached HEADs.
+/// Bare entries cannot be opened as source projects. A locked entry remains readable.
+#[derive(Clone, Debug)]
+pub struct RepositoryWorktree {
+    pub path: String,
+    pub branch: Option<String>,
+    pub head: Option<String>,
+    pub bare: bool,
+    pub locked: bool,
+    pub prunable: bool,
+}
+
+/// Committed specifications on one branch, previewed before worktree creation. The commit binds
+/// the selected relative paths so a moving remote/local ref cannot change the requested checkout.
+#[derive(Clone, Debug)]
+pub struct RepositoryBranchPreview {
+    pub reference: String,
+    pub head: String,
+    pub relative_paths: Vec<String>,
+}
+
+impl Workbench {
+    /// Reads only the enclosing repository's Git metadata and status. Never opens other worktrees,
+    /// fetches, runs hooks or starts agents; non-Git projects return None.
+    pub fn repository_snapshot(
+        &self,
+        project_id: &str,
+        cancellation: &Cancellation,
+    ) -> Result<Option<RepositorySnapshot>, WorkbenchError> {
+        let (row, identity) = {
+            let state = self.state()?;
+            (
+                project(&state, project_id)?,
+                state.store.project_identity(project_id)?,
+            )
+        };
+        files::open_root(Path::new(&row.path), Some(&identity))?;
+        inspect(Path::new(&row.path), cancellation)
+    }
+
+    /// Lists immediate specification directories under this project's configured roots at a
+    /// committed branch. Reads Git objects only; it does not check out files or enumerate siblings.
+    pub fn repository_branch_preview(
+        &self,
+        project_id: &str,
+        reference: &str,
+        cancellation: &Cancellation,
+    ) -> Result<RepositoryBranchPreview, WorkbenchError> {
+        let row = {
+            let state = self.state()?;
+            project(&state, project_id)?
+        };
+        let snapshot = self
+            .repository_snapshot(project_id, cancellation)?
+            .ok_or_else(non_git)?;
+        require_branch(&snapshot, reference)?;
+        let head = process::text(
+            Path::new(&snapshot.root),
+            &["rev-parse", "--verify", &format!("{reference}^{{commit}}")],
+            cancellation,
+        )?;
+        let relative_paths = branch_specifications(&snapshot, &row.roots, &head, cancellation)?;
+        Ok(RepositoryBranchPreview {
+            reference: reference.into(),
+            head,
+            relative_paths,
+        })
+    }
+
+    /// Explicitly fetches configured remotes without checking out or changing source. Authentication
+    /// uses the user's installed Git configuration; interactive terminal prompts are disabled.
+    pub fn fetch_repository_branches(
+        &self,
+        project_id: &str,
+        cancellation: &Cancellation,
+    ) -> Result<RepositorySnapshot, WorkbenchError> {
+        let snapshot = self
+            .repository_snapshot(project_id, cancellation)?
+            .ok_or_else(non_git)?;
+        process::run(
+            Path::new(&snapshot.root),
+            &[
+                "fetch".into(),
+                "--all".into(),
+                "--prune".into(),
+                "--no-tags".into(),
+            ],
+            cancellation,
+            true,
+        )?;
+        self.repository_snapshot(project_id, &Cancellation::new())?
+            .ok_or_else(non_git)
+    }
+
+    /// Switches an existing ref or creates a named branch from it, with Git's normal protection
+    /// for local changes. Never forces, stashes, resets or steals a branch from another worktree.
+    /// Native callers first flush/freeze affected drafts. Durable reservations are rechecked under
+    /// the writer transaction, preventing new source/agent admission during checkout.
+    pub fn switch_repository_branch(
+        &self,
+        project_id: &str,
+        expected_generation: u64,
+        expected_revision: &str,
+        reference: &str,
+        new_branch: Option<&str>,
+        cancellation: &Cancellation,
+    ) -> Result<CatalogSnapshot, WorkbenchError> {
+        let affected = {
+            let mut state = self.state()?;
+            let row = project(&state, project_id)?;
+            let transaction = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            projects::require_generation(&state.store, project_id, expected_generation)?;
+            files::open_root(
+                Path::new(&row.path),
+                Some(&state.store.project_identity(project_id)?),
+            )?;
+            let snapshot = require_snapshot(Path::new(&row.path), expected_revision, cancellation)?;
+            let branch = require_branch(&snapshot, reference)?;
+            let mut args = vec!["switch".to_owned(), "--no-overwrite-ignore".into()];
+            if let Some(name) = new_branch {
+                validate_branch(Path::new(&snapshot.root), name, cancellation)?;
+                args.extend(["--no-track".into(), "-c".into(), name.into()]);
+            } else if branch.remote {
+                let name = remote_local_name(branch)?;
+                validate_branch(Path::new(&snapshot.root), name, cancellation)?;
+                args.extend(["--track".into(), "-c".into(), name.into()]);
+            }
+            args.extend([
+                "--".into(),
+                if new_branch.is_none() && !branch.remote {
+                    branch.name.clone()
+                } else {
+                    reference.into()
+                },
+            ]);
+            let retained = state.store.retained_catalog()?;
+            let affected = retained
+                .projects
+                .iter()
+                .filter(|p| Path::new(&p.path).starts_with(&snapshot.root))
+                .map(|p| p.id.clone())
+                .collect::<Vec<_>>();
+            let specifications = retained
+                .projects
+                .iter()
+                .flat_map(|p| &p.specifications)
+                .chain(&retained.standalone_specs)
+                .filter(|s| Path::new(&s.path).starts_with(&snapshot.root))
+                .map(|s| s.id.clone())
+                .collect::<Vec<_>>();
+            self.require_no_agent_for_specifications(&specifications, &state.store)?;
+            for id in &specifications {
+                crate::review::require_no_reservation(&state.store, id)?;
+            }
+            for id in &affected {
+                crate::creation::require_no_pending(&state.store, id)?;
+            }
+            cancellation.check()?;
+            // Advance all overlapping project generations even after a refused/partial checkout.
+            // Filesystem changes cannot be rolled back by a SQLite transaction.
+            for p in retained
+                .projects
+                .iter()
+                .filter(|p| affected.contains(&p.id))
+            {
+                transaction.execute(
+                    "UPDATE projects SET catalog_generation=?1 WHERE id=?2",
+                    params![projects::next_generation(p.catalog_generation)?, p.id],
+                )?;
+            }
+            let result = process::run(Path::new(&snapshot.root), &args, cancellation, true);
+            transaction.commit()?;
+            state
+                .creation_previews
+                .retain(|_, p| !affected.contains(&p.project_id));
+            reload(&mut state)?;
+            result?;
+            affected
+        };
+        let mut catalog = self.list_catalog()?;
+        for id in affected {
+            if catalog.projects.iter().any(|p| p.id == id) {
+                catalog = self.refresh_project(&id).map_err(|e| WorkbenchError::RecoveryRequired(
+                    format!("Git switched the branch, but specification discovery failed. Refresh the project. {e}")))?;
+            }
+        }
+        self.refresh_standalone_specifications(&Cancellation::new())
+    }
+
+    /// Explicitly opens one Git-listed worktree as a separate project, preserving existing catalog
+    /// identity and settings on reopen. A subdirectory project maps to that same relative path.
+    pub fn open_repository_worktree(
+        &self,
+        project_id: &str,
+        path: &str,
+        cancellation: &Cancellation,
+    ) -> Result<AddProjectResult, WorkbenchError> {
+        let source = {
+            let state = self.state()?;
+            project(&state, project_id)?
+        };
+        let snapshot = self
+            .repository_snapshot(project_id, cancellation)?
+            .ok_or_else(non_git)?;
+        let tree = snapshot
+            .worktrees
+            .iter()
+            .find(|w| w.path == path && !w.bare)
+            .ok_or_else(|| {
+                WorkbenchError::Conflict(
+                    "This worktree is no longer registered. Refresh the repository.".into(),
+                )
+            })?;
+        let destination = Path::new(&tree.path).join(&snapshot.project_relative_path);
+        let target = inspect(&destination, cancellation)?.ok_or_else(non_git)?;
+        if target.common_directory != snapshot.common_directory || target.root != tree.path {
+            return Err(WorkbenchError::Conflict(
+                "The selected folder no longer belongs to this repository.".into(),
+            ));
+        }
+        self.register_repository_worktree(&source, &destination, tree, cancellation)
+    }
+
+    /// Checks out a chosen ref and opens its project. With no destination, allocates a unique
+    /// folder under the application data directory’s worktrees folder; explicit paths must not exist. Detached is explicit, for inspecting a branch already checked out elsewhere.
+    /// No worktree is removed on failure: errors retain its path for inspection/reopening.
+    pub fn create_repository_worktree(
+        &self,
+        project_id: &str,
+        expected_generation: u64,
+        expected_revision: &str,
+        reference: &str,
+        expected_branch_head: &str,
+        relative_paths: Option<Vec<String>>,
+        destination: Option<&str>,
+        new_branch: Option<&str>,
+        detached: bool,
+        cancellation: &Cancellation,
+    ) -> Result<AddProjectResult, WorkbenchError> {
+        let source;
+        let target;
+        {
+            let mut state = self.state()?;
+            source = project(&state, project_id)?;
+            let transaction = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            projects::require_generation(&state.store, project_id, expected_generation)?;
+            files::open_root(
+                Path::new(&source.path),
+                Some(&state.store.project_identity(project_id)?),
+            )?;
+            let snapshot =
+                require_snapshot(Path::new(&source.path), expected_revision, cancellation)?;
+            let branch = require_branch(&snapshot, reference)?;
+            let branch_head = process::text(
+                Path::new(&snapshot.root),
+                &["rev-parse", "--verify", &format!("{reference}^{{commit}}")],
+                cancellation,
+            )?;
+            if branch_head != expected_branch_head {
+                return Err(WorkbenchError::Conflict("The selected branch changed after its specification preview. Refresh the preview before creating a worktree.".into()));
+            }
+            if let Some(paths) = &relative_paths {
+                selection::validate(project_id, paths)?;
+                let available =
+                    branch_specifications(&snapshot, &source.roots, &branch_head, cancellation)?;
+                if paths.iter().any(|p| !available.contains(p)) {
+                    return Err(WorkbenchError::Conflict("A selected specification is not in the branch preview. Refresh the preview.".into()));
+                }
+            }
+            cancellation.check()?;
+            let managed_destination;
+            let path = if let Some(destination) = destination {
+                Path::new(destination)
+            } else {
+                let directory = state.store.directory.canonicalize()?;
+                let worktrees = directory.join("worktrees");
+                std::fs::create_dir_all(&worktrees)?;
+                let worktrees = worktrees.canonicalize()?;
+                if worktrees != directory.join("worktrees") {
+                    return Err(WorkbenchError::Conflict(
+                        "The managed worktree folder must remain inside Peer Spec's data directory.".into(),
+                    ));
+                }
+                let name = Path::new(&snapshot.root).file_name().ok_or_else(|| {
+                    WorkbenchError::InvalidInput("The repository root has no folder name.".into())
+                })?;
+                let mut folder = name.to_os_string();
+                folder.push(format!("-{}", uuid::Uuid::new_v4()));
+                managed_destination = worktrees.join(folder);
+                &managed_destination
+            };
+            if !path.is_absolute() || path.file_name().is_none() {
+                return Err(WorkbenchError::InvalidInput(
+                    "Choose an absolute destination for the new worktree.".into(),
+                ));
+            }
+            let (parent, _) = files::canonical_directory(path.parent().ok_or_else(|| {
+                WorkbenchError::InvalidInput(
+                    "Choose a destination with an existing parent folder.".into(),
+                )
+            })?)?;
+            target = parent.join(
+                path.file_name()
+                    .ok_or_else(|| WorkbenchError::InvalidInput("Choose a folder name.".into()))?,
+            );
+            match std::fs::symlink_metadata(&target) {
+                Ok(_) => {
+                    return Err(WorkbenchError::Conflict(
+                        "The destination already exists. Choose a new folder.".into(),
+                    ));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+            if snapshot
+                .worktrees
+                .iter()
+                .any(|w| target.starts_with(&w.path) || Path::new(&w.path).starts_with(&target))
+            {
+                return Err(WorkbenchError::InvalidInput(
+                    "Choose a destination outside the repository's existing worktrees.".into(),
+                ));
+            }
+            let target_text = files::path_string(&target)?;
+            let mut args = vec!["worktree".into(), "add".into()];
+            if detached {
+                if new_branch.is_some() {
+                    return Err(WorkbenchError::InvalidInput(
+                        "A detached copy cannot also create a branch.".into(),
+                    ));
+                }
+                args.push("--detach".into());
+            } else if let Some(name) = new_branch {
+                validate_branch(Path::new(&snapshot.root), name, cancellation)?;
+                args.extend(["--no-track".into(), "-b".into(), name.into()]);
+            } else if branch.remote {
+                let name = remote_local_name(branch)?;
+                validate_branch(Path::new(&snapshot.root), name, cancellation)?;
+                args.extend(["--track".into(), "-b".into(), name.into()]);
+            }
+            args.extend([
+                "--".into(),
+                target_text.clone(),
+                if new_branch.is_none() && !branch.remote && !detached {
+                    branch.name.clone()
+                } else {
+                    reference.into()
+                },
+            ]);
+            process::run(Path::new(&snapshot.root), &args, cancellation, true).map_err(|e|
+                WorkbenchError::RecoveryRequired(format!("Could not finish checkout at {target_text}. Inspect that folder and refresh worktrees before retrying. {e}")))?;
+            transaction.commit()?;
+            reload(&mut state)?;
+        }
+        let opened = self.open_repository_worktree(project_id, &files::path_string(&target)?, &Cancellation::new())
+            .map_err(|e| WorkbenchError::RecoveryRequired(format!(
+                "The worktree was created at {} but could not be opened. Open it again after resolving this error. {e}", target.display())))?;
+        self.save_project_specification_selection(&opened.project_id, relative_paths).map_err(|e|
+            WorkbenchError::RecoveryRequired(format!("The worktree is open at {}, but its sidebar selection could not be saved. Choose its visible specifications again. {e}", target.display())))?;
+        Ok(opened)
+    }
+
+    fn register_repository_worktree(
+        &self,
+        source: &crate::ProjectRow,
+        destination: &Path,
+        tree: &RepositoryWorktree,
+        cancellation: &Cancellation,
+    ) -> Result<AddProjectResult, WorkbenchError> {
+        cancellation.check()?;
+        let id = {
+            let mut state = self.state()?;
+            let (_, identity) = files::canonical_directory(destination)?;
+            let existing: bool = state.store.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE identity=?)",
+                [&identity],
+                |r| r.get(0),
+            )?;
+            let suffix = tree
+                .branch
+                .as_deref()
+                .or_else(|| Path::new(&tree.path).file_name().and_then(|n| n.to_str()))
+                .ok_or_else(|| {
+                    WorkbenchError::InvalidEncoding("The worktree has no displayable name.".into())
+                })?;
+            let transaction = state.store.connection.unchecked_transaction()?;
+            let id = projects::register_project(
+                &state.store,
+                &files::path_string(destination)?,
+                &format!("{} · {suffix}", source.label),
+            )?;
+            if !existing {
+                transaction.execute(
+                    "UPDATE projects SET roots=?1 WHERE id=?2",
+                    params![serde_json::to_string(&source.roots)?, id],
+                )?;
+            }
+            transaction.commit()?;
+            reload(&mut state)?;
+            id
+        };
+        Ok(AddProjectResult {
+            catalog: self.refresh_project_with_cancellation(&id, cancellation)?,
+            project_id: id,
+        })
+    }
+}
+
+fn branch_specifications(
+    snapshot: &RepositorySnapshot,
+    roots: &[String],
+    head: &str,
+    cancellation: &Cancellation,
+) -> Result<Vec<String>, WorkbenchError> {
+    let mut paths = std::collections::BTreeSet::new();
+    for root in roots {
+        let prefix = Path::new(&snapshot.project_relative_path).join(root);
+        let bytes = process::run(
+            Path::new(&snapshot.root),
+            &[
+                "ls-tree".into(),
+                "-r".into(),
+                "-z".into(),
+                "--full-tree".into(),
+                head.into(),
+                "--".into(),
+                format!("{}/", files::path_string(&prefix)?),
+            ],
+            cancellation,
+            false,
+        )?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| {
+            WorkbenchError::InvalidEncoding("Git specification paths are not UTF-8.".into())
+        })?;
+        for (index, entry) in text.split('\0').filter(|s| !s.is_empty()).enumerate() {
+            cancellation.check()?;
+            if index >= 10_000 {
+                return Err(WorkbenchError::Limit(
+                    "The branch preview reached 10,000 source entries per configured root.".into(),
+                ));
+            }
+            let (metadata, path) = entry.split_once('\t').ok_or_else(|| {
+                WorkbenchError::InvalidEncoding("Git returned an invalid tree entry.".into())
+            })?;
+            // Symlinks and submodules are not ordinary captured source files.
+            if !(metadata.starts_with("100644 blob ") || metadata.starts_with("100755 blob ")) {
+                continue;
+            }
+            if !matches!(files::kind(path), crate::DocumentKind::Markdown) {
+                continue;
+            }
+            let relative = Path::new(path).strip_prefix(&prefix).map_err(|_| {
+                WorkbenchError::Conflict("Git returned source outside the configured root.".into())
+            })?;
+            let components = relative.components().collect::<Vec<_>>();
+            if components.len() < 2 {
+                continue;
+            }
+            if components.len() > 22 {
+                return Err(WorkbenchError::Limit(
+                    "The branch preview exceeded 20 nested specification directories.".into(),
+                ));
+            }
+            if components
+                .iter()
+                .any(|c| c.as_os_str().to_str().is_none_or(files::skipped))
+            {
+                continue;
+            }
+            paths.insert(files::path_string(
+                &Path::new(root).join(components[0].as_os_str()),
+            )?);
+        }
+    }
+    if paths.len() > 10_000 {
+        return Err(WorkbenchError::Limit(
+            "The branch contains more than 10,000 specifications.".into(),
+        ));
+    }
+    Ok(paths.into_iter().collect())
+}
+
+fn non_git() -> WorkbenchError {
+    WorkbenchError::Unavailable("This project is not in a Git worktree.".into())
+}
+
+fn require_snapshot(
+    path: &Path,
+    revision: &str,
+    cancellation: &Cancellation,
+) -> Result<RepositorySnapshot, WorkbenchError> {
+    let snapshot = inspect(path, cancellation)?.ok_or_else(non_git)?;
+    if snapshot.revision != revision {
+        return Err(WorkbenchError::Conflict(
+            "The repository checkout changed. Refresh branches and worktrees before trying again."
+                .into(),
+        ));
+    }
+    Ok(snapshot)
+}
+
+fn require_branch<'a>(
+    snapshot: &'a RepositorySnapshot,
+    reference: &str,
+) -> Result<&'a RepositoryBranch, WorkbenchError> {
+    snapshot
+        .branches
+        .iter()
+        .find(|b| b.reference == reference)
+        .ok_or_else(|| {
+            WorkbenchError::Conflict(
+                "That branch is no longer available. Refresh the repository.".into(),
+            )
+        })
+}
+
+fn remote_local_name(branch: &RepositoryBranch) -> Result<&str, WorkbenchError> {
+    branch
+        .name
+        .split_once('/')
+        .map(|(_, n)| n)
+        .ok_or_else(|| WorkbenchError::InvalidInput("The remote ref has no branch name.".into()))
+}
+
+fn validate_branch(
+    root: &Path,
+    name: &str,
+    cancellation: &Cancellation,
+) -> Result<(), WorkbenchError> {
+    if name.is_empty() || name.starts_with('-') || name == "HEAD" {
+        return Err(WorkbenchError::InvalidInput(
+            "Choose a valid new branch name.".into(),
+        ));
+    }
+    // check-ref-format --branch interprets @{-n}; use literal refs/heads validation instead.
+    process::run(
+        root,
+        &["check-ref-format".into(), format!("refs/heads/{name}")],
+        cancellation,
+        false,
+    )?;
+    Ok(())
+}
+
+fn inspect(
+    path: &Path,
+    cancellation: &Cancellation,
+) -> Result<Option<RepositorySnapshot>, WorkbenchError> {
+    let (project_path, _) = files::canonical_directory(path)?;
+    let mut root = None;
+    for ancestor in project_path.ancestors() {
+        match std::fs::symlink_metadata(ancestor.join(".git")) {
+            Ok(m) if m.is_dir() || m.is_file() => {
+                root = Some(ancestor.to_path_buf());
+                break;
+            }
+            Ok(_) => {
+                return Err(WorkbenchError::InvalidInput(
+                    "The .git entry is not a regular file or directory.".into(),
+                ));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let Some(root) = root else {
+        return Ok(None);
+    };
+    let (_, root_identity) = files::canonical_directory(&root)?;
+    let common = process::text(
+        &root,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        cancellation,
+    )?;
+    let (common_path, common_identity) = files::canonical_directory(Path::new(&common))?;
+    let branch = process::optional_text(
+        &root,
+        &["symbolic-ref", "--quiet", "--short", "HEAD"],
+        cancellation,
+    )?;
+    let head = process::optional_text(
+        &root,
+        &["rev-parse", "--verify", "--quiet", "HEAD"],
+        cancellation,
+    )?;
+    let worktrees_bytes = process::run(
+        &root,
+        &[
+            "worktree".into(),
+            "list".into(),
+            "--porcelain".into(),
+            "-z".into(),
+        ],
+        cancellation,
+        false,
+    )?;
+    let worktrees = parse_worktrees(&worktrees_bytes)?;
+    let refs = process::text(
+        &root,
+        &[
+            "for-each-ref",
+            "--format=%(refname)%00%(symref)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+        cancellation,
+    )?;
+    let mut branches = Vec::new();
+    for line in refs.lines().filter(|s| !s.is_empty()) {
+        let (reference, symbolic) = line.split_once('\0').ok_or_else(|| {
+            WorkbenchError::InvalidEncoding("Git returned an invalid branch record.".into())
+        })?;
+        if !symbolic.is_empty() {
+            continue;
+        }
+        let (name, remote) = if let Some(n) = reference.strip_prefix("refs/heads/") {
+            (n, false)
+        } else if let Some(n) = reference.strip_prefix("refs/remotes/") {
+            (n, true)
+        } else {
+            return Err(WorkbenchError::InvalidEncoding(
+                "Git returned an unexpected branch ref.".into(),
+            ));
+        };
+        branches.push(RepositoryBranch {
+            reference: reference.into(),
+            name: name.into(),
+            remote,
+            worktree_path: if remote {
+                None
+            } else {
+                worktrees
+                    .iter()
+                    .find(|w| w.branch.as_deref() == Some(name))
+                    .map(|w| w.path.clone())
+            },
+        });
+    }
+    let has_changes = !process::run(
+        &root,
+        &[
+            "status".into(),
+            "--porcelain=v1".into(),
+            "-z".into(),
+            "--untracked-files=normal".into(),
+        ],
+        cancellation,
+        false,
+    )?
+    .is_empty();
+    let root_text = files::path_string(&root)?;
+    let common_directory = files::path_string(&common_path)?;
+    let revision = files::digest(&serde_json::to_vec(&(
+        &root_text,
+        root_identity,
+        &common_directory,
+        common_identity,
+        &branch,
+        &head,
+    ))?);
+    let relative = project_path.strip_prefix(&root).map_err(|_| {
+        WorkbenchError::Conflict("The project moved outside its repository.".into())
+    })?;
+    Ok(Some(RepositorySnapshot {
+        root: root_text,
+        common_directory,
+        project_relative_path: files::path_string(relative)?,
+        revision,
+        branch,
+        head,
+        has_changes,
+        branches,
+        worktrees,
+    }))
+}
+
+fn parse_worktrees(bytes: &[u8]) -> Result<Vec<RepositoryWorktree>, WorkbenchError> {
+    let text = std::str::from_utf8(bytes).map_err(|_| {
+        WorkbenchError::InvalidEncoding("Git worktree paths are not valid UTF-8.".into())
+    })?;
+    let mut trees = Vec::new();
+    let mut current: Option<RepositoryWorktree> = None;
+    for field in text.split('\0') {
+        if field.is_empty() {
+            if let Some(tree) = current.take() {
+                trees.push(tree);
+            }
+            continue;
+        }
+        if let Some(path) = field.strip_prefix("worktree ") {
+            if current.is_some() || !Path::new(path).is_absolute() {
+                return Err(WorkbenchError::InvalidEncoding(
+                    "Git returned an invalid worktree path.".into(),
+                ));
+            }
+            current = Some(RepositoryWorktree {
+                path: path.into(),
+                branch: None,
+                head: None,
+                bare: false,
+                locked: false,
+                prunable: false,
+            });
+        } else if let Some(tree) = current.as_mut() {
+            if let Some(head) = field.strip_prefix("HEAD ") {
+                tree.head = Some(head.into());
+            } else if let Some(branch) = field.strip_prefix("branch refs/heads/") {
+                tree.branch = Some(branch.into());
+            } else if field == "bare" {
+                tree.bare = true;
+            } else if field == "locked" || field.starts_with("locked ") {
+                tree.locked = true;
+            } else if field == "prunable" || field.starts_with("prunable ") {
+                tree.prunable = true;
+            }
+        } else {
+            return Err(WorkbenchError::InvalidEncoding(
+                "Git returned a worktree field without a path.".into(),
+            ));
+        }
+    }
+    if let Some(tree) = current {
+        trees.push(tree);
+    }
+    Ok(trees)
+}

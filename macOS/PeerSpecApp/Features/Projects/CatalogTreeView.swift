@@ -175,19 +175,39 @@ struct CatalogTreeView: NSViewRepresentable {
 
         func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo,
                          proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
-            guard model.projectSort == .manual, model.query.isEmpty, !model.isSavingPreferences,
-                  info.draggingSource as? NSOutlineView === outlineView,
-                  item == nil, index >= 0,
-                  index <= (model.visibleCatalog?.projects.count ?? 0) else { return [] }
+            guard let destination = projectDropIndex(in: outlineView, info: info, item: item, index: index) else { return [] }
+            outlineView.setDropItem(nil, dropChildIndex: destination)
             return .move
         }
 
         func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo,
                          item: Any?, childIndex index: Int) -> Bool {
-            guard self.outlineView(outlineView, validateDrop: info, proposedItem: item, proposedChildIndex: index) == .move,
+            guard let destination = projectDropIndex(in: outlineView, info: info, item: item, index: index),
                   let id = info.draggingPasteboard.string(forType: Self.projectDragType) else { return false }
-            model.moveProject(id, to: index)
+            model.moveProject(id, to: destination)
             return true
+        }
+
+        /// Maps project headers and their expanded content to root insertion gaps, never to nesting.
+        private func projectDropIndex(in outline: NSOutlineView, info: NSDraggingInfo, item: Any?, index: Int) -> Int? {
+            guard model.projectSort == .manual, model.query.isEmpty, !model.isSavingPreferences,
+                  info.draggingSource as? NSOutlineView === outline,
+                  let id = info.draggingPasteboard.string(forType: Self.projectDragType),
+                  let projects = model.visibleCatalog?.projects,
+                  projects.contains(where: { $0.id == id }) else { return nil }
+
+            guard let node = item as? CatalogTreeNode else {
+                return item == nil && (0...projects.count).contains(index) ? index : nil
+            }
+            var root = node
+            while let parent = outline.parent(forItem: root) as? CatalogTreeNode { root = parent }
+            guard case .project = root.row, let destination = roots.firstIndex(where: { $0 === root }) else { return nil }
+            if node === root, index == NSOutlineViewDropOnItemIndex {
+                let point = outline.convert(info.draggingLocation, from: nil)
+                let header = outline.rect(ofRow: outline.row(forItem: root))
+                return destination + (point.y >= header.midY ? 1 : 0)
+            }
+            return destination + 1
         }
 
         func outlineViewItemDidExpand(_ notification: Notification) { recordExpansion(notification, expanded: true) }

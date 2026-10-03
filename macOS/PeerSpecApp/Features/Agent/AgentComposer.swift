@@ -122,13 +122,13 @@ struct AgentComposer: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel("Comment")
             HStack(spacing: 8) {
+                DraftRefinementControls(session: session, refinement: session.draftRefinement)
+                    .disabled(session.isClosing || session.isPosting)
+                Spacer(minLength: 0)
                 if session.composerMode != .note || agent.hasActiveRun {
                     AgentControls(session: session, settings: settings, presentation: agent)
                         .disabled(session.isClosing || session.isAdmittingAgentAction)
                 }
-                Spacer(minLength: 0)
-                DraftRefinementControls(session: session, refinement: session.draftRefinement)
-                    .disabled(session.isClosing || session.isPosting)
                 Menu {
                     Picker("Message mode", selection: $session.composerMode) {
                         ForEach(ComposerMode.allCases) { mode in

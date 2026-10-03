@@ -106,6 +106,7 @@ impl Workbench {
         specification_id: Option<&str>,
         cancellation: &Cancellation,
     ) -> Result<SkillCatalog, WorkbenchError> {
+        let _temporary_files = self.temporary_files_lease()?;
         if let Some(id) = specification_id {
             return self.discover_skills(id, cancellation);
         }
@@ -137,6 +138,7 @@ impl Workbench {
         specification_id: &str,
         cancellation: &Cancellation,
     ) -> Result<SkillCatalog, WorkbenchError> {
+        let _temporary_files = self.temporary_files_lease()?;
         cancellation.check()?;
         let (configuration, repository, scratch, project_name) =
             self.skill_context(specification_id)?;
@@ -166,6 +168,7 @@ impl Workbench {
         body: &str,
         cancellation: &Cancellation,
     ) -> Result<(), WorkbenchError> {
+        let _temporary_files = self.temporary_files_lease()?;
         cancellation.check()?;
         let selections = selections(body)?;
         if selections.is_empty() {
@@ -439,7 +442,9 @@ fn readable_package(path: &str, roots: &[PathBuf]) -> Result<PathBuf, WorkbenchE
         .ok_or_else(|| WorkbenchError::InvalidInput("The skill has no package directory.".into()))?
         .canonicalize()?;
     if !roots.iter().any(|root| directory.starts_with(root)) {
-        return Err(WorkbenchError::Unavailable("This skill's resources are outside the repository and personal skill folders permitted by the current read-only profile.".into()));
+        return Err(WorkbenchError::Unavailable(
+            "This skill's resources are outside the permitted filesystem read roots.".into(),
+        ));
     }
     Ok(directory)
 }
@@ -1139,7 +1144,7 @@ mod tests {
     }
 
     #[test]
-    fn catalog_and_submission_reject_resources_outside_runtime_read_roots() {
+    fn catalog_and_submission_follow_runtime_read_roots() {
         let fixture = Fixture::new();
         let local = fixture.skill("project/local", "local", "repo");
         let external = fixture.skill("plugin/external", "external", "user");
@@ -1177,6 +1182,16 @@ mod tests {
             .is_err()
         );
         assert!(readable_package(&local.path, &roots).is_ok());
+        let account_roots = policy::skill_read_roots(None, &roots[0]).unwrap();
+        let resolved = resolve(
+            &selected,
+            std::slice::from_ref(&external),
+            &account_roots,
+            &Cancellation::new(),
+        )
+        .unwrap();
+        assert_eq!(resolved.len(), 1);
+        assert_eq!(resolved[0].1.digest, package.digest);
         let result = catalog(
             SkillEntry {
                 cwd: roots[0].to_string_lossy().into_owned(),
@@ -1191,9 +1206,7 @@ mod tests {
         assert_eq!(result.skills.len(), 1);
         assert_eq!(result.skills[0].name, "local");
         assert_eq!(result.diagnostics.len(), 1);
-        assert!(
-            result.diagnostics[0].contains("outside the repository and personal skill folders")
-        );
+        assert!(result.diagnostics[0].contains("outside the permitted filesystem read roots"));
     }
 
     /// Runs the installed provider's metadata endpoint with disposable home/config, never a model turn.

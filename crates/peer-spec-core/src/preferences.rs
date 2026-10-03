@@ -1,6 +1,23 @@
-//! Personal native presentation choices live beside the workbench database, owned by the core.
+//! Personal presentation and agent edit approval live beside the database, owned by the core.
 use crate::{Workbench, WorkbenchError};
 use serde::{Deserialize, Serialize};
+
+/// Personal edit approval, captured at run admission; missing settings retain explicit review.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentEditPreferences {
+    pub automatically_apply: bool,
+}
+
+pub(crate) fn agent_edit_preferences(
+    store: &crate::storage::Store,
+) -> Result<AgentEditPreferences, WorkbenchError> {
+    let path = store.directory.join("agent-edits.json");
+    if !path.try_exists()? {
+        return Ok(AgentEditPreferences::default());
+    }
+    Ok(serde_json::from_slice(&std::fs::read(path)?)?)
+}
 
 /// Model and effort used for initial defaults or an explicit discussion selection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +121,52 @@ impl PresentationPreferences {
     }
 }
 impl Workbench {
+    /// Reads approval independently of provider and presentation choices; corrupt settings fail.
+    pub fn agent_edit_preferences(&self) -> Result<AgentEditPreferences, WorkbenchError> {
+        agent_edit_preferences(&self.state()?.store)
+    }
+
+    /// Atomically saves approval for future edit requests without changing already admitted runs.
+    pub fn save_agent_edit_preferences(
+        &self,
+        preferences: AgentEditPreferences,
+    ) -> Result<(), WorkbenchError> {
+        let state = self.state()?;
+        crate::storage::write_personal_settings(
+            &state.store.directory,
+            "agent-edits.json",
+            &serde_json::to_vec_pretty(&preferences)?,
+            0o600,
+        )
+    }
+
+    /// Reads the explicit model for one-click Mermaid repair; absence leaves the action unconfigured.
+    pub fn diagram_repair_defaults(&self) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
+        let state = self.state()?;
+        let path = state.store.directory.join("diagram-repair-defaults.json");
+        if !path.try_exists()? {
+            return Ok(None);
+        }
+        let defaults: InlineChatDefaults = serde_json::from_slice(&std::fs::read(path)?)?;
+        defaults.validate()?;
+        Ok(Some(defaults))
+    }
+
+    /// Saves the repair choice independently of discussion and prompt-refinement defaults.
+    pub fn save_diagram_repair_defaults(
+        &self,
+        defaults: InlineChatDefaults,
+    ) -> Result<(), WorkbenchError> {
+        defaults.validate()?;
+        let state = self.state()?;
+        crate::storage::write_personal_settings(
+            &state.store.directory,
+            "diagram-repair-defaults.json",
+            &serde_json::to_vec_pretty(&defaults)?,
+            0o600,
+        )
+    }
+
     /// Reads explicit chat defaults; a missing file means the provider supplies the initial choice.
     /// Invalid saved data is reported rather than silently replaced.
     pub fn inline_chat_defaults(&self) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
@@ -165,6 +228,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn agent_edit_approval_survives_restart_and_other_settings_saves() {
+        let root =
+            std::env::temp_dir().join(format!("peer-edit-approval-{}", uuid::Uuid::new_v4()));
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        assert!(!app.agent_edit_preferences().unwrap().automatically_apply);
+        let approval = AgentEditPreferences {
+            automatically_apply: true,
+        };
+        app.save_agent_edit_preferences(approval.clone()).unwrap();
+        app.save_presentation_preferences(PresentationPreferences::default())
+            .unwrap();
+        app.save_inline_chat_defaults(InlineChatDefaults {
+            model: "fixture".into(),
+            reasoning_effort: "high".into(),
+        })
+        .unwrap();
+        drop(app);
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        assert_eq!(app.agent_edit_preferences().unwrap(), approval);
+        app.save_agent_edit_preferences(AgentEditPreferences::default())
+            .unwrap();
+        assert!(!app.agent_edit_preferences().unwrap().automatically_apply);
+        for invalid in [
+            r#"{}"#,
+            r#"{"automatically_apply":"true"}"#,
+            r#"{"automatically_apply":true,"unknown":true}"#,
+        ] {
+            std::fs::write(root.join("agent-edits.json"), invalid).unwrap();
+            assert!(app.agent_edit_preferences().is_err());
+        }
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn inline_chat_defaults_survive_restart_and_appearance_saves() {
         let root =
             std::env::temp_dir().join(format!("peer-chat-defaults-{}", uuid::Uuid::new_v4()));
@@ -202,6 +300,40 @@ mod tests {
         )
         .unwrap();
         assert!(app.inline_chat_defaults().is_err());
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn diagram_repair_selection_is_independent_and_rejects_invalid_saved_data() {
+        let root =
+            std::env::temp_dir().join(format!("peer-diagram-repair-{}", uuid::Uuid::new_v4()));
+        let selection = InlineChatDefaults {
+            model: "repair-model".into(),
+            reasoning_effort: "high".into(),
+        };
+        {
+            let app = Workbench::new(root.to_str().unwrap()).unwrap();
+            assert_eq!(app.diagram_repair_defaults().unwrap(), None);
+            app.save_diagram_repair_defaults(selection.clone()).unwrap();
+            app.save_inline_chat_defaults(InlineChatDefaults {
+                model: "chat-model".into(),
+                reasoning_effort: "low".into(),
+            })
+            .unwrap();
+            assert_eq!(
+                app.diagram_repair_defaults().unwrap(),
+                Some(selection.clone())
+            );
+        }
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        assert_eq!(app.diagram_repair_defaults().unwrap(), Some(selection));
+        std::fs::write(
+            root.join("diagram-repair-defaults.json"),
+            b"{\"model\":\"repair-model\"}",
+        )
+        .unwrap();
+        assert!(app.diagram_repair_defaults().is_err());
         drop(app);
         std::fs::remove_dir_all(root).unwrap();
     }

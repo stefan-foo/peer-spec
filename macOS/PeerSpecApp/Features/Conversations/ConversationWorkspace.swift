@@ -20,8 +20,9 @@ final class ConversationWorkspace: ObservableObject {
     @Published var failure: String?
     @Published var selectedDraftIDs: [String: String] = [:]
     @Published private(set) var hasMoreDrafts: [String: Bool] = [:]
-    private var draftCursors: [String: String] = [:]
     @Published private(set) var isClosing = false
+    @Published private(set) var resolvingSpecificationIDs: Set<String> = []
+    private var resolutionTasks: [String: Task<Void, Never>] = [:]
     private var loadedSpecifications: Set<String> = []
     private var loading: Set<String> = []
     private var detachedWindows: [String: DetachedConversationWindow] = [:]
@@ -30,6 +31,8 @@ final class ConversationWorkspace: ObservableObject {
     private var loadGenerations: [String: UInt64] = [:]
     private var discussionLoadGenerations: [String: UInt64] = [:]
     private var deletingDraftIDs: Set<String> = []
+    /// The last changed mode seeds only newly created discussions during this window's lifetime.
+    private var newDiscussionMode: ComposerMode = .note
 
     init(
         workbench: Workbench,
@@ -87,6 +90,7 @@ final class ConversationWorkspace: ObservableObject {
         for session in sessions.values { session.beginClosing() }
         let creations = Array(pendingCreations.values)
         for creation in creations { _ = await creation.task.value }
+        for task in Array(resolutionTasks.values) { await task.value }
         var savedAll = true
         for session in sessions.values {
             if !(await session.prepareToClose()) { savedAll = false }
@@ -115,6 +119,7 @@ final class ConversationWorkspace: ObservableObject {
         }
         let creations = pendingCreations.values.filter { specificationIDs.contains($0.specificationID) }
         for creation in creations { _ = await creation.task.value }
+        for id in specificationIDs { await resolutionTasks[id]?.value }
         var savedAll = true
         for session in sessions.values where specificationIDs.contains(session.saved.specificationId) {
             if !(await session.prepareToClose()) { savedAll = false }
@@ -161,9 +166,16 @@ final class ConversationWorkspace: ObservableObject {
         let generation = loadGenerations[specificationID, default: 0]
         defer { loading.remove(specificationID) }
         do {
-            let page = try await workbench.listDrafts(
-                specificationId: specificationID, afterId: nextPage ? draftCursors[specificationID] ?? "" : ""
-            )
+            // Activity can move a previous cursor. Rescan to the first page with unseen
+            // drafts so a reply or first submission cannot skip an older discussion.
+            var cursor = ""
+            var page: [Draft]
+            repeat {
+                page = try await workbench.listDrafts(specificationId: specificationID, afterId: cursor)
+                guard generation == loadGenerations[specificationID, default: 0],
+                      !isClosing, !suspendedSpecifications.contains(specificationID) else { return }
+                if let last = page.last { cursor = last.id }
+            } while nextPage && page.count == 50 && page.allSatisfy({ sessions[$0.id] != nil })
             guard generation == loadGenerations[specificationID, default: 0],
                   !isClosing, !suspendedSpecifications.contains(specificationID) else { return }
             for draft in page where sessions[draft.id] == nil {
@@ -182,7 +194,7 @@ final class ConversationWorkspace: ObservableObject {
             loadedSpecifications.insert(specificationID)
             draftIDs[specificationID] = existing + page.map(\.id).filter { !existing.contains($0) }
             hasMoreDrafts[specificationID] = page.count == 50
-            if let last = page.last { draftCursors[specificationID] = last.id }
+            reorderDiscussions(specificationID: specificationID)
             if selectedDraftIDs[specificationID] == nil { selectedDraftIDs[specificationID] = page.first?.id }
         } catch {
             guard generation == loadGenerations[specificationID, default: 0] else { return }
@@ -207,11 +219,67 @@ final class ConversationWorkspace: ObservableObject {
             guard generation == discussionLoadGenerations[specificationID, default: 0],
                   !isClosing, !suspendedSpecifications.contains(specificationID) else { return }
             for summary in summaries { discussionSummaries[summary.id] = summary }
+            reorderDiscussions(specificationID: specificationID)
             failure = nil
         } catch {
             guard generation == discussionLoadGenerations[specificationID, default: 0] else { return }
             failure = error.localizedDescription
         }
+    }
+
+    /// Resolves all posted open discussions in the selected scope, including unloaded pages.
+    /// Captured versions commit together; concurrent changes leave the entire set unchanged.
+    func resolveAll(specificationID: String, scope: DiscussionScope) async {
+        guard !isClosing, !suspendedSpecifications.contains(specificationID),
+              resolutionTasks[specificationID] == nil else { return }
+        resolvingSpecificationIDs.insert(specificationID)
+        let task = Task { [self] in
+            defer {
+                resolvingSpecificationIDs.remove(specificationID)
+                resolutionTasks[specificationID] = nil
+            }
+            do {
+                var targets: [ResolutionTarget] = []
+                var cursor: Int64 = 0
+                var page: [Conversation]
+                repeat {
+                    page = try await workbench.listDiscussions(
+                        specificationId: specificationID, scope: scope, after: cursor
+                    )
+                    targets += page.filter { !$0.resolved }.map {
+                        ResolutionTarget(conversationId: $0.id, messageVersion: $0.messageVersion,
+                                         resolutionVersion: $0.resolutionVersion)
+                    }
+                    if let last = page.last { cursor = last.ordinal }
+                } while page.count == 50
+                guard !isClosing, !suspendedSpecifications.contains(specificationID) else { return }
+                let resolved = try await workbench.resolveDiscussions(
+                    specificationId: specificationID, scope: scope, targets: targets
+                )
+                discussionLoadGenerations[specificationID, default: 0] &+= 1
+                for updated in resolved {
+                    if let current = discussionSummaries[updated.id] {
+                        if current.messageVersion <= updated.messageVersion,
+                           current.resolutionVersion <= updated.resolutionVersion {
+                            var receipt = updated
+                            receipt.readMessageVersion = max(current.readMessageVersion, updated.readMessageVersion)
+                            discussionSummaries[updated.id] = receipt
+                        }
+                    } else {
+                        discussionSummaries[updated.id] = updated
+                    }
+                    for session in sessions.values where session.saved.conversationId == updated.id {
+                        session.applyResolutionReceipt(updated)
+                    }
+                }
+                activityDidChange()
+                failure = nil
+            } catch {
+                failure = "Discussions were not resolved: \(WorkbenchErrorPresentation.describe(error))"
+            }
+        }
+        resolutionTasks[specificationID] = task
+        await task.value
     }
 
     /// Refreshes only immutable/current anchor metadata for loaded inline sessions.
@@ -225,6 +293,28 @@ final class ConversationWorkspace: ObservableObject {
     func summary(for conversationID: String?) -> Conversation? {
         guard let conversationID else { return nil }
         return discussionSummaries[conversationID]
+    }
+
+    /// Sorts posted discussions by core-owned message order while retaining new composers
+    /// above them and preserving stable ties. Selection and transcript state use draft IDs.
+    private func reorderDiscussions(specificationID: String) {
+        let ids = draftIDs[specificationID] ?? []
+        let ordered = ids.enumerated().sorted { left, right in
+            guard let lhs = sessions[left.element], let rhs = sessions[right.element] else {
+                return left.offset < right.offset
+            }
+            let leftUnposted = lhs.saved.conversationId == nil
+            let rightUnposted = rhs.saved.conversationId == nil
+            if leftUnposted != rightUnposted { return leftUnposted }
+            let leftActivity = summary(for: lhs.saved.conversationId)?.latestMessageOrdinal
+            let rightActivity = summary(for: rhs.saved.conversationId)?.latestMessageOrdinal
+            if leftActivity != rightActivity {
+                if let leftActivity, let rightActivity { return leftActivity > rightActivity }
+                return leftActivity != nil
+            }
+            return left.offset < right.offset
+        }.map(\.element)
+        if ordered != ids { draftIDs[specificationID] = ordered }
     }
 
     /// Selects one retained composer then acknowledges only its observed message version as read.
@@ -412,7 +502,6 @@ final class ConversationWorkspace: ObservableObject {
         loadGenerations[specificationID, default: 0] &+= 1
         discussionLoadGenerations[specificationID, default: 0] &+= 1
         loadedSpecifications.remove(specificationID)
-        draftCursors.removeValue(forKey: specificationID)
         hasMoreDrafts[specificationID] = false
         for id in deletedIDs {
             sessions[id]?.completeDeletion()
@@ -438,6 +527,7 @@ final class ConversationWorkspace: ObservableObject {
             do {
                 let draft = try await create()
                 let session = makeSession(draft)
+                if session.composerMode != newDiscussionMode { session.composerMode = newDiscussionMode }
                 if isClosing || suspendedSpecifications.contains(specificationID) { session.beginClosing() }
                 sessions[draft.id] = session
                 draftIDs[specificationID, default: []].insert(draft.id, at: 0)
@@ -486,7 +576,18 @@ final class ConversationWorkspace: ObservableObject {
     private func makeSession(_ draft: Draft) -> ConversationSession {
         let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: agentSettings,
                                           sourceDidChange: sourceDidChange)
-        session.activityDidChange = { [weak self] in self?.activityDidChange() }
+        session.composerModeDidChange = { [weak self] mode in
+            self?.newDiscussionMode = mode
+        }
+        session.conversationDidChange = { [weak self] updated in
+            guard let self else { return }
+            let previous = self.discussionSummaries[updated.id]
+            self.discussionSummaries[updated.id] = updated
+            self.reorderDiscussions(specificationID: updated.specificationId)
+            if previous?.messageVersion != updated.messageVersion || previous?.resolutionVersion != updated.resolutionVersion {
+                self.activityDidChange()
+            }
+        }
         session.openReference = { [weak self] specificationID, reference in
             guard let self else { throw CancellationError() }
             try await self.openReference(specificationID, reference)
@@ -495,6 +596,9 @@ final class ConversationWorkspace: ObservableObject {
             guard let self, let session else { return }
             Task { @MainActor in
                 await session.loadMessages(after: session.pageAfter)
+                if let proposal = outcome.proposal, proposal.status == .accepted {
+                    self.sourceDidChange(proposal.specificationId, Set(proposal.affectedPaths))
+                }
                 if let updated = session.conversation {
                     self.discussionSummaries[updated.id] = updated
                 }
