@@ -1,0 +1,364 @@
+//! Measures app-owned storage and removes disposable files without deleting durable domain records.
+//! SQLite admission fences and OS leases protect provider work across workbench instances.
+use crate::{Cancellation, Workbench, WorkbenchError, agent::AgentRun, storage::Store};
+use rusqlite::{OptionalExtension, TransactionBehavior};
+use std::fs::{File, OpenOptions};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+
+const TEMPORARY_DIRECTORIES: [&str; 3] = ["agent-setup", "skill-discovery", "prompt-refinements"];
+
+/// Finite storage groups; only run working files and provider temporary files are disposable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StorageCategory {
+    AgentRuns,
+    TemporaryFiles,
+    SavedHistory,
+    Database,
+    Worktrees,
+    Other,
+}
+
+/// Summed file lengths in one group, including the subset eligible for explicit cleanup.
+#[derive(Clone, Debug)]
+pub struct StorageUsageRow {
+    pub category: StorageCategory,
+    pub bytes: u64,
+    pub reclaimable_bytes: u64,
+    pub removable_items: u64,
+    pub retained_items: u64,
+}
+
+/// A bounded point-in-time inventory; new activity may reduce eligibility before cleanup begins.
+#[derive(Clone, Debug)]
+pub struct StorageUsage {
+    pub rows: Vec<StorageUsageRow>,
+    pub total_bytes: u64,
+    pub reclaimable_bytes: u64,
+    pub temporary_files_busy: bool,
+}
+
+/// Confirmed removed file lengths and an independently refreshed inventory after cleanup.
+#[derive(Clone, Debug)]
+pub struct StorageCleanupResult {
+    pub removed_bytes: u64,
+    pub removed_items: u64,
+    pub usage: StorageUsage,
+}
+
+/// Held by metadata discovery and refinement until their providers and scratch users have stopped.
+/// The stable lock file lives outside disposable directories and is never unlinked.
+pub(crate) struct TemporaryFilesLease {
+    _file: File,
+}
+impl TemporaryFilesLease {
+    fn acquire(directory: &Path, exclusive: bool) -> Result<Option<Self>, WorkbenchError> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(directory.join("temporary-files.lock"))?;
+        if !file.metadata()?.is_file() {
+            return Err(WorkbenchError::RecoveryRequired(
+                "The temporary storage lease is not a regular file.".into(),
+            ));
+        }
+        let mode = if exclusive {
+            libc::LOCK_EX
+        } else {
+            libc::LOCK_SH
+        };
+        // SAFETY: this guard owns the live descriptor throughout the advisory lock's lifetime.
+        // Closing the descriptor releases the lock; O_CLOEXEC prevents provider inheritance.
+        if unsafe { libc::flock(file.as_raw_fd(), mode | libc::LOCK_NB) } != 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::WouldBlock {
+                return Ok(None);
+            }
+            return Err(error.into());
+        }
+        Ok(Some(Self { _file: file }))
+    }
+}
+
+impl Workbench {
+    pub(crate) fn temporary_files_lease(&self) -> Result<TemporaryFilesLease, WorkbenchError> {
+        TemporaryFilesLease::acquire(&self.state()?.store.directory, false)?.ok_or_else(|| {
+            WorkbenchError::Conflict(
+                "Temporary storage is being cleared. Try again afterward.".into(),
+            )
+        })
+    }
+
+    /// Measures only the selected data directory, without following links or scanning project source.
+    pub fn storage_usage(
+        &self,
+        cancellation: &Cancellation,
+    ) -> Result<StorageUsage, WorkbenchError> {
+        let state = self.state()?;
+        let temporary = TemporaryFilesLease::acquire(&state.store.directory, true)?;
+        inventory(&state.store, temporary.is_some(), cancellation).map(|(usage, _)| usage)
+    }
+
+    /// Removes terminal/orphan run directories and idle provider scratch. Active leases and records
+    /// remain protected. No discussion, run record, proposal, object, setting or worktree is deleted.
+    /// Missing files are legitimate after cleanup. A partial IO failure is reported; retry is safe.
+    pub fn clear_temporary_storage(
+        &self,
+        cancellation: &Cancellation,
+    ) -> Result<StorageCleanupResult, WorkbenchError> {
+        let state = self.state()?;
+        let temporary = TemporaryFilesLease::acquire(&state.store.directory, true)?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            TransactionBehavior::Immediate,
+        )?;
+        let (_, candidates) = inventory(&state.store, temporary.is_some(), cancellation)?;
+        let mut removed_bytes = 0;
+        let mut removed_items = 0;
+        for candidate in candidates {
+            cancellation.check()?;
+            // Inventory retains every run lease until deletion is finished. The writer transaction
+            // prevents a new admission or proposal publication from crossing this checked boundary.
+            remove_directory(&candidate.path).map_err(|error| {
+                WorkbenchError::Storage(format!(
+                    "Cleanup stopped after removing {removed_items} items ({removed_bytes} bytes): {error}. Refresh storage and retry; saved history is retained."
+                ))
+            })?;
+            removed_bytes += candidate.bytes;
+            removed_items += 1;
+        }
+        transaction.commit()?;
+        let (usage, _) = inventory(&state.store, temporary.is_some(), cancellation)?;
+        Ok(StorageCleanupResult {
+            removed_bytes,
+            removed_items,
+            usage,
+        })
+    }
+}
+
+/// A removable directory remains owned through the OS lease until the candidate is dropped.
+struct Candidate {
+    path: PathBuf,
+    bytes: u64,
+    _run_lease: Option<crate::agent::RunLease>,
+}
+
+fn inventory(
+    store: &Store,
+    temporary_available: bool,
+    cancellation: &Cancellation,
+) -> Result<(StorageUsage, Vec<Candidate>), WorkbenchError> {
+    let mut rows: Vec<_> = [
+        StorageCategory::AgentRuns,
+        StorageCategory::TemporaryFiles,
+        StorageCategory::SavedHistory,
+        StorageCategory::Database,
+        StorageCategory::Worktrees,
+        StorageCategory::Other,
+    ]
+    .into_iter()
+    .map(|category| StorageUsageRow {
+        category,
+        bytes: 0,
+        reclaimable_bytes: 0,
+        removable_items: 0,
+        retained_items: 0,
+    })
+    .collect();
+    let mut candidates = Vec::new();
+    let mut remaining_entries = 250_000;
+    for entry in std::fs::read_dir(&store.directory)? {
+        cancellation.check()?;
+        let entry = entry?;
+        let path = entry.path();
+        let name = entry.file_name();
+        let name = name.to_str();
+        let index = match name {
+            Some("agent-runs") => 0,
+            Some(name) if TEMPORARY_DIRECTORIES.contains(&name) => 1,
+            Some("objects") => 2,
+            Some("workbench.sqlite" | "workbench.sqlite-wal" | "workbench.sqlite-shm") => 3,
+            Some("worktrees") => 4,
+            _ => 5,
+        };
+        let row = &mut rows[index];
+        if index == 0 {
+            require_directory(&path)?;
+            for run_entry in std::fs::read_dir(&path)? {
+                cancellation.check()?;
+                let run_entry = run_entry?;
+                let run_path = run_entry.path();
+                let bytes = measure(&run_path, 0, &mut remaining_entries, cancellation)?;
+                row.bytes += bytes;
+                let id = run_entry.file_name();
+                let lease = match id.to_str() {
+                    Some(id)
+                        if uuid::Uuid::parse_str(id).is_ok() && run_entry.file_type()?.is_dir() =>
+                    {
+                        removable_run_lease(store, id)?
+                    }
+                    _ => None,
+                };
+                if let Some(lease) = lease {
+                    row.reclaimable_bytes += bytes;
+                    row.removable_items += 1;
+                    candidates.push(Candidate {
+                        path: run_path,
+                        bytes,
+                        _run_lease: Some(lease),
+                    });
+                } else {
+                    row.retained_items += 1;
+                }
+            }
+        } else {
+            let bytes = measure(&path, 0, &mut remaining_entries, cancellation)?;
+            row.bytes += bytes;
+            if index == 1 && temporary_available {
+                require_directory(&path)?;
+                row.reclaimable_bytes += bytes;
+                row.removable_items += 1;
+                candidates.push(Candidate {
+                    path,
+                    bytes,
+                    _run_lease: None,
+                });
+            } else {
+                row.retained_items += 1;
+            }
+        }
+    }
+    Ok((
+        StorageUsage {
+            total_bytes: rows.iter().map(|row| row.bytes).sum(),
+            reclaimable_bytes: rows.iter().map(|row| row.reclaimable_bytes).sum(),
+            rows,
+            temporary_files_busy: !temporary_available,
+        },
+        candidates,
+    ))
+}
+
+fn removable_run_lease(
+    store: &Store,
+    id: &str,
+) -> Result<Option<crate::agent::RunLease>, WorkbenchError> {
+    let snapshot: Option<String> = store
+        .connection
+        .query_row("SELECT snapshot FROM agent_runs WHERE id=?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    if let Some(snapshot) = snapshot {
+        let run: AgentRun = serde_json::from_str(&snapshot)?;
+        if run.run_id != id {
+            return Err(WorkbenchError::RecoveryRequired(
+                "Run storage identity differs from its record.".into(),
+            ));
+        }
+        if run.status.is_active() {
+            return Ok(None);
+        }
+    }
+    let reserved: bool = store.connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE run_id=?1)",
+        [id],
+        |row| row.get(0),
+    )?;
+    if reserved {
+        return Ok(None);
+    }
+    crate::agent::RunLease::acquire(&store.directory, id)
+}
+
+fn require_directory(path: &Path) -> Result<(), WorkbenchError> {
+    if !std::fs::symlink_metadata(path)?.is_dir() {
+        return Err(WorkbenchError::RecoveryRequired(
+            "A managed storage directory was replaced by a link or another file type. Cleanup was refused.".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn remove_directory(path: &Path) -> Result<(), WorkbenchError> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+        Ok(_) => require_directory(path)?,
+    }
+    // Rust's Unix remove_dir_all does not follow symlinks, including links inside scratch.
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+fn measure(
+    path: &Path,
+    depth: usize,
+    remaining: &mut usize,
+    cancellation: &Cancellation,
+) -> Result<u64, WorkbenchError> {
+    let file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                || error.raw_os_error() == Some(libc::ELOOP) =>
+        {
+            return Ok(0);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    measure_opened(&file, depth, remaining, cancellation)
+}
+
+fn measure_opened(
+    file: &File,
+    depth: usize,
+    remaining: &mut usize,
+    cancellation: &Cancellation,
+) -> Result<u64, WorkbenchError> {
+    cancellation.check()?;
+    if depth > 128 || *remaining == 0 {
+        return Err(WorkbenchError::Limit(
+            "Storage inventory exceeds 250,000 entries or 128 directory levels.".into(),
+        ));
+    }
+    *remaining -= 1;
+    let metadata = file.metadata()?;
+    if metadata.is_file() {
+        return Ok(metadata.len());
+    }
+    if !metadata.is_dir() {
+        return Ok(0);
+    }
+    let mut bytes: u64 = 0;
+    for name in crate::files::names_with_cancellation(file, cancellation)? {
+        let child = match crate::files::open_child(file, &name, false) {
+            Ok(child) => child,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    || error.raw_os_error() == Some(libc::ELOOP) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let size = measure_opened(&child, depth + 1, remaining, cancellation)?;
+        bytes = bytes
+            .checked_add(size)
+            .ok_or_else(|| WorkbenchError::Limit("Storage size overflow.".into()))?;
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests;

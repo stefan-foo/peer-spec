@@ -23,12 +23,18 @@ final class AgentSettings: ObservableObject {
     @Published var executablePath = ""
     @Published var defaultModelID = ""
     @Published var defaultReasoningEffort = ""
+    @Published var diagramRepairModelID = ""
+    @Published var diagramRepairReasoningEffort = ""
     @Published var modelID = ""
     @Published var reasoningEffort = ""
     @Published var mcpServersEnabled = true
     @Published var pluginsEnabled = true
     @Published var skillsEnabled = true
     @Published var debugDiagnostics = false
+    @Published private(set) var automaticallyApplyEdits = false
+    @Published private(set) var editPreferencesLoaded = false
+    @Published private(set) var isSavingEditPreferences = false
+    @Published private(set) var editPreferencesFailure: String?
     @Published var failure: String?
 
     init(workbench: Workbench) { self.workbench = workbench }
@@ -43,9 +49,21 @@ final class AgentSettings: ObservableObject {
     /// Restores local selections before startup discovery contacts Codex for model metadata.
     func loadConfiguration() async {
         do {
+            automaticallyApplyEdits = try await workbench.agentEditPreferences().automaticallyApply
+            editPreferencesLoaded = true
+            editPreferencesFailure = nil
+        } catch { editPreferencesFailure = WorkbenchErrorPresentation.describe(error) }
+        do {
             let defaults = try await workbench.inlineChatDefaults()
             defaultModelID = defaults?.model ?? ""
             defaultReasoningEffort = defaults?.reasoningEffort ?? ""
+            do {
+                let repair = try await workbench.diagramRepairDefaults()
+                diagramRepairModelID = repair?.model ?? ""
+                diagramRepairReasoningEffort = repair?.reasoningEffort ?? ""
+            } catch {
+                failure = "Diagram repair settings: \(WorkbenchErrorPresentation.describe(error))"
+            }
             let configuration = try await workbench.agentConfiguration()
             guard setup == nil, !isDiscovering, modelID.isEmpty, let configuration else { return }
             executablePath = configuration.executablePath
@@ -58,6 +76,18 @@ final class AgentSettings: ObservableObject {
         } catch {
             failure = WorkbenchErrorPresentation.describe(error)
         }
+    }
+
+    /// Publishes approval only after its independent personal settings file has been saved.
+    func saveAutomaticEditApproval(_ enabled: Bool) async {
+        guard editPreferencesLoaded, !isSavingEditPreferences else { return }
+        isSavingEditPreferences = true
+        defer { isSavingEditPreferences = false }
+        do {
+            try await workbench.saveAgentEditPreferences(preferences: AgentEditPreferences(automaticallyApply: enabled))
+            automaticallyApplyEdits = enabled
+            editPreferencesFailure = nil
+        } catch { editPreferencesFailure = WorkbenchErrorPresentation.describe(error) }
     }
 
     var selectedModel: AgentModel? { setup?.models.first { $0.id == modelID } }
@@ -116,6 +146,36 @@ final class AgentSettings: ObservableObject {
         defaultModelID = id
         if !defaultSupportedEfforts.contains(defaultReasoningEffort) {
             defaultReasoningEffort = setup?.models.first { $0.id == id }?.defaultReasoningEffort ?? ""
+        }
+    }
+
+    var diagramRepairEfforts: [String] {
+        setup?.models.first { $0.id == diagramRepairModelID }?.reasoningEfforts ?? []
+    }
+
+    func selectDiagramRepairModel(_ id: String) {
+        diagramRepairModelID = id
+        if !diagramRepairEfforts.contains(diagramRepairReasoningEffort) {
+            diagramRepairReasoningEffort = setup?.models.first { $0.id == id }?.defaultReasoningEffort ?? ""
+        }
+    }
+
+    var canSaveDiagramRepairSettings: Bool {
+        diagramRepairEfforts.contains(diagramRepairReasoningEffort) && !isDiscovering && !isConfiguring
+    }
+
+    /// Returns success only after the local write completes; rejected or failed saves retain the draft and report failure.
+    func saveDiagramRepairSettings() async -> Bool {
+        guard canSaveDiagramRepairSettings else { return false }
+        do {
+            try await workbench.saveDiagramRepairDefaults(defaults: InlineChatDefaults(
+                model: diagramRepairModelID, reasoningEffort: diagramRepairReasoningEffort
+            ))
+            failure = nil
+            return true
+        } catch {
+            failure = WorkbenchErrorPresentation.describe(error)
+            return false
         }
     }
 
@@ -203,7 +263,7 @@ final class AgentRunPresentation: ObservableObject {
             observedRunIDs.formUnion(runs.filter { $0.status.isActive }.map(\.runId))
             failure = nil
             ensurePolling()
-            if let latestRun, latestRun.status == .completed {
+            if let latestRun, latestRun.status == .completed || latestRun.status == .failed {
                 await loadActionOutcome(for: latestRun)
             }
         } catch {
@@ -356,9 +416,9 @@ final class AgentRunPresentation: ObservableObject {
         }
     }
 
-    /// Reads only the result published by this completed run; it never substitutes the conversation's latest proposal.
+    /// Reads this run's published evidence, including an answer retained after automatic application failed.
     private func loadActionOutcome(for run: AgentRun) async {
-        guard run.status == .completed else { return }
+        guard run.status == .completed || run.status == .failed else { return }
         do {
             let action = try await workbench.agentAction(runId: run.runId)
             let proposal = action.intent == .requestEdit

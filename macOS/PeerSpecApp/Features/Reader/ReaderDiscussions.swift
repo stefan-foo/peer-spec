@@ -21,6 +21,38 @@ struct SourceRevealRequest: Equatable {
 
 /// Coordinates reader intents with the shared discussion workspace; Rust verifies all source evidence.
 extension WorkbenchViewModel {
+    /// Opens the shared rail editor only for an attachment verified against the currently displayed source.
+    /// Opening preserves the reading position; only an explicit reveal request scrolls to its passage.
+    /// A repeated plain activation can dismiss the rail editor; explicit reveal always opens it.
+    func openInlineChatRailDiscussion(_ draftID: String, snapshot: DocumentSnapshot,
+                                      reveal: Bool = false, toggleIfOpen: Bool = false) {
+        guard selectedSpecification?.id == snapshot.specificationId,
+              selectedDocumentPath == snapshot.relativePath,
+              documentSnapshot?.revision == snapshot.revision,
+              let session = conversations?.sessions[draftID],
+              session.saved.scope == .inline,
+              session.saved.specificationId == snapshot.specificationId,
+              let anchor = session.anchor,
+              case let .attached(path, revision, start, end) = anchor.attachment,
+              path == snapshot.relativePath, revision == snapshot.revision,
+              start < end, end <= UInt64(snapshot.source.utf8.count) else { return }
+        if toggleIfOpen && !reveal && inlineChatRailDiscussionID == draftID && focusedDiscussionID == draftID {
+            dismissFocusedDiscussion()
+            return
+        }
+        inlineChatRailDiscussionID = draftID
+        isInlineChatRailExpanded = true
+        discussionRevealID = nil
+        focusDiscussion(specificationID: snapshot.specificationId, draftID: draftID)
+        guard reveal else { return }
+        if readerMode == .read {
+            discussionRevealID = UUID()
+        } else {
+            sourceReveal = SourceRevealRequest(relativePath: path, revision: revision,
+                                              startUtf8: start, endUtf8: end)
+        }
+    }
+
     /// The discussion browser navigates to the existing source thread instead of duplicating its editor.
     /// Unattached threads stay in the browser so their original evidence and reattachment remain accessible.
     func openInlineDiscussion(_ session: ConversationSession) async {
@@ -85,6 +117,68 @@ extension WorkbenchViewModel {
             } catch {
                 guard generation == documentGeneration, !Task.isCancelled else { return }
                 alert = WorkbenchAlert(title: "Selection Unavailable", message: error.localizedDescription)
+            }
+        }
+    }
+
+    /// Validates the failed block against the current saved diagram before starting a reviewed agent request.
+    func repairRenderedDiagram(snapshot: DocumentSnapshot, span: UInt32, error: String, generation: UInt64) {
+        guard generation == documentGeneration, !isStartingInlineDiscussion,
+              discussionToReattach == nil, let workbench, let conversations else { return }
+        let repairKey = DiagramRepairKey(
+            document: DocumentKey(specificationID: snapshot.specificationId, relativePath: snapshot.relativePath),
+            revision: snapshot.revision, span: span
+        )
+        if let draftID = diagramRepairDrafts[repairKey], conversations.sessions[draftID] != nil {
+            focusDiscussion(specificationID: snapshot.specificationId, draftID: draftID)
+            return
+        }
+        diagramRepairDrafts.removeValue(forKey: repairKey)
+        isStartingInlineDiscussion = true
+        Task {
+            defer { isStartingInlineDiscussion = false }
+            do {
+                guard let model = try await workbench.diagramRepairDefaults() else {
+                    alert = WorkbenchAlert(title: "Choose a diagram repair model",
+                                           message: "Set the model and reasoning in Settings → Diagram repair, then try again.")
+                    return
+                }
+                guard conversations.agentSettings.canAsk(selection: model) else {
+                    alert = WorkbenchAlert(title: "Diagram repair model unavailable",
+                                           message: "Refresh models or choose an available model in Settings → Diagram repair.")
+                    return
+                }
+                let selection = RenderedSelection(startSpan: span, startOffset: 0, endSpan: span, endOffset: 0)
+                let source = try await workbench.resolveRenderedSelection(
+                    specificationId: snapshot.specificationId, relativePath: snapshot.relativePath,
+                    expectedRevision: snapshot.revision, selection: selection
+                )
+                guard source.kind == .diagram,
+                      generation == documentGeneration,
+                      selectedDocumentPath == snapshot.relativePath,
+                      selectedSpecification?.id == snapshot.specificationId,
+                      let start = Int(exactly: source.startUtf16),
+                      let end = Int(exactly: source.endUtf16), end > start else { return }
+                let range = NSRange(location: start, length: end - start)
+                guard let draftID = await conversations.newDiscussion(snapshot: snapshot, range: range,
+                                                                      kind: .wholeDiagram),
+                      let session = conversations.sessions[draftID] else {
+                    alert = WorkbenchAlert(title: "Diagram repair unavailable",
+                                           message: conversations.failure ?? "The diagram discussion could not be created.")
+                    return
+                }
+                guard generation == documentGeneration else { return }
+                diagramRepairDrafts[repairKey] = draftID
+                focusDiscussion(specificationID: snapshot.specificationId, draftID: draftID)
+                guard session.requestDiagramRepair(error: error, model: model) else {
+                    alert = WorkbenchAlert(title: "Diagram repair unavailable",
+                                           message: "The agent request could not start. Your diagram discussion is still available.")
+                    return
+                }
+            } catch {
+                guard generation == documentGeneration, !Task.isCancelled else { return }
+                alert = WorkbenchAlert(title: "Diagram repair unavailable",
+                                       message: WorkbenchErrorPresentation.describe(error))
             }
         }
     }

@@ -10,16 +10,19 @@ pub enum DiscussionComposerMode {
     Agent,
 }
 
-/// Per-discussion model/effort and mode, independent of provider defaults and message versions.
+/// Per-discussion model, effort, mode and edit approval, independent of message versions.
 #[derive(uniffi::Record)]
 pub struct ComposerPreferences {
     pub mode: DiscussionComposerMode,
     pub model: Option<crate::preferences::InlineChatDefaults>,
+    /// None inherits app settings; true/false is a retained session override.
+    pub automatically_apply_edits: Option<bool>,
 }
 
 impl From<core::ComposerPreferences> for ComposerPreferences {
     fn from(value: core::ComposerPreferences) -> Self {
         Self {
+            automatically_apply_edits: value.automatically_apply_edits,
             mode: match value.mode {
                 core::DiscussionComposerMode::Comment => DiscussionComposerMode::Comment,
                 core::DiscussionComposerMode::Ask => DiscussionComposerMode::Ask,
@@ -47,6 +50,7 @@ impl Workbench {
             Ok(inner.save_composer_preferences(
                 &draft_id,
                 core::ComposerPreferences {
+                    automatically_apply_edits: preferences.automatically_apply_edits,
                     mode: match preferences.mode {
                         DiscussionComposerMode::Comment => core::DiscussionComposerMode::Comment,
                         DiscussionComposerMode::Ask => core::DiscussionComposerMode::Ask,
@@ -174,6 +178,8 @@ pub struct Conversation {
     pub message_version: i64,
     pub resolution_version: i64,
     pub resolved: bool,
+    /// Global committed message order, independent of read and resolution changes.
+    pub latest_message_ordinal: Option<i64>,
 }
 impl From<core::Conversation> for Conversation {
     fn from(value: core::Conversation) -> Self {
@@ -187,6 +193,24 @@ impl From<core::Conversation> for Conversation {
             message_version: value.message_version,
             resolution_version: value.resolution_version,
             resolved: value.resolved,
+            latest_message_ordinal: value.latest_message_ordinal,
+        }
+    }
+}
+
+/// The observed concurrency tokens for one bulk-resolution target.
+#[derive(uniffi::Record)]
+pub struct ResolutionTarget {
+    pub conversation_id: String,
+    pub message_version: i64,
+    pub resolution_version: i64,
+}
+impl From<ResolutionTarget> for core::ResolutionTarget {
+    fn from(value: ResolutionTarget) -> Self {
+        Self {
+            conversation_id: value.conversation_id,
+            message_version: value.message_version,
+            resolution_version: value.resolution_version,
         }
     }
 }
@@ -410,6 +434,22 @@ impl Workbench {
         .await?;
         Ok(result.into_iter().map(Into::into).collect())
     }
+    /// Atomically resolves the observed posted discussions in one specification and scope.
+    pub async fn resolve_discussions(
+        &self,
+        specification_id: String,
+        scope: DiscussionScope,
+        targets: Vec<ResolutionTarget>,
+    ) -> Result<Vec<Conversation>, WorkbenchError> {
+        let inner = self.inner.clone();
+        let result = dispatch(Cancellation::new(), move |_| {
+            let targets = targets.into_iter().map(Into::into).collect::<Vec<_>>();
+            Ok(inner.resolve_discussions(&specification_id, scope.into(), &targets)?)
+        })?
+        .await?;
+        Ok(result.into_iter().map(Into::into).collect())
+    }
+
     pub async fn set_conversation_resolved(
         &self,
         conversation_id: String,

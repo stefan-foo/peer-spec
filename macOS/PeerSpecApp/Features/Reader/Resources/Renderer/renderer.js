@@ -16,11 +16,13 @@
   let appearanceGeneration = 0;
   let diagramSources = new WeakMap();
   let renderedMarkup = null;
+  let renderedSourceBlocks = [];
   let sourceGeneration = "";
   let placementSequence = 0;
   let renderedDiscussionMarkers = {};
   const discussionMarkerGroups = new WeakMap();
   let focusedDiscussionMarkerID = null;
+  let reservesDiscussionScrollSpace = true;
   let restingDiscussionPadding = 0;
   let placementAnimationFrame = null;
   let inlineSlotDefinitions = [];
@@ -112,7 +114,26 @@
     const container = document.createElement("aside");
     container.className = className;
     container.setAttribute("role", "note");
-    bindDiagramSelection(container, code.parentElement.getAttribute("data-ps-source"));
+    const sourceID = code.parentElement.getAttribute("data-ps-source");
+    bindDiagramSelection(container, sourceID);
+    if (className === "diagram-error" && /^[0-9]{1,5}$/.test(sourceID || "")
+        && !code.closest(".peer-spec-inline-slot")) {
+      const repair = document.createElement("button");
+      repair.type = "button";
+      repair.className = "diagram-repair-control";
+      repair.setAttribute("aria-label", "Fix diagram with agent");
+      repair.title = "Fix diagram with agent";
+      repair.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a5 5 0 0 0-6.4 6.4l-5.8 5.8a2 2 0 0 0 2.8 2.8l5.8-5.8a5 5 0 0 0 6.4-6.4l-3.2 3.2-2.6-2.6z"/></svg>';
+      repair.addEventListener("click", event => {
+        event.stopPropagation();
+        window.webkit?.messageHandlers?.repairDiagram?.postMessage({
+          generation: sourceGeneration,
+          sourceSpan: Number(sourceID),
+          error: message.slice(0, 1024)
+        });
+      });
+      container.appendChild(repair);
+    }
     const explanation = document.createElement("p");
     explanation.textContent = message;
     const source = document.createElement("pre");
@@ -158,7 +179,7 @@
     }
   }
 
-  async function renderDiagram(code, index, generation, diagramID) {
+  async function renderDiagram(code, index, generation, diagramID, pendingViewports) {
     const definition = code.textContent;
     if (definition.length > maximumDiagramCharacters) {
       replaceWithLimitation(code, "This Mermaid diagram exceeds the 100,000 character renderer limit.", "diagram-limit");
@@ -182,7 +203,9 @@
       container.dataset.peerSpecAppearance = result.appearance;
       diagramSources.set(container, definition);
       code.parentElement.replaceWith(container);
-      if (!window.peerSpecDiagramViewports.install(container, diagramID, definition, sourceGeneration)) {
+      if (pendingViewports) {
+        pendingViewports.push({ container, diagramID, definition });
+      } else if (!window.peerSpecDiagramViewports.install(container, diagramID, definition, sourceGeneration)) {
         container.title = "Diagram zoom is unavailable because its rendered dimensions are missing.";
       }
     } catch (error) {
@@ -197,7 +220,7 @@
     }
   }
 
-  async function renderDiagramsIn(root, generation) {
+  async function renderDiagramsIn(root, generation, pendingViewports) {
     const diagrams = Array.from(root.querySelectorAll("pre > code.language-mermaid"));
     for (let index = 0; index < diagrams.length; index += 1) {
       if (generation !== renderGeneration) {
@@ -211,73 +234,115 @@
         );
         continue;
       }
-      const owner = root === documentRoot ? "document" : `slot:${root.dataset.peerSpecInlineSlotId}`;
-      await renderDiagram(diagrams[index], index, generation, `${owner}:${index}`);
+      const owner = root === documentRoot || pendingViewports ? "document" : `slot:${root.dataset.peerSpecInlineSlotId}`;
+      await renderDiagram(diagrams[index], index, generation, `${owner}:${index}`, pendingViewports);
     }
   }
 
-  async function renderDiagrams(generation) {
-    await renderDiagramsIn(documentRoot, generation);
-  }
-
-  function highlightSwift() {
+  function highlightSwift(root) {
     if (typeof hljs === "undefined") {
       return;
     }
-    documentRoot.querySelectorAll("pre > code.language-swift").forEach(function (code) {
+    root.querySelectorAll("pre > code.language-swift").forEach(function (code) {
       hljs.highlightElement(code);
     });
   }
 
-  window.peerSpecRender = async function (markup, generationID, discussionMarkers) {
+  // These keys describe presentation only. Native source maps remain the authority for actions.
+  function readingBlockKey(block) {
+    const copy = block.cloneNode(true);
+    copy.removeAttribute("data-ps-source");
+    copy.querySelectorAll("[data-ps-source]").forEach(node => node.removeAttribute("data-ps-source"));
+    return copy.outerHTML;
+  }
+
+  function captureRefreshPosition() {
+    const blocks = renderedSourceBlocks.map(block => ({
+      key: block.key, top: block.node.getBoundingClientRect().top,
+      bottom: block.node.getBoundingClientRect().bottom
+    }));
+    // Prefer the visible passage, then the next unchanged block, then a preceding block.
+    const following = blocks.filter(block => block.bottom > 0);
+    const preceding = blocks.filter(block => block.bottom <= 0).reverse();
+    const counts = new Map();
+    blocks.forEach(block => counts.set(block.key, (counts.get(block.key) || 0) + 1));
+    return { x: window.scrollX, y: window.scrollY,
+      blocks: following.concat(preceding).filter(block => counts.get(block.key) === 1) };
+  }
+
+  function restoreRefreshPosition(position) {
+    const matches = new Map();
+    renderedSourceBlocks.forEach(block => {
+      const entries = matches.get(block.key) || [];
+      entries.push(block.node);
+      matches.set(block.key, entries);
+    });
+    for (const block of position.blocks) {
+      const nodes = matches.get(block.key);
+      if (nodes?.length !== 1) continue;
+      window.scrollTo(position.x, window.scrollY + nodes[0].getBoundingClientRect().top - block.top);
+      return;
+    }
+    window.scrollTo(position.x, position.y);
+  }
+
+  window.peerSpecRender = async function (markup, generationID, discussionMarkers, preservePosition = false, savedPosition = null) {
     stopSelectionScroll();
-    const retainedView = String(markup) === renderedMarkup && String(generationID) === sourceGeneration
-      ? captureReadingState() : null;
-    if (generationID !== undefined) {
-      const nextSourceGeneration = String(generationID);
-      if (nextSourceGeneration !== sourceGeneration && inlineSlotsGeneration !== nextSourceGeneration) {
-        inlineSlotDefinitions = [];
-        inlineSlotsGeneration = "";
-      }
-      if (nextSourceGeneration !== sourceGeneration) {
-        discussionCreationEnabled = false;
-        discussionCreationGeneration = "";
-      }
-      sourceGeneration = nextSourceGeneration;
-    }
-    window.peerSpecDiagramViewports.beginGeneration(sourceGeneration);
-    if (discussionMarkers !== undefined) {
-      const suppliedMarkers = discussionMarkers && typeof discussionMarkers === "object" && !Array.isArray(discussionMarkers)
-        ? Object.entries(discussionMarkers)
-        : [];
-      Object.keys(renderedDiscussionMarkers).forEach(key => delete renderedDiscussionMarkers[key]);
-      suppliedMarkers.forEach(([markerID, sourceID]) => {
-        renderedDiscussionMarkers[markerID] = sourceID;
-      });
-    }
-    renderedMarkup = String(markup);
-    diagramSources = new WeakMap();
-    renderGeneration += 1;
-    const generation = renderGeneration;
-    configureMermaid();
-    const cleanMarkup = sanitizeDocument(renderedMarkup);
-    documentRoot.innerHTML = cleanMarkup;
-    documentRoot.querySelectorAll("a").forEach(function (link) {
+    const nextMarkup = String(markup);
+    const nextSourceGeneration = generationID === undefined ? sourceGeneration : String(generationID);
+    const retainsSelection = nextMarkup === renderedMarkup && nextSourceGeneration === sourceGeneration;
+    const generation = ++renderGeneration;
+    const stage = document.createElement("div");
+    stage.innerHTML = sanitizeDocument(nextMarkup);
+    const blockKeys = Array.from(stage.children, readingBlockKey);
+    stage.querySelectorAll("a").forEach(function (link) {
       link.removeAttribute("target");
       link.removeAttribute("download");
       link.setAttribute("rel", "nofollow noreferrer");
     });
-    highlightSwift();
-    await renderDiagrams(generation);
-    installDiscussionMarkers(renderedDiscussionMarkers);
-    await synchronizeInlineSlots();
-    installDiscussionCreationControls();
-    if (generation === renderGeneration && retainedView) {
-      restoreReadingState(retainedView);
-      if (focusedDiscussionMarkerID) window.peerSpecSetFocusedDiscussion(focusedDiscussionMarkerID);
+    highlightSwift(stage);
+    const pendingViewports = [];
+    // Keep the current document visible until all bounded Mermaid work finishes.
+    await renderDiagramsIn(stage, generation, pendingViewports);
+    if (generation !== renderGeneration) return { generation, superseded: true };
+    const retainedView = retainsSelection ? captureReadingState() : null;
+    const retainedPosition = preservePosition && renderedMarkup !== null ? captureRefreshPosition() : null;
+    if (nextSourceGeneration !== sourceGeneration) {
+      if (inlineSlotsGeneration !== nextSourceGeneration) {
+        inlineSlotDefinitions = [];
+        inlineSlotsGeneration = "";
+      }
+      discussionCreationEnabled = false;
+      discussionCreationGeneration = "";
     }
-    if (generation === renderGeneration) window.peerSpecDiagramViewports.pruneDetached();
-    return { generation: generation, diagrams: documentRoot.querySelectorAll(".mermaid-diagram").length };
+    sourceGeneration = nextSourceGeneration;
+    window.peerSpecDiagramViewports.beginGeneration(sourceGeneration);
+    if (discussionMarkers !== undefined) {
+      renderedDiscussionMarkers = discussionMarkers && typeof discussionMarkers === "object" && !Array.isArray(discussionMarkers)
+        ? { ...discussionMarkers } : {};
+    }
+    renderedMarkup = nextMarkup;
+    renderedSourceBlocks = Array.from(stage.children, (node, index) => ({ node, key: blockKeys[index] }));
+    const content = document.createDocumentFragment();
+    while (stage.firstChild) content.appendChild(stage.firstChild);
+    documentRoot.replaceChildren(content);
+    pendingViewports.forEach(({ container, diagramID, definition }) => {
+      if (!window.peerSpecDiagramViewports.install(container, diagramID, definition, sourceGeneration)) {
+        container.title = "Diagram zoom is unavailable because its rendered dimensions are missing.";
+      }
+    });
+    installDiscussionMarkers(renderedDiscussionMarkers);
+    const slots = synchronizeInlineSlots();
+    installDiscussionCreationControls();
+    if (retainedView) restoreReadingState(retainedView);
+    else if (retainedPosition) restoreRefreshPosition(retainedPosition);
+    else if (savedPosition) window.scrollTo(savedPosition.x, savedPosition.y);
+    await slots;
+    if (generation !== renderGeneration) return { generation, superseded: true };
+    if (retainedView && focusedDiscussionMarkerID) window.peerSpecSetFocusedDiscussion(focusedDiscussionMarkerID);
+    window.peerSpecDiagramViewports.pruneDetached();
+    reportReaderGeometry();
+    return { generation, diagrams: documentRoot.querySelectorAll(".mermaid-diagram").length };
   };
 
   // Appearance and marker refreshes keep the same source; retain selection independently of replaced DOM nodes.
@@ -417,6 +482,7 @@
     if (inlineSlotsGeneration !== sourceGeneration || inlineSlotDefinitions.length === 0) {
       documentRoot.querySelectorAll(".peer-spec-inline-slot[data-peer-spec-inline-slot-owned=\"true\"]").forEach(slot => slot.remove());
       renderedInlineSlotMarkup.clear();
+      scheduleReaderGeometry(true);
       positionDiscussionMarkers();
       positionDiscussionCreationControls();
       scheduleInlineSlotGeometry();
@@ -477,6 +543,7 @@
     });
     await Promise.all(markupRenders);
     if (syncGeneration !== inlineSlotSyncGeneration || inlineSlotsGeneration !== sourceGeneration) return;
+    scheduleReaderGeometry(true);
     positionDiscussionMarkers();
     positionDiscussionCreationControls();
     scheduleInlineSlotGeometry();
@@ -834,6 +901,8 @@
       documentRoot.appendChild(marker);
     });
     positionDiscussionMarkers();
+    overviewBoundsDirty = true;
+    reportScrollOverview();
   }
 
   function discussionSourceElement(markerID) {
@@ -955,8 +1024,9 @@
   };
 
   // Explicit inbox/browser navigation may reveal the same thread repeatedly without refocusing the composer.
-  window.peerSpecFocusDiscussion = function (markerID, generationID, reveal) {
+  window.peerSpecFocusDiscussion = function (markerID, generationID, reveal, reserveScrollSpace = true) {
     if (String(generationID) !== sourceGeneration) return false;
+    reservesDiscussionScrollSpace = reserveScrollSpace === true;
     const focused = window.peerSpecSetFocusedDiscussion(markerID);
     if (!reveal) return true;
     if (!focused) return false;
@@ -993,7 +1063,6 @@
 
   function selectDiagram(container, sourceID) {
     clearDiagramSelection();
-    window.getSelection()?.removeAllRanges();
     container.classList.add("diagram-selected");
     container.focus();
     sendSelection(
@@ -1007,9 +1076,13 @@
     container.setAttribute("data-ps-source", sourceID);
     container.classList.add("diagram-source");
     container.tabIndex = 0;
-    container.addEventListener("click", () => selectDiagram(container, sourceID));
+    container.addEventListener("click", event => {
+      // A drag or double-click selects visible text, independently of discussion anchoring.
+      if (event.defaultPrevented || event.detail > 1 || !window.getSelection()?.isCollapsed) return;
+      selectDiagram(container, sourceID);
+    });
     container.addEventListener("keydown", event => {
-      if (event.key === "Enter" || event.key === " ") {
+      if (event.target === container && (event.key === "Enter" || event.key === " ")) {
         event.preventDefault();
         selectDiagram(container, sourceID);
       }
@@ -1112,7 +1185,7 @@
 
   // Shrink trailing space only as the reader scrolls out of it, so dismiss/delete never clamps scrollY.
   function updateDiscussionScrollSpace() {
-    if (focusedDiscussionMarkerID) {
+    if (focusedDiscussionMarkerID && reservesDiscussionScrollSpace) {
       if (!documentRoot.style.paddingBottom) {
         restingDiscussionPadding = parseFloat(getComputedStyle(documentRoot).paddingBottom);
       }
@@ -1126,16 +1199,160 @@
     documentRoot.style.paddingBottom = required > restingDiscussionPadding ? required + "px" : "";
   }
 
-  function reportReaderGeometry() {
+  let overviewScrollingEnabled = false;
+  let overviewEndSpans = {};
+  let overviewBoundsDirty = true;
+  let overviewBounds = {};
+  let overviewMarkers = {};
+  let overviewHeight = 0;
+  let lastOverviewReport = null;
+  let overviewScrollRequestID = null;
+  let readerGeometryFrame = null;
+  let readerLayoutChanged = false;
+  let readerViewportWidth = null;
+  let resizeBlocks = [];
+  let resizePosition = null;
+
+  // Cache block bounds only after layout. Ordinary scrolling finds its visible block without
+  // remeasuring source nodes; a text range keeps the same line visible when width changes.
+  function captureResizePosition() {
+    if (!overviewScrollingEnabled || !resizeBlocks.length) return null;
+    const position = { generation: sourceGeneration, x: window.scrollX, y: window.scrollY };
+    if (window.scrollY <= 1) return { ...position, edge: "top" };
+    if (document.scrollingElement.scrollHeight - window.innerHeight - window.scrollY <= 1) {
+      return { ...position, edge: "bottom" };
+    }
+    let first = 0;
+    let last = resizeBlocks.length;
+    while (first < last) {
+      const middle = (first + last) >>> 1;
+      if (resizeBlocks[middle].bottom <= window.scrollY) first = middle + 1;
+      else last = middle;
+    }
+    const block = resizeBlocks[first];
+    if (!block) return position;
+    const top = block.top - window.scrollY;
+    const range = document.caretRangeFromPoint(block.left + 2, Math.max(1, top + 2));
+    if (range && block.node.contains(range.startContainer)
+        && range.startContainer.nodeType === Node.TEXT_NODE && range.startContainer.length > 0) {
+      const offset = Math.min(range.startOffset, range.startContainer.length - 1);
+      range.setStart(range.startContainer, offset);
+      range.setEnd(range.startContainer, offset + 1);
+      const rect = range.getBoundingClientRect();
+      if (rect.height > 0) return { ...position, range, top: rect.top };
+    }
+    // Diagrams, code and gaps retain their relative visible point within the same mounted block.
+    return { ...position, node: block.node, top: Math.max(0, top),
+      fraction: Math.max(0, -top) / Math.max(1, block.bottom - block.top) };
+  }
+
+  function restoreResizePosition() {
+    const position = resizePosition;
+    if (!position || position.generation !== sourceGeneration) return;
+    let y = position.y;
+    if (position.edge === "top") y = 0;
+    else if (position.edge === "bottom") y = document.scrollingElement.scrollHeight - window.innerHeight;
+    else if (position.range?.startContainer.isConnected) {
+      y = window.scrollY + position.range.getBoundingClientRect().top - position.top;
+    } else if (position.node?.isConnected) {
+      const rect = position.node.getBoundingClientRect();
+      y = window.scrollY + rect.top + position.fraction * rect.height - position.top;
+    }
+    window.scrollTo({ left: position.x, top: y, behavior: "instant" });
+  }
+  window.peerSpecSetOverviewScrolling = function (enabled, endSpans) {
+    overviewEndSpans = endSpans || {};
+    overviewBoundsDirty = true;
+    overviewScrollingEnabled = enabled === true;
+    document.documentElement.classList.toggle("reader-overview-scrolling", overviewScrollingEnabled);
+  };
+  window.peerSpecScrollOverview = function (value, generationID, requestID = null) {
+    if (!overviewScrollingEnabled || String(generationID) !== sourceGeneration
+      || !Number.isFinite(value) || value < 0 || value > 1
+      || (requestID !== null && (typeof requestID !== "string"
+        || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(requestID)))) return false;
+    window.scrollTo({ top: value * Math.max(0, document.scrollingElement.scrollHeight - window.innerHeight),
+      left: window.scrollX, behavior: "instant" });
+    overviewScrollRequestID = requestID;
+    scheduleReaderGeometry(false);
+    return true;
+  };
+  function reportScrollOverview() {
+    const handler = window.webkit?.messageHandlers?.scrollOverview;
+    if (!overviewScrollingEnabled || !handler) return;
+    const height = document.scrollingElement.scrollHeight;
+    if (height <= 0 || window.innerHeight <= 0) return;
+    if (overviewBoundsDirty) {
+      overviewBounds = {};
+      Object.keys(renderedDiscussionMarkers).forEach(id => {
+        const element = discussionHighlightElement(discussionSourceElement(id));
+        const endElement = discussionHighlightElement(sourceElementForSpan(overviewEndSpans[id]));
+        if (!element || !endElement) return;
+        const rect = element.getBoundingClientRect();
+        const endRect = endElement.getBoundingClientRect();
+        overviewBounds[id] = { start: rect.top + window.scrollY,
+          end: Math.max(rect.bottom, endRect.bottom) + window.scrollY };
+      });
+    }
+    if (overviewBoundsDirty || overviewHeight !== height) {
+      overviewMarkers = {};
+      Object.entries(overviewBounds).forEach(([id, bounds]) => {
+        const start = Math.max(0, Math.min(1, bounds.start / height));
+        overviewMarkers[id] = { start, end: Math.max(start, Math.min(1, bounds.end / height)) };
+      });
+      overviewHeight = height;
+      overviewBoundsDirty = false;
+    }
+    const offset = Math.max(0, window.scrollY);
+    if (lastOverviewReport?.generation === sourceGeneration && lastOverviewReport.offset === offset
+        && lastOverviewReport.viewport === window.innerHeight && lastOverviewReport.height === height
+        && lastOverviewReport.requestID === overviewScrollRequestID
+        && lastOverviewReport.markers === overviewMarkers) return;
+    lastOverviewReport = { generation: sourceGeneration, offset,
+      viewport: window.innerHeight, height, markers: overviewMarkers, requestID: overviewScrollRequestID };
+    handler.postMessage(lastOverviewReport);
+  }
+
+  // Source-relative gutter positions and passage extents do not change when only the viewport scrolls.
+  // Scroll/visual-viewport bursts share one animation frame; layout changes invalidate their cache.
+  function scheduleReaderGeometry(layoutChanged) {
+    readerLayoutChanged ||= layoutChanged;
+    if (readerGeometryFrame !== null) return;
+    readerGeometryFrame = window.requestAnimationFrame(() => {
+      readerGeometryFrame = null;
+      const changed = readerLayoutChanged;
+      readerLayoutChanged = false;
+      reportReaderGeometry(changed);
+    });
+  }
+
+  function reportReaderGeometry(layoutChanged = true) {
+    if (readerViewportWidth !== null && readerViewportWidth !== window.innerWidth) {
+      restoreResizePosition();
+      layoutChanged = true;
+    }
+    readerViewportWidth = window.innerWidth;
+    if (layoutChanged) overviewBoundsDirty = true;
     updateDiscussionScrollSpace();
+    reportScrollOverview();
     window.peerSpecDiagramViewports.geometryChanged();
-    positionDiscussionMarkers();
-    positionDiscussionCreationControls();
+    if (layoutChanged) {
+      positionDiscussionMarkers();
+      positionDiscussionCreationControls();
+    }
     scheduleFocusedDiscussionPlacement();
     scheduleInlineSlotGeometry();
+    if (layoutChanged && overviewScrollingEnabled) {
+      resizeBlocks = renderedSourceBlocks.map(({ node }) => {
+        const rect = node.getBoundingClientRect();
+        return { node, left: rect.left, top: rect.top + window.scrollY, bottom: rect.bottom + window.scrollY };
+      });
+    }
+    resizePosition = captureResizePosition();
   }
 
   new ResizeObserver(() => {
+    scheduleReaderGeometry(true);
     const transcript = documentRoot.querySelector(":scope > .discussion-transcript");
     if (!transcript) return;
     window.webkit?.messageHandlers?.contentHeight?.postMessage({
@@ -1143,11 +1360,11 @@
     });
   }).observe(documentRoot);
 
-  window.addEventListener("scroll", reportReaderGeometry, { passive: true });
-  window.addEventListener("resize", reportReaderGeometry);
-  window.addEventListener("peer-spec-diagram-resize", reportReaderGeometry);
-  window.visualViewport?.addEventListener("scroll", reportReaderGeometry, { passive: true });
-  window.visualViewport?.addEventListener("resize", reportReaderGeometry);
+  window.addEventListener("scroll", () => scheduleReaderGeometry(false), { passive: true });
+  window.addEventListener("resize", () => scheduleReaderGeometry(true));
+  window.addEventListener("peer-spec-diagram-resize", () => scheduleReaderGeometry(true));
+  window.visualViewport?.addEventListener("scroll", () => scheduleReaderGeometry(false), { passive: true });
+  window.visualViewport?.addEventListener("resize", () => scheduleReaderGeometry(true));
 
   window.peerSpecRevealAnchor = function (anchor) {
     if (!/^(?:h-[0-9]+|md-[\p{L}\p{N}_-]{1,4096})$/u.test(anchor)) {

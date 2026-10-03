@@ -15,6 +15,10 @@ struct TranscriptScrollingDriver {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("spec"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         try Data("# Transcript fixture\n".utf8).write(to: root.appendingPathComponent("spec/README.md"))
+        if CommandLine.arguments.contains("--find-only") {
+            try await ConversationFindChecks.run(root: root)
+            return
+        }
         if CommandLine.arguments.contains("--ask") {
             let git = Process()
             git.executableURL = URL(fileURLWithPath: "/usr/bin/git")

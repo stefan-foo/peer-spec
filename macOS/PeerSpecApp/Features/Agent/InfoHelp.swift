@@ -21,9 +21,11 @@ struct InfoHelp: View {
         .buttonStyle(.plain)
         .accessibilityLabel(title)
         .accessibilityHint(details)
-        .onHover { isPresented = $0 }
+        // Keep the popover open when the pointer moves into its selectable explanation.
+        .onHover { if $0 { isPresented = true } }
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             Text(details).font(.callout)
+                .textSelection(.enabled)
                 .frame(width: 280, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(12)

@@ -17,6 +17,7 @@ while IFS= read -r source; do
   sources+=("$source")
 done < <(rg --files --hidden -g '!.git' -g '*.swift' -g '!PeerSpecApp.swift' "$repo_root/macOS/PeerSpecApp" | sort)
 sources+=("$repo_root/macOS/PeerSpecAppTests/ProjectLifecycleDriver.swift")
+sources+=("$repo_root/macOS/PeerSpecAppTests/LocationCompletionChecks.swift")
 
 python3 -B "$script_dir/build-native-test.py" -O -swift-version 6 -strict-concurrency=complete \
   -module-cache-path "$build_root/swift-module-cache" \
@@ -25,4 +26,4 @@ python3 -B "$script_dir/build-native-test.py" -O -swift-version 6 -strict-concur
   -Xlinker -rpath -Xlinker "$rust_library" \
   -framework SwiftUI -framework AppKit -framework WebKit -framework CoreServices \
   "${sources[@]}" -o "$build_root/project-lifecycle-driver"
-"$build_root/project-lifecycle-driver"
+"$build_root/project-lifecycle-driver" "$@"

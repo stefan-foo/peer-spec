@@ -14,6 +14,7 @@ struct CatalogTreeRow: View {
                 HStack(spacing: 6) {
                     Label(project.label, systemImage: "folder").lineLimit(1)
                     Spacer(minLength: 4)
+                    ProjectWorktreeBadge(workspace: model.repositories, projectID: project.id)
                     if model.removingProjectIDs.contains(project.id) {
                         ProgressView().controlSize(.small).accessibilityLabel("Closing \(project.label)")
                     }

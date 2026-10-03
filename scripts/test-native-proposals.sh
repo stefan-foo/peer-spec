@@ -42,7 +42,20 @@ cat > "$test_bundle/Contents/Info.plist" <<'PLIST'
 PLIST
 driver="$test_bundle/Contents/MacOS/ProposalReviewTests"
 
-if test "$#" -eq 0; then
+if test "${1:-}" = "--settings-feedback-only"; then
+  fixture_root=$(mktemp -d "$build_root/settings-feedback.XXXXXX")
+  trap 'rm -rf "$fixture_root"' EXIT
+  "$driver" --settings-feedback-only "$fixture_root"
+elif test "${1:-}" = "--agent-edits-only"; then
+  fixture_root=$(mktemp -d "$build_root/automatic-edit-fixtures.XXXXXX")
+  trap 'rm -rf "$fixture_root"' EXIT
+  log="$fixture_root/seed.log"
+  TMPDIR="$fixture_root" "$script_dir/test-core.sh" -p peer-spec-core --lib agent::output::tests::seed_native_automatic_edit_fixture \
+    -- --exact --ignored --nocapture >"$log"
+  fixture=$(sed -n 's/.*NATIVE_PROPOSAL_FIXTURE=//p' "$log")
+  test -d "$fixture" || { cat "$log" >&2; exit 1; }
+  "$driver" --agent-edits-only "$fixture"
+elif test "$#" -eq 0; then
   fixture_root=$(mktemp -d "$build_root/proposal-fixtures.XXXXXX")
   trap 'rm -rf "$fixture_root"' EXIT
   fixtures=()

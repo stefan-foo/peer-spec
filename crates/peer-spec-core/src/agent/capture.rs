@@ -58,6 +58,9 @@ pub(super) struct Manifest {
     selected_refinement_proposal_id: Option<String>,
     selected_refinement: Option<CapturedRefinement>,
     action: AgentAction,
+    /// Approval is immutable run input; legacy captures retain explicit review.
+    #[serde(default)]
+    automatically_apply_edits: bool,
     /// Rendered user template frozen at admission; older captures use the built-in default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rendered_prompt: Option<String>,
@@ -99,11 +102,14 @@ pub(super) struct FrozenInput {
 pub(super) struct CaptureIdentity {
     pub selected_refinement_proposal_id: Option<String>,
     pub action: AgentAction,
+    #[serde(default)]
+    pub automatically_apply_edits: bool,
 }
 impl FrozenInput {
     pub fn identity(&self) -> CaptureIdentity {
         CaptureIdentity {
             action: self.manifest.action.clone(),
+            automatically_apply_edits: self.manifest.automatically_apply_edits,
             selected_refinement_proposal_id: self.manifest.selected_refinement_proposal_id.clone(),
         }
     }
@@ -147,6 +153,14 @@ pub(super) fn freeze(
             "Submit a message before asking the agent.".into(),
         ));
     }
+    let preferences = crate::conversations::preferences::for_conversation(
+        &state.store.connection,
+        conversation_id,
+    )?;
+    let automatically_apply_edits = match preferences.automatically_apply_edits {
+        Some(approval) => approval,
+        None => crate::preferences::agent_edit_preferences(&state.store)?.automatically_apply,
+    };
     let refinement = refinement_proposal_id
         .map(|id| crate::review::capture_refinement(&state.store, conversation_id, id))
         .transpose()?;
@@ -252,6 +266,7 @@ pub(super) fn freeze(
             selected_refinement_proposal_id: refinement_proposal_id.map(str::to_owned),
             selected_refinement: None,
             action,
+            automatically_apply_edits,
             rendered_prompt: Some(rendered_prompt),
             review_comments: None,
             skill_inputs: Vec::new(),
@@ -463,10 +478,15 @@ impl Capture {
         let manifest: Manifest =
             serde_json::from_slice(&fs::read(self.directory.join("turn-context.json"))?)?;
         let mut context = serde_json::Map::new();
+        let approval = if manifest.automatically_apply_edits {
+            "The user enabled automatic approval for this request. Peer Spec applies validated edits to unchanged targets after successful completion without an Accept step. Describe the intended changes without asking the user to approve a proposal; do not claim a disk write has already succeeded."
+        } else {
+            "Edits require explicit acceptance before source changes."
+        };
         let action = match manifest.action.intent {
             AgentActionIntent::Answer => "Action: Answer. Return proposal: null.".to_owned(),
             AgentActionIntent::RequestEdit => format!(
-                "Action: Request edit. Canonical repository and captured files remain read-only; prepare changes for review. The exact base and history are in {0}/turn-context.json; source copies are in {0}/specification. Inspect only relevant lines using commands when appropriate. For command-based editing: copy a captured file to {1}/proposals/, edit that copy with scripts/patch commands, compute its SHA-256, and return staged_file: {{relative_path: \"proposals/result.md\", digest: \"SHA-256\"}}. The path is relative to {1}. Do not print the whole file or put its contents into the answer. Alternatively return compact replacements: an array of {{before, after}} objects; each nonempty before must occur exactly once in the original captured file, with enough unchanged context to disambiguate. All replacements refer to the same original base, must not overlap, and apply together (maximum 128 per file). For insertions include adjacent original context; for deletions use empty after. Each edit names captured relative_path and digest as expected_revision, and exactly one of staged_file, replacements, or full text after_source. Prefer staged files for large changes and compact replacements for small changes. Peer Spec materializes the diff, retaining exact bytes for explicit acceptance. Only existing captured Markdown/configuration text files are supported, within 2 MiB per file and 4 MiB per proposal. Never refuse solely because repeating a file is expensive. Set predecessor_id to selected_refinement_proposal_id when refining, otherwise a revised prior proposal ID or null. Return proposal: null if no supported change is appropriate.",
+                "Action: Request edit. Canonical repository and captured files remain read-only; prepare changes for application. The exact base and history are in {0}/turn-context.json; source copies are in {0}/specification. Inspect only relevant lines using commands when appropriate. For command-based editing: copy a captured file to {1}/proposals/, edit that copy with scripts/patch commands, compute its SHA-256, and return staged_file: {{relative_path: \"proposals/result.md\", digest: \"SHA-256\"}}. The path is relative to {1}. Do not print the whole file or put its contents into the answer. Alternatively return compact replacements: an array of {{before, after}} objects; each nonempty before must occur exactly once in the original captured file, with enough unchanged context to disambiguate. All replacements refer to the same original base, must not overlap, and apply together (maximum 128 per file). For insertions include adjacent original context; for deletions use empty after. Each edit names captured relative_path and digest as expected_revision, and exactly one of staged_file, replacements, or full text after_source. Prefer staged files for large changes and compact replacements for small changes. Peer Spec materializes the diff, retaining exact bytes. {approval} Only existing captured Markdown/configuration text files are supported, within 2 MiB per file and 4 MiB per proposal. Never refuse solely because repeating a file is expensive. Set predecessor_id to selected_refinement_proposal_id when refining, otherwise a revised prior proposal ID or null. Return proposal: null if no supported change is appropriate.",
                 self.directory.display(),
                 self.scratch.display()
             ),
@@ -632,6 +652,151 @@ mod prompt_tests {
     use super::*;
     use crate::agent::prompts::AgentPromptTemplates;
     use crate::review::test_support::ProposalFixture;
+
+    #[test]
+    fn session_edit_approval_overrides_defaults_and_is_frozen_for_each_turn() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let configuration = AgentConfiguration {
+            executable_path: "/unused".into(),
+            model: "fixture".into(),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        };
+        let selected = app
+            .latest_human_message(&fixture.conversation_id)
+            .unwrap()
+            .unwrap();
+        let capture = || {
+            freeze(
+                &app.state().unwrap(),
+                &fixture.conversation_id,
+                1,
+                &configuration,
+                None,
+                (AgentActionIntent::RequestEdit, &selected.id),
+            )
+            .unwrap()
+        };
+        let mut choices = app
+            .read_draft(&fixture.draft_id)
+            .unwrap()
+            .composer_preferences;
+        choices.automatically_apply_edits = Some(true);
+        app.save_composer_preferences(&fixture.draft_id, choices.clone())
+            .unwrap();
+        let approved = capture();
+        assert!(approved.identity().automatically_apply_edits);
+        choices.automatically_apply_edits = Some(false);
+        app.save_composer_preferences(&fixture.draft_id, choices.clone())
+            .unwrap();
+        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
+            automatically_apply: true,
+        })
+        .unwrap();
+        assert!(!capture().identity().automatically_apply_edits);
+        assert!(approved.identity().automatically_apply_edits);
+        choices.automatically_apply_edits = None;
+        app.save_composer_preferences(&fixture.draft_id, choices)
+            .unwrap();
+        assert!(capture().identity().automatically_apply_edits);
+        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences::default())
+            .unwrap();
+        assert!(!capture().identity().automatically_apply_edits);
+        app.state().unwrap().store.connection.execute(
+            r#"UPDATE conversations SET composer_preferences='{"mode":"agent","model":null,"automatically_apply_edits":"yes"}' WHERE id=?1"#,
+            [&fixture.conversation_id],
+        ).unwrap();
+        assert!(
+            freeze(
+                &app.state().unwrap(),
+                &fixture.conversation_id,
+                1,
+                &configuration,
+                None,
+                (AgentActionIntent::RequestEdit, &selected.id),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn automatic_edit_approval_is_frozen_at_admission_and_informs_provider_context() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
+            automatically_apply: true,
+        })
+        .unwrap();
+        let configuration = AgentConfiguration {
+            executable_path: "/unused".into(),
+            model: "fixture".into(),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        };
+        let selected = app
+            .latest_human_message(&fixture.conversation_id)
+            .unwrap()
+            .unwrap();
+        let frozen = freeze(
+            &app.state().unwrap(),
+            &fixture.conversation_id,
+            1,
+            &configuration,
+            None,
+            (AgentActionIntent::RequestEdit, &selected.id),
+        )
+        .unwrap();
+        assert!(frozen.identity().automatically_apply_edits);
+        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences::default())
+            .unwrap();
+        let capture = build(
+            &fixture.root.join("state"),
+            &uuid::Uuid::new_v4().to_string(),
+            frozen.clone(),
+            &Cancellation::new(),
+            &|| Ok(()),
+        )
+        .unwrap();
+        capture
+            .write_turn_context(&serde_json::json!([]), false)
+            .unwrap();
+        assert!(
+            capture.additional_context().unwrap()["peerspec_action"]["value"]
+                .as_str()
+                .unwrap()
+                .contains("user enabled automatic approval")
+        );
+        let mut legacy = serde_json::to_value(frozen).unwrap();
+        legacy["manifest"]
+            .as_object_mut()
+            .unwrap()
+            .remove("automatically_apply_edits");
+        assert!(
+            !serde_json::from_value::<FrozenInput>(legacy)
+                .unwrap()
+                .identity()
+                .automatically_apply_edits
+        );
+        std::fs::write(fixture.root.join("state/agent-edits.json"), "{}").unwrap();
+        assert!(
+            freeze(
+                &app.state().unwrap(),
+                &fixture.conversation_id,
+                1,
+                &configuration,
+                None,
+                (AgentActionIntent::RequestEdit, &selected.id)
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn admitted_template_is_frozen_and_context_excludes_selected_comment_and_receipted_background()

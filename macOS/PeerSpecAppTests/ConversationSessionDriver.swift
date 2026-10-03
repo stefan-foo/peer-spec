@@ -432,10 +432,19 @@ struct ConversationSessionDriver {
         let workbench = try await Workbench(dataDirectory: directory)
         let spec = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
         let settings = AgentSettings(workbench: workbench)
+        await settings.loadConfiguration()
         settings.modelID = "first-model"
         settings.reasoningEffort = "high"
         let draft = try await workbench.startChatDraft(specificationId: spec.id, draftId: UUID().uuidString)
         let first = ConversationSession(workbench: workbench, draft: draft, agentSettings: settings)
+        guard first.automaticallyApplyEdits == nil, !first.effectiveAutomaticEditApproval else {
+            fatalError("an unmodified session must show the app's review setting")
+        }
+        await settings.saveAutomaticEditApproval(true)
+        guard first.effectiveAutomaticEditApproval else {
+            fatalError("an unmodified session must show the app's automatic approval setting")
+        }
+        await settings.saveAutomaticEditApproval(false)
         first.composerMode = .proposeChanges
         guard first.showsResumeAction else { fatalError("empty Agent must show the play action") }
         first.composerMode = .discuss
@@ -448,6 +457,10 @@ struct ConversationSessionDriver {
         first.composerMode = .note
         guard !first.showsResumeAction else { fatalError("Comment must retain its send action") }
         first.composerMode = .proposeChanges
+        first.selectEditApproval(true)
+        guard first.effectiveAutomaticEditApproval else {
+            fatalError("a session override must take precedence over the app's review setting")
+        }
         try await waitUntil { !first.isSaving }
         guard (try await workbench.listDrafts(specificationId: spec.id, afterId: "")).isEmpty else {
             fatalError("selecting a mode/model must not make an empty discussion durable")
@@ -476,9 +489,15 @@ struct ConversationSessionDriver {
         let second = ConversationSession(workbench: workbench, draft: secondDraft, agentSettings: settings)
         second.body = "An unposted draft"
         second.composerMode = .discuss
+        second.selectEditApproval(false)
+        await settings.saveAutomaticEditApproval(true)
+        guard !second.effectiveAutomaticEditApproval, first.effectiveAutomaticEditApproval else {
+            fatalError("changing app approval must preserve each explicit session override")
+        }
         guard await second.prepareToClose(), first.modelID == "first-model", first.reasoningEffort == "high" else {
             fatalError("discussions must retain independent model selections and flush draft choices at quit")
         }
+        try await workbench.saveAgentEditPreferences(preferences: AgentEditPreferences(automaticallyApply: true))
         // Change mode and quit immediately, before the debounce can fire.
         for mode in ComposerMode.allCases {
             first.cancelClose()
@@ -492,6 +511,7 @@ struct ConversationSessionDriver {
             guard let restored = workspace.sessions[first.id], let other = workspace.sessions[second.id],
                   restored.composerMode == mode, restored.modelID == "first-model", restored.reasoningEffort == "high",
                   other.composerMode == .discuss, other.modelID == "second-model", other.reasoningEffort == "low",
+                  restored.automaticallyApplyEdits == true, other.automaticallyApplyEdits == false,
                   !restored.canSubmitComposerMessage,
                   (try await reopened.listAgentRuns(conversationId: conversationID)).isEmpty else {
                 fatalError("restart must restore each discussion's choices without substituting defaults or starting a provider")
@@ -501,6 +521,7 @@ struct ConversationSessionDriver {
         let database = root.appendingPathComponent("state/workbench.sqlite").path
         try runSQLite(database: database, statement: "CREATE TRIGGER refuse_choices BEFORE UPDATE OF composer_preferences ON conversations BEGIN SELECT RAISE(ABORT,'fixture choice failure'); END;")
         first.composerMode = .note
+        first.selectEditApproval(false)
         guard !(await first.prepareToClose()), first.hasUnsavedInput, first.failure != nil, first.composerMode == .note else {
             fatalError("failed preference saves must preserve input and block quit")
         }
@@ -508,7 +529,69 @@ struct ConversationSessionDriver {
         first.cancelClose()
         first.retrySave()
         guard await first.prepareToClose(), first.failure == nil else { fatalError("choice retry must recover") }
+        let reopened = try await Workbench(dataDirectory: directory)
+        let retained = try await reopened.startReplyDraft(conversationId: conversationID, draftId: UUID().uuidString)
+        guard retained.composerPreferences.automaticallyApplyEdits == false else {
+            fatalError("retried session approval must remain saved after restart")
+        }
+
         print("NATIVE_COMPOSER_PREFERENCES_RESTART=PASS")
+    }
+
+    /// New composers inherit the last changed mode even before autosave or after an empty composer closes.
+    @MainActor
+    private static func checkNewDiscussionMode() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("peer-new-discussion-mode-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("spec"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("# Modes\n".utf8).write(to: root.appendingPathComponent("spec/README.md"))
+        let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path)
+        let spec = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
+        let snapshot = try await workbench.readDocument(specificationId: spec.id, relativePath: "README.md")
+        let workspace = ConversationWorkspace(workbench: workbench)
+        guard let firstID = await workspace.newGlobalDiscussion(specificationID: spec.id),
+              let first = workspace.sessions[firstID], first.composerMode == .note else {
+            fatalError("the first new discussion must use Comment before a mode is selected")
+        }
+        for mode in [ComposerMode.discuss, .note, .proposeChanges] {
+            first.composerMode = mode
+            guard let inlineID = await workspace.newDiscussion(snapshot: snapshot, range: NSRange(location: 2, length: 5)),
+                  let inline = workspace.sessions[inlineID], inline.composerMode == mode,
+                  let globalID = await workspace.newGlobalDiscussion(specificationID: spec.id),
+                  let global = workspace.sessions[globalID], global.composerMode == mode else {
+                fatalError("new inline and global discussions must immediately inherit the selected mode")
+            }
+            inline.composerMode = mode == .note ? .discuss : .note
+            guard first.composerMode == mode, global.composerMode == mode else {
+                fatalError("selecting a mode must preserve other existing discussions")
+            }
+            await workspace.discardEmptyDraft(inline)
+            guard workspace.sessions[inlineID] == nil,
+                  let nextID = await workspace.newGlobalDiscussion(specificationID: spec.id),
+                  let next = workspace.sessions[nextID], next.composerMode == inline.composerMode else {
+                fatalError("closing an empty composer must retain its last selected mode for new discussions")
+            }
+        }
+        // Restoring a different saved mode must not replace the last explicit selection.
+        first.composerMode = .note
+        first.body = "A retained discussion"
+        guard await first.prepareToClose() else { fatalError("mode fixture must save its retained draft") }
+        first.cancelClose()
+        let restoredWorkspace = ConversationWorkspace(workbench: workbench)
+        guard let selectionID = await restoredWorkspace.newGlobalDiscussion(specificationID: spec.id),
+              let selection = restoredWorkspace.sessions[selectionID] else { fatalError("selection fixture unavailable") }
+        selection.composerMode = .discuss
+        await restoredWorkspace.load(specificationID: spec.id)
+        guard restoredWorkspace.sessions[firstID]?.composerMode == .note,
+              let nextID = await restoredWorkspace.newGlobalDiscussion(specificationID: spec.id),
+              restoredWorkspace.sessions[nextID]?.composerMode == .discuss else {
+            fatalError("loading retained discussion choices must not replace the mode for new discussions")
+        }
+        guard await workspace.prepareToClose(), await restoredWorkspace.prepareToClose(),
+              first.saved.conversationId == nil, first.agent.latestRun == nil else {
+            fatalError("mode changes must flush normally without posting or starting an agent")
+        }
+        print("NATIVE_NEW_DISCUSSION_MODE=PASS")
     }
 
     /// Checks durable paging and new composer placement through the production workspace.
@@ -551,11 +634,162 @@ struct ConversationSessionDriver {
               workspace.hasMoreDrafts[specification.id] == false else {
             fatalError("new composers must stay above older pages without changing selection")
         }
+        guard let older = workspace.sessions[created[0]], let answered = workspace.sessions[created[1]],
+              let conversationID = answered.saved.conversationId else { fatalError("older discussions must be loaded") }
+        older.body = "Newest human comment"
+        older.postComment()
+        try await waitUntil { !older.isPosting && !older.isSaving }
+        guard older.failure == nil,
+              workspace.draftIDs[specification.id]?.prefix(2) == [newest, older.id],
+              workspace.selectedDraftIDs[specification.id] == created[30] else {
+            fatalError("posting must reorder immediately without changing selection")
+        }
+        let database = root.appendingPathComponent("state/workbench.sqlite").path
+        let messageID = UUID().uuidString
+        try runSQLite(database: database, statement: """
+            BEGIN;
+            INSERT INTO messages(id,conversation_id,version,actor) VALUES('\(messageID)','\(conversationID)',1,'codex:fixture');
+            INSERT INTO message_versions(message_id,version,body,actor) VALUES('\(messageID)',1,'Newest Codex response','codex:fixture');
+            UPDATE conversations SET message_version=message_version+1 WHERE id='\(conversationID)';
+            COMMIT;
+            """)
+        await answered.loadMessages(after: 0)
+        guard workspace.draftIDs[specification.id]?.prefix(3) == [newest, answered.id, older.id],
+              workspace.selectedDraftIDs[specification.id] == created[30] else {
+            fatalError("confirmed Codex responses must reorder the list without changing selection")
+        }
+        let reopened = ConversationWorkspace(workbench: try await Workbench(dataDirectory: root.appendingPathComponent("state").path))
+        await reopened.load(specificationID: specification.id)
+        guard reopened.draftIDs[specification.id]?.prefix(2) == [answered.id, older.id] else {
+            fatalError("restart must retain latest-message order")
+        }
+        // Move the last loaded row before asking for more: a mutable cursor must not skip or duplicate rows.
+        guard let boundaryID = reopened.draftIDs[specification.id]?.last,
+              let boundary = reopened.sessions[boundaryID] else { fatalError("page boundary must exist") }
+        boundary.body = "Reply moves the page boundary"
+        boundary.postComment()
+        try await waitUntil { !boundary.isPosting && !boundary.isSaving }
+        await reopened.load(specificationID: specification.id, nextPage: true)
+        guard Set(reopened.draftIDs[specification.id] ?? []) == Set(created),
+              reopened.draftIDs[specification.id]?.count == 52,
+              reopened.hasMoreDrafts[specification.id] == false else {
+            fatalError("paging after activity must retain each discussion exactly once")
+        }
         print("NATIVE_DISCUSSION_ORDERING=PASS")
+    }
+
+    /// Exercises scoped paging and shared-editor receipts against the real Rust transaction boundary.
+    @MainActor
+    private static func checkBulkResolution(prepareUI: Bool = false) async throws {
+        let base = prepareUI ? URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build")
+            : FileManager.default.temporaryDirectory
+        let root = base.appendingPathComponent("peer-bulk-resolution-\(UUID())")
+        let repo = root.appendingPathComponent("project")
+        let specURL = repo.appendingPathComponent(".specs/bulk-resolution")
+        try FileManager.default.createDirectory(at: specURL, withIntermediateDirectories: true)
+        defer { if !prepareUI { try? FileManager.default.removeItem(at: root) } }
+        try Data("# Bulk resolution\n\nReview this passage.\n".utf8).write(to: specURL.appendingPathComponent("README.md"))
+        let state = root.appendingPathComponent("state")
+        let workbench = try await Workbench(dataDirectory: state.path)
+        _ = try await workbench.addProject(path: repo.path, label: "Bulk resolution validation")
+        let specification = try await workbench.openSpecification(path: specURL.path)
+        let snapshot = try await workbench.readDocument(specificationId: specification.id, relativePath: "README.md")
+        var globals: [Conversation] = []
+        var inlines: [Conversation] = []
+        for index in 0..<55 {
+            let inline = index >= 52
+            let draft: Draft
+            if inline {
+                draft = try await workbench.startInlineDiscussionDraft(request: InlineDiscussionDraftRequest(
+                    specificationId: specification.id, draftId: UUID().uuidString, relativePath: "README.md",
+                    expectedRevision: snapshot.revision, startUtf16: 19, endUtf16: 38, kind: .passage))
+            } else {
+                draft = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
+            }
+            let saved = try await workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision,
+                title: "\(inline ? "Inline" : "Global") discussion \(index + 1)", body: "Posted review comment \(index + 1)")
+            let receipt = try await workbench.submitMessage(draftId: saved.id, draftRevision: saved.revision, submissionId: UUID().uuidString)
+            let conversation = try await workbench.readConversation(conversationId: receipt.conversationId)
+            if inline { inlines.append(conversation) } else { globals.append(conversation) }
+        }
+        let alreadyResolved = try await workbench.setConversationResolved(conversationId: globals[0].id,
+            messageVersion: globals[0].messageVersion, resolutionVersion: globals[0].resolutionVersion, resolved: true)
+        let unposted = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
+        let draft = try await workbench.saveDraft(draftId: unposted.id, expectedRevision: unposted.revision,
+            title: "Unposted draft", body: "Keep this draft")
+        if prepareUI {
+            let metadata = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build/resolve-all-ui.json")
+            try JSONSerialization.data(withJSONObject: ["state": state.path, "root": root.path], options: .prettyPrinted).write(to: metadata)
+            print("BULK_RESOLUTION_UI_FIXTURE=\(metadata.path)")
+            return
+        }
+        let workspace = ConversationWorkspace(workbench: workbench)
+        await workspace.load(specificationID: specification.id)
+        await workspace.loadDiscussionSummaries(specificationID: specification.id)
+        guard workspace.hasMoreDrafts[specification.id] == true,
+              let session = workspace.sessions.values.first(where: { $0.saved.conversationId == globals[51].id }) else {
+            fatalError("fixture must retain a loaded editor with additional unloaded discussions")
+        }
+        await session.loadMessages(after: 0)
+        session.body = "Unsent reply stays visible"
+        session.visibleTranscriptMessageID = "retained-reading-position"
+        workspace.selectedDraftIDs[specification.id] = session.id
+        await workspace.resolveAll(specificationID: specification.id, scope: .global)
+        guard workspace.failure == nil, session.conversation?.resolved == true,
+              session.body == "Unsent reply stays visible", session.visibleTranscriptMessageID == "retained-reading-position",
+              workspace.selectedDraftIDs[specification.id] == session.id else {
+            fatalError("bulk receipts must update shared editors while retaining draft, selection and reading position")
+        }
+        for conversation in globals {
+            let updated = try await workbench.readConversation(conversationId: conversation.id)
+            guard updated.resolved, updated.resolutionVersion == 1 else {
+                fatalError("bulk resolution must include unloaded pages and avoid resolving an already resolved thread again")
+            }
+        }
+        guard try await workbench.readConversation(conversationId: alreadyResolved.id) == alreadyResolved,
+              try await workbench.readDraft(draftId: draft.id) == draft else { fatalError("resolved history and unposted drafts must remain unchanged") }
+        for conversation in inlines {
+            guard try await workbench.readConversation(conversationId: conversation.id) == conversation else {
+                fatalError("resolving globals must preserve inline discussions")
+            }
+        }
+        await workspace.resolveAll(specificationID: specification.id, scope: .inline)
+        guard workspace.failure == nil else { fatalError("inline resolution must succeed independently") }
+        for conversation in inlines {
+            guard try await workbench.readConversation(conversationId: conversation.id).resolved else {
+                fatalError("inline resolution must resolve its selected scope")
+            }
+        }
+        // A later human reply must win over an older bulk receipt delivered to this editor.
+        let oldReceipt = try await workbench.readConversation(conversationId: globals[51].id)
+        let replyDraft = try await workbench.startReplyDraft(conversationId: oldReceipt.id, draftId: UUID().uuidString)
+        let reply = try await workbench.saveDraft(draftId: replyDraft.id, expectedRevision: replyDraft.revision, title: replyDraft.title, body: "New concern")
+        _ = try await workbench.submitMessage(draftId: reply.id, draftRevision: reply.revision, submissionId: UUID().uuidString)
+        await session.loadMessages(after: 0)
+        session.applyResolutionReceipt(oldReceipt)
+        guard session.conversation?.resolved == false else { fatalError("late bulk receipts must preserve newer reopened state") }
+        let database = state.appendingPathComponent("workbench.sqlite").path
+        try runSQLite(database: database, statement: "CREATE TRIGGER refuse_bulk_resolution BEFORE INSERT ON resolution_events BEGIN SELECT RAISE(ABORT,'fixture failure'); END;")
+        await workspace.resolveAll(specificationID: specification.id, scope: .global)
+        guard workspace.failure != nil, workspace.resolvingSpecificationIDs.isEmpty,
+              try await workbench.readConversation(conversationId: oldReceipt.id).resolved == false else {
+            fatalError("failed bulk writes must surface an error, release admission and retain open state")
+        }
+        try runSQLite(database: database, statement: "DROP TRIGGER refuse_bulk_resolution;")
+        guard await workspace.prepareToClose() else { fatalError("retained drafts must flush on close") }
+        print("NATIVE_BULK_RESOLUTION=PASS")
     }
 
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.contains("--resolve-all-ui-fixture") {
+            try await checkBulkResolution(prepareUI: true)
+            return
+        }
+        if CommandLine.arguments.contains("--resolve-all-only") {
+            try await checkBulkResolution()
+            return
+        }
         if CommandLine.arguments.contains("--question-layout-only") {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent("peer-spec-question-layout-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: directory) }
@@ -585,10 +819,15 @@ struct ConversationSessionDriver {
         }
         if CommandLine.arguments.contains("--composer-preferences-only") {
             try await checkComposerPreferences()
+            try await checkNewDiscussionMode()
             return
         }
         if CommandLine.arguments.contains("--skills-provider-only") {
             try await checkInstalledSkillCompletion()
+            return
+        }
+        if CommandLine.arguments.contains("--document-refresh-only") {
+            try await checkDocumentRefresh()
             return
         }
         if CommandLine.arguments.contains("--skills-scrolling-only") {
@@ -619,6 +858,7 @@ struct ConversationSessionDriver {
         try await checkPromptSettings(workbench: workbench)
         try await RefinementChecks.run(workbench: workbench)
         try await checkComposerPreferences()
+        try await checkNewDiscussionMode()
         let specification = try await workbench.openSpecification(path: fixture.appendingPathComponent("spec").path)
         try await checkEmptyDraftLifecycle(workbench: workbench, specificationID: specification.id,
                                           stateDirectory: fixture.appendingPathComponent("state").path)
@@ -1511,6 +1751,50 @@ struct ConversationSessionDriver {
               (try? await workbench.readDraft(draftId: disposableID)) == nil else {
             fatalError("explicitly deleting an empty composer must remove its live identity")
         }
+    }
+
+    /// Refreshes verified source without removing the previous snapshot, then checks navigation cancellation.
+    @MainActor
+    private static func checkDocumentRefresh() async throws {
+        let fixture = FileManager.default.temporaryDirectory.appendingPathComponent("peer-reader-refresh-\(UUID().uuidString)")
+        let spec = fixture.appendingPathComponent("spec")
+        try FileManager.default.createDirectory(at: spec, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        let document = spec.appendingPathComponent("README.md")
+        try Data("# Original\n\nReading passage.\n".utf8).write(to: document)
+        try Data("# Other document\n".utf8).write(to: spec.appendingPathComponent("other.md"))
+        let model = WorkbenchViewModel(arguments: ["refresh-driver", "--data-directory", fixture.appendingPathComponent("state").path])
+        await model.start()
+        await model.openSpecification(path: spec.path)
+        model.selectDocument(path: "README.md")
+        try await waitUntil { model.documentSnapshot != nil && !model.isLoadingDocument }
+        guard let snapshot = model.documentSnapshot, let specification = model.selectedSpecification else {
+            fatalError("missing refresh snapshot")
+        }
+        let generation = model.documentGeneration
+        try Data("# Updated\n\nReading passage.\n".utf8).write(to: document)
+        model.reloadAcceptedSource(specificationID: specification.id, relativePaths: ["README.md"])
+        guard model.isLoadingDocument, model.documentSnapshot?.revision == snapshot.revision,
+              model.documentGeneration == generation else {
+            fatalError("refresh must retain the displayed snapshot and renderer generation while reading saved bytes")
+        }
+        try await waitUntil { !model.isLoadingDocument }
+        guard model.documentSnapshot?.source.contains("Updated") == true, model.documentGeneration > generation else {
+            fatalError("refresh did not adopt the verified saved revision")
+        }
+        model.reloadAcceptedSource(specificationID: specification.id, relativePaths: ["README.md"])
+        model.selectDocument(path: "other.md")
+        try await waitUntil { !model.isLoadingDocument }
+        guard model.documentSnapshot?.relativePath == "other.md", model.documentFailure == nil else {
+            fatalError("cancelled refresh replaced the newly selected document")
+        }
+        model.selectDocument(path: "README.md")
+        try await waitUntil { !model.isLoadingDocument }
+        try Data([0xff]).write(to: document)
+        model.reloadOpenDocument()
+        try await waitUntil { !model.isLoadingDocument }
+        guard model.documentFailure != nil else { fatalError("refresh failure must remain visible") }
+        print("NATIVE_DOCUMENT_REFRESH=PASS RETAINED_SNAPSHOT=PASS NAVIGATION_CANCELLATION=PASS FAILURE=PASS")
     }
 
     @MainActor

@@ -163,6 +163,37 @@ aside[role="note"], .diagram-error, .diagram-limit {
   background: color-mix(in srgb, #b36b00 10%, Canvas);
 }
 
+.diagram-error { position: relative; padding-right: 3.25em; }
+.diagram-repair-control {
+  position: absolute;
+  top: 0.5em;
+  right: 0.5em;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 5px;
+  color: CanvasText;
+  background: color-mix(in srgb, Canvas 48%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
+  border-radius: 7px;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease-in-out;
+}
+.diagram-error:hover > .diagram-repair-control,
+.diagram-error:focus-visible > .diagram-repair-control,
+.diagram-repair-control:focus-visible { opacity: 1; pointer-events: auto; }
+.diagram-repair-control:hover { background: color-mix(in srgb, Canvas 70%, transparent); }
+.diagram-repair-control:focus-visible { outline: 2px solid LinkText; outline-offset: 2px; }
+.diagram-repair-control svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+@media (prefers-reduced-motion: reduce) {
+  .diagram-repair-control { transition: none; }
+}
+
 .mermaid-diagram {
   max-width: 100%;
   margin-block: 1em;
@@ -183,6 +214,7 @@ aside[role="note"], .diagram-error, .diagram-limit {
 .diagram-viewport { position: relative; width: 100%; overflow: hidden; user-select: none; -webkit-user-select: none; }
 .diagram-canvas { position: absolute; inset: 0 auto auto 0; transform-origin: 0 0; }
 .diagram-canvas svg { width: 100%; height: 100%; max-width: none; margin: 0; }
+.diagram-canvas text, .diagram-canvas tspan { user-select: text; -webkit-user-select: text; cursor: text; }
 .diagram-can-pan { cursor: grab; }
 .diagram-panning { cursor: grabbing; }
 
@@ -327,3 +359,7 @@ aside[role="note"], .diagram-error, .diagram-limit {
 .peer-spec-proposal-removed .peer-spec-proposal-sign { color: var(--removed); }
 .peer-spec-proposal-added .peer-spec-proposal-sign { color: var(--added); }
 .peer-spec-proposal-line-ending { opacity: 0.65; font-style: italic; }
+
+/* The native reader overview owns vertical scrolling; horizontal code/diagram scrollers remain intact. */
+html.reader-overview-scrolling { scrollbar-width: none; }
+html.reader-overview-scrolling::-webkit-scrollbar { width: 0; }

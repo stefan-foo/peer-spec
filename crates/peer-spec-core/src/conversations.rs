@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 pub(crate) mod deletion;
 mod drafts;
 mod export;
-mod preferences;
+pub(crate) mod preferences;
 pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
 pub(crate) use drafts::{TransientDraft, TransientInlineAnchor};
 pub use preferences::{ComposerPreferences, DiscussionComposerMode};
@@ -126,6 +126,16 @@ pub struct Conversation {
     pub message_version: i64,
     pub resolution_version: i64,
     pub resolved: bool,
+    /// Global committed message order; absent until the first posted message.
+    pub latest_message_ordinal: Option<i64>,
+}
+
+/// Observed message and resolution versions authorizing one target in a bulk resolution.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolutionTarget {
+    pub conversation_id: String,
+    pub message_version: i64,
+    pub resolution_version: i64,
 }
 
 /// One attributed message version. Corrections retain earlier versions unchanged.
@@ -294,10 +304,10 @@ impl Workbench {
         required_draft(&state.store.connection, draft_id)
     }
 
-    /// Discovers saved composer identities after restart. Pages contain at most
-    /// 50 rows in newest-first durable creation order. `after_id` is the last
-    /// draft of the preceding page; a removed cursor requires restarting paging.
-    /// Editing or replying does not change a draft's position.
+    /// Pages at most 50 saved composers: unposted drafts first, then discussions
+    /// by their latest committed human or agent message. Creation order breaks ties.
+    /// `after_id` locates the preceding page's last draft in the current order;
+    /// callers must restart paging when activity may have moved that boundary.
     pub fn list_drafts(
         &self,
         specification_id: &str,
@@ -305,27 +315,29 @@ impl Workbench {
     ) -> Result<Vec<Draft>, WorkbenchError> {
         let state = self.state()?;
         state.store.spec_identity(specification_id)?;
-        let before_rowid = if after_id.is_empty() {
-            i64::MAX
-        } else {
-            state
-                .store
-                .connection
-                .query_row(
-                    "SELECT rowid FROM drafts WHERE specification_id=?1 AND id=?2",
-                    params![specification_id, after_id],
-                    |row| row.get::<_, i64>(0),
-                )
-                .optional()?
-                .ok_or_else(|| {
-                    conflict("The discussion page changed. Reload discussions before continuing.")
-                })?
-        };
+        if !after_id.is_empty()
+            && !state.store.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM drafts WHERE specification_id=?1 AND id=?2)",
+                params![specification_id, after_id],
+                |row| row.get::<_, bool>(0),
+            )?
+        {
+            return Err(conflict(
+                "The discussion page changed. Reload discussions before continuing.",
+            ));
+        }
         let mut query = state.store.connection.prepare(
-            "SELECT id FROM drafts WHERE specification_id=?1 AND rowid<?2 ORDER BY rowid DESC LIMIT 50",
+            "WITH ordered AS (
+                SELECT id,ROW_NUMBER() OVER (ORDER BY conversation_id IS NULL DESC,
+                    (SELECT MAX(ordinal) FROM messages WHERE conversation_id=drafts.conversation_id) DESC,
+                    rowid DESC) AS position
+                FROM drafts WHERE specification_id=?1
+             ) SELECT id FROM ordered
+               WHERE position>COALESCE((SELECT position FROM ordered WHERE id=?2),0)
+               ORDER BY position LIMIT 50",
         )?;
         let ids = query
-            .query_map(params![specification_id, before_rowid], |r| {
+            .query_map(params![specification_id, after_id], |r| {
                 r.get::<_, String>(0)
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -540,7 +552,8 @@ impl Workbench {
         let state = self.state()?;
         state.store.spec_identity(specification_id)?;
         let mut query = state.store.connection.prepare(
-            "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version
+            "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
+             (SELECT MAX(ordinal) FROM messages WHERE conversation_id=conversations.id)
              FROM conversations WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=conversations.id) AND specification_id=?1 AND ordinal>?2 ORDER BY ordinal LIMIT 50",
         )?;
         Ok(query
@@ -558,7 +571,8 @@ impl Workbench {
         let state = self.state()?;
         state.store.spec_identity(specification_id)?;
         let mut query = state.store.connection.prepare(
-            "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version
+            "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
+             (SELECT MAX(ordinal) FROM messages WHERE conversation_id=conversations.id)
              FROM conversations WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=conversations.id) AND specification_id=?1 AND scope=?2 AND ordinal>?3 ORDER BY ordinal LIMIT 50")?;
         Ok(query
             .query_map(
@@ -750,6 +764,49 @@ impl Workbench {
         Ok(result)
     }
 
+    /// Resolves an observed set in one specification and scope, with no partial commits.
+    /// Changed, deleted, duplicate or out-of-scope targets refuse the whole operation.
+    /// Unposted drafts, source, proposals and provider lifecycles remain independent.
+    pub fn resolve_discussions(
+        &self,
+        specification_id: &str,
+        scope: DiscussionScope,
+        targets: &[ResolutionTarget],
+    ) -> Result<Vec<Conversation>, WorkbenchError> {
+        let state = self.state()?;
+        state.store.spec_identity(specification_id)?;
+        let transaction = state.store.connection.unchecked_transaction()?;
+        let mut identities = std::collections::HashSet::new();
+        let mut conversations = Vec::with_capacity(targets.len());
+        for target in targets {
+            if !identities.insert(&target.conversation_id) {
+                return Err(conflict("A discussion was included more than once."));
+            }
+            let conversation = required_conversation(&transaction, &target.conversation_id)?;
+            if conversation.specification_id != specification_id || conversation.scope != scope {
+                return Err(conflict(
+                    "A discussion does not belong to the selected specification and scope.",
+                ));
+            }
+            if conversation.message_version != target.message_version
+                || conversation.resolution_version != target.resolution_version
+                || conversation.resolved
+            {
+                return Err(conflict(
+                    "A discussion changed. No discussions were resolved. Review the latest state before retrying.",
+                ));
+            }
+            conversations.push(conversation);
+        }
+        let mut resolved = Vec::with_capacity(conversations.len());
+        for conversation in conversations {
+            record_resolution(&transaction, &conversation, true)?;
+            resolved.push(required_conversation(&transaction, &conversation.id)?);
+        }
+        transaction.commit()?;
+        Ok(resolved)
+    }
+
     /// Replaces a discussion's displayed name only when it still has the title the caller observed.
     /// A manual rename permanently takes precedence over a later provider-supplied thread name.
     pub fn rename_conversation(
@@ -812,7 +869,8 @@ pub(crate) fn required_conversation(
 ) -> Result<Conversation, WorkbenchError> {
     deletion::require_live(connection, id)?;
     connection.query_row(
-        "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version FROM conversations WHERE id=?1", [id], conversation_row,
+        "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
+         (SELECT MAX(ordinal) FROM messages WHERE conversation_id=conversations.id) FROM conversations WHERE id=?1", [id], conversation_row,
     ).optional()?.ok_or_else(|| WorkbenchError::Unavailable("The conversation does not exist.".into()))
 }
 
@@ -892,6 +950,7 @@ fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
         resolved: r.get(6)?,
         scope: r.get(7)?,
         read_message_version: r.get(8)?,
+        latest_message_ordinal: r.get(9)?,
     })
 }
 fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {

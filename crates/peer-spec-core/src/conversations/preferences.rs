@@ -20,6 +20,9 @@ pub enum DiscussionComposerMode {
 pub struct ComposerPreferences {
     pub mode: DiscussionComposerMode,
     pub model: Option<InlineChatDefaults>,
+    /// None follows app settings; an explicit choice survives changes to those defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatically_apply_edits: Option<bool>,
 }
 
 impl ComposerPreferences {
@@ -42,7 +45,7 @@ impl rusqlite::types::FromSql for ComposerPreferences {
     }
 }
 
-pub(super) fn for_conversation(
+pub(crate) fn for_conversation(
     connection: &Connection,
     id: &str,
 ) -> Result<ComposerPreferences, WorkbenchError> {

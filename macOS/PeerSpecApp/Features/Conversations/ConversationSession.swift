@@ -54,9 +54,17 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
     }
     @Published var showSource = false
-    /// Autosaved per discussion; affects only its next submission.
-    @Published var composerMode: ComposerMode { didSet { scheduleSave() } }
+    /// Autosaved per discussion; a changed selection also seeds new composers in this workspace.
+    @Published var composerMode: ComposerMode {
+        didSet {
+            if composerMode != oldValue { composerModeDidChange(composerMode) }
+            scheduleSave()
+        }
+    }
+    var composerModeDidChange: @MainActor (ComposerMode) -> Void = { _ in }
     @Published private(set) var modelSelection: InlineChatDefaults? { didSet { scheduleSave() } }
+    /// Nil follows app settings; explicit session approval is autosaved with composer choices.
+    @Published private(set) var automaticallyApplyEdits: Bool? { didSet { scheduleSave() } }
     private var savedComposerPreferences: ComposerPreferences
 
     var modelID: String { modelSelection?.model ?? agentSettings.modelID }
@@ -67,7 +75,19 @@ final class ConversationSession: ObservableObject, Identifiable {
         InlineChatDefaults(model: modelID, reasoningEffort: reasoningEffort)
     }
     private var composerPreferences: ComposerPreferences {
-        ComposerPreferences(mode: composerMode.stored, model: modelSelection)
+        ComposerPreferences(mode: composerMode.stored, model: modelSelection,
+                            automaticallyApplyEdits: automaticallyApplyEdits)
+    }
+
+    var effectiveAutomaticEditApproval: Bool { automaticallyApplyEdits ?? agentSettings.automaticallyApplyEdits }
+    var canChangeEditApproval: Bool {
+        !isClosing && !isPosting && !isAdmittingAgentAction && !hasPendingAgentAction
+    }
+
+    /// Changes approval for future requests only; an admitted turn retains its captured authority.
+    func selectEditApproval(_ approval: Bool) {
+        guard canChangeEditApproval else { return }
+        automaticallyApplyEdits = approval
     }
 
     func selectModel(_ id: String) {
@@ -155,6 +175,7 @@ final class ConversationSession: ObservableObject, Identifiable {
         self.body = draft.body
         self.composerMode = ComposerMode(draft.composerPreferences.mode)
         self.modelSelection = draft.composerPreferences.model
+        self.automaticallyApplyEdits = draft.composerPreferences.automaticallyApplyEdits
         self.savedComposerPreferences = draft.composerPreferences
     }
 
@@ -373,6 +394,21 @@ final class ConversationSession: ObservableObject, Identifiable {
     func focusComposer() {
         guard !isClosing else { return }
         composerFocus = UUID()
+    }
+
+    /// Sends a failed, source-anchored Mermaid render to the selected agent for a reviewed edit.
+    /// The normal submission path retains its receipt and retry identity if admission is uncertain.
+    func requestDiagramRepair(error: String, model: InlineChatDefaults) -> Bool {
+        guard saved.scope == .inline, saved.conversationId == nil,
+              body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              agentSettings.canAsk(selection: model) else { return false }
+        title = "Fix Mermaid diagram"
+        body = "Fix the anchored Mermaid diagram so it renders. Preserve its intended meaning and propose the smallest source change for review. The renderer reported this error:\n\n\(error)"
+        modelSelection = model
+        composerMode = .proposeChanges
+        guard canSubmitComposerMessage else { return false }
+        submitComposerMessage()
+        return true
     }
 
     func cancelRefinement() {
@@ -723,6 +759,12 @@ final class ConversationSession: ObservableObject, Identifiable {
                 agentActionTask = nil
             }
             if !hasEnteredCoreAdmission {
+                await saveTask?.value
+                await persistInput()
+                guard !hasUnsavedInput else {
+                    mayDiscardPendingAgentAction = true
+                    return
+                }
                 guard await agentSettings.configure(selection: request.model) else {
                     if pendingAgentAction?.runID == request.runID {
                         mayDiscardPendingAgentAction = true
@@ -842,6 +884,18 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
     }
 
+    /// Find reads posted pages without changing the visible transcript, composer or agent state.
+    func messagesForFind(after: Int64) async throws -> [Message] {
+        guard !isDeleted, let conversationID = saved.conversationId else { return [] }
+        return try await workbench.listMessages(conversationId: conversationID, after: after)
+    }
+
+    /// A version check brackets Find pagination so concurrent posting/correction cannot mix revisions.
+    func messageVersionForFind() async throws -> Int64? {
+        guard !isDeleted, let conversationID = saved.conversationId else { return nil }
+        return try await workbench.readConversation(conversationId: conversationID).messageVersion
+    }
+
     /// Refreshes title metadata after a provider turn without changing pending draft input.
     @discardableResult
     func refreshConversationTitle() async -> Conversation? {
@@ -876,16 +930,28 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
     }
 
-    var activityDidChange: @MainActor () -> Void = {}
+    var conversationDidChange: @MainActor (Conversation) -> Void = { _ in }
 
     private func applyConversation(_ updated: Conversation) {
-        if conversation?.messageVersion != updated.messageVersion || conversation?.resolutionVersion != updated.resolutionVersion {
-            activityDidChange()
-        }
         conversation = updated
+        conversationDidChange(updated)
         guard title == saved.title else { return }
         saved.title = updated.title
         title = updated.title
+    }
+
+    /// Shares a bulk resolution with docked, inline and detached editors without clearing drafts or newer state.
+    func applyResolutionReceipt(_ updated: Conversation) {
+        guard saved.conversationId == updated.id else { return }
+        if let current = conversation {
+            guard current.messageVersion <= updated.messageVersion,
+                  current.resolutionVersion <= updated.resolutionVersion else { return }
+            var receipt = updated
+            receipt.readMessageVersion = max(current.readMessageVersion, updated.readMessageVersion)
+            applyConversation(receipt)
+        } else {
+            applyConversation(updated)
+        }
     }
 
     /// Applies a confirmed read receipt without hiding a newer message observed meanwhile.

@@ -6,8 +6,10 @@ mod preferences;
 mod prompts;
 mod references;
 mod refinement;
+mod repository;
 mod review;
 mod skills;
+mod storage;
 use peer_spec_core as core;
 use std::collections::HashMap;
 use std::future::Future;
@@ -588,6 +590,19 @@ impl Workbench {
         .await?
         .into())
     }
+    /// Completes an explicitly typed project-relative folder without saving or discovering specs.
+    pub async fn complete_project_location(
+        &self,
+        project_id: String,
+        prefix: String,
+    ) -> Result<Vec<String>, WorkbenchError> {
+        let inner = self.inner.clone();
+        dispatch(self.cancellation(None)?, move |cancellation| {
+            Ok(inner.complete_project_location(&project_id, &prefix, &cancellation)?)
+        })?
+        .await
+    }
+
     pub async fn set_project_roots(
         &self,
         project_id: String,
