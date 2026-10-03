@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 
 /// Identifies a row in the catalog without coupling navigation to a filtered projection.
@@ -20,6 +21,13 @@ enum ReaderMode: String, CaseIterable, Identifiable {
 struct DocumentKey: Hashable {
     let specificationID: String
     let relativePath: String
+}
+
+/// One failed diagram at one saved source revision; repeated clicks reopen its pending repair.
+struct DiagramRepairKey: Hashable {
+    let document: DocumentKey
+    let revision: String
+    let span: UInt32
 }
 
 /// Separates formatted and source scroll coordinates for one saved document.
@@ -147,6 +155,7 @@ final class WorkbenchViewModel: ObservableObject {
     @Published private(set) var manualProjectOrder: [String] = []
     @Published var showAllSpecificationProjectIDs: Set<String> = []
     private var activityRefreshTask: Task<Void, Never>?
+    let repositories = RepositoryWorkspace()
     @Published private(set) var catalog: CatalogSnapshot?
     @Published private(set) var visibleCatalog: CatalogSnapshot?
     @Published var selection: CatalogSelection?
@@ -164,6 +173,7 @@ final class WorkbenchViewModel: ObservableObject {
     @Published private(set) var isCatalogSearchVisible = false
     @Published private(set) var catalogSearchActivationID: UInt64 = 0
     @Published var isStartingInlineDiscussion = false
+    var diagramRepairDrafts: [DiagramRepairKey: String] = [:]
     @Published var readerMode: ReaderMode = .read
     @Published private(set) var readerZoom: CGFloat = 1
     @Published var expandedProjectIDs: Set<String> = []
@@ -205,19 +215,29 @@ final class WorkbenchViewModel: ObservableObject {
     /// A current renderer rectangle used only for native inline presentation placement.
     @Published private(set) var focusedDiscussionGeometry: RenderedDiscussionGeometry?
     @Published var isChatVisible = false
+    let readerScrollOverview = ReaderScrollOverview()
+    @Published var isInlineChatRailExpanded = false
+    /// Window-owned layout choice retained when the list collapses or the document changes.
+    @Published var isInlineChatRailDocked = false
+    /// Filters the list across document navigation without dismissing a retained conversation.
+    @Published var inlineChatStatusFilter: InlineChatStatusFilter = .all
+    /// Preferred floating discussion size retained across navigation; available reader space bounds rendering.
+    @Published var inlineChatRailSize: CGSize?
+    @Published var inlineChatRailDiscussionID: String?
     @Published var discussionToReattach: ConversationSession?
     @Published var sourceReveal: SourceRevealRequest?
     private var referenceNavigationID = UUID()
     private(set) var workbench: Workbench?
     private let dataDirectoryPath: String?
     private var isStarting = false
-    private var isOpeningSpecification = false
+    private(set) var isOpeningSpecification = false
     private var savingRootsProjectID: String?
     private var creatingSpecificationProjectID: String?
     private var catalogLifecycle: UInt64 = 0
     private var searchTask: Task<Void, Never>?
     private var documentListTask: Task<Void, Never>?
     private var documentTask: Task<Void, Never>?
+    private var documentLoadGeneration: UInt64 = 0
     private var creationPreviewTask: Task<Void, Never>?
     private var catalogGeneration: UInt64 = 0
     private var documentListGeneration: UInt64 = 0
@@ -254,6 +274,7 @@ final class WorkbenchViewModel: ObservableObject {
             workbench = nil
             catalogFailure = Self.describe(error)
         }
+        repositories.model = self
     }
 
     deinit {
@@ -267,6 +288,13 @@ final class WorkbenchViewModel: ObservableObject {
     var selectedProject: ProjectRow? {
         guard case let .project(id) = selection else { return nil }
         return project(id: id)
+    }
+
+    /// Repository controls follow the selected project, specification or document.
+    var repositoryProject: ProjectRow? {
+        if let selectedProject { return selectedProject }
+        guard let id = selectedSpecification?.projectId else { return nil }
+        return catalog?.projects.first { $0.id == id }
     }
 
     var selectedSpecification: SpecificationRow? {
@@ -327,6 +355,7 @@ final class WorkbenchViewModel: ObservableObject {
             manualProjectOrder = preferences.manualProjectOrder
             preferencesLoaded = true
             workbench = startedWorkbench
+            try await repositories.loadSelections(workbench: startedWorkbench)
             conversations = ConversationWorkspace(workbench: startedWorkbench) { [weak self] specificationID, relativePaths in
                 self?.reloadAcceptedSource(specificationID: specificationID, relativePaths: relativePaths)
             } didDelete: { [weak self] session in
@@ -408,7 +437,7 @@ final class WorkbenchViewModel: ObservableObject {
             let ranks = Dictionary(uniqueKeysWithValues: full.projects.enumerated().map { ($0.element.id, $0.offset) })
             ordered.projects.sort { (ranks[$0.id] ?? Int.max) < (ranks[$1.id] ?? Int.max) }
         }
-        return ordered
+        return repositories.restrict(ordered)
     }
 
     /// Commits a move among all opened projects; filtering cannot accidentally reorder hidden rows.
@@ -470,6 +499,7 @@ final class WorkbenchViewModel: ObservableObject {
         guard selection != newSelection else { return }
         let previousSpecificationID = selectedSpecification?.id
         selection = newSelection
+        repositories.activate(project: repositoryProject)
         requestedOutline = nil
         switch newSelection {
         case let .specification(id):
@@ -615,6 +645,7 @@ final class WorkbenchViewModel: ObservableObject {
     /// Dismisses only the local inline presentation; the retained draft and thread remain available.
     func dismissFocusedDiscussion() {
         inlineDiscussionNavigationGeneration &+= 1
+        inlineChatRailDiscussionID = nil
         focusedDiscussionID = nil
         focusedDiscussionGeometry = nil
     }
@@ -683,7 +714,7 @@ final class WorkbenchViewModel: ObservableObject {
     func removeProject(_ project: ProjectRow) async -> Bool {
         guard let workbench, let conversations,
               let currentProject = self.project(id: project.id),
-              !removingProjectIDs.contains(project.id) else { return false }
+              !removingProjectIDs.contains(project.id), !repositories.isWorking else { return false }
         guard !isAddingProject, !isOpeningSpecification,
               renameProjectDraft?.project.id != project.id,
               rootSettingsDraft?.projectID != project.id,
@@ -969,6 +1000,37 @@ final class WorkbenchViewModel: ObservableObject {
         refreshProject(projectID: projectID)
     }
 
+    /// Cancels observations of the old checkout before an explicit Rust Git operation.
+    func beginRepositoryCheckout(root: String) {
+        invalidateCatalogRequests()
+        for project in catalog?.projects ?? [] where project.path == root || project.path.hasPrefix(root + "/") {
+            refreshTasks[project.id]?.cancel()
+            refreshTasks[project.id] = nil
+            refreshGenerations[project.id, default: 0] &+= 1
+        }
+        if let specification = selectedSpecification,
+           specification.path == root || specification.path.hasPrefix(root + "/") {
+            documentListTask?.cancel()
+            documentTask?.cancel()
+            documentListGeneration &+= 1
+            documentGeneration &+= 1
+        }
+    }
+
+    /// Reconciles every affected opened project, then adopts the checked-out reader source.
+    func finishRepositoryCheckout(root: String) async {
+        invalidateCatalogRequests()
+        await reloadCatalog()
+        for project in catalog?.projects ?? [] where project.path == root || project.path.hasPrefix(root + "/") {
+            await startProjectRefresh(projectID: project.id)?.value
+        }
+        if let specification = selectedSpecification,
+           specification.path == root || specification.path.hasPrefix(root + "/") {
+            await reconcileOpenDocuments(specificationID: specification.id)
+            reloadOpenDocument()
+        }
+    }
+
     /// Manual refresh adopts this project's open document without changing selection.
     /// Keep this reader intent independent of scans that filesystem events can supersede.
     func refreshProject(projectID: String) {
@@ -1078,8 +1140,8 @@ final class WorkbenchViewModel: ObservableObject {
         }
         projectWatches.replaceProjects(snapshot.projects)
         let openedSpecificationIDs = Set(snapshot.projects
-            .filter { !removingProjectIDs.contains($0.id) }
-            .flatMap(\.specifications).map(\.id) + snapshot.standaloneSpecs.map(\.id))
+            .filter { !removingProjectIDs.contains($0.id) && !repositories.affects($0.path) }
+            .flatMap(\.specifications).map(\.id) + snapshot.standaloneSpecs.filter { !repositories.affects($0.path) }.map(\.id))
         conversations?.resumeOpenedSpecifications(openedSpecificationIDs)
         standaloneSpecificationWatch.replaceSpecifications(snapshot.standaloneSpecs)
         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1266,11 +1328,16 @@ final class WorkbenchViewModel: ObservableObject {
         clearsStaleSourceReveal: Bool = false
     ) {
         documentTask?.cancel()
-        documentGeneration &+= 1
-        let generation = documentGeneration
+        documentLoadGeneration &+= 1
+        let generation = documentLoadGeneration
+        let retainsContent = documentSnapshot?.specificationId == specificationID
+            && documentSnapshot?.relativePath == relativePath
+        if !retainsContent {
+            documentGeneration &+= 1
+            documentSnapshot = nil
+            selectedAsset = nil
+        }
         documentChangedOnDisk = false
-        documentSnapshot = nil
-        selectedAsset = nil
         documentFailure = nil
         isLoadingDocument = true
         guard let workbench else { return }
@@ -1284,7 +1351,7 @@ final class WorkbenchViewModel: ObservableObject {
                         specificationId: specificationID,
                         relativePath: relativePath
                     )
-                    guard generation == documentGeneration, !Task.isCancelled else { return }
+                    guard generation == documentLoadGeneration, !Task.isCancelled else { return }
                     selectedAsset = asset
                     adoptedCurrentDocument = true
                 case .markdown, .sourceText:
@@ -1292,17 +1359,20 @@ final class WorkbenchViewModel: ObservableObject {
                         specificationId: specificationID,
                         relativePath: relativePath
                     )
-                    guard generation == documentGeneration, !Task.isCancelled else { return }
+                    guard generation == documentLoadGeneration, !Task.isCancelled else { return }
+                    if retainsContent { documentGeneration &+= 1 }
                     documentSnapshot = snapshot
                     if entry?.kind == .sourceText { readerMode = .source }
                     adoptedCurrentDocument = true
-                case .unsupported, .none:
-                    documentFailure = "This file type is not supported. Its path remains available in the document list."
+                case .unsupported:
+                    break
+                case .none:
+                    documentFailure = "The selected file is no longer in this specification’s document inventory."
                 }
             } catch is CancellationError {
                 return
             } catch {
-                guard generation == documentGeneration else { return }
+                guard generation == documentLoadGeneration, !Task.isCancelled else { return }
                 if case WorkbenchError.NotFound = error {
                     documentFailure = nil
                     reconcileMissingSource(specificationID: specificationID)
@@ -1310,7 +1380,7 @@ final class WorkbenchViewModel: ObservableObject {
                     documentFailure = Self.describe(error)
                 }
             }
-            if generation == documentGeneration {
+            if generation == documentLoadGeneration, !Task.isCancelled {
                 if clearsStaleSourceReveal, adoptedCurrentDocument,
                    sourceReveal?.relativePath == relativePath {
                     sourceReveal = nil
@@ -1359,7 +1429,8 @@ final class WorkbenchViewModel: ObservableObject {
         failureTitle: String = "Refresh Failed"
     ) -> Task<Void, Never>? {
         guard let workbench, project(id: projectID) != nil,
-              !removingProjectIDs.contains(projectID) else { return nil }
+              !removingProjectIDs.contains(projectID),
+              !repositories.affects(project(id: projectID)?.path ?? "") else { return nil }
         refreshTasks[projectID]?.cancel()
         let generation = (refreshGenerations[projectID] ?? 0) &+ 1
         refreshGenerations[projectID] = generation

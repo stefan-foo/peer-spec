@@ -18,6 +18,7 @@ struct RenderedDocumentView: View {
     var markerSelected: @MainActor (String, RenderedDiscussionGeometry?, UInt64) -> Void = { _, _, _ in }
     var tabSelected: @MainActor (String, UInt64) -> Void = { _, _ in }
     var focusedDiscussion: ConversationSession? = nil
+    var showsFocusedDiscussionCard = true
     var discussionRevealID: UUID? = nil
     var focusedDiscussionGeometry: RenderedDiscussionGeometry? = nil
     var dismissFocusedDiscussion: @MainActor () -> Void = {}
@@ -29,9 +30,12 @@ struct RenderedDocumentView: View {
     var discussionSessions: [ConversationSession] = []
 
     var startDiscussion: (@MainActor (RenderedSelection, RenderedDiscussionGeometry?, UInt64) -> Void)? = nil
+    var repairDiagram: (@MainActor (UInt32, String, UInt64) -> Void)? = nil
 
     var contentHeightChanged: @MainActor (CGFloat) -> Void = { _ in }
+    var scrollOverview: ReaderScrollOverview? = nil
     var verticalScrollOwner: ReaderVerticalScrollOwner = .webContent
+    var discussionMessageID: String? = nil
 
     @State private var rendererFailure: String?
 
@@ -54,6 +58,7 @@ struct RenderedDocumentView: View {
                     markerSelected: markerSelected,
                     tabSelected: tabSelected,
                     focusedDiscussion: focusedDiscussion,
+                    showsFocusedDiscussionCard: showsFocusedDiscussionCard,
                     discussionRevealID: discussionRevealID,
                     focusedDiscussionGeometry: focusedDiscussionGeometry,
                     dismissFocusedDiscussion: dismissFocusedDiscussion,
@@ -64,8 +69,11 @@ struct RenderedDocumentView: View {
                     sourceSnapshot: sourceSnapshot,
                     discussionSessions: discussionSessions,
                     startDiscussion: startDiscussion,
+                    repairDiagram: repairDiagram,
                     contentHeightChanged: contentHeightChanged,
-                    verticalScrollOwner: verticalScrollOwner
+                    scrollOverview: scrollOverview,
+                    verticalScrollOwner: verticalScrollOwner,
+                    discussionMessageID: discussionMessageID
                 )
                 if let rendererFailure {
                     Label(rendererFailure, systemImage: "exclamationmark.triangle.fill")
@@ -98,6 +106,7 @@ struct RenderedDocumentView: View {
 struct RenderedDiscussionMarker: Hashable {
     let id: String
     let spanIndex: Int
+    var endSpanIndex: Int? = nil
 }
 
 /// A bounded renderer viewport rectangle used solely to attach a native discussion popover.
@@ -224,6 +233,7 @@ private struct ContainedWebReader: NSViewRepresentable {
     let markerSelected: @MainActor (String, RenderedDiscussionGeometry?, UInt64) -> Void
     let tabSelected: @MainActor (String, UInt64) -> Void
     let focusedDiscussion: ConversationSession?
+    var showsFocusedDiscussionCard = true
     var discussionRevealID: UUID? = nil
     let focusedDiscussionGeometry: RenderedDiscussionGeometry?
     let dismissFocusedDiscussion: @MainActor () -> Void
@@ -236,9 +246,12 @@ private struct ContainedWebReader: NSViewRepresentable {
     let discussionSessions: [ConversationSession]
 
     let startDiscussion: (@MainActor (RenderedSelection, RenderedDiscussionGeometry?, UInt64) -> Void)?
+    let repairDiagram: (@MainActor (UInt32, String, UInt64) -> Void)?
 
     var contentHeightChanged: @MainActor (CGFloat) -> Void = { _ in }
+    var scrollOverview: ReaderScrollOverview? = nil
     var verticalScrollOwner: ReaderVerticalScrollOwner = .webContent
+    var discussionMessageID: String? = nil
 
     func makeCoordinator() -> Coordinator {
         let coordinator = Coordinator(
@@ -257,11 +270,14 @@ private struct ContainedWebReader: NSViewRepresentable {
             onFailure: onFailure
         )
         coordinator.discussionRevealID = discussionRevealID
+        coordinator.showsFocusedDiscussionCard = showsFocusedDiscussionCard
         coordinator.sourceSnapshot = sourceSnapshot
         coordinator.discussionSessions = discussionSessions
         coordinator.tabLayout = tabLayout
         coordinator.startDiscussion = startDiscussion
+        coordinator.repairDiagram = repairDiagram
         coordinator.contentHeightChanged = contentHeightChanged
+        coordinator.scrollOverview = scrollOverview
         return coordinator
     }
 
@@ -272,11 +288,13 @@ private struct ContainedWebReader: NSViewRepresentable {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.setURLSchemeHandler(context.coordinator.assetHandler, forURLScheme: "peerspec-asset")
         configuration.userContentController.add(context.coordinator, name: "contentHeight")
+        configuration.userContentController.add(context.coordinator, name: "scrollOverview")
         configuration.userContentController.add(context.coordinator, name: "sourceSelection")
         configuration.userContentController.add(context.coordinator, name: "discussionMarker")
         configuration.userContentController.add(context.coordinator, name: "focusedDiscussionPlacement")
         configuration.userContentController.add(context.coordinator, name: "inlineSlots")
         configuration.userContentController.add(context.coordinator, name: "startDiscussion")
+        configuration.userContentController.add(context.coordinator, name: "repairDiagram")
         configuration.userContentController.add(context.coordinator, name: "diagramViewports")
 
         let webView = MagnifyingWebReader(frame: .zero, configuration: configuration)
@@ -288,6 +306,7 @@ private struct ContainedWebReader: NSViewRepresentable {
         webView.setValue(false, forKey: "drawsBackground")
         let host = InlineReaderHost(webView: webView)
         host.verticalScrollOwner = verticalScrollOwner
+        host.discussionMessageID = discussionMessageID
         webView.attach(to: host)
         context.coordinator.inlineFlow.attach(host)
         context.coordinator.configureDiagramMagnification(on: webView)
@@ -300,11 +319,13 @@ private struct ContainedWebReader: NSViewRepresentable {
             discussionMarkers: discussionMarkers,
             generation: generation
         )
+        context.coordinator.installScrollOverview()
         return host
     }
 
     func updateNSView(_ host: InlineReaderHost, context: Context) {
         host.verticalScrollOwner = verticalScrollOwner
+        host.discussionMessageID = discussionMessageID
         let webView = host.webView
         if let reader = webView as? MagnifyingWebReader {
             reader.magnificationChanged = { zoom = $0 }
@@ -321,6 +342,7 @@ private struct ContainedWebReader: NSViewRepresentable {
         context.coordinator.markerSelected = markerSelected
         context.coordinator.tabSelected = tabSelected
         context.coordinator.focusedDiscussion = focusedDiscussion
+        context.coordinator.showsFocusedDiscussionCard = showsFocusedDiscussionCard
         context.coordinator.discussionRevealID = discussionRevealID
         context.coordinator.focusedDiscussionGeometry = focusedDiscussionGeometry
         context.coordinator.dismissFocusedDiscussion = dismissFocusedDiscussion
@@ -332,7 +354,9 @@ private struct ContainedWebReader: NSViewRepresentable {
         context.coordinator.discussionSessions = discussionSessions
         context.coordinator.tabLayout = tabLayout
         context.coordinator.startDiscussion = startDiscussion
+        context.coordinator.repairDiagram = repairDiagram
         context.coordinator.contentHeightChanged = contentHeightChanged
+        context.coordinator.scrollOverview = scrollOverview
         context.coordinator.update(
             webView: webView,
             rendererURL: rendererURL,
@@ -353,11 +377,13 @@ private struct ContainedWebReader: NSViewRepresentable {
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "contentHeight")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "scrollOverview")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "sourceSelection")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "discussionMarker")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "focusedDiscussionPlacement")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "inlineSlots")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "startDiscussion")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "repairDiagram")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "diagramViewports")
     }
 
@@ -366,7 +392,12 @@ private struct ContainedWebReader: NSViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         var discussionRevealID: UUID?
         private var revealedDiscussionID: UUID?
+        private var synchronizedCardVisibility: Bool?
         private var lastPlacementSequence: UInt64 = 0
+        var scrollOverview: ReaderScrollOverview?
+        private let scrollOwner = UUID()
+        private var pendingScrollRequest: ReaderScrollOverview.ScrollRequest?
+        private var scrollTask: Task<Void, Never>?
         var contentHeightChanged: @MainActor (CGFloat) -> Void = { _ in }
         var position: Binding<CGPoint>
         var assetLoader: @MainActor (String, UInt64) async throws -> AssetData
@@ -375,6 +406,7 @@ private struct ContainedWebReader: NSViewRepresentable {
         var markerSelected: @MainActor (String, RenderedDiscussionGeometry?, UInt64) -> Void
         var tabSelected: @MainActor (String, UInt64) -> Void
         var focusedDiscussion: ConversationSession?
+        var showsFocusedDiscussionCard = true
         var tabLayout: InlineDiscussionTabLayout = .arrows
         var focusedDiscussionGeometry: RenderedDiscussionGeometry?
         var dismissFocusedDiscussion: @MainActor () -> Void
@@ -385,6 +417,7 @@ private struct ContainedWebReader: NSViewRepresentable {
         var sourceSnapshot: DocumentSnapshot?
         var discussionSessions: [ConversationSession] = []
         var startDiscussion: (@MainActor (RenderedSelection, RenderedDiscussionGeometry?, UInt64) -> Void)?
+        var repairDiagram: (@MainActor (UInt32, String, UInt64) -> Void)?
         private var creationCapability: (generation: UInt64, enabled: Bool)?
         let assetHandler: ReaderAssetSchemeHandler
 
@@ -485,6 +518,7 @@ private struct ContainedWebReader: NSViewRepresentable {
                 return
             }
             if self.revision != revision || self.html != html || self.generation != generation {
+                scrollOverview?.reset(owner: scrollOwner)
                 self.revision = revision
                 self.html = html
                 self.generation = generation
@@ -494,7 +528,7 @@ private struct ContainedWebReader: NSViewRepresentable {
                 self.requestedOutline = requestedOutline
                 self.discussionMarkers = discussionMarkers
                 invalidateMissingFocusedMarker()
-                if didLoadShell { render(html: html, in: webView) }
+                if didLoadShell { render(html: html, in: webView, preservingReadingPosition: true) }
             } else if self.discussionMarkers != discussionMarkers {
                 self.discussionMarkers = discussionMarkers
                 invalidateMissingFocusedMarker()
@@ -507,6 +541,9 @@ private struct ContainedWebReader: NSViewRepresentable {
         }
 
         func cancel() {
+            scrollOverview?.remove(owner: scrollOwner)
+            scrollTask?.cancel()
+            pendingScrollRequest = nil
             if let observer { NotificationCenter.default.removeObserver(observer) }
             observer = nil
             assetHandler.cancelAll()
@@ -520,6 +557,25 @@ private struct ContainedWebReader: NSViewRepresentable {
                   let body = message.body as? [String: Any],
                   let generationText = body["generation"] as? String,
                   generationText == String(generation) else { return }
+            if message.name == "scrollOverview" {
+                guard let scrollOverview, let offset = Self.signedNumber(body["offset"]),
+                      let viewport = Self.signedNumber(body["viewport"]),
+                      let height = Self.signedNumber(body["height"]),
+                      let raw = body["markers"] as? [String: Any], raw.count <= discussionMarkers.count else { return }
+                let allowed = Set(discussionMarkers.map(\.id))
+                var markers: [String: ClosedRange<CGFloat>] = [:]
+                for (id, value) in raw {
+                    guard allowed.contains(id), let bounds = value as? [String: Any],
+                          let start = Self.signedNumber(bounds["start"]),
+                          let end = Self.signedNumber(bounds["end"]),
+                          start >= 0, end >= start, end <= 1 else { return }
+                    markers[id] = start...end
+                }
+                scrollOverview.update(owner: scrollOwner, offset: offset, viewport: viewport,
+                    height: height, markers: markers,
+                    acknowledging: (body["requestID"] as? String).flatMap(UUID.init(uuidString:)))
+                return
+            }
             if message.name == "contentHeight" {
                 guard let height = Self.signedNumber(body["height"]), height > 0 else { return }
                 contentHeightChanged(height)
@@ -531,6 +587,16 @@ private struct ContainedWebReader: NSViewRepresentable {
                       selection.startSpan <= selection.endSpan,
                       Int(selection.endSpan) < snapshot.sourceSpans.count else { return }
                 startDiscussion(selection, Self.geometry(body["geometry"]), generation)
+                return
+            }
+            if message.name == "repairDiagram" {
+                guard let repairDiagram, let snapshot = sourceSnapshot, snapshot.revision == revision,
+                      let span = Self.coordinate(body["sourceSpan"], maximum: 65_535),
+                      Int(span) < snapshot.sourceSpans.count,
+                      let error = body["error"] as? String,
+                      !error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      error.utf8.count <= 4096 else { return }
+                repairDiagram(UInt32(span), error, generation)
                 return
             }
             if message.name == "inlineSlots" {
@@ -778,6 +844,38 @@ private struct ContainedWebReader: NSViewRepresentable {
             return nil
         }
 
+        /// Coalesces continuous knob tracking into at most one in-flight renderer command.
+        func installScrollOverview() {
+            scrollOverview?.install(owner: scrollOwner) { [weak self] request in
+                guard let self else { return }
+                self.pendingScrollRequest = request
+                guard self.scrollTask == nil else { return }
+                let requestedGeneration = self.generation
+                self.scrollTask = Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    defer { self.scrollTask = nil }
+                    while !Task.isCancelled, self.generation == requestedGeneration,
+                          let request = self.pendingScrollRequest, let webView = self.webView {
+                        self.pendingScrollRequest = nil
+                        do {
+                            let accepted = try await webView.callAsyncJavaScript(
+                                "return window.peerSpecScrollOverview(value, generationID, requestID)",
+                                arguments: ["value": Double(request.value), "generationID": String(requestedGeneration),
+                                    "requestID": request.id.uuidString],
+                                in: nil, contentWorld: .page)
+                            if accepted as? Bool != true {
+                                self.scrollOverview?.failScroll(owner: self.scrollOwner, requestID: request.id)
+                            }
+                        } catch {
+                            self.scrollOverview?.failScroll(owner: self.scrollOwner, requestID: request.id)
+                            if !Task.isCancelled { self.onFailure("The document could not scroll: \(error.localizedDescription)") }
+                            break
+                        }
+                    }
+                }
+            }
+        }
+
         func capturePosition(from webView: WKWebView) {
             let documentPosition = position
             Task { @MainActor [webView] in
@@ -804,8 +902,10 @@ private struct ContainedWebReader: NSViewRepresentable {
                 guard let self, let webView, self.generation == requestedGeneration else { return }
                 do {
                     _ = try await webView.callAsyncJavaScript(
-                        "return window.peerSpecSetDiscussionMarkers(markers, generationID)",
+                        "window.peerSpecSetOverviewScrolling(overviewEnabled, endSpans); return window.peerSpecSetDiscussionMarkers(markers, generationID)",
                         arguments: [
+                            "overviewEnabled": scrollOverview != nil,
+                            "endSpans": Dictionary(uniqueKeysWithValues: discussionMarkers.map { ($0.id, $0.endSpanIndex ?? $0.spanIndex) }),
                             "markers": Dictionary(uniqueKeysWithValues: discussionMarkers.map {
                                 ($0.id, $0.spanIndex)
                             }),
@@ -823,19 +923,23 @@ private struct ContainedWebReader: NSViewRepresentable {
         private func render(
             html: String,
             in webView: WKWebView,
-            restoringSavedPosition: Bool = true
+            preservingReadingPosition: Bool = false
         ) {
             onFailure(nil)
             let savedPosition = position.wrappedValue
             let requestedGeneration = generation
             Task { @MainActor [weak self, weak webView] in
-                guard let self, let webView else { return }
+                guard let self, let webView, self.generation == requestedGeneration else { return }
                 do {
                     _ = try await webView.callAsyncJavaScript(
-                        "return window.peerSpecRender(markup, generationID, discussionMarkers)",
+                        "window.peerSpecSetOverviewScrolling(overviewEnabled, endSpans); return window.peerSpecRender(markup, generationID, discussionMarkers, preservePosition, savedPosition)",
                         arguments: [
+                            "overviewEnabled": scrollOverview != nil,
+                            "endSpans": Dictionary(uniqueKeysWithValues: discussionMarkers.map { ($0.id, $0.endSpanIndex ?? $0.spanIndex) }),
                             "markup": html,
                             "generationID": String(requestedGeneration),
+                            "preservePosition": preservingReadingPosition,
+                            "savedPosition": ["x": Double(savedPosition.x), "y": Double(savedPosition.y)],
                             "discussionMarkers": Dictionary(uniqueKeysWithValues: discussionMarkers.map {
                                 ($0.id, $0.spanIndex)
                             })
@@ -844,16 +948,8 @@ private struct ContainedWebReader: NSViewRepresentable {
                         contentWorld: .page
                     )
                     guard self.generation == requestedGeneration else { return }
-                    if restoringSavedPosition {
-                        _ = try await webView.callAsyncJavaScript(
-                            "window.scrollTo(x, y)",
-                            arguments: ["x": Double(savedPosition.x), "y": Double(savedPosition.y)],
-                            in: nil,
-                            contentWorld: .page
-                        )
-                    }
                     // Rendering restores scroll after asynchronous diagram work; explicit discussion navigation wins.
-                    if restoringSavedPosition { self.revealedDiscussionID = nil }
+                    if !preservingReadingPosition { self.revealedDiscussionID = nil }
                     self.reveal(request: self.requestedOutline, in: webView)
                     self.synchronizeFocusedPlacement(in: webView, forceRendererUpdate: true)
                     self.updateInlineFlow(in: webView)
@@ -891,7 +987,7 @@ private struct ContainedWebReader: NSViewRepresentable {
                     }
                 }
                 host.discussionOverlay.update(
-                    session: didLoadShell && attached ? focusedDiscussion : nil,
+                    session: didLoadShell && attached && showsFocusedDiscussionCard ? focusedDiscussion : nil,
                     placement: inlineDiscussionPlacement,
                     generation: generation,
                     dismiss: dismissFocusedDiscussion,
@@ -978,6 +1074,7 @@ private struct ContainedWebReader: NSViewRepresentable {
         private func synchronizeFocusedPlacement(in webView: WKWebView, forceRendererUpdate: Bool = false) {
             let discussionID = focusedDiscussion?.id
             let changedDiscussion = focusedPlacementID != discussionID
+            let changedCardVisibility = synchronizedCardVisibility != showsFocusedDiscussionCard
             let changedGeometry = suppliedFocusedGeometry != focusedDiscussionGeometry
             let staysOnBlock = changedDiscussion && discussionID.map { focusedBlockDiscussionIDs.contains($0) } == true
             if changedDiscussion || changedGeometry {
@@ -995,7 +1092,9 @@ private struct ContainedWebReader: NSViewRepresentable {
             }
             let needsReveal = discussionRevealID != nil && discussionRevealID != revealedDiscussionID
                 && discussionID.map { id in discussionMarkers.contains { $0.id == id } } == true
-            guard didLoadShell, changedDiscussion || forceRendererUpdate || needsReveal else { return }
+            guard didLoadShell, changedDiscussion || changedCardVisibility || forceRendererUpdate || needsReveal else { return }
+            synchronizedCardVisibility = showsFocusedDiscussionCard
+            let reserveScrollSpace = showsFocusedDiscussionCard
             let revealID = discussionRevealID
             let requestedGeneration = generation
             let markerID: Any = discussionID ?? NSNull()
@@ -1004,8 +1103,9 @@ private struct ContainedWebReader: NSViewRepresentable {
                       self.generation == requestedGeneration, self.focusedDiscussion?.id == discussionID else { return }
                 do {
                     let accepted = try await webView.callAsyncJavaScript(
-                        "return window.peerSpecFocusDiscussion(markerID, generationID, reveal)",
-                        arguments: ["markerID": markerID, "reveal": needsReveal, "generationID": String(requestedGeneration)],
+                        "return window.peerSpecFocusDiscussion(markerID, generationID, reveal, reserveScrollSpace)",
+                        arguments: ["markerID": markerID, "reveal": needsReveal, "generationID": String(requestedGeneration),
+                                    "reserveScrollSpace": reserveScrollSpace],
                         in: nil,
                         contentWorld: .page
                     )

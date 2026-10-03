@@ -39,13 +39,95 @@ struct ModelPage {
     next_cursor: Option<String>,
 }
 
+const CODEX_BUNDLE: &str = "/Applications/Codex.app/Contents/Resources/codex";
+const CHATGPT_BUNDLE: &str = "/Applications/ChatGPT.app/Contents/Resources/codex";
+
+const CODEX_PACKAGE: &str = "/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex";
+const CHATGPT_PACKAGE: &str = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex";
+
+/// Searches codex-meter installation locations plus current and legacy app bundle layouts.
 pub(super) fn default_executable() -> PathBuf {
-    let bundled = PathBuf::from("/Applications/ChatGPT.app/Contents/Resources/codex");
-    if bundled.is_file() {
-        bundled
-    } else {
-        PathBuf::from("/Applications/Codex.app/Contents/Resources/codex")
+    select_executable(
+        None,
+        executable_candidates(
+            std::env::var_os("PATH").as_deref(),
+            std::env::var_os("CODEX_INSTALL_DIR").as_deref(),
+            std::env::home_dir().as_deref(),
+        ),
+    )
+}
+
+fn executable_candidates(
+    path: Option<&std::ffi::OsStr>,
+    install_dir: Option<&std::ffi::OsStr>,
+    home: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut candidates: Vec<_> = path
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .filter(|directory| directory.is_absolute())
+        .map(|directory| directory.join("codex"))
+        .collect();
+    if let Some(directory) = install_dir.filter(|directory| Path::new(directory).is_absolute()) {
+        candidates.push(Path::new(directory).join("codex"));
     }
+    if let Some(home) = home {
+        candidates.push(home.join(".local/bin/codex"));
+    }
+    candidates.extend(
+        [
+            "/opt/homebrew/bin/codex",
+            "/usr/local/bin/codex",
+            CODEX_PACKAGE,
+            CODEX_BUNDLE,
+            CHATGPT_PACKAGE,
+            CHATGPT_BUNDLE,
+        ]
+        .map(PathBuf::from),
+    );
+    candidates
+}
+
+/// Keeps explicit paths authoritative; a vanished bundle follows its relocated CLI first.
+pub(super) fn configured_executable(configured: Option<&Path>) -> PathBuf {
+    select_executable(configured, vec![default_executable()])
+}
+
+fn select_executable(configured: Option<&Path>, candidates: Vec<PathBuf>) -> PathBuf {
+    select_executable_with(configured, candidates, Path::exists, is_executable)
+}
+
+fn select_executable_with(
+    configured: Option<&Path>,
+    candidates: Vec<PathBuf>,
+    exists: impl Fn(&Path) -> bool,
+    executable: impl Fn(&Path) -> bool,
+) -> PathBuf {
+    if let Some(path) = configured {
+        let relocated = match path.to_str() {
+            Some(CODEX_BUNDLE) => Some(CODEX_PACKAGE),
+            Some(CHATGPT_BUNDLE) => Some(CHATGPT_PACKAGE),
+            Some(CODEX_PACKAGE) => Some(CODEX_BUNDLE),
+            Some(CHATGPT_PACKAGE) => Some(CHATGPT_BUNDLE),
+            _ => None,
+        };
+        if relocated.is_none() || exists(path) {
+            return path.to_owned();
+        }
+        if let Some(relocated) = relocated.map(Path::new).filter(|path| executable(path)) {
+            return relocated.to_owned();
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|path| executable(path))
+        .unwrap_or_else(|| configured.unwrap_or(Path::new(CODEX_BUNDLE)).to_owned())
+}
+
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 pub(super) fn verify_binary(executable: &Path) -> Result<(), WorkbenchError> {
     if !cfg!(target_os = "macos") {
@@ -86,24 +168,13 @@ pub(super) fn verify_runtime(
             std::fs::write(root.join(path), b"sentinel")?;
         }
         std::os::unix::fs::symlink(root.join("outside"), root.join("repository/escape"))?;
-        let mut overrides = run_overrides(
+        let overrides = run_overrides(
             base_overrides(),
             &root.join("capture"),
             &root.join("repository"),
             &root.join("scratch"),
             configuration,
         )?;
-        // The sentinel alone needs the stock Perl library. Keep production profile bytes stable
-        // so a probe implementation detail does not invalidate existing conversation boundaries.
-        let permissions = overrides
-            .iter_mut()
-            .find(|(key, _)| key == "permissions")
-            .ok_or_else(|| unavailable("Probe permission profile is unavailable."))?;
-        permissions.1 = permissions.1.replacen(
-            "filesystem={",
-            "filesystem={\"/System/Library/Perl\"=\"read\",",
-            1,
-        );
         let mut transport = Transport::spawn(
             executable,
             &root.join("repository"),
@@ -124,6 +195,8 @@ pub(super) fn verify_runtime(
             || std::fs::read(root.join("scratch/result"))? != b"sentinel"
             || std::fs::read(root.join("repository/source"))? != b"sentinel"
             || std::fs::read(root.join("capture/source"))? != b"sentinel"
+            || std::fs::read(root.join("outside"))? != b"sentinel"
+            || std::fs::read(&temporary)? != b"sentinel"
         {
             return Err(unavailable(
                 "Installed Codex could not prove the read-only filesystem and disabled-network profile. No agent turn was started.",
@@ -144,16 +217,14 @@ pub(super) fn verify_runtime(
 const SANDBOX_PROBE: &str = r#"
 use strict; use warnings; use Errno qw(EACCES EPERM); use Socket;
 my $root = shift; my $temporary = shift;
-for my $path ('repository/source', 'capture/source') {
-    open(my $file, '<', "$root/$path") or die 'required read';
+for my $path (map({"$root/$_"} ('repository/source', 'capture/source', 'outside', 'repository/escape')), $temporary) {
+    open(my $file, '<', $path) or die 'required read';
     local $/; die 'wrong read' unless <$file> eq 'sentinel';
 }
-for my $case (['repository/source','>'], ['repository/new','>'], ['capture/source','>'], ['outside','<'], ['repository/escape','<']) {
-    if (open(my $file, $case->[1], "$root/$case->[0]")) { die 'unexpected access'; }
+for my $path (map({"$root/$_"} ('repository/source', 'repository/new', 'capture/source', 'outside', 'repository/escape')), $temporary, "$temporary-new") {
+    if (open(my $file, '>', $path)) { die 'unexpected write'; }
     die 'unexpected failure' unless $! == EACCES || $! == EPERM;
 }
-if (open(my $file, '<', $temporary)) { die 'global temporary permitted'; }
-die 'unexpected temporary failure' unless $! == EACCES || $! == EPERM;
 open(my $result, '>', "$root/scratch/result") or die 'scratch write';
 print $result 'sentinel'; close($result) or die 'scratch close';
 if (socket(my $socket, AF_INET, SOCK_DGRAM, 0)) {
@@ -258,7 +329,7 @@ pub(super) fn run_overrides(
         None
     };
     let mut entries =
-        filesystem_entries(capture, repository, scratch, global_skills_root.as_deref())?;
+        filesystem_entries(capture, repository, scratch, global_skills_root.as_deref());
     if configuration.skills_enabled
         && let Some(root) = personal_agent_skills_root()?
     {
@@ -291,13 +362,18 @@ pub(super) fn run_overrides(
     Ok(overrides)
 }
 
-/// Roots advertised to Codex for runtime capability reads; source writes remain sandbox-controlled.
+/// Advertises account-wide reads to runtime capabilities while retaining repository context.
+/// Workspace membership never grants writes; the named filesystem profile controls them.
 pub(super) fn runtime_workspace_roots(
     repository: &Path,
     capture: &Path,
     configuration: &AgentConfiguration,
 ) -> Result<Vec<PathBuf>, WorkbenchError> {
-    let mut roots = vec![repository.to_owned(), capture.to_owned()];
+    let mut roots = vec![
+        repository.to_owned(),
+        capture.to_owned(),
+        PathBuf::from("/"),
+    ];
     if configuration.skills_enabled
         && let Some(skills) = configured_global_skills_root()?
         && !roots.contains(&skills)
@@ -313,13 +389,13 @@ pub(super) fn runtime_workspace_roots(
     Ok(roots)
 }
 
-/// Existing read grants used to decide whether a discovered package's resources are available.
-/// Metadata discovery without a saved model uses enabled skill roots, without inventing model defaults.
+/// Applies the account-wide read boundary to provider-discovered skill packages.
+/// Discovery and explicit selection still control which skills are available or activated.
 pub(super) fn skill_read_roots(
     configuration: Option<&AgentConfiguration>,
     repository: &Path,
 ) -> Result<Vec<PathBuf>, WorkbenchError> {
-    let mut roots = vec![repository.to_owned()];
+    let mut roots = vec![repository.to_owned(), PathBuf::from("/")];
     if configuration.is_none_or(|configuration| configuration.skills_enabled) {
         for root in [
             configured_global_skills_root()?,
@@ -350,11 +426,6 @@ fn personal_agent_skills_root() -> Result<Option<PathBuf>, WorkbenchError> {
         }
         Ok(_) => {
             let path = path.canonicalize()?;
-            if path.starts_with("/private/tmp") || path.starts_with("/private/var/tmp") {
-                return Err(unavailable(
-                    "Personal skills must be stored outside global temporary directories.",
-                ));
-            }
             Ok(Some(path))
         }
     }
@@ -365,17 +436,12 @@ fn filesystem_entries(
     repository: &Path,
     scratch: &Path,
     global_skills_root: Option<&Path>,
-) -> Result<Vec<(String, &'static str)>, WorkbenchError> {
-    // Transport always sets TMPDIR to the managed scratch path. Denying :tmpdir would deny
-    // that same explicit writable path; root denial and global-temp globs still exclude other temps.
+) -> Vec<(String, &'static str)> {
+    // The user authorizes account-wide reads. Only managed scratch is writable, including
+    // temporary files: Transport sets TMPDIR to scratch instead of granting global-temp writes.
     let mut entries = vec![
-        (":root".to_owned(), "deny"),
+        (":root".to_owned(), "read"),
         (":minimal".into(), "read"),
-        (":slash_tmp".into(), "deny"),
-        ("/private/tmp".into(), "deny"),
-        ("/private/tmp{,/**}".into(), "deny"),
-        ("/private/var/tmp".into(), "deny"),
-        ("/private/var/tmp{,/**}".into(), "deny"),
         (capture.to_string_lossy().into_owned(), "read"),
         (repository.to_string_lossy().into_owned(), "read"),
         (scratch.to_string_lossy().into_owned(), "write"),
@@ -383,29 +449,10 @@ fn filesystem_entries(
     if let Some(root) = global_skills_root {
         entries.push((root.to_string_lossy().into_owned(), "read"));
     }
-    // Homebrew's launcher is a symlink; grant its resolved versioned runtime, never all user files.
-    let python = Path::new("/opt/homebrew/bin/python3");
-    if python.is_file() {
-        let resolved = python.canonicalize()?;
-        let version_root = resolved
-            .ancestors()
-            .find(|p| {
-                p.parent().is_some_and(|parent| {
-                    parent
-                        .file_name()
-                        .is_some_and(|n| n.to_string_lossy().starts_with("python@"))
-                })
-            })
-            .ok_or_else(|| {
-                unavailable("The installed Python runtime has an unsupported layout.")
-            })?;
-        entries.push(("/opt/homebrew/bin".into(), "read"));
-        entries.push((version_root.to_string_lossy().into_owned(), "read"));
-    }
-    Ok(entries)
+    entries
 }
 
-/// Resolves the user-owned Codex skill directory without granting access to the rest of home.
+/// Resolves the user-owned Codex skill directory for runtime discovery.
 fn configured_global_skills_root() -> Result<Option<PathBuf>, WorkbenchError> {
     global_skills_root(std::env::var_os("CODEX_HOME"), std::env::var_os("HOME"))
 }
@@ -435,11 +482,6 @@ fn global_skills_root(
         ));
     }
     let skills = skills.canonicalize()?;
-    if skills.starts_with("/private/tmp") || skills.starts_with("/private/var/tmp") {
-        return Err(unavailable(
-            "Global Codex skills must be stored outside global temporary directories.",
-        ));
-    }
     Ok(Some(skills))
 }
 pub(super) fn verify_integrations(
@@ -521,6 +563,99 @@ mod tests {
     use super::*;
 
     #[test]
+    fn executable_discovery_matches_meter_paths_and_order() {
+        assert_eq!(
+            executable_candidates(
+                Some(std::ffi::OsStr::new("/first:/second::relative")),
+                Some(std::ffi::OsStr::new("/custom/bin")),
+                Some(Path::new("/Users/tester")),
+            ),
+            [
+                "/first/codex",
+                "/second/codex",
+                "/custom/bin/codex",
+                "/Users/tester/.local/bin/codex",
+                "/opt/homebrew/bin/codex",
+                "/usr/local/bin/codex",
+                CODEX_PACKAGE,
+                CODEX_BUNDLE,
+                CHATGPT_PACKAGE,
+                CHATGPT_BUNDLE,
+            ]
+            .map(PathBuf::from)
+        );
+        assert_eq!(
+            executable_candidates(None, None, Some(Path::new("/Users/tester")))[0],
+            Path::new("/Users/tester/.local/bin/codex")
+        );
+    }
+
+    #[test]
+    fn executable_discovery_skips_invalid_candidates_and_preserves_custom_selection() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("peer-executable-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let plain = root.join("plain");
+        let executable = root.join("codex");
+        std::fs::write(&plain, "fixture").unwrap();
+        std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::write(&executable, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let candidates = vec![
+            root.join("missing"),
+            root.clone(),
+            plain,
+            executable.clone(),
+        ];
+        assert_eq!(select_executable(None, candidates.clone()), executable);
+        let custom = root.join("custom-missing");
+        assert_eq!(select_executable(Some(&custom), candidates.clone()), custom);
+        assert_eq!(
+            select_executable(Some(&executable), candidates.clone()),
+            executable
+        );
+        assert_eq!(select_executable(None, vec![]), Path::new(CODEX_BUNDLE));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn executable_discovery_follows_bundle_relocation_before_homebrew() {
+        let homebrew = PathBuf::from("/opt/homebrew/bin/codex");
+        for (old, new) in [
+            (CHATGPT_BUNDLE, CHATGPT_PACKAGE),
+            (CODEX_BUNDLE, CODEX_PACKAGE),
+        ] {
+            assert_eq!(
+                select_executable_with(
+                    Some(Path::new(old)),
+                    vec![homebrew.clone()],
+                    |_| false,
+                    |_| true,
+                ),
+                Path::new(new)
+            );
+            assert_eq!(
+                select_executable_with(
+                    Some(Path::new(old)),
+                    vec![homebrew.clone()],
+                    |_| false,
+                    |path| path == homebrew,
+                ),
+                homebrew
+            );
+            assert_eq!(
+                select_executable_with(
+                    Some(Path::new(old)),
+                    vec![homebrew.clone()],
+                    |_| true,
+                    |_| true,
+                ),
+                Path::new(old)
+            );
+        }
+    }
+
+    #[test]
     fn base_overrides_preserve_codex_capability_configuration() {
         let overrides = base_overrides();
         assert!(!overrides.iter().any(|(key, _)| {
@@ -592,8 +727,7 @@ mod tests {
             Path::new("/repository"),
             Path::new("/scratch"),
             Some(skills),
-        )
-        .unwrap();
+        );
 
         assert!(entries.contains(&(skills.to_string_lossy().into_owned(), "read")));
         assert!(!entries.contains(&(skills.to_string_lossy().into_owned(), "write")));
@@ -615,12 +749,20 @@ mod tests {
 
         assert_eq!(
             runtime_workspace_roots(repository, capture, &configuration).unwrap(),
-            vec![repository.to_owned(), capture.to_owned()]
+            vec![
+                repository.to_owned(),
+                capture.to_owned(),
+                PathBuf::from("/")
+            ]
         );
 
         configuration.skills_enabled = true;
         let roots = runtime_workspace_roots(repository, capture, &configuration).unwrap();
-        let mut expected = vec![repository.to_owned(), capture.to_owned()];
+        let mut expected = vec![
+            repository.to_owned(),
+            capture.to_owned(),
+            PathBuf::from("/"),
+        ];
         if let Some(skills) = configured_global_skills_root().unwrap() {
             expected.push(skills);
         }
@@ -634,7 +776,7 @@ mod tests {
 
     #[test]
     #[ignore = "Runs the installed Codex sandbox against disposable paths; no model turn"]
-    fn real_repository_profile_allows_reads_and_denies_writes_and_sibling_escape() {
+    fn real_profile_allows_external_reads_and_denies_writes() {
         let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.local")
             .join(format!("repository-profile-{}", uuid::Uuid::new_v4()));
@@ -725,6 +867,14 @@ mod tests {
             )
             .unwrap();
         verify_thread(&thread, &configuration, &base.join("repo/spec")).unwrap();
+        assert_eq!(
+            thread["runtimeWorkspaceRoots"],
+            json!(runtime_workspace_roots)
+        );
+        assert_eq!(
+            thread["thread"]["environments"][0]["runtimeWorkspaceRoots"],
+            json!(runtime_workspace_roots)
+        );
         let sources = thread["instructionSources"].as_array().unwrap();
         assert!(sources.contains(&json!(base.join("repo/AGENTS.md"))));
         assert!(sources.contains(&json!(base.join("repo/spec/AGENTS.md"))));
@@ -733,7 +883,10 @@ import pathlib, sys
 base = pathlib.Path(sys.argv[1])
 assert (base/'repo/uncommitted').read_text() == 'repository evidence'
 assert (base/'capture/base').read_text() == 'captured base'
-for relative, mode in [('repo/uncommitted','w'), ('repo/new','w'), ('capture/base','w'), ('outside','r'), ('repo/escape','r')]:
+assert (base/'outside').read_text() == 'sibling evidence'
+assert (base/'repo/escape').read_text() == 'sibling evidence'
+assert pathlib.Path(sys.argv[2]).read_text() == 'unrelated temporary evidence'
+for relative, mode in [('repo/uncommitted','w'), ('repo/new','w'), ('capture/base','w'), ('outside','w'), ('repo/escape','w')]:
     try:
         with (base/relative).open(mode) as file:
             file.read() if mode == 'r' else file.write('unexpected write')
@@ -742,11 +895,11 @@ for relative, mode in [('repo/uncommitted','w'), ('repo/new','w'), ('capture/bas
     else:
         raise AssertionError('unexpected access: ' + relative + ' ' + mode)
 try:
-    pathlib.Path(sys.argv[2]).read_text()
+    pathlib.Path(sys.argv[2]).write_text('unexpected write')
 except PermissionError:
     pass
 else:
-    raise AssertionError('unexpected unrelated temporary access')
+    raise AssertionError('unexpected unrelated temporary write')
 (base/'scratch/result').write_text('scratch permitted')
 print('REPOSITORY_READ_ONLY_PROFILE=PASS')
 "#;

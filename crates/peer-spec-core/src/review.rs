@@ -207,47 +207,13 @@ impl Workbench {
         block: Option<(&str, &str)>,
     ) -> Result<ProposalDetail, WorkbenchError> {
         let state = self.state()?;
-        let proposal = checked_proposal(
-            &state.store,
+        accept_review(
+            &state,
             proposal_id,
             group_digest,
             expected_base_revision,
-        )?;
-        crate::conversations::deletion::require_live(
-            &state.store.connection,
-            &proposal.summary.conversation_id,
-        )?;
-        if proposal.summary.status == ProposalStatus::Accepted {
-            return persistence::detail(&state.store, proposal);
-        }
-        if !matches!(
-            proposal.summary.status,
-            ProposalStatus::Pending | ProposalStatus::Conflicted
-        ) || proposal.summary.operation_status.is_some()
-        {
-            return Err(WorkbenchError::Conflict(
-                "This suggestion is no longer available for acceptance.".into(),
-            ));
-        }
-        let row = crate::specification(&state, &proposal.summary.specification_id)?;
-        require_no_reservation(&state.store, &proposal.summary.specification_id)?;
-        let prepared = preview::prepare(&state.store, &proposal, &row.path);
-        if acceptance_digest.is_none()
-            && (prepared.is_err() || prepared.as_ref().is_ok_and(|p| !p.changed_paths.is_empty()))
-        {
-            source_changes::record_conflict(&state.store, &proposal, &row.path)?;
-            return Err(WorkbenchError::Conflict("An affected file changed. Refresh and review the relocated suggestion before accepting.".into()));
-        }
-        let mut prepared = prepared?;
-        if acceptance_digest.is_some_and(|digest| digest != prepared.digest) {
-            return Err(WorkbenchError::Conflict("An affected file changed after this preview. Refresh and review the updated suggestion.".into()));
-        }
-        prepared.select(&state.store, block)?;
-        source_changes::apply(&state.store, &prepared, &row.path)?;
-        preview::detail(
-            &state.store,
-            persistence::load(&state.store, proposal_id)?,
-            &row.path,
+            acceptance_digest,
+            block,
         )
     }
 
@@ -560,6 +526,72 @@ fn checked_proposal(
         ));
     }
     Ok(proposal)
+}
+
+/// Applies only unchanged captured targets through the same checked source journal as human acceptance.
+pub(crate) fn apply_agent_proposal(state: &State, proposal_id: &str) -> Result<(), WorkbenchError> {
+    let proposal = persistence::load(&state.store, proposal_id)?;
+    accept_review(
+        state,
+        proposal_id,
+        &proposal.summary.group_digest,
+        &proposal.summary.base_revision,
+        None,
+        None,
+    )?;
+    Ok(())
+}
+
+fn accept_review(
+    state: &State,
+    proposal_id: &str,
+    group_digest: &str,
+    expected_base_revision: &str,
+    acceptance_digest: Option<&str>,
+    block: Option<(&str, &str)>,
+) -> Result<ProposalDetail, WorkbenchError> {
+    let proposal = checked_proposal(
+        &state.store,
+        proposal_id,
+        group_digest,
+        expected_base_revision,
+    )?;
+    crate::conversations::deletion::require_live(
+        &state.store.connection,
+        &proposal.summary.conversation_id,
+    )?;
+    if proposal.summary.status == ProposalStatus::Accepted {
+        return persistence::detail(&state.store, proposal);
+    }
+    if !matches!(
+        proposal.summary.status,
+        ProposalStatus::Pending | ProposalStatus::Conflicted
+    ) || proposal.summary.operation_status.is_some()
+    {
+        return Err(WorkbenchError::Conflict(
+            "This suggestion is no longer available for acceptance.".into(),
+        ));
+    }
+    let row = crate::specification(&state, &proposal.summary.specification_id)?;
+    require_no_reservation(&state.store, &proposal.summary.specification_id)?;
+    let prepared = preview::prepare(&state.store, &proposal, &row.path);
+    if acceptance_digest.is_none()
+        && (prepared.is_err() || prepared.as_ref().is_ok_and(|p| !p.changed_paths.is_empty()))
+    {
+        source_changes::record_conflict(&state.store, &proposal, &row.path)?;
+        return Err(WorkbenchError::Conflict("An affected file changed. Refresh and review the relocated suggestion before accepting.".into()));
+    }
+    let mut prepared = prepared?;
+    if acceptance_digest.is_some_and(|digest| digest != prepared.digest) {
+        return Err(WorkbenchError::Conflict("An affected file changed after this preview. Refresh and review the updated suggestion.".into()));
+    }
+    prepared.select(&state.store, block)?;
+    source_changes::apply(&state.store, &prepared, &row.path)?;
+    preview::detail(
+        &state.store,
+        persistence::load(&state.store, proposal_id)?,
+        &row.path,
+    )
 }
 
 pub(crate) fn require_no_reservation(

@@ -21,6 +21,7 @@ mod text_edits;
 mod transport;
 mod types;
 use crate::{Cancellation, Workbench, WorkbenchError};
+pub(crate) use ownership::RunLease;
 pub(crate) use persistence::recover;
 use rusqlite::{OptionalExtension, params};
 use std::collections::HashMap;
@@ -70,7 +71,8 @@ impl Workbench {
 
     /// Explicit setup discovers supported models without starting a model turn.
     pub fn discover_agent(&self) -> Result<AgentSetup, WorkbenchError> {
-        let (configuration, directory) = {
+        let _temporary_files = self.temporary_files_lease()?;
+        let (mut configuration, directory) = {
             let state = self.state()?;
             (
                 persistence::configuration(&state.store)?,
@@ -79,10 +81,14 @@ impl Workbench {
         };
         std::fs::create_dir_all(&directory)?;
         let directory = directory.canonicalize()?;
-        let executable = configuration
-            .as_ref()
-            .map(|c| std::path::PathBuf::from(&c.executable_path))
-            .unwrap_or_else(policy::default_executable);
+        let executable = policy::configured_executable(
+            configuration
+                .as_ref()
+                .map(|c| Path::new(&c.executable_path)),
+        );
+        if let Some(configuration) = &mut configuration {
+            configuration.executable_path = executable.to_string_lossy().into_owned();
+        }
         let discovery = policy::discover(
             &executable,
             &directory,
@@ -104,6 +110,7 @@ impl Workbench {
     }
     /// Validates explicit selection against actual discovery before storing it. Active runs keep their capture.
     pub fn configure_agent(&self, configuration: AgentConfiguration) -> Result<(), WorkbenchError> {
+        let _temporary_files = self.temporary_files_lease()?;
         let directory = { self.state()?.store.directory.join("agent-setup") };
         std::fs::create_dir_all(&directory)?;
         let directory = directory.canonicalize()?;

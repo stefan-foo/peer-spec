@@ -21,21 +21,35 @@ struct DiscussionNavigator: View {
         HSplitView {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Discussions").font(.headline)
-                Button {
-                    Task {
-                        guard let id = await workspace.newGlobalDiscussion(specificationID: specificationID) else { return }
-                        scope = .global
-                        filter = .open
-                        workspace.selectDiscussion(specificationID: specificationID, draftID: id)
+                HStack(spacing: 8) {
+                    Button {
+                        Task {
+                            guard let id = await workspace.newGlobalDiscussion(specificationID: specificationID) else { return }
+                            scope = .global
+                            filter = .open
+                            workspace.selectDiscussion(specificationID: specificationID, draftID: id)
+                        }
+                    } label: {
+                        Label("New", systemImage: "square.and.pencil")
                     }
-                } label: {
-                    Label("New", systemImage: "square.and.pencil")
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help("New global discussion")
+                    .accessibilityLabel("New global discussion")
+                    .accessibilityIdentifier("new-global-discussion")
+                    Button {
+                        let selectedScope = scope.coreValue
+                        Task { await workspace.resolveAll(specificationID: specificationID, scope: selectedScope) }
+                    } label: {
+                        Label("Resolve all", systemImage: "checkmark.circle")
+                    }
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help("Resolve all open \(scope.rawValue.lowercased()) discussions in this specification")
+                    .accessibilityLabel("Resolve all \(scope.rawValue.lowercased()) discussions")
+                    .accessibilityIdentifier("resolve-all-discussions")
+                    .disabled(workspace.resolvingSpecificationIDs.contains(specificationID))
                 }
-                .controlSize(.small)
-                .fixedSize()
-                .help("New global discussion")
-                .accessibilityLabel("New global discussion")
-                .accessibilityIdentifier("new-global-discussion")
                 Picker("Discussion scope", selection: $scope) {
                     ForEach(NavigatorScope.allCases) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented).labelsHidden()
@@ -53,7 +67,7 @@ struct DiscussionNavigator: View {
                         }
                     )) {
                         ForEach(sessions) { session in
-                            DiscussionRow(session: session,
+                            DiscussionRow(session: session, agent: session.agent,
                                 conversation: workspace.summary(for: session.saved.conversationId) ?? session.conversation,
                                 isSelected: workspace.selectedDraftIDs[specificationID] == session.id)
                                 .tag(session.id)
@@ -191,6 +205,7 @@ private enum DiscussionFilter: String, CaseIterable, Identifiable {
 /// Shows a compact native thread identity with explicit persisted status.
 private struct DiscussionRow: View {
     @ObservedObject var session: ConversationSession
+    @ObservedObject var agent: AgentRunPresentation
     let conversation: Conversation?
     let isSelected: Bool
 
@@ -208,6 +223,14 @@ private struct DiscussionRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
+            if agent.isStarting || agent.hasActiveRun {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 16, height: 16)
+                    .help("Codex is working")
+                    .accessibilityLabel("Codex is working")
+                    .accessibilityIdentifier("discussion-agent-working-\(session.id)")
+            }
             if conversation.map({ $0.messageVersion > $0.readMessageVersion }) == true {
                 Circle().fill(.blue).frame(width: 8, height: 8)
                     .accessibilityLabel("Unread")
@@ -217,7 +240,7 @@ private struct DiscussionRow: View {
         .contentShape(Rectangle())
         .background(isSelected ? Color.accentColor.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 5))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(session.title.isEmpty ? "Untitled discussion" : session.title), \(status)")
+        .accessibilityLabel("\(session.title.isEmpty ? "Untitled discussion" : session.title), \(status)\(agent.isStarting || agent.hasActiveRun ? ", Codex is working" : "")")
     }
 
     private var symbol: String {

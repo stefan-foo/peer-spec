@@ -8,6 +8,10 @@ struct ProjectLifecycleDriver {
     @MainActor
     static func main() async throws {
         _ = NSApplication.shared
+        if CommandLine.arguments.contains("--location-completion-only") {
+            try await LocationCompletionChecks.run()
+            return
+        }
         let defaultLaunch = try WorkbenchLaunchConfiguration(arguments: ["PeerSpec"], fileManager: .default)
         precondition(defaultLaunch.dataDirectory == FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".peerspec", isDirectory: true))

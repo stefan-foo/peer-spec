@@ -44,12 +44,14 @@ struct DiscussionWindowMenu: View {
 /// Shared native composer surrounding a single contained formatted transcript.
 struct ConversationEditor: View {
     @ObservedObject var session: ConversationSession
+    @StateObject private var find = ConversationFind()
     var revealAnchor: (@MainActor (DiscussionAnchor) -> Void)? = nil
     var requestReattachment: (@MainActor (ConversationSession) -> Void)? = nil
     var presentation: ConversationEditorPresentation = .standard
     var detach: (@MainActor () -> Void)? = nil
     var showInDocument: (@MainActor (ConversationSession) -> Void)? = nil
     var showsMessageActions = true
+    var inlineTranscriptHeight: CGFloat? = nil
 
     var body: some View {
         VStack(spacing: presentation == .inline ? 6 : 8) {
@@ -134,6 +136,7 @@ struct ConversationEditor: View {
                 .font(.callout)
             }
             if presentation == .standard { Divider() }
+            if find.isVisible { ConversationFindBar(find: find) }
             if session.messages.isEmpty {
                 if presentation == .standard {
                     ContentUnavailableView("No Messages Yet", systemImage: "bubble.left")
@@ -142,7 +145,7 @@ struct ConversationEditor: View {
                     EmptyView()
                 }
             } else {
-                ConversationTranscript(session: session, compact: presentation == .inline)
+                ConversationTranscript(session: session, compact: presentation == .inline, find: find, compactHeight: inlineTranscriptHeight)
             }
             if !session.messages.isEmpty && showsMessageActions {
                 HStack {
@@ -190,8 +193,12 @@ struct ConversationEditor: View {
                 compact: presentation == .inline
             )
         }
+        .textSelection(.enabled)
         .onAppear { session.editorAppeared() }
-        .onDisappear { session.editorDisappeared() }
+        .onDisappear { find.close(); session.editorDisappeared() }
+        .onChange(of: session.id) { _, _ in find.close() }
+        .onChange(of: session.showSource) { _, _ in find.refresh() }
+        .onChange(of: session.conversation?.messageVersion) { _, _ in find.refresh() }
         .task { await session.ensureMessagesLoaded(after: session.pageAfter) }
         .sheet(isPresented: Binding(
             get: { session.editingMessage != nil },

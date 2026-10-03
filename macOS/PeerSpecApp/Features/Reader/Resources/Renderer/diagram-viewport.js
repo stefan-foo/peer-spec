@@ -137,7 +137,8 @@
       }, { passive: false });
       this.viewport.addEventListener("pointerdown", event => {
         if (event.button !== 0 || this.scale <= 1) return;
-        // WebKit otherwise selects SVG text while pointer capture pans the canvas.
+        // Labels keep native text selection; dragging the remaining diagram surface pans it.
+        if (event.target instanceof Element && event.target.closest("text, tspan")) return;
         event.preventDefault();
         this.endDrag();
         this.suppressClick = false;

@@ -86,6 +86,7 @@ impl Workbench {
         draft: &str,
         cancellation: &Cancellation,
     ) -> Result<String, WorkbenchError> {
+        let _temporary_files = self.temporary_files_lease()?;
         cancellation.check()?;
         validate_text(draft, "Draft")?;
         let (settings, mut configuration, repository, directory) = {

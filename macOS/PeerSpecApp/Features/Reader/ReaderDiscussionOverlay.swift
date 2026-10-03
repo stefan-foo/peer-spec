@@ -4,7 +4,11 @@ import SwiftUI
 /// Main-actor discussion card anchored below its source block, above the following document content.
 /// Renderer measurements are its only position authority; wheel events never predict movement.
 @MainActor
-final class ReaderDiscussionOverlay: NSView {
+final class ReaderDiscussionOverlay: NSView, WorkbenchFindTarget {
+    @discardableResult func performFind(_ action: NSTextFinder.Action) -> Bool {
+        guard let transcriptScrollView, !transcriptScrollView.isHiddenOrHasHiddenAncestor else { return false }
+        return transcriptScrollView.performFind(action)
+    }
     private var content: NSHostingView<AnyView>?
     weak var transcriptScrollView: ConversationTranscriptScrollView?
     weak var skillCompletionView: SkillCompletionListView?

@@ -36,8 +36,197 @@ fn id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+fn resolution_target(
+    conversation: &peer_spec_core::conversations::Conversation,
+) -> peer_spec_core::conversations::ResolutionTarget {
+    peer_spec_core::conversations::ResolutionTarget {
+        conversation_id: conversation.id.clone(),
+        message_version: conversation.message_version,
+        resolution_version: conversation.resolution_version,
+    }
+}
+
 #[test]
-fn drafts_page_newest_first_across_restart_and_edits() {
+fn bulk_resolution_preserves_scope_drafts_history_and_reopens_on_reply() {
+    use peer_spec_core::{anchors::Utf16Range, conversations::DiscussionScope};
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let snapshot = app
+        .read_document(&fixture.specification_id, "README.md")
+        .unwrap();
+    let mut conversations = Vec::new();
+    for inline in [false, false, true] {
+        let draft = if inline {
+            app.start_discussion_draft(
+                &fixture.specification_id,
+                &id(),
+                "README.md",
+                &snapshot.revision,
+                Utf16Range::new(0, 5),
+            )
+            .unwrap()
+        } else {
+            app.start_chat_draft(&fixture.specification_id, &id())
+                .unwrap()
+        };
+        let saved = app
+            .save_draft(&draft.id, draft.revision, "Review", "Original")
+            .unwrap();
+        let receipt = app
+            .submit_message(&saved.id, saved.revision, &id())
+            .unwrap();
+        conversations.push(app.read_conversation(&receipt.conversation_id).unwrap());
+    }
+    let draft = app
+        .start_chat_draft(&fixture.specification_id, &id())
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, "Unposted", "Retain input")
+        .unwrap();
+    let targets = conversations[..2]
+        .iter()
+        .map(resolution_target)
+        .collect::<Vec<_>>();
+    let resolved = app
+        .resolve_discussions(&fixture.specification_id, DiscussionScope::Global, &targets)
+        .unwrap();
+    assert_eq!(resolved.len(), 2);
+    for (before, after) in conversations.iter().zip(&resolved) {
+        assert!(after.resolved);
+        assert_eq!(after.message_version, before.message_version);
+        assert_eq!(after.resolution_version, before.resolution_version + 1);
+        assert_eq!(after.read_message_version, before.read_message_version);
+        assert_eq!(app.list_messages(&after.id, 0).unwrap()[0].body, "Original");
+    }
+    assert!(
+        !app.read_conversation(&conversations[2].id)
+            .unwrap()
+            .resolved
+    );
+    assert_eq!(app.read_draft(&draft.id).unwrap(), draft);
+    let events: i64 = fixture
+        .database()
+        .query_row(
+            "SELECT COUNT(*) FROM resolution_events WHERE actor='local-human' AND resolved=1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(events, 2);
+    drop(app);
+    let app = fixture.app();
+    assert!(app.read_conversation(&resolved[0].id).unwrap().resolved);
+    assert!(
+        app.resolve_discussions(&fixture.specification_id, DiscussionScope::Global, &[])
+            .unwrap()
+            .is_empty()
+    );
+    let reply = app.start_reply_draft(&resolved[0].id, &id()).unwrap();
+    let saved = app
+        .save_draft(&reply.id, reply.revision, &reply.title, "New concern")
+        .unwrap();
+    app.submit_message(&saved.id, saved.revision, &id())
+        .unwrap();
+    assert!(!app.read_conversation(&resolved[0].id).unwrap().resolved);
+    assert_eq!(
+        std::fs::read(fixture.root.join("spec/README.md")).unwrap(),
+        b"# Unchanged\n"
+    );
+}
+
+#[test]
+fn bulk_resolution_refuses_stale_membership_duplicates_deletion_and_rolls_back_storage_failure() {
+    use peer_spec_core::conversations::DiscussionScope;
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let mut conversations = Vec::new();
+    for _ in 0..2 {
+        let draft = app
+            .start_chat_draft(&fixture.specification_id, &id())
+            .unwrap();
+        let saved = app
+            .save_draft(&draft.id, draft.revision, "Review", "Original")
+            .unwrap();
+        let receipt = app
+            .submit_message(&saved.id, saved.revision, &id())
+            .unwrap();
+        conversations.push(app.read_conversation(&receipt.conversation_id).unwrap());
+    }
+    let targets = conversations
+        .iter()
+        .map(resolution_target)
+        .collect::<Vec<_>>();
+    let mut stale = targets.clone();
+    stale[1].message_version -= 1;
+    assert!(
+        app.resolve_discussions(&fixture.specification_id, DiscussionScope::Global, &stale)
+            .is_err()
+    );
+    stale = targets.clone();
+    stale[1].resolution_version += 1;
+    assert!(
+        app.resolve_discussions(&fixture.specification_id, DiscussionScope::Global, &stale)
+            .is_err()
+    );
+    assert!(
+        app.resolve_discussions(&fixture.specification_id, DiscussionScope::Inline, &targets)
+            .is_err()
+    );
+    assert!(
+        app.resolve_discussions(
+            &fixture.specification_id,
+            DiscussionScope::Global,
+            &[targets[0].clone(), targets[0].clone()]
+        )
+        .is_err()
+    );
+    let other = Fixture::new();
+    let other_spec = app
+        .open_specification(other.root.join("spec").to_str().unwrap())
+        .unwrap();
+    assert!(
+        app.resolve_discussions(&other_spec.id, DiscussionScope::Global, &targets)
+            .is_err()
+    );
+    let database = fixture.database();
+    database.execute_batch(&format!("CREATE TRIGGER refuse_resolution BEFORE INSERT ON resolution_events WHEN NEW.conversation_id='{}' BEGIN SELECT RAISE(ABORT,'fixture failure'); END;", conversations[1].id)).unwrap();
+    assert!(
+        app.resolve_discussions(&fixture.specification_id, DiscussionScope::Global, &targets)
+            .is_err()
+    );
+    for conversation in &conversations {
+        assert_eq!(
+            app.read_conversation(&conversation.id).unwrap(),
+            *conversation
+        );
+    }
+    assert_eq!(
+        database
+            .query_row("SELECT COUNT(*) FROM resolution_events", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    database
+        .execute_batch("DROP TRIGGER refuse_resolution;")
+        .unwrap();
+    let preview = app
+        .preview_discussion_deletion(&conversations[1].id)
+        .unwrap();
+    app.delete_discussion(&conversations[1].id, &preview.revision_token)
+        .unwrap();
+    assert!(
+        app.resolve_discussions(&fixture.specification_id, DiscussionScope::Global, &targets)
+            .is_err()
+    );
+    assert_eq!(
+        app.read_conversation(&conversations[0].id).unwrap(),
+        conversations[0]
+    );
+}
+
+#[test]
+fn drafts_page_by_latest_message_across_restart_and_replies() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let mut created = Vec::new();
@@ -78,15 +267,49 @@ fn drafts_page_newest_first_across_restart_and_edits() {
         .chain(&second)
         .map(|draft| draft.id.clone())
         .collect();
-    assert_eq!(actual, created.into_iter().rev().collect::<Vec<_>>());
-    assert_eq!(
-        app.list_drafts(&fixture.specification_id, "").unwrap()[0].id,
-        newest.id
-    );
+    let expected = std::iter::once(created[0].clone())
+        .chain(created[1..].iter().rev().cloned())
+        .collect::<Vec<_>>();
+    assert_eq!(actual, expected);
     assert!(
         app.list_drafts(&fixture.specification_id, &second.last().unwrap().id)
             .unwrap()
             .is_empty()
+    );
+    // A persisted agent response participates in the same global message order.
+    let conversation_id = app
+        .read_draft(&created[1])
+        .unwrap()
+        .conversation_id
+        .unwrap();
+    let database = fixture.database();
+    let message_id = id();
+    database.execute("INSERT INTO messages(id,conversation_id,version,actor) VALUES(?1,?2,1,'codex:fixture')",
+        rusqlite::params![message_id, conversation_id]).unwrap();
+    database.execute("INSERT INTO message_versions(message_id,version,body,actor) VALUES(?1,1,'Answer','codex:fixture')", [&message_id]).unwrap();
+    database
+        .execute(
+            "UPDATE conversations SET message_version=message_version+1 WHERE id=?1",
+            [&conversation_id],
+        )
+        .unwrap();
+    let conversation = app.read_conversation(&conversation_id).unwrap();
+    assert_eq!(conversation.latest_message_ordinal, Some(57));
+    assert_eq!(
+        app.list_drafts(&fixture.specification_id, "").unwrap()[1].id,
+        created[1]
+    );
+    app.mark_conversation_read(&conversation_id, conversation.message_version)
+        .unwrap();
+    assert_eq!(
+        app.read_conversation(&conversation_id)
+            .unwrap()
+            .latest_message_ordinal,
+        Some(57)
+    );
+    assert_eq!(
+        app.list_drafts(&fixture.specification_id, "").unwrap()[0].id,
+        newest.id
     );
     assert!(matches!(
         app.list_drafts(&fixture.specification_id, &id()),
@@ -1290,6 +1513,7 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
         .unwrap();
     let choices = ComposerPreferences {
         mode: DiscussionComposerMode::Agent,
+        automatically_apply_edits: Some(true),
         model: Some(InlineChatDefaults {
             model: "retained-model".into(),
             reasoning_effort: "high".into(),
@@ -1326,6 +1550,7 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
     let sibling = app.start_reply_draft(&before.id, &id()).unwrap();
     let changed = ComposerPreferences {
         mode: DiscussionComposerMode::Ask,
+        automatically_apply_edits: Some(false),
         ..choices
     };
     app.save_composer_preferences(&reply.id, changed.clone())
@@ -1340,6 +1565,14 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
             .composer_preferences,
         changed
     );
+    assert_eq!(
+        app.read_draft(&first.id).unwrap().composer_preferences,
+        changed
+    );
+    app.save_agent_edit_preferences(peer_spec_core::preferences::AgentEditPreferences {
+        automatically_apply: true,
+    })
+    .unwrap();
     assert_eq!(
         app.read_draft(&first.id).unwrap().composer_preferences,
         changed

@@ -16,6 +16,14 @@ struct ProposalReviewDriver {
     static func runChecks() async throws {
         // SwiftUI creates its Accessibility nodes only when a client requests the enhanced UI.
         NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--settings-feedback-only" {
+            try await checkSettingsSaveFeedback(root: URL(fileURLWithPath: CommandLine.arguments[2]))
+            return
+        }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--agent-edits-only" {
+            try await checkAutomaticEdits(root: URL(fileURLWithPath: CommandLine.arguments[2]))
+            return
+        }
         guard CommandLine.arguments.count == 5 else { fatalError("Pass two proposal fixtures, one paged history fixture and one completion fixture") }
         for (index, argument) in CommandLine.arguments.dropFirst().prefix(2).enumerated() {
             let root = URL(fileURLWithPath: argument)
@@ -36,7 +44,7 @@ struct ProposalReviewDriver {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 760),
                 styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: ConversationTranscript(session: session, compact: false))
+            window.contentView = NSHostingView(rootView: ConversationTranscript(session: session, compact: false, find: ConversationFind()))
             window.orderFront(nil)
             try await waitUntil { labels(window).contains("Accept") }
             try snapshot(window, name: "proposal-pending-\(index)")
@@ -98,6 +106,181 @@ struct ProposalReviewDriver {
         try await checkPagedReview(root: URL(fileURLWithPath: CommandLine.arguments[3]))
         try await checkUnopenedCompletion(root: URL(fileURLWithPath: CommandLine.arguments[4]))
         print("NATIVE_PROPOSAL_RELOCATION=PASS ACCEPTED_COLLAPSE=PASS CONTINUATION_REJECTION=PASS HISTORY_DISCLOSURE=PASS PAGED_REVIEW_REJECTION=PASS")
+    }
+
+    /// Exercises explicit saves in the mounted settings window using isolated storage and metadata discovery only.
+    private static func checkSettingsSaveFeedback(root: URL) async throws {
+        let model = WorkbenchViewModel(arguments: ["ProposalReviewDriver", "--data-directory", root.path])
+        await model.start()
+        guard let workbench = model.workbench, let settings = model.conversations?.agentSettings else {
+            fatalError("Missing settings")
+        }
+        try await waitUntil { !settings.isDiscovering }
+        guard let providerModel = settings.setup?.models.first, settings.setup?.available == true else {
+            fatalError("Settings feedback checks require available local Codex metadata; no model turn is started")
+        }
+        settings.selectDefaultModel(providerModel.id)
+        settings.selectDiagramRepairModel(providerModel.id)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: AppSettingsView(model: model))
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        let press = NSSelectorFromString("accessibilityPerformPress")
+        for section in ["Inline chat", "Capabilities", "Diagnostics", "Diagram repair"] {
+            try await waitUntil { labels(window).contains(section) }
+            guard let navigation = elements(window).first(where: { label($0) == section }) else {
+                fatalError("Missing settings navigation")
+            }
+            _ = navigation.perform(press)
+            try await waitUntil { element(window, identifier: "save-provider-settings") != nil }
+            guard element(window, identifier: "settings-saved-confirmation") == nil else {
+                fatalError("Another section retained a stale save confirmation")
+            }
+            _ = element(window, identifier: "save-provider-settings")?.perform(press)
+            try await waitUntil { element(window, identifier: "settings-saved-confirmation") != nil }
+            if section == "Diagram repair" {
+                let saved = try await workbench.diagramRepairDefaults()
+                guard saved?.model == providerModel.id else { fatalError("Diagram success preceded persistence") }
+            } else {
+                let saved = try await workbench.inlineChatDefaults()
+                guard saved?.model == providerModel.id else { fatalError("Provider success preceded persistence") }
+            }
+            try snapshot(window, name: "settings-saved-\(section.lowercased().replacingOccurrences(of: " ", with: "-"))")
+        }
+        settings.diagramRepairReasoningEffort = ""
+        try await waitUntil { element(window, identifier: "settings-saved-confirmation") == nil }
+        settings.selectDiagramRepairModel(providerModel.id)
+        try await waitUntil {
+            attribute(element(window, identifier: "diagram-repair-reasoning"), "accessibilityValue") as? String
+                == settings.diagramRepairReasoningEffort.capitalized
+        }
+        let repairFile = root.appendingPathComponent("diagram-repair-defaults.json")
+        try FileManager.default.removeItem(at: repairFile)
+        try FileManager.default.createDirectory(at: repairFile, withIntermediateDirectories: false)
+        _ = element(window, identifier: "save-provider-settings")?.perform(press)
+        try await waitUntil { settings.failure != nil }
+        guard element(window, identifier: "settings-saved-confirmation") == nil else {
+            fatalError("Failed write displayed a save confirmation")
+        }
+        try await waitUntil { labels(window).contains { $0.contains(settings.failure ?? "missing error") } }
+        try snapshot(window, name: "settings-save-failed")
+        try FileManager.default.removeItem(at: repairFile)
+        _ = element(window, identifier: "save-provider-settings")?.perform(press)
+        try await waitUntil { element(window, identifier: "settings-saved-confirmation") != nil }
+        window.appearance = NSAppearance(named: .darkAqua)
+        try await Task.sleep(for: .milliseconds(100))
+        try snapshot(window, name: "settings-saved-dark")
+        print("NATIVE_SETTINGS_SAVE_CONFIRMATION=PASS EDIT_INVALIDATION=PASS SECTION_INVALIDATION=PASS FAILED_WRITE=PASS RETRY=PASS")
+    }
+
+    /// Checks saved approval through the production bridge and mounted settings/transcript controls.
+    private static func checkAutomaticEdits(root: URL) async throws {
+        let storage = root.appendingPathComponent("state").path
+        let model = WorkbenchViewModel(arguments: ["ProposalReviewDriver", "--data-directory", storage])
+        await model.start()
+        guard let workbench = model.workbench, let settings = model.conversations?.agentSettings else {
+            fatalError("Missing automatic edit settings")
+        }
+        guard settings.editPreferencesLoaded, !settings.automaticallyApplyEdits else {
+            fatalError("New settings must require review")
+        }
+        await settings.saveAutomaticEditApproval(true)
+        guard settings.automaticallyApplyEdits, settings.editPreferencesFailure == nil else {
+            fatalError("Automatic approval was not persisted")
+        }
+        model.savePreferences(appearance: .dark)
+        try await waitUntil { !model.isSavingPreferences }
+        try await workbench.saveInlineChatDefaults(defaults: InlineChatDefaults(model: "fixture", reasoningEffort: "high"))
+        let reopened = try await Workbench(dataDirectory: storage)
+        let reopenedSettings = AgentSettings(workbench: reopened)
+        await reopenedSettings.loadConfiguration()
+        guard reopenedSettings.automaticallyApplyEdits else { fatalError("Other settings or restart lost approval") }
+
+        let settingsWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        settingsWindow.isReleasedWhenClosed = false
+        settingsWindow.contentView = NSHostingView(rootView: AppSettingsView(model: model))
+        settingsWindow.makeKeyAndOrderFront(nil)
+        try await waitUntil { labels(settingsWindow).contains("Agent edits") }
+        guard let section = elements(settingsWindow).first(where: { label($0) == "Agent edits" }) else {
+            fatalError("Missing edit approval section")
+        }
+        _ = section.perform(NSSelectorFromString("accessibilityPerformPress"))
+        try await waitUntil { element(settingsWindow, identifier: "automatic-agent-edits") != nil }
+        guard let toggle = element(settingsWindow, identifier: "automatic-agent-edits") else {
+            fatalError("Missing auto approval toggle")
+        }
+        try snapshot(settingsWindow, name: "automatic-agent-edit-settings")
+        _ = toggle.perform(NSSelectorFromString("accessibilityPerformPress"))
+        try await waitUntil { !settings.automaticallyApplyEdits && !settings.isSavingEditPreferences }
+        let savedApproval = try await reopened.agentEditPreferences()
+        guard !savedApproval.automaticallyApply else { fatalError("Toggle did not save immediately") }
+        guard let help = elements(settingsWindow).first(where: { label($0) == "Automatic agent edits help" }) else {
+            fatalError("Missing automatic approval help")
+        }
+        _ = help.perform(NSSelectorFromString("accessibilityPerformPress"))
+        try await waitUntil {
+            NSApp.windows.contains { $0 != settingsWindow && $0.isVisible && labels($0).contains { $0.contains("Agent requests apply completed edits") } }
+        }
+        guard let helpWindow = NSApp.windows.first(where: {
+            $0 != settingsWindow && $0.isVisible && labels($0).contains { $0.contains("Agent requests apply completed edits") }
+        }) else { fatalError("Approval help did not open visibly") }
+        try snapshot(helpWindow, name: "automatic-agent-edit-help")
+        settingsWindow.close()
+
+        let spec = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
+        guard let draft = try await workbench.listDrafts(specificationId: spec.id, afterId: "").first else {
+            fatalError("Missing applied edit discussion")
+        }
+        let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: settings)
+        await session.loadMessages(after: 0)
+        guard session.review.latestProposal?.status == .accepted,
+              try String(contentsOf: root.appendingPathComponent("spec/README.md"), encoding: .utf8).contains("Revised") else {
+            fatalError("Automatic edit fixture did not apply source")
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 760),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: ConversationTranscript(session: session, compact: false, find: ConversationFind()))
+        window.makeKeyAndOrderFront(nil)
+        try await waitUntil { labels(window).contains("Expand applied changes, Accepted") }
+        guard !labels(window).contains("Accept"), !labels(window).contains("Accept all") else {
+            fatalError("Applied edits still request acceptance")
+        }
+        try snapshot(window, name: "automatic-agent-edit-transcript")
+        window.close()
+
+        guard let summary = session.review.latestProposal else { fatalError("Missing applied evidence") }
+        let applied = try await workbench.previewProposal(proposalId: summary.proposalId)
+        guard let editedFile = applied.files.first(where: { $0.relativePath == "README.md" }) else {
+            fatalError("Missing applied source history")
+        }
+        let source = root.appendingPathComponent("spec/README.md")
+        try Data(editedFile.beforeSource.utf8).write(to: source)
+        let database = root.appendingPathComponent("state/workbench.sqlite")
+        try sql(database, "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.status','Running');")
+        await model.openSpecification(path: root.appendingPathComponent("spec").path)
+        model.selectDocument(path: "README.md")
+        try await waitUntil { model.documentSnapshot?.source == editedFile.beforeSource }
+        guard let workspace = model.conversations else { fatalError("Missing workspace") }
+        await workspace.load(specificationID: spec.id)
+        guard let active = workspace.sessions[draft.id], active.agent.hasActiveRun else {
+            fatalError("Automatic edit completion was not observed")
+        }
+        let workbenchWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        workbenchWindow.isReleasedWhenClosed = false
+        workbenchWindow.toolbarStyle = .unified
+        workbenchWindow.contentView = NSHostingView(rootView: WorkbenchView(model: model))
+        workbenchWindow.makeKeyAndOrderFront(nil)
+        try Data(editedFile.afterSource.utf8).write(to: source)
+        try sql(database, "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.status','Completed');")
+        try await waitUntil { !active.agent.hasActiveRun && model.documentSnapshot?.source == editedFile.afterSource }
+        try snapshot(workbenchWindow, name: "automatic-agent-edit-reader")
+        workbenchWindow.close()
+        print("AUTOMATIC_EDIT_APPROVAL_SETTINGS_RESTART_TRANSCRIPT_AND_READER=PASS")
     }
 
     /// Exercises the real completion poller while only the specification reader is mounted.

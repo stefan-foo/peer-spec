@@ -16,7 +16,16 @@ fn wait_for(mut condition: impl FnMut() -> bool) {
 }
 
 #[test]
-fn terminal_output_before_start_ack_is_retained_but_not_published() {
+fn streamed_answer_stays_provisional_until_completion_and_start_ack() {
+    streamed_answer_case(false);
+}
+
+#[test]
+fn stopping_a_stream_retains_its_preview_without_publishing() {
+    streamed_answer_case(true);
+}
+
+fn streamed_answer_case(stop: bool) {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let mut run = app.agent_run(&fixture.run_id).unwrap();
@@ -46,6 +55,7 @@ fn terminal_output_before_start_ack_is_retained_but_not_published() {
     capture.write_turn_context(&json!([]), false).unwrap();
     let executable = fixture.root.join("pre-ack-provider.py");
     let events_sent = fixture.root.join("pre-ack-events-sent");
+    let release_final = fixture.root.join("release-final");
     let release_ack = fixture.root.join("release-start-ack");
     std::fs::write(
         &executable,
@@ -60,6 +70,10 @@ for line in sys.stdin:
         emit({'id':request['id'],'result':{}})
     elif request.get('method')=='turn/start':
         emit({'method':'turn/started','params':{'threadId':thread,'turn':{'id':turn}}})
+        emit({'method':'item/started','params':{'threadId':thread,'turnId':turn,'item':{'id':'final','type':'agentMessage','phase':'final_answer','text':''}}})
+        emit({'method':'item/agentMessage/delta','params':{'threadId':thread,'turnId':turn,'itemId':'final','delta':'{"answer":"Completed before'}})
+        while not os.path.exists(os.path.join(root,'release-final')):
+            time.sleep(0.01)
         item={'id':'final','type':'agentMessage','phase':'final_answer','text':json.dumps({'answer':'Completed before acknowledgement','proposal':None})}
         emit({'method':'item/completed','params':{'threadId':thread,'turnId':turn,'item':item}})
         emit({'method':'turn/completed','params':{'threadId':thread,'turn':{'id':turn,'status':'completed'}}})
@@ -112,11 +126,40 @@ for line in sys.stdin:
         (run, outcome)
     });
 
+    wait_for(|| app.agent_run(&fixture.run_id).unwrap().provisional_text == "Completed before");
+    assert_eq!(
+        app.agent_run(&fixture.run_id).unwrap().status,
+        AgentRunStatus::Running
+    );
+    assert_eq!(
+        app.list_messages(&fixture.conversation_id, 0)
+            .unwrap()
+            .len(),
+        initial_messages
+    );
+    assert!(!worker.is_finished());
+
+    if stop {
+        cancellation.cancel();
+        wait_for(|| worker.is_finished());
+        let (run, outcome) = worker.join().unwrap();
+        assert!(matches!(outcome, Err(WorkbenchError::Unavailable(_))));
+        assert_eq!(run.provisional_text, "Completed before");
+        assert_eq!(
+            app.list_messages(&fixture.conversation_id, 0)
+                .unwrap()
+                .len(),
+            initial_messages
+        );
+        return;
+    }
+
+    std::fs::write(&release_final, []).unwrap();
     wait_for(|| events_sent.exists());
-    wait_for(|| {
-        app.agent_run(&fixture.run_id).unwrap().provisional_text
-            == "Preparing response and suggested changes…"
-    });
+    assert_eq!(
+        app.agent_run(&fixture.run_id).unwrap().provisional_text,
+        "Completed before acknowledgement"
+    );
     assert!(
         !worker.is_finished(),
         "terminal output published before turn/start ACK"

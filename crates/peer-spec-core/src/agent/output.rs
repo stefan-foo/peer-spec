@@ -1,5 +1,7 @@
 //! The pinned provider's constrained final message is decoded once, then committed atomically with
-//! its answer and optional immutable proposal. Human messages never enter this parser; structured commentary is decoded only for display.
+//! its answer and optional immutable proposal. Streamed answer previews grant no publication or
+//! proposal authority. Human messages never enter this parser.
+mod preview;
 use super::{AgentRun, AgentRunStatus, persistence, transport::unavailable};
 use crate::{State, WorkbenchError, files, review::ProposedEdit};
 use rusqlite::{OptionalExtension, params};
@@ -138,8 +140,8 @@ impl CompletedOutput {
     }
 }
 
-/// Stream phases gate presentation. Unknown/final deltas remain private until an actual completed
-/// final_answer item and successful terminal turn; only positively identified commentary is shown.
+/// Known commentary and final-answer phases expose provisional text while streaming. Unknown
+/// phases stay private; only a completed final item and successful turn can publish a result.
 #[derive(Default)]
 pub(super) struct OutputStream {
     items: HashMap<String, OutputItem>,
@@ -240,6 +242,16 @@ impl OutputStream {
         Ok(())
     }
     pub fn provisional(&self) -> String {
+        if let Some(answer) = self
+            .order
+            .iter()
+            .filter_map(|id| self.items.get(id))
+            .filter(|item| item.phase.as_deref() == Some("final_answer"))
+            .find_map(|item| preview::answer(&item.text).filter(|text| !text.is_empty()))
+        {
+            return answer;
+        }
+
         let commentary = self
             .order
             .iter()
@@ -247,11 +259,8 @@ impl OutputStream {
             .filter(|item| item.phase.as_deref() == Some("commentary"))
             .filter_map(|item| {
                 // The provider may apply the final-output schema to commentary too.
-                // Keep incomplete structured items private; they grant no proposal authority.
                 if item.text.trim_start().starts_with('{') {
-                    CompletedOutput::parse(&item.text)
-                        .ok()
-                        .map(|output| output.answer)
+                    preview::answer(&item.text)
                 } else {
                     Some(item.text.clone())
                 }
@@ -289,8 +298,8 @@ struct PriorProposal {
     proposal_id: String,
 }
 
-/// Caller holds the workbench mutex. Files never change here; all linked durable outcomes share
-/// one transaction, and an exact receipt reconciles repeated terminal delivery without duplication.
+/// Caller holds the workbench mutex. Answer/evidence publication shares one transaction. Captured
+/// automatic approval then uses the checked source journal; exact replays never reapply source.
 pub(super) fn commit(
     state: &State,
     run: &AgentRun,
@@ -438,9 +447,19 @@ pub(super) fn commit(
     )?;
     transaction.execute(
         "INSERT INTO agent_result_receipts(run_id,digest,proposal_id) VALUES(?1,?2,?3)",
-        params![run.run_id, digest, proposal_id],
+        params![run.run_id, digest, &proposal_id],
     )?;
     transaction.commit()?;
+    if identity.automatically_apply_edits
+        && let Some(proposal_id) = proposal_id
+        && let Err(error) = crate::review::apply_agent_proposal(state, &proposal_id)
+    {
+        completed.status = AgentRunStatus::Failed;
+        completed.error = Some(format!(
+            "Agent edits could not be applied automatically: {error}. The answer and change evidence are retained."
+        ));
+        persistence::save(&state.store.connection, &completed)?;
+    }
     Ok(())
 }
 
@@ -484,6 +503,241 @@ mod tests {
         CompletedOutput::parse(&json!({"answer":"The exact changes are ready for your review.","proposal":{"rationale":"Align the documents", "predecessor_id":null,"edits":fixture.edits()}}).to_string()).unwrap()
     }
 
+    fn automatic_run(fixture: &ProposalFixture, app: &Workbench, enabled: bool) -> AgentRun {
+        let mut run = active(fixture, app);
+        let state = app.state().unwrap();
+        let manifest: String = state
+            .store
+            .connection
+            .query_row(
+                "SELECT manifest FROM agent_captures WHERE run_id=?1",
+                [&run.run_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
+        manifest["automatically_apply_edits"] = json!(enabled);
+        let manifest = serde_json::to_string(&manifest).unwrap();
+        let digest = files::digest(manifest.as_bytes());
+        state
+            .store
+            .connection
+            .execute(
+                "UPDATE agent_captures SET manifest=?2,digest=?3 WHERE run_id=?1",
+                params![run.run_id, manifest, digest],
+            )
+            .unwrap();
+        run.capture = super::super::AgentCaptureState::Ready { digest };
+        persistence::save(&state.store.connection, &run).unwrap();
+        run
+    }
+
+    #[test]
+    fn automatic_edits_apply_all_files_and_replays_never_rewrite_source() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = automatic_run(&fixture, &app, true);
+        // Later preference changes cannot revoke or grant this run's captured approval.
+        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences::default())
+            .unwrap();
+        let output = proposed(&fixture);
+        commit(&app.state().unwrap(), &run, &output).unwrap();
+        let summary = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+        assert_eq!(summary.status, crate::review::ProposalStatus::Accepted);
+        assert_eq!(
+            app.agent_run(&run.run_id).unwrap().status,
+            AgentRunStatus::Completed
+        );
+        for edit in fixture.edits() {
+            assert_eq!(
+                std::fs::read_to_string(fixture.root.join("spec").join(edit.relative_path))
+                    .unwrap(),
+                edit.after_source
+            );
+        }
+        std::fs::write(
+            fixture.root.join("spec/README.md"),
+            "# Later human change\n",
+        )
+        .unwrap();
+        drop(app);
+        let app = fixture.app();
+        commit(&app.state().unwrap(), &run, &output).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
+            "# Later human change\n"
+        );
+        assert_eq!(
+            app.list_messages(&fixture.conversation_id, 0)
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            app.list_proposals(&fixture.conversation_id, 0)
+                .unwrap()
+                .len(),
+            1
+        );
+        let operations: i64 = fixture
+            .database()
+            .query_row("SELECT count(*) FROM source_operations", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(operations, 1);
+    }
+
+    #[test]
+    fn automatic_edits_refuse_changed_targets_and_retain_visible_failure() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = automatic_run(&fixture, &app, true);
+        let human_source = "# Human edit\r\nCafé 🚀\r\n";
+        std::fs::write(fixture.root.join("spec/README.md"), human_source).unwrap();
+        let output = proposed(&fixture);
+        commit(&app.state().unwrap(), &run, &output).unwrap();
+        let failed = app.agent_run(&run.run_id).unwrap();
+        assert_eq!(failed.status, AgentRunStatus::Failed);
+        assert!(
+            failed
+                .error
+                .unwrap()
+                .contains("could not be applied automatically")
+        );
+        assert_eq!(failed.provisional_text, output.answer);
+        assert_eq!(
+            app.agent_run_proposal(&run.run_id).unwrap().unwrap().status,
+            crate::review::ProposalStatus::Conflicted
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
+            human_source
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
+            "enabled: false\n"
+        );
+        commit(&app.state().unwrap(), &run, &output).unwrap();
+        assert_eq!(
+            app.agent_run(&run.run_id).unwrap().status,
+            AgentRunStatus::Failed
+        );
+    }
+
+    #[test]
+    fn automatic_approval_never_applies_unapproved_or_cancelled_runs() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = automatic_run(&fixture, &app, false);
+        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
+            automatically_apply: true,
+        })
+        .unwrap();
+        commit(&app.state().unwrap(), &run, &proposed(&fixture)).unwrap();
+        assert_eq!(
+            app.agent_run_proposal(&run.run_id).unwrap().unwrap().status,
+            crate::review::ProposalStatus::Pending
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
+            "enabled: false\n"
+        );
+
+        let stopped_fixture = ProposalFixture::new();
+        let stopped_app = stopped_fixture.app();
+        let stopped = automatic_run(&stopped_fixture, &stopped_app, true);
+        stopped_fixture.database().execute(
+            "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,cancel_requested) VALUES(?1,?2,?3,'test',1)",
+            params![stopped.run_id, stopped.conversation_id, stopped.specification_id]
+        ).unwrap();
+        assert!(
+            commit(
+                &stopped_app.state().unwrap(),
+                &stopped,
+                &proposed(&stopped_fixture)
+            )
+            .is_err()
+        );
+        assert!(
+            stopped_app
+                .list_proposals(&stopped.conversation_id, 0)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            std::fs::read_to_string(stopped_fixture.root.join("spec/rules.yaml")).unwrap(),
+            "enabled: false\n"
+        );
+    }
+
+    #[test]
+    fn automatic_approval_does_not_allow_ask_to_publish_or_apply_changes() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut run = automatic_run(&fixture, &app, true);
+        {
+            let state = app.state().unwrap();
+            let manifest: String = state
+                .store
+                .connection
+                .query_row(
+                    "SELECT manifest FROM agent_captures WHERE run_id=?1",
+                    [&run.run_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
+            manifest["action"]["intent"] = json!("Answer");
+            let manifest = serde_json::to_string(&manifest).unwrap();
+            let digest = files::digest(manifest.as_bytes());
+            state
+                .store
+                .connection
+                .execute(
+                    "UPDATE agent_captures SET manifest=?2,digest=?3 WHERE run_id=?1",
+                    params![run.run_id, manifest, digest],
+                )
+                .unwrap();
+            run.capture = super::super::AgentCaptureState::Ready { digest };
+            persistence::save(&state.store.connection, &run).unwrap();
+        }
+        assert!(commit(&app.state().unwrap(), &run, &proposed(&fixture)).is_err());
+        assert!(
+            app.list_proposals(&run.conversation_id, 0)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(app.list_messages(&run.conversation_id, 0).unwrap().len(), 1);
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
+            "enabled: false\n"
+        );
+        let answer = CompletedOutput::parse(r#"{"answer":"Answer only","proposal":null}"#).unwrap();
+        commit(&app.state().unwrap(), &run, &answer).unwrap();
+        assert_eq!(
+            app.agent_run(&run.run_id).unwrap().status,
+            AgentRunStatus::Completed
+        );
+        assert!(
+            app.list_proposals(&run.conversation_id, 0)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    #[ignore = "creates a disposable native automatic-edit fixture"]
+    fn seed_native_automatic_edit_fixture() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = automatic_run(&fixture, &app, true);
+        commit(&app.state().unwrap(), &run, &proposed(&fixture)).unwrap();
+        println!("NATIVE_PROPOSAL_FIXTURE={}", fixture.root.display());
+        drop(app);
+        std::mem::forget(fixture);
+    }
+
     #[test]
     fn structured_commentary_shows_only_answer_and_never_commits_a_result() {
         let mut output = OutputStream::default();
@@ -491,20 +745,24 @@ mod tests {
             .started(&json!({"id":"progress","phase":"commentary","text":""}))
             .unwrap();
         let text = json!({"answer":"Reading **source**.\nNext step.","proposal":null}).to_string();
+        let mut saw_partial_answer = false;
         for character in text.chars().take(text.chars().count() - 1) {
             output.delta("progress", &character.to_string()).unwrap();
-            assert_eq!(
-                output.provisional(),
-                "Preparing response and suggested changes…"
-            );
+            let preview = output.provisional();
+            if preview != "Preparing response and suggested changes…" {
+                assert!("Reading **source**.\nNext step.".starts_with(&preview));
+                saw_partial_answer |= preview == "Reading";
+            }
+            assert!(output.finish().is_err());
         }
+        assert!(saw_partial_answer);
         output.delta("progress", "}").unwrap();
         assert_eq!(output.provisional(), "Reading **source**.\nNext step.");
         assert!(output.finish().is_err());
     }
 
     #[test]
-    fn only_completed_explicit_final_output_is_decoded_and_json_is_never_provisional() {
+    fn final_answer_streams_without_publishing_or_exposing_json() {
         let mut output = OutputStream::default();
         output
             .started(&json!({"id":"commentary","phase":"commentary","text":""}))
@@ -517,10 +775,11 @@ mod tests {
         output
             .started(&json!({"id":"final","phase":"final_answer","text":""}))
             .unwrap();
-        output
-            .delta("final", r#"{"answer":"Ready","proposal":null}"#)
-            .unwrap();
-        assert_eq!(output.provisional(), "Reading the captured source.");
+        output.delta("final", r#"{"answer":"Rea"#).unwrap();
+        assert_eq!(output.provisional(), "Rea");
+        assert!(output.finish().is_err());
+        output.delta("final", r#"dy","proposal":null}"#).unwrap();
+        assert_eq!(output.provisional(), "Ready");
         assert!(output.finish().is_err());
         output.completed(&json!({"id":"final","phase":"final_answer","text":r#"{"answer":"Ready","proposal":null}"#})).unwrap();
         assert_eq!(output.finish().unwrap().answer, "Ready");

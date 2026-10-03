@@ -7,7 +7,7 @@ use std::path::Path;
 
 /// An exclusively held file descriptor owns a run through capture and terminal publication.
 /// Closing releases the OS lease; lease paths are never unlinked or reused for different identities.
-pub(super) struct RunLease {
+pub(crate) struct RunLease {
     _file: File,
     pub token: String,
 }

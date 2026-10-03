@@ -69,8 +69,11 @@ struct RootSettingsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Specification Locations")
-                .font(.title2.bold())
+            HStack {
+                Text("Specification locations")
+                    .font(.title2.bold())
+                InfoHelp("Complete a specification location", details: "Locations are relative to the project folder. Press Tab to complete a folder name, then Tab again to continue into it. For multiple matches, use the arrow keys and Return to choose, or Escape to dismiss. Shift-Tab moves to the previous control. Save applies your locations.")
+            }
             if let draft = model.rootSettingsDraft {
                 Text(draft.roots.isEmpty
                      ? "Automatic discovery is disabled for **\(draft.projectLabel)**. Add a relative location to enable it."
@@ -80,8 +83,14 @@ struct RootSettingsSheet: View {
                 List {
                     ForEach(draft.roots.indices, id: \.self) { index in
                         HStack {
-                            TextField("Relative location", text: rootBinding(index))
-                                .accessibilityIdentifier("discovery-root-\(index)")
+                            LocationCompletionField(text: rootBinding(index), identifier: "discovery-root-\(index)") { prefix in
+                                guard let workbench = model.workbench else {
+                                    throw WorkbenchError.Unavailable(message: "The workbench is unavailable.")
+                                }
+                                return try await workbench.completeProjectLocation(projectId: draft.projectID, prefix: prefix)
+                            } onFailure: { error in
+                                model.rootSettingsFailure = error.map(WorkbenchErrorPresentation.describe)
+                            }
                             Button {
                                 model.rootSettingsDraft?.roots.remove(at: index)
                             } label: {
@@ -89,14 +98,14 @@ struct RootSettingsSheet: View {
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
-                            .help("Remove Location")
+                            .help("Remove location")
                             .accessibilityLabel("Remove \(draft.roots[index])")
                         }
                     }
                     Button {
                         model.rootSettingsDraft?.roots.append("")
                     } label: {
-                        Label("Add Location", systemImage: "plus")
+                        Label("Add location", systemImage: "plus")
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)

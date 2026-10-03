@@ -197,7 +197,17 @@ pub(crate) fn skipped(name: &str) -> bool {
         || name.starts_with(".peer-spec-apply-")
 }
 pub(crate) fn kind(path: &str) -> DocumentKind {
-    match Path::new(path)
+    let path = Path::new(path);
+    // A leading-dot filename has no extension, but `.config` is supported source text.
+    if path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(".config"))
+    {
+        return DocumentKind::SourceText;
+    }
+
+    match path
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)

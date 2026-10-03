@@ -178,6 +178,36 @@ fn persistent_thread_resumes_after_reopen_with_only_new_content_and_immutable_au
 }
 
 #[test]
+fn persistent_context_resumes_after_run_working_files_are_cleared() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    bind_context(&app, &run);
+    let capture = captured(&app, &run);
+    let provider = Provider::new(&fixture.root, "ok");
+    let first = establish(&app, &run, &capture, &provider).unwrap();
+    continuity::pending(&app.state().unwrap().store.connection, &run).unwrap();
+    continuity::acknowledged(&app.state().unwrap().store.connection, &run, &capture).unwrap();
+    let result = app.clear_temporary_storage(&Cancellation::new()).unwrap();
+    assert_eq!(result.removed_items, 1);
+    assert!(!capture.directory.exists());
+    drop(app);
+
+    let app = fixture.app();
+    let followup = next(&app, &run);
+    let fresh = captured(&app, &followup);
+    let resumed = establish(&app, &followup, &fresh, &provider).unwrap();
+    assert_eq!(first["thread"]["id"], resumed["thread"]["id"]);
+    assert!(
+        fresh
+            .turn_prompt()
+            .unwrap()
+            .contains("Only this new follow-up")
+    );
+    assert_eq!(app.list_messages(&run.conversation_id, 0).unwrap().len(), 2);
+}
+
+#[test]
 fn provider_name_replaces_only_the_initial_fallback_title() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
@@ -325,6 +355,26 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
     )
     .unwrap();
     boundary.verify_requested(&requested).unwrap();
+    let mut restricted_request = requested.clone();
+    for entry in restricted_request["overrides"].as_array_mut().unwrap() {
+        if entry[0] == "permissions" {
+            entry[1] = json!(
+                entry[1]
+                    .as_str()
+                    .unwrap()
+                    .replace("\":root\"=\"read\"", "\":root\"=\"deny\"")
+            );
+        }
+    }
+    let restricted_boundary = continuity::Boundary::from_response(
+        restricted_request.clone(),
+        &response,
+        &configuration(),
+        &capture,
+    )
+    .unwrap();
+    assert!(restricted_boundary.verify_requested(&requested).is_err());
+    assert!(boundary.verify_requested(&restricted_request).is_err());
     let mut different = requested.clone();
     different["configuration"]["model"] = json!("another-model");
     different["configuration"]["reasoning_effort"] = json!("low");

@@ -41,9 +41,11 @@ struct ProjectRowActions: View {
             Button(project.roots.isEmpty ? "Configure Specification Locations…" : "Specification Locations…") {
                 model.showRootSettings(for: project)
             }
+            Button("Git branches and worktrees…", systemImage: "arrow.triangle.branch") { Task { await model.repositories.showBrowser(project: project) } }
+            Button("Visible specifications…") { model.repositories.showVisibility(project: project) }
             Button("Refresh") { model.refreshProject(projectID: project.id) }
         }
-        .disabled(model.removingProjectIDs.contains(project.id))
+        .disabled(model.removingProjectIDs.contains(project.id) || model.repositories.isWorking)
     }
 }
 
