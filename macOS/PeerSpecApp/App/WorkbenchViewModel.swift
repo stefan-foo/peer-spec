@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import SwiftUI
 
 /// Identifies a row in the catalog without coupling navigation to a filtered projection.
 enum CatalogSelection: Hashable {
@@ -100,12 +101,11 @@ struct CreationDraft: Equatable {
     var folder = ""
 }
 
-/// Presents an actionable failure without discarding the selection or in-progress input.
+/// Retains actionable failure content for nonmodal presentation without discarding selection or input.
 struct WorkbenchAlert: Identifiable {
     let id = UUID()
     let title: String
     let message: String
-    var dismissTitle = "OK"
 }
 
 /// Resolves the app-owned database directory, including an explicit isolated CLI location for native validation.
@@ -216,8 +216,11 @@ final class WorkbenchViewModel: ObservableObject {
     @Published private(set) var focusedDiscussionGeometry: RenderedDiscussionGeometry?
     @Published var isChatVisible = false
     let readerScrollOverview = ReaderScrollOverview()
+    /// Current visibility, including temporary disclosure when opening a specific discussion.
     @Published var isInlineChatRailExpanded = false
-    /// Window-owned layout choice retained when the list collapses or the document changes.
+    /// Explicit disclosure choice; opening a discussion does not replace this saved preference.
+    private var preferredInlineChatRailExpanded = false
+    /// Saved layout choice retained across document navigation and application launches.
     @Published var isInlineChatRailDocked = false
     /// Filters the list across document navigation without dismissing a retained conversation.
     @Published var inlineChatStatusFilter: InlineChatStatusFilter = .all
@@ -229,6 +232,8 @@ final class WorkbenchViewModel: ObservableObject {
     private var referenceNavigationID = UUID()
     private(set) var workbench: Workbench?
     private let dataDirectoryPath: String?
+    /// The verified launch directory reused by a restart, including isolated validation runs.
+    var dataDirectoryURL: URL? { dataDirectoryPath.map { URL(fileURLWithPath: $0, isDirectory: true) } }
     private var isStarting = false
     private(set) var isOpeningSpecification = false
     private var savingRootsProjectID: String?
@@ -352,6 +357,9 @@ final class WorkbenchViewModel: ObservableObject {
             self.projectSort = projectSort
             self.specificationSort = specificationSort
             inlineDiscussionTabLayout = tabLayout
+            isInlineChatRailDocked = preferences.inlineChatRailDocked
+            preferredInlineChatRailExpanded = preferences.inlineChatRailExpanded
+            isInlineChatRailExpanded = preferences.inlineChatRailExpanded
             manualProjectOrder = preferences.manualProjectOrder
             preferencesLoaded = true
             workbench = startedWorkbench
@@ -364,6 +372,18 @@ final class WorkbenchViewModel: ObservableObject {
                 self.objectWillChange.send()
                 if self.focusedDiscussionID == session.id { self.dismissFocusedDiscussion() }
                 if self.discussionToReattach?.id == session.id { self.discussionToReattach = nil }
+            }
+            conversations?.navigateToEditingOrigin = { [weak self] session in
+                guard let self, let conversations, specification(id: session.saved.specificationId) != nil else {
+                    throw WorkbenchError.Unavailable(message: "Reopen the originating specification's project to view its chat.")
+                }
+                select(.specification(session.saved.specificationId))
+                await documentListTask?.value
+                guard selectedSpecification?.id == session.saved.specificationId else { throw CancellationError() }
+                conversations.selectDiscussion(specificationID: session.saved.specificationId, draftID: session.id)
+                if session.saved.scope == .inline { await openInlineDiscussion(session) }
+                else { isChatVisible = true }
+                NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue == "workbench" }?.makeKeyAndOrderFront(nil)
             }
             conversations?.activityDidChange = { [weak self] in
                 guard let self else { return }
@@ -395,7 +415,8 @@ final class WorkbenchViewModel: ObservableObject {
     func savePreferences(appearance: AppearancePreference? = nil, externalApplicationPath: String? = nil,
                          projectSort: ProjectSort? = nil, specificationSort: SpecificationSort? = nil,
                          manualProjectOrder: [String]? = nil,
-                         inlineDiscussionTabLayout: InlineDiscussionTabLayout? = nil) {
+                         inlineDiscussionTabLayout: InlineDiscussionTabLayout? = nil,
+                         inlineChatRailDocked: Bool? = nil, inlineChatRailExpanded: Bool? = nil) {
         guard let workbench, preferencesLoaded, !isSavingPreferences else { return }
         let selectedAppearance = appearance ?? appearancePreference
         let selectedApplication = externalApplicationPath ?? self.externalApplicationPath
@@ -403,6 +424,10 @@ final class WorkbenchViewModel: ObservableObject {
         let selectedSpecificationSort = specificationSort ?? self.specificationSort
         let selectedManualOrder = manualProjectOrder ?? self.manualProjectOrder
         let selectedTabLayout = inlineDiscussionTabLayout ?? self.inlineDiscussionTabLayout
+        let selectedRailDocked = inlineChatRailDocked ?? isInlineChatRailDocked
+        let selectedRailExpanded = inlineChatRailExpanded ?? preferredInlineChatRailExpanded
+        let orderingChanged = selectedProjectSort != self.projectSort
+            || selectedSpecificationSort != self.specificationSort || selectedManualOrder != self.manualProjectOrder
         isSavingPreferences = true
         Task {
             defer { isSavingPreferences = false }
@@ -411,6 +436,8 @@ final class WorkbenchViewModel: ObservableObject {
                     appearance: selectedAppearance.rawValue,
                     externalApplicationPath: selectedApplication,
                     inlineDiscussionTabLayout: selectedTabLayout.rawValue,
+                    inlineChatRailDocked: selectedRailDocked,
+                    inlineChatRailExpanded: selectedRailExpanded,
                     projectSort: selectedProjectSort.rawValue,
                     specificationSort: selectedSpecificationSort.rawValue,
                     manualProjectOrder: selectedManualOrder
@@ -418,13 +445,16 @@ final class WorkbenchViewModel: ObservableObject {
                 appearancePreference = selectedAppearance
                 self.externalApplicationPath = selectedApplication
                 self.inlineDiscussionTabLayout = selectedTabLayout
+                self.isInlineChatRailDocked = selectedRailDocked
+                self.preferredInlineChatRailExpanded = selectedRailExpanded
+                if inlineChatRailExpanded != nil { self.isInlineChatRailExpanded = selectedRailExpanded }
                 self.projectSort = selectedProjectSort
                 self.specificationSort = selectedSpecificationSort
                 self.manualProjectOrder = selectedManualOrder
-                scheduleFilter()
+                if orderingChanged { scheduleFilter() }
                 NSApp.appearance = selectedAppearance.nsAppearance
             } catch {
-                alert = WorkbenchAlert(title: "Unable to Save Preferences", message: Self.describe(error))
+                alert = WorkbenchAlert(title: "Unable to save preferences", message: Self.describe(error))
             }
         }
     }
@@ -537,7 +567,7 @@ final class WorkbenchViewModel: ObservableObject {
         guard let conversations, let session = conversations.sessions[notification.draftID],
               session.saved.specificationId == notification.specificationID,
               specification(id: notification.specificationID) != nil else {
-            alert = WorkbenchAlert(title: "Discussion Unavailable", message: "Reopen the discussion's project to view this notification.")
+            alert = WorkbenchAlert(title: "Discussion unavailable", message: "Reopen the discussion's project to view this notification.")
             return
         }
         select(.specification(notification.specificationID))
@@ -722,16 +752,15 @@ final class WorkbenchViewModel: ObservableObject {
               creatingSpecificationProjectID != project.id,
               !(isShowingCreation && creationDraft.projectID == project.id) else {
             alert = WorkbenchAlert(
-                title: "Project Is in Use",
-                message: "Finish or dismiss the project or specification form, then choose Close Project again.",
-                dismissTitle: "Return to Work"
+                title: "Project is in use",
+                message: "Finish or dismiss the project or specification form, then choose Close Project again."
             )
             return false
         }
 
         let specificationIDs = Set(currentProject.specifications.map(\.id))
         guard !conversations.hasActiveAgentRuns(specificationIDs: specificationIDs) else {
-            alert = WorkbenchAlert(title: "Codex Is Still Working", message: "Open this project's discussion and stop or finish its Codex turn before closing the project.")
+            alert = WorkbenchAlert(title: "Codex is still working", message: "Open this project's discussion and stop or finish its Codex turn before closing the project.")
             return false
         }
         removingProjectIDs.insert(project.id)
@@ -747,9 +776,8 @@ final class WorkbenchViewModel: ObservableObject {
 
         guard await conversations.prepareToRemove(specificationIDs: specificationIDs) else {
             alert = WorkbenchAlert(
-                title: "Project Has Unsaved Work",
-                message: "Return to the affected chat to save or cancel its correction, retry an unsaved draft, or confirm its pending message. Then choose Close Project again. Your input has been retained.",
-                dismissTitle: "Return to Work"
+                title: "Project has unsaved work",
+                message: "Return to the affected chat to save or cancel its correction, retry an unsaved draft, or confirm its pending message. Then choose Close Project again. Your input has been retained."
             )
             return false
         }
@@ -776,8 +804,7 @@ final class WorkbenchViewModel: ObservableObject {
             return true
         } catch {
             alert = WorkbenchAlert(
-                title: "Couldn’t Remove Project", message: Self.describe(error),
-                dismissTitle: "Return to Work"
+                title: "Couldn’t remove project", message: Self.describe(error)
             )
             await reloadCatalog()
             return false
@@ -861,7 +888,8 @@ final class WorkbenchViewModel: ObservableObject {
         } catch is CancellationError {
             return
         } catch {
-            alert = WorkbenchAlert(title: "Couldn’t Locate Specification", message: Self.describe(error))
+            alert = WorkbenchAlert(title: "Couldn’t locate specification",
+                message: "\(path)\n\(Self.describe(error))")
         }
     }
 
@@ -877,7 +905,8 @@ final class WorkbenchViewModel: ObservableObject {
         } catch is CancellationError {
             return
         } catch {
-            alert = WorkbenchAlert(title: "Couldn’t Open Specification", message: Self.describe(error))
+            alert = WorkbenchAlert(title: "Couldn’t open specification",
+                message: "\(path)\n\(Self.describe(error))")
         }
     }
 
@@ -930,7 +959,7 @@ final class WorkbenchViewModel: ObservableObject {
             ?? selectedSpecificationProject
             ?? catalog?.projects.first(where: { !$0.roots.isEmpty }) else {
             alert = WorkbenchAlert(
-                title: "Configure Specification Locations",
+                title: "Configure specification locations",
                 message: "Add Specification is unavailable while every project has discovery disabled. Open Specification remains available."
             )
             return
@@ -1042,7 +1071,7 @@ final class WorkbenchViewModel: ObservableObject {
     func requestOutline(_ entry: OutlineEntry) {
         guard documentSnapshot?.outline.contains(where: { $0.anchor == entry.anchor }) == true else {
             alert = WorkbenchAlert(
-                title: "Outline Location Unavailable",
+                title: "Outline location unavailable",
                 message: "The selected heading no longer belongs to the active document."
             )
             return
@@ -1056,7 +1085,7 @@ final class WorkbenchViewModel: ObservableObject {
         guard generation == documentGeneration else { return }
         guard documents.contains(where: { $0.relativePath == relativePath }) else {
             alert = WorkbenchAlert(
-                title: "Linked Document Unavailable",
+                title: "Linked document unavailable",
                 message: "The linked path is not in this specification’s approved document inventory: \(relativePath)"
             )
             return
@@ -1103,7 +1132,7 @@ final class WorkbenchViewModel: ObservableObject {
         outlineRequestID &+= 1
         guard let request = OutlineRequest(id: outlineRequestID, anchor: anchor) else {
             alert = WorkbenchAlert(
-                title: "Outline Location Unavailable",
+                title: "Outline location unavailable",
                 message: "The document link contains an invalid heading location."
             )
             return
@@ -1123,7 +1152,7 @@ final class WorkbenchViewModel: ObservableObject {
         guard let registeredProjects = catalog?.projects else { return }
         for project in registeredProjects {
             guard !Task.isCancelled else { return }
-            let task = startProjectRefresh(projectID: project.id, failureTitle: "Project Refresh Failed")
+            let task = startProjectRefresh(projectID: project.id, failureTitle: "Project refresh failed")
             await task?.value
         }
     }
@@ -1189,7 +1218,7 @@ final class WorkbenchViewModel: ObservableObject {
                 catalogFailure = message
                 isLoadingCatalog = false
                 if visibleCatalog != nil {
-                    alert = WorkbenchAlert(title: "Search Failed", message: message)
+                    alert = WorkbenchAlert(title: "Search failed", message: message)
                 }
             }
         }
@@ -1238,7 +1267,7 @@ final class WorkbenchViewModel: ObservableObject {
             if case WorkbenchError.NotFound = error {
                 reconcileMissingSource(specificationID: specificationID)
             } else {
-                alert = WorkbenchAlert(title: "Document Check Failed", message: Self.describe(error))
+                alert = WorkbenchAlert(title: "Document check failed", message: Self.describe(error))
             }
         }
     }
@@ -1426,7 +1455,7 @@ final class WorkbenchViewModel: ObservableObject {
     @discardableResult
     private func startProjectRefresh(
         projectID: String,
-        failureTitle: String = "Refresh Failed"
+        failureTitle: String = "Refresh failed"
     ) -> Task<Void, Never>? {
         guard let workbench, project(id: projectID) != nil,
               !removingProjectIDs.contains(projectID),
@@ -1483,7 +1512,7 @@ final class WorkbenchViewModel: ObservableObject {
         } catch is CancellationError {
             return
         } catch {
-            alert = WorkbenchAlert(title: "Specification Refresh Failed", message: Self.describe(error))
+            alert = WorkbenchAlert(title: "Specification refresh failed", message: Self.describe(error))
         }
     }
 

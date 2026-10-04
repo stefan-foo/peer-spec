@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 pub enum AgentActionIntent {
     Answer,
     RequestEdit,
+    /// Uses the personal session to prepare an explicit, reviewable worker handoff without source edits.
+    PrepareWorkerRequest,
 }
 
 /// Retained action metadata names the exact posted human message version in an immutable capture.
@@ -68,12 +70,14 @@ pub enum AgentRunStatus {
     Stopped,
     Failed,
     Interrupted,
+    Queued,
+    Applying,
 }
 impl AgentRunStatus {
     pub fn is_active(self) -> bool {
         matches!(
             self,
-            Self::Preparing | Self::Running | Self::WaitingForAnswers
+            Self::Preparing | Self::Running | Self::WaitingForAnswers | Self::Applying
         )
     }
 }

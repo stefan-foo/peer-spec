@@ -67,7 +67,7 @@ struct DiscussionNavigator: View {
                         }
                     )) {
                         ForEach(sessions) { session in
-                            DiscussionRow(session: session, agent: session.agent,
+                            DiscussionRow(session: session, agent: session.agent, activity: session.editingActivity,
                                 conversation: workspace.summary(for: session.saved.conversationId) ?? session.conversation,
                                 isSelected: workspace.selectedDraftIDs[specificationID] == session.id)
                                 .tag(session.id)
@@ -91,7 +91,7 @@ struct DiscussionNavigator: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 if let failure = workspace.failure {
-                    Text(failure).foregroundStyle(.red).textSelection(.enabled)
+                    InlineNotice(message: failure)
                 }
                 if let id = workspace.selectedDraftIDs[specificationID],
                    let session = sessions.first(where: { $0.id == id }) {
@@ -206,6 +206,8 @@ private enum DiscussionFilter: String, CaseIterable, Identifiable {
 private struct DiscussionRow: View {
     @ObservedObject var session: ConversationSession
     @ObservedObject var agent: AgentRunPresentation
+    @ObservedObject var activity: EditingActivityPresentation
+    @State private var queueObserver = UUID()
     let conversation: Conversation?
     let isSelected: Bool
 
@@ -223,7 +225,10 @@ private struct DiscussionRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            if agent.isStarting || agent.hasActiveRun {
+            if let position = activity.queuePosition(conversationID: session.saved.conversationId) {
+                QueuedSessionBadge(position: position)
+            }
+            if agent.isStarting || agent.runs.contains(where: { $0.status.isActive }) {
                 ProgressView()
                     .controlSize(.small)
                     .frame(width: 16, height: 16)
@@ -240,7 +245,15 @@ private struct DiscussionRow: View {
         .contentShape(Rectangle())
         .background(isSelected ? Color.accentColor.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 5))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(session.title.isEmpty ? "Untitled discussion" : session.title), \(status)\(agent.isStarting || agent.hasActiveRun ? ", Codex is working" : "")")
+        .accessibilityLabel("\(session.title.isEmpty ? "Untitled discussion" : session.title), \(status)\(activity.queuePosition(conversationID: session.saved.conversationId).map { ", Queued, position \($0)" } ?? "")\(agent.isStarting || agent.runs.contains(where: { $0.status.isActive }) ? ", Codex is working" : "")")
+        .onAppear {
+            activity.beginObservingQueue(queueObserver)
+            agent.observeEditingQueue(conversationID: session.saved.conversationId)
+        }
+        .onDisappear { activity.endObservingQueue(queueObserver) }
+        .onChange(of: activity.snapshot?.revision) { _, _ in
+            agent.observeEditingQueue(conversationID: session.saved.conversationId)
+        }
     }
 
     private var symbol: String {

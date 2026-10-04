@@ -33,6 +33,7 @@ final class ConversationWorkspace: ObservableObject {
     private var deletingDraftIDs: Set<String> = []
     /// The last changed mode seeds only newly created discussions during this window's lifetime.
     private var newDiscussionMode: ComposerMode = .note
+    var navigateToEditingOrigin: (@MainActor (ConversationSession) async throws -> Void)?
 
     init(
         workbench: Workbench,
@@ -43,6 +44,24 @@ final class ConversationWorkspace: ObservableObject {
         self.sourceDidChange = sourceDidChange
         self.didDelete = didDelete
         agentSettings = AgentSettings(workbench: workbench)
+        agentSettings.sourceDidChange = sourceDidChange
+        agentSettings.openEditingOrigin = { [weak self] id in guard let self else { throw WorkbenchError.Unavailable(message: "Originating workspace is closed.") }; try await self.showEditingOrigin(conversationID: id) }
+    }
+
+    /// Opens the originating shared chat in its own native window without moving the document reader.
+    private func showEditingOrigin(conversationID: String) async throws {
+        let conversation = try await workbench.readConversation(conversationId: conversationID)
+        let session: ConversationSession
+        if let existing = sessions.values.first(where: { $0.saved.conversationId == conversationID }) { session = existing }
+        else {
+            let draft = try await workbench.startReplyDraft(conversationId: conversationID, draftId: UUID().uuidString)
+            session = makeSession(draft)
+            sessions[draft.id] = session
+            draftIDs[conversation.specificationId, default: []].append(draft.id)
+        }
+        await session.loadMessages(after: session.pageAfter)
+        if let navigateToEditingOrigin { try await navigateToEditingOrigin(session) }
+        else { detach(session) }
     }
 
     var unreadNotificationCount: Int { notifications.count }
@@ -56,7 +75,8 @@ final class ConversationWorkspace: ObservableObject {
         notifications.insert(AgentCompletionNotification(
             id: run.runId, draftID: session.id, specificationID: session.saved.specificationId,
             title: session.title.isEmpty ? "Untitled discussion" : session.title,
-            detail: outcome.action.intent == .answer ? "Agent finished answering"
+            detail: outcome.action.intent == .prepareWorkerRequest ? "Worker request ready"
+                : outcome.action.intent == .answer ? "Agent finished answering"
                 : outcome.proposal == nil ? "Agent finished · No changes suggested" : "Solution ready to review"
         ), at: 0)
     }
@@ -91,7 +111,7 @@ final class ConversationWorkspace: ObservableObject {
         let creations = Array(pendingCreations.values)
         for creation in creations { _ = await creation.task.value }
         for task in Array(resolutionTasks.values) { await task.value }
-        var savedAll = true
+        var savedAll = await agentSettings.prepareEditingActivitiesToClose()
         for session in sessions.values {
             if !(await session.prepareToClose()) { savedAll = false }
         }
@@ -99,6 +119,7 @@ final class ConversationWorkspace: ObservableObject {
     }
 
     func cancelClose() {
+        agentSettings.cancelEditingActivitiesClosing()
         isClosing = false
         for session in sessions.values where !suspendedSpecifications.contains(session.saved.specificationId) {
             session.cancelClose()
@@ -198,7 +219,7 @@ final class ConversationWorkspace: ObservableObject {
             if selectedDraftIDs[specificationID] == nil { selectedDraftIDs[specificationID] = page.first?.id }
         } catch {
             guard generation == loadGenerations[specificationID, default: 0] else { return }
-            failure = error.localizedDescription
+            failure = WorkbenchErrorPresentation.describe(error)
         }
     }
 
@@ -223,7 +244,7 @@ final class ConversationWorkspace: ObservableObject {
             failure = nil
         } catch {
             guard generation == discussionLoadGenerations[specificationID, default: 0] else { return }
-            failure = error.localizedDescription
+            failure = WorkbenchErrorPresentation.describe(error)
         }
     }
 
@@ -338,7 +359,7 @@ final class ConversationWorkspace: ObservableObject {
                 failure = nil
             } catch {
                 guard sessions[session.id] === session else { return }
-                failure = error.localizedDescription
+                failure = WorkbenchErrorPresentation.describe(error)
             }
         }
     }
@@ -533,7 +554,7 @@ final class ConversationWorkspace: ObservableObject {
                 draftIDs[specificationID, default: []].insert(draft.id, at: 0)
                 return draft.id
             } catch {
-                failure = error.localizedDescription
+                failure = WorkbenchErrorPresentation.describe(error)
                 return nil
             }
         }
@@ -569,7 +590,7 @@ final class ConversationWorkspace: ObservableObject {
             try await deleteConfirmedDraft(of: session, preview: preview)
         } catch {
             session.cancelClose()
-            reportDeletionFailure("Empty draft was not removed: \(error.localizedDescription)", to: session)
+            reportDeletionFailure("Empty draft was not removed: \(WorkbenchErrorPresentation.describe(error))", to: session)
         }
     }
 

@@ -85,14 +85,14 @@ struct RefinementSettingsView: View {
                               submitsOnReturn: false,
                               send: {}, discoverSkills: settings.discoverSkills)
                 .accessibilityLabel("Prompt refiner instructions")
-            Picker("Model", selection: Binding(get: { settings.modelID }, set: { settings.selectModel($0, models: models) })) {
+            SettingsPicker("Model", selection: Binding(get: { settings.modelID }, set: { settings.selectModel($0, models: models) })) {
                 Text("Choose a model").tag("")
                 if !settings.modelID.isEmpty && !models.contains(where: { $0.id == settings.modelID }) {
                     Text("\(settings.modelID) (saved)").tag(settings.modelID)
                 }
                 ForEach(models, id: \.id) { Text($0.displayName).tag($0.id) }
             }.accessibilityIdentifier("refinement-model")
-            Picker("Reasoning", selection: $settings.effort) {
+            SettingsPicker("Reasoning", selection: $settings.effort) {
                 if settings.effort.isEmpty { Text("Choose reasoning").tag("") }
                 if !settings.effort.isEmpty && !efforts.contains(settings.effort) {
                     Text("\(settings.effort.capitalized) (saved)").tag(settings.effort)
@@ -102,7 +102,7 @@ struct RefinementSettingsView: View {
             Button(agentSettings.isDiscovering ? "Loading models…" : "Refresh models") { agentSettings.discover() }
                 .disabled(agentSettings.isDiscovering || agentSettings.isConfiguring)
             if let failure = settings.failure ?? agentSettings.failure {
-                Text(failure).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                InlineNotice(message: failure)
             }
             HStack {
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)

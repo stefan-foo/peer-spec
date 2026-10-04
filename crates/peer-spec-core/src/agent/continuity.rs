@@ -41,11 +41,27 @@ pub(super) fn load(
     connection: &Connection,
     run: &AgentRun,
 ) -> Result<Continuation, WorkbenchError> {
-    let provider: Option<String> = connection.query_row(
-        "SELECT provider_thread_id FROM agent_contexts WHERE conversation_id=?1 AND context_id=?2",
-        params![run.conversation_id, run.context_id],
-        |row| row.get(0),
+    let worker: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE id=?1 AND mode='SingleWorker')",
+        [&run.run_id],
+        |r| r.get(0),
     )?;
+    let reconciliation: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_reconciliation_requests WHERE run_id=?1)",
+        [&run.run_id],
+        |r| r.get(0),
+    )?;
+    let provider: Option<String> = if reconciliation {
+        connection.query_row(
+            "SELECT provider_thread_id FROM agent_reconciliation_requests WHERE run_id=?1",
+            [&run.run_id],
+            |r| r.get(0),
+        )?
+    } else if worker {
+        connection.query_row("SELECT worker_provider_thread_id FROM editing_specs WHERE specification_id=?1 AND worker_context_id=?2",params![run.specification_id,run.context_id],|r|r.get(0))?
+    } else {
+        connection.query_row("SELECT provider_thread_id FROM agent_contexts WHERE conversation_id=?1 AND context_id=?2", params![run.conversation_id,run.context_id],|r|r.get(0))?
+    };
     let row = connection.query_row(
         "SELECT provider_thread_id,boundary,pending_run_id,sent_messages FROM agent_continuity WHERE context_id=?1",
         [&run.context_id], |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, String>(3)?)),
@@ -84,8 +100,26 @@ pub(super) fn bind(
     boundary: &Boundary,
 ) -> Result<(), WorkbenchError> {
     let transaction = connection.unchecked_transaction()?;
-    let changed = transaction.execute("UPDATE agent_contexts SET provider_thread_id=?3 WHERE conversation_id=?1 AND context_id=?2",
-        params![run.conversation_id, run.context_id, id])?;
+    let worker: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE id=?1 AND mode='SingleWorker')",
+        [&run.run_id],
+        |r| r.get(0),
+    )?;
+    let reconciliation: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_reconciliation_requests WHERE run_id=?1)",
+        [&run.run_id],
+        |r| r.get(0),
+    )?;
+    let changed = if reconciliation {
+        transaction.execute(
+            "UPDATE agent_reconciliation_requests SET provider_thread_id=?2 WHERE run_id=?1",
+            params![run.run_id, id],
+        )?
+    } else if worker {
+        transaction.execute("UPDATE editing_specs SET worker_provider_thread_id=?3 WHERE specification_id=?1 AND worker_context_id=?2",params![run.specification_id,run.context_id,id])?
+    } else {
+        transaction.execute("UPDATE agent_contexts SET provider_thread_id=?3 WHERE conversation_id=?1 AND context_id=?2",params![run.conversation_id,run.context_id,id])?
+    };
     if changed != 1 {
         return Err(refused());
     }
@@ -296,4 +330,12 @@ pub(super) fn clear_pending(connection: &Connection, run: &AgentRun) -> Result<(
     )?;
     connection.execute("DELETE FROM agent_continuity WHERE context_id=?1 AND provider_thread_id IS NULL AND pending_run_id IS NULL", [&run.context_id])?;
     Ok(())
+}
+
+/// Worker and reconciliation names never rename the originating private discussion.
+pub(super) fn owns_discussion(
+    connection: &Connection,
+    run: &AgentRun,
+) -> Result<bool, WorkbenchError> {
+    Ok(!connection.query_row("SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE id=?1 AND mode='SingleWorker') OR EXISTS(SELECT 1 FROM agent_reconciliation_requests WHERE run_id=?1)",[&run.run_id],|r|r.get::<_,bool>(0))?)
 }

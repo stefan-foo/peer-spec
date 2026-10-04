@@ -20,6 +20,18 @@ struct ProposalReviewDriver {
             try await checkSettingsSaveFeedback(root: URL(fileURLWithPath: CommandLine.arguments[2]))
             return
         }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--editing-coordination-only" {
+            try await checkEditingCoordination(root: URL(fileURLWithPath: CommandLine.arguments[2]))
+            return
+        }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--activity-inline-only" {
+            try await checkActivityInlineChanges(root: URL(fileURLWithPath: CommandLine.arguments[2]))
+            return
+        }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--sequential-run-now-only" {
+            try await checkSequentialRunNow(root: URL(fileURLWithPath: CommandLine.arguments[2]))
+            return
+        }
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--agent-edits-only" {
             try await checkAutomaticEdits(root: URL(fileURLWithPath: CommandLine.arguments[2]))
             return
@@ -108,6 +120,425 @@ struct ProposalReviewDriver {
         print("NATIVE_PROPOSAL_RELOCATION=PASS ACCEPTED_COLLAPSE=PASS CONTINUATION_REJECTION=PASS HISTORY_DISCLOSURE=PASS PAGED_REVIEW_REJECTION=PASS")
     }
 
+    /// Finds the native List table after SwiftUI has mounted its view hierarchy.
+    private static func activityTable(_ inspector: NSWindow) -> NSTableView? {
+        func table(in view: NSView) -> NSTableView? {
+            if let table = view as? NSTableView { return table }
+            return view.subviews.lazy.compactMap { table(in: $0) }.first
+        }
+        return inspector.contentView.flatMap { table(in: $0) }
+    }
+
+    /// Reads native row geometry; external Accessibility clients verify mouse hit testing separately.
+    private static func activityRowFrame(_ job: EditingJob, inspector: NSWindow, activity: EditingActivityPresentation) -> NSRect? {
+        let history = (activity.snapshot?.jobs ?? []).sorted { $0.submissionOrder > $1.submissionOrder }
+        guard let table = activityTable(inspector), table.numberOfRows == history.count,
+              let index = history.firstIndex(where: { $0.jobId == job.jobId }) else { return nil }
+        let rect = table.rect(ofRow: index)
+        guard rect.width > 0, rect.height > 0 else { return nil }
+        return inspector.convertToScreen(table.convert(rect, to: nil))
+    }
+
+    /// Exercises the mounted native List's selection binding across reordering and retained history.
+    private static func selectActivityRow(_ job: EditingJob, inspector: NSWindow, activity: EditingActivityPresentation) async throws {
+        try await waitUntil { activityRowFrame(job, inspector: inspector, activity: activity) != nil }
+        let history = (activity.snapshot?.jobs ?? []).sorted { $0.submissionOrder > $1.submissionOrder }
+        guard let table = activityTable(inspector),
+              let index = history.firstIndex(where: { $0.jobId == job.jobId }) else { fatalError("Missing mounted activity history row") }
+        table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+        try await waitUntil { activity.selection == job.jobId }
+        try await waitUntil {
+            element(inspector, identifier: "activity-go-to-chat") != nil
+                && labels(inspector).contains { $0.contains(job.instruction) }
+        }
+    }
+
+    /// Finds AppKit controls hosted in the content or native unified toolbar hierarchy.
+    private static func nativeButton(_ window: NSWindow, identifier: String) -> NSButton? {
+        func button(in view: NSView?) -> NSButton? {
+            guard let view else { return nil }
+            if let control = view as? NSButton, control.accessibilityIdentifier() == identifier { return control }
+            return view.subviews.lazy.compactMap { button(in: $0) }.first
+        }
+        if let control = button(in: window.contentView?.superview ?? window.contentView) { return control }
+        return window.toolbar?.items.lazy.compactMap { button(in: $0.view) }.first
+    }
+
+    private static func activityInspectorWindow() -> NSWindow? {
+        NSApp.windows.first {
+            $0 is NSPanel && $0.isVisible
+                && nativeButton($0, identifier: "configure-activity-settings") != nil
+        }
+    }
+
+    /// Opens the production Activity dropdown and verifies its placement below the native toolbar icon.
+    private static func openActivityPopover(_ window: NSWindow, activity: EditingActivityPresentation) async throws -> NSWindow {
+        try await waitUntil {
+            guard let button = nativeButton(window, identifier: "agent-activity") else { return false }
+            return activity.toolbarAnchor === button && button.window === window
+        }
+        guard let button = nativeButton(window, identifier: "agent-activity") else { fatalError("Missing native Activity toolbar control") }
+        let triggerFrame = window.convertToScreen(button.convert(button.bounds, to: nil))
+        button.performClick(nil)
+        try await waitUntil { activity.isPresented && activityInspectorWindow() != nil }
+        // AppKit publishes its popover panel before the presentation animation finishes positioning it.
+        try await Task.sleep(for: .milliseconds(250))
+        guard let inspector = activityInspectorWindow(), inspector != window,
+              inspector.frame.maxY <= triggerFrame.minY + 12 else {
+            let panels = NSApp.windows.filter { $0 is NSPanel && $0.isVisible }
+                .map { "\(type(of: $0)): frame=\($0.frame), labels=\(labels($0))" }.joined(separator: "\n")
+            FileHandle.standardError.write(Data("Activity placement: buttonFlipped=\(button.isFlipped), bounds=\(button.bounds), mainWindow=\(window.frame), screens=\(NSScreen.screens.map(\.visibleFrame))\n\(panels)\n".utf8))
+            if let inspector = activityInspectorWindow() { try snapshotPopover(inspector, name: "editing-activity-placement-failure") }
+            fatalError("Activity did not open below the toolbar icon: trigger=\(triggerFrame), popover=\(String(describing: activityInspectorWindow()?.frame))")
+        }
+        return inspector
+    }
+
+    private static func closeActivityPopover(_ activity: EditingActivityPresentation, line: UInt = #line) async throws {
+        let previousPanel = activityInspectorWindow()
+        activity.isPresented = false
+        try await waitUntil(line: line) { previousPanel?.isVisible != true && activityInspectorWindow() == nil }
+    }
+
+    /// Checks the actual native settings popover window and placement relative to its button.
+    private static func openActivityConfiguration(_ inspector: NSWindow) async throws -> NSWindow {
+        try await waitUntil { nativeButton(inspector, identifier: "configure-activity-settings") != nil }
+        guard let configure = nativeButton(inspector, identifier: "configure-activity-settings") else { fatalError("Missing mounted Activity settings button") }
+        let triggerFrame = inspector.convertToScreen(configure.convert(configure.bounds, to: nil))
+        configure.performClick(nil)
+        try await waitUntil {
+            NSApp.windows.contains { $0 is NSPanel && $0 != inspector && $0.isVisible && element($0, identifier: "save-worker-settings") != nil }
+        }
+        guard let configuration = NSApp.windows.first(where: { $0 is NSPanel && $0 != inspector && $0.isVisible && element($0, identifier: "save-worker-settings") != nil }) else {
+            fatalError("Activity settings did not open a native overlay")
+        }
+        try await Task.sleep(for: .milliseconds(250))
+        guard inspector.isVisible, labels(configuration).contains("Conflict handling"),
+              configuration.frame.maxY <= triggerFrame.minY + 12 else {
+            try snapshotPopover(configuration, name: "editing-settings-placement-failure")
+            fatalError("Activity settings are missing or opened above the icon: trigger=\(triggerFrame), popover=\(configuration.frame)")
+        }
+        return configuration
+    }
+
+    private static func closeActivityConfiguration(_ configuration: NSWindow) async throws {
+        guard let cancel = elements(configuration).first(where: { label($0) == "Cancel" }) else {
+            fatalError("Activity settings cannot be cancelled")
+        }
+        _ = cancel.perform(NSSelectorFromString("accessibilityPerformPress"))
+        try await waitUntil { !configuration.isVisible }
+    }
+
+    private static func checkEditingCoordination(root: URL) async throws {
+        let database = root.appendingPathComponent("state/workbench.sqlite")
+        try sql(database, "DELETE FROM agent_settings;")
+        let model = WorkbenchViewModel(arguments: ["editing-coordination", "--data-directory", root.appendingPathComponent("state").path])
+        await model.start()
+        await model.openSpecification(path: root.appendingPathComponent("spec").path)
+        model.selectDocument(path: "README.md")
+        model.isChatVisible = true
+        try await waitUntil { model.documentSnapshot != nil && !model.isLoadingDocument }
+        guard let workspace = model.conversations, let workbench = model.workbench, let spec = model.selectedSpecification else { fatalError("Missing editing fixture workbench") }
+        await workspace.load(specificationID: spec.id)
+        guard let session = workspace.sessions.values.first(where: { $0.saved.specificationId == spec.id && $0.title != "Queued request" }) else { fatalError("Missing job origin") }
+        workspace.selectDiscussion(specificationID: spec.id, draftID: session.id)
+        await session.loadMessages(after: 0)
+        let activity = workspace.agentSettings.editingActivity(for: spec.id)
+        await activity.refresh()
+        guard activity.snapshot?.effectiveMode == .singleWorker, activity.snapshot?.paused == true, activity.snapshot?.jobs.count == 2 else { fatalError("Queue did not restore paused") }
+        session.composerMode = .proposeChanges
+        session.body = "Explicit native worker request"
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.toolbar = NSToolbar(identifier: "editing-workbench")
+        window.toolbarStyle = .unified
+        window.titleVisibility = .hidden
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: WorkbenchView(model: model).frame(minWidth: 900, minHeight: 600))
+        window.makeKeyAndOrderFront(nil)
+        defer { NSApp.windows.forEach { $0.close() } }
+        try await waitUntil { nativeButton(window, identifier: "agent-activity") != nil && labels(window).contains("Submit work") }
+        guard !labels(window).contains("No changes were suggested") else { fatalError("Worker queue shows an unrelated prior no-change outcome") }
+        try snapshot(window, name: "editing-workbench-wide")
+        window.setContentSize(NSSize(width: 900, height: 600))
+        try await Task.sleep(for: .milliseconds(200))
+        guard let submit = element(window, identifier: "composer-mode"),
+              let frame = submit.value(forKey: "accessibilityFrame") as? NSValue,
+              frame.rectValue.width >= ("Submit work" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)]).width + 12 else { fatalError("Narrow composer truncates the worker Submit button") }
+        try snapshot(window, name: "editing-workbench-narrow")
+        let originalDraft = session.body
+        guard let prepared = session.agent.latestRun, prepared.status == .completed,
+              session.agent.outcome(for: prepared)?.action.intent == .prepareWorkerRequest else { fatalError("Missing validated handoff fixture") }
+        guard element(window, identifier: "prepare-worker-request") == nil,
+              element(window, identifier: "submit-worker-request") == nil,
+              !labels(window).contains("Review worker request"), session.body == originalDraft else {
+            fatalError("Single worker retains duplicate preparation controls or replaces the draft")
+        }
+        session.composerMode = .discuss
+        session.composerMode = .note
+        guard session.body == originalDraft, activity.snapshot?.jobs.count == 2 else {
+            fatalError("Mode selection submitted or lost the draft")
+        }
+        session.composerMode = .proposeChanges
+        guard session.body == originalDraft, activity.snapshot?.jobs.count == 2 else { fatalError("Mode selection submitted or lost the draft") }
+        var inspector = try await openActivityPopover(window, activity: activity)
+        guard let first = activity.snapshot?.jobs.first else { fatalError("Missing inspector history") }
+        guard element(inspector, identifier: "spec-editing-mode") == nil else { fatalError("Activity can change Agent mode") }
+        guard let queueToggle = element(inspector, identifier: "toggle-editing-queue"), label(queueToggle) == "Resume" else {
+            fatalError("Paused Activity queue lacks its accessible Resume icon")
+        }
+        let chronological = (activity.snapshot?.jobs ?? []).sorted { $0.submissionOrder > $1.submissionOrder }
+        for job in chronological + chronological.reversed() + chronological {
+            try await selectActivityRow(job, inspector: inspector, activity: activity)
+            let timestamp = job.submittedAt.map { ConversationSession.messageTimestamp($0).detail } ?? "Time unavailable"
+            guard labels(inspector).contains(where: { $0.contains(timestamp) }) else { fatalError("Activity hides its date and time") }
+        }
+        let frames = chronological.compactMap { activityRowFrame($0, inspector: inspector, activity: activity) }
+        guard frames.count == chronological.count, frames[0].midY > frames[1].midY else { fatalError("Activity is not newest first") }
+        try await selectActivityRow(first, inspector: inspector, activity: activity)
+        try await waitUntil { labels(inspector).contains("Edit queued request") }
+        guard element(inspector, identifier: "activity-run-now") == nil,
+              element(window, identifier: "editing-receipt-run-now") == nil else { fatalError("Single worker exposes independent Run now execution") }
+        try snapshotPopover(inspector, name: "editing-activity-wide")
+        guard !labels(inspector).contains("Agent mode help"),
+              !labels(inspector).contains(where: { $0.hasPrefix("Agent mode:") }),
+              labels(inspector).contains("A single worker runs submitted requests") else {
+            fatalError("Activity retains its redundant mode explanation")
+        }
+        guard let earlier = element(inspector, identifier: "move-selected-edit-earlier"),
+              let later = element(inspector, identifier: "move-selected-edit-later") else { fatalError("Missing queue arrows") }
+        guard earlier.value(forKey: "accessibilityEnabled") as? Bool == false,
+              later.value(forKey: "accessibilityEnabled") as? Bool == true else { fatalError("Queue arrows do not respect the queue boundary") }
+        guard let earlierFrame = (earlier.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue,
+              let laterFrame = (later.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue,
+              let requestCount = element(inspector, identifier: "editing-request-count"),
+              let countFrame = (requestCount.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue,
+              earlierFrame.maxX <= laterFrame.minX, laterFrame.maxX <= countFrame.minX,
+              abs(laterFrame.midY - countFrame.midY) < 6 else {
+            fatalError("Queue arrows are not adjacent to the Requests count")
+        }
+        _ = later.perform(NSSelectorFromString("accessibilityPerformPress"))
+        try await waitUntil { !activity.isSaving && activity.snapshot?.jobs.last?.jobId == first.jobId }
+        guard let current = activity.snapshot?.jobs.first(where: { $0.jobId == first.jobId }) else { fatalError("Missing moved request") }
+        activity.revise(current, instruction: "Revised explicit instruction", requires: nil)
+        try await waitUntil { !activity.isSaving && activity.snapshot?.jobs.contains { $0.instruction == "Revised explicit instruction" && $0.state == .queued } == true }
+        guard let historical = activity.snapshot?.jobs.first(where: { $0.jobId == first.jobId }), historical.state == .skipped else { fatalError("Revision discarded original attribution") }
+        for job in (activity.snapshot?.jobs ?? []).reversed() { try await selectActivityRow(job, inspector: inspector, activity: activity) }
+        try await selectActivityRow(historical, inspector: inspector, activity: activity)
+        try await selectActivityRow(historical, inspector: inspector, activity: activity)
+        guard element(inspector, identifier: "move-selected-edit-earlier")?.value(forKey: "accessibilityEnabled") as? Bool == false,
+              element(inspector, identifier: "move-selected-edit-later")?.value(forKey: "accessibilityEnabled") as? Bool == false else {
+            fatalError("Historical selection can move a queued request")
+        }
+        let other = try await workbench.openSpecification(path: root.appendingPathComponent("another-spec").path)
+        let otherActivity = workspace.agentSettings.editingActivity(for: other.id)
+        await otherActivity.refresh()
+        try await closeActivityPopover(activity)
+        let settingsWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        settingsWindow.isReleasedWhenClosed = false
+        settingsWindow.contentView = NSHostingView(rootView: AppSettingsView(model: model))
+        settingsWindow.makeKeyAndOrderFront(nil)
+        try await waitUntil { labels(settingsWindow).contains("Agent edits") }
+        guard let settingsSection = elements(settingsWindow).first(where: { label($0) == "Agent edits" }) else { fatalError("Missing Agent edits settings") }
+        _ = settingsSection.perform(NSSelectorFromString("accessibilityPerformPress"))
+        try await waitUntil { element(settingsWindow, identifier: "spec-editing-mode") != nil }
+        guard !labels(settingsWindow).contains("Default agent mode") else { fatalError("Agent settings expose duplicate mode choices") }
+        let workerControls = ["Worker context", "Fresh context after inactivity", "Worker model", "Worker reasoning"]
+        let originalOptions = activity.snapshot?.options
+        for mode in [EditingMode.sequentialSessions, .parallelSessions] {
+            activity.selectMode(mode)
+            try await waitUntil { !activity.isSaving && activity.snapshot?.selectedMode == mode }
+            guard activity.snapshot?.effectiveMode == .singleWorker, activity.snapshot?.modeChangePending == true,
+                  otherActivity.snapshot?.effectiveMode == .parallelSessions,
+                  otherActivity.snapshot?.jobs.isEmpty == true,
+                  !labels(settingsWindow).contains("Restart now"), !labels(settingsWindow).contains("Later") else {
+                fatalError("Mode change interrupts retained work, changes another specification or requires app restart")
+            }
+            try await waitUntil {
+                workerControls.allSatisfy { !labels(settingsWindow).contains($0) }
+                    && labels(settingsWindow).contains(where: { $0.contains("Existing work will finish before switching") })
+            }
+            settingsWindow.orderOut(nil)
+            window.makeKeyAndOrderFront(nil)
+            inspector = try await openActivityPopover(window, activity: activity)
+            guard !labels(inspector).contains("Worker context") else { fatalError("Pending session mode exposes worker context actions") }
+            let configuration = try await openActivityConfiguration(inspector)
+            guard workerControls.allSatisfy({ !labels(configuration).contains($0) }),
+                  activity.snapshot?.options == originalOptions else {
+                fatalError("Pending session mode exposes or discards retained worker options")
+            }
+            try snapshotPopover(configuration, name: "editing-pending-\(mode)-settings")
+            try await closeActivityConfiguration(configuration)
+            try await closeActivityPopover(activity)
+            settingsWindow.makeKeyAndOrderFront(nil)
+        }
+        activity.selectMode(.singleWorker)
+        try await waitUntil { !activity.isSaving && activity.snapshot?.selectedMode == .singleWorker }
+        guard activity.snapshot?.effectiveMode == .singleWorker, activity.snapshot?.modeChangePending == false else { fatalError("Returning to the current mode changed retained work or kept its transition pending") }
+        settingsWindow.close()
+        activity.nextContext(compact: true)
+        try await waitUntil { !activity.isSaving && activity.snapshot?.nextContextAction == "Compact" }
+        guard activity.snapshot?.jobs.allSatisfy({ $0.run.status == .queued || $0.run.status == .stopped }) == true else { fatalError("Context controls dispatched a job") }
+        for size in [NSSize(width: 700, height: 520), NSSize(width: 820, height: 620)] {
+            activity.presentationSize = size
+            window.setContentSize(size.width == 700 ? NSSize(width: 900, height: 600) : NSSize(width: 1280, height: 820))
+            window.makeKeyAndOrderFront(nil)
+            try await Task.sleep(for: .milliseconds(200))
+            inspector = try await openActivityPopover(window, activity: activity)
+            guard let historyBefore = activityRowFrame(historical, inspector: inspector, activity: activity) else {
+                fatalError("Missing history before opening settings")
+            }
+            let configuration = try await openActivityConfiguration(inspector)
+            try checkSettingsPickerAlignment(configuration)
+            let workerControls = ["Worker context", "Fresh context after inactivity", "Worker model"]
+            guard workerControls.allSatisfy({ labels(configuration).contains($0) }) else {
+                fatalError("Single-worker settings hide worker controls")
+            }
+            guard let historyAfter = activityRowFrame(historical, inspector: inspector, activity: activity),
+                  abs(historyBefore.minY - historyAfter.minY) <= 1,
+                  abs(historyBefore.minX - historyAfter.minX) <= 1,
+                  abs(historyBefore.width - historyAfter.width) <= 1,
+                  abs(historyBefore.height - historyAfter.height) <= 1 else {
+                fatalError("Opening Activity settings displaces the history")
+            }
+            let suffix = size.width == 700 ? "narrow" : "wide"
+            try snapshotPopover(inspector, name: "editing-activity-\(suffix)-configured")
+            try snapshotPopover(configuration, name: "editing-activity-\(suffix)-settings-popover")
+            if size.width == 700 {
+                _ = element(configuration, identifier: "save-worker-settings")?.perform(NSSelectorFromString("accessibilityPerformPress"))
+                try await waitUntil { !activity.isSaving && !configuration.isVisible }
+                guard inspector.isVisible, activity.failure == nil else { fatalError("Saving Activity settings closed the activity or failed to acknowledge the options") }
+            } else {
+                try await closeActivityConfiguration(configuration)
+            }
+            try await closeActivityPopover(activity)
+        }
+        guard let reuseOptions = activity.snapshot?.options else { fatalError("Missing worker context options") }
+        var freshOptions = reuseOptions
+        freshOptions.freshContext = true
+        activity.saveOptions(freshOptions)
+        try await waitUntil { !activity.isSaving && activity.snapshot?.options.freshContext == true }
+        inspector = try await openActivityPopover(window, activity: activity)
+        let freshConfiguration = try await openActivityConfiguration(inspector)
+        guard labels(freshConfiguration).contains("Worker context"),
+              !labels(freshConfiguration).contains("Fresh context after inactivity") else {
+            fatalError("Fresh-each-job mode exposes an irrelevant inactivity timeout")
+        }
+        try await closeActivityConfiguration(freshConfiguration)
+        try await closeActivityPopover(activity)
+        activity.saveOptions(reuseOptions)
+        try await waitUntil { !activity.isSaving && activity.snapshot?.options.freshContext == reuseOptions.freshContext }
+        // An empty specification changes mode immediately, retaining independent presentation and settings.
+        for (mode, serialized, description) in [
+            (EditingMode.parallelSessions, "ParallelSessions", "Agent sessions run in parallel"),
+            (EditingMode.sequentialSessions, "SequentialSessions", "Agent sessions run in sequence")
+        ] {
+            otherActivity.selectMode(mode)
+            try await waitUntil { !otherActivity.isSaving && otherActivity.snapshot?.effectiveMode == mode && otherActivity.snapshot?.selectedMode == mode }
+            guard otherActivity.snapshot?.modeChangePending == false else { fatalError("Empty specification mode change remains pending") }
+            await model.openSpecification(path: root.appendingPathComponent("another-spec").path)
+            try await waitUntil { model.selectedSpecification?.id == other.id && nativeButton(window, identifier: "agent-activity") != nil }
+            let otherInspector = try await openActivityPopover(window, activity: otherActivity)
+            guard labels(otherInspector).contains(description) else { fatalError("Missing mounted mode-specific Activity description") }
+            guard !labels(otherInspector).contains("Worker context") else { fatalError("Independent sessions expose worker context commands") }
+            let configuration = try await openActivityConfiguration(otherInspector)
+            guard ["Worker context", "Fresh context after inactivity", "Worker model", "Worker reasoning"]
+                .allSatisfy({ !labels(configuration).contains($0) }) else {
+                fatalError("Independent sessions expose worker-only settings")
+            }
+            try snapshotPopover(configuration, name: "editing-activity-\(serialized)-settings-popover")
+            try await closeActivityConfiguration(configuration)
+            try await closeActivityPopover(otherActivity)
+        }
+        await model.openSpecification(path: root.appendingPathComponent("spec").path)
+        model.selectDocument(path: "README.md")
+        workspace.selectDiscussion(specificationID: spec.id, draftID: session.id)
+        model.isChatVisible = true
+        try await waitUntil { model.selectedSpecification?.id == spec.id && model.documentSnapshot != nil && !model.isLoadingDocument }
+        // Startup metadata discovery uses the installed provider without any model turn.
+        try await waitUntil { !workspace.agentSettings.isDiscovering }
+        guard let providerModel = workspace.agentSettings.setup?.models.first else { fatalError("Worker submission check requires installed provider metadata") }
+        session.selectModel(providerModel.id)
+        session.selectReasoningEffort(providerModel.defaultReasoningEffort)
+        let count = activity.snapshot?.jobs.count
+        session.activateComposerAction()
+        try await waitUntil { !session.isPosting && !session.isAdmittingAgentAction && session.body.isEmpty }
+        await activity.refresh()
+        guard !session.canSubmitComposerMessage else { fatalError("Empty worker composer can resubmit an old comment") }
+        session.activateComposerAction()
+        guard activity.snapshot?.jobs.count == (count ?? 0) + 1, activity.snapshot?.paused == true, !session.agent.hasActiveRun else { fatalError("Worker submission started a personal agent or failed durable admission") }
+        let submitted = activity.snapshot?.jobs.last { $0.conversationId == session.saved.conversationId && $0.state == .queued }
+        guard submitted?.instruction == originalDraft else { fatalError("Submission changed the attributed instruction") }
+        window.setContentSize(NSSize(width: 1280, height: 820))
+        try await waitUntil { labels(window).contains("Show activity") }
+        try snapshot(window, name: "editing-worker-receipt")
+        window.setContentSize(NSSize(width: 900, height: 600))
+        try await Task.sleep(for: .milliseconds(200))
+        guard let submit = element(window, identifier: "composer-mode"),
+              let frame = submit.value(forKey: "accessibilityFrame") as? NSValue,
+              frame.rectValue.width >= ("Submit work" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)]).width + 12 else { fatalError("Loaded model controls truncate worker Submit") }
+        try snapshot(window, name: "editing-worker-receipt-narrow")
+        let retainedDraft = "Keep this other chat draft"
+        session.body = retainedDraft
+        guard activity.snapshot?.jobs.count == (count ?? 0) + 1 else { fatalError("Editing a draft submitted work") }
+        try snapshot(window, name: "editing-worker-draft")
+        guard let document = model.documentSnapshot,
+              let inlineID = await workspace.newDiscussion(snapshot: document, range: NSRange(location: 2, length: 8)),
+              let inline = workspace.sessions[inlineID] else { fatalError("Missing inline chat fixture") }
+        inline.body = "Refine this attached passage"
+        inline.composerMode = .proposeChanges
+        inline.selectModel(providerModel.id)
+        inline.selectReasoningEffort(providerModel.defaultReasoningEffort)
+        inline.activateComposerAction()
+        try await waitUntil { !inline.isPosting && !inline.isAdmittingAgentAction && inline.saved.conversationId != nil }
+        await activity.refresh()
+        guard let inlineJob = activity.snapshot?.jobs.first(where: { $0.conversationId == inline.saved.conversationId }) else { fatalError("Inline worker receipt missing") }
+        activity.show(jobID: inlineJob.jobId)
+        try await waitUntil { activity.isPresented && activityInspectorWindow() != nil }
+        guard let inlineInspector = activityInspectorWindow() else { fatalError("Programmatic Activity did not open its anchored dropdown") }
+        inspector = inlineInspector
+        try await waitUntil {
+            element(inspector, identifier: "activity-go-to-chat") != nil
+                && labels(inspector).contains { $0.contains(inlineJob.instruction) }
+        }
+        _ = element(inspector, identifier: "activity-go-to-chat")?.perform(NSSelectorFromString("accessibilityPerformPress"))
+        try await waitUntil { model.focusedDiscussionID == inline.id && !model.isChatVisible }
+        guard session.body == retainedDraft else { fatalError("Go to chat discarded the other chat's draft") }
+        try snapshot(window, name: "editing-go-to-inline-chat")
+        guard try String(contentsOf: root.appendingPathComponent("spec/README.md"), encoding: .utf8) == "# Original\r\nCafé 🚀\r\n" else { fatalError("Native queue checks changed canonical source") }
+        try await closeActivityPopover(activity)
+        while let queued = activity.snapshot?.jobs.first(where: { $0.state == .queued }) {
+            activity.remove(queued)
+            try await waitUntil { !activity.isSaving && activity.snapshot?.jobs.first(where: { $0.jobId == queued.jobId })?.state == .cancelled }
+        }
+        guard let blockedView = activity.snapshot, blockedView.paused,
+              !blockedView.jobs.contains(where: { $0.run.status.isActive }) else { fatalError("Cancelling queued requests dispatched work") }
+        let blockers = blockedView.jobs.filter { $0.mode != .parallelSessions && [.failed, .rejected, .cancelled, .needsClarification].contains($0.state) }
+        guard let firstBlocker = blockers.first else { fatalError("Missing cancelled queue blocker") }
+        inspector = try await openActivityPopover(window, activity: activity)
+        try await waitUntil { element(inspector, identifier: "show-blocked-request") != nil && element(inspector, identifier: "skip-blocked-requests") != nil }
+        guard !labels(inspector).contains("An earlier request needs attention"),
+              !labels(inspector).contains("Continue independent work"),
+              labels(inspector).contains(blockers.count == 1 ? "Skip and resume" : "Skip \(blockers.count) and resume") else { fatalError("Paused queue hides the requests and consequences of resuming") }
+        _ = element(inspector, identifier: "show-blocked-request")?.perform(NSSelectorFromString("accessibilityPerformPress"))
+        try await waitUntil {
+            activity.selection == firstBlocker.jobId && element(inspector, identifier: "activity-go-to-chat") != nil
+                && labels(inspector).contains { $0.contains(firstBlocker.instruction) }
+                && activityRowFrame(firstBlocker, inspector: inspector, activity: activity) != nil
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        try snapshotPopover(inspector, name: "editing-activity-blocked-queue")
+        _ = element(inspector, identifier: "skip-blocked-requests")?.perform(NSSelectorFromString("accessibilityPerformPress"))
+        try await waitUntil {
+            !activity.isSaving && activity.snapshot?.paused == false
+                && activity.snapshot?.jobs.filter { blockers.map(\.jobId).contains($0.jobId) }.allSatisfy { $0.state == .skipped } == true
+        }
+        guard activity.snapshot?.jobs.contains(where: { $0.state == .queued || $0.run.status.isActive }) == false,
+              try String(contentsOf: root.appendingPathComponent("spec/README.md"), encoding: .utf8) == "# Original\r\nCafé 🚀\r\n" else { fatalError("Skipping blockers dispatched work or changed source") }
+        try await closeActivityPopover(activity)
+        print("Native editing coordination checks passed")
+    }
+
     /// Exercises explicit saves in the mounted settings window using isolated storage and metadata discovery only.
     private static func checkSettingsSaveFeedback(root: URL) async throws {
         let model = WorkbenchViewModel(arguments: ["ProposalReviewDriver", "--data-directory", root.path])
@@ -128,7 +559,7 @@ struct ProposalReviewDriver {
         window.makeKeyAndOrderFront(nil)
         defer { window.close() }
         let press = NSSelectorFromString("accessibilityPerformPress")
-        for section in ["Inline chat", "Capabilities", "Diagnostics", "Diagram repair"] {
+        for section in ["Inline chat", "Agent edits", "Diagram repair"] {
             try await waitUntil { labels(window).contains(section) }
             guard let navigation = elements(window).first(where: { label($0) == section }) else {
                 fatalError("Missing settings navigation")
@@ -143,10 +574,11 @@ struct ProposalReviewDriver {
             if section == "Diagram repair" {
                 let saved = try await workbench.diagramRepairDefaults()
                 guard saved?.model == providerModel.id else { fatalError("Diagram success preceded persistence") }
-            } else {
+            } else if section == "Inline chat" {
                 let saved = try await workbench.inlineChatDefaults()
                 guard saved?.model == providerModel.id else { fatalError("Provider success preceded persistence") }
             }
+            try checkSettingsPickerAlignment(window, minimumMenuCount: section == "Agent edits" ? 1 : 2)
             try snapshot(window, name: "settings-saved-\(section.lowercased().replacingOccurrences(of: " ", with: "-"))")
         }
         settings.diagramRepairReasoningEffort = ""
@@ -172,7 +604,372 @@ struct ProposalReviewDriver {
         window.appearance = NSAppearance(named: .darkAqua)
         try await Task.sleep(for: .milliseconds(100))
         try snapshot(window, name: "settings-saved-dark")
-        print("NATIVE_SETTINGS_SAVE_CONFIRMATION=PASS EDIT_INVALIDATION=PASS SECTION_INVALIDATION=PASS FAILED_WRITE=PASS RETRY=PASS")
+        // Simple toggles persist independently and must not commit another page's model draft.
+        settings.defaultModelID = "unsaved-default-model"
+        let oldConfiguration = try await workbench.agentConfiguration()
+        let oldDefaults = try await workbench.inlineChatDefaults()
+        for (section, title) in [("Capabilities", "MCP servers"), ("Capabilities", "Plugins"), ("Capabilities", "Skills"), ("Diagnostics", "Debug diagnostics")] {
+            guard let navigation = elements(window).first(where: { label($0) == section }) else { fatalError("Missing toggle navigation") }
+            _ = navigation.perform(press)
+            try await waitUntil { labels(window).contains(title) }
+            guard element(window, identifier: "save-provider-settings") == nil else { fatalError("Independent toggles require Save") }
+            guard let toggle = elements(window).first(where: { label($0) == title && ["AXCheckBox", "AXButton", "AXSwitch"].contains(attribute($0, "accessibilityRole") as? String ?? "") }) else { fatalError("Missing preference toggle: \(title)") }
+            let previous = attribute(toggle, "accessibilityValue") as? NSNumber
+            _ = toggle.perform(press)
+            try await waitUntil { attribute(toggle, "accessibilityValue") as? NSNumber != previous && !settings.isConfiguring }
+            let stored = try await workbench.agentConfiguration()
+            guard stored?.model == oldConfiguration?.model, stored?.reasoningEffort == oldConfiguration?.reasoningEffort,
+                  try await workbench.inlineChatDefaults() == oldDefaults, settings.defaultModelID == "unsaved-default-model" else { fatalError("Toggle committed unrelated model choices") }
+            switch title {
+            case "MCP servers": guard stored?.mcpServersEnabled == settings.mcpServersEnabled else { fatalError("MCP toggle was not saved") }
+            case "Plugins": guard stored?.pluginsEnabled == settings.pluginsEnabled else { fatalError("Plugin toggle was not saved") }
+            case "Skills": guard stored?.skillsEnabled == settings.skillsEnabled else { fatalError("Skills toggle was not saved") }
+            default: guard stored?.debugDiagnostics == settings.debugDiagnostics else { fatalError("Diagnostics toggle was not saved") }
+            }
+        }
+        // A failed independent write retains the previous visible and persisted choice.
+        let providerFile = root.appendingPathComponent("settings.toml")
+        let providerBytes = try Data(contentsOf: providerFile)
+        try FileManager.default.removeItem(at: providerFile)
+        try FileManager.default.createDirectory(at: providerFile, withIntermediateDirectories: false)
+        let previousDiagnostics = settings.debugDiagnostics
+        await settings.saveProviderPreference(diagnostics: !previousDiagnostics)
+        guard settings.failure != nil, settings.debugDiagnostics == previousDiagnostics else { fatalError("Failed toggle save changed the visible selection") }
+        try FileManager.default.removeItem(at: providerFile)
+        try providerBytes.write(to: providerFile)
+        await settings.saveProviderPreference(diagnostics: !previousDiagnostics)
+        guard settings.failure == nil, settings.debugDiagnostics != previousDiagnostics else { fatalError("Toggle retry did not persist") }
+        // Mount the per-specification setting independently of unrelated composer flows.
+        let specDirectory = root.appendingPathComponent("mode-settings-spec")
+        try FileManager.default.createDirectory(at: specDirectory, withIntermediateDirectories: false)
+        try Data("# Agent mode fixture\n".utf8).write(to: specDirectory.appendingPathComponent("README.md"))
+        await model.openSpecification(path: specDirectory.path)
+        guard let specification = model.selectedSpecification else { fatalError("Missing mode-settings specification") }
+        let activity = settings.editingActivity(for: specification.id)
+        await activity.refresh()
+        guard let originalMode = activity.snapshot?.effectiveMode else { fatalError("Missing effective mode") }
+        guard let agentEdits = elements(window).first(where: { label($0) == "Agent edits" }) else { fatalError("Missing Agent edits section") }
+        _ = agentEdits.perform(press)
+        try await waitUntil { element(window, identifier: "spec-editing-mode") != nil }
+        guard !labels(window).contains("Default agent mode") else { fatalError("Agent settings expose duplicate mode choices") }
+        for mode in [EditingMode.sequentialSessions, EditingMode.singleWorker, originalMode] {
+            activity.selectMode(mode)
+            try await waitUntil { !activity.isSaving && activity.snapshot?.effectiveMode == mode && activity.snapshot?.selectedMode == mode }
+            guard !labels(window).contains("Restart now"), !labels(window).contains("Later") else {
+                fatalError("Idle specification mode change still requires restart")
+            }
+            if mode == .singleWorker {
+                try await waitUntil { labels(window).contains("Worker context") && labels(window).contains("Worker model") }
+            } else {
+                try await waitUntil { !labels(window).contains("Worker context") && !labels(window).contains("Worker model") }
+            }
+        }
+        window.close()
+        try await checkRestartLifecycle(model: model, root: root)
+        print("NATIVE_SETTINGS_SAVE_CONFIRMATION=PASS FAILED_WRITE=PASS RETRY=PASS INDEPENDENT_TOGGLES=PASS DRAFT_ISOLATION=PASS MODE_CHANGE_WITHOUT_RESTART=PASS")
+
+    }
+
+    /// Checks rendered native menus; SwiftUI accessibility frames also include the hidden label.
+    private static func checkSettingsPickerAlignment(_ window: NSWindow, minimumMenuCount: Int = 2) throws {
+        func menus(in view: NSView) -> [NSPopUpButton] {
+            (view as? NSPopUpButton).map { [$0] } ?? view.subviews.flatMap { menus(in: $0) }
+        }
+        guard let content = window.contentView else { fatalError("Missing settings content") }
+        let frames = menus(in: content)
+            .filter { window.title != "Activity" || $0.title != "Context" }
+            .map { $0.convert($0.bounds, to: content) }
+        guard frames.count >= minimumMenuCount, let first = frames.first else { fatalError("Missing mounted settings menus") }
+        guard frames.allSatisfy({ abs($0.minX - first.minX) <= 1 && abs($0.width - first.width) <= 1 && abs($0.height - first.height) <= 1 }) else {
+            fatalError("Settings menus have inconsistent alignment or dimensions: \(frames)")
+        }
+        guard frames.allSatisfy({ $0.width <= 260 && $0.width >= 240 }) else {
+            fatalError("Settings menus must retain a compact column: \(frames)")
+        }
+    }
+
+    /// Drives the real shutdown gate, substituting only process launch and final app exit.
+    private static func checkRestartLifecycle(model: WorkbenchViewModel, root: URL) async throws {
+        guard let workbench = model.workbench, let workspace = model.conversations else { fatalError("Missing restart workbench") }
+        let specDirectory = root.appendingPathComponent("restart-draft-spec")
+        try FileManager.default.createDirectory(at: specDirectory, withIntermediateDirectories: false)
+        try Data("# Restart fixture\n".utf8).write(to: specDirectory.appendingPathComponent("README.md"))
+        let spec = try await workbench.openSpecification(path: specDirectory.path)
+        guard let id = await workspace.newGlobalDiscussion(specificationID: spec.id),
+              let session = workspace.sessions[id] else { fatalError("Missing restart draft") }
+        session.body = "Preserve this draft when restart launch fails"
+        let originalDelegate = NSApp.delegate
+        defer { NSApp.delegate = originalDelegate }
+        var attempts = 0
+        var didFinish = false
+        let refused = PeerSpecLifecycle(scheduleRelaunch: { _, _ in
+            attempts += 1
+            throw CocoaError(.executableNotLoadable)
+        }, finishTermination: { didFinish = true })
+        refused.model = model
+        NSApp.delegate = refused
+        refused.restartApplication()
+        try await waitUntil { attempts == 1 && model.alert?.title == "Unable to restart Peer Spec" }
+        guard !didFinish, !session.isClosing,
+              try await workbench.listDrafts(specificationId: spec.id, afterId: "").contains(where: { $0.id == id && $0.body == session.body }) else { fatalError("Failed relaunch exited or lost the draft") }
+        model.alert = nil
+        session.body = "Preserve the next unsaved edit on successful restart"
+        let accepted = PeerSpecLifecycle(scheduleRelaunch: { bundle, directory in
+            guard bundle == Bundle.main.bundleURL, directory.path == root.path else { fatalError("Restart changed the bundle or data directory") }
+            attempts += 1
+        }, finishTermination: { didFinish = true })
+        accepted.model = model
+        NSApp.delegate = accepted
+        accepted.restartApplication()
+        try await waitUntil { didFinish }
+        guard attempts == 2,
+              try await workbench.listDrafts(specificationId: spec.id, afterId: "").contains(where: { $0.id == id && $0.body == session.body }),
+              accepted.applicationShouldTerminate(NSApp) == .terminateNow else { fatalError("Successful restart preceded draft persistence or repeated relaunch") }
+        print("NATIVE_RESTART_DRAFT_FLUSH=PASS FAILED_RELAUNCH_STAYS_OPEN=PASS SAME_DATA_DIRECTORY=PASS")
+    }
+
+    /// Confirms one paused Sequential admission can run independently while cancellation and dependencies remain safe.
+    private static func checkSequentialRunNow(root: URL) async throws {
+        let sourceURL = root.appendingPathComponent("spec/README.md")
+        let originalBytes = try Data(contentsOf: sourceURL)
+        let model = WorkbenchViewModel(arguments: ["sequential-run-now", "--data-directory", root.appendingPathComponent("state").path])
+        await model.start()
+        await model.openSpecification(path: root.appendingPathComponent("spec").path)
+        model.selectDocument(path: "README.md")
+        model.isChatVisible = true
+        try await waitUntil { model.documentSnapshot != nil && !model.isLoadingDocument }
+        guard let workspace = model.conversations, let workbench = model.workbench,
+              let spec = model.selectedSpecification else { fatalError("Missing Sequential fixture workbench") }
+        await workspace.load(specificationID: spec.id)
+        let activity = workspace.agentSettings.editingActivity(for: spec.id)
+        await activity.refresh()
+        guard let original = activity.snapshot, original.effectiveMode == .sequentialSessions, original.paused,
+              original.jobs.count == 3,
+              let job = original.jobs.first(where: { $0.requiresJobId == nil }),
+              let dependent = original.jobs.first(where: { $0.requiresJobId != nil }),
+              let session = workspace.sessions.values.first(where: { $0.saved.conversationId == job.conversationId }) else {
+            fatalError("Missing paused independent/dependent Sequential requests")
+        }
+        workspace.selectDiscussion(specificationID: spec.id, draftID: session.id)
+        await session.loadMessages(after: 0)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.toolbar = NSToolbar(identifier: "sequential-run-now-workbench")
+        window.toolbarStyle = .unified
+        window.titleVisibility = .hidden
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: WorkbenchView(model: model).frame(minWidth: 900, minHeight: 600))
+        window.makeKeyAndOrderFront(nil)
+        defer { NSApp.windows.forEach { $0.close() } }
+        try await waitUntil {
+            element(window, identifier: "editing-receipt-queue-position") != nil
+                && element(window, identifier: "editing-receipt-run-now") != nil
+                && activity.toolbarAnchor?.window === window
+        }
+        guard labels(window).contains("Queued · Queue position 1") else { fatalError("Sequential receipt does not identify its scheduled position") }
+        guard let wideRunNow = element(window, identifier: "editing-receipt-run-now"),
+              let wideRunNowFrame = (wideRunNow.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue,
+              wideRunNowFrame.width > 0 else { fatalError("Missing rendered Sequential Run now receipt") }
+        try snapshot(window, name: "sequential-queued-receipt")
+        window.setContentSize(NSSize(width: 900, height: 600))
+        try await Task.sleep(for: .milliseconds(200))
+        try snapshot(window, name: "sequential-queued-receipt-narrow")
+        guard let runNow = element(window, identifier: "editing-receipt-run-now"),
+              let runNowFrame = (runNow.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue,
+              runNowFrame.width >= wideRunNowFrame.width - 1,
+              window.frame.contains(runNowFrame), label(runNow) == "Run now" else {
+            let narrowFrame = (element(window, identifier: "editing-receipt-run-now")?.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue
+            fatalError("Narrow Sequential receipt compresses or clips Run now: wide=\(wideRunNowFrame), narrow=\(String(describing: narrowFrame)), window=\(window.frame)")
+        }
+        window.setContentSize(NSSize(width: 1280, height: 820))
+        let inspector = try await openActivityPopover(window, activity: activity)
+        try await selectActivityRow(dependent, inspector: inspector, activity: activity)
+        guard element(inspector, identifier: "activity-run-now")?.value(forKey: "accessibilityEnabled") as? Bool == false else { fatalError("A required-result request can bypass the queue") }
+        try await selectActivityRow(job, inspector: inspector, activity: activity)
+        activity.selectMode(.singleWorker)
+        try await waitUntil { !activity.isSaving && activity.snapshot?.modeChangePending == true }
+        try await waitUntil { element(inspector, identifier: "activity-run-now")?.value(forKey: "accessibilityEnabled") as? Bool == false }
+        activity.selectMode(.sequentialSessions)
+        try await waitUntil { !activity.isSaving && activity.snapshot?.modeChangePending == false }
+        try await closeActivityPopover(activity)
+
+        func requestWarning() async throws -> NSWindow {
+            window.makeKeyAndOrderFront(nil)
+            try await waitUntil { element(window, identifier: "editing-receipt-run-now")?.value(forKey: "accessibilityEnabled") as? Bool == true }
+            _ = element(window, identifier: "editing-receipt-run-now")?.perform(NSSelectorFromString("accessibilityPerformPress"))
+            try await waitUntil {
+                guard let sheet = window.attachedSheet else { return false }
+                return labels(sheet).contains("Run this request now?")
+                    && labels(sheet).contains("Runs alongside other sessions. Their changes may conflict.")
+                    && labels(sheet).contains("Cancel") && labels(sheet).contains("Run now")
+            }
+            if let sheet = window.attachedSheet { try snapshot(sheet, name: "sequential-run-now-warning") }
+            guard let sheet = window.attachedSheet,
+                  labels(sheet).contains("Run this request now?"),
+                  labels(sheet).contains("Runs alongside other sessions. Their changes may conflict."),
+                  sheet.defaultButtonCell?.title == "Cancel" else {
+                if let sheet = window.attachedSheet {
+                    let controls = elements(sheet).map { "\(type(of: $0)): label=\(label($0) ?? ""), key=\(($0 as? NSButton)?.keyEquivalent.debugDescription ?? "none")" }
+                    FileHandle.standardError.write(Data("Run now default: \(String(describing: sheet.defaultButtonCell?.title)); sheet controls: \(controls)\n".utf8))
+                }
+                fatalError("Run now lacks its native conflict warning and default Cancel")
+            }
+            return sheet
+        }
+        let cancelledSheet = try await requestWarning()
+        try snapshot(cancelledSheet, name: "sequential-run-now-warning")
+        _ = elements(cancelledSheet).first(where: { label($0) == "Cancel" })?.perform(NSSelectorFromString("accessibilityPerformPress"))
+        try await waitUntil { !activity.isConfirmingRunNow && window.attachedSheet == nil }
+        let afterCancel = try await workbench.editingActivity(specificationId: spec.id)
+        guard afterCancel.jobs.map(\.jobId) == original.jobs.map(\.jobId),
+              afterCancel.jobs.allSatisfy({ $0.state == .queued && $0.mode == .sequentialSessions && $0.run.status == .queued }),
+              try Data(contentsOf: sourceURL) == originalBytes else { fatalError("Cancelling Run now changed queue identity, work or source") }
+        let confirmedSheet = try await requestWarning()
+        _ = elements(confirmedSheet).first(where: { label($0) == "Run now" })?.perform(NSSelectorFromString("accessibilityPerformPress"))
+        try await waitUntil {
+            !activity.isConfirmingRunNow && !activity.isSaving
+                && activity.snapshot?.jobs.first(where: { $0.jobId == job.jobId })?.mode == .parallelSessions
+        }
+        var settled = try await workbench.editingActivity(specificationId: spec.id)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(12))
+        while settled.jobs.first(where: { $0.jobId == job.jobId })?.run.status.isActive == true {
+            guard ContinuousClock.now < deadline else { fatalError("Missing-provider Run now did not settle") }
+            try await Task.sleep(for: .milliseconds(50))
+            settled = try await workbench.editingActivity(specificationId: spec.id)
+        }
+        guard let bypassed = settled.jobs.first(where: { $0.jobId == job.jobId }),
+              bypassed.run.runId == job.run.runId, bypassed.instruction == job.instruction,
+              bypassed.mode == .parallelSessions, bypassed.run.status == .failed,
+              Set(settled.jobs.map(\.jobId)) == Set(original.jobs.map(\.jobId)),
+              settled.paused, settled.jobs.filter({ $0.jobId != job.jobId }).allSatisfy({ $0.mode == .sequentialSessions && $0.state == .queued && $0.run.status == .queued }),
+              try Data(contentsOf: sourceURL) == originalBytes else { fatalError("Run now replaced its admission, unpaused siblings or changed source") }
+        print("NATIVE_SEQUENTIAL_RECEIPT=PASS RUN_NOW_WARNING_CANCEL=PASS RUN_NOW_SAME_ADMISSION=PASS DEPENDENCY_PENDING_GUARDS=PASS PAUSED_SIBLINGS_UNCHANGED=PASS")
+    }
+
+    /// Reads a completed editing admission through the production Activity dropdown without source decisions.
+    private static func checkActivityInlineChanges(root: URL) async throws {
+        let sourceURLs = ["README.md", "rules.yaml"].map { root.appendingPathComponent("spec/\($0)") }
+        let originalBytes = try sourceURLs.map { try Data(contentsOf: $0) }
+        let model = WorkbenchViewModel(arguments: ["activity-inline", "--data-directory", root.appendingPathComponent("state").path])
+        await model.start()
+        await model.openSpecification(path: root.appendingPathComponent("spec").path)
+        model.selectDocument(path: "README.md")
+        try await waitUntil { model.documentSnapshot != nil && !model.isLoadingDocument }
+        guard let workspace = model.conversations, let workbench = model.workbench,
+              let spec = model.selectedSpecification else { fatalError("Missing inline Activity workbench") }
+        await workspace.load(specificationID: spec.id)
+        let activity = workspace.agentSettings.editingActivity(for: spec.id)
+        await activity.refresh()
+        guard let job = activity.snapshot?.jobs.first(where: { $0.proposalId != nil }),
+              let proposalID = job.proposalId else {
+            fatalError("Activity-preview fixture has no retained editing admission with a proposal; Activity evidence must come from real admissions")
+        }
+        let runsBefore = try await workbench.listAgentRuns(conversationId: job.conversationId)
+        let runIDsBefore = Set(runsBefore.map(\.runId))
+        guard runsBefore.allSatisfy({ !$0.status.isActive }) else { fatalError("Inline Activity fixture starts with active work") }
+        let proposalBefore = try await workbench.previewProposal(proposalId: proposalID)
+        guard proposalBefore.summary.status == .pending,
+              proposalBefore.files.contains(where: { $0.relativePath == "README.md" && $0.beforeSource.contains("Original") && $0.afterSource.contains("Revised") }) else {
+            fatalError("Inline Activity fixture lacks retained before/after changes")
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.toolbar = NSToolbar(identifier: "activity-inline-workbench")
+        window.toolbarStyle = .unified
+        window.titleVisibility = .hidden
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: WorkbenchView(model: model).frame(minWidth: 900, minHeight: 600))
+        window.makeKeyAndOrderFront(nil)
+        defer { NSApp.windows.forEach { $0.close() } }
+        let inspector = try await openActivityPopover(window, activity: activity)
+        guard let toolbarButton = nativeButton(window, identifier: "agent-activity"), !toolbarButton.isBordered else {
+            fatalError("Activity toolbar icon retains its native button border")
+        }
+        try await selectActivityRow(job, inspector: inspector, activity: activity)
+        func textViews(_ view: NSView?) -> [NSTextView] {
+            guard let view else { return [] }
+            return (view as? NSTextView).map { [$0] } ?? view.subviews.flatMap { textViews($0) }
+        }
+        try await waitUntil {
+            labels(inspector).contains("Changes") && labels(inspector).contains("Full review")
+                && textViews(inspector.contentView).contains { $0.string.contains("Original") && $0.string.contains("Revised") }
+        }
+        guard let diff = textViews(inspector.contentView).first(where: { $0.string.contains("Original") && $0.string.contains("Revised") }),
+              !diff.isEditable, diff.string.contains("+"), diff.string.contains("−"),
+              element(inspector, identifier: "activity-go-to-chat") != nil,
+              !["Accept", "Accept all", "Reject"].contains(where: { labels(inspector).contains($0) }) else {
+            fatalError("Inline Activity does not display a read-only line diff with explicit navigation")
+        }
+        // Reveal the actual native diff in the surrounding detail scroller for screenshot evidence.
+        var ancestor = diff.superview
+        while let view = ancestor {
+            if let scroll = view as? NSScrollView, scroll.documentView !== diff,
+               let document = scroll.documentView {
+                document.scrollToVisible(diff.convert(diff.bounds, to: document))
+                break
+            }
+            ancestor = view.superview
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        guard !diff.visibleRect.isEmpty else { fatalError("Inline diff is clipped from the Activity dropdown") }
+        try snapshotPopover(inspector, name: "editing-activity-inline-changes")
+        try await closeActivityPopover(activity)
+        let proposalAfter = try await workbench.previewProposal(proposalId: proposalID)
+        let runsAfter = try await workbench.listAgentRuns(conversationId: job.conversationId)
+        guard proposalAfter.summary.status == proposalBefore.summary.status,
+              Set(runsAfter.map(\.runId)) == runIDsBefore,
+              runsAfter.allSatisfy({ !$0.status.isActive }),
+              try sourceURLs.map({ try Data(contentsOf: $0) }) == originalBytes else {
+            fatalError("Inspecting inline changes made a decision, changed source or started a run")
+        }
+        activity.selectMode(.sequentialSessions)
+        try await waitUntil { !activity.isSaving && activity.snapshot?.selectedMode == .sequentialSessions }
+        guard activity.snapshot?.effectiveMode == .parallelSessions, activity.snapshot?.modeChangePending == true else {
+            fatalError("Pending review did not retain the current mode")
+        }
+        window.makeKeyAndOrderFront(nil)
+        let reviewInspector = try await openActivityPopover(window, activity: activity)
+        try await selectActivityRow(job, inspector: reviewInspector, activity: activity)
+        try await waitUntil { labels(reviewInspector).contains("Full review") }
+        guard let fullReview = elements(reviewInspector).first(where: { label($0) == "Full review" }) else {
+            fatalError("Inline changes lack explicit full review navigation")
+        }
+        _ = fullReview.perform(NSSelectorFromString("accessibilityPerformPress"))
+        try await waitUntil {
+            NSApp.windows.contains { $0.isVisible && $0.title == "Suggested changes" && labels($0).contains("Reject") }
+        }
+        guard let reviewWindow = NSApp.windows.first(where: { $0.isVisible && $0.title == "Suggested changes" }),
+              let reject = elements(reviewWindow).first(where: { label($0) == "Reject" }) else {
+            fatalError("Full review did not expose an explicit rejection decision")
+        }
+        _ = reject.perform(NSSelectorFromString("accessibilityPerformPress"))
+        // The production review callback must refresh cached Activity without a manual refresh or active-work polling.
+        try await waitUntil { activity.snapshot?.effectiveMode == .sequentialSessions && activity.snapshot?.modeChangePending == false }
+        let rejected = try await workbench.previewProposal(proposalId: proposalID)
+        let runsAfterDecision = try await workbench.listAgentRuns(conversationId: job.conversationId)
+        guard rejected.summary.status == .rejected,
+              Set(runsAfterDecision.map(\.runId)) == runIDsBefore,
+              runsAfterDecision.allSatisfy({ !$0.status.isActive }),
+              try sourceURLs.map({ try Data(contentsOf: $0) }) == originalBytes else {
+            fatalError("Explicit rejection changed source or started another run")
+        }
+        reviewWindow.close()
+        try await closeActivityPopover(activity)
+        activity.pause()
+        try await waitUntil { !activity.isSaving && activity.snapshot?.paused == true }
+        guard activity.snapshot?.jobs.count == 1,
+              activity.snapshot?.jobs.first?.mode == .parallelSessions,
+              activity.snapshot?.jobs.first?.state == .rejected else { fatalError("Missing independent-session rejected history") }
+        window.makeKeyAndOrderFront(nil)
+        let pausedInspector = try await openActivityPopover(window, activity: activity)
+        guard element(pausedInspector, identifier: "show-blocked-request") == nil,
+              element(pausedInspector, identifier: "skip-blocked-requests") == nil,
+              !labels(pausedInspector).contains("An earlier request needs attention"),
+              !labels(pausedInspector).contains("Continue independent work") else { fatalError("Independent-session history is presented as a queue blocker") }
+        try snapshotPopover(pausedInspector, name: "editing-activity-paused-parallel-history")
+        try await closeActivityPopover(activity)
+        print("NATIVE_ACTIVITY_INLINE_DIFF=PASS EXPLICIT_NAVIGATION=PASS NO_IMPLICIT_SOURCE_DECISION=PASS NO_PROVIDER_RUN=PASS REVIEW_REFRESHES_PENDING_MODE=PASS PARALLEL_HISTORY_IS_NOT_QUEUE_BLOCKER=PASS")
     }
 
     /// Checks saved approval through the production bridge and mounted settings/transcript controls.
@@ -385,8 +1182,10 @@ struct ProposalReviewDriver {
     }
 
     private static func elements(_ window: NSWindow) -> [NSObject] {
+        var visited = Set<ObjectIdentifier>()
         func collect(_ value: Any, depth: Int) -> [NSObject] {
-            guard depth < 40, let node = value as? NSObject else { return [] }
+            guard depth < 40, let node = value as? NSObject,
+                  visited.insert(ObjectIdentifier(node)).inserted else { return [] }
             let children = attribute(node, "accessibilityChildren") as? [Any] ?? []
             return [node] + children.flatMap { collect($0, depth: depth + 1) }
         }
@@ -411,6 +1210,23 @@ struct ProposalReviewDriver {
         let selector = NSSelectorFromString(name)
         guard let element, element.responds(to: selector) else { return nil }
         return element.perform(selector)?.takeUnretainedValue()
+    }
+
+    /// Captures the complete native popover frame, including the arrow omitted by its hosted content view.
+    private static func snapshotPopover(_ window: NSWindow, name: String) throws {
+        guard window is NSPanel, window.isVisible, var view = window.contentView else {
+            fatalError("Cannot capture an unmounted native popover")
+        }
+        while let parent = view.superview { view = parent }
+        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            fatalError("Cannot allocate native popover screenshot")
+        }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        guard let data = bitmap.representation(using: .png, properties: [:]) else {
+            fatalError("Cannot encode native popover screenshot")
+        }
+        try data.write(to: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent(".build/\(name).png"))
     }
 
     private static func snapshot(_ window: NSWindow, name: String) throws {

@@ -367,6 +367,11 @@ private struct ConversationMessageRow: View {
                     .buttonStyle(.borderless)
                     .help("Copy message as Markdown")
                     .accessibilityIdentifier("copy-message-\(message.id)")
+                    if session.editingActivity.snapshot?.effectiveMode == .singleWorker {
+                        Button { session.prepareWorkerRequest(from: message) } label: { Label("Copy into worker draft", systemImage: "arrow.turn.down.right").labelStyle(.iconOnly) }
+                            .buttonStyle(.borderless).help("Copy this posted input into an editable worker request; no job is submitted")
+                            .disabled(session.isClosing || !session.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
                     if session.editableMessage?.id == message.id {
                         Button { session.edit(messageID: message.id) } label: {
                             Label("Edit comment", systemImage: "ellipsis").labelStyle(.iconOnly)

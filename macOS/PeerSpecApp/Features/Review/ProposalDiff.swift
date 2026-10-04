@@ -74,7 +74,7 @@ enum ProposalDiff {
         } catch {
             return ProposalDiffResult(
                 rows: nil,
-                diagnostic: "The proposal diff could not be computed: \(error.localizedDescription)"
+                diagnostic: "The proposal diff could not be computed: \(WorkbenchErrorPresentation.describe(error))"
             )
         }
     }

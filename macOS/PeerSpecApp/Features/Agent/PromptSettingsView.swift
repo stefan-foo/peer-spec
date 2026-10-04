@@ -103,9 +103,10 @@ struct PromptSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Comment Prompts").font(.title2.bold())
-            Text("Customize the wording sent with a selected comment. Permissions, supporting context and response rules remain application-owned.")
-                .font(.callout).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Text("Comment prompts").font(.title2.bold())
+                InfoHelp("Comment prompts help", details: "Customize the wording sent with a selected comment. Include {{comment}} exactly once. Optional variables are {{repository_path}} and {{specification_path}}. Unknown or incomplete variables are rejected. Permissions, supporting context and response rules remain application-owned.")
+            }
             Picker("Action", selection: $action) {
                 ForEach(PromptAction.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
@@ -116,12 +117,10 @@ struct PromptSettingsView: View {
                 .border(Color(nsColor: .separatorColor))
                 .accessibilityLabel("\(action.rawValue) prompt template")
                 .disabled(!settings.isLoaded || settings.isBusy)
-            Text("Include {{comment}} exactly once. Optional: {{repository_path}} and {{specification_path}}. Unknown or incomplete variables are rejected.")
-                .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             HStack {
-                Button("Restore All Defaults") { settings.restoreDefaults() }
+                Button("Restore all defaults") { settings.restoreDefaults() }
                 Spacer()
-                Button("Preview Sample") {
+                Button("Preview sample") {
                     let current = template.wrappedValue
                     Task { await settings.showPreview(template: current) }
                 }
@@ -142,16 +141,16 @@ struct PromptSettingsView: View {
             }
             if let failure = settings.failure {
                 ScrollView {
-                    Label(failure, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(maxHeight: 65)
+                    InlineNotice(message: failure)
+                }
+                .frame(maxHeight: 130)
+                .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction).disabled(settings.isBusy)
                 if !settings.isLoaded {
-                    Button("Retry Loading") { Task { await settings.load() } }
+                    Button("Retry loading") { Task { await settings.load() } }
                         .disabled(settings.isBusy)
                 }
                 Spacer()

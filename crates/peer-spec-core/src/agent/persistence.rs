@@ -19,9 +19,11 @@ CREATE TABLE agent_settings (id INTEGER PRIMARY KEY CHECK(id=1), configuration T
     CREATE TABLE agent_admissions (
         run_id TEXT PRIMARY KEY REFERENCES agent_runs(id), input TEXT NOT NULL, digest TEXT NOT NULL);
     CREATE TABLE agent_reservations (
-        run_id TEXT PRIMARY KEY REFERENCES agent_runs(id), conversation_id TEXT NOT NULL UNIQUE REFERENCES conversations(id),
+        run_id TEXT PRIMARY KEY REFERENCES agent_runs(id), conversation_id TEXT NOT NULL REFERENCES conversations(id),
+        editing_worker INTEGER NOT NULL DEFAULT 0 CHECK(editing_worker IN(0,1)),
         specification_id TEXT NOT NULL REFERENCES specifications(id), owner_id TEXT NOT NULL,
         cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK(cancel_requested IN (0,1)));
+CREATE UNIQUE INDEX agent_personal_reservation ON agent_reservations(conversation_id) WHERE editing_worker=0;
 CREATE INDEX agent_reservations_specification ON agent_reservations(specification_id);";
 pub(super) fn admission(
     connection: &Connection,
@@ -179,6 +181,15 @@ pub(super) fn save(connection: &Connection, run: &AgentRun) -> Result<(), Workbe
     } else {
         None
     };
+    if !run.status.is_active() && run.status != AgentRunStatus::Queued {
+        // Shared queue observers must see terminal providers even while dispatch is paused.
+        // Only the actual active-to-terminal transition advances freshness; source settlement
+        // remains the dispatcher's responsibility and unchanged terminal saves are idempotent.
+        connection.execute(
+            "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?2 AND EXISTS(SELECT 1 FROM editing_jobs j WHERE j.id IN(?1,(SELECT origin_run_id FROM agent_reconciliation_requests WHERE run_id=?1)) AND j.mode!='ParallelSessions') AND EXISTS(SELECT 1 FROM agent_runs WHERE id=?1 AND json_extract(snapshot,'$.status') IN('Preparing','Running','WaitingForAnswers','Applying'))",
+            params![run.run_id,run.specification_id],
+        )?;
+    }
     connection.execute(
         "UPDATE agent_runs SET snapshot=?2 WHERE id=?1",
         params![run.run_id, serde_json::to_string(run)?],
@@ -204,7 +215,7 @@ pub(crate) fn recover(store: &Store) -> Result<(), WorkbenchError> {
         rusqlite::TransactionBehavior::Immediate,
     )?;
     let snapshots = {
-        let mut query = transaction.prepare("SELECT snapshot FROM agent_runs WHERE json_extract(snapshot,'$.status') IN ('Preparing','Running','WaitingForAnswers') ORDER BY ordinal")?;
+        let mut query = transaction.prepare("SELECT snapshot FROM agent_runs WHERE json_extract(snapshot,'$.status') IN ('Preparing','Running','WaitingForAnswers','Applying') ORDER BY ordinal")?;
         query
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?
