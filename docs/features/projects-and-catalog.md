@@ -1,0 +1,27 @@
+# Projects and catalog
+
+Projects, specification discovery, catalog search, sorting, renaming and the specification archive.
+
+## Specification discovery and catalog search
+
+V1's sidebar automatically discovers specs under **`.specs` and `specs`** in each added project. Directories are configurable per project. In Specification locations, press **Tab** to complete project-relative folders, including `.specs`, and continue into nested folders. For ambiguous matches, Tab completes the shared prefix; another Tab opens native choices with arrow-key/Return selection and Escape dismissal. Shift-Tab moves focus backward; Save applies the locations. Native search covers **all projects and specifications** without a scope selector, retains parent context and never changes the open document or draft merely because a row is filtered out.
+
+## Rename and close projects
+
+Project rows provide Rename and Close Project. Closing preserves source and local history; Add Project reopens the same verified folder. Active Codex turns block project closure until explicitly stopped or completed. Source identities use persistent volume/file IDs so a remount does not create a false replacement.
+
+## Manual project order
+
+Projects → … → Sort projects → Manual order enables drag-and-drop ordering when catalog search is clear. Drag a project name above or below another project; expanded specification rows also provide a drop position after their project. The native insertion indicator shows the saved position, which survives restart. Run `scripts/test-native-project-ordering.sh` for focused native drop and persistence checks.
+
+## Missing specifications and the archive
+
+The project tree shows currently available specifications. Missing roots and specs reconcile quietly after filesystem changes; retained records are available from Projects → … → Specification Archive. Returning folders reuse history only when their filesystem identity verifies. Recreated folders appear separately, preserving the old history in the archive. The archive retains existing discussions and captured history, not uncaptured source files; bulk archive deletion is not yet implemented.
+
+## Sort projects and specifications
+
+The Projects menu saves **Sort projects** (Last update time, Last activity, Manual order) and **Sort specifications** (Last update time, Last activity, alphabetical ascending/descending) in `presentation-preferences.json`. Manual order supports native project dragging. Each project initially shows five specifications and a Show more row. Show less restores the compact list while keeping the selected specification visible; search includes every specification. Update time comes from the latest filesystem modification time within each specification, collected by the existing bounded discovery walk. Activity comes from posted comments, corrections, agent replies and resolution changes; reading and drafts do not affect it. Project dates are the latest dates of their available specifications.
+
+## Rename specifications
+
+Specification names follow folder renames until you choose **Rename…** from the specification row’s menu. A saved name stays fixed across disk renames and restart; a title supplied during creation is also manual. This development build uses schema 8 and upgrades schema 7 transactionally; earlier databases are rejected without modification. Use a separate `--data-directory` to retain state for an older build.

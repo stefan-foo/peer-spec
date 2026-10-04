@@ -1,0 +1,23 @@
+# Reader
+
+Document reading, find, external opening and the inline-discussion rail.
+
+## Files without a preview
+
+Files that Peer Spec cannot preview offer **Open in browser** for HTML or **Open in native app** for other formats. HTML uses your default browser; other files use their macOS application association. The Open menu lets you choose another application or reveal the file in Finder. These choices preserve your saved reader editor, and failed document previews also offer external opening. Selecting a file does not launch an application. Run `scripts/test-native-external-files.sh` for the focused navigation and destination checks.
+
+## Open in external applications
+
+The reader toolbar’s Open split button opens the selected file in the last chosen external application, or its macOS default initially. Its menu offers installed editors (including IntelliJ IDEA and VS Code), other registered applications, an application chooser and Finder. Selecting a destination saves it immediately across sessions without opening the file. Only the main Open button launches the selected application (or reveals the file in Finder); external launch errors remain visible.
+
+## Find, selection scrolling and copy
+
+Command-F follows focus: the project tree opens catalog search; the reader opens document search. Command-G and Shift-Command-G find the next and previous matches, Escape closes the find bar, and Option-Command-F always opens catalog search. Dragging a text selection near the reader's top or bottom scrolls and extends it with bounded acceleration. Inline cards and project expansion use short native transitions that respect Reduce Motion. Agent messages and discussions have Copy actions; discussion exports include the original inline passage and all posted messages as Markdown.
+
+## Scroll overview and inline-discussion rail
+
+A narrow overview unifies the reader's vertical scrollbar and inline chats. Its native thumb shows the visible document range and supports dragging and page clicks; equal-width marks beside it show the proportional extent of verified, unresolved passages in the displayed layout. The list's compact header filter offers All, Unresolved and Resolved, defaulting to All and remembering the choice within the window. Its count follows the filtered rows; changing the filter retains an open chat and draft. Resolving or reopening updates the overview without moving the document. Click a tick or the chat button to expand the current document's thread list. Single-clicking a mark or thread opens the floating conversation without moving the document; double-click or Shift-click also reveals its passage. Clicking the open conversation again closes it while preserving its draft. The conversation slides out with the existing composer and live agent progress. Floating lists and conversations keep the document width and text wrapping. Use the pin in the list header to dock it into a separate column beside the document; the filled pin floats it again. Docking uses a short transition, preserves the mounted reader and draft, and is remembered across list collapse and document navigation in the current window. Escape/Close dismisses the conversation, retaining its shared draft; compact windows temporarily hide the floating list while a conversation is open, while docked lists keep their column. Stale or unattached discussions remain available in the discussion browser. Run `scripts/test-native-reader-rail.sh` for the focused mounted regression checks. Use `--status-filter-only` for status filtering, repeated-click dismissal and retained draft/reading-position checks.
+
+## Resize the floating discussion
+
+The floating discussion opened from the inline-chat sidebar can be resized using its left edge, bottom edge or bottom-left corner. Arrow keys work when a grip has focus. The chosen size stays available while switching discussions and documents in that window and fits within the current reader space. Run `scripts/test-native-reader-rail.sh --resize-only` for the focused mounted resize checks.
