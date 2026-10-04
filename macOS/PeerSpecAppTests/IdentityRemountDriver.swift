@@ -67,7 +67,7 @@ struct IdentityRemountDriver {
             options: .atomic
         )
 
-        let workbench = try await Workbench(dataDirectory: dataDirectory)
+        let workbench = try await Workbench(dataDirectory: dataDirectory, interface: "IdentityRemountDriver")
         let added = try await workbench.addProject(path: projectPath, label: "Remount Fixture")
         guard let project = added.catalog.projects.first(where: { $0.id == added.projectId }),
               project.specifications.count == 1,
@@ -134,7 +134,7 @@ struct IdentityRemountDriver {
     ) async throws {
         let baselineData = try Data(contentsOf: baselinePath)
         let baseline = try JSONDecoder().decode(Baseline.self, from: baselineData)
-        let workbench = try await Workbench(dataDirectory: dataDirectory)
+        let workbench = try await Workbench(dataDirectory: dataDirectory, interface: "IdentityRemountDriver")
         let reopened = try await workbench.addProject(path: projectPath, label: "Should Not Replace Label")
         guard reopened.projectId == baseline.projectID else {
             throw DriverError.failure("addProject returned a new project identity after remount")

@@ -98,3 +98,32 @@ struct WorkbenchFailureBanner: View {
         }
     }
 }
+
+/// Names the archive Start fresh left beside the new data directory until the user dismisses it,
+/// so they can delete it when they no longer need it. The app never deletes it.
+struct FreshStartArchiveBanner: View {
+    @ObservedObject var model: WorkbenchViewModel
+
+    var body: some View {
+        if let archive = model.freshStartArchive {
+            HStack(alignment: .top, spacing: 8) {
+                InlineNotice(
+                    message: "Your earlier data folder was kept at \(archive). Delete it when you no longer need it.",
+                    title: "Peer Spec started with a new data folder",
+                    severity: .information
+                )
+                Button { model.dismissFreshStartArchive() } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.borderless)
+                .help("Dismiss notice")
+                .accessibilityLabel("Dismiss notice")
+                .accessibilityIdentifier("dismiss-fresh-start-notice")
+            }
+            .padding(12)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("fresh-start-notice")
+        }
+    }
+}

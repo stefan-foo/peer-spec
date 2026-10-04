@@ -108,11 +108,13 @@ struct WorkbenchAlert: Identifiable {
     let message: String
 }
 
-/// Resolves the app-owned database directory, including an explicit isolated CLI location for native validation.
+/// Reads the explicit isolated data directory that native validation passes with `--data-directory`.
+/// Without it the core resolves `PEERSPEC_HOME` or the default `~/.peerspec`; the app never computes a default.
 struct WorkbenchLaunchConfiguration {
-    let dataDirectory: URL
+    /// The validated override, or nil when the core chooses the directory.
+    let dataDirectory: URL?
 
-    init(arguments: [String], fileManager: FileManager) throws {
+    init(arguments: [String]) throws {
         let option = "--data-directory"
         let matches = arguments.indices.filter { arguments[$0] == option }
         guard matches.count <= 1 else {
@@ -135,8 +137,7 @@ struct WorkbenchLaunchConfiguration {
             }
             dataDirectory = URL(fileURLWithPath: value, isDirectory: true).standardizedFileURL
         } else {
-            dataDirectory = fileManager.homeDirectoryForCurrentUser
-                .appendingPathComponent(".peerspec", isDirectory: true)
+            dataDirectory = nil
         }
     }
 }
@@ -231,9 +232,18 @@ final class WorkbenchViewModel: ObservableObject {
     @Published var sourceReveal: SourceRevealRequest?
     private var referenceNavigationID = UUID()
     private(set) var workbench: Workbench?
-    private let dataDirectoryPath: String?
-    /// The verified launch directory reused by a restart, including isolated validation runs.
-    var dataDirectoryURL: URL? { dataDirectoryPath.map { URL(fileURLWithPath: $0, isDirectory: true) } }
+    /// Names this interface in the data directory's holder record, which another application shows when it finds the directory in use.
+    static let interfaceName = "Peer Spec for macOS"
+    /// Nil when the launch arguments were invalid; that failure is then already reported through `catalogFailure`.
+    private let launchConfiguration: WorkbenchLaunchConfiguration?
+    /// The directory the core resolved when it opened the store, reused by a restart, including isolated validation runs.
+    var dataDirectoryURL: URL? { workbench.map { URL(fileURLWithPath: $0.dataDirectory(), isDirectory: true) } }
+    /// Why the core refused the data directory; the startup refusal screen replaces the workbench while it is set.
+    @Published private(set) var storeRefusal: StoreRefusal?
+    /// A failed Start fresh attempt, shown beside the refusal that offered it.
+    @Published private(set) var freshStartFailure: String?
+    /// Where Start fresh archived the earlier data directory, until the user dismisses the notice.
+    @Published private(set) var freshStartArchive: String?
     private var isStarting = false
     private(set) var isOpeningSpecification = false
     private var savingRootsProjectID: String?
@@ -262,20 +272,13 @@ final class WorkbenchViewModel: ObservableObject {
         self?.refreshStandaloneSpecificationAfterFileEvent(specificationID: specificationID)
     }
 
-    init(
-        fileManager: FileManager = .default,
-        arguments: [String] = CommandLine.arguments
-    ) {
+    init(arguments: [String] = CommandLine.arguments) {
         do {
-            let configuration = try WorkbenchLaunchConfiguration(
-                arguments: arguments,
-                fileManager: fileManager
-            )
-            dataDirectoryPath = configuration.dataDirectory.path
+            launchConfiguration = try WorkbenchLaunchConfiguration(arguments: arguments)
             workbench = nil
             catalogFailure = nil
         } catch {
-            dataDirectoryPath = nil
+            launchConfiguration = nil
             workbench = nil
             catalogFailure = Self.describe(error)
         }
@@ -331,17 +334,57 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     func start() async {
-        guard !isStarting, workbench == nil, let dataDirectoryPath else { return }
+        await openWorkbench(startingFresh: false)
+    }
+
+    /// After the user confirmed it: archives the data directory refused as `needsFreshStart` beside itself and
+    /// opens a new baseline store. The core never deletes the archive; its path stays in `freshStartArchive`.
+    func startFresh() async {
+        guard case .needsFreshStart? = storeRefusal else { return }
+        await openWorkbench(startingFresh: true)
+    }
+
+    func dismissFreshStartArchive() {
+        freshStartArchive = nil
+    }
+
+    /// Drops the workbench and the workspaces that retain it so the data directory's exclusive lock is released
+    /// once no caller keeps a workspace or session of its own. Native validation uses it to reopen one directory
+    /// in a new model, which simulates a restart; the app itself quits instead and does not call it.
+    /// It does not stop agents or flush drafts.
+    func closeWorkbench() {
+        searchTask?.cancel()
+        documentListTask?.cancel()
+        documentTask?.cancel()
+        creationPreviewTask?.cancel()
+        activityRefreshTask?.cancel()
+        refreshTasks.values.forEach { $0.cancel() }
+        conversations = nil
+        workbench = nil
+    }
+
+    private func openWorkbench(startingFresh: Bool) async {
+        guard !isStarting, workbench == nil, let launchConfiguration else { return }
         isStarting = true
         isLoadingCatalog = true
         catalogFailure = nil
+        freshStartFailure = nil
         defer {
             isStarting = false
             if workbench == nil { isLoadingCatalog = false }
         }
+        let dataDirectory = launchConfiguration.dataDirectory?.path
 
         do {
-            let startedWorkbench = try await Workbench(dataDirectory: dataDirectoryPath)
+            let startedWorkbench: Workbench
+            if startingFresh {
+                startedWorkbench = try await Workbench.startFresh(dataDirectory: dataDirectory, interface: Self.interfaceName)
+            } else {
+                startedWorkbench = try await Workbench(dataDirectory: dataDirectory, interface: Self.interfaceName)
+            }
+            // Record the archive before any later setup step can fail so its path is never lost.
+            if let archive = startedWorkbench.archivedDirectory() { freshStartArchive = archive }
+            storeRefusal = nil
             try Task.checkCancellation()
             let preferences = try await startedWorkbench.presentationPreferences()
             guard let appearance = AppearancePreference(rawValue: preferences.appearance) else {
@@ -407,7 +450,15 @@ final class WorkbenchViewModel: ObservableObject {
         } catch is CancellationError {
             return
         } catch {
-            catalogFailure = Self.describe(error)
+            if case let WorkbenchError.StoreRefused(refusal, _) = error {
+                storeRefusal = refusal
+            } else if startingFresh {
+                // The refusal that offered Start fresh stays visible with the failure beside it.
+                freshStartFailure = Self.describe(error)
+            } else {
+                storeRefusal = nil
+                catalogFailure = Self.describe(error)
+            }
         }
     }
 

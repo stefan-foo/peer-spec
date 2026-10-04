@@ -62,7 +62,7 @@
 
 ### T1.6 Native adoption of increment 1
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: the native app shows a data-directory-in-use screen naming the holder, a Start fresh confirmation for an older store (naming the archive path afterwards), a newer-store refusal, and the startup refusal reasons of T1.1. FFI exposes the typed open outcome and `start_fresh`.
 - Affected areas: `crates/peer-spec-ffi/src/lib.rs`, `macOS/PeerSpecApp/App/`; generated bindings regenerate through `build-app.sh`.
@@ -82,7 +82,7 @@
 
 ### T1.8 Documentation for increment 1
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: AGENTS.md schema invariant notes the baseline replaced earlier development schemas without migration (ADR-002); `docs/features/settings-and-storage.md` and `projects-and-catalog.md` describe the data directory, lock, Start fresh and unsupported synchronization tools; README local-data text updated.
 - Traceability: design §11.
@@ -303,6 +303,7 @@
 - Objective: `prepare_shutdown()` lists running turns, queued and running editing jobs per specification, Git and source operations and unsaved drafts; `stop_all_agents` pauses queues ("Queue paused during shutdown") and joins dispatchers with bounded waits.
 - Affected areas: `lib.rs`, `agent.rs`, `agent/scheduling`.
 - Traceability: REQ-054.5; SCN-183, SCN-248; design §5.3.
+- Also: an explicit `close()` releases the data-directory lock deterministically after shutdown preparation, instead of relying on the interface dropping every reference (native drivers currently retry on `InUse` after `closeWorkbench()`).
 - Depends on: T2.3.
 
 ### T4.7 Native adoption of increment 4

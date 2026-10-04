@@ -10,6 +10,8 @@ enum WorkbenchErrorPresentation {
                  let .Storage(message), let .Io(message),
                  let .InvalidEncoding(message), let .RecoveryRequired(message), let .NotFound(message):
                 return message
+            case let .StoreRefused(_, message):
+                return message
             }
         }
         if let localized = error as? LocalizedError, let description = localized.errorDescription {

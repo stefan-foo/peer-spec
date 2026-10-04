@@ -39,7 +39,7 @@ struct ProposalReviewDriver {
         guard CommandLine.arguments.count == 5 else { fatalError("Pass two proposal fixtures, one paged history fixture and one completion fixture") }
         for (index, argument) in CommandLine.arguments.dropFirst().prefix(2).enumerated() {
             let root = URL(fileURLWithPath: argument)
-            let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path)
+            let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path, interface: "ProposalReviewDriver")
             let spec = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
             guard let draft = try await workbench.listDrafts(specificationId: spec.id, afterId: "").first else {
                 fatalError("Missing fixture draft")
@@ -990,8 +990,8 @@ struct ProposalReviewDriver {
         model.savePreferences(appearance: .dark)
         try await waitUntil { !model.isSavingPreferences }
         try await workbench.saveInlineChatDefaults(defaults: InlineChatDefaults(model: "fixture", reasoningEffort: "high"))
-        let reopened = try await Workbench(dataDirectory: storage)
-        let reopenedSettings = AgentSettings(workbench: reopened)
+        // The core admits one workbench per data directory, so fresh settings read through the model's own workbench.
+        let reopenedSettings = AgentSettings(workbench: workbench)
         await reopenedSettings.loadConfiguration()
         guard reopenedSettings.automaticallyApplyEdits else { fatalError("Other settings or restart lost approval") }
 
@@ -1012,7 +1012,7 @@ struct ProposalReviewDriver {
         try snapshot(settingsWindow, name: "automatic-agent-edit-settings")
         _ = toggle.perform(NSSelectorFromString("accessibilityPerformPress"))
         try await waitUntil { !settings.automaticallyApplyEdits && !settings.isSavingEditPreferences }
-        let savedApproval = try await reopened.agentEditPreferences()
+        let savedApproval = try await workbench.agentEditPreferences()
         guard !savedApproval.automaticallyApply else { fatalError("Toggle did not save immediately") }
         guard let help = elements(settingsWindow).first(where: { label($0) == "Automatic agent edits help" }) else {
             fatalError("Missing automatic approval help")
@@ -1154,7 +1154,7 @@ struct ProposalReviewDriver {
     }
 
     private static func checkPagedReview(root: URL) async throws {
-        let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path)
+        let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path, interface: "ProposalReviewDriver")
         let spec = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
         guard let draft = try await workbench.listDrafts(specificationId: spec.id, afterId: "").first,
               let conversationID = draft.conversationId else { fatalError("Missing history fixture") }

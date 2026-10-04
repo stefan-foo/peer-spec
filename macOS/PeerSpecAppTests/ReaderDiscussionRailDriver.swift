@@ -1,3 +1,5 @@
+            // Each relaunch below replaces this model, so no check keeps the previous workbench (and its lock) alive.
+            var model = model
 import AppKit
 import SwiftUI
 import WebKit
@@ -21,14 +23,16 @@ struct ReaderDiscussionRailDriver {
             }.joined()
         try Data(source.utf8).write(to: specURL.appendingPathComponent("README.md"))
         let state = root.appendingPathComponent("state")
-        let core = try await Workbench(dataDirectory: state.path)
-        _ = try await core.addProject(path: root.appendingPathComponent("project").path, label: "Reader review")
-        let spec = try await core.openSpecification(path: specURL.path)
+        // One workbench may hold a data directory, so seed it in a scope that ends before the model opens it.
+        let spec = try await { () async throws -> SpecificationRow in
+            let seeding = try await Workbench(dataDirectory: state.path, interface: "ReaderDiscussionRailDriver setup")
+            _ = try await seeding.addProject(path: root.appendingPathComponent("project").path, label: "Reader review")
+            return try await seeding.openSpecification(path: specURL.path)
+        }()
         let model = WorkbenchViewModel(arguments: ["reader-rail-check", "--data-directory", state.path])
         await model.start()
         model.select(.specification(spec.id))
         try await wait { model.documentSnapshot != nil && model.conversations != nil }
-        guard let snapshot = model.documentSnapshot, let workspace = model.conversations else { fatalError("no reader") }
         if CommandLine.arguments.contains("--empty-list-only") {
             try await checkEmptyList(model)
             print("EMPTY_LIST_TOP_ALIGNMENT=PASS")
@@ -56,42 +60,50 @@ struct ReaderDiscussionRailDriver {
             }
             _ = disclosure.perform(NSSelectorFromString("accessibilityPerformPress"))
             try await wait { model.isInlineChatRailExpanded && !model.isSavingPreferences }
-            require(try await core.presentationPreferences().inlineChatRailExpanded,
+            require(try await model.workbench?.presentationPreferences().inlineChatRailExpanded == true,
                     "explicit disclosure persists through the core")
             try await wait { accessibilityElement(window, identifier: "dock-inline-chat-rail") != nil }
             guard let pin = accessibilityElement(window, identifier: "dock-inline-chat-rail") else { fatalError("missing pin") }
             _ = pin.perform(NSSelectorFromString("accessibilityPerformPress"))
             try await wait { model.isInlineChatRailDocked && !model.isSavingPreferences }
-            require(try await core.presentationPreferences().inlineChatRailDocked, "pin persists through core settings")
+            require(try await model.workbench?.presentationPreferences().inlineChatRailDocked == true, "pin persists through core settings")
             model.savePreferences(appearance: .dark)
             try await wait { !model.isSavingPreferences && model.appearancePreference == .dark }
-            let reopened = WorkbenchViewModel(arguments: ["reader-rail-reopen", "--data-directory", state.path])
-            await reopened.start()
-            require(reopened.isInlineChatRailDocked && reopened.isInlineChatRailExpanded
-                    && reopened.appearancePreference == .dark,
+            model = try await relaunch(model, name: "reader-rail-reopen", state: state, specificationID: spec.id) {
+                hosting.rootView = WorkbenchView(model: $0).frame(minWidth: 900, minHeight: 600)
+            }
+            require(model.isInlineChatRailDocked && model.isInlineChatRailExpanded
+                    && model.appearancePreference == .dark,
                     "pin and disclosure survive another preference save and a new app model")
+            try await wait { accessibilityElement(window, identifier: "dock-inline-chat-rail") != nil }
             guard let dockedPin = accessibilityElement(window, identifier: "dock-inline-chat-rail") else { fatalError("missing docked pin") }
             _ = dockedPin.perform(NSSelectorFromString("accessibilityPerformPress"))
             try await wait { !model.isInlineChatRailDocked && !model.isSavingPreferences }
-            let floating = WorkbenchViewModel(arguments: ["reader-rail-floating", "--data-directory", state.path])
-            await floating.start()
-            require(!floating.isInlineChatRailDocked, "unpin survives a new app model")
+            model = try await relaunch(model, name: "reader-rail-floating", state: state, specificationID: spec.id) {
+                hosting.rootView = WorkbenchView(model: $0).frame(minWidth: 900, minHeight: 600)
+            }
+            require(!model.isInlineChatRailDocked, "unpin survives a new app model")
+            try await wait { accessibilityElement(window, identifier: "toggle-inline-chat-rail") != nil }
             guard let expandedDisclosure = accessibilityElement(window, identifier: "toggle-inline-chat-rail") else {
                 fatalError("missing expanded disclosure")
             }
             _ = expandedDisclosure.perform(NSSelectorFromString("accessibilityPerformPress"))
             try await wait { !model.isInlineChatRailExpanded && !model.isSavingPreferences }
-            let collapsed = WorkbenchViewModel(arguments: ["reader-rail-collapsed", "--data-directory", state.path])
-            await collapsed.start()
-            require(!collapsed.isInlineChatRailExpanded, "explicit collapse survives a new app model")
+            model = try await relaunch(model, name: "reader-rail-collapsed", state: state, specificationID: spec.id) {
+                hosting.rootView = WorkbenchView(model: $0).frame(minWidth: 900, minHeight: 600)
+            }
+            require(!model.isInlineChatRailExpanded, "explicit collapse survives a new app model")
             // A selected chat may disclose the list temporarily; unrelated saves retain the user's choice.
             model.isInlineChatRailExpanded = true
             model.savePreferences(appearance: .light)
             try await wait { !model.isSavingPreferences && model.appearancePreference == .light }
             require(model.isInlineChatRailExpanded, "appearance saving preserves current presentation")
-            let temporary = WorkbenchViewModel(arguments: ["reader-rail-temporary", "--data-directory", state.path])
-            await temporary.start()
-            require(!temporary.isInlineChatRailExpanded, "temporary disclosure does not overwrite explicit collapse")
+            model = try await relaunch(model, name: "reader-rail-temporary", state: state, specificationID: spec.id) {
+                hosting.rootView = WorkbenchView(model: $0).frame(minWidth: 900, minHeight: 600)
+            }
+            require(!model.isInlineChatRailExpanded, "temporary disclosure does not overwrite explicit collapse")
+            // The relaunched model shows the list temporarily again, as a selected chat would.
+            model.isInlineChatRailExpanded = true
 
             let settings = state.appendingPathComponent("presentation.json")
             let savedSettings = try Data(contentsOf: settings)
@@ -108,6 +120,10 @@ struct ReaderDiscussionRailDriver {
             try await wait { !model.isInlineChatRailExpanded && !model.isSavingPreferences }
             print("INLINE_CHAT_PIN_PERSISTENCE=PASS INLINE_CHAT_DISCLOSURE_PERSISTENCE=PASS DISCLOSURE_SAVE_FAILURE=PASS")
             return
+        }
+        // Bound only after the relaunch checks above, which must not keep a workspace (and so the workbench) alive.
+        guard let snapshot = model.documentSnapshot, let workspace = model.conversations, let core = model.workbench else {
+            fatalError("no reader")
         }
         var ids: [String] = []
         guard let longStart = source.range(of: "Passage 30") else { fatalError("missing long passage fixture") }
@@ -571,6 +587,24 @@ struct ReaderDiscussionRailDriver {
     }
 
     /// Checks the empty list inside the complete reader with the production window and toolbar.
+    /// Quits and relaunches the application model on one data directory. The core admits one workbench per
+    /// directory, so the old model releases its workbench first; retry briefly while SwiftUI drops its last references.
+    @MainActor private static func relaunch(_ old: WorkbenchViewModel, name: String, state: URL, specificationID: String,
+                                            present: (WorkbenchViewModel) -> Void) async throws -> WorkbenchViewModel {
+        old.closeWorkbench()
+        let model = WorkbenchViewModel(arguments: [name, "--data-directory", state.path])
+        for _ in 0..<100 {
+            await model.start()
+            guard case .inUse? = model.storeRefusal else { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        require(model.workbench != nil, "relaunched model must open the data directory: \(String(describing: model.storeRefusal))")
+        present(model)
+        model.select(.specification(specificationID))
+        try await wait { model.documentSnapshot != nil && model.conversations != nil }
+        return model
+    }
+
     @MainActor private static func checkEmptyList(_ model: WorkbenchViewModel) async throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)

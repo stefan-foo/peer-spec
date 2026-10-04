@@ -14,10 +14,14 @@ import SwiftUI
         }
         try Data("# Completion\n".utf8).write(to: projectURL.appendingPathComponent(".specs/example/README.md"))
         let storage = root.appendingPathComponent("state").path
-        let setup = try await Workbench(dataDirectory: storage)
-        let added = try await setup.addProject(path: projectURL.path, label: "Location completion")
+        // One workbench may hold a data directory, so seed it in a scope that ends before the model opens it.
+        let added = try await { () async throws -> AddProjectResult in
+            let setup = try await Workbench(dataDirectory: storage, interface: "LocationCompletionChecks setup")
+            return try await setup.addProject(path: projectURL.path, label: "Location completion")
+        }()
         let model = WorkbenchViewModel(arguments: ["LocationCompletionChecks", "--data-directory", storage])
         await model.start()
+        guard let core = model.workbench else { fatalError("model did not open the data directory") }
         guard let project = model.catalog?.projects.first(where: { $0.id == added.projectId }) else { fatalError("Missing project") }
         model.select(.document(specificationID: project.specifications[0].id, relativePath: "README.md"))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
@@ -69,7 +73,7 @@ import SwiftUI
         replace(editor, with: ".sp")
         editor.doCommand(by: #selector(NSResponder.insertTab(_:)))
         try await wait("final completion") { model.rootSettingsDraft?.roots[0] == ".specs/" }
-        let beforeSave = try await setup.listCatalog()
+        let beforeSave = try await core.listCatalog()
         require(beforeSave.projects[0].roots == project.roots, "Completion must not save settings")
         let output = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build/location-ui-validation")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
@@ -89,7 +93,7 @@ import SwiftUI
         }
         await model.saveRootSettings()
         require(model.rootSettingsDraft == nil && model.rootSettingsFailure == nil, "Completed roots must save")
-        let reopened = try await Workbench(dataDirectory: storage).listCatalog()
+        let reopened = try await core.listCatalog()
         require(reopened.projects[0].roots[0] == ".specs/", "Saved completion must survive reopening")
         print("LOCATION_TAB_NESTED_COMMON_PREFIX_UNICODE_UNDO_AND_CANCELLATION=PASS")
         print("LOCATION_SAVE_AND_PRODUCTION_SHEET_LAYOUT=PASS")
