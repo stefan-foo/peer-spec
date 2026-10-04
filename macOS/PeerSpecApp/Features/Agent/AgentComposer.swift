@@ -29,6 +29,7 @@ struct AgentComposer: View {
     @ObservedObject var settings: AgentSettings
     @ObservedObject var agent: AgentRunPresentation
     @ObservedObject private var activity: EditingActivityPresentation
+    @State private var queueObserver = UUID()
     var compact = false
     init(session: ConversationSession, settings: AgentSettings, agent: AgentRunPresentation, compact: Bool = false) {
         self.session = session; self.settings = settings; self.agent = agent; self.compact = compact; self.activity = session.editingActivity
@@ -123,6 +124,16 @@ struct AgentComposer: View {
                     .help("Check the same request; never resend uncertain input")
             }
             DraftRefinementFailure(refinement: session.draftRefinement)
+            if let reason = session.composerSendUnavailableReason, reason != settings.failure {
+                InlineNotice(message: reason, severity: .information)
+                    .accessibilityIdentifier("composer-send-unavailable")
+                if session.composerMode == .proposeChanges,
+                   activity.snapshot == nil || activity.snapshot?.modeChangePending == true {
+                    Button("Show activity") { activity.show() }
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("composer-send-show-activity")
+                }
+            }
             SkillMessageInput(text: Binding(
                 get: { session.body },
                 set: { if !session.isClosing && !session.isPosting { session.body = $0 } }
@@ -150,12 +161,20 @@ struct AgentComposer: View {
             }.frame(maxWidth: .infinity, alignment: .trailing).controlSize(.small)
         }
         .layoutPriority(agent.visibleQuestionSessions.contains(where: \.showsQuestionForm) ? 1 : 0)
+        .onAppear {
+            activity.beginObservingQueue(queueObserver)
+            agent.observeEditingQueue(conversationID: session.saved.conversationId)
+        }
+        .onDisappear { activity.endObservingQueue(queueObserver) }
+        .onChange(of: activity.snapshot?.revision) { _, _ in
+            agent.observeEditingQueue(conversationID: session.saved.conversationId)
+        }
         .onChange(of: agent.latestRun?.status) { _, status in
             guard let status, !status.isActive else { return }
             Task { await session.loadMessages(after: session.pageAfter) }
         }
         .task(id: agent.latestRun.map { "\($0.runId)/\($0.questionRequest?.requestId ?? "")/\($0.status)" }) {
-            if let run = agent.latestRun { await agent.loadQuestion(for: run) }
+            if let run = agent.latestRun, run.status.isActive { await agent.loadQuestion(for: run) }
         }
     }
 
@@ -186,7 +205,7 @@ struct AgentComposer: View {
         .accessibilityLabel("Message mode")
         .accessibilityValue(session.composerModeLabel)
         .accessibilityIdentifier("composer-mode")
-        .disabled(session.isClosing)
+        .disabled(session.isClosing || session.hasPendingMessageSubmission)
     }
     private var submitButton: some View {
         Button {

@@ -80,3 +80,13 @@
 ## Authorized refinement — 2026-10-04
 
 Direct Single worker Send replaces preparation/review/send controls. Selected-mode settings visibility, request header ordering, schema-9 repair through schema 10 and explicit Sequential Run now are covered by focused core and native regressions. Run now retains attribution, dependencies, approval and provider/source boundaries while allowing a confirmed independent request to bypass the queue in parallel. Completion and actual validation are recorded in the refinement evidence report.
+
+## Authorized session-queue refinement — 2026-10-04
+
+- [ ] Coalesce waiting Sequential and Single worker admissions by originating chat; retain immutable history, order, prerequisite links and exact replay. Refresh only explicitly authorized bounded chat context at dispatch/Run now while retaining captured authority.
+- [ ] Preserve immediate Ask and update existing waiting chats during pending mode changes; retain legacy frozen scope until explicit update.
+- [ ] Repair off-page composer Send and failed pre-post intent retention; show actionable blockers without changing row-action authority.
+- [ ] Show queue positions in native session navigation and observe one cheap read-only revision per mounted specification; prevent queued jobs from starving active Ask observation.
+- [ ] Run focused/core/FFI/native checks, regenerate the matched release app and inspect actual affected UI.
+
+Traceability: Requirements 1–5 and 9 plus the session queue acceptance; Design Waiting session context and observation. Evidence and compatibility details are recorded in [revisions.md](revisions.md).

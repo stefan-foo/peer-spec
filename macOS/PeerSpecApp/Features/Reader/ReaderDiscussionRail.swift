@@ -208,7 +208,7 @@ struct ReaderDiscussionRail: View {
                     ScrollView {
                         LazyVStack(spacing: 4) {
                             ForEach(entries) { entry in
-                                ReaderRailRow(session: entry.session, agent: entry.session.agent,
+                                ReaderRailRow(session: entry.session, agent: entry.session.agent, activity: entry.session.editingActivity,
                                     location: entry.label, isSelected: entry.id == selectedID,
                                     action: { open(entry) }, reveal: { reveal(entry) })
                                     .id(entry.id)
@@ -262,6 +262,8 @@ struct ReaderDiscussionRail: View {
 private struct ReaderRailRow: View {
     @ObservedObject var session: ConversationSession
     @ObservedObject var agent: AgentRunPresentation
+    @ObservedObject var activity: EditingActivityPresentation
+    @State private var queueObserver = UUID()
     let location: String
     let isSelected: Bool
     let action: () -> Void
@@ -276,7 +278,10 @@ private struct ReaderRailRow: View {
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                if agent.isStarting || agent.hasActiveRun {
+                if let position = activity.queuePosition(conversationID: session.saved.conversationId) {
+                    QueuedSessionBadge(position: position)
+                }
+                if agent.isStarting || agent.runs.contains(where: { $0.status.isActive }) {
                     ProgressView().controlSize(.small).frame(width: 16, height: 16)
                         .accessibilityLabel("Codex is working")
                 }
@@ -296,12 +301,23 @@ private struct ReaderRailRow: View {
         .accessibilityLabel(accessibilityDescription)
         .accessibilityIdentifier("inline-chat-row-\(session.id)")
         .accessibilityAction(named: "Show in document", reveal)
+        .onAppear {
+            activity.beginObservingQueue(queueObserver)
+            agent.observeEditingQueue(conversationID: session.saved.conversationId)
+        }
+        .onDisappear { activity.endObservingQueue(queueObserver) }
+        .onChange(of: activity.snapshot?.revision) { _, _ in
+            agent.observeEditingQueue(conversationID: session.saved.conversationId)
+        }
     }
 
     private var accessibilityDescription: String {
         var values = [session.title.isEmpty ? "Untitled discussion" : session.title, location,
                       session.conversation?.resolved == true ? "Resolved" : "Open"]
-        if agent.isStarting || agent.hasActiveRun { values.append("Codex is working") }
+        if let position = activity.queuePosition(conversationID: session.saved.conversationId) {
+            values.append("Queued, position \(position)")
+        }
+        if agent.isStarting || agent.runs.contains(where: { $0.status.isActive }) { values.append("Codex is working") }
         if let conversation = session.conversation, conversation.messageVersion > conversation.readMessageVersion {
             values.append("Unread")
         }

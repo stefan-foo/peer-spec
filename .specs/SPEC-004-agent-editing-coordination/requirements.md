@@ -8,7 +8,7 @@ The user authorized all four increments on 2026-10-03 and requested this dedicat
 
 ## Glossary
 
-- **Editing job**: One explicitly submitted instruction with frozen origin, approval and execution choices.
+- **Editing job**: One immutable admission with frozen origin, instruction, approval and execution choices. New ordered admissions share one waiting position per originating chat; later explicit submissions retain superseded history.
 - **Sequential**: Ordered editing jobs that retain each originating chat's personal agent context.
 - **Single worker**: Ordered editing jobs using a specification-owned provider context separate from personal Ask chats.
 - **Settlement**: The verified source outcome and outstanding review/recovery decisions, distinct from provider completion.
@@ -25,7 +25,7 @@ The user authorized all four increments on 2026-10-03 and requested this dedicat
 
 1. WHEN the user configures agent execution, THE app SHALL offer one Agent mode selector for the open specification; THE UI SHALL NOT offer a second Default agent mode selector. Existing persisted selections SHALL remain compatible.
 2. WHEN the user selects Parallel, Sequential or Single worker, THE core SHALL save the selection and activate it without restart when the specification has no unfinished editing work. WHILE queued, running, review or source recovery work remains, THE core SHALL retain its existing mode until that work settles and report the pending selection.
-3. WHEN a mode change is pending, THE core SHALL refuse new editing admissions explicitly while allowing discussion turns and completion of existing work. WHEN the app restarts, THE core SHALL restore abandoned queues paused without starting providers or invalidating unresolved review; captured source generations SHALL continue to fence stale application.
+3. WHEN a mode change is pending, THE core SHALL refuse the first editing admission for a new chat explicitly while allowing updates to an already waiting chat under its effective mode, immediate discussion turns and completion of existing work. WHEN the app restarts, THE core SHALL restore abandoned queues paused without starting providers or invalidating unresolved review; captured source generations SHALL continue to fence stale application.
 4. WHILE different specifications have eligible work, THE core SHALL allow independent progress within the shared four-provider capacity; one specification's review SHALL NOT reserve capacity for unrelated specifications.
 
 ### Requirement 2: Durable bounded submission
@@ -58,12 +58,12 @@ The user authorized all four increments on 2026-10-03 and requested this dedicat
 #### Acceptance Criteria
 
 1. WHEN the user explicitly chooses Submit work in Single worker, THE app SHALL acknowledge an editing job from that exact submitted instruction rather than steer a personal Ask turn.
-2. WHEN the user switches Ask to Agent or opens a worker view, THE app SHALL NOT forward earlier discussion messages, summarize the discussion, post another message or start work.
+2. WHEN the user switches Ask to Agent or opens a worker view, THE app SHALL NOT submit discussion context, summarize the discussion, post another message or start work. Explicit submission SHALL authorize bounded originating-chat context in new ordered admissions.
 3. WHEN the user invokes Copy into worker draft on a posted input, THE app SHALL copy that input into an editable draft and require explicit submission; empty worker input SHALL NOT resume an older selected comment.
-4. WHEN the worker receives a job, THE core SHALL exclude the originating chat's full history and unrelated discussion exports, while retaining fresh source, explicitly selected refinement, attribution and source/job receipts in its checked context.
+4. WHEN a new ordered session dispatches, THE core SHALL include its latest bounded originating-chat context, including comments and personal Ask replies, while retaining fresh source, explicitly selected refinement, attribution and source/job receipts. Single worker SHALL exclude unrelated discussion exports and retain a separate provider binding. Older immutable admissions SHALL retain their original frozen scope until explicitly updated.
 5. WHILE the worker has a job, THE originating chat SHALL retain its draft and show the same job's receipt; personal Ask SHALL retain its separate context and Comment SHALL start no provider.
 
-6. WHEN Single worker is selected, THE composer SHALL offer Comment, Ask and Submit work. Submit work SHALL send the exact nonempty draft directly as an editing request through the primary Send button or Enter, with optional Refine before submission. Ask SHALL remain a personal answer action. Parallel and Sequential SHALL retain Comment, Ask and Agent. No preparation/review/send handoff buttons SHALL be required; historical prepared handoffs SHALL remain readable. A pending mode switch SHALL block new editing requests before posting, and a failed admission SHALL retain its captured identity and instruction for retry.
+6. WHEN Single worker is selected, THE composer SHALL offer Comment, Ask and Submit work. Submit work SHALL send the exact nonempty draft directly as an editing request through the primary Send button or Enter, with optional Refine before submission. Ask SHALL remain a personal answer action. Parallel and Sequential SHALL retain Comment, Ask and Agent. No preparation/review/send handoff buttons SHALL be required; historical prepared handoffs SHALL remain readable. A pending mode switch SHALL block a new chat’s first editing request before posting while permitting updates to existing waiting chats, and a failed admission SHALL retain its captured identity and instruction for retry.
 7. WHEN a discussion has editing history, THE composer SHALL show only Show activity in its job receipt, without a persistent historical status label. Source outcomes and retained diagnostics SHALL remain inspectable in Activity.
 
 ### Requirement 5: Bounded worker context
@@ -135,3 +135,11 @@ A blocked-queue decision SHALL identify its status and expose Show request plus 
 ### Sequential queue bypass — authorized 2026-10-04
 
 After Sequential Agent admission, the composer SHALL display Queued and the execution position, with Show activity. An eligible queued Sequential request SHALL offer Run now in its receipt and selected Activity details. A native warning SHALL explain parallel execution and possible conflicting changes; Cancel SHALL preserve the queued identity and state. Explicit confirmation SHALL dispatch that same captured request under Parallel execution without changing the specification mode, reposting its instruction or increasing source approval. Worker requests, required-result dependencies, stale/nonqueued work and pending mode transitions SHALL remain ineligible. Capacity, same-chat provider ownership and current source/recovery checks SHALL apply atomically before claim. The remaining queue SHALL retain its order; bypassed history SHALL not become an ordered failure blocker. A bypassed required result SHALL still need verified application before it fulfills downstream dependencies.
+
+### Session queue and Send refinement — authorized 2026-10-04
+
+Sequential and Single worker SHALL queue the originating chat, rather than each message separately. Later explicit Agent/Submit work submissions from a waiting chat SHALL replace its waiting admission at the same logical position, retain immutable superseded history and preserve valid prerequisite links. Distinct or inverted legacy prerequisites SHALL require an explicit decision rather than silent loss. Dispatch and Run now SHALL include the latest bounded originating transcript (2,000 messages / 8 MiB), retaining the explicitly admitted model, approval and scope. Ask SHALL run immediately in its personal context; its answers SHALL become context for the waiting work. Comment SHALL start no provider.
+
+The navigator, inline side list and inline tabs SHALL show the waiting chat’s one-based queue position, update after reorder/cancel/dispatch without opening Activity, and remove the number when the chat is no longer queued. Visible sessions SHALL share one read-only queue revision observation per specification; unchanged checks SHALL NOT reconstruct full history or write state. Only active provider turns SHALL use per-chat streaming observation.
+
+Ask/Agent Send SHALL remain available for a freshly read selected input outside the displayed transcript page without enabling off-page row actions. A corrected selected message SHALL refresh its exact version without moving the transcript. A legitimate missing input SHALL require selection. Invalid model/reasoning and blocked first admissions during switching SHALL show the specific required decision beside the composer. A failed pre-post save SHALL retain text without freezing an invisible composer mode; an uncertain posted submission SHALL retain its identity and captured mode for retry.

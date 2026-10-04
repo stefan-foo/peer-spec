@@ -251,6 +251,17 @@ impl Workbench {
         .await?
         .into())
     }
+    /// Reads queue freshness without reconstructing history or changing scheduling state.
+    pub async fn editing_queue_revision(
+        &self,
+        specification_id: String,
+    ) -> Result<i64, WorkbenchError> {
+        let inner = self.inner.clone();
+        dispatch(Cancellation::new(), move |_| {
+            Ok(inner.editing_queue_revision(&specification_id)?)
+        })?
+        .await
+    }
     pub async fn editing_activity(
         &self,
         specification_id: String,

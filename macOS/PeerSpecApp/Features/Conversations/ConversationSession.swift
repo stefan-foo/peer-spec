@@ -229,6 +229,15 @@ final class ConversationSession: ObservableObject, Identifiable {
         return comments.sorted { $0.ordinal < $1.ordinal }
     }
     var usesSingleWorker: Bool { editingActivity.snapshot?.effectiveMode == .singleWorker }
+    private var queuesEditingSession: Bool {
+        (pendingComposerMode ?? composerMode) == .proposeChanges
+            && editingActivity.snapshot.map { $0.effectiveMode != .parallelSessions } == true
+    }
+    private var blocksNewEditingSubmission: Bool {
+        editingActivity.snapshot?.modeChangePending == true
+            && editingActivity.queuedJob(conversationID: saved.conversationId) == nil
+    }
+    var hasPendingMessageSubmission: Bool { pendingSubmission != nil }
     var isWorkerSubmission: Bool {
         pendingComposerMode != nil ? pendingComposerUsesWorker : usesSingleWorker && composerMode == .proposeChanges
     }
@@ -240,7 +249,7 @@ final class ConversationSession: ObservableObject, Identifiable {
         composerMode == .discuss ? .answer : .requestEdit
     }
     var hasComposerActiveRun: Bool {
-        agent.hasActiveRun && !isWorkerSubmission
+        agent.hasActiveRun && !queuesEditingSession
             && !(composerMode == .proposeChanges && editingActivity.snapshot?.selectedMode == .singleWorker)
     }
     var canSteerAgent: Bool {
@@ -262,8 +271,12 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
 
     func canStartAgentAction(for message: Message) -> Bool {
-        canAct(on: message) && pendingAgentAction == nil && !isAdmittingAgentAction
-            && (!agent.hasActiveRun || isWorkerSubmission) && !agent.isStarting
+        canAct(on: message) && canBeginAgentAction
+    }
+
+    private var canBeginAgentAction: Bool {
+        !isClosing && pendingAgentAction == nil && !isAdmittingAgentAction
+            && (!agent.hasActiveRun || queuesEditingSession) && !agent.isStarting
     }
 
     func canSteerAgent(with message: Message) -> Bool {
@@ -344,7 +357,7 @@ final class ConversationSession: ObservableObject, Identifiable {
             && !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     var showsResumeAction: Bool {
-        composerMode != .note && !isWorkerSubmission
+        composerMode != .note && actionableComment != nil && !isWorkerSubmission
             && !(composerMode == .proposeChanges && editingActivity.snapshot?.selectedMode == .singleWorker)
             && body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -353,10 +366,12 @@ final class ConversationSession: ObservableObject, Identifiable {
               conversation?.id == target.conversationID,
               pendingComposerReceipt == nil, pendingComposerMode == nil,
               steeringTask == nil, steeringRequestID == nil else { return false }
-        if composerMode == .proposeChanges, !usesSingleWorker, editingActivity.snapshot?.modeChangePending == true {
+        if composerMode == .proposeChanges, blocksNewEditingSubmission {
             return false
         }
-        return canStartAgentAction(for: target.message)
+        // This target was read independently of the visible transcript page. Row actions
+        // still require visible exact versions; paging must not disable the composer target.
+        return canBeginAgentAction && target.message.actor == "local-human"
             && agentSettings.canAsk(selection: currentModelSelection)
     }
     var canSubmitComposerMessage: Bool {
@@ -364,10 +379,11 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
     private func canSubmitComposerMessage(mode: ComposerMode, selection: InlineChatDefaults) -> Bool {
         guard canSend, pendingComposerReceipt == nil else { return false }
+        if pendingSubmission != nil { return !isAdmittingAgentAction && !agent.isStarting }
         if mode == .note { return true }
         if mode == .proposeChanges && editingActivity.snapshot == nil { return false }
         if mode == .proposeChanges,
-           editingActivity.snapshot?.modeChangePending == true { return false }
+           blocksNewEditingSubmission { return false }
         guard pendingAgentAction == nil, !isAdmittingAgentAction, !agent.isStarting,
               steeringTask == nil, steeringRequestID == nil else { return false }
         if pendingComposerRunID != nil { return true }
@@ -375,12 +391,30 @@ final class ConversationSession: ObservableObject, Identifiable {
         return agentSettings.canAsk(selection: selection)
     }
 
+    /// Required decisions stay visible beside a nonempty draft or an explicitly selected posted input.
+    var composerSendUnavailableReason: String? {
+        guard composerMode != .note, !hasComposerActiveRun, canSend || showsResumeAction,
+              !isPosting, !isClosing, !hasPendingAgentAction else { return nil }
+        if composerMode == .proposeChanges {
+            guard let snapshot = editingActivity.snapshot else {
+                return editingActivity.failure ?? "Loading editing settings…"
+            }
+            if blocksNewEditingSubmission {
+                return "Switching to \(snapshot.selectedMode.label). Finish or resolve existing requests in Activity before sending edits. Ask remains available."
+            }
+        }
+        return agentSettings.sendUnavailableReason(selection: currentModelSelection)
+    }
+
     var composerSendHelp: String {
-        if composerMode == .proposeChanges, editingActivity.snapshot?.modeChangePending == true {
+        if let reason = composerSendUnavailableReason { return reason }
+        if composerMode == .proposeChanges, blocksNewEditingSubmission {
             return "New edits are paused until existing work finishes or is resolved. Ask remains available."
         }
         if composerMode == .proposeChanges, let mode = editingActivity.snapshot?.effectiveMode, mode != .parallelSessions {
-            return mode == .singleWorker ? "Submit the exact draft to the specification's worker" : "Queue this chat's editing request for this specification"
+            return editingActivity.queuedJob(conversationID: saved.conversationId) != nil
+                ? "Update this queued chat without changing its position"
+                : mode == .singleWorker ? "Queue this chat for the specification's worker" : "Queue this chat for editing"
         }
         if showsResumeAction {
             return composerMode == .discuss
@@ -625,7 +659,7 @@ final class ConversationSession: ObservableObject, Identifiable {
             pendingComposerMode = mode
             pendingComposerIntent = composerIntent
             pendingComposerModel = currentModelSelection
-            pendingComposerRunID = mode == .note || isWorkerSubmission ? nil : agent.activeRun?.runId
+            pendingComposerRunID = mode == .note || queuesEditingSession ? nil : agent.activeRun?.runId
             pendingComposerRefinementID = pendingComposerIntent == .requestEdit ? refinementProposal?.proposalId : nil
         }
         postComposerMessage(mode: mode)
@@ -663,6 +697,16 @@ final class ConversationSession: ObservableObject, Identifiable {
                 isPosting = false
                 submissionTask = nil
                 skillValidationCancellation = nil
+                // Before submission there is no retained message identity to retry. A failed save
+                // must not freeze an invisible Agent choice when the user next chooses Ask.
+                if pendingSubmission == nil, pendingComposerReceipt == nil, pendingAgentAction == nil {
+                    pendingComposerMode = nil
+                    pendingComposerIntent = nil
+                    pendingComposerModel = nil
+                    pendingComposerRunID = nil
+                    pendingComposerRefinementID = nil
+                    pendingComposerUsesWorker = false
+                }
                 scheduleSave()
             }
             await saveTask?.value
@@ -784,7 +828,9 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
 
     private func requestAgentAction(intent: AgentActionIntent, target: ActionableComment) {
-        guard canStartAgentAction(for: target.message),
+        guard canResumeAgentAction,
+              actionableComment?.messageID == target.messageID,
+              actionableComment?.message.version == target.message.version,
               let displayedConversation = conversation,
               displayedConversation.id == target.conversationID else { return }
         let refinementProposalID: String?
@@ -920,14 +966,29 @@ final class ConversationSession: ObservableObject, Identifiable {
             async let newestHuman = workbench.latestHumanMessage(conversationId: conversationID)
             let (displayedConversation, displayedPage, latestHuman) = try await (current, page, newestHuman)
             guard loadGeneration == generation else { return }
+            let selected = actionableComment
+            var refreshedSelection: Message?
+            if let selected {
+                refreshedSelection = displayedPage.first(where: { $0.id == selected.messageID })
+                    ?? (latestHuman?.id == selected.messageID ? latestHuman : nil)
+                if refreshedSelection == nil {
+                    let selectedPage = try await workbench.listMessages(
+                        conversationId: conversationID, after: selected.message.ordinal - 1)
+                    refreshedSelection = selectedPage.first(where: { $0.id == selected.messageID })
+                }
+            }
+            guard loadGeneration == generation else { return }
             applyConversation(displayedConversation)
             if pageAfter != after { visibleTranscriptMessageID = displayedPage.first?.id }
             messages = displayedPage
-            if let selected = actionableComment {
-                if let refreshed = displayedPage.first(where: { $0.id == selected.messageID }) {
-                    actionableComment = ActionableComment(conversationID: displayedConversation.id, message: refreshed)
+            if let selected, actionableComment?.messageID == selected.messageID {
+                actionableComment = refreshedSelection.map {
+                    ActionableComment(conversationID: displayedConversation.id, message: $0)
                 }
-            } else {
+                if refreshedSelection == nil {
+                    failure = "The selected comment is no longer available. Choose another posted comment."
+                }
+            } else if actionableComment == nil {
                 actionableComment = latestHuman.map {
                     ActionableComment(conversationID: displayedConversation.id, message: $0)
                 }
