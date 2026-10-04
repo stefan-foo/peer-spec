@@ -292,7 +292,7 @@ pub(crate) fn retained_source(
         ));
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(store.directory.join("objects").join(revision))?
+    std::fs::File::open(crate::storage::object_path(&store.directory, revision)?)?
         .take(files::TEXT_LIMIT + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > files::TEXT_LIMIT || files::digest(&bytes) != revision {

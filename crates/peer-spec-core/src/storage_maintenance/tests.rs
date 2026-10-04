@@ -250,7 +250,7 @@ fn cleanup_preserves_discussions_drafts_pending_proposals_and_history_after_rest
 }
 
 #[test]
-fn cleanup_skips_active_status_reservations_and_live_owners_across_instances() {
+fn cleanup_skips_active_status_reservations_and_live_owners() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let directory = fixture.root.join("state");
@@ -258,10 +258,8 @@ fn cleanup_skips_active_status_reservations_and_live_owners_across_instances() {
     let lease = crate::agent::RunLease::acquire(&directory, &fixture.run_id)
         .unwrap()
         .unwrap();
-    let other = fixture.app();
     assert_eq!(
-        other
-            .clear_temporary_storage(&Cancellation::new())
+        app.clear_temporary_storage(&Cancellation::new())
             .unwrap()
             .removed_items,
         0
@@ -278,8 +276,7 @@ fn cleanup_skips_active_status_reservations_and_live_owners_across_instances() {
         )
         .unwrap();
     assert_eq!(
-        other
-            .clear_temporary_storage(&Cancellation::new())
+        app.clear_temporary_storage(&Cancellation::new())
             .unwrap()
             .removed_items,
         0
@@ -296,8 +293,7 @@ fn cleanup_skips_active_status_reservations_and_live_owners_across_instances() {
         rusqlite::params![run.run_id, run.conversation_id, run.specification_id, "pending-owner"],
     ).unwrap();
     assert_eq!(
-        other
-            .clear_temporary_storage(&Cancellation::new())
+        app.clear_temporary_storage(&Cancellation::new())
             .unwrap()
             .removed_items,
         0
@@ -309,8 +305,7 @@ fn cleanup_skips_active_status_reservations_and_live_owners_across_instances() {
         )
         .unwrap();
     assert_eq!(
-        other
-            .clear_temporary_storage(&Cancellation::new())
+        app.clear_temporary_storage(&Cancellation::new())
             .unwrap()
             .removed_items,
         1
@@ -353,8 +348,7 @@ fn temporary_providers_fence_cleanup_and_can_recreate_cleared_directories() {
     std::fs::create_dir_all(directory.join("agent-setup")).unwrap();
     std::fs::write(directory.join("agent-setup/log"), "temporary").unwrap();
     let provider = app.temporary_files_lease().unwrap();
-    let other = fixture.app();
-    let result = other.clear_temporary_storage(&Cancellation::new()).unwrap();
+    let result = app.clear_temporary_storage(&Cancellation::new()).unwrap();
     assert!(result.usage.temporary_files_busy);
     assert_eq!(
         row(&result.usage, StorageCategory::TemporaryFiles).reclaimable_bytes,
@@ -363,18 +357,17 @@ fn temporary_providers_fence_cleanup_and_can_recreate_cleared_directories() {
     assert!(directory.join("agent-setup/log").exists());
     drop(provider);
     assert_eq!(
-        other
-            .clear_temporary_storage(&Cancellation::new())
+        app.clear_temporary_storage(&Cancellation::new())
             .unwrap()
             .removed_items,
         1
     );
-    let _next_provider = other.temporary_files_lease().unwrap();
+    let _next_provider = app.temporary_files_lease().unwrap();
     std::fs::create_dir_all(directory.join("agent-setup")).unwrap();
     std::fs::write(directory.join("agent-setup/new-log"), "new").unwrap();
     assert_eq!(
         row(
-            &other.storage_usage(&Cancellation::new()).unwrap(),
+            &app.storage_usage(&Cancellation::new()).unwrap(),
             StorageCategory::TemporaryFiles
         )
         .bytes,

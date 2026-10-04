@@ -418,7 +418,10 @@ mod tests {
             "# Retained\n",
         )
         .unwrap();
-        let store = Store::open(&directory.join("data")).unwrap();
+        let store = Store::open(
+            crate::storage::DataDirectory::acquire(&directory.join("data"), "test").unwrap(),
+        )
+        .unwrap();
         let id =
             crate::projects::register_project(&store, project_path.to_str().unwrap(), "Project")
                 .unwrap();

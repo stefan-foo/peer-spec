@@ -1,4 +1,4 @@
-//! Crash-consistent replacement for small, core-owned personal settings files.
+//! Crash-consistent, owner-only replacement for small, core-owned personal settings files.
 
 use crate::WorkbenchError;
 use std::fs::{File, OpenOptions};
@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 /// Replaces one settings file only after its complete new contents reach stable storage.
 ///
-/// Callers provide a fixed basename, validate and serialize their own formats, and choose the
-/// creation mode (subject to the process umask). The staged file is a sibling so `rename`
+/// Callers provide a fixed basename and validate and serialize their own formats. The file is
+/// created readable and writable only by its owner (REQ-051.4). The staged file is a sibling so `rename`
 /// remains atomic on the data-root filesystem. A failed write or rename removes only the unique
 /// staged file. Drop cannot report cleanup failures, so it deliberately preserves the original
 /// write error instead of masking it; a later startup may safely ignore a leftover staged file.
@@ -17,13 +17,12 @@ pub(crate) fn write_personal_settings(
     directory: &Path,
     filename: &str,
     bytes: &[u8],
-    mode: u32,
 ) -> Result<(), WorkbenchError> {
     let staged_path = directory.join(format!(".{filename}.{}.tmp", uuid::Uuid::new_v4()));
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
-        .mode(mode)
+        .mode(0o600)
         .open(&staged_path)?;
     let mut staged = StagedFile::new(staged_path);
 
@@ -76,11 +75,16 @@ mod tests {
     }
 
     #[test]
-    fn replaces_existing_contents_and_applies_the_requested_mode() {
+    fn replaces_existing_contents_owner_only() {
         let directory = fixture_directory("replace");
         std::fs::write(directory.join("settings.json"), b"old").unwrap();
+        std::fs::set_permissions(
+            directory.join("settings.json"),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
 
-        write_personal_settings(&directory, "settings.json", b"new", 0o600).unwrap();
+        write_personal_settings(&directory, "settings.json", b"new").unwrap();
 
         let target = directory.join("settings.json");
         assert_eq!(std::fs::read(target).unwrap(), b"new");
@@ -109,7 +113,7 @@ mod tests {
         std::fs::create_dir(&target).unwrap();
         std::fs::write(target.join("preserved"), b"old").unwrap();
 
-        assert!(write_personal_settings(&directory, "settings.json", b"new", 0o666).is_err());
+        assert!(write_personal_settings(&directory, "settings.json", b"new").is_err());
 
         assert_eq!(std::fs::read(target.join("preserved")).unwrap(), b"old");
         assert!(std::fs::read_dir(&directory).unwrap().all(|entry| {
