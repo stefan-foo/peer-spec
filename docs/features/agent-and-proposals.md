@@ -1,0 +1,75 @@
+# Agent and proposals
+
+Codex integration, prompts, skills, refinement, diagram repair and proposal review/acceptance.
+
+## Provider model discovery
+
+Provider model discovery begins at app startup, while agent turns still require Ask agent or Request edit.
+
+## Codex executable discovery
+
+Codex executable discovery checks the app process’s `PATH`, `$CODEX_INSTALL_DIR/codex`, `~/.local/bin/codex`, `/opt/homebrew/bin/codex`, `/usr/local/bin/codex`, the Codex app bundle, and finally the ChatGPT app bundle. Both bundles support the current `Contents/Resources/codex-cli/bin/codex` entrypoint and the legacy `Contents/Resources/codex` location. Candidates must be absolute executable files. Saved paths take precedence; a missing saved app-bundle binary first follows the relocated entrypoint in the same app before searching other installations during setup. Custom paths remain authoritative, including when unavailable. Discovery updates the setup selection; the normal configure action persists it.
+
+## Agent file access
+
+Codex agents can read any local file accessible to your macOS account, including other checkouts and uncommitted files, without manual context selection. macOS permissions still apply; only managed agent scratch is writable through provider tools. Runs start from the specification directory and use Codex's normal AGENTS.md discovery. Ask and Request edit keep repository files read-only; exact specification captures still protect reviewed proposal acceptance. Codex continuity persists across Ask actions and provider processes. After upgrading from repository-only reads, use the discussion menu’s Start new agent context once for each existing discussion. The discussion menu also offers Start new agent context when an explicit replacement is needed; unavailable or incompatible threads never fall back automatically. The instruction toggle remains removed.
+
+## Prompt templates
+
+Peer Spec → Settings → Prompts → **Edit comment prompts…** edits Ask, Request edit and Steer templates without requiring Codex discovery. Templates are stored in `~/.peerspec/prompts.json` (or the selected data directory), with a sample preview and Restore All Defaults. Include `{{comment}}` exactly once; `{{repository_path}}` and `{{specification_path}}` are optional. Unknown/incomplete variables are rejected, and inserted comment text is never interpreted as another template. Saving affects subsequently admitted actions; an admitted action or queued steering request retains its wording. Configuration stays in the file; immutable run evidence may retain the rendered input.
+
+## Structured context
+
+The user input contains the rendered template and selected comment once. Required action rules, unseen discussion background and inline source evidence use Codex's separate `additionalContext` field; proposal captures remain the exact reviewed base. The installed provider must advertise this context contract before a turn starts. Permissions, runtime paths and output schema remain structured settings. This uses an experimental Codex protocol field; unsupported providers fail visibly instead of silently dropping grounding.
+
+## Agent questions
+
+Blocking and asynchronous agent questions appear as native option dialogs with descriptions and optional free text. Multiple requests can remain visible; an asynchronous question does not pause the agent. RPC questions retain drafts after expiry. Question forms disappear after successful submission, provider resolution/timeout, or any terminal run state, including asynchronous questions. Retained answer drafts remain stored. Live async answers use confirmed turn steering. Compatible Codex updates are checked by protocol discovery and disposable permission tests, replacing the exact alpha-build hash gate. Schema 1 and 2 state upgrade transactionally to schema 3, preserving discussions and runs.
+
+## Question navigation
+
+Agent question requests show one question at a time with Previous/Next arrows and a position count. Selecting an option or pressing Return in a nonempty custom answer advances; Previous retains answers for editing. Send answers (or Post answers) remains explicit. Opening an inline comment scrolls only as needed to reveal the measured card beneath its source, including large diagrams.
+
+## Review unresolved comments
+
+In a global discussion, choose **Agent** and ask “Look at all my unresolved comments and notes and refine the spec.” Codex receives lookup instructions and can read a fresh snapshot of that specification’s unresolved posted discussions, including historical inline anchors. Other discussion bodies are not injected into every prompt. Resolved/deleted discussions and unposted drafts are excluded; later replies/corrections belong to the next request. Agent proposes changes across existing supported files for **Accept**; Ask only answers. Accept does not resolve discussions. The lookup is bounded to 100 discussions, 2,000 messages and 8 MiB; exceeding a limit reports an unavailable lookup rather than a partial review. See [on-demand comment review validation](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/on-demand-review-comments.md).
+
+## Skill selection
+
+Type **`$`** in any discussion composer to choose a Codex skill. Opening the composer prepares skills quietly, and closing the picker retains its catalog; no loading message is shown. A suggestion overlay floats outside the comment card, above the composer or below it when space requires, without changing the chat layout, filters as you type, lists project skills first with the project name, and labels personal origins. Arrow keys navigate, Enter/Tab selects, and Escape dismisses the menu. Compact selected names retain exact paths through draft saves, copy/paste and submission, including same-name skills. Ask and Agent activate selected skills through Codex's structured input; Comment only saves them. Changed, missing, disabled or inaccessible packages produce a diagnostic without substituting another skill. Discovery uses the installed provider's own catalog and starts no model turn. See [explicit skill activation](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/explicit-skill-activation.md) for validation and provider-loading limits.
+
+## Draft refinement
+
+Discussion composers include a small native **Refine** button for rewriting an unsent draft in place. Settings → Prompt refiner configures global instructions, the same `$` skill picker, and an independent model/reasoning choice. Personal skills are available even without an open specification. Use `{{comment}}` to place the draft in the prompt, or omit it to append the draft once; duplicate placeholders are rejected. Refinement runs in a separate background turn, preserves the draft on errors or cancellation, and cancels if you type or send. Undo refinement remains available until the draft changes. Review and send the replacement yourself. Configuration is stored in `prompt-refinement.json` in the app data directory; no conversation or database migration is required.
+
+## Diagram repair
+
+Hovering or keyboard-focusing a failed Mermaid diagram in a specification document reveals a Fix diagram control in the upper-right corner. Configure its independent model and reasoning in Settings → Diagram repair. Clicking sends the rendering error and verified diagram location to Codex in an inline Agent discussion; any proposed source correction still requires review and acceptance.
+
+## Auto-approve agent changes
+
+Settings → **Agent edits** → **Auto-approve agent changes** saves approval for future Agent/Request edit turns. Enabled requests apply completed edits to existing specification files without an Accept step, retain source history, and refresh the reader. Ask remains read-only. The choice survives restart and other settings saves; changed target files stop automatic application with a visible error. Explicit review remains the default. In each session’s composer, the **Agent edit approval** menu beside the model selector offers **Review changes** and **Auto-approve changes**, with the effective app setting selected until you choose a session override. Refine sits on the left of the composer; approval, model and reasoning sit on the right beside Agent/Ask/Comment. Explicit session choices are autosaved, survive restart and override later app-settings changes; each already-started request retains its captured approval. Run `scripts/test-native-proposals.sh --agent-edits-only` for the app-setting checks and `scripts/test-native-conversations.sh --composer-preferences-only` for session persistence.
+
+## Proposal staging and cleanup
+
+Proposal acceptance stages files inside each specification's `.peer-spec/<operation ID>/` directory. After the source result commits, verified redundant copies and the empty operation directory are removed automatically; interrupted cleanup retries on restart or source recovery. Source history stays in the app's object store. Changed files, unknown contents and unresolved recovery are retained with diagnostics. `.peer-spec` is excluded from document discovery and source captures. Existing adjacent `.peer-spec-apply-…` files are left for manual removal; this change does not migrate or clean them.
+
+## Proposal production
+
+Agent proposals can contain compact exact replacements or a digest-pinned file produced by commands in the run's scratch directory. Agents can inspect relevant lines, patch a captured copy and return its path/hash without echoing the entire file. Peer Spec materializes the result for its existing diff and Accept workflow. Canonical files remain unchanged until acceptance. Schema 5 adds durable activity and cached filesystem dates, transactionally upgrading schemas 1–4; older builds cannot open upgraded state. See [workflow refinements and efficiency analysis](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/todo-workflow-refinements.md) for contracts, limits, UX review and validation.
+
+## Proposal diff limits
+
+Proposal diffs support documents up to the existing 2 MiB UTF-8 size limit, including files over 2,000 lines, in inline suggestions and full review. Matching has a 250 ms budget; difficult comparisons may show broader replacement blocks while retaining every source byte. Exact Before/After views remain available.
+
+## Changed targets during review
+
+Suggestions validate only their affected documents. Changes to other files do not warn or block acceptance. When an affected file changes, review recalculates non-conflicting line edits against its current bytes and shows a warning with the updated diff. Accept binds that exact preview; another target change requires refreshed review. Overlapping or ambiguous passages remain blocked. Original proposal evidence and journalled application bytes remain separate for recovery.
+
+## Suggestion history
+
+Suggestions appear after the message that proposed them. Posting another message rejects outstanding suggestions in that discussion and collapses them into expandable history; accepted suggestions also collapse. History keeps the original location and never regains Accept/Reject controls. Drafting alone does not reject suggestions. See [concurrent proposal review](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/concurrent-proposal-review.md) for validation and matching limits.
+
+## Automatic proposal refresh and block review
+
+Completed proposing runs automatically refresh inline diffs and review controls, including unopened conversations. Accept beside a changed block applies only that block; Accept all applies all remaining changes in that proposal across its files. Reject preserves already accepted blocks, and Resolve changes only discussion status. These actions share current previews across chat, reader and full review, with visible application errors. Schema 8 transactionally upgrades schema 7 while retaining proposal evidence and every source-operation journal; older builds cannot open the upgraded state. See [automatic proposal and block review validation](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/automatic-proposal-block-review.md).
