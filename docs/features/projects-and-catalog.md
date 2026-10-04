@@ -24,4 +24,4 @@ The Projects menu saves **Sort projects** (Last update time, Last activity, Manu
 
 ## Rename specifications
 
-Specification names follow folder renames until you choose **Rename…** from the specification row’s menu. A saved name stays fixed across disk renames and restart; a title supplied during creation is also manual. This development build uses schema 10 and upgrades schemas 7/8/9 transactionally, including older schema 9 databases missing the dispatcher fairness column; earlier databases are rejected without modification. Use a separate `--data-directory` to retain state for an older build.
+Specification names follow folder renames until you choose **Rename…** from the specification row’s menu. A saved name stays fixed across disk renames and restart; a title supplied during creation is also manual. Local data lives in a baseline store (schema 11). A store from before the baseline is refused unmodified and can be archived with **Start fresh**; see [Settings and storage](settings-and-storage.md#data-directory). Use a separate `--data-directory` to retain state for an older build.

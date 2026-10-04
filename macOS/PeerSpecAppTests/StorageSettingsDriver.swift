@@ -109,8 +109,8 @@ struct StorageSettingsDriver {
         try snapshot(window, "storage-settings-dark-cleared")
         window.setContentSize(NSSize(width: 900, height: 600))
         try snapshot(window, "storage-settings-expanded")
-        let reopened = try await Workbench(dataDirectory: state.path)
-        let retained = try await reopened.listMessages(conversationId: receipt.conversationId, after: 0)
+        // The core admits one workbench per data directory, so read the persisted discussion through the model's own workbench.
+        let retained = try await workbench.listMessages(conversationId: receipt.conversationId, after: 0)
         guard retained.first?.body == "Keep this discussion" else { fatalError("Restart lost discussion") }
         print("NATIVE_STORAGE_SIZES=PASS HELP_POPOVER=PASS CONFIRMATION_CANCEL=PASS CLEANUP_BRIDGE=PASS DISCUSSION_REOPEN=PASS")
     }

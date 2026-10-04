@@ -15,13 +15,17 @@ import WebKit
                 ofItemAtPath: spec.appendingPathComponent("README.md").path)
         }
         let storage = root.appendingPathComponent("navigation-state")
-        let workbench = try await Workbench(dataDirectory: storage.path)
-        let added = try await workbench.addProject(path: project.path, label: "Navigation toolbar breadcrumb")
         let secondPath = root.appendingPathComponent("second-project")
         try FileManager.default.createDirectory(at: secondPath, withIntermediateDirectories: true)
-        let second = try await workbench.addProject(path: secondPath.path, label: "Second")
+        // One workbench may hold a data directory, so seed it in a scope that ends before the model opens it.
+        let (added, second) = try await { () async throws -> (AddProjectResult, AddProjectResult) in
+            let seeding = try await Workbench(dataDirectory: storage.path, interface: "NavigationControlsChecks setup")
+            return (try await seeding.addProject(path: project.path, label: "Navigation toolbar breadcrumb"),
+                    try await seeding.addProject(path: secondPath.path, label: "Second"))
+        }()
         let model = WorkbenchViewModel(arguments: ["navigation-check", "--data-directory", storage.path])
         await model.start()
+        guard let workbench = model.workbench else { fatalError("model did not open the data directory") }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1350, height: 850),
             styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.toolbarStyle = .unified

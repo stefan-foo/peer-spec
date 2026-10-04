@@ -37,11 +37,15 @@ struct ExternalFileOpeningDriver {
         ]
         for (path, bytes) in files { try bytes.write(to: folder.appendingPathComponent(path)) }
         let storage = root.appendingPathComponent("state")
-        let core = try await Workbench(dataDirectory: storage.path)
-        _ = try await core.addProject(path: project.path, label: "External file review")
-        let specification = try await core.openSpecification(path: folder.path)
+        // One workbench may hold a data directory, so seed it in a scope that ends before the model opens it.
+        let specification = try await { () async throws -> SpecificationRow in
+            let seeding = try await Workbench(dataDirectory: storage.path, interface: "ExternalFileOpeningDriver setup")
+            _ = try await seeding.addProject(path: project.path, label: "External file review")
+            return try await seeding.openSpecification(path: folder.path)
+        }()
         let model = WorkbenchViewModel(arguments: ["external-files-check", "--data-directory", storage.path])
         await model.start()
+        guard let core = model.workbench else { fatalError("model did not open the data directory") }
         guard let editor = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit"),
               let browserURL = URL(string: "https://example.com"),
               let browser = NSWorkspace.shared.urlForApplication(toOpen: browserURL) else {

@@ -7,12 +7,17 @@ struct WorkbenchView: View {
     var body: some View {
         VStack(spacing: 0) {
             WorkbenchFailureBanner(model: model)
-            NavigationSplitView {
-                CatalogSidebar(model: model)
-                    .navigationSplitViewColumnWidth(min: 250, ideal: 310, max: 440)
-            } detail: {
-                WorkbenchDetail(model: model)
-                    .toolbar { toolbar }
+            FreshStartArchiveBanner(model: model)
+            if let refusal = model.storeRefusal {
+                StoreRefusalView(model: model, refusal: refusal)
+            } else {
+                NavigationSplitView {
+                    CatalogSidebar(model: model)
+                        .navigationSplitViewColumnWidth(min: 250, ideal: 310, max: 440)
+                } detail: {
+                    WorkbenchDetail(model: model)
+                        .toolbar { toolbar }
+                }
             }
         }
         .textSelection(.enabled)

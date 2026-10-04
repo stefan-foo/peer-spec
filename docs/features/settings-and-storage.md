@@ -8,7 +8,7 @@ View → Appearance offers System, Light and Dark across native and rendered sur
 
 ## Settings window and inline chat defaults
 
-Peer Spec → Settings (⌘,) groups Appearance, Inline chat, Capabilities, Prompts and Diagnostics in one native window. The reader toolbar has no settings button; its document controls align to the right. Inline Chat saves defaults in `inline-chat-defaults.json`. Each discussion autosaves its own Comment/Ask/Agent mode, model and reasoning effort and restores them across navigation and app restarts. Changing one discussion does not change another or overwrite the defaults. New discussions inherit the last selected Comment/Ask/Agent mode in the current window, initially Comment, and use the model/effort defaults. Existing discussions retain their own selections. The schema-6 upgrade retains existing content and recovers each older discussion's last requested model/effort from run history; previously unsaved mode selections cannot be recovered and initially use Comment. Empty unposted composers remain transient. Quit waits for pending choice saves and reports failures.
+Peer Spec → Settings (⌘,) groups Appearance, Inline chat, Capabilities, Prompts and Diagnostics in one native window. The reader toolbar has no settings button; its document controls align to the right. Inline Chat saves defaults in `inline-chat-defaults.json`. Each discussion autosaves its own Comment/Ask/Agent mode, model and reasoning effort and restores them across navigation and app restarts. Changing one discussion does not change another or overwrite the defaults. New discussions inherit the last selected Comment/Ask/Agent mode in the current window, initially Comment, and use the model/effort defaults. Existing discussions retain their own selections. Empty unposted composers remain transient. Quit waits for pending choice saves and reports failures.
 
 ## Immediate settings saves
 
@@ -17,6 +17,19 @@ Settings save independent choices immediately: appearance, discussion tab layout
 ## Error notices
 
 Errors use consistent nonmodal notices with selectable text, a muted accent and an accessible severity icon in light and dark appearances. Forms keep feedback beside their controls; application and external-opening failures use a dismissible workbench banner. Long banner messages scroll without displacing the reader, and drafts and recovery actions remain available. Warnings and informational diagnostics have distinct accents; diagram errors retain their source and repair action. Run `scripts/test-native-errors.sh` after building for focused native error presentation checks.
+
+## Data directory
+
+Peer Spec chooses its data directory in this order: the `--data-directory` argument (an absolute path, for disposable or isolated state), the `PEERSPEC_HOME` environment variable, then `~/.peerspec`. The core resolves the choice; it creates the directory readable only by its owner, keeps settings files owner-only, and never falls back to another directory if the chosen one cannot be used.
+
+- **One application at a time.** Only one Peer Spec application, whatever its interface, can use a data directory. A second one opens a startup screen naming the holder (its interface, process ID and start time) and offers **Retry** and **Quit**. It starts no recovery, scans or providers.
+- **Refused locations.** Network shares and folders inside iCloud Drive or other cloud-storage roots (`~/Library/CloudStorage`, `~/Library/Mobile Documents`) are refused with an explanation naming the path. A folder that is not writable is refused the same way, with **Retry**.
+- **Unsupported synchronization.** Other tools cannot be detected: rclone mounts and manually synchronized or copied data folders are unsupported. Do not sync a data directory.
+- **Start fresh.** A store created before the schema 11 baseline cannot be opened and is left unmodified. **Start fresh…** asks for confirmation, then renames the directory to a dated archive beside it (`<name>-archived-<UTC date and time>`) and creates a new store. Nothing is deleted and specification files are unaffected. A dismissible notice names the archive so you can delete it yourself; Peer Spec never does.
+- **Newer version.** A store created by a newer Peer Spec is refused unmodified, with no suggestion to delete it. Open it with that version or a later one.
+- **Other refusals.** A SQLite library that differs from the reviewed one is refused naming the difference.
+
+Validate with `./scripts/test-core.sh -p peer-spec-core --test baseline_store` and `./scripts/test-core.sh -p peer-spec-core storage::` for the core rules, and `scripts/test-native-storage.sh` after building the app for the native checks that open the store through the app. The refusal screens are not covered by an automated native test; check them manually: launch twice on one `--data-directory`, and once on a store from an older build.
 
 ## Storage
 

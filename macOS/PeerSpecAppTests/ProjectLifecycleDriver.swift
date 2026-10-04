@@ -26,15 +26,19 @@ struct ProjectLifecycleDriver {
                 .write(to: project.appendingPathComponent(".specs/example/README.md"))
         }
         let storage = fixture.appendingPathComponent("state").path
-        let setup = try await Workbench(dataDirectory: storage)
-        let addedAlpha = try await setup.addProject(path: alpha.path, label: "Alpha")
-        let addedBeta = try await setup.addProject(path: beta.path, label: "Beta")
+        // The core allows one workbench per data directory, so seed it in a scope that ends before the model opens it.
+        let (addedAlpha, addedBeta) = try await { () async throws -> (AddProjectResult, AddProjectResult) in
+            let setup = try await Workbench(dataDirectory: storage, interface: "ProjectLifecycleDriver setup")
+            return (try await setup.addProject(path: alpha.path, label: "Alpha"),
+                    try await setup.addProject(path: beta.path, label: "Beta"))
+        }()
         let model = WorkbenchViewModel(arguments: ["ProjectLifecycleDriver", "--data-directory", storage])
         await model.start()
+        guard let core = model.workbench else { fatalError("model did not open the data directory: \(String(describing: model.storeRefusal))") }
         model.savePreferences(appearance: .dark, externalApplicationPath: "/Applications/TextEdit.app")
         try await waitUntil("preference persistence") { !model.isSavingPreferences }
         precondition(model.appearancePreference == .dark)
-        let preferences = try await setup.presentationPreferences()
+        let preferences = try await core.presentationPreferences()
         precondition(preferences.appearance == "dark")
         precondition(preferences.externalApplicationPath == "/Applications/TextEdit.app")
         precondition(FileManager.default.fileExists(atPath: fixture.appendingPathComponent("state/presentation.json").path))
@@ -78,7 +82,7 @@ struct ProjectLifecycleDriver {
               model.readingPosition(for: documentKey, mode: .read) == CGPoint(x: 0, y: 120) else {
             fatalError("filesystem rename lost the manual name, identity or reading position")
         }
-        let reopenedNames = try await Workbench(dataDirectory: storage).listCatalog()
+        let reopenedNames = try await core.listCatalog()
         precondition(reopenedNames.projects.first { $0.id == project.id }?.specifications.first?.title == "Pinned specification")
         print("SPECIFICATION_FILESYSTEM_NAME_AND_MANUAL_OVERRIDE=PASS")
 
@@ -189,10 +193,9 @@ struct ProjectLifecycleDriver {
         guard await model.removeProject(renamed) else { fatalError("native removal failed: \(String(describing: model.alert))") }
         guard model.catalog?.projects.map(\.id) == [otherProject.id], model.selection == nil,
               model.documentSnapshot == nil, !otherSession.isClosing else { fatalError("removal did not isolate affected presentation") }
-        let reopened = try await Workbench(dataDirectory: storage)
-        let afterRemoval = try await reopened.listCatalog()
+        let afterRemoval = try await core.listCatalog()
         guard afterRemoval.projects.map(\.id) == [otherProject.id] else { fatalError("restart resurrected a removed project") }
-        let retainedDraft = try await reopened.readDraft(draftId: draftID)
+        let retainedDraft = try await core.readDraft(draftId: draftID)
         guard retainedDraft.body == "Last edit immediately before removal",
               retainedDraft.conversationId == session.saved.conversationId else { fatalError("removal lost latest draft or identity") }
 
@@ -208,7 +211,7 @@ struct ProjectLifecycleDriver {
         guard workspace.sessions[draftID]?.body == retainedDraft.body,
               model.readingPosition(for: documentKey, mode: .read).y == 120 else { fatalError("reopen lost draft/reading position") }
         guard let conversationID = retainedDraft.conversationId else { fatalError("retained conversation missing") }
-        let messages = try await reopened.listMessages(conversationId: conversationID, after: 0)
+        let messages = try await core.listMessages(conversationId: conversationID, after: 0)
         guard messages.count == 1, messages[0].id == original.id,
               try String(contentsOf: openFile, encoding: .utf8) == refreshedSource else { fatalError("project actions changed history/source") }
         var observedEvents = 0

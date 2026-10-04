@@ -12,7 +12,7 @@ enum DiscussionDeletionChecks {
         defer { try? FileManager.default.removeItem(at: root) }
         try Data("# Delete regression\n\nA passage to discuss.\n".utf8)
             .write(to: specification.appendingPathComponent("README.md"))
-        let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path)
+        let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path, interface: "DiscussionDeletionChecks")
         let opened = try await workbench.openSpecification(path: specification.path)
         let snapshot = try await workbench.readDocument(specificationId: opened.id, relativePath: "README.md")
         try await checkAbandonedInlineMarker(specification: specification, root: root)

@@ -30,7 +30,7 @@ struct TranscriptScrollingDriver {
             try FileManager.default.copyItem(at: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".peerspec/settings.toml"),
                                              to: root.appendingPathComponent("state/settings.toml"))
         }
-        let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path)
+        let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path, interface: "TranscriptScrollingDriver")
         let spec = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
         try await NavigationControlsChecks.run(root: root)
         if CommandLine.arguments.contains("--navigation-only") { return }

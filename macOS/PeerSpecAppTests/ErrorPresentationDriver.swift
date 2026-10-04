@@ -20,11 +20,16 @@ struct ErrorPresentationDriver {
         try FileManager.default.createDirectory(at: specURL, withIntermediateDirectories: true)
         try Data("# Error fixture\n\nExisting document content.\n".utf8).write(to: specURL.appendingPathComponent("README.md"))
 
-        let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path)
-        let spec = try await workbench.openSpecification(path: specURL.path)
-        let emptyDraft = try await workbench.startChatDraft(specificationId: spec.id, draftId: UUID().uuidString)
-        let draft = try await workbench.saveDraft(draftId: emptyDraft.id, expectedRevision: emptyDraft.revision,
-            title: "Error fixture", body: "Unsent text survives the application error.")
+        // One workbench may hold a data directory, so seed it in a scope that ends before the model opens it.
+        let (spec, draft) = try await { () async throws -> (SpecificationRow, Draft) in
+            let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path,
+                                                interface: "ErrorPresentationDriver setup")
+            let spec = try await workbench.openSpecification(path: specURL.path)
+            let emptyDraft = try await workbench.startChatDraft(specificationId: spec.id, draftId: UUID().uuidString)
+            let draft = try await workbench.saveDraft(draftId: emptyDraft.id, expectedRevision: emptyDraft.revision,
+                title: "Error fixture", body: "Unsent text survives the application error.")
+            return (spec, draft)
+        }()
         let model = WorkbenchViewModel(arguments: ["ErrorPresentationDriver", "--data-directory", root.appendingPathComponent("state").path])
         await model.start()
         await model.openSpecification(path: specURL.path)

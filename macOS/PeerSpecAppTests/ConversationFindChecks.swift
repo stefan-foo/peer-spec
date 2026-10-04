@@ -11,24 +11,28 @@ enum ConversationFindChecks {
         let state = fixture.appendingPathComponent("state")
         try FileManager.default.createDirectory(at: specURL, withIntermediateDirectories: true)
         try Data("# Find fixture\n\nDocument-only needle.\n".utf8).write(to: specURL.appendingPathComponent("README.md"))
-        let workbench = try await Workbench(dataDirectory: state.path)
-        let spec = try await workbench.openSpecification(path: specURL.path)
-        var draft = try await workbench.startChatDraft(specificationId: spec.id, draftId: UUID().uuidString)
-        for index in 1...52 {
-            let body: String
-            if index == 1 {
-                body = "🚀 Café **needle** one, and needle two. A **bold** phrase."
-            } else if index == 52 {
-                body = String(repeating: "Long paragraph before the last match.\n\n", count: 40) + "Final NEEDLE 🚀 Café."
-            } else {
-                body = "Message \(index) without the search term."
-            }
-            draft = try await workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision,
-                title: "Discussion Find", body: body)
-            let receipt = try await workbench.submitMessage(draftId: draft.id, draftRevision: draft.revision,
-                submissionId: UUID().uuidString)
-            if index < 52 {
-                draft = try await workbench.startReplyDraft(conversationId: receipt.conversationId, draftId: UUID().uuidString)
+        // One workbench may hold a data directory, so seed it in a scope that ends before the model opens it.
+        let spec: SpecificationRow
+        do {
+            let workbench = try await Workbench(dataDirectory: state.path, interface: "ConversationFindChecks setup")
+            spec = try await workbench.openSpecification(path: specURL.path)
+            var draft = try await workbench.startChatDraft(specificationId: spec.id, draftId: UUID().uuidString)
+            for index in 1...52 {
+                let body: String
+                if index == 1 {
+                    body = "🚀 Café **needle** one, and needle two. A **bold** phrase."
+                } else if index == 52 {
+                    body = String(repeating: "Long paragraph before the last match.\n\n", count: 40) + "Final NEEDLE 🚀 Café."
+                } else {
+                    body = "Message \(index) without the search term."
+                }
+                draft = try await workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision,
+                    title: "Discussion Find", body: body)
+                let receipt = try await workbench.submitMessage(draftId: draft.id, draftRevision: draft.revision,
+                    submissionId: UUID().uuidString)
+                if index < 52 {
+                    draft = try await workbench.startReplyDraft(conversationId: receipt.conversationId, draftId: UUID().uuidString)
+                }
             }
         }
         let model = WorkbenchViewModel(arguments: ["find-test", "--data-directory", state.path])
