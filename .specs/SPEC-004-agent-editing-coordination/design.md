@@ -7,7 +7,7 @@ The selected design extends the existing Rust core, checked proposal/source jour
 ## Goals and Non-Goals
 
 - Goal: independent per-specification editing modes, fresh ordered capture, inspectable source outcomes and opt-in bounded integration.
-- Goal: keep personal Ask available without delegating its private transcript to a worker or losing drafts.
+- Goal: keep personal Ask available with an independent binding and preserve drafts; explicit ordered submissions authorize context from their originating chat.
 - Non-goal: unrequested discussion summarization, autonomous agent-to-worker submission, shared peer delegation, Electron controls, cross-project scheduling or semantic compatibility proof.
 
 ## Architecture
@@ -35,15 +35,15 @@ Existing architecture direction is recorded in [native macOS ADR-001](../SPEC-00
 
 ### Decision 1: Per-specification ordered jobs with settlement-gated mode activation
 
-- Decision: persist selected/effective modes and a source generation per specification; activate the selected mode after existing editing/review/recovery work settles, without restarting. Claim submitted turns rather than whole conversations. Restored queues pause; eligible specification heads use round-robin dispatch order within shared capacity.
+- Decision: persist selected/effective modes and a source generation per specification; activate the selected mode after existing editing/review/recovery work settles, without restarting. Retain immutable submitted turns, but coalesce waiting admissions by originating chat at one logical queue position. Restored queues pause; eligible specification heads use round-robin dispatch order within shared capacity.
 - Rationale: one request may affect several documents, and unrelated specifications must not share one authoring queue. A view or pending mode cannot authorize execution.
 - Alternatives evaluated: app-wide queue and filename ownership rejected for this scope; independent Parallel sessions retained as the default comparison mode.
 - Related ADR: [per-specification editing authority](adrs/001-per-specification-editing-authority.md).
 
 ### Decision 2: Explicit worker instructions and isolated continuity
 
-- Decision: Single worker filters captured messages to the submitted trigger, excludes unrelated discussion exports and uses a specification-owned context. Selected refinement remains explicit. Personal Ask bindings stay independent.
-- Rationale: switching composer mode is not consent to delegate the full prior discussion or an automatically generated summary.
+- Decision: new ordered submissions authorize bounded context from the originating chat at dispatch. Single worker excludes unrelated discussion exports and uses a specification-owned context. Selected refinement remains explicit. Personal Ask bindings stay independent. Older immutable admissions retain their frozen scope until explicitly updated.
+- Rationale: switching composer mode starts nothing; explicit Agent/Submit work authorizes the originating chat’s decisions and corrections to apply to the same waiting work, without synthesizing a summary or importing another chat.
 - User clarification: the Single worker composer now offers Comment / Ask / Submit work. Its primary Send/Enter directly admits the exact draft as RequestEdit; personal Ask remains Answer. Parallel and Sequential retain Comment / Ask / Agent. PrepareWorkerRequest is retained only for historical core compatibility; native prepare/review/send handoff controls are removed. Captured receipt/model/worker routing survives picker changes and retries. Empty worker input cannot resume an older comment.
 - Related ADR: [per-specification editing authority](adrs/001-per-specification-editing-authority.md).
 
@@ -93,7 +93,7 @@ Typed core errors refuse stale versions, unavailable/revoked authority, oversize
 - Property 1: independent specification modes/queues cannot transfer ownership or block each other solely through review. Validates Requirements 1, 3.
 - Property 2: an acknowledged immutable job retries to the same identity; source is captured only when dispatch is eligible. Validates Requirements 2, 3.
 - Property 3: provider completion cannot substitute for verified source settlement or prerequisite fulfillment. Validates Requirements 3, 8.
-- Property 4: Single worker submission cannot implicitly delegate past discussion history, steer personal Ask or resume an old comment from empty input. Validates Requirements 4, 5.
+- Property 4: explicit ordered submission authorizes only bounded originating context; switching modes cannot submit it, steer personal Ask or resume an old worker instruction from empty input. Validates Requirements 4, 5.
 - Property 5: clean merge preserves current bytes outside eligible changes, and one child cannot expand source authority or select disputed requirement precedence. Validates Requirements 6–8.
 - Property 6: a mode selection, view refresh or next-context selection cannot launch a provider. Validates Requirements 1, 4, 5, 9.
 
@@ -134,8 +134,18 @@ The blocked-queue banner filters queue-owned requests by their retained mode; pa
 
 ### Composer and schema refinement — 2026-10-04
 
-One native Send action matches its mode label. Single worker routes RequestEdit directly to the queue with its captured worker selection; personal Ask remains independent and cannot be stopped or steered by worker submission. Pending transitions show the selected workflow but refuse new editing admissions until existing work settles. Stored composer mode values and legacy prepared-handoff history remain unchanged. Schema 10 repairs earlier schema 9 development databases missing the dispatcher fairness column transactionally; both complete and incomplete schema 9 layouts upgrade, and older binaries refuse schema 10.
+One native Send action matches its mode label. Single worker routes RequestEdit directly to the queue with its captured worker selection; personal Ask remains independent and cannot be stopped or steered by worker submission. Pending transitions show the selected workflow and refuse first editing admissions for new chats until existing work settles; corrections to an already queued chat keep the effective mode and position. Stored composer mode values and legacy prepared-handoff history remain unchanged. Schema 10 repairs earlier schema 9 development databases missing the dispatcher fairness column transactionally; both complete and incomplete schema 9 layouts upgrade, and older binaries refuse schema 10.
 
 ### Explicit Sequential Run now — 2026-10-04
 
 The composer receipt names durable scheduling (Queued and queue position). Run now confirms one exception to Sequential order, retaining the same job/run identity, immutable admission and captured approval/model settings. The command validates the expected job version and claims Parallel execution in the same short admission transaction that reserves normal provider ownership/capacity. Refusal rolls back the claim. Pause does not prevent this explicit one-job command, but it does not resume siblings. Dependencies and pending mode switches remain checked; source recovery/authority checks remain unchanged. An explicit retained event records the exception. The ordered dispatcher excludes Parallel rows from ordered review/failure blocking while normal active-edit reservations still fence subsequent ordered source capture. The matched FFI adds run_queued_edit_now; no additional schema migration or serialized input field is needed.
+
+### Waiting session context and observation — 2026-10-04
+
+The enqueue transaction finds current effective-mode Queued rows for the originating chat. A new explicit submission creates a new immutable admission, retains old rows as Skipped/Stopped history, uses the earliest waiting ordinal and rewires waiting dependents. It captures the latest explicitly submitted provider/approval choices. Legacy duplicate waiting rows combine only when there is at most one distinct external prerequisite before that ordinal; incompatible prerequisite graphs fail explicitly. Replay compares the original requested prerequisite separately from inherited logical links. No schema migration or queue enum change is required.
+
+New FrozenInput manifests add optional-on-read `queued_session_context` (false for older bytes) and `requested_queue_dependency`. At dispatch, flagged admissions reread at most 2,000 messages / 8 MiB from the originating chat under the admission transaction, preserving the exact admitted trigger version even after a correction. The final capture records this latest context revision, while AgentRun’s captured_message_version remains the immutable admission revision for replay. Captured model, approval, conflict policy and templates remain unchanged. Worker reuse includes unseen originating Ask replies as well as comments. The queued action instructs the provider to address pending editing requests and later decisions together; unrelated chats remain outside that context. Run now uses the same flag and refresh boundary.
+
+The native Activity presentation owns mounted queue-observer identities and one one-second scalar revision check per specification while waiting/pending/active work exists. Closing the last observing row/composer cancels observation; unchanged revisions do not decode history or write state. The open Activity dropdown retains its existing full-history poll instead. Full snapshot reads coalesce concurrent callers. Queue revisions feed shared run presentation; only active turns receive streaming/question polls, so a newer queued edit cannot hide a personal Ask’s completion. Terminal provider persistence advances ordered-queue freshness once without claiming source settlement.
+
+Native Send validates an independently read selected composer target even outside the visible 50-message page; explicit row actions still require an exact visible version. Off-page selected inputs are refreshed through a bounded page read, and missing input remains an explicit error. Pre-post save failure releases only the captured composer choice; uncertain message submissions keep their UUID, captured intent and disabled mode picker until reconciled. Specific model/reasoning/pending-mode blockers render beside the draft.

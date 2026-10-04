@@ -16,7 +16,7 @@ sources=("$generated")
 while IFS= read -r source; do
   sources+=("$source")
 done < <(rg --files --hidden -g '!.git' -g '*.swift' -g '!PeerSpecApp.swift' "$repo_root/macOS/PeerSpecApp" | sort)
-sources+=("$repo_root/macOS/PeerSpecAppTests/SkillCompletionScrollingChecks.swift" "$repo_root/macOS/PeerSpecAppTests/RefinementChecks.swift" "$repo_root/macOS/PeerSpecAppTests/DiscussionDeletionChecks.swift" "$repo_root/macOS/PeerSpecAppTests/InlineDiscussionTabChecks.swift" "$repo_root/macOS/PeerSpecAppTests/ConversationSessionDriver.swift")
+sources+=("$repo_root/macOS/PeerSpecAppTests/SkillCompletionScrollingChecks.swift" "$repo_root/macOS/PeerSpecAppTests/RefinementChecks.swift" "$repo_root/macOS/PeerSpecAppTests/DiscussionDeletionChecks.swift" "$repo_root/macOS/PeerSpecAppTests/InlineDiscussionTabChecks.swift" "$repo_root/macOS/PeerSpecAppTests/QueuedSessionBadgeChecks.swift" "$repo_root/macOS/PeerSpecAppTests/ConversationSessionDriver.swift")
 
 python3 -B "$script_dir/build-native-test.py" -O -swift-version 6 -strict-concurrency=complete \
   -module-cache-path "$build_root/swift-module-cache" \

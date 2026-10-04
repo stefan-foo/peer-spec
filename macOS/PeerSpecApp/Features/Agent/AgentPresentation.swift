@@ -163,9 +163,24 @@ final class AgentSettings: ObservableObject {
     }
 
     func canAsk(selection: InlineChatDefaults) -> Bool {
-        setup?.available == true
-            && setup?.models.first(where: { $0.id == selection.model })?.reasoningEfforts.contains(selection.reasoningEffort) == true
-            && !isConfiguring && !isDiscovering
+        sendUnavailableReason(selection: selection) == nil
+    }
+
+    /// Explains the same provider boundary used by Send without replacing an invalid saved selection.
+    func sendUnavailableReason(selection: InlineChatDefaults) -> String? {
+        if isDiscovering { return "Loading available Codex models…" }
+        if isConfiguring { return "Saving Codex settings…" }
+        guard let setup, setup.available else {
+            return failure ?? "Codex is unavailable. Check its executable in Settings."
+        }
+        guard !selection.model.isEmpty else { return "Choose a model before sending." }
+        guard let model = setup.models.first(where: { $0.id == selection.model }) else {
+            return "This chat's saved model is unavailable. Choose another model or refresh models."
+        }
+        guard model.reasoningEfforts.contains(selection.reasoningEffort) else {
+            return "Choose a supported reasoning effort for this model."
+        }
+        return nil
     }
 
     /// Startup and the native refresh action discover metadata without starting a provider turn.
@@ -310,6 +325,7 @@ final class AgentRunPresentation: ObservableObject {
     @Published var failure: String?
     var didComplete: (@MainActor (AgentRun, AgentActionOutcome) -> Void)?
     private var observedRunIDs: Set<String> = []
+    private var loadingOutcomeIDs: Set<String> = []
     private var pollTask: Task<Void, Never>?
     private var questionSessions: [String: AgentQuestionSession] = [:]
 
@@ -319,7 +335,7 @@ final class AgentRunPresentation: ObservableObject {
 
     var editingActivity: EditingActivityPresentation?
     var activeRun: AgentRun? { runs.first { $0.status.isActive && !isWorkerRun($0.runId) } }
-    private var pendingRun: AgentRun? { runs.first { $0.status.isActive || $0.status == .queued } }
+    private var pendingRun: AgentRun? { runs.first { $0.status.isActive } }
     private func isWorkerRun(_ id: String) -> Bool { editingActivity?.snapshot?.jobs.contains { ($0.run.runId == id || $0.jobId == id) && $0.mode == .singleWorker } == true }
 
     var latestRun: AgentRun? { runs.first { !isWorkerRun($0.runId) } }
@@ -327,6 +343,22 @@ final class AgentRunPresentation: ObservableObject {
 
     func outcome(for run: AgentRun) -> AgentActionOutcome? { actionOutcomes[run.runId] }
     func clearFailure() { failure = nil }
+
+    /// Queue revisions expose admission and settlement transitions. Only active turns need streaming polls.
+    func observeEditingQueue(conversationID: String?) {
+        guard let conversationID, let jobs = editingActivity?.snapshot?.jobs else { return }
+        for job in jobs where job.conversationId == conversationID {
+            let retained = runs.first { $0.runId == job.run.runId }
+            guard retained?.status != job.run.status || retained == nil else { continue }
+            if job.run.status.isActive || job.run.status == .queued { observedRunIDs.insert(job.run.runId) }
+            merge(job.run)
+            if !job.run.status.isActive && job.run.status != .queued,
+               observedRunIDs.contains(job.run.runId) {
+                Task { [weak self] in await self?.loadActionOutcome(for: job.run) }
+            }
+        }
+        ensurePolling()
+    }
 
     func load(conversationID: String) async {
         do {
@@ -465,7 +497,7 @@ final class AgentRunPresentation: ObservableObject {
                     let refreshed = try await self.workbench.agentRun(runId: run.runId)
                     self.merge(refreshed)
                     await self.loadQuestion(for: refreshed)
-                    if !refreshed.status.isActive && refreshed.status != .queued {
+                    if !refreshed.status.isActive {
                         await self.editingActivity?.refresh()
                         await self.loadActionOutcome(for: refreshed)
                         self.runs = try await self.workbench.listAgentRuns(conversationId: refreshed.conversationId)
@@ -494,7 +526,9 @@ final class AgentRunPresentation: ObservableObject {
 
     /// Reads this run's published evidence, including an answer retained after automatic application failed.
     private func loadActionOutcome(for run: AgentRun) async {
-        guard run.status == .completed || run.status == .failed else { return }
+        guard run.status == .completed || run.status == .failed,
+              loadingOutcomeIDs.insert(run.runId).inserted else { return }
+        defer { loadingOutcomeIDs.remove(run.runId) }
         do {
             let action = try await workbench.agentAction(runId: run.runId)
             let proposal = action.intent == .requestEdit

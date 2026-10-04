@@ -130,7 +130,8 @@ impl Workbench {
     }
     /// Admits an explicit action from a posted human comment and the displayed conversation revision.
     /// Returns Preparing/Pending after freezing its input; owned source capture continues off-lock.
-    /// Later comments are excluded. An admitted UUID retry returns its original outcome without restart.
+    /// Ordered requests coalesce a waiting session and refresh its authorized context at dispatch.
+    /// Other actions freeze their posted versions; an admitted UUID retry retains its original outcome.
     pub fn begin_agent_action(
         &self,
         conversation_id: &str,
@@ -165,14 +166,6 @@ impl Workbench {
                 }
                 return Ok(run);
             }
-        }
-        if intent == AgentActionIntent::RequestEdit {
-            let state = self.state()?;
-            let conversation = crate::conversations::required_conversation(
-                &state.store.connection,
-                conversation_id,
-            )?;
-            scheduling::require_editing_admission(&state.store, &conversation.specification_id)?;
         }
         if intent == AgentActionIntent::RequestEdit
             && self
@@ -313,8 +306,9 @@ impl Workbench {
             })?,
         };
         let frozen = match queued {
-            Some(input) => {
+            Some(mut input) => {
                 scheduling::require_dispatch(&state, run_id)?;
+                input.refresh_queued_session(&state)?;
                 input
             }
             None => capture::freeze(

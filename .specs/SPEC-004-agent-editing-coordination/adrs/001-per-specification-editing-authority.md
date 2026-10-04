@@ -10,7 +10,7 @@ A specification request can update several documents. One application-wide queue
 
 Keep scheduling, immutable job input, context and source settlement in Rust. Give each specification its own selected/effective mode, generation and ordered queue. Keep Parallel sessions as default; activate mode changes after existing queued/provider/review/recovery work settles without restart, and pause restored queues until explicit Resume. Share the existing four-provider capacity across independent eligible specification heads.
 
-Single worker uses an isolated specification-owned context and exact explicitly submitted instructions, selected refinement and checked source/receipt evidence. It does not automatically summarize, receive the whole originating discussion or accept autonomous agent-generated delegations. Personal Ask remains independently bound. Conflict handling and source approval are captured separately, with one scope-limited child turn for opted-in overlap.
+Single worker uses an isolated specification-owned context and exact explicitly submitted instructions, selected refinement and checked source/receipt evidence. New explicitly submitted ordered work receives bounded originating-chat context at dispatch; choosing a mode alone does not submit context. Older admissions retain their frozen scope until explicitly updated. The worker does not automatically summarize or accept autonomous agent-generated delegations. Personal Ask remains independently bound. Conflict handling and source approval are captured separately, with one scope-limited child turn for opted-in overlap.
 
 ## Consequences
 

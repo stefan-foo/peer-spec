@@ -574,7 +574,7 @@ private struct InlineDiscussionTabs: View {
 
     private var tabs: some View {
         ForEach(Array(sessions.enumerated()), id: \.element.id) { index, session in
-            InlineDiscussionTab(session: session, position: index + 1,
+            InlineDiscussionTab(session: session, activity: session.editingActivity, position: index + 1,
                                 count: sessions.count, selected: session.id == selectedID,
                                 selectDiscussion: selectDiscussion)
                 .id(session.id)
@@ -583,7 +583,7 @@ private struct InlineDiscussionTabs: View {
 
     private var measuredTabs: some View {
         ForEach(Array(sessions.enumerated()), id: \.element.id) { index, session in
-            InlineDiscussionTab(session: session, position: index + 1,
+            InlineDiscussionTab(session: session, activity: session.editingActivity, position: index + 1,
                                 count: sessions.count, selected: session.id == selectedID,
                                 selectDiscussion: selectDiscussion)
                 .id(session.id)
@@ -683,6 +683,8 @@ private struct InlineDiscussionFlowLayout: Layout {
 /// Observes its own retained session so unread activity and titles update while another tab is open.
 private struct InlineDiscussionTab: View {
     @ObservedObject var session: ConversationSession
+    @ObservedObject var activity: EditingActivityPresentation
+    @State private var queueObserver = UUID()
     let position: Int
     let count: Int
     let selected: Bool
@@ -700,6 +702,9 @@ private struct InlineDiscussionTab: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: 150, alignment: .leading)
+                if let queuePosition = activity.queuePosition(conversationID: session.saved.conversationId) {
+                    QueuedSessionBadge(position: queuePosition)
+                }
                 if unread {
                     Circle()
                         .fill(Color.accentColor)
@@ -719,9 +724,17 @@ private struct InlineDiscussionTab: View {
         }
         .buttonStyle(.plain)
         .help(label)
-        .accessibilityLabel("\(label), discussion \(position) of \(count)\(unread ? ", unread" : "")")
+        .accessibilityLabel("\(label), discussion \(position) of \(count)\(activity.queuePosition(conversationID: session.saved.conversationId).map { ", Queued, position \($0)" } ?? "")\(unread ? ", unread" : "")")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("inline-discussion-tab-\(session.id)")
+        .onAppear {
+            activity.beginObservingQueue(queueObserver)
+            session.agent.observeEditingQueue(conversationID: session.saved.conversationId)
+        }
+        .onDisappear { activity.endObservingQueue(queueObserver) }
+        .onChange(of: activity.snapshot?.revision) { _, _ in
+            session.agent.observeEditingQueue(conversationID: session.saved.conversationId)
+        }
     }
 }
 

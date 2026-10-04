@@ -587,7 +587,7 @@ fn scheduling_dispatch_captures_predecessor_saved_source_and_waits_for_full_revi
     );
 }
 #[test]
-fn scheduling_single_worker_excludes_origin_history_and_keeps_ask_context_separate() {
+fn scheduling_single_worker_includes_origin_history_and_keeps_ask_context_separate() {
     let fixture = ProposalFixture::new();
     let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
     action_tests::reply(&app, &fixture.conversation_id, "Exact worker instruction");
@@ -595,7 +595,7 @@ fn scheduling_single_worker_excludes_origin_history_and_keeps_ask_context_separa
     let state = app.state().unwrap();
     let frozen = persistence::admission(&state.store.connection, &job.run_id).unwrap();
     let value = serde_json::to_value(&frozen).unwrap();
-    assert_eq!(value["manifest"]["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(value["manifest"]["messages"].as_array().unwrap().len(), 2);
     assert_eq!(frozen.instruction().unwrap(), "Exact worker instruction");
     let context = worker_context(&state, &job.run_id, &frozen.configuration)
         .unwrap()
@@ -1687,6 +1687,763 @@ fn scheduling_run_now_paused_cancellation_and_recovery_settle_without_replay() {
             !cancelled
         );
     }
+}
+
+#[test]
+fn scheduling_session_update_preserves_order_history_dependencies_and_latest_authority() {
+    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
+        let fixture = ProposalFixture::new();
+        let app = restart_in_mode(&fixture, mode);
+        let first = enqueue(&app, &fixture.conversation_id, None);
+        let other = new_conversation(&app, &fixture.specification_id, "Other queued session");
+        let second = enqueue(&app, &other, Some(&first.run_id));
+        app.scheduling.stop_and_join().unwrap();
+        let db = fixture.database();
+        let original: String = db
+            .query_row(
+                "SELECT input FROM agent_admissions WHERE run_id=?1",
+                [&first.run_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        action_tests::reply(
+            &app,
+            &fixture.conversation_id,
+            "Update this waiting session in place",
+        );
+        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
+            automatically_apply: true,
+        })
+        .unwrap();
+        let revision = app
+            .editing_queue_revision(&fixture.specification_id)
+            .unwrap();
+        let latest = enqueue(&app, &fixture.conversation_id, None);
+        app.scheduling.stop_and_join().unwrap();
+        assert!(
+            app.editing_queue_revision(&fixture.specification_id)
+                .unwrap()
+                > revision
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT ordinal FROM editing_jobs WHERE id=?1",
+                [&latest.run_id],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT ordinal FROM editing_jobs WHERE id=?1",
+                [&second.run_id],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            2
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT COUNT(*) FROM editing_jobs WHERE conversation_id=?1 AND state='Queued'",
+                [&fixture.conversation_id],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT requires_job_id FROM editing_jobs WHERE id=?1",
+                [&second.run_id],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            latest.run_id
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT input FROM agent_admissions WHERE run_id=?1",
+                [&first.run_id],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            original
+        );
+        assert_eq!(
+            app.agent_run(&first.run_id).unwrap().status,
+            AgentRunStatus::Stopped
+        );
+        let frozen = persistence::admission(&db, &latest.run_id).unwrap();
+        assert!(frozen.identity().automatically_apply_edits);
+        assert_eq!(
+            frozen.instruction().unwrap(),
+            "Update this waiting session in place"
+        );
+        let trigger = app.agent_action(&latest.run_id).unwrap();
+        assert_eq!(
+            app.enqueue_editing_action(
+                &fixture.conversation_id,
+                &latest.run_id,
+                latest.captured_message_version,
+                &trigger.trigger_message_id,
+                None,
+                None
+            )
+            .unwrap()
+            .run_id,
+            latest.run_id
+        );
+        // A freshness poll must remain usable even when historical input requires recovery.
+        db.execute(
+            "UPDATE agent_admissions SET input='corrupt retained history' WHERE run_id=?1",
+            [&first.run_id],
+        )
+        .unwrap();
+        let stable = app
+            .editing_queue_revision(&fixture.specification_id)
+            .unwrap();
+        let changes = app.state().unwrap().store.connection.total_changes();
+        for _ in 0..3 {
+            assert_eq!(
+                app.editing_queue_revision(&fixture.specification_id)
+                    .unwrap(),
+                stable
+            );
+        }
+        assert_eq!(
+            app.state().unwrap().store.connection.total_changes(),
+            changes
+        );
+        db.execute(
+            "UPDATE agent_admissions SET input=?2 WHERE run_id=?1",
+            params![first.run_id, original],
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_frozen_authority() {
+    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
+        let fixture = ProposalFixture::new();
+        let app = restart_in_mode(&fixture, mode);
+        let job = enqueue(&app, &fixture.conversation_id, None);
+        app.scheduling.stop_and_join().unwrap();
+        let db = fixture.database();
+        let original: String = db
+            .query_row(
+                "SELECT input FROM agent_admissions WHERE run_id=?1",
+                [&job.run_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        action_tests::reply(
+            &app,
+            &fixture.conversation_id,
+            "Explain the cancellation plan before editing",
+        );
+        let trigger = app
+            .latest_human_message(&fixture.conversation_id)
+            .unwrap()
+            .unwrap();
+        let ask = app
+            .begin_agent_action(
+                &fixture.conversation_id,
+                &uuid::Uuid::new_v4().to_string(),
+                app.read_conversation(&fixture.conversation_id)
+                    .unwrap()
+                    .message_version,
+                &trigger.id,
+                AgentActionIntent::Answer,
+                None,
+            )
+            .unwrap();
+        assert_ne!(ask.status, AgentRunStatus::Queued);
+        let mut ask = action_tests::await_terminal(&app, &ask.run_id);
+        ask.status = AgentRunStatus::Running;
+        persistence::save(&db, &ask).unwrap();
+        output::commit(
+            &app.state().unwrap(),
+            &ask,
+            &output::CompletedOutput::parse(
+                r#"{"answer":"Ask answer: cancellation keeps verified history","proposal":null}"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        action_tests::reply(
+            &app,
+            &fixture.conversation_id,
+            "Comment: keep the original title",
+        );
+        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
+            automatically_apply: true,
+        })
+        .unwrap();
+        let version = app
+            .read_conversation(&fixture.conversation_id)
+            .unwrap()
+            .message_version;
+        unpause_without_dispatch(&app, &fixture.specification_id);
+        app.dispatch_editing_head(&fixture.specification_id)
+            .unwrap();
+        let dispatched = action_tests::await_terminal(&app, &job.run_id);
+        assert!(matches!(
+            dispatched.capture,
+            AgentCaptureState::Ready { .. }
+        ));
+        let text: String = db
+            .query_row(
+                "SELECT manifest FROM agent_captures WHERE run_id=?1",
+                [&job.run_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let manifest: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(manifest["message_version"], version);
+        assert_eq!(
+            dispatched.captured_message_version,
+            job.captured_message_version
+        );
+        assert_eq!(manifest["automatically_apply_edits"], false);
+        assert!(text.contains("Ask answer: cancellation keeps verified history"));
+        assert!(text.contains("Comment: keep the original title"));
+        assert_eq!(
+            db.query_row(
+                "SELECT input FROM agent_admissions WHERE run_id=?1",
+                [&job.run_id],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            original
+        );
+        // Worker reuse includes unseen Ask answers, retaining the exact admission's authority.
+        let mut input = persistence::admission(&db, &job.run_id).unwrap();
+        input.refresh_queued_session(&app.state().unwrap()).unwrap();
+        let capture = capture::build(
+            &fixture.root.join("state"),
+            &uuid::Uuid::new_v4().to_string(),
+            input,
+            &Cancellation::new(),
+            &|| Ok(()),
+        )
+        .unwrap();
+        capture
+            .write_turn_context(&serde_json::json!([]), true)
+            .unwrap();
+        assert!(
+            std::fs::read_to_string(capture.directory.join("turn-context.json"))
+                .unwrap()
+                .contains("Ask answer: cancellation keeps verified history")
+        );
+        assert!(
+            capture.additional_context().unwrap()["peerspec_action"]["value"]
+                .as_str()
+                .unwrap()
+                .contains("pending editing requests together")
+        );
+    }
+}
+
+#[test]
+fn scheduling_session_pending_mode_allows_waiting_chat_updates_and_personal_ask_only() {
+    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
+        let fixture = ProposalFixture::new();
+        let app = restart_in_mode(&fixture, mode);
+        let old = enqueue(&app, &fixture.conversation_id, None);
+        app.scheduling.stop_and_join().unwrap();
+        let a = app.editing_activity(&fixture.specification_id).unwrap();
+        app.select_editing_mode(
+            &fixture.specification_id,
+            EditingMode::ParallelSessions,
+            a.revision,
+        )
+        .unwrap();
+        action_tests::reply(
+            &app,
+            &fixture.conversation_id,
+            "Update existing waiting session during mode change",
+        );
+        let trigger = app
+            .latest_human_message(&fixture.conversation_id)
+            .unwrap()
+            .unwrap();
+        let version = app
+            .read_conversation(&fixture.conversation_id)
+            .unwrap()
+            .message_version;
+        let updated = app
+            .begin_agent_action(
+                &fixture.conversation_id,
+                &uuid::Uuid::new_v4().to_string(),
+                version,
+                &trigger.id,
+                AgentActionIntent::RequestEdit,
+                None,
+            )
+            .unwrap();
+        app.scheduling.stop_and_join().unwrap();
+        assert_eq!(updated.status, AgentRunStatus::Queued);
+        assert_eq!(
+            app.agent_run(&old.run_id).unwrap().status,
+            AgentRunStatus::Stopped
+        );
+        let chat = new_conversation(
+            &app,
+            &fixture.specification_id,
+            "Do not extend the old queue with a new session",
+        );
+        assert!(
+            app.enqueue_editing_action(
+                &chat,
+                &uuid::Uuid::new_v4().to_string(),
+                app.read_conversation(&chat).unwrap().message_version,
+                &app.latest_human_message(&chat).unwrap().unwrap().id,
+                None,
+                None
+            )
+            .is_err()
+        );
+        let ask = app
+            .begin_agent_action(
+                &fixture.conversation_id,
+                &uuid::Uuid::new_v4().to_string(),
+                version,
+                &trigger.id,
+                AgentActionIntent::Answer,
+                None,
+            )
+            .unwrap();
+        assert_ne!(ask.status, AgentRunStatus::Queued);
+        action_tests::await_terminal(&app, &ask.run_id);
+        let a = app.editing_activity(&fixture.specification_id).unwrap();
+        assert!(a.mode_change_pending);
+        assert_eq!(a.effective_mode, mode);
+        assert_eq!(
+            a.jobs
+                .iter()
+                .filter(|j| j.state == EditingJobState::Queued)
+                .count(),
+            1
+        );
+    }
+}
+
+fn duplicate_legacy_session(
+    fixture: &ProposalFixture,
+    old: &AgentRun,
+    ordinal: i64,
+    requires: Option<&str>,
+) -> AgentRun {
+    let db = fixture.database();
+    let mut run = old.clone();
+    run.run_id = uuid::Uuid::new_v4().to_string();
+    db.execute(
+        "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
+        params![
+            run.run_id,
+            run.conversation_id,
+            serde_json::to_string(&run).unwrap()
+        ],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO agent_admissions SELECT ?1,input,digest FROM agent_admissions WHERE run_id=?2",
+        params![run.run_id, old.run_id],
+    )
+    .unwrap();
+    db.execute("INSERT INTO editing_jobs(id,specification_id,conversation_id,mode,generation,ordinal,input,digest,requires_job_id) SELECT ?1,specification_id,conversation_id,mode,generation,?2,input,digest,?3 FROM editing_jobs WHERE id=?4",params![run.run_id,ordinal,requires,old.run_id]).unwrap();
+    run
+}
+
+#[test]
+fn scheduling_session_legacy_dependencies_combine_only_without_inversion_or_lost_prerequisites() {
+    for conflict in [false, true] {
+        let fixture = ProposalFixture::new();
+        let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+        let first = enqueue(&app, &fixture.conversation_id, None);
+        let other = new_conversation(
+            &app,
+            &fixture.specification_id,
+            "External prerequisite between legacy session rows",
+        );
+        let external = enqueue(&app, &other, None);
+        app.scheduling.stop_and_join().unwrap();
+        let later = duplicate_legacy_session(
+            &fixture,
+            &first,
+            3,
+            Some(if conflict {
+                &external.run_id
+            } else {
+                &first.run_id
+            }),
+        );
+        let dependent = new_conversation(
+            &app,
+            &fixture.specification_id,
+            "Dependent on the legacy second row",
+        );
+        let dependent = enqueue(&app, &dependent, Some(&later.run_id));
+        app.scheduling.stop_and_join().unwrap();
+        action_tests::reply(
+            &app,
+            &fixture.conversation_id,
+            "Consolidate the waiting session",
+        );
+        let trigger = app
+            .latest_human_message(&fixture.conversation_id)
+            .unwrap()
+            .unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let result = app.enqueue_editing_action(
+            &fixture.conversation_id,
+            &id,
+            app.read_conversation(&fixture.conversation_id)
+                .unwrap()
+                .message_version,
+            &trigger.id,
+            None,
+            None,
+        );
+        let db = fixture.database();
+        if conflict {
+            assert!(matches!(result, Err(WorkbenchError::Conflict(_))));
+            assert_eq!(
+                db.query_row(
+                    "SELECT COUNT(*) FROM editing_jobs WHERE conversation_id=?1 AND state='Queued'",
+                    [&fixture.conversation_id],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                2
+            );
+            assert!(persistence::load(&db, &id).unwrap().is_none());
+        } else {
+            let run = result.unwrap();
+            app.scheduling.stop_and_join().unwrap();
+            assert_eq!(
+                db.query_row(
+                    "SELECT ordinal FROM editing_jobs WHERE id=?1",
+                    [&run.run_id],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                1
+            );
+            assert_eq!(
+                db.query_row(
+                    "SELECT requires_job_id FROM editing_jobs WHERE id=?1",
+                    [&dependent.run_id],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+                run.run_id
+            );
+            assert_eq!(
+                app.agent_run(&later.run_id).unwrap().status,
+                AgentRunStatus::Stopped
+            );
+        }
+    }
+}
+
+#[test]
+fn scheduling_session_run_now_keeps_updated_admission_and_refreshes_only_authorized_context() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let old = enqueue(&app, &fixture.conversation_id, None);
+    action_tests::reply(
+        &app,
+        &fixture.conversation_id,
+        "Latest explicit editing instruction",
+    );
+    let updated = enqueue(&app, &fixture.conversation_id, None);
+    app.scheduling.stop_and_join().unwrap();
+    let db = fixture.database();
+    let frozen: String = db
+        .query_row(
+            "SELECT input FROM agent_admissions WHERE run_id=?1",
+            [&updated.run_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    action_tests::reply(
+        &app,
+        &fixture.conversation_id,
+        "Later comment: preserve source history",
+    );
+    assert!(app.run_queued_edit_now(&old.run_id, 0).is_err());
+    app.run_queued_edit_now(&updated.run_id, 0).unwrap();
+    let final_run = action_tests::await_terminal(&app, &updated.run_id);
+    assert_eq!(
+        app.run_queued_edit_now(&updated.run_id, 0).unwrap().run_id,
+        final_run.run_id
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT input FROM agent_admissions WHERE run_id=?1",
+            [&updated.run_id],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        frozen
+    );
+    assert!(
+        db.query_row(
+            "SELECT manifest FROM agent_captures WHERE run_id=?1",
+            [&updated.run_id],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap()
+        .contains("Later comment: preserve source history")
+    );
+}
+
+#[test]
+fn scheduling_session_legacy_admissions_keep_frozen_scope_until_explicit_update() {
+    for update in [false, true] {
+        let fixture = ProposalFixture::new();
+        let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
+        action_tests::reply(&app, &fixture.conversation_id, "Legacy worker instruction");
+        let old = enqueue(&app, &fixture.conversation_id, None);
+        app.scheduling.stop_and_join().unwrap();
+        let db = fixture.database();
+        let raw: String = db
+            .query_row(
+                "SELECT input FROM agent_admissions WHERE run_id=?1",
+                [&old.run_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let mut legacy: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let action = app.agent_action(&old.run_id).unwrap();
+        let manifest = legacy["manifest"].as_object_mut().unwrap();
+        manifest.remove("queued_session_context");
+        manifest.remove("requested_queue_dependency");
+        manifest["messages"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|m| m["id"] == action.trigger_message_id);
+        let bytes = serde_json::to_string(&legacy).unwrap();
+        let digest = crate::files::digest(bytes.as_bytes());
+        db.execute(
+            "UPDATE agent_admissions SET input=?2,digest=?3 WHERE run_id=?1",
+            params![old.run_id, bytes, digest],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE editing_jobs SET input=?2,digest=?3 WHERE id=?1",
+            params![old.run_id, bytes, digest],
+        )
+        .unwrap();
+        action_tests::reply(
+            &app,
+            &fixture.conversation_id,
+            "Later session context explicitly authorized only by update",
+        );
+        let dispatched = if update {
+            let latest = enqueue(&app, &fixture.conversation_id, None);
+            app.scheduling.stop_and_join().unwrap();
+            latest
+        } else {
+            old.clone()
+        };
+        unpause_without_dispatch(&app, &fixture.specification_id);
+        app.dispatch_editing_head(&fixture.specification_id)
+            .unwrap();
+        action_tests::await_terminal(&app, &dispatched.run_id);
+        let captured: String = db
+            .query_row(
+                "SELECT manifest FROM agent_captures WHERE run_id=?1",
+                [&dispatched.run_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            captured.contains("Later session context explicitly authorized only by update"),
+            update
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT input FROM agent_admissions WHERE run_id=?1",
+                [&old.run_id],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn scheduling_session_revision_tracks_paused_terminal_provider_transition_atomically_once() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let mut run = enqueue(&app, &fixture.conversation_id, None);
+    app.scheduling.stop_and_join().unwrap();
+    let db = fixture.database();
+    let initial = app
+        .editing_queue_revision(&fixture.specification_id)
+        .unwrap();
+    run.status = AgentRunStatus::Preparing;
+    persistence::save(&db, &run).unwrap();
+    run.status = AgentRunStatus::Running;
+    run.provisional_text = "Partial provider text".into();
+    persistence::save(&db, &run).unwrap();
+    assert_eq!(
+        app.editing_queue_revision(&fixture.specification_id)
+            .unwrap(),
+        initial
+    );
+    run.status = AgentRunStatus::Failed;
+    persistence::save(&db, &run).unwrap();
+    assert_eq!(
+        app.editing_queue_revision(&fixture.specification_id)
+            .unwrap(),
+        initial + 1
+    );
+    persistence::save(&db, &run).unwrap();
+    assert_eq!(
+        app.editing_queue_revision(&fixture.specification_id)
+            .unwrap(),
+        initial + 1
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT state FROM editing_jobs WHERE id=?1",
+            [&run.run_id],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "Queued"
+    );
+    assert!(
+        app.editing_activity(&fixture.specification_id)
+            .unwrap()
+            .paused
+    );
+    run.status = AgentRunStatus::Running;
+    persistence::save(&db, &run).unwrap();
+    db.execute_batch("CREATE TRIGGER fail_terminal_snapshot BEFORE UPDATE ON agent_runs BEGIN SELECT RAISE(ABORT,'Injected terminal snapshot failure'); END;").unwrap();
+    run.status = AgentRunStatus::Stopped;
+    assert!(persistence::save(&db, &run).is_err());
+    assert_eq!(
+        app.editing_queue_revision(&fixture.specification_id)
+            .unwrap(),
+        initial + 1
+    );
+    assert_eq!(
+        app.agent_run(&run.run_id).unwrap().status,
+        AgentRunStatus::Running
+    );
+}
+
+#[test]
+fn scheduling_session_dispatch_bounds_and_stale_versions_preserve_waiting_authority() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let job = enqueue(&app, &fixture.conversation_id, None);
+    app.scheduling.stop_and_join().unwrap();
+    action_tests::reply(
+        &app,
+        &fixture.conversation_id,
+        "Late context keeps its posted version",
+    );
+    let trigger = app
+        .latest_human_message(&fixture.conversation_id)
+        .unwrap()
+        .unwrap();
+    assert!(
+        app.enqueue_editing_action(
+            &fixture.conversation_id,
+            &uuid::Uuid::new_v4().to_string(),
+            job.captured_message_version,
+            &trigger.id,
+            None,
+            None
+        )
+        .is_err()
+    );
+    let db = fixture.database();
+    let input: String = db
+        .query_row(
+            "SELECT input FROM agent_admissions WHERE run_id=?1",
+            [&job.run_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let revision = app
+        .editing_queue_revision(&fixture.specification_id)
+        .unwrap();
+    db.execute(
+        "UPDATE message_versions SET body=?2 WHERE message_id=?1",
+        params![trigger.id, "x".repeat(8 * 1024 * 1024 + 1)],
+    )
+    .unwrap();
+    assert!(
+        matches!(app.run_queued_edit_now(&job.run_id,0),Err(WorkbenchError::InvalidInput(message)) if message.contains("8 MiB"))
+    );
+    assert_eq!(
+        app.editing_queue_revision(&fixture.specification_id)
+            .unwrap(),
+        revision
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT mode,state,version FROM editing_jobs WHERE id=?1",
+            [&job.run_id],
+            |r| Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?
+            ))
+        )
+        .unwrap(),
+        ("SequentialSessions".into(), "Queued".into(), 0)
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT input FROM agent_admissions WHERE run_id=?1",
+            [&job.run_id],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        input
+    );
+    assert!(
+        !fixture
+            .root
+            .join("state/agent-runs")
+            .join(&job.run_id)
+            .exists()
+    );
+    db.execute("UPDATE message_versions SET body='Late context keeps its posted version' WHERE message_id=?1",[&trigger.id]).unwrap();
+    let new_id = uuid::Uuid::new_v4().to_string();
+    let revised = app
+        .revise_queued_edit(
+            &job.run_id,
+            0,
+            revision,
+            &new_id,
+            "Explicit Activity revision",
+            None,
+        )
+        .unwrap();
+    let latest = revised.jobs.iter().find(|j| j.job_id == new_id).unwrap();
+    assert_eq!(latest.instruction, "Explicit Activity revision");
+    app.run_queued_edit_now(&new_id, 0).unwrap();
+    action_tests::await_terminal(&app, &new_id);
+    let captured: String = db
+        .query_row(
+            "SELECT manifest FROM agent_captures WHERE run_id=?1",
+            [&new_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(captured.contains("Late context keeps its posted version"));
+    assert!(captured.contains("Explicit Activity revision"));
 }
 
 #[test]
