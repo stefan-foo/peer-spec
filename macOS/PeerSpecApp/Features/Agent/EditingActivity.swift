@@ -32,6 +32,9 @@ final class EditingActivityPresentation: ObservableObject {
     @Published var selection: String?
     @Published var models: [AgentModel] = []
     private var pollTask: Task<Void, Never>?
+    private var queuePollTask: Task<Void, Never>?
+    private var queueObservers: Set<UUID> = []
+    private var refreshTask: Task<Void, Never>?
     @Published var isPresented = false {
         didSet {
             if !isPresented { pollTask?.cancel() }
@@ -54,7 +57,35 @@ final class EditingActivityPresentation: ObservableObject {
         self.workbench = workbench
         self.specificationID = specificationID
     }
-    deinit { pollTask?.cancel() }
+    deinit { pollTask?.cancel(); queuePollTask?.cancel(); refreshTask?.cancel() }
+
+    /// Returns the waiting admission for this chat; superseded history never occupies a position.
+    func queuedJob(conversationID: String?) -> EditingJob? {
+        guard let conversationID else { return nil }
+        return orderedQueuedJobs.first { $0.conversationId == conversationID }
+    }
+
+    /// Uses the same one-based order as Activity, including explicitly paused waiting sessions.
+    func queuePosition(conversationID: String?) -> UInt64? {
+        guard let conversationID,
+              let index = orderedQueuedJobs.firstIndex(where: { $0.conversationId == conversationID }) else { return nil }
+        return UInt64(index + 1)
+    }
+
+    private var orderedQueuedJobs: [EditingJob] {
+        (snapshot?.jobs ?? []).filter { $0.state == .queued && $0.mode != .parallelSessions }
+    }
+
+    /// Mounted composers and session rows share one read-only specification observation lifetime.
+    func beginObservingQueue(_ observer: UUID) {
+        queueObservers.insert(observer)
+        ensureQueuePolling()
+    }
+
+    func endObservingQueue(_ observer: UUID) {
+        queueObservers.remove(observer)
+        if queueObservers.isEmpty { queuePollTask?.cancel() }
+    }
 
     /// Reuses one native popover across SwiftUI toolbar replacements; unmounted buttons cannot take ownership.
     fileprivate func attach(_ button: NSButton) {
@@ -71,13 +102,52 @@ final class EditingActivityPresentation: ObservableObject {
     }
 
     func refresh() async {
+        if let refreshTask { await refreshTask.value; return }
+        let task = Task<Void, Never> { [weak self] in
+            guard let self else { return }
+            await refreshSnapshot()
+        }
+        refreshTask = task
+        await task.value
+        refreshTask = nil
+    }
+
+    private func refreshSnapshot() async {
         do {
             snapshot = try await workbench.editingActivity(specificationId: specificationID)
             failure = nil
             if isVisible { await refreshQuestions() }
             ensurePolling()
+            ensureQueuePolling()
         }
         catch { failure = WorkbenchErrorPresentation.describe(error) }
+    }
+
+    private var hasChangingQueue: Bool {
+        snapshot.map { $0.modeChangePending || $0.jobs.contains { $0.state == .queued || $0.run.status.isActive } } ?? false
+    }
+
+    private func ensureQueuePolling() {
+        guard queuePollTask == nil, !queueObservers.isEmpty, hasChangingQueue else { return }
+        queuePollTask = Task { [weak self] in
+            defer {
+                self?.queuePollTask = nil
+                if Task.isCancelled { self?.ensureQueuePolling() }
+            }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self, !queueObservers.isEmpty, hasChangingQueue else { return }
+                // The open dropdown already owns a full refresh. Hidden queues read one indexed scalar.
+                guard !isVisible || pollTask == nil || pollTask?.isCancelled == true else { continue }
+                do {
+                    let revision = try await workbench.editingQueueRevision(specificationId: specificationID)
+                    if snapshot?.revision != revision { await refresh() }
+                } catch {
+                    failure = WorkbenchErrorPresentation.describe(error)
+                    return
+                }
+            }
+        }
     }
     private func refreshQuestions() async {
         guard let snapshot else { return }
@@ -266,7 +336,7 @@ final class EditingActivityPresentation: ObservableObject {
         guard let snapshot, !isSaving else { return }
         isSaving = true
         Task { defer { isSaving = false }
-            do { self.snapshot = try await operation(snapshot); failure = nil; ensurePolling(); didSucceed() }
+            do { self.snapshot = try await operation(snapshot); failure = nil; ensurePolling(); ensureQueuePolling(); didSucceed() }
             catch { failure = WorkbenchErrorPresentation.describe(error) }
         }
     }
@@ -296,8 +366,8 @@ struct EditingReceiptView: View {
             HStack {
                 Spacer(minLength: 0)
                 if job.state == .queued, job.mode != .parallelSessions,
-                   let index = view.jobs.filter({ $0.state == .queued && $0.mode != .parallelSessions }).firstIndex(where: { $0.jobId == job.jobId }) {
-                    Text("Queued · Queue position \(index + 1)")
+                   let position = activity.queuePosition(conversationID: conversationID) {
+                    Text("Queued · Queue position \(position)")
                         .font(.caption).foregroundStyle(.secondary)
                         .accessibilityIdentifier("editing-receipt-queue-position")
                 }

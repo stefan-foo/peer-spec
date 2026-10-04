@@ -451,13 +451,13 @@ struct ConversationSessionDriver {
         }
         await settings.saveAutomaticEditApproval(false)
         first.composerMode = .proposeChanges
-        guard first.showsResumeAction else { fatalError("empty Agent must show the play action") }
+        guard !first.showsResumeAction else { fatalError("an empty new Agent chat has no posted input to continue") }
         first.composerMode = .discuss
-        guard first.showsResumeAction else { fatalError("empty Ask must show the play action") }
+        guard !first.showsResumeAction else { fatalError("an empty new Ask chat has no posted input to continue") }
         first.body = "A question"
         guard !first.showsResumeAction else { fatalError("typing must restore the send action") }
         first.body = "  \n"
-        guard first.showsResumeAction else { fatalError("whitespace must not become a submitted message") }
+        guard !first.showsResumeAction else { fatalError("whitespace must not invent a posted input to continue") }
         first.body = ""
         first.composerMode = .note
         guard !first.showsResumeAction else { fatalError("Comment must retain its send action") }
@@ -676,12 +676,15 @@ struct ConversationSessionDriver {
 
     /// Checks the real send control with provider metadata only; mode changes never launch a turn.
     @MainActor
-    private static func checkAgentSendAvailability() async throws {
+    private static func checkAgentSendAvailability(retainUIFixture: Bool = false) async throws {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.regular)
         NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("peer-agent-send-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
+        let base = retainUIFixture
+            ? URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build")
+            : FileManager.default.temporaryDirectory
+        let root = base.appendingPathComponent("peer-agent-send-\(UUID().uuidString)")
+        defer { if !retainUIFixture { try? FileManager.default.removeItem(at: root) } }
         let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path)
         let settings = AgentSettings(workbench: workbench)
         settings.discover()
@@ -883,12 +886,302 @@ struct ConversationSessionDriver {
                 session.activateComposerAction()
                 await session.editingActivity.refresh()
                 guard session.editingActivity.snapshot?.jobs.count == 1 else { fatalError("Empty worker Send must not repeat the previous submission") }
-                try runSQLite(database: database, statement: "DELETE FROM agent_runs WHERE id='\(personalRunID)';")
+                try runSQLite(database: database, statement: "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.status','Completed') WHERE id='\(personalRunID)';")
+                session.composerMode = .discuss
+                session.body = "Another immediate Ask"
+                try await waitUntil { !session.agent.hasActiveRun }
+                guard session.canSubmitComposerMessage, !session.hasComposerActiveRun,
+                      session.editingActivity.queuePosition(conversationID: conversation.id) == 1 else {
+                    fatalError("A newer queued edit must not starve personal Ask completion or its next Send")
+                }
+                try await waitUntil { sendButton()?.value(forKey: "accessibilityEnabled") as? Bool == true }
                 await session.agent.load(conversationID: conversation.id)
             }
             guard await session.prepareToClose() else { fatalError("Agent send fixture must flush its retained draft") }
         }
+        try await checkQueuedSessionComposer(workbench: workbench, root: root, window: window, providerModel: providerModel)
+        if retainUIFixture {
+            let workspace = ConversationWorkspace(workbench: workbench)
+            await workspace.agentSettings.loadConfiguration()
+            workspace.agentSettings.discover()
+            try await waitUntil { !workspace.agentSettings.isDiscovering && workspace.agentSettings.setup != nil }
+            let directory = root.appendingPathComponent("Inline queued chats")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data("# Inline queued chats\n\nThe original passage stays readable while its chats wait for editing.\n".utf8).write(to: directory.appendingPathComponent("README.md"))
+            let spec = try await workbench.openSpecification(path: directory.path)
+            let activity = workspace.agentSettings.editingActivity(for: spec.id)
+            await activity.refresh()
+            guard let initial = activity.snapshot else { fatalError("Missing inline UI fixture") }
+            _ = try await workbench.selectEditingMode(specificationId: spec.id, mode: .sequentialSessions, revision: initial.revision)
+            await activity.refresh()
+            guard let selected = activity.snapshot else { fatalError("Missing inline UI mode") }
+            _ = try await workbench.pauseEditingQueue(specificationId: spec.id, revision: selected.revision)
+            await activity.refresh()
+            let source = try await workbench.readDocument(specificationId: spec.id, relativePath: "README.md")
+            var ids: [String] = []
+            for index in 1...2 {
+                guard let id = await workspace.newDiscussion(snapshot: source, range: NSRange(location: 23, length: 20)),
+                      let session = workspace.sessions[id] else { fatalError("Missing inline queue chat") }
+                session.title = "Queued passage changes \(index)"
+                session.body = "Editing request \(index) for this passage"
+                session.selectModel(providerModel.id)
+                session.selectReasoningEffort(providerModel.defaultReasoningEffort)
+                session.composerMode = .proposeChanges
+                session.activateComposerAction()
+                try await waitUntil { !session.isPosting && !session.isAdmittingAgentAction && !session.hasPendingAgentAction }
+                guard session.failure == nil, session.saved.conversationId != nil else { fatalError("Inline UI queue submission failed") }
+                session.body = "Continue with this chat's queued work"
+                guard await session.prepareToClose() else { fatalError("Inline UI draft must save") }
+                ids.append(id)
+            }
+            let metadata = root.appendingPathComponent("queue-ui.json")
+            try JSONSerialization.data(withJSONObject: ["state": root.appendingPathComponent("state").path,
+                "specification": directory.path, "drafts": ids], options: .prettyPrinted).write(to: metadata)
+            print("NATIVE_QUEUED_CHAT_UI_FIXTURE=\(metadata.path)")
+        }
+        var options = try await workbench.editingOptions()
+        options.defaultMode = .parallelSessions
+        try await workbench.saveEditingOptions(options: options)
+        let directory = root.appendingPathComponent("Paged inline send")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let source = "# Inline Send\n\nA passage for a long discussion.\n"
+        try Data(source.utf8).write(to: directory.appendingPathComponent("README.md"))
+        let specification = try await workbench.openSpecification(path: directory.path)
+        let snapshot = try await workbench.readDocument(specificationId: specification.id, relativePath: "README.md")
+        var draft = try await workbench.startInlineDiscussionDraft(request: InlineDiscussionDraftRequest(
+            specificationId: specification.id, draftId: UUID().uuidString, relativePath: "README.md",
+            expectedRevision: snapshot.revision, startUtf16: 0, endUtf16: 13, kind: .passage))
+        for index in 1...51 {
+            draft = try await workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision,
+                title: "Paged inline Send", body: "Posted context \(index)")
+            _ = try await workbench.submitMessage(draftId: draft.id, draftRevision: draft.revision, submissionId: UUID().uuidString)
+            draft = try await workbench.readDraft(draftId: draft.id)
+        }
+        let paged = ConversationSession(workbench: workbench, draft: draft, agentSettings: settings)
+        settings.modelID = providerModel.id
+        settings.reasoningEffort = providerModel.defaultReasoningEffort
+        await paged.editingActivity.refresh()
+        paged.composerMode = .discuss
+        await paged.loadMessages(after: 0)
+        guard let latest = paged.selectedComment, latest.ordinal == 51,
+              paged.messages.count == 50, !paged.messages.contains(where: { $0.id == latest.id }),
+              paged.canResumeAgentAction, !paged.canAct(on: latest) else {
+            fatalError("Ask must continue a freshly read newest input outside the visible page without enabling off-page row actions")
+        }
+        window.setContentSize(NSSize(width: 480, height: 420))
+        window.contentView = NSHostingView(rootView: AgentComposer(session: paged, settings: settings, agent: paged.agent, compact: true).padding(12))
+        try await waitUntil { sendButton()?.value(forKey: "accessibilityEnabled") as? Bool == true }
+        guard let earlier = paged.messages.first else { fatalError("Missing earlier posted input") }
+        paged.selectComment(messageID: earlier.id)
+        await paged.loadMessages(after: latest.ordinal - 1)
+        guard paged.selectedComment?.id == earlier.id, paged.canResumeAgentAction,
+              !paged.messages.contains(where: { $0.id == earlier.id }) else {
+            fatalError("Paging must preserve an explicit earlier input and keep Ask Send available")
+        }
+        let corrected = try await workbench.correctMessage(messageId: earlier.id, expectedVersion: earlier.version,
+                                                          body: "Corrected earlier posted input")
+        await paged.loadMessages(after: latest.ordinal - 1)
+        guard paged.selectedComment?.id == corrected.id, paged.selectedComment?.version == corrected.version,
+              paged.selectedComment?.body == corrected.body, paged.canResumeAgentAction,
+              paged.pageAfter == latest.ordinal - 1 else {
+            fatalError("Off-page selection must refresh its exact corrected version without changing the displayed page")
+        }
+        settings.modelID = "unavailable-saved-model"
+        guard !paged.canResumeAgentAction, paged.composerSendUnavailableReason?.contains("saved model is unavailable") == true else {
+            fatalError("An unavailable saved chat model must explain why Ask Send is disabled")
+        }
+        try await waitUntil { sendButton()?.value(forKey: "accessibilityEnabled") as? Bool == false }
+        try await waitUntil {
+            composerElements().contains {
+                $0.responds(to: NSSelectorFromString("accessibilityIdentifier"))
+                    && $0.value(forKey: "accessibilityIdentifier") as? String == "composer-send-unavailable"
+            }
+        }
+        settings.modelID = providerModel.id
+        settings.reasoningEffort = "unsupported-reasoning"
+        guard !paged.canResumeAgentAction, paged.composerSendUnavailableReason?.contains("supported reasoning") == true else {
+            fatalError("Unsupported saved reasoning must explain why Ask Send is disabled")
+        }
+        settings.reasoningEffort = providerModel.defaultReasoningEffort
+        try await waitUntil { sendButton()?.value(forKey: "accessibilityEnabled") as? Bool == true }
+        try runSQLite(database: root.appendingPathComponent("state/workbench.sqlite").path,
+                      statement: "UPDATE editing_specs SET selected_mode='SequentialSessions',revision=revision+1 WHERE specification_id='\(specification.id)';")
+        await paged.editingActivity.refresh()
+        paged.body = "Continue"
+        paged.composerMode = .proposeChanges
+        guard !paged.canSubmitComposerMessage,
+              paged.composerSendUnavailableReason?.contains("Switching to Sequential") == true else {
+            fatalError("A pending mode switch must explain the disabled Agent Send beside the draft")
+        }
+        try await waitUntil { sendButton()?.value(forKey: "accessibilityEnabled") as? Bool == false }
+        try await waitUntil {
+            composerElements().contains {
+                $0.responds(to: NSSelectorFromString("accessibilityIdentifier"))
+                    && $0.value(forKey: "accessibilityIdentifier") as? String == "composer-send-show-activity"
+            }
+        }
+        paged.composerMode = .discuss
+        guard paged.canSubmitComposerMessage, paged.composerSendUnavailableReason == nil else {
+            fatalError("Switching the same nonempty pending-mode draft to Ask must enable Send")
+        }
+        try await waitUntil { sendButton()?.value(forKey: "accessibilityEnabled") as? Bool == true }
+        guard paged.agent.latestRun == nil, paged.messages.count == 1, paged.messages[0].id == latest.id else {
+            fatalError("Availability checks must not post input, start a provider or replace the displayed page")
+        }
+        paged.composerMode = .proposeChanges
+        guard await paged.prepareToClose() else { fatalError("Paged Send fixture must retain its draft") }
+        if retainUIFixture {
+            let metadata = root.appendingPathComponent("send-ui.json")
+            try JSONSerialization.data(withJSONObject: ["state": root.appendingPathComponent("state").path,
+                "specification": directory.path, "draft": paged.id], options: .prettyPrinted).write(to: metadata)
+            print("NATIVE_AGENT_SEND_UI_FIXTURE=\(metadata.path)")
+        }
+        print("NATIVE_PAGED_INLINE_ASK_SEND=PASS RETAINED_OFF_PAGE_CORRECTION=PASS VISIBLE_SEND_BLOCK_REASON=PASS PENDING_MODE_ASK_SEND=PASS")
         print("NATIVE_AGENT_SEND_MODES=PASS ONE_STEP_WORKER_SUBMIT=PASS WORKER_MODEL_VALIDATION=PASS NO_IMPLICIT_DELEGATION=PASS PENDING_EDIT_BLOCK=PASS PERSONAL_ASK_PRESERVED=PASS")
+    }
+
+    /// Queued inputs share one chat position in both ordered modes; Ask and save failures retain independent intent.
+    @MainActor
+    private static func checkQueuedSessionComposer(workbench: Workbench, root: URL, window: NSWindow, providerModel: AgentModel) async throws {
+        let workspace = ConversationWorkspace(workbench: workbench)
+        await workspace.agentSettings.loadConfiguration()
+        workspace.agentSettings.discover()
+        try await waitUntil { !workspace.agentSettings.isDiscovering && workspace.agentSettings.setup != nil }
+        for mode in [EditingMode.sequentialSessions, .singleWorker] {
+            let directory = root.appendingPathComponent("Queued chats \(mode.label)")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data("# Queued chats\n\nOriginal source.\n".utf8).write(to: directory.appendingPathComponent("README.md"))
+            let specification = try await workbench.openSpecification(path: directory.path)
+            let activity = workspace.agentSettings.editingActivity(for: specification.id)
+            await activity.refresh()
+            guard let initial = activity.snapshot else { fatalError("Missing session queue fixture") }
+            _ = try await workbench.selectEditingMode(specificationId: specification.id, mode: mode, revision: initial.revision)
+            await activity.refresh()
+            guard let selected = activity.snapshot else { fatalError("Missing selected queue mode") }
+            _ = try await workbench.pauseEditingQueue(specificationId: specification.id, revision: selected.revision)
+            await activity.refresh()
+            var sessions: [ConversationSession] = []
+            for index in 1...2 {
+                guard let id = await workspace.newGlobalDiscussion(specificationID: specification.id),
+                      let session = workspace.sessions[id] else { fatalError("Missing queue chat") }
+                session.title = "Waiting chat \(index)"
+                session.body = "Editing request \(index)"
+                session.selectModel(providerModel.id)
+                session.selectReasoningEffort(providerModel.defaultReasoningEffort)
+                session.composerMode = .proposeChanges
+                guard session.canSubmitComposerMessage else { fatalError("Valid queued Send disabled") }
+                session.activateComposerAction()
+                try await waitUntil { !session.isPosting && !session.isAdmittingAgentAction && !session.hasPendingAgentAction }
+                guard session.saved.conversationId != nil, session.failure == nil else { fatalError("Queue submission failed: \(session.failure ?? "no receipt")") }
+                sessions.append(session)
+            }
+            let first = sessions[0], second = sessions[1]
+            guard let firstConversation = first.saved.conversationId, let secondConversation = second.saved.conversationId else { fatalError("Missing posted queue chats") }
+            await activity.refresh()
+            guard let original = activity.queuedJob(conversationID: firstConversation) else { fatalError("Missing first queued admission") }
+            first.body = "More detail for the same waiting work"
+            first.activateComposerAction()
+            try await waitUntil { !first.isPosting && !first.isAdmittingAgentAction && !first.hasPendingAgentAction }
+            await activity.refresh()
+            guard activity.snapshot?.jobs.filter({ $0.state == .queued }).count == 2,
+                  activity.queuedJob(conversationID: firstConversation)?.jobId != original.jobId,
+                  activity.queuePosition(conversationID: firstConversation) == 1,
+                  activity.queuePosition(conversationID: secondConversation) == 2,
+                  activity.snapshot?.jobs.first(where: { $0.jobId == original.jobId })?.state == .skipped else {
+                fatalError("Later input must update one waiting chat, retain superseded history and preserve queue order")
+            }
+            await workspace.loadDiscussionSummaries(specificationID: specification.id)
+            window.setContentSize(NSSize(width: 1000, height: 620))
+            window.contentView = NSHostingView(rootView: DiscussionNavigator(workspace: workspace, specificationID: specification.id,
+                revealAnchor: nil, requestReattachment: nil).padding(12))
+            try await QueuedSessionBadgeChecks.expectPositions(in: window, queuedRows: [first.id: 1, second.id: 2], rowTitles: [first.id: first.title, second.id: second.title])
+            guard let firstJob = activity.queuedJob(conversationID: firstConversation),
+                  let secondJob = activity.queuedJob(conversationID: secondConversation), let beforeOrder = activity.snapshot else {
+                fatalError("Missing reorder queue state")
+            }
+            // Change authoritative order without opening Activity or calling refresh. Mounted rows
+            // must share one scalar-revision observer and reflect both positions automatically.
+            _ = try await workbench.reorderEditingQueue(specificationId: specification.id, revision: beforeOrder.revision,
+                                                       jobIds: [secondJob.jobId, firstJob.jobId])
+            try await QueuedSessionBadgeChecks.expectPositions(in: window, queuedRows: [first.id: 2, second.id: 1], rowTitles: [first.id: first.title, second.id: second.title])
+            if let content = window.contentView, let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+                content.cacheDisplay(in: content.bounds, to: bitmap)
+                guard let png = bitmap.representation(using: .png, properties: [:]) else { fatalError("Queue fixture PNG unavailable") }
+                try png.write(to: root.appendingPathComponent("queued-chats-\(mode == .singleWorker ? "worker" : "sequential").png"))
+            } else { fatalError("Queue fixture snapshot unavailable") }
+
+            // A failed pre-post save has no committed submission identity and must release the captured mode.
+            guard let failedID = await workspace.newGlobalDiscussion(specificationID: specification.id),
+                  let failed = workspace.sessions[failedID] else { fatalError("Missing failed-save chat") }
+            _ = try await workbench.saveDraft(draftId: failed.id, expectedRevision: failed.saved.revision,
+                                              title: "Externally saved fixture", body: "Server draft")
+            failed.title = "Failed save chat"
+            failed.body = "Retained local draft"
+            failed.selectModel(providerModel.id)
+            failed.selectReasoningEffort(providerModel.defaultReasoningEffort)
+            failed.composerMode = .proposeChanges
+            failed.activateComposerAction()
+            try await waitUntil { !failed.isPosting && !failed.isSaving }
+            guard failed.failure != nil, failed.saved.conversationId == nil, failed.body == "Retained local draft" else {
+                fatalError("A failed save must retain unposted input")
+            }
+            failed.composerMode = .discuss
+            guard failed.canSubmitComposerMessage else { fatalError("A failed pre-post Agent save must not freeze Ask into Agent") }
+            guard let beforeSwitch = activity.snapshot else { fatalError("Missing pending queue snapshot") }
+            let nextMode: EditingMode = mode == .singleWorker ? .sequentialSessions : .singleWorker
+            _ = try await workbench.selectEditingMode(specificationId: specification.id, mode: nextMode, revision: beforeSwitch.revision)
+            await activity.refresh()
+            guard activity.snapshot?.modeChangePending == true, failed.canSubmitComposerMessage,
+                  failed.composerSendUnavailableReason == nil else { fatalError("Failed-save Ask must remain sendable while switching mode") }
+
+            first.body = "A correction while this chat waits"
+            first.composerMode = .discuss
+            guard first.canSubmitComposerMessage, first.composerSendUnavailableReason == nil else { fatalError("Ask must remain immediate for a queued chat") }
+            first.composerMode = .proposeChanges
+            guard first.canSubmitComposerMessage, first.composerSendUnavailableReason == nil else { fatalError("A pending switch must allow updates to existing waiting work") }
+            first.activateComposerAction()
+            try await waitUntil { !first.isPosting && !first.isAdmittingAgentAction && !first.hasPendingAgentAction }
+            await activity.refresh()
+            guard activity.queuedJob(conversationID: firstConversation)?.instruction == "A correction while this chat waits",
+                  activity.queuePosition(conversationID: firstConversation) == 2,
+                  activity.snapshot?.effectiveMode == mode, activity.snapshot?.jobs.filter({ $0.state == .queued }).count == 2 else {
+                fatalError("Existing waiting-chat updates must retain effective mode and position")
+            }
+            first.composerMode = .discuss
+            first.body = "Another Ask without waiting"
+            guard let freshID = await workspace.newGlobalDiscussion(specificationID: specification.id),
+                  let fresh = workspace.sessions[freshID] else { fatalError("Missing new chat for pending-mode refusal") }
+            fresh.title = "Pending new chat"
+            fresh.body = "First editing request"
+            fresh.selectModel(providerModel.id)
+            fresh.selectReasoningEffort(providerModel.defaultReasoningEffort)
+            fresh.composerMode = .proposeChanges
+            guard !fresh.canSubmitComposerMessage, fresh.composerSendUnavailableReason?.contains("Switching to") == true else { fatalError("New chat must not bypass pending editing mode") }
+            fresh.composerMode = .discuss
+            guard fresh.canSubmitComposerMessage else { fatalError("A new Ask must remain immediate during mode switching") }
+
+            guard let waitingSecond = activity.queuedJob(conversationID: secondConversation) else { fatalError("Missing waiting second chat") }
+            try await workbench.cancelQueuedEdit(jobId: waitingSecond.jobId, version: waitingSecond.version)
+            try await QueuedSessionBadgeChecks.expectPositions(in: window, queuedRows: [first.id: 1], unqueuedRows: [second.id, fresh.id, failed.id], rowTitles: [first.id: first.title, second.id: second.title, fresh.id: fresh.title, failed.id: failed.title])
+            guard let fastJob = activity.queuedJob(conversationID: firstConversation) else { fatalError("Missing fast completion queue fixture") }
+            var completionCount = 0
+            let didComplete = first.agent.didComplete
+            first.agent.didComplete = { run, outcome in completionCount += 1; didComplete?(run, outcome) }
+            // Simulate a terminal snapshot between shared revision reads. Its immutable admission
+            // is real; this starts no provider and verifies presentation, not source settlement.
+            try runSQLite(database: root.appendingPathComponent("state/workbench.sqlite").path, statement:
+                "BEGIN; UPDATE agent_runs SET snapshot=json_set(snapshot,'$.status','Completed') WHERE id='\(fastJob.jobId)'; UPDATE editing_jobs SET state='NoChanges',version=version+1 WHERE id='\(fastJob.jobId)'; UPDATE editing_specs SET revision=revision+1 WHERE specification_id='\(specification.id)'; COMMIT;")
+            try await QueuedSessionBadgeChecks.expectPositions(in: window, queuedRows: [:], unqueuedRows: [first.id, second.id], rowTitles: [first.id: first.title, second.id: second.title])
+            try await waitUntil { first.agent.outcome(for: fastJob.run) != nil && completionCount == 1 }
+            first.agent.observeEditingQueue(conversationID: firstConversation)
+            guard completionCount == 1 else { fatalError("A fast queued completion must reconcile its outcome and notification exactly once") }
+            guard first.agent.runs.allSatisfy({ !$0.status.isActive }), second.agent.runs.allSatisfy({ !$0.status.isActive }) else {
+                fatalError("Queue display and waiting submissions must not start a provider")
+            }
+            guard !(await failed.prepareToClose()), failed.body == "Retained local draft" else { fatalError("An unresolved save must preserve input and reject close") }
+            for session in [first, second, fresh] { guard await session.prepareToClose() else { fatalError("Queue session must save on close") } }
+        }
+        print("NATIVE_CHAT_QUEUE_COALESCING=PASS QUEUE_BADGE_REORDER=PASS QUEUE_BADGE_CANCEL=PASS QUEUED_ASK_IMMEDIATE=PASS PENDING_CHAT_UPDATE=PASS FAILED_SAVE_ASK_SEND=PASS FAST_QUEUE_COMPLETION=PASS")
     }
 
     /// New composers inherit the last changed mode even before autosave or after an empty composer closes.
@@ -1135,6 +1428,10 @@ struct ConversationSessionDriver {
 
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.contains("--agent-send-ui-fixture") {
+            try await checkAgentSendAvailability(retainUIFixture: true)
+            return
+        }
         if CommandLine.arguments.contains("--quit-lifecycle-only") {
             try await checkQuitLifecycle()
             return

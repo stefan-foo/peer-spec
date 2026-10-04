@@ -181,6 +181,15 @@ pub(super) fn save(connection: &Connection, run: &AgentRun) -> Result<(), Workbe
     } else {
         None
     };
+    if !run.status.is_active() && run.status != AgentRunStatus::Queued {
+        // Shared queue observers must see terminal providers even while dispatch is paused.
+        // Only the actual active-to-terminal transition advances freshness; source settlement
+        // remains the dispatcher's responsibility and unchanged terminal saves are idempotent.
+        connection.execute(
+            "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?2 AND EXISTS(SELECT 1 FROM editing_jobs j WHERE j.id IN(?1,(SELECT origin_run_id FROM agent_reconciliation_requests WHERE run_id=?1)) AND j.mode!='ParallelSessions') AND EXISTS(SELECT 1 FROM agent_runs WHERE id=?1 AND json_extract(snapshot,'$.status') IN('Preparing','Running','WaitingForAnswers','Applying'))",
+            params![run.run_id,run.specification_id],
+        )?;
+    }
     connection.execute(
         "UPDATE agent_runs SET snapshot=?2 WHERE id=?1",
         params![run.run_id, serde_json::to_string(run)?],

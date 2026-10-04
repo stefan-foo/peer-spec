@@ -43,6 +43,14 @@ impl Workbench {
         };
         self.editing_activity(&spec)
     }
+    /// Cheap read-only queue freshness; stable polling never reconstructs history or writes state.
+    pub fn editing_queue_revision(&self, id: &str) -> Result<i64, WorkbenchError> {
+        Ok(self.state()?.store.connection.query_row(
+            "SELECT revision FROM editing_specs WHERE specification_id=?1",
+            [id],
+            |row| row.get(0),
+        )?)
+    }
     /// Read-only receipt refresh cannot resume a queue or launch any provider.
     pub fn editing_activity(&self, id: &str) -> Result<EditingActivity, WorkbenchError> {
         let state = self.state()?;
@@ -114,7 +122,8 @@ impl Workbench {
                     || run.captured_message_version != message_version
                     || identity.action.trigger_message_id != trigger_id
                     || identity.selected_refinement_proposal_id.as_deref() != refinement
-                    || dependency.as_deref() != requires
+                    || !persistence::admission(&tx, run_id)?
+                        .matches_queue_dependency(requires, dependency.as_deref())
                 {
                     return Err(stale());
                 }
@@ -123,7 +132,6 @@ impl Workbench {
             let conversation = crate::conversations::required_conversation(&tx, conversation_id)?;
             crate::conversations::deletion::require_live(&tx, conversation_id)?;
             let id = &conversation.specification_id;
-            require_editing_admission(&state.store, id)?;
             let activated_generation = generation(&state, id)?;
             let mode: EditingMode = decoded(tx.query_row(
                 "SELECT effective_mode FROM editing_specs WHERE specification_id=?1",
@@ -134,6 +142,47 @@ impl Workbench {
                 return Err(WorkbenchError::InvalidInput(
                     "Parallel sessions submit directly to the originating agent.".into(),
                 ));
+            }
+            let waiting = tx.prepare("SELECT id,ordinal,requires_job_id FROM editing_jobs WHERE conversation_id=?1 AND specification_id=?2 AND mode=?3 AND state='Queued' ORDER BY ordinal")?
+                .query_map(params![conversation_id,id,encoded(&mode)?], |row| Ok((row.get::<_, String>(0)?,row.get::<_, i64>(1)?,row.get::<_, Option<String>>(2)?)))?
+                .collect::<Result<Vec<_>,_>>()?;
+            if waiting.is_empty() {
+                require_editing_admission(&state.store, id)?;
+            }
+            let ordinal = match waiting.first() {
+                Some((_, ordinal, _)) => *ordinal,
+                None => tx.query_row(
+                    "SELECT COALESCE(MAX(ordinal),0)+1 FROM editing_jobs WHERE specification_id=?1",
+                    [id],
+                    |r| r.get(0),
+                )?,
+            };
+            let mut prerequisites = Vec::new();
+            for required in waiting
+                .iter()
+                .filter_map(|(_, _, requires)| requires.as_deref())
+                .chain(requires)
+            {
+                if !waiting.iter().any(|(old, _, _)| old == required)
+                    && !prerequisites.contains(&required)
+                {
+                    prerequisites.push(required);
+                }
+            }
+            if prerequisites.len() > 1 {
+                return Err(WorkbenchError::Conflict("This waiting session has distinct required results. Revise its dependencies explicitly before combining requests.".into()));
+            }
+            let required = prerequisites.first().copied();
+            if let Some(required) = required {
+                let valid: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE id=?1 AND specification_id=?2 AND ordinal<?3)",params![required,id,ordinal],|row|row.get(0))?;
+                if !valid {
+                    return Err(WorkbenchError::Conflict("Combining this waiting session would move it before its required result. Revise its dependencies explicitly.".into()));
+                }
+            }
+            for (old, _, _) in &waiting {
+                if super::ownership::RunLease::acquire(&state.store.directory, old)?.is_none() {
+                    return Err(stale());
+                }
             }
             let configuration = persistence::configuration(&state.store)?.ok_or_else(|| {
                 WorkbenchError::Unavailable(
@@ -154,6 +203,7 @@ impl Workbench {
                     .model
                     .is_some();
             frozen.prepare_queued(mode, selected_options.clone())?;
+            frozen.queue_dependency(requires);
             if mode == EditingMode::SingleWorker && !explicit_model {
                 if let (Some(model), Some(reasoning)) = (
                     &selected_options.worker_model,
@@ -176,21 +226,19 @@ impl Workbench {
                 )?;
             }
             let input = serde_json::to_string(&frozen)?;
+            for (old, _, _) in &waiting {
+                tx.execute("UPDATE editing_jobs SET state='Skipped',version=version+1,diagnostic='Superseded by an updated queued session' WHERE id=?1", [old])?;
+                let mut previous = persistence::load(&tx, old)?.ok_or_else(stale)?;
+                if previous.status != AgentRunStatus::Queued {
+                    return Err(stale());
+                }
+                previous.status = AgentRunStatus::Stopped;
+                previous.error = Some("Superseded by an updated queued session.".into());
+                persistence::save(&tx, &previous)?;
+            }
             let (count,bytes):(i64,i64)=tx.query_row("SELECT COUNT(*),COALESCE(SUM(length(CAST(input AS BLOB))),0) FROM editing_jobs WHERE specification_id=?1 AND state IN('Queued','Running','WaitingForReview','NeedsResubmission','RecoveryRequired')",[id],|r|Ok((r.get(0)?,r.get(1)?)))?;
             if count >= 100 || bytes + input.len() as i64 > 8 * 1024 * 1024 {
                 return Err(WorkbenchError::InvalidInput("This specification's queue exceeds 100 unsettled jobs or 8 MiB. Settle or remove waiting work first.".into()));
-            }
-            if let Some(required) = requires {
-                let valid: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE id=?1 AND specification_id=?2)",
-                    params![required, id],
-                    |r| r.get(0),
-                )?;
-                if !valid {
-                    return Err(WorkbenchError::InvalidInput(
-                        "A dependency must name an earlier job in this specification.".into(),
-                    ));
-                }
             }
             let context_id = tx
                 .query_row(
@@ -224,7 +272,17 @@ impl Workbench {
                 "INSERT INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3)",
                 params![run_id, input, crate::files::digest(input.as_bytes())],
             )?;
-            tx.execute("INSERT INTO editing_jobs(id,specification_id,conversation_id,mode,generation,ordinal,input,digest,requires_job_id) VALUES(?1,?2,?3,?4,?5,(SELECT COALESCE(MAX(ordinal),0)+1 FROM editing_jobs WHERE specification_id=?2),?6,?7,?8)",params![run_id,id,conversation_id,encoded(&mode)?,activated_generation,input,crate::files::digest(input.as_bytes()),requires])?;
+            tx.execute("INSERT INTO editing_jobs(id,specification_id,conversation_id,mode,generation,ordinal,input,digest,requires_job_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![run_id,id,conversation_id,encoded(&mode)?,activated_generation,ordinal,input,crate::files::digest(input.as_bytes()),required])?;
+            for (old, _, _) in &waiting {
+                tx.execute("UPDATE editing_jobs SET requires_job_id=?2,version=version+1 WHERE requires_job_id=?1 AND state IN('Queued','NeedsResubmission')", params![old,run_id])?;
+            }
+            if let Some((old, _, _)) = waiting.first() {
+                tx.execute(
+                    "UPDATE editing_jobs SET supersedes_job_id=?2 WHERE id=?1",
+                    params![run_id, old],
+                )?;
+                tx.execute("INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,'Waiting session updated without changing its queue position')",params![id,run_id])?;
+            }
             tx.execute(
                 "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1",
                 [id],
@@ -402,6 +460,7 @@ impl Workbench {
             let mut settings = options(&state.store, Some(&spec))?.0;
             settings.fresh_context = true;
             frozen.prepare_queued(mode, settings)?;
+            frozen.queue_dependency(requires);
             let input = serde_json::to_string(&frozen)?;
             let bytes:i64=tx.query_row("SELECT COALESCE(SUM(length(CAST(input AS BLOB))),0) FROM editing_jobs WHERE specification_id=?1 AND state IN('Queued','Running','WaitingForReview','NeedsResubmission','RecoveryRequired') AND id!=?2",params![spec,id],|r|r.get(0))?;
             if bytes + input.len() as i64 > 8 * 1024 * 1024 {
