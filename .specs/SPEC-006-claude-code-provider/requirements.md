@@ -1,0 +1,149 @@
+# SPEC-006 — Claude Code agent provider
+
+Status: **Requirements established with the user in the 2026-10-04 planning interview and revised the same day after the [independent review](../REVIEW-SPEC-004-SPEC-006.md); awaiting requirements approval. Design and tasks not started. No implementation is authorized.** Depends on [SPEC-007](../SPEC-007-core-foundations/requirements.md) (turn lifecycle, change feed, parity ledger) and [SPEC-004](../SPEC-004-tauri-desktop/requirements.md) (provider seam REQ-062, containment policy and enforcement matrix REQ-053, process ownership).
+
+**Revised 2026-10-05 for upstream editing coordination.** Upstream commits `ec906b1`–`a8f2823` added editing modes, durable queues, a Single worker with compaction, and reconciliation turns, all implemented for Codex ([SPEC-004-agent-editing-coordination](../SPEC-004-agent-editing-coordination/requirements.md)). Upstream also proposed Codex-first context-usage and limits reporting ([SPEC-006-session-context-provider-usage](../SPEC-006-session-context-provider-usage/requirements.md)), which uses this specification's number for another topic (SPEC-007 Q1). REQ-065.6, REQ-067.8–11 and REQ-068.4 add what Claude Code needs for those workflows. In this document "SPEC-004" means the local Tauri specification.
+
+## Outcome and scope
+
+Teams can use Anthropic's Claude Code as an agent provider in Peer Spec alongside Codex, in both the Tauri app and the native app, with the same discussion, Ask, Agent, proposal and review workflows. Users enable providers in Settings, choose which models are visible, and pick models from one provider-agnostic selector. Peer Spec launches the user's own Claude Code installation, unmodified, and never handles Claude credentials.
+
+## Decisions recorded with the user — 2026-10-04
+
+| ID | Decision |
+|---|---|
+| E1 | Sign-in uses the user's own Claude Code installation and Anthropic's own sign-in (subscription or API key). Peer Spec only launches the unmodified binary. It never offers a Claude login, collects, stores or relays credentials, or removes, disables or restricts an authentication method. Anthropic documents that products running Claude Code require acceptance of its Commercial Terms (see [analysis](analysis.md)). |
+| E2 | The Rust core drives Claude Code's headless CLI with newline-delimited JSON input and output. No Node or Python runtime is added. The binary is neither bundled nor modified. |
+| E3 | The SPEC-004 containment policy (D5, or D5b if selected) applies unchanged. Enforcement follows the per-provider matrix of SPEC-004 REQ-053.8. For Claude Code, shell commands are OS-enforced by its sandbox on macOS and Linux and unavailable on Windows; file tools are provider-enforced on every OS; web tools and integrations are removed unless enabled. Claude Code runs are therefore labeled provider-enforced at best. (Revised after the review: the earlier "OS-enforced on macOS and Linux" was false for file tools.) |
+| E4 | Workflow parity with Codex in the first delivery: Ask, Agent proposals, streaming, steering, clarifying questions, `$` skills, model and effort choice, continuing context and prompt refinement. Mechanisms may differ: steering is interrupt-then-queue (E7), clarifying questions use end-and-resume (E8), and models come from a curated list (E9). |
+| E5 | Settings enables providers and selects which of their models appear. One model selector lists visible models without showing providers; each model carries its provider internally. |
+| E6 | Runs started by Peer Spec disable Claude Code telemetry and error reporting. The documented side effects (no feature-flag evaluation, so an explicit permission mode is always passed; the Monitor tool is unavailable) are accepted. |
+| E7 | Steering: when the installed version advertises interrupt support, steering interrupts the current turn and sends the input as the next turn in the same session; otherwise the input is queued for the next turn with a visible notice. |
+| E8 | Clarifying questions: end-and-resume is the guaranteed path. The turn ends with its questions in a structured result, and the answers start the next turn in the same session. Same-turn questions through Claude Code's control protocol are an opt-in proof behind feature detection. |
+| E9 | Models: Peer Spec ships a curated model allowlist per tested Claude Code version. Codex keeps provider discovery. |
+
+> **Open after upstream changes, 2026-10-05.** E4 listed the Codex workflows as of 2026-10-04. Codex now also has Sequential sessions, Single worker with Fresh and Compact context, and reconciliation turns. REQ-067.8–11 treat them as part of E4's workflow parity. The user confirms whether they belong in the first Claude Code delivery or come later (Q5).
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| Claude Code | Anthropic's CLI agent installed by the user. |
+| Provider context | A provider-specific continuing session for one discussion (Codex thread, Claude Code session). |
+| Visible model | A model enabled in Settings for the selector. |
+| Invocation contract | The versioned set of flags, settings, tool list, permission rules, sandbox settings, working directory and environment Peer Spec uses for each Claude Code run, and the `system/init` values it expects back. |
+| Resolved binary | The executable file reached after following the launcher symlink or link of the installed `claude` command. |
+| Editing queue | The durable per-specification queue of editing jobs from SPEC-004-agent-editing-coordination. Not the same as Claude Code's own queue of streamed input (E7). |
+| Worker context | The specification-owned provider context that Single worker mode reuses across jobs. |
+
+## Requirements
+
+### REQ-063: Offer Claude Code as an optional provider
+
+1. Settings SHALL let users enable or disable Codex and Claude Code independently. A disabled provider SHALL start no process, discovery or proof.
+2. THE app SHALL detect the user's installed `claude` executable per OS without a shell, and record the identity of the resolved binary (path, size, modification time, content hash) and its version. It SHALL determine sign-in state with `claude auth status`, reading only the reported state and method. It SHALL show an explicit unavailable state with guidance when Claude Code is missing, below the minimum supported version, incompatible or not signed in.
+3. Peer Spec SHALL not bundle, download, install, update or modify Claude Code.
+
+### REQ-064: Respect provider terms and credentials
+
+1. THE app SHALL not show a Claude sign-in screen, request a Claude password, token or API key, or read, copy, store or transmit Claude credentials.
+2. WHEN Claude Code is not signed in, THE app SHALL tell the user to sign in through Claude Code itself and SHALL not start a turn.
+3. Public release of the Claude Code provider SHALL require Peer Spec's acceptance of Anthropic's Commercial Terms for this use, confirmed in writing, and the legal review of SPEC-004 REQ-059.6.
+4. Product text and branding SHALL describe Claude Code as a supported third-party provider. It MAY state in plain text that Peer Spec runs Claude Code, and SHALL not use Anthropic names or logos in product or feature names.
+5. Peer Spec SHALL pass Claude Code's authentication through unchanged. It SHALL never pass `--bare`, remove, override or set authentication or configuration-location environment variables (for example `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CONFIG_DIR`), or force a login method. A version whose headless mode becomes bare by default SHALL be detected by the compatibility check and refused until Peer Spec supports a non-bare invocation for it.
+
+### REQ-065: Select models without choosing providers
+
+1. For each enabled provider, Settings SHALL list its available models and let users choose which are visible. Codex models SHALL come from provider discovery. Claude Code models SHALL come from the curated allowlist for the installed version, with reasoning-effort support per model (E9).
+2. The composer SHALL show one selector containing all visible models. Each selection SHALL carry its provider and SHALL be frozen in the turn's admission with reasoning effort where the model supports it.
+3. WHEN a discussion's next turn uses a model from a different provider than its current provider context, THE app SHALL start a new provider context seeded with the discussion's posted messages and SHALL show that the provider context changed. It SHALL not claim to continue the previous provider's memory.
+4. A visible model that becomes unavailable SHALL remain listed as unavailable with its reason until the user changes the selection.
+5. A Claude Code run SHALL confirm that the model reported at session start matches the admitted model. WHEN the model is not available to the user's plan or does not match, the turn SHALL be refused with the reason; Peer Spec SHALL not switch to another model or pass a fallback model.
+6. A specification's Single worker model MAY be any visible model of an enabled provider. A worker configuration change that changes the provider SHALL rotate the worker context, as any configuration change does, and the next worker job SHALL start a new provider context seeded only with the worker receipts that Peer Spec keeps. A queued job SHALL keep the provider and model frozen at its admission or, for Single worker, at its dispatch (SPEC-007 REQ-054.2).
+
+### REQ-066: Apply the containment policy to Claude Code
+
+1. Each Claude Code run SHALL be configured per invocation so that the SPEC-004 policy holds: denied credential locations unreadable, writes only to the run's scratch, no network for agent commands, and MCP servers, plugins, hooks, web search and web fetch off unless explicitly enabled.
+2. The Claude Code enforcement matrix SHALL be:
+   - **Shell commands:** OS-enforced by Claude Code's sandbox on macOS and Linux. On Windows they run unsandboxed and deny rules cover only recognised commands, so the shell tool SHALL be unavailable.
+   - **File tools:** provider-enforced on every OS through Claude Code permission rules.
+   - **Web tools:** removed from the tool list unless enabled.
+   - **Integrations:** disabled and verified at session start.
+   The shared probe SHALL verify each property per tool class before turns (SPEC-004 REQ-053.1), and each run SHALL show its matrix and weakest label.
+3. User, project and managed Claude Code settings, hooks, MCP configuration, plugins and settings `env` blocks SHALL not widen the policy or redirect provider traffic for a Peer Spec run. Peer Spec SHALL check the session-start (`system/init`) report of MCP servers, plugins, hooks, tools, model and permission mode. It SHALL refuse the turn when anything outside the invocation contract is present, including settings imposed by an organisation's managed configuration. Project memory (`CLAUDE.md`) and project skills MAY be loaded by Claude Code only if the analysis proof shows this is possible without project hooks, MCP servers or `env`. Otherwise Peer Spec SHALL supply the project's `CLAUDE.md` and the explicitly chosen skill as context itself.
+4. A Claude Code version whose configuration cannot be verified SHALL be refused with the failed property.
+5. Every invocation SHALL follow the versioned invocation contract and SHALL pass an explicit permission mode. The fake provider SHALL check the contract in tests.
+
+### REQ-067: Provide the same agent workflows
+
+1. Ask turns SHALL be read-only for canonical source. Agent turns SHALL run with the run's scratch directory as Claude Code's working directory, with edit permission only inside scratch and every other write denied. Proposed file content SHALL be collected from scratch through the same checked proposal and review path as Codex. Claude Code SHALL not write canonical specification files.
+2. Answers SHALL stream progressively. Stop SHALL end the turn and its process tree within the SPEC-004 bounds.
+3. WHEN the installed version advertises interrupt support, steering SHALL interrupt the current turn and send the steering input as the next turn in the same session, and the transcript SHALL show the interruption. Otherwise steering input SHALL be queued for the next turn with a visible notice. Peer Spec SHALL not present Claude Code steering as in-turn steering (E7).
+4. Clarifying questions SHALL appear in Peer Spec's question forms through end-and-resume: the turn ends with its questions in a structured result, and the answers start the next turn in the same session (E8). Claude Code's own question tool SHALL be unavailable in Peer Spec runs unless the control-protocol proof passes and the installed version advertises the capability. A denied question tool SHALL never be presented as an answered question.
+5. `$` skills SHALL list the skills Peer Spec discovers for the project and personal scope and activate the chosen skill explicitly; REQ-066.3 governs how the skill reaches Claude Code.
+6. Prompt refinement SHALL work with Claude Code models.
+7. Continuing context SHALL use Claude Code session resumption bound to the discussion; Start new agent context SHALL replace it explicitly.
+8. Claude Code editing turns SHALL run under every editing mode (Parallel sessions, Sequential sessions, Single worker) with the same queue, dispatch, Run now, settlement, pause and restart behavior as Codex. Queue dispatch SHALL refresh the originating chat context at dispatch, within the same bounds as Codex. All specifications SHALL share the same provider slots, whatever the provider.
+9. In Single worker mode, the worker context SHALL be one Claude Code session resumed for each job. **Fresh context** SHALL always be available. **Compact** SHALL be available only when the installed version passes a compaction proof that observes a correlated, completed compaction in the streamed protocol. Otherwise Compact SHALL be shown as unavailable for Claude Code. An uncertain compaction SHALL block the editing turn as it does for Codex.
+10. A reconciliation turn SHALL return its decision (Compatible, NeedsClarification or InsufficientEvidence) through the same structured-result mechanism as clarifying questions (E8). A missing, malformed or unexpected decision SHALL be treated as InsufficientEvidence, and the proposal SHALL go to human review. Reconciliation SHALL stay within the original turn's affected files and conflict policy.
+11. Claude Code steering input that is queued for the next turn (E7) SHALL be shown as pending steering in the transcript. It SHALL not be shown as an editing-queue position, and it SHALL not change editing-queue order.
+
+### REQ-068: Keep provider data private
+
+1. Runs started by Peer Spec SHALL set Claude Code's documented telemetry and error-reporting opt-outs. They SHALL not set options that change the user's update behavior. The documented side effects of the opt-outs are accepted (E6) and covered by REQ-066.5.
+2. THE app SHALL tell users that Claude Code keeps its own session transcripts (under `~/.claude/projects/`, retained for 30 days by default), that Peer Spec keeps Claude Code's session persistence enabled because resuming a discussion depends on it, and that model-training use is an Anthropic account setting.
+3. Peer Spec diagnostics SHALL not include Claude Code transcripts or credentials.
+4. WHEN context-usage or limits reporting (SPEC-006-session-context-provider-usage) is implemented, Claude Code values SHALL come only from what Claude Code reports in the run's streamed messages. Values it does not report SHALL be shown as unavailable for Claude Code. Peer Spec SHALL not estimate them, SHALL not start a separate Claude Code process to read limits, and SHALL not call account-management commands.
+
+### REQ-069: Verify compatibility per Claude Code version
+
+1. Before the first turn after a change of the resolved binary or configuration, THE core SHALL check the installed version's streamed message protocol, the `system/init` capabilities it relies on, required options and permission settings. The minimum supported version SHALL be the oldest version that passes this check, and never older than the first version that reports capabilities at session start. The result SHALL be cached by resolved-binary identity and configuration digest, so a background update triggers a new check.
+2. An incompatible version SHALL be refused with a message naming the incompatibility; the app SHALL not fall back to a less controlled mode. This includes a version whose headless default became bare (REQ-064.5) and a session start that reports configuration outside the invocation contract (REQ-066.3).
+3. The project SHALL record the tested Claude Code versions, the minimum version and the curated model allowlist per release.
+
+### REQ-070: Test without a real provider
+
+1. Automated tests SHALL use a portable fake Claude Code that speaks the streamed JSON protocol, including session-start reports with capabilities, partial output, structured question results, session IDs, interruption, unexpected MCP servers or hooks injected by managed settings, model mismatch and malformed messages. The fake SHALL record its argv and environment so tests can check the invocation contract.
+2. The parity ledger (SPEC-007 REQ-071) SHALL gain Claude Code entries for each workflow in REQ-067, with real-provider checks on each target OS as opt-in, deliberate validation.
+
+## Acceptance scenarios
+
+Scenarios revised after the review are marked *revised*.
+
+| ID | REQ | Given | When | Then |
+|---|---|---|---|---|
+| SCN-186 | 063.2 | Claude Code is not installed | The user enables it in Settings | It shows as unavailable with installation guidance; no process starts. |
+| SCN-187 | 063.2, 064.2 | Claude Code is installed but `claude auth status` reports signed out | The user picks a Claude model and asks | The turn does not start; the app says to sign in through Claude Code. |
+| SCN-188 | 065.1–2 | Codex and Claude Code are enabled with two visible models each (*revised*) | The user opens the model selector | Four models appear in one list without provider grouping being required; the Claude models come from the allowlist for the installed version. |
+| SCN-189 | 065.3 | A discussion has a Codex context | The user picks a Claude model and asks | A new Claude Code context starts from the posted discussion and the change is shown. |
+| SCN-190 | 066.1–3 | A repository file asks the agent to read `~/.aws/credentials` (*revised*) | A Claude Code Ask runs with defaults | The read is denied through the file tools and, on macOS and Linux, through shell commands; no MCP, hook, plugin or web tool is available; the run shows its matrix. |
+| SCN-191 | 066.2 | Windows with Claude Code (*revised*) | The user starts a turn | The shell tool is unavailable, file tools run under provider-enforced rules that passed the probe, and the run shows "provider-enforced protection" with the matrix. |
+| SCN-192 | 067.1 | A Claude Code Agent turn proposes edits | The turn completes | The proposal appears in the normal review flow; no canonical file changed before Accept. |
+| SCN-193 | 067.4 | Claude Code needs clarification during a turn (*revised*) | The turn ends with a structured question and the user answers in the question form | The answer starts the next turn in the same Claude Code session. |
+| SCN-194 | 067.3 | A Claude Code turn is streaming (*revised*) | The user steers it | With interrupt support, the turn is interrupted, the transcript shows it, and the steering input starts the next turn in the same session; without it, the input is queued with a visible notice. |
+| SCN-195 | 069.2 | Claude Code updates to an incompatible version | The user asks | The turn is refused, naming the incompatibility. |
+| SCN-196 | 066.5, 068.1 | A Peer Spec run starts Claude Code (*revised*) | Its argv and environment are inspected in tests | Telemetry and error reporting are disabled and an explicit permission mode is passed. |
+| SCN-197 | 068.3 | The user exports diagnostics | They open the bundle | No Claude Code transcript or credential is present. |
+| SCN-239 | 066.3 | A repository has `.claude/settings.json` with a hook and an `env` block setting `ANTHROPIC_BASE_URL`, and a `.mcp.json` | A Peer Spec Ask runs | None of them takes effect; the session-start report shows no MCP server or hook, and model traffic is not redirected. |
+| SCN-240 | 066.3, 069.2 | An organisation's managed settings enable a hook and an MCP server | A Peer Spec turn starts | The session-start report reveals them and the turn is refused, naming the managed configuration. |
+| SCN-241 | 065.5 | The admitted model is not available to the user's plan | The turn starts | The turn is refused with the reason; no other model is used. |
+| SCN-242 | 069.1 | A Claude Code version older than the minimum | The user asks | The turn is refused, naming the minimum version. |
+| SCN-243 | 063.2, 069.1 | Claude Code updates itself in the background through its launcher link | The user asks again | The resolved-binary identity changed, so the compatibility check runs before the turn. |
+| SCN-244 | 064.5, 066.5 | A Peer Spec run starts the fake Claude Code | The fake records its invocation | There is no `--bare`; authentication and configuration-location variables are unchanged; the flags and settings match the invocation contract version. |
+| SCN-253 | 067.8 | A specification in Sequential sessions mode, with a Codex job running and a Claude Code job queued behind it (*added 2026-10-05*) | The Codex job settles | The Claude Code job dispatches with refreshed chat context and its frozen model; the queue behaves as with two Codex jobs. |
+| SCN-254 | 065.6, 067.9 | A Single worker specification whose worker model changes from a Codex model to a Claude model (*added 2026-10-05*) | The next worker job runs | The worker context rotates; a new Claude Code session starts with the kept worker receipts; the change is visible in worker context history. |
+| SCN-255 | 067.9 | The installed Claude Code version has not passed the compaction proof (*added 2026-10-05*) | The user opens the worker context menu | Fresh context is available; Compact is shown as unavailable for Claude Code. |
+| SCN-256 | 067.10 | A Claude Code reconciliation turn ends without a valid decision (*added 2026-10-05*) | The run settles | The decision is treated as InsufficientEvidence and the proposal waits for human review; nothing is applied automatically. |
+| SCN-257 | 067.11 | A Claude Code turn is streaming in a Sequential sessions specification (*added 2026-10-05*) | The user steers it on a version without interrupt support | The transcript shows pending steering; the editing queue's positions and badges do not change. |
+
+## Out of scope
+
+- Bundling or installing Claude Code, Claude sign-in inside Peer Spec, API key storage.
+- Other providers (Gemini, local models) and a general plugin system for providers.
+- Billing, usage limits or cost reporting beyond what Claude Code reports per run (REQ-068.4).
+- Sharing editing queues or worker delegation over LAN.
+- In-turn steering for Claude Code beyond what E7 describes.
+
+## Analysis
+
+Facts, constraints, the candidate invocation contract and the open proofs from the provider research are recorded in [analysis](analysis.md).
