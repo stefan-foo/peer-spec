@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 10;
 const SCHEMA: &str = "
 CREATE TABLE projects (
     id TEXT PRIMARY KEY, identity TEXT NOT NULL UNIQUE, path TEXT NOT NULL,
@@ -60,17 +60,23 @@ impl Store {
             let inspection =
                 Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let version: i64 = inspection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            if version != 0 && version != 7 && version != SCHEMA_VERSION {
+            if version != 0
+                && version != 7
+                && version != 8
+                && version != 9
+                && version != SCHEMA_VERSION
+            {
                 return Err(WorkbenchError::Storage(
-                    "This local Peer Spec state predates the current development schema. Delete the data directory to start with fresh local state.".into(),
+                    "This local Peer Spec state uses an unsupported database version. Open it with a compatible app build or choose a separate data directory.".into(),
                 ));
             }
         }
         let connection = Connection::open(&database)?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version != 0 && version != 7 && version != SCHEMA_VERSION {
+        if version != 0 && version != 7 && version != 8 && version != 9 && version != SCHEMA_VERSION
+        {
             return Err(WorkbenchError::Storage(
-                "This local Peer Spec state predates the current development schema. Delete the data directory to start with fresh local state.".into(),
+                "This local Peer Spec state uses an unsupported database version. Open it with a compatible app build or choose a separate data directory.".into(),
             ));
         }
         connection.pragma_update(None, "foreign_keys", "ON")?;
@@ -92,12 +98,11 @@ impl Store {
             connection.execute_batch(crate::review::SCHEMA)?;
             connection.execute_batch(crate::conversations::deletion::SCHEMA)?;
             connection.execute_batch(ACTIVITY_TRIGGERS)?;
+            connection.execute_batch(crate::agent::scheduling::SCHEMA)?;
             connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             connection.execute_batch("COMMIT;")?;
         }
-        if version == 7 {
-            // Rebuild only the operation table: multiple accepted blocks retain separate journals.
-            // Reservations keep their original IDs and references; rollback preserves schema 7.
+        if version == 7 || version == 8 || version == 9 {
             connection.pragma_update(None, "foreign_keys", "OFF")?;
             let transaction = rusqlite::Transaction::new_unchecked(
                 &connection,
@@ -107,12 +112,39 @@ impl Store {
                 transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
             if current == 7 {
                 transaction.execute_batch("CREATE TABLE source_operations_v8 (
-                id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL REFERENCES proposals(id),
-                specification_id TEXT NOT NULL REFERENCES specifications(id), journal TEXT NOT NULL);
-                INSERT INTO source_operations_v8 SELECT * FROM source_operations ORDER BY rowid;
-                DROP TABLE source_operations;
-                ALTER TABLE source_operations_v8 RENAME TO source_operations;
-                CREATE INDEX source_operations_proposal ON source_operations(proposal_id);")?;
+                    id TEXT PRIMARY KEY,proposal_id TEXT NOT NULL REFERENCES proposals(id),specification_id TEXT NOT NULL REFERENCES specifications(id),journal TEXT NOT NULL);
+                    INSERT INTO source_operations_v8 SELECT * FROM source_operations ORDER BY rowid;
+                    DROP TABLE source_operations;
+                    ALTER TABLE source_operations_v8 RENAME TO source_operations;
+                    CREATE INDEX source_operations_proposal ON source_operations(proposal_id);")?;
+            }
+            if current == 7 || current == 8 {
+                transaction.execute_batch("CREATE TABLE agent_reservations_v9 (
+                    run_id TEXT PRIMARY KEY REFERENCES agent_runs(id), conversation_id TEXT NOT NULL REFERENCES conversations(id),
+                    editing_worker INTEGER NOT NULL DEFAULT 0 CHECK(editing_worker IN(0,1)), specification_id TEXT NOT NULL REFERENCES specifications(id),
+                    owner_id TEXT NOT NULL, cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK(cancel_requested IN(0,1)));
+                    INSERT INTO agent_reservations_v9(run_id,conversation_id,specification_id,owner_id,cancel_requested) SELECT run_id,conversation_id,specification_id,owner_id,cancel_requested FROM agent_reservations;
+                    DROP TABLE agent_reservations;
+                    ALTER TABLE agent_reservations_v9 RENAME TO agent_reservations;
+                    CREATE UNIQUE INDEX agent_personal_reservation ON agent_reservations(conversation_id) WHERE editing_worker=0;
+                    CREATE INDEX agent_reservations_specification ON agent_reservations(specification_id);")?;
+                transaction.execute_batch(crate::agent::scheduling::SCHEMA)?;
+            } else if current == 9 {
+                // Early schema-9 development builds did not persist fair-dispatch order. Preserve
+                // existing values when present; otherwise all specs begin without a previous turn.
+                let has_dispatch_order: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('editing_specs') WHERE name='last_dispatch_order')",
+                    [], |row| row.get(0),
+                )?;
+                if !has_dispatch_order {
+                    transaction.execute_batch("ALTER TABLE editing_specs ADD COLUMN last_dispatch_order INTEGER NOT NULL DEFAULT 0;")?;
+                }
+            } else if current != SCHEMA_VERSION {
+                return Err(WorkbenchError::Storage(
+                    "The database schema changed during editing queue migration.".into(),
+                ));
+            }
+            if current == 7 || current == 8 || current == 9 {
                 let violations: i64 = transaction.query_row(
                     "SELECT COUNT(*) FROM pragma_foreign_key_check",
                     [],
@@ -120,14 +152,10 @@ impl Store {
                 )?;
                 if violations != 0 {
                     return Err(WorkbenchError::Storage(
-                        "Source review migration failed its reference check.".into(),
+                        "Editing queue migration failed its reference check.".into(),
                     ));
                 }
                 transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-            } else if current != SCHEMA_VERSION {
-                return Err(WorkbenchError::Storage(
-                    "The database schema changed while opening source review.".into(),
-                ));
             }
             transaction.commit()?;
             connection.pragma_update(None, "foreign_keys", "ON")?;

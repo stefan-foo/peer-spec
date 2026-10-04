@@ -74,11 +74,9 @@ private struct ProjectOverview: View {
                 .controlSize(.small)
             }
             if !project.warnings.isEmpty {
-                Section("Needs Attention") {
+                Section("Needs attention") {
                     ForEach(Array(project.warnings.enumerated()), id: \.offset) { _, warning in
-                        Label(warning, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
+                        InlineNotice(message: warning, severity: .warning)
                     }
                 }
             }
@@ -135,23 +133,23 @@ struct ReaderDetail: View {
         Group {
             if model.isLoadingDocuments && model.documents.isEmpty {
                 ProgressView("Loading files…")
-            } else if model.documents.isEmpty, let specification = model.selectedSpecification {
+            } else if model.documents.isEmpty, model.documentFailure == nil, let specification = model.selectedSpecification {
                 ContentUnavailableView(
                     "No Supported Documents",
                     systemImage: "doc",
-                    description: Text(model.documentFailure ?? "\(specification.title) has no supported files.")
+                    description: Text("\(specification.title) has no supported files.")
                 )
             } else if model.isLoadingDocument && model.documentSnapshot == nil && model.selectedAsset == nil {
                 ProgressView("Loading document…")
             } else if let failure = model.documentFailure {
                 ContentUnavailableView {
-                    Label("Document Unavailable", systemImage: "exclamationmark.triangle")
+                    Label("Document unavailable", systemImage: "exclamationmark.triangle")
                 } description: {
                     VStack(spacing: 8) {
                         if let path = model.selectedDocumentPath {
                             Text(path).font(.headline).textSelection(.enabled)
                         }
-                        Text(failure).textSelection(.enabled)
+                        InlineNotice(message: failure)
                     }
                 } actions: {
                     externalOpenAction
@@ -393,8 +391,7 @@ struct ReaderDetail: View {
             .overlay(alignment: .trailing) {
                 if let workspace = model.conversations {
                     ReaderDiscussionRail(model: model, workspace: workspace, snapshot: snapshot,
-                                         selectedID: $model.inlineChatRailDiscussionID,
-                                         isExpanded: $model.isInlineChatRailExpanded)
+                                         selectedID: $model.inlineChatRailDiscussionID)
                 }
             }
 
@@ -577,7 +574,7 @@ private struct InlineDiscussionTabs: View {
 
     private var tabs: some View {
         ForEach(Array(sessions.enumerated()), id: \.element.id) { index, session in
-            InlineDiscussionTab(session: session, position: index + 1,
+            InlineDiscussionTab(session: session, activity: session.editingActivity, position: index + 1,
                                 count: sessions.count, selected: session.id == selectedID,
                                 selectDiscussion: selectDiscussion)
                 .id(session.id)
@@ -586,7 +583,7 @@ private struct InlineDiscussionTabs: View {
 
     private var measuredTabs: some View {
         ForEach(Array(sessions.enumerated()), id: \.element.id) { index, session in
-            InlineDiscussionTab(session: session, position: index + 1,
+            InlineDiscussionTab(session: session, activity: session.editingActivity, position: index + 1,
                                 count: sessions.count, selected: session.id == selectedID,
                                 selectDiscussion: selectDiscussion)
                 .id(session.id)
@@ -686,6 +683,8 @@ private struct InlineDiscussionFlowLayout: Layout {
 /// Observes its own retained session so unread activity and titles update while another tab is open.
 private struct InlineDiscussionTab: View {
     @ObservedObject var session: ConversationSession
+    @ObservedObject var activity: EditingActivityPresentation
+    @State private var queueObserver = UUID()
     let position: Int
     let count: Int
     let selected: Bool
@@ -703,6 +702,9 @@ private struct InlineDiscussionTab: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: 150, alignment: .leading)
+                if let queuePosition = activity.queuePosition(conversationID: session.saved.conversationId) {
+                    QueuedSessionBadge(position: queuePosition)
+                }
                 if unread {
                     Circle()
                         .fill(Color.accentColor)
@@ -722,9 +724,17 @@ private struct InlineDiscussionTab: View {
         }
         .buttonStyle(.plain)
         .help(label)
-        .accessibilityLabel("\(label), discussion \(position) of \(count)\(unread ? ", unread" : "")")
+        .accessibilityLabel("\(label), discussion \(position) of \(count)\(activity.queuePosition(conversationID: session.saved.conversationId).map { ", Queued, position \($0)" } ?? "")\(unread ? ", unread" : "")")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("inline-discussion-tab-\(session.id)")
+        .onAppear {
+            activity.beginObservingQueue(queueObserver)
+            session.agent.observeEditingQueue(conversationID: session.saved.conversationId)
+        }
+        .onDisappear { activity.endObservingQueue(queueObserver) }
+        .onChange(of: activity.snapshot?.revision) { _, _ in
+            session.agent.observeEditingQueue(conversationID: session.saved.conversationId)
+        }
     }
 }
 

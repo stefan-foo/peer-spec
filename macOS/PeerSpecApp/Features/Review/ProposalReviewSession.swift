@@ -7,6 +7,7 @@ import SwiftUI
 final class ProposalReviewSession: ObservableObject {
     private let workbench: Workbench
     private let sourceDidChange: @MainActor (String, Set<String>) -> Void
+    private let decisionDidFinish: @MainActor (String) async -> Void
     @Published private(set) var proposals: [ProposalSummary] = []
     @Published private(set) var latestProposal: ProposalSummary?
     @Published private(set) var detail: ProposalDetail?
@@ -22,9 +23,11 @@ final class ProposalReviewSession: ObservableObject {
     private var pendingReload: String?
     private var reviewWindow: ProposalReviewWindow?
 
-    init(workbench: Workbench, sourceDidChange: @escaping @MainActor (String, Set<String>) -> Void) {
+    init(workbench: Workbench, sourceDidChange: @escaping @MainActor (String, Set<String>) -> Void,
+         decisionDidFinish: @escaping @MainActor (String) async -> Void = { _ in }) {
         self.workbench = workbench
         self.sourceDidChange = sourceDidChange
+        self.decisionDidFinish = decisionDidFinish
     }
 
     func load(conversationID: String, nextPage: Bool = false) async {
@@ -160,6 +163,7 @@ final class ProposalReviewSession: ObservableObject {
                     failure = "Decision could not be reconciled: \(WorkbenchErrorPresentation.describe(error)). Review this version again before retrying."
                 }
             }
+            await decisionDidFinish(displayed.summary.specificationId)
         }
     }
 

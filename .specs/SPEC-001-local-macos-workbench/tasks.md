@@ -289,3 +289,13 @@ These bounded tasks implement the authorized M2 behavior while the remaining nat
 - [x] Verify native relocation/acceptance, collapse, disclosure and detached review across proposal pages; build/sign the application and record concurrent-workspace validation limits in [concurrent proposal review](evidence/reports/concurrent-proposal-review.md).
 
 - [x] Specification names follow filesystem renames until explicitly named through the native row menu; retain manual names across discovery and restart. Schema 7 requires fresh state without legacy migration. [Validation](evidence/reports/specification-names.md).
+
+## Agent coordination — user authorized all four increments, 2026-10-03
+
+- [x] Durable per-specification scheduling, fresh dispatch capture, restart activation/pause, bounded admission, safe ownership and versioned queue controls.
+- [x] Single worker submission, origin receipts, isolated/reusable context, checkpoints and supported context controls.
+- [x] Independently opted-in conservative automatic merge, satisfied outcomes and application revalidation.
+- [x] One-turn overlap reconciliation with linked evidence and explicit unresolved decisions.
+- [x] Matched native/FFI controls, focused behavioral checks, complete app build and actual-window visual validation.
+
+Validation and material limits: [editing coordination evidence](evidence/reports/editing-coordination.md).

@@ -64,7 +64,7 @@ struct AgentQuestionForm: View {
                 }
             }
             if let failure = session.failure {
-                Text(failure).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                InlineNotice(message: failure)
             }
         }
         .padding(10)

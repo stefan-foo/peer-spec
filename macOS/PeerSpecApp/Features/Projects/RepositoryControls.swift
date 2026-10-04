@@ -101,7 +101,7 @@ private struct RepositoryBrowserSheet: View {
             }
             if let failure = workspace.failures[project.id] {
                 ScrollView {
-                    Text(failure).font(.callout).foregroundStyle(.red).textSelection(.enabled)
+                    InlineNotice(message: failure)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(maxHeight: 70).accessibilityIdentifier("repository-error")
             }
@@ -360,7 +360,7 @@ struct WorktreeCheckoutSheet: View {
                     if preview.relativePaths.isEmpty { Text("No committed specifications in the configured locations on this branch.").foregroundStyle(.secondary) }
                 }
             }
-            if let failure = workspace.checkoutFailure { Text(failure).foregroundStyle(.red).textSelection(.enabled).accessibilityIdentifier("checkout-error") }
+            if let failure = workspace.checkoutFailure { InlineNotice(message: failure).accessibilityIdentifier("checkout-error") }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
@@ -534,7 +534,7 @@ struct SpecificationVisibilitySheet: View {
                     }.disabled(draft.showAll).accessibilityIdentifier("visible-spec-\(path)")
                 }.frame(height: 240)
             }
-            if let failure = workspace.visibilityFailure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
+            if let failure = workspace.visibilityFailure { InlineNotice(message: failure) }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)

@@ -7,12 +7,14 @@ use peer_spec_core::{Cancellation, agent as core};
 pub enum AgentActionIntent {
     Answer,
     RequestEdit,
+    PrepareWorkerRequest,
 }
 impl From<AgentActionIntent> for core::AgentActionIntent {
     fn from(value: AgentActionIntent) -> Self {
         match value {
             AgentActionIntent::Answer => Self::Answer,
             AgentActionIntent::RequestEdit => Self::RequestEdit,
+            AgentActionIntent::PrepareWorkerRequest => Self::PrepareWorkerRequest,
         }
     }
 }
@@ -21,6 +23,7 @@ impl From<core::AgentActionIntent> for AgentActionIntent {
         match value {
             core::AgentActionIntent::Answer => Self::Answer,
             core::AgentActionIntent::RequestEdit => Self::RequestEdit,
+            core::AgentActionIntent::PrepareWorkerRequest => Self::PrepareWorkerRequest,
         }
     }
 }
@@ -142,6 +145,8 @@ pub enum AgentRunStatus {
     Stopped,
     Failed,
     Interrupted,
+    Queued,
+    Applying,
 }
 impl From<core::AgentRunStatus> for AgentRunStatus {
     fn from(v: core::AgentRunStatus) -> Self {
@@ -153,6 +158,8 @@ impl From<core::AgentRunStatus> for AgentRunStatus {
             core::AgentRunStatus::Stopped => Self::Stopped,
             core::AgentRunStatus::Failed => Self::Failed,
             core::AgentRunStatus::Interrupted => Self::Interrupted,
+            core::AgentRunStatus::Queued => Self::Queued,
+            core::AgentRunStatus::Applying => Self::Applying,
         }
     }
 }
@@ -416,6 +423,11 @@ impl Workbench {
                 .await?
                 .into(),
         )
+    }
+    /// Reads active personal/worker reservations without changing provider lifecycle state.
+    pub async fn has_active_agents(&self) -> Result<bool, WorkbenchError> {
+        let inner = self.inner.clone();
+        dispatch(Cancellation::new(), move |_| Ok(inner.has_active_agents()?))?.await
     }
     pub async fn stop_all_agents(&self) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();

@@ -116,7 +116,7 @@ extension WorkbenchViewModel {
                                              geometry: geometry, generation: generation)
             } catch {
                 guard generation == documentGeneration, !Task.isCancelled else { return }
-                alert = WorkbenchAlert(title: "Selection Unavailable", message: error.localizedDescription)
+                alert = WorkbenchAlert(title: "Selection unavailable", message: WorkbenchErrorPresentation.describe(error))
             }
         }
     }
@@ -191,7 +191,7 @@ extension WorkbenchViewModel {
         let specificationID = snapshot.specificationId
         if let reattachment = discussionToReattach {
             guard reattachment.saved.specificationId == specificationID else {
-                alert = WorkbenchAlert(title: "Choose the Original Specification", message: "A discussion can only be reattached within its own specification.")
+                alert = WorkbenchAlert(title: "Choose the original specification", message: "A discussion can only be reattached within its own specification.")
                 return
             }
             if await reattachment.reattach(snapshot: snapshot, range: range, kind: kind) {
@@ -209,7 +209,7 @@ extension WorkbenchViewModel {
             conversations.sessions[draftID]?.focusComposer()
         } else if let failure = conversations.failure {
             guard generation == documentGeneration, !Task.isCancelled else { return }
-            alert = WorkbenchAlert(title: "Discussion Not Created", message: failure)
+            alert = WorkbenchAlert(title: "Discussion not created", message: failure)
         }
     }
 

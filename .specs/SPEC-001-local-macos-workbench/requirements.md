@@ -1,5 +1,11 @@
 # SPEC-001 — Local macOS specification workbench
 
+## Agent coordination extension — authorized 2026-10-03
+
+The user authorized all four delivery increments in `CONFLICT_ANALYSIS.md`: opt-in scheduling, Single worker, conservative automatic integration and bounded overlap reconciliation. Its restart, settlement, attribution, visibility and recovery contracts apply. Parallel sessions remain the default; Ask remains read-only and Comment starts no provider. Each specification owns its mode, ordered queue and worker context independently; different specifications may run concurrently within the shared four-provider capacity.
+
+Queue admission is bounded to 100 unsettled jobs and 8 MiB of retained input per specification, in addition to existing per-request bounds. Waiting jobs consume no provider reservations. Strict ordering includes source settlement and partial review. Restored queues require explicit Resume; uncertain delivery is never replayed. Editing-mode changes activate only on app restart. Approval and conflict policies remain independent and captured at submission. Explicit worker submission never steers a personal Ask run or implicitly resubmits a previously selected comment. Worker context rotates after 20 settled jobs, changed configuration, requested fresh context or the selected inactivity interval. Checkpoints include at most 20 attributable job/source receipts; fresh/compact controls apply to the next explicit submission. One reconciliation turn may replace an overlapping proposal only within its original affected files, with a recorded compatibility or unresolved decision.
+
 Status: **Selected for implementation by the user, 2026-09-12. V1 M0–M5 authorized; verification pending.** This is Peer Spec v1. It supersedes the local portion of the former combined specification. Existing requirement/scenario IDs are retained; [traceability](../../TRACEABILITY.md) assigns later collaboration and portability work.
 
 ## Outcome and scope
@@ -68,6 +74,8 @@ These clarifications define required v1 behavior, not a claim that the current i
 9. The Discussions browser SHALL list both global and inline discussions newest first, including after restart and across pages. New unposted composers SHALL appear at the top; posted discussions SHALL sort by the latest committed human comment or Codex response. Reading, resolving and unsent edits SHALL NOT change that activity order. Each discussion with a starting or active Codex run SHALL display a native loading indicator that clears on terminal state, including when its editor is not open.
 
 10. Users SHALL resize the discussion list with its native divider, retaining its current default width and usable space for the conversation. The discussion header SHALL show a leading, wrapping title above grouped actions and retained source details. Show in document SHALL remain directly accessible for attached inline discussions. Narrow layouts SHALL preserve all actions without clipping the title or composer.
+
+11. The inline chat list's explicit expanded/collapsed and docked/floating choices SHALL persist across application launches in the selected data directory with other personal presentation preferences. Unrelated settings saves SHALL retain those choices. Opening a specific chat MAY temporarily disclose the list without replacing the saved disclosure preference. Failed persistence SHALL retain the current presentation and report the failure.
 
 ### REQ-004: Ground answers in captured context
 
@@ -448,3 +456,10 @@ Discussion answers SHALL appear progressively as text arrives for an explicitly 
 6. Branch-specific specification previews SHALL bind to a committed object ID. A selected branch changing before creation SHALL require a fresh preview. Preview/navigation SHALL not check out files or fetch. Network access SHALL occur only on explicit Fetch branches and use the installed Git configuration, without terminal credential prompts.
 7. After merging a reviewed specification into `dev`, the reviewer SHALL be able to open its version in the `dev` worktree and close the original review project. The application SHALL retain the original review's source-bound history and SHALL not silently transfer history or remove the Git worktree from disk.
 8. An explicit **Delete worktree…** action SHALL confirm the exact folder before removing a clean linked worktree. It SHALL retain branches and source-bound discussion history, flush drafts and close affected projects. It SHALL recheck source generation/revision and target identity/HEAD, refuse main/current/locked/missing worktrees, local changes including untracked/ignored files, detached commits without a retaining branch/tag, active agent turns, unsaved corrections and pending source/creation recovery. It SHALL use Git removal without force and SHALL not offer automatic destructive rollback.
+
+
+### Settings consistency — 2026-10-03
+
+1. Independent preferences SHALL save immediately; related model/reasoning choices, worker configurations and prompt edits SHALL apply only through Save. Unsaved worker choices SHALL survive settings-page navigation; failed saves SHALL retain visible input with an actionable error.
+2. Settings dropdowns SHALL share aligned labels, control dimensions and reserved help space; a longer label SHALL NOT alter the dropdown width.
+3. Per-specification execution-mode changes SHALL finish existing queued, running, review and recovery work before applying the selected mode, without restarting the application. New editing submissions SHALL wait while that switch is pending; Comment and personal Ask SHALL remain available. Quit SHALL warn when owned sessions are still working before stopping sessions or closing drafts; Keep working SHALL preserve both. Failed status, persistence or shutdown checks SHALL keep the app open. Restored queues SHALL remain paused until explicitly resumed.

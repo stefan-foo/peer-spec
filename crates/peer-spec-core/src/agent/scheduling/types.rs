@@ -1,0 +1,136 @@
+//! Finite execution, configuration and source-outcome values exposed by the core.
+use super::*;
+/// Per-specification execution policy; changes activate after existing editing work settles.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EditingMode {
+    #[default]
+    ParallelSessions,
+    SequentialSessions,
+    SingleWorker,
+}
+/// Additional captured authority, independent of edit approval and execution order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ConflictPolicy {
+    #[default]
+    CurrentBehavior,
+    CleanMerge,
+    ReconcileOverlap,
+}
+/// Defaults for subsequently submitted jobs; specification overrides replace this explicit snapshot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditingOptions {
+    pub default_mode: EditingMode,
+    pub conflict_policy: ConflictPolicy,
+    pub fresh_context: bool,
+    pub worker_model: Option<String>,
+    pub worker_reasoning: Option<String>,
+    #[serde(default)]
+    pub idle_context_minutes: Option<u32>,
+}
+impl Default for EditingOptions {
+    fn default() -> Self {
+        Self {
+            default_mode: EditingMode::ParallelSessions,
+            conflict_policy: ConflictPolicy::CurrentBehavior,
+            fresh_context: false,
+            worker_model: None,
+            worker_reasoning: None,
+            idle_context_minutes: None,
+        }
+    }
+}
+impl EditingOptions {
+    pub(super) fn validate(&self) -> Result<(), WorkbenchError> {
+        if self.idle_context_minutes == Some(0)
+            || self.idle_context_minutes.is_some_and(|v| v > 10080)
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "Worker inactivity must be between one minute and seven days, or disabled.".into(),
+            ));
+        }
+        if self
+            .worker_model
+            .as_ref()
+            .is_some_and(|s| s.trim().is_empty())
+            || self
+                .worker_reasoning
+                .as_ref()
+                .is_some_and(|s| s.trim().is_empty())
+            || self.worker_model.is_some() != self.worker_reasoning.is_some()
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "Worker override requires a model and reasoning effort together.".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+/// Scheduling and source settlement remain distinct; review and recovery never imply provider activity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EditingJobState {
+    Queued,
+    Running,
+    WaitingForReview,
+    Applied,
+    AlreadySatisfied,
+    NoChanges,
+    Failed,
+    Cancelled,
+    Rejected,
+    RecoveryRequired,
+    NeedsResubmission,
+    Skipped,
+    NeedsClarification,
+}
+impl EditingJobState {
+    pub fn unsettled(self) -> bool {
+        matches!(
+            self,
+            Self::Queued
+                | Self::Running
+                | Self::WaitingForReview
+                | Self::NeedsResubmission
+                | Self::RecoveryRequired
+                | Self::NeedsClarification
+        )
+    }
+    pub(super) fn fulfilled(self) -> bool {
+        matches!(self, Self::Applied | Self::AlreadySatisfied)
+    }
+}
+/// Durable originating-chat receipt; provider completion and the actual source result are inspectable separately.
+#[derive(Clone, Debug)]
+pub struct EditingJob {
+    pub job_id: String,
+    pub conversation_id: String,
+    pub instruction: String,
+    /// Durable admission time; absent when an older request's triggering discussion was deleted.
+    pub submitted_at: Option<String>,
+    /// Immutable admission order, independent of mutable execution order.
+    pub submission_order: i64,
+    pub mode: EditingMode,
+    pub version: i64,
+    pub state: EditingJobState,
+    pub requires_job_id: Option<String>,
+    pub diagnostic: Option<String>,
+    pub run: AgentRun,
+    pub proposal_id: Option<String>,
+}
+/// Current and saved policy plus an ordered, attributable view of this specification's editing work.
+#[derive(Clone, Debug)]
+pub struct EditingActivity {
+    pub specification_id: String,
+    pub effective_mode: EditingMode,
+    pub selected_mode: EditingMode,
+    pub generation: i64,
+    pub revision: i64,
+    pub paused: bool,
+    pub reason: Option<String>,
+    pub mode_change_pending: bool,
+    pub options: EditingOptions,
+    pub uses_app_default: bool,
+    pub jobs: Vec<EditingJob>,
+    pub context_events: Vec<String>,
+    pub next_context_action: Option<String>,
+}

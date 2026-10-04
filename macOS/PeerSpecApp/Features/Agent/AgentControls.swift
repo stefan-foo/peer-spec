@@ -10,28 +10,30 @@ struct AgentControls: View {
     private var modelName: String {
         session.selectedModel?.displayName ?? (session.modelID.isEmpty ? "Choose model" : session.modelID)
     }
-    private var isBusy: Bool { settings.isDiscovering || settings.isConfiguring || presentation.hasActiveRun }
+    private var isBusy: Bool { settings.isDiscovering || settings.isConfiguring || session.hasComposerActiveRun }
     var body: some View {
         HStack(spacing: 6) {
-            Menu {
-                Picker("Agent edit approval", selection: Binding(
-                    get: { session.effectiveAutomaticEditApproval },
-                    set: { session.selectEditApproval($0) }
-                )) {
-                    Text("Review changes").tag(false)
-                    Text("Auto-approve changes").tag(true)
-                }.pickerStyle(.inline)
-            } label: {
-                Label("Agent edit approval", systemImage: session.effectiveAutomaticEditApproval
-                    ? "checkmark.circle" : "hand.raised")
-                    .labelStyle(.iconOnly)
+            if session.composerMode == .proposeChanges {
+                Menu {
+                    Picker("Agent edit approval", selection: Binding(
+                        get: { session.effectiveAutomaticEditApproval },
+                        set: { session.selectEditApproval($0) }
+                    )) {
+                        Text("Review changes").tag(false)
+                        Text("Auto-approve changes").tag(true)
+                    }.pickerStyle(.inline)
+                } label: {
+                    Label("Agent edit approval", systemImage: session.effectiveAutomaticEditApproval
+                        ? "checkmark.circle" : "hand.raised")
+                        .labelStyle(.iconOnly)
+                }
+                .fixedSize()
+                .help("Agent edit approval for this session: \(session.effectiveAutomaticEditApproval ? "Auto-approve changes" : "Review changes")")
+                .accessibilityLabel("Agent edit approval")
+                .accessibilityValue(session.effectiveAutomaticEditApproval ? "Auto-approve changes" : "Review changes")
+                .accessibilityIdentifier("session-agent-edit-approval")
+                .disabled(!session.canChangeEditApproval)
             }
-            .fixedSize()
-            .help("Agent edit approval for this session: \(session.effectiveAutomaticEditApproval ? "Auto-approve changes" : "Review changes")")
-            .accessibilityLabel("Agent edit approval")
-            .accessibilityValue(session.effectiveAutomaticEditApproval ? "Auto-approve changes" : "Review changes")
-            .accessibilityIdentifier("session-agent-edit-approval")
-            .disabled(!session.canChangeEditApproval)
 
             if settings.setup == nil {
                 Button { settings.discover() } label: {
@@ -55,7 +57,7 @@ struct AgentControls: View {
                     Text(modelName).lineLimit(1).truncationMode(.middle)
                 }
                 .fixedSize()
-                .help("Choose model for Ask agent and Request edit")
+                .help("Choose a model for this message")
                 .accessibilityLabel("Codex model")
                 .accessibilityValue(modelName)
                 .accessibilityIdentifier("codex-model-picker")

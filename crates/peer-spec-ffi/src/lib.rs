@@ -8,6 +8,7 @@ mod references;
 mod refinement;
 mod repository;
 mod review;
+mod scheduling;
 mod skills;
 mod storage;
 use peer_spec_core as core;

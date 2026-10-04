@@ -15,7 +15,7 @@ pub(super) fn verify(
     scratch: &Path,
     cancellation: &Cancellation,
 ) -> Result<(), WorkbenchError> {
-    verify_contract(executable, scratch, cancellation, false)
+    verify_contract(executable, scratch, cancellation, false, false)
 }
 
 /// Checks both explicit activation routes before a selected skill reaches Codex.
@@ -24,7 +24,7 @@ pub(super) fn verify_skills(
     scratch: &Path,
     cancellation: &Cancellation,
 ) -> Result<(), WorkbenchError> {
-    verify_contract(executable, scratch, cancellation, true)
+    verify_contract(executable, scratch, cancellation, true, false)
 }
 
 fn verify_contract(
@@ -32,6 +32,7 @@ fn verify_contract(
     scratch: &Path,
     cancellation: &Cancellation,
     require_skills: bool,
+    require_compaction: bool,
 ) -> Result<(), WorkbenchError> {
     cancellation.check()?;
     let directory = scratch.join(format!("prompt-protocol-{}", uuid::Uuid::new_v4()));
@@ -101,6 +102,21 @@ fn verify_contract(
                 ));
             }
             validate_skill_input(&serde_json::from_slice(&bytes)?)?;
+        }
+        if require_compaction {
+            let mut bytes = Vec::new();
+            std::fs::File::open(directory.join("v2/ThreadCompactStartParams.json"))?
+                .take(2 * 1024 * 1024 + 1)
+                .read_to_end(&mut bytes)?;
+            if bytes.len() > 2 * 1024 * 1024 {
+                return Err(unavailable("Compaction protocol schema exceeds its limit."));
+            }
+            let schema: Value = serde_json::from_slice(&bytes)?;
+            if schema["properties"]["threadId"]["type"] != "string" {
+                return Err(unavailable(
+                    "The selected provider does not support verified worker compaction.",
+                ));
+            }
         }
         Ok(())
     })();
@@ -191,4 +207,13 @@ mod tests {
         .unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+/// Verifies compaction before a captured explicit context-maintenance request starts.
+pub(super) fn verify_compaction(
+    executable: &Path,
+    scratch: &Path,
+    cancellation: &Cancellation,
+) -> Result<(), WorkbenchError> {
+    verify_contract(executable, scratch, cancellation, false, true)
 }

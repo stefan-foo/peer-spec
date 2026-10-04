@@ -105,7 +105,7 @@ struct DraftRefinementFailure: View {
     @ObservedObject var refinement: DraftRefinement
     var body: some View {
         if let failure = refinement.failure {
-            Text(failure).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+            InlineNotice(message: failure)
         }
     }
 }

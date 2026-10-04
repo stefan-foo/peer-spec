@@ -12,6 +12,7 @@ pub(super) struct PreparedPreview {
     pub previous_operation_id: Option<String>,
     pub remaining: Vec<Replacement>,
     pub accepted_block_count: u64,
+    pub automatic_run_id: Option<String>,
 }
 
 pub(super) fn prepare(
@@ -19,6 +20,31 @@ pub(super) fn prepare(
     proposal: &Proposal,
     root_path: &str,
 ) -> Result<PreparedPreview, WorkbenchError> {
+    prepare_checked(store, proposal, root_path).map_err(|failure| failure.error)
+}
+/// Typed preparation failure never treats file authority or resource bounds as a model-retry trigger.
+pub(super) struct PreviewFailure {
+    pub error: WorkbenchError,
+    pub reconciliation_eligible: bool,
+}
+impl From<WorkbenchError> for PreviewFailure {
+    fn from(error: WorkbenchError) -> Self {
+        Self {
+            error,
+            reconciliation_eligible: false,
+        }
+    }
+}
+impl From<serde_json::Error> for PreviewFailure {
+    fn from(error: serde_json::Error) -> Self {
+        WorkbenchError::from(error).into()
+    }
+}
+pub(super) fn prepare_checked(
+    store: &Store,
+    proposal: &Proposal,
+    root_path: &str,
+) -> Result<PreparedPreview, PreviewFailure> {
     let previous = persistence::operation(store, &proposal.summary.proposal_id)?;
     let remaining = previous
         .as_ref()
@@ -50,9 +76,13 @@ pub(super) fn prepare(
             })
         };
         let current_source = decode(current.bytes)?;
-        let after = relocation::merge(&decode(base)?, &decode(proposed)?, &current_source)
-            .map_err(|error| {
-                WorkbenchError::Conflict(format!("{}: {error}", replacement.relative_path))
+        let after = relocation::merge_checked(&decode(base)?, &decode(proposed)?, &current_source)
+            .map_err(|error| PreviewFailure {
+                error: WorkbenchError::Conflict(format!(
+                    "{}: {}",
+                    replacement.relative_path, error.message
+                )),
+                reconciliation_eligible: error.eligible,
             })?;
         if digest != replacement.before_digest {
             changed_paths.push(replacement.relative_path.clone());
@@ -75,7 +105,8 @@ pub(super) fn prepare(
     if target_inventory(&root, &application)? != application.inventory {
         return Err(WorkbenchError::Conflict(
             "An affected file changed while preparing the review. Refresh the suggestion.".into(),
-        ));
+        )
+        .into());
     }
     let digest = files::digest(&serde_json::to_vec(&(
         &proposal.summary.group_digest,
@@ -90,6 +121,7 @@ pub(super) fn prepare(
         previous_operation_id: previous.as_ref().map(|op| op.id.clone()),
         accepted_block_count: previous.as_ref().map_or(0, |op| op.accepted_block_count),
         remaining: Vec::new(),
+        automatic_run_id: None,
     })
 }
 
