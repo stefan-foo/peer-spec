@@ -67,8 +67,7 @@ struct RenameProjectSheet: View {
             .disabled(model.isRenamingProject)
             .accessibilityIdentifier("rename-project-label")
             if let failure = model.renameProjectFailure {
-                Label(failure, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red).textSelection(.enabled)
+                InlineNotice(message: failure)
             }
             HStack {
                 Spacer()
@@ -108,8 +107,7 @@ struct RenameSpecificationSheet: View {
             .disabled(model.isRenamingSpecification)
             .accessibilityIdentifier("rename-specification-label")
             if let failure = model.renameSpecificationFailure {
-                Label(failure, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red).textSelection(.enabled)
+                InlineNotice(message: failure)
             }
             HStack {
                 Spacer()

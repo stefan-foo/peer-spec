@@ -134,13 +134,19 @@
       });
       container.appendChild(repair);
     }
+    const heading = document.createElement("div");
+    heading.className = "diagram-notice-title";
+    heading.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="currentColor"/><path d="M10 5v6m0 3v.1" stroke="Canvas" stroke-width="2" stroke-linecap="round"/></svg>';
+    const title = document.createElement("span");
+    title.textContent = className === "diagram-error" ? "Diagram unavailable" : "Diagram preview limited";
+    heading.appendChild(title);
     const explanation = document.createElement("p");
     explanation.textContent = message;
     const source = document.createElement("pre");
     const sourceCode = document.createElement("code");
     sourceCode.textContent = code.textContent;
     source.appendChild(sourceCode);
-    container.append(explanation, source);
+    container.append(heading, explanation, source);
     code.parentElement.replaceWith(container);
   }
 

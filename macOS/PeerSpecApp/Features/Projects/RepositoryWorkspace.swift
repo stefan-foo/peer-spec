@@ -93,7 +93,7 @@ final class RepositoryWorkspace: ObservableObject {
             inspectedIDs.insert(project.id)
         } catch {
             guard generation == loadGenerations[project.id] else { return }
-            failures[project.id] = error.localizedDescription
+            failures[project.id] = WorkbenchErrorPresentation.describe(error)
         }
     }
 
@@ -103,7 +103,7 @@ final class RepositoryWorkspace: ObservableObject {
         failures[project.id] = nil
         defer { isWorking = false }
         do { snapshots[project.id] = try await workbench.fetchRepositoryBranches(projectId: project.id) }
-        catch { failures[project.id] = error.localizedDescription }
+        catch { failures[project.id] = WorkbenchErrorPresentation.describe(error) }
     }
 
     func showBrowser(project: ProjectRow) async {
@@ -220,7 +220,7 @@ final class RepositoryWorkspace: ObservableObject {
             _ = try await workbench.switchRepositoryBranch(projectId: project.id,
                 expectedGeneration: project.catalogGeneration, expectedRevision: snapshot.revision,
                 reference: reference, newBranch: newBranch)
-        } catch { failures[project.id] = error.localizedDescription }
+        } catch { failures[project.id] = WorkbenchErrorPresentation.describe(error) }
         checkoutRoot = nil
         await model.finishRepositoryCheckout(root: snapshot.root)
         isWorking = false
@@ -237,7 +237,7 @@ final class RepositoryWorkspace: ObservableObject {
         do {
             let target = try await workbench.previewRepositoryWorktreeDeletion(projectId: project.id, path: path)
             deletionDraft = WorktreeDeletionDraft(project: project, source: snapshot, target: target)
-        } catch { failures[project.id] = error.localizedDescription }
+        } catch { failures[project.id] = WorkbenchErrorPresentation.describe(error) }
     }
 
     /// Flushes retained discussion drafts before a confirmed deletion and reconciles affected readers.
@@ -285,7 +285,7 @@ final class RepositoryWorkspace: ObservableObject {
                 snapshots[project.id] = nil
                 inspectedIDs.remove(project.id)
             }
-        } catch { failures[draft.project.id] = error.localizedDescription }
+        } catch { failures[draft.project.id] = WorkbenchErrorPresentation.describe(error) }
         checkoutRoot = nil
         await model.finishRepositoryCheckout(root: root)
         isWorking = false
@@ -310,7 +310,7 @@ final class RepositoryWorkspace: ObservableObject {
             showVisibility(project: row)
             isWorking = false
             await refresh(project: row)
-        } catch { failures[project.id] = error.localizedDescription }
+        } catch { failures[project.id] = WorkbenchErrorPresentation.describe(error) }
     }
 
     func showVisibility(project: ProjectRow) {
@@ -332,6 +332,6 @@ final class RepositoryWorkspace: ObservableObject {
             await model.reloadCatalog()
             visibilityDraft = nil
             browserProjectID = nil
-        } catch { visibilityFailure = error.localizedDescription }
+        } catch { visibilityFailure = WorkbenchErrorPresentation.describe(error) }
     }
 }

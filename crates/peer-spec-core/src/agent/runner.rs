@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, mpsc};
 #[cfg(test)]
 use std::time::{Duration, Instant};
 
+mod context;
 mod session;
 use session::drive_turn;
 
@@ -40,7 +41,9 @@ pub(super) fn execute(
         &commands,
     );
     run.question_request = None;
-    let outcome = outcome.and_then(|output| finish(&state, &run, &output));
+    let outcome = outcome
+        .and_then(|output| finish(&state, &run, &output))
+        .and_then(|_| super::reconciliation::execute(&state, &run, &cancellation));
     if let Err(error) = outcome {
         let cancellation_error = check_cancelled(&state, &run, &cancellation).err();
         run.status = if cancellation.check().is_err() {
@@ -56,6 +59,10 @@ pub(super) fn execute(
         // through the owned worker's join result; it must not become a false Stop acknowledgement.
         persist(&state, &run)?;
     }
+    let state = state
+        .lock()
+        .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+    scheduling::settle_mode_transition(&state.store, &run.specification_id)?;
     Ok(())
 }
 
@@ -169,6 +176,14 @@ fn turn(
         .as_str()
         .ok_or_else(continuity::refused)?
         .to_owned();
+    context::maintain(
+        state,
+        run,
+        capture,
+        &thread_id,
+        &mut transport,
+        cancellation,
+    )?;
     run.effective_model = response["model"].as_str().map(str::to_owned);
     run.effective_reasoning_effort = response["reasoningEffort"].as_str().map(str::to_owned);
     check_cancelled(state, run, cancellation)?;
@@ -195,7 +210,7 @@ fn turn(
         "turn/start",
         json!({"threadId":thread_id,"model":configuration.model,"effort":configuration.reasoning_effort,
             "input":input,"additionalContext":additional_context,
-            "clientUserMessageId":run.run_id,"outputSchema":output::schema()}),
+            "clientUserMessageId":run.run_id,"outputSchema":if capture.is_reconciliation()?{output::reconciliation_schema()}else{output::schema()}}),
     )?;
     drive_turn(
         state,
@@ -307,11 +322,13 @@ fn open_thread(
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         continuity::bind(&state.store.connection, run, &thread_id, &boundary)?;
         if let Some(name) = response["thread"]["name"].as_str() {
-            crate::conversations::adopt_provider_title(
-                &state.store.connection,
-                &run.conversation_id,
-                name,
-            )?;
+            if continuity::owns_discussion(&state.store.connection, run)? {
+                crate::conversations::adopt_provider_title(
+                    &state.store.connection,
+                    &run.conversation_id,
+                    name,
+                )?;
+            }
         }
     }
     Ok(response)

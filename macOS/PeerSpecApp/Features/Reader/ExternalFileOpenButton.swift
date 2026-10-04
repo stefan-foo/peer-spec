@@ -11,7 +11,6 @@ struct ExternalFileOpenButton: View {
     var useDefaultApplication = false
     var label = "Open"
     private var applicationPath: String { model.externalApplicationPath }
-    @State private var failure: String?
 
     private var preferredApplication: URL? {
         useDefaultApplication || applicationPath.isEmpty ? nil : URL(fileURLWithPath: applicationPath)
@@ -75,13 +74,6 @@ struct ExternalFileOpenButton: View {
         .help(preferredApplication.map { "Open in \(applicationName($0))" }
               ?? (ExternalEditor.isHTML(fileURL) ? "Open in the default browser" : "Open in the default application"))
         .accessibilityIdentifier("open-file-externally")
-        .alert("Unable to open file", isPresented: Binding(
-            get: { failure != nil }, set: { if !$0 { failure = nil } }
-        )) {
-            Button("OK", role: .cancel) { failure = nil }
-        } message: {
-            Text(failure ?? "")
-        }
     }
 
     private func applicationName(_ url: URL) -> String {
@@ -96,13 +88,14 @@ struct ExternalFileOpenButton: View {
         }
     }
 
-    /// Launches only after an explicit action and reports macOS launch failures in this control.
+    /// Launches only after an explicit action and reports failures in the workbench's nonmodal banner.
     private func open(using application: URL?) {
         Task { @MainActor in
             do {
                 try await ExternalEditor.open(fileURL: fileURL, applicationPath: application?.path ?? "")
             } catch {
-                failure = "\(fileURL.lastPathComponent): \(WorkbenchErrorPresentation.describe(error))"
+                model.alert = WorkbenchAlert(title: "Unable to open file",
+                    message: "\(fileURL.lastPathComponent): \(WorkbenchErrorPresentation.describe(error))")
             }
         }
     }

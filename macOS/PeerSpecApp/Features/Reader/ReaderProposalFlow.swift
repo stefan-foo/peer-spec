@@ -140,9 +140,9 @@ struct ReaderProposalActions: View {
             }
             ProposalResolutionAction(session: session)
             ProposalSourceNotice(detail: detail)
-            if let diagnostic = detail.summary.diagnostic { Text(diagnostic).font(.caption).foregroundStyle(.orange) }
-            if let failure = session.failure { Text(failure).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
-            if let failure = review.failure { Text(failure).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+            if let diagnostic = detail.summary.diagnostic { InlineNotice(message: diagnostic, severity: .warning) }
+            if let failure = session.failure { InlineNotice(message: failure) }
+            if let failure = review.failure { InlineNotice(message: failure) }
         }
         .controlSize(.small).padding(.vertical, 8)
         .disabled(review.isClosing || review.isDeciding
@@ -175,9 +175,11 @@ private struct ReaderUnplacedProposal: View {
     }
     var body: some View {
         HStack(spacing: 12) {
-            Label(message, systemImage: review.failure == nil ? "text.badge.magnifyingglass" : "exclamationmark.triangle")
-                .font(.caption).foregroundStyle(review.failure == nil ? Color.primary : Color.red)
-                .lineLimit(3).help(message).textSelection(.enabled)
+            if review.failure != nil {
+                InlineNotice(message: message)
+            } else {
+                InlineNotice(message: message, severity: .information)
+            }
             Spacer()
             Button { review.show(entry.detail.summary) } label: {
                 Label("Full review", systemImage: "arrow.up.left.and.arrow.down.right")

@@ -57,7 +57,8 @@ struct CatalogTreeRow: View {
                     .foregroundStyle(Color.accentColor)
                     .accessibilityIdentifier("show-less-specifications-\(projectID)")
             case let .notice(_, message):
-                Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(message)
+                Label(message, systemImage: "info.circle")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).help(message)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)

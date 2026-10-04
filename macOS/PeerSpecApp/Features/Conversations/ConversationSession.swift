@@ -32,6 +32,7 @@ final class ConversationSession: ObservableObject, Identifiable {
         throw WorkbenchError.Unavailable(message: "Reference navigation is unavailable.")
     }
     private let workbench: Workbench
+    let editingActivity: EditingActivityPresentation
     let agent: AgentRunPresentation
     let agentSettings: AgentSettings
     let review: ProposalReviewSession
@@ -67,12 +68,19 @@ final class ConversationSession: ObservableObject, Identifiable {
     @Published private(set) var automaticallyApplyEdits: Bool? { didSet { scheduleSave() } }
     private var savedComposerPreferences: ComposerPreferences
 
-    var modelID: String { modelSelection?.model ?? agentSettings.modelID }
-    var reasoningEffort: String { modelSelection?.reasoningEffort ?? agentSettings.reasoningEffort }
+    var modelID: String { currentModelSelection.model }
+    var reasoningEffort: String { currentModelSelection.reasoningEffort }
     var selectedModel: AgentModel? { agentSettings.setup?.models.first { $0.id == modelID } }
     var supportedEfforts: [String] { selectedModel?.reasoningEfforts ?? [] }
-    private var currentModelSelection: InlineChatDefaults {
-        InlineChatDefaults(model: modelID, reasoningEffort: reasoningEffort)
+    private var currentModelSelection: InlineChatDefaults { providerSelection(forWorker: isWorkerSubmission) }
+
+    /// An explicit discussion choice wins; worker overrides are considered only for worker submission.
+    private func providerSelection(forWorker: Bool) -> InlineChatDefaults {
+        let options = forWorker ? editingActivity.snapshot?.options : nil
+        return InlineChatDefaults(
+            model: modelSelection?.model ?? options?.workerModel ?? agentSettings.modelID,
+            reasoningEffort: modelSelection?.reasoningEffort ?? options?.workerReasoning ?? agentSettings.reasoningEffort
+        )
     }
     private var composerPreferences: ComposerPreferences {
         ComposerPreferences(mode: composerMode.stored, model: modelSelection,
@@ -127,6 +135,8 @@ final class ConversationSession: ObservableObject, Identifiable {
     private var pendingSubmission: (id: String, revision: Int64)?
     private var pendingAgentAction: PendingAgentAction?
     private var pendingComposerMode: ComposerMode?
+    private var pendingComposerIntent: AgentActionIntent?
+    private var pendingComposerUsesWorker = false
     private var pendingComposerModel: InlineChatDefaults?
     private var pendingComposerReceipt: Submission?
     private var pendingComposerRefinementID: String?
@@ -166,8 +176,13 @@ final class ConversationSession: ObservableObject, Identifiable {
          sourceDidChange: @escaping @MainActor (String, Set<String>) -> Void = { _, _ in }) {
         self.workbench = workbench
         self.agentSettings = agentSettings
+        editingActivity = agentSettings.editingActivity(for: draft.specificationId)
         agent = AgentRunPresentation(workbench: workbench)
-        review = ProposalReviewSession(workbench: workbench, sourceDidChange: sourceDidChange)
+        agent.editingActivity = editingActivity
+        review = ProposalReviewSession(workbench: workbench, sourceDidChange: sourceDidChange,
+                                      decisionDidFinish: { [weak agentSettings] specificationID in
+            await agentSettings?.refreshEditingActivity(for: specificationID)
+        })
         draftRefinement = DraftRefinement(workbench: workbench, specificationID: draft.specificationId)
         self.id = draft.id
         self.saved = draft
@@ -177,6 +192,7 @@ final class ConversationSession: ObservableObject, Identifiable {
         self.modelSelection = draft.composerPreferences.model
         self.automaticallyApplyEdits = draft.composerPreferences.automaticallyApplyEdits
         self.savedComposerPreferences = draft.composerPreferences
+        Task { await editingActivity.refresh() }
     }
 
     /// One acknowledged human comment that may explicitly trigger the next agent action.
@@ -212,6 +228,21 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
         return comments.sorted { $0.ordinal < $1.ordinal }
     }
+    var usesSingleWorker: Bool { editingActivity.snapshot?.effectiveMode == .singleWorker }
+    var isWorkerSubmission: Bool {
+        pendingComposerMode != nil ? pendingComposerUsesWorker : usesSingleWorker && composerMode == .proposeChanges
+    }
+    var composerModeLabel: String { composerModeLabel(for: composerMode) }
+    func composerModeLabel(for mode: ComposerMode) -> String {
+        mode == .proposeChanges && editingActivity.snapshot?.selectedMode == .singleWorker ? "Submit work" : mode.label
+    }
+    private var composerIntent: AgentActionIntent {
+        composerMode == .discuss ? .answer : .requestEdit
+    }
+    var hasComposerActiveRun: Bool {
+        agent.hasActiveRun && !isWorkerSubmission
+            && !(composerMode == .proposeChanges && editingActivity.snapshot?.selectedMode == .singleWorker)
+    }
     var canSteerAgent: Bool {
         selectedComment != nil && !isClosing && steeringTask == nil
             && steeringRequestID == nil && agent.activeRun?.status == .running
@@ -232,7 +263,7 @@ final class ConversationSession: ObservableObject, Identifiable {
 
     func canStartAgentAction(for message: Message) -> Bool {
         canAct(on: message) && pendingAgentAction == nil && !isAdmittingAgentAction
-            && !agent.hasActiveRun && !agent.isStarting
+            && (!agent.hasActiveRun || isWorkerSubmission) && !agent.isStarting
     }
 
     func canSteerAgent(with message: Message) -> Bool {
@@ -313,28 +344,44 @@ final class ConversationSession: ObservableObject, Identifiable {
             && !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     var showsResumeAction: Bool {
-        composerMode != .note && body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        composerMode != .note && !isWorkerSubmission
+            && !(composerMode == .proposeChanges && editingActivity.snapshot?.selectedMode == .singleWorker)
+            && body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     var canResumeAgentAction: Bool {
         guard showsResumeAction, let target = actionableComment,
               conversation?.id == target.conversationID,
               pendingComposerReceipt == nil, pendingComposerMode == nil,
               steeringTask == nil, steeringRequestID == nil else { return false }
+        if composerMode == .proposeChanges, !usesSingleWorker, editingActivity.snapshot?.modeChangePending == true {
+            return false
+        }
         return canStartAgentAction(for: target.message)
             && agentSettings.canAsk(selection: currentModelSelection)
     }
     var canSubmitComposerMessage: Bool {
+        canSubmitComposerMessage(mode: pendingComposerMode ?? composerMode, selection: currentModelSelection)
+    }
+    private func canSubmitComposerMessage(mode: ComposerMode, selection: InlineChatDefaults) -> Bool {
         guard canSend, pendingComposerReceipt == nil else { return false }
-        let mode = pendingComposerMode ?? composerMode
         if mode == .note { return true }
+        if mode == .proposeChanges && editingActivity.snapshot == nil { return false }
+        if mode == .proposeChanges,
+           editingActivity.snapshot?.modeChangePending == true { return false }
         guard pendingAgentAction == nil, !isAdmittingAgentAction, !agent.isStarting,
               steeringTask == nil, steeringRequestID == nil else { return false }
         if pendingComposerRunID != nil { return true }
-        if agent.hasActiveRun { return agent.activeRun?.status == .running }
-        return agentSettings.canAsk(selection: currentModelSelection)
+        if hasComposerActiveRun { return agent.activeRun?.status == .running }
+        return agentSettings.canAsk(selection: selection)
     }
 
     var composerSendHelp: String {
+        if composerMode == .proposeChanges, editingActivity.snapshot?.modeChangePending == true {
+            return "New edits are paused until existing work finishes or is resolved. Ask remains available."
+        }
+        if composerMode == .proposeChanges, let mode = editingActivity.snapshot?.effectiveMode, mode != .parallelSessions {
+            return mode == .singleWorker ? "Submit the exact draft to the specification's worker" : "Queue this chat's editing request for this specification"
+        }
         if showsResumeAction {
             return composerMode == .discuss
                 ? "Ask Codex about the selected comment"
@@ -391,6 +438,13 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
 
     /// Requests native input focus without changing draft contents or submitting.
+    func prepareWorkerRequest(from message: Message) {
+        guard !isClosing, !isPosting, !hasPendingAgentAction, body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        body = "Propose changes based on this posted discussion input:\n\n\(message.body)"
+        composerMode = .proposeChanges
+        composerFocus = UUID()
+    }
+
     func focusComposer() {
         guard !isClosing else { return }
         composerFocus = UUID()
@@ -556,6 +610,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     /// visible input unchanged until Rust confirms the committed captured version.
     func postComment() {
         guard canSend, pendingComposerMode == nil || pendingComposerMode == .note else { return }
+        pendingComposerUsesWorker = false
         pendingComposerMode = .note
         postComposerMessage(mode: .note)
     }
@@ -566,10 +621,12 @@ final class ConversationSession: ObservableObject, Identifiable {
         guard canSubmitComposerMessage else { return }
         let mode = pendingComposerMode ?? composerMode
         if pendingComposerMode == nil {
+            pendingComposerUsesWorker = usesSingleWorker && mode == .proposeChanges
             pendingComposerMode = mode
+            pendingComposerIntent = composerIntent
             pendingComposerModel = currentModelSelection
-            pendingComposerRunID = mode == .note ? nil : agent.activeRun?.runId
-            pendingComposerRefinementID = mode == .proposeChanges ? refinementProposal?.proposalId : nil
+            pendingComposerRunID = mode == .note || isWorkerSubmission ? nil : agent.activeRun?.runId
+            pendingComposerRefinementID = pendingComposerIntent == .requestEdit ? refinementProposal?.proposalId : nil
         }
         postComposerMessage(mode: mode)
     }
@@ -578,7 +635,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     func activateComposerAction() {
         if showsResumeAction {
             guard canResumeAgentAction, let target = actionableComment else { return }
-            requestAgentAction(intent: composerMode == .discuss ? .answer : .requestEdit, target: target)
+            requestAgentAction(intent: composerIntent, target: target)
         } else {
             submitComposerMessage()
         }
@@ -619,6 +676,7 @@ final class ConversationSession: ObservableObject, Identifiable {
                 } catch {
                     failure = "Skill selection could not be validated: \(WorkbenchErrorPresentation.describe(error)). Your draft is retained; select the skill again."
                     pendingComposerMode = nil
+                    pendingComposerIntent = nil
                     pendingComposerModel = nil
                     pendingComposerRunID = nil
                     pendingComposerRefinementID = nil
@@ -631,6 +689,7 @@ final class ConversationSession: ObservableObject, Identifiable {
             guard let receipt = await submitHumanMessage() else { return }
             if mode == .note {
                 pendingComposerMode = nil
+                pendingComposerIntent = nil
                 pendingComposerModel = nil
                 pendingComposerRefinementID = nil
                 await captureActionableComment(from: receipt)
@@ -652,6 +711,7 @@ final class ConversationSession: ObservableObject, Identifiable {
                 }
                 pendingComposerReceipt = nil
                 pendingComposerMode = nil
+                pendingComposerIntent = nil
                 pendingComposerModel = nil
                 pendingComposerRefinementID = nil
                 pendingComposerRunID = nil
@@ -668,13 +728,14 @@ final class ConversationSession: ObservableObject, Identifiable {
                 conversationID: receipt.conversationId,
                 expectedMessageVersion: current.messageVersion,
                 triggerMessageID: receipt.messageId,
-                intent: mode == .discuss ? .answer : .requestEdit,
+                intent: pendingComposerIntent ?? (mode == .discuss ? .answer : .requestEdit),
                 refinementProposalID: pendingComposerRefinementID,
                 model: model
             )
             pendingAgentAction = request
             pendingComposerReceipt = nil
             pendingComposerMode = nil
+            pendingComposerIntent = nil
             pendingComposerModel = nil
             pendingComposerRefinementID = nil
             mayDiscardPendingAgentAction = false
@@ -728,7 +789,7 @@ final class ConversationSession: ObservableObject, Identifiable {
               displayedConversation.id == target.conversationID else { return }
         let refinementProposalID: String?
         switch intent {
-        case .answer:
+        case .answer, .prepareWorkerRequest:
             refinementProposalID = nil
         case .requestEdit:
             guard refinementProposal?.conversationId == nil

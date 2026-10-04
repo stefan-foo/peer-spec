@@ -179,10 +179,10 @@ struct ConversationEditor: View {
                 }
             }
             if let failure = session.failure {
-                HStack {
-                    Text(failure).foregroundStyle(.red).textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 6) {
+                    InlineNotice(message: failure)
                     if session.hasUnsavedInput {
-                        Button("Retry Save") { session.retrySave() }.disabled(session.isClosing)
+                        Button("Retry save") { session.retrySave() }.disabled(session.isClosing)
                     }
                 }
             }
@@ -216,7 +216,7 @@ struct ConversationEditor: View {
                     .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                     .overlay { RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor)) }
                     .disabled(session.isCorrecting || session.isClosing)
-                if let failure = session.failure { Text(failure).foregroundStyle(.red) }
+                if let failure = session.failure { InlineNotice(message: failure) }
                 HStack {
                     Button("Cancel") { session.editingMessage = nil }.disabled(session.isCorrecting || session.isClosing)
                     Spacer()

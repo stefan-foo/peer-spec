@@ -4,7 +4,7 @@ use super::*;
 use crate::agent::{AgentActionIntent, AgentConfiguration};
 use crate::{Workbench, review::test_support::ProposalFixture};
 
-pub(super) fn configure(fixture: &ProposalFixture) {
+pub(crate) fn configure(fixture: &ProposalFixture) {
     fixture
         .database()
         .execute(
@@ -21,6 +21,40 @@ pub(super) fn configure(fixture: &ProposalFixture) {
             .unwrap()],
         )
         .unwrap();
+}
+
+#[test]
+fn active_agent_status_reads_personal_and_worker_reservations_without_mutation() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    assert!(!app.has_active_agents().unwrap());
+    for worker in [false, true] {
+        fixture.database().execute(
+            "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,editing_worker) VALUES(?1,?2,?3,'fixture-owner',?4)",
+            rusqlite::params![fixture.run_id, fixture.conversation_id, fixture.specification_id, worker],
+        ).unwrap();
+        let changes = app.state().unwrap().store.connection.total_changes();
+        assert!(app.has_active_agents().unwrap());
+        assert!(app.has_active_agents().unwrap());
+        assert_eq!(
+            app.state().unwrap().store.connection.total_changes(),
+            changes
+        );
+        let cancel_requested: bool = fixture
+            .database()
+            .query_row(
+                "SELECT cancel_requested FROM agent_reservations WHERE run_id=?1",
+                [&fixture.run_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!cancel_requested);
+        fixture
+            .database()
+            .execute("DELETE FROM agent_reservations", [])
+            .unwrap();
+        assert!(!app.has_active_agents().unwrap());
+    }
 }
 
 fn start_action(
@@ -52,7 +86,7 @@ fn start_action(
     );
     terminal
 }
-pub(super) fn await_terminal(app: &Workbench, run_id: &str) -> AgentRun {
+pub(crate) fn await_terminal(app: &Workbench, run_id: &str) -> AgentRun {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         let run = app.agent_run(run_id).unwrap();
@@ -70,7 +104,7 @@ fn active_result(app: &Workbench, mut run: AgentRun) -> AgentRun {
     run
 }
 
-pub(super) fn reply(
+pub(crate) fn reply(
     app: &Workbench,
     conversation: &str,
     body: &str,

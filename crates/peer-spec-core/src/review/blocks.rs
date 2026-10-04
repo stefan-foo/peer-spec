@@ -263,6 +263,7 @@ mod tests {
         let journal: String = db
             .query_row("SELECT journal FROM source_operations", [], |r| r.get(0))
             .unwrap();
+        db.execute_batch("DROP TRIGGER editing_spec_created; DROP TABLE editing_worker_receipts; DROP TABLE editing_context_events; DROP TABLE agent_reconciliation_requests; DROP TABLE agent_integration_receipts; DROP TABLE editing_jobs; DROP TABLE editing_specs; DROP TABLE editing_defaults;").unwrap();
         db.execute_batch("DROP INDEX source_operations_proposal; CREATE UNIQUE INDEX old_operation_unique ON source_operations(proposal_id); PRAGMA user_version=7;").unwrap();
         drop(db);
         let app = fixture.app();
@@ -277,7 +278,7 @@ mod tests {
         assert_eq!(
             db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            8
+            10
         );
         assert_eq!(
             db.query_row("SELECT journal FROM source_operations", [], |r| r
