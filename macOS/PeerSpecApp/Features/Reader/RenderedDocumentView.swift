@@ -98,7 +98,29 @@ struct RenderedDocumentView: View {
         let url = resources
             .appendingPathComponent("Renderer", isDirectory: true)
             .appendingPathComponent("index.html", isDirectory: false)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        let shim = RendererWebKitHost.shimURL(rendererURL: url)
+        return FileManager.default.fileExists(atPath: url.path) && FileManager.default.fileExists(atPath: shim.path) ? url : nil
+    }
+}
+
+/// Native WebKit host for the shared renderer. The renderer (`renderer/`) posts messages through
+/// `window.peerSpecHost.post(name, payload)`; this host supplies that function by injecting
+/// `hosts/webkit.js` from the packaged Renderer directory, which forwards each message to the
+/// `WKScriptMessageHandler` registered under the same name. The shim is a `WKUserScript`, so the renderer's
+/// content security policy does not apply to it.
+enum RendererWebKitHost {
+    /// Location of the shim inside the packaged Renderer directory.
+    static func shimURL(rendererURL: URL) -> URL {
+        rendererURL.deletingLastPathComponent()
+            .appendingPathComponent("hosts", isDirectory: true)
+            .appendingPathComponent("webkit.js", isDirectory: false)
+    }
+
+    /// Main-frame user script that defines `window.peerSpecHost` before any renderer script runs.
+    /// - Throws: The file read error when the packaged shim is missing or unreadable.
+    static func userScript(rendererURL: URL) throws -> WKUserScript {
+        let source = try String(contentsOf: shimURL(rendererURL: rendererURL), encoding: .utf8)
+        return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
     }
 }
 
@@ -287,6 +309,13 @@ private struct ContainedWebReader: NSViewRepresentable {
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.setURLSchemeHandler(context.coordinator.assetHandler, forURLScheme: "peerspec-asset")
+        do {
+            configuration.userContentController.addUserScript(try RendererWebKitHost.userScript(rendererURL: rendererURL))
+        } catch {
+            let message = "The renderer host bridge could not load: \(error.localizedDescription)"
+            let report = onFailure
+            Task { @MainActor in report(message) }
+        }
         configuration.userContentController.add(context.coordinator, name: "contentHeight")
         configuration.userContentController.add(context.coordinator, name: "scrollOverview")
         configuration.userContentController.add(context.coordinator, name: "sourceSelection")

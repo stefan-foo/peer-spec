@@ -42,6 +42,7 @@ private final class DiagramZoomProbe: NSObject, WKNavigationDelegate {
         _ = NSApplication.shared
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        installRendererHost(on: configuration, rendererURL: rendererURL)
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: configuration)
         view.navigationDelegate = self
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -189,5 +190,22 @@ private final class DiagramZoomProbe: NSObject, WKNavigationDelegate {
                 failure = "JavaScript driver error: \(String(reflecting: error))"
             }
         }
+    }
+}
+
+/// Injects the packaged WebKit host shim (`hosts/webkit.js`) exactly as the app does, so the renderer's
+/// `window.peerSpecHost.post` reaches the handlers a probe registers.
+@MainActor
+private func installRendererHost(on configuration: WKWebViewConfiguration, rendererURL: URL) {
+    let shim = rendererURL.deletingLastPathComponent()
+        .appendingPathComponent("hosts", isDirectory: true)
+        .appendingPathComponent("webkit.js", isDirectory: false)
+    do {
+        let source = try String(contentsOf: shim, encoding: .utf8)
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
+    } catch {
+        fatalError("renderer host shim is unavailable at \(shim.path): \(error.localizedDescription)")
     }
 }

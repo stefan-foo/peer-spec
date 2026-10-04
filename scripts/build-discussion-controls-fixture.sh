@@ -29,7 +29,7 @@ sources+=("$repo_root/macOS/PeerSpecAppTests/DiscussionControlsApp.swift")
 # A distinct bundle and a fixed app-owned fixture directory avoid the user's application data.
 ditto "$build_root/Peer Spec.app" "$app"
 # Fixture controls and renderer must come from the same working tree.
-cp -R "$repo_root/macOS/PeerSpecApp/Features/Reader/Resources/Renderer/." "$app/Contents/Resources/Renderer/"
+cp -R "$repo_root/renderer/." "$app/Contents/Resources/Renderer/"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier local.peerspec.$variant-test" "$app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleName Discussion Controls Test' "$app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName Discussion Controls Test' "$app/Contents/Info.plist"

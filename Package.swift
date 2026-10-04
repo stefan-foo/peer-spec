@@ -21,7 +21,6 @@ let package = Package(
             path: "macOS/PeerSpecApp",
             exclude: [
                 "GeneratedFFI",
-                "Features/Reader/Resources",
             ],
             swiftSettings: [
                 .unsafeFlags(["-strict-concurrency=complete"]),
