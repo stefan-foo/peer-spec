@@ -165,15 +165,99 @@ where
 /// Native-visible failures retain the responsible core error category and actionable detail.
 #[derive(Debug, uniffi::Error)]
 pub enum WorkbenchError {
-    InvalidInput { message: String },
-    Unavailable { message: String },
-    Conflict { message: String },
-    Limit { message: String },
-    Storage { message: String },
-    Io { message: String },
-    InvalidEncoding { message: String },
-    RecoveryRequired { message: String },
-    NotFound { message: String },
+    InvalidInput {
+        message: String,
+    },
+    Unavailable {
+        message: String,
+    },
+    Conflict {
+        message: String,
+    },
+    Limit {
+        message: String,
+    },
+    Storage {
+        message: String,
+    },
+    Io {
+        message: String,
+    },
+    InvalidEncoding {
+        message: String,
+    },
+    RecoveryRequired {
+        message: String,
+    },
+    NotFound {
+        message: String,
+    },
+    /// The data directory was refused before the store opened; `refusal` carries the typed reason.
+    StoreRefused {
+        refusal: StoreRefusal,
+        message: String,
+    },
+}
+/// The process recorded beside a data directory's lock; informational only.
+#[derive(Debug, uniffi::Record)]
+pub struct DataDirectoryHolder {
+    pub interface: String,
+    pub process_id: u32,
+    /// UTC acquisition time, `yyyy-mm-ddThh:mm:ssZ`.
+    pub started_at: String,
+}
+/// Why the core refused a data directory; every refusal leaves its contents unmodified.
+#[derive(Debug, uniffi::Enum)]
+pub enum StoreRefusal {
+    /// `holder` is absent when the holder record could not be read.
+    InUse {
+        path: String,
+        holder: Option<DataDirectoryHolder>,
+    },
+    NotWritable {
+        path: String,
+        reason: String,
+    },
+    NetworkFilesystem {
+        path: String,
+    },
+    CloudProviderRoot {
+        path: String,
+    },
+    /// Offer Start fresh, which archives the directory beside itself.
+    NeedsFreshStart {
+        path: String,
+    },
+    CreatedByNewerVersion {
+        path: String,
+    },
+    SqliteMismatch {
+        difference: String,
+    },
+}
+impl From<core::StoreRefusal> for StoreRefusal {
+    fn from(refusal: core::StoreRefusal) -> Self {
+        match refusal {
+            core::StoreRefusal::InUse { path, holder } => Self::InUse {
+                path,
+                holder: holder.map(|holder| DataDirectoryHolder {
+                    interface: holder.interface,
+                    process_id: holder.process_id,
+                    started_at: holder.started_at,
+                }),
+            },
+            core::StoreRefusal::NotWritable { path, reason } => Self::NotWritable { path, reason },
+            core::StoreRefusal::NetworkFilesystem { path } => Self::NetworkFilesystem { path },
+            core::StoreRefusal::CloudProviderRoot { path } => Self::CloudProviderRoot { path },
+            core::StoreRefusal::NeedsFreshStart { path } => Self::NeedsFreshStart { path },
+            core::StoreRefusal::CreatedByNewerVersion { path } => {
+                Self::CreatedByNewerVersion { path }
+            }
+            core::StoreRefusal::SqliteMismatch { difference } => {
+                Self::SqliteMismatch { difference }
+            }
+        }
+    }
 }
 impl std::fmt::Display for WorkbenchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -186,7 +270,8 @@ impl std::fmt::Display for WorkbenchError {
             | Self::Io { message }
             | Self::InvalidEncoding { message }
             | Self::RecoveryRequired { message }
-            | Self::NotFound { message } => message,
+            | Self::NotFound { message }
+            | Self::StoreRefused { message, .. } => message,
         };
         f.write_str(message)
     }
@@ -205,6 +290,10 @@ impl From<core::WorkbenchError> for WorkbenchError {
             core::WorkbenchError::InvalidEncoding(_) => Self::InvalidEncoding { message },
             core::WorkbenchError::RecoveryRequired(_) => Self::RecoveryRequired { message },
             core::WorkbenchError::NotFound(_) => Self::NotFound { message },
+            core::WorkbenchError::StoreRefused(refusal) => Self::StoreRefused {
+                refusal: refusal.into(),
+                message,
+            },
         }
     }
 }
@@ -453,6 +542,8 @@ impl From<core::AssetData> for AssetData {
 pub struct Workbench {
     inner: Arc<core::Workbench>,
     scans: Mutex<HashMap<String, core::Cancellation>>,
+    /// Set only for a workbench created by Start fresh.
+    archived_directory: Option<String>,
 }
 impl Workbench {
     fn cancel_scan(&self, project_id: &str) -> Result<(), WorkbenchError> {
@@ -487,15 +578,49 @@ impl Workbench {
 }
 #[uniffi::export]
 impl Workbench {
+    /// Opens `data_directory` (or `PEERSPEC_HOME`, else `~/.peerspec`) exclusively for the named
+    /// interface. Refusals arrive as `WorkbenchError::StoreRefused`.
     #[uniffi::constructor]
-    pub async fn new(data_directory: String) -> Result<Arc<Self>, WorkbenchError> {
+    pub async fn new(
+        data_directory: Option<String>,
+        interface: String,
+    ) -> Result<Arc<Self>, WorkbenchError> {
         dispatch(core::Cancellation::new(), move |_| {
             Ok(Arc::new(Self {
-                inner: Arc::new(core::Workbench::new(&data_directory)?),
+                inner: Arc::new(core::Workbench::open(
+                    data_directory.as_deref(),
+                    &interface,
+                )?),
                 scans: Mutex::new(HashMap::new()),
+                archived_directory: None,
             }))
         })?
         .await
+    }
+    /// After the user confirmed Start fresh for a `NeedsFreshStart` refusal: archives the old
+    /// directory beside itself and opens a new baseline store; see `archived_directory`.
+    #[uniffi::constructor]
+    pub async fn start_fresh(
+        data_directory: Option<String>,
+        interface: String,
+    ) -> Result<Arc<Self>, WorkbenchError> {
+        dispatch(core::Cancellation::new(), move |_| {
+            let fresh = core::Workbench::start_fresh(data_directory.as_deref(), &interface)?;
+            Ok(Arc::new(Self {
+                inner: Arc::new(fresh.workbench),
+                scans: Mutex::new(HashMap::new()),
+                archived_directory: Some(fresh.archived_directory.to_string_lossy().into_owned()),
+            }))
+        })?
+        .await
+    }
+    /// The data directory this workbench holds, as resolved.
+    pub fn data_directory(&self) -> String {
+        self.inner.data_directory().to_string_lossy().into_owned()
+    }
+    /// Where Start fresh archived the earlier directory; absent for a normal open.
+    pub fn archived_directory(&self) -> Option<String> {
+        self.archived_directory.clone()
     }
     pub async fn list_catalog(&self) -> Result<CatalogSnapshot, WorkbenchError> {
         let inner = self.inner.clone();

@@ -460,50 +460,6 @@ fn inline_title_uses_first_sentence_and_repairs_only_automatic_placeholders() {
 }
 
 #[test]
-fn live_reply_revisions_cannot_impersonate_another_instances_durable_revision() {
-    let fixture = Fixture::new();
-    let first = fixture.app();
-    let draft = first
-        .start_chat_draft(&fixture.specification_id, &id())
-        .unwrap();
-    let draft = first
-        .save_draft(&draft.id, draft.revision, "Thread", "Posted comment")
-        .unwrap();
-    let receipt = first
-        .submit_message(&draft.id, draft.revision, &id())
-        .unwrap();
-    let second = fixture.app();
-    let reply_id = id();
-    let local = first
-        .start_reply_draft(&receipt.conversation_id, &reply_id)
-        .unwrap();
-    let local = first
-        .save_draft(&local.id, local.revision, "Thread", " ")
-        .unwrap();
-    let remote = second
-        .start_reply_draft(&receipt.conversation_id, &reply_id)
-        .unwrap();
-    let remote = second
-        .save_draft(
-            &remote.id,
-            remote.revision,
-            "Thread",
-            "Other instance's reply",
-        )
-        .unwrap();
-    assert_eq!(local.revision, remote.revision);
-    assert!(matches!(
-        first.save_draft(&local.id, local.revision, "Thread", ""),
-        Err(WorkbenchError::Conflict(_))
-    ));
-    assert_eq!(first.read_draft(&reply_id).unwrap(), remote);
-    assert_eq!(
-        second.read_draft(&reply_id).unwrap().body,
-        "Other instance's reply"
-    );
-}
-
-#[test]
 fn empty_global_and_inline_composers_are_live_only() {
     use peer_spec_core::anchors::Utf16Range;
     let fixture = Fixture::new();
@@ -548,119 +504,6 @@ fn empty_global_and_inline_composers_are_live_only() {
     let restarted = fixture.app();
     assert!(restarted.read_draft(&global.id).is_err());
     assert!(restarted.read_draft(&inline.id).is_err());
-}
-
-#[test]
-fn durable_drafts_win_over_same_uuid_transients_across_workbenches() {
-    use peer_spec_core::anchors::Utf16Range;
-    let fixture = Fixture::new();
-    let first = fixture.app();
-    let second = fixture.app();
-
-    let global_id = id();
-    let local = first
-        .start_chat_draft(&fixture.specification_id, &global_id)
-        .unwrap();
-    let remote = second
-        .start_chat_draft(&fixture.specification_id, &global_id)
-        .unwrap();
-    let remote = second
-        .save_draft(&remote.id, remote.revision, "Remote", "Durable remote text")
-        .unwrap();
-    assert!(matches!(
-        first.save_draft(&local.id, local.revision, "Local", " \t"),
-        Err(WorkbenchError::Conflict(_))
-    ));
-    assert_eq!(first.read_draft(&global_id).unwrap(), remote);
-    assert_eq!(
-        first
-            .start_chat_draft(&fixture.specification_id, &global_id)
-            .unwrap(),
-        remote
-    );
-    let cleared = first
-        .save_draft(&global_id, remote.revision, "Remote", "")
-        .unwrap();
-    assert_eq!(cleared.revision, remote.revision + 1);
-    assert!(
-        first
-            .list_drafts(&fixture.specification_id, "")
-            .unwrap()
-            .is_empty()
-    );
-
-    let source = first
-        .read_document(&fixture.specification_id, "README.md")
-        .unwrap();
-    let inline_id = id();
-    first
-        .start_discussion_draft(
-            &fixture.specification_id,
-            &inline_id,
-            "README.md",
-            &source.revision,
-            Utf16Range::new(2, 11),
-        )
-        .unwrap();
-    let remote_inline = second
-        .start_discussion_draft(
-            &fixture.specification_id,
-            &inline_id,
-            "README.md",
-            &source.revision,
-            Utf16Range::new(2, 11),
-        )
-        .unwrap();
-    let remote_inline = second
-        .save_draft(
-            &remote_inline.id,
-            remote_inline.revision,
-            "Inline",
-            "Remote inline text",
-        )
-        .unwrap();
-    assert_eq!(
-        first
-            .start_discussion_draft(
-                &fixture.specification_id,
-                &inline_id,
-                "README.md",
-                &source.revision,
-                Utf16Range::new(2, 11),
-            )
-            .unwrap(),
-        remote_inline
-    );
-
-    let deletion_id = id();
-    let local = first
-        .start_chat_draft(&fixture.specification_id, &deletion_id)
-        .unwrap();
-    let stale_preview = first.preview_draft_deletion(&local.id).unwrap();
-    let remote = second
-        .start_chat_draft(&fixture.specification_id, &deletion_id)
-        .unwrap();
-    let remote = second
-        .save_draft(&remote.id, remote.revision, "Remote", "Do not hide this")
-        .unwrap();
-    assert!(
-        first
-            .delete_draft(&deletion_id, &stale_preview.revision_token)
-            .is_err()
-    );
-    assert_eq!(second.read_draft(&deletion_id).unwrap(), remote);
-    assert_eq!(first.read_draft(&deletion_id).unwrap(), remote);
-    assert_eq!(
-        fixture
-            .database()
-            .query_row(
-                "SELECT COUNT(*) FROM deleted_drafts WHERE id=?1",
-                [&deletion_id],
-                |row| { row.get::<_, i64>(0) }
-            )
-            .unwrap(),
-        0
-    );
 }
 
 #[test]
@@ -1616,24 +1459,5 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
     assert_eq!(
         app.read_draft(&first.id).unwrap().composer_preferences,
         changed
-    );
-}
-
-#[test]
-fn previous_schema_is_rejected_without_changing_saved_state() {
-    let fixture = Fixture::new();
-    let database = fixture.database();
-    database.execute_batch("PRAGMA user_version=6;").unwrap();
-    drop(database);
-    assert!(matches!(
-        Workbench::new(fixture.root.join("state").to_str().unwrap()),
-        Err(WorkbenchError::Storage(_))
-    ));
-    assert_eq!(
-        fixture
-            .database()
-            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-            .unwrap(),
-        6
     );
 }

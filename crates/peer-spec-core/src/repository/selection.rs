@@ -64,7 +64,7 @@ impl Workbench {
                 "Specification selections exceeded 1 MiB.".into(),
             ));
         }
-        storage::write_personal_settings(&state.store.directory, FILENAME, &bytes, 0o600)?;
+        storage::write_personal_settings(&state.store.directory, FILENAME, &bytes)?;
         transaction.commit()?;
         Ok(())
     }

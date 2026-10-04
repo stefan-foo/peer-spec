@@ -251,48 +251,4 @@ mod tests {
         let accepted = accept_block(&app, &recovered, 0, 0).unwrap();
         assert_eq!(accepted.summary.status, ProposalStatus::Accepted);
     }
-
-    #[test]
-    fn schema_seven_upgrade_preserves_proposals_and_operation_journals() {
-        let fixture = ProposalFixture::new();
-        let app = fixture.app();
-        let proposal = fixture.propose(&app);
-        fixture.accept(&app, &proposal).unwrap();
-        drop(app);
-        let db = fixture.database();
-        let journal: String = db
-            .query_row("SELECT journal FROM source_operations", [], |r| r.get(0))
-            .unwrap();
-        db.execute_batch("DROP TRIGGER editing_spec_created; DROP TABLE editing_worker_receipts; DROP TABLE editing_context_events; DROP TABLE agent_reconciliation_requests; DROP TABLE agent_integration_receipts; DROP TABLE editing_jobs; DROP TABLE editing_specs; DROP TABLE editing_defaults;").unwrap();
-        db.execute_batch("DROP INDEX source_operations_proposal; CREATE UNIQUE INDEX old_operation_unique ON source_operations(proposal_id); PRAGMA user_version=7;").unwrap();
-        drop(db);
-        let app = fixture.app();
-        assert_eq!(
-            app.read_proposal(&proposal.summary.proposal_id)
-                .unwrap()
-                .summary
-                .status,
-            ProposalStatus::Accepted
-        );
-        let db = fixture.database();
-        assert_eq!(
-            db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
-                .unwrap(),
-            10
-        );
-        assert_eq!(
-            db.query_row("SELECT journal FROM source_operations", [], |r| r
-                .get::<_, String>(0))
-                .unwrap(),
-            journal
-        );
-        assert_eq!(
-            db.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| r
-                .get::<_, i64>(
-                0
-            ))
-            .unwrap(),
-            0
-        );
-    }
 }

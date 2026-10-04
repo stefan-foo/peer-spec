@@ -74,7 +74,7 @@ impl Workbench {
         })?;
         let state = self.state()?;
         let directory = &state.store.directory;
-        crate::storage::write_personal_settings(directory, FILE_NAME, &bytes, 0o600)
+        crate::storage::write_personal_settings(directory, FILE_NAME, &bytes)
     }
 
     /// Explicitly refines an unsent draft in a fresh provider thread using global settings.

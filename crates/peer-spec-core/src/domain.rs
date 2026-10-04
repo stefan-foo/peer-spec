@@ -125,6 +125,82 @@ pub struct AssetData {
     pub revision: String,
 }
 
+/// The process recorded beside a data directory's lock. It is informational only: the lock, not
+/// this record, decides ownership, so a record may be stale or absent while another process holds it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DataDirectoryHolder {
+    /// The interface that opened the directory, for example "Peer Spec" for the native app.
+    pub interface: String,
+    pub process_id: u32,
+    /// UTC time the lock was acquired, formatted `yyyy-mm-ddThh:mm:ssZ`.
+    pub started_at: String,
+}
+
+/// Why the core refused to open a data directory. Every refusal happens before recovery, scans,
+/// watchers or providers start, and leaves the directory's existing contents unmodified.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StoreRefusal {
+    /// Another process holds the directory's lock. `holder` is `None` when its record is unreadable.
+    InUse {
+        path: String,
+        holder: Option<DataDirectoryHolder>,
+    },
+    /// The directory cannot be created, locked or written. No other directory is tried.
+    NotWritable { path: String, reason: String },
+    /// The directory is on a filesystem that is not local to this computer.
+    NetworkFilesystem { path: String },
+    /// The directory is inside a known cloud-provider synchronization root.
+    CloudProviderRoot { path: String },
+    /// The directory holds a store from before the baseline; Start fresh archives it beside itself.
+    NeedsFreshStart { path: String },
+    /// The directory holds a store or object layout written by a newer core version.
+    CreatedByNewerVersion { path: String },
+    /// The linked SQLite library differs from the reviewed source or required options.
+    SqliteMismatch { difference: String },
+}
+impl std::fmt::Display for StoreRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InUse {
+                path,
+                holder: Some(holder),
+            } => write!(
+                f,
+                "The data directory {path} is in use by {} (process {}, opened {}). Quit it, or choose another data directory.",
+                holder.interface, holder.process_id, holder.started_at
+            ),
+            Self::InUse { path, holder: None } => write!(
+                f,
+                "The data directory {path} is in use by another Peer Spec process that could not be identified. Quit it, or choose another data directory."
+            ),
+            Self::NotWritable { path, reason } => write!(
+                f,
+                "The data directory {path} cannot be created or written ({reason}). Choose a writable directory; no other directory was used."
+            ),
+            Self::NetworkFilesystem { path } => write!(
+                f,
+                "The data directory {path} is on a network filesystem. Peer Spec keeps local data only on a local disk; choose a local directory."
+            ),
+            Self::CloudProviderRoot { path } => write!(
+                f,
+                "The data directory {path} is inside a cloud-synchronized folder, which can corrupt local data. Choose a directory outside iCloud Drive and ~/Library/CloudStorage."
+            ),
+            Self::NeedsFreshStart { path } => write!(
+                f,
+                "The data directory {path} was created by an earlier development version of Peer Spec and cannot be opened. Start fresh renames it to a dated archive beside it and creates a new data directory; nothing is deleted."
+            ),
+            Self::CreatedByNewerVersion { path } => write!(
+                f,
+                "The data directory {path} was created by a newer version of Peer Spec. Open it with that version, or choose another data directory."
+            ),
+            Self::SqliteMismatch { difference } => write!(
+                f,
+                "This build uses an SQLite library that differs from the reviewed one ({difference}). Local data was not opened."
+            ),
+        }
+    }
+}
+
 /// Failures preserve the distinction between unavailable source, conflict and unsaved state.
 #[derive(Debug)]
 pub enum WorkbenchError {
@@ -138,6 +214,8 @@ pub enum WorkbenchError {
     RecoveryRequired(String),
     /// A filesystem entry disappeared; callers may reconcile catalog presence without masking other I/O failures.
     NotFound(String),
+    /// The data directory was refused before the store was opened; interfaces present the typed reason.
+    StoreRefused(StoreRefusal),
 }
 impl std::fmt::Display for WorkbenchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -151,6 +229,9 @@ impl std::fmt::Display for WorkbenchError {
             Self::InvalidEncoding(s) => ("Unsupported text encoding", s),
             Self::RecoveryRequired(s) => ("Recovery required", s),
             Self::NotFound(s) => ("Path no longer exists", s),
+            Self::StoreRefused(refusal) => {
+                return write!(f, "Local data unavailable: {refusal}");
+            }
         };
         write!(f, "{kind}: {detail}")
     }

@@ -319,9 +319,9 @@ fn continuation_during_acceptance_preparation_revokes_source_authority() {
         )
         .unwrap()
     };
-    let other = fixture.app();
-    let draft = other.read_draft(&fixture.draft_id).unwrap();
-    let draft = other
+    // Continue the discussion while the acceptance is prepared.
+    let draft = app.read_draft(&fixture.draft_id).unwrap();
+    let draft = app
         .save_draft(
             &draft.id,
             draft.revision,
@@ -329,8 +329,7 @@ fn continuation_during_acceptance_preparation_revokes_source_authority() {
             "Try another approach",
         )
         .unwrap();
-    other
-        .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+    app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
         .unwrap();
 
     let state = app.state().unwrap();
