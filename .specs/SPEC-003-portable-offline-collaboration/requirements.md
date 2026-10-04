@@ -20,6 +20,8 @@ This document does not authorize implementation. It reuses the product's stable 
 
 ### REQ-024: Deliver a future Windows-native application
 
+> **Transferred, 2026-10-04.** Windows delivery is now owned by [SPEC-004](../SPEC-004-tauri-desktop/requirements.md), which the user selected as a Tauri 2 application for Windows, Linux and macOS (decisions D1–D12 there). The criteria below are retained as history; criteria 1–2 are superseded by SPEC-004 D1, and criterion 4 moves to the planned SPEC-005.
+
 **User story:** As a Windows user, I want a native application with behavior compatible with the approved delivery scope, so that I can take part without relying on a macOS application or development tooling.
 
 #### Acceptance criteria

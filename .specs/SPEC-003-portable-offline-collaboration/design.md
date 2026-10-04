@@ -4,6 +4,8 @@
 
 Future delivery design, pending separate v3 Windows-native UI review. It is deliberately not implementation-ready because the Windows UI/runtime stack has not been selected. No implementation is authorized.
 
+> **Transferred, 2026-10-04.** Windows delivery, including the Windows UI/runtime stack decision, is now owned by [SPEC-004](../SPEC-004-tauri-desktop/requirements.md): the user selected one Tauri 2, React/TypeScript and Rust application for Windows, Linux and macOS (SPEC-004 D1). The Windows statements below, including "Windows-native delivery decision" and the statement that Tauri, React and Rust are not mandated, are retained as history and superseded by SPEC-004. Windows LAN enrollment and invitation move to the planned SPEC-005. This specification keeps the offline-branch reconciliation (REQ-027) and the external review bridge.
+
 ## Scope
 
 v3 follows the v1 local macOS workbench and v2 macOS LAN/cursor delivery. It adds Windows-native delivery, editable offline branches with reviewed R/L/H reconciliation, and the external-Codex bridge deferred by [v1 Review comments](../SPEC-001-local-macos-workbench/requirements.md#req-030-review-comments-inside-the-app). V1 continues to own local workbench behavior, project-tree scanning/filtering and in-app Review comments; v2 continues to own macOS LAN transport, admission and shared-reader presence.
