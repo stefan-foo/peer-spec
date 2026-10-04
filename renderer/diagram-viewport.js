@@ -21,8 +21,6 @@
   }
 
   function report() {
-    const handler = window.webkit?.messageHandlers?.diagramViewports;
-    if (!handler) return;
     const visible = [], offscreen = [];
     for (const entry of viewports.values()) {
       if (!entry.container.isConnected) continue;
@@ -33,7 +31,7 @@
       target.push({ id: entry.id, x: rect.x, y: rect.y, width: rect.width,
         height: rect.height, scale: entry.scale });
     }
-    handler.postMessage({ generation, viewportWidth: window.innerWidth,
+    window.peerSpecPostToHost("diagramViewports", { generation, viewportWidth: window.innerWidth,
       viewportHeight: window.innerHeight, diagrams: visible.concat(offscreen).slice(0, 128) });
   }
 
