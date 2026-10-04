@@ -10,20 +10,23 @@ struct ProjectOrderingDriver {
         let fixture = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             .appendingPathComponent(".build/project-ordering-\(UUID())")
         let state = fixture.appendingPathComponent("state")
-        let setup = try await Workbench(dataDirectory: state.path)
+        // One workbench may hold a data directory, so seed it in a scope that ends before the model opens it.
         var ids: [String] = []
-        for label in ["Alpha", "Beta", "Gamma"] {
-            let project = fixture.appendingPathComponent(label)
-            let spec = project.appendingPathComponent(".specs/example")
-            try FileManager.default.createDirectory(at: spec, withIntermediateDirectories: true)
-            try Data("# \(label) specification\n\nRetained reader content.\n".utf8)
-                .write(to: spec.appendingPathComponent("README.md"))
-            ids.append(try await setup.addProject(path: project.path, label: label).projectId)
+        do {
+            let setup = try await Workbench(dataDirectory: state.path, interface: "ProjectOrderingDriver setup")
+            for label in ["Alpha", "Beta", "Gamma"] {
+                let project = fixture.appendingPathComponent(label)
+                let spec = project.appendingPathComponent(".specs/example")
+                try FileManager.default.createDirectory(at: spec, withIntermediateDirectories: true)
+                try Data("# \(label) specification\n\nRetained reader content.\n".utf8)
+                    .write(to: spec.appendingPathComponent("README.md"))
+                ids.append(try await setup.addProject(path: project.path, label: label).projectId)
+            }
+            let standalone = fixture.appendingPathComponent("Standalone")
+            try FileManager.default.createDirectory(at: standalone, withIntermediateDirectories: true)
+            try Data("# Standalone\n".utf8).write(to: standalone.appendingPathComponent("README.md"))
+            _ = try await setup.openSpecification(path: standalone.path)
         }
-        let standalone = fixture.appendingPathComponent("Standalone")
-        try FileManager.default.createDirectory(at: standalone, withIntermediateDirectories: true)
-        try Data("# Standalone\n".utf8).write(to: standalone.appendingPathComponent("README.md"))
-        _ = try await setup.openSpecification(path: standalone.path)
         if CommandLine.arguments.contains("--setup-only") {
             print("PROJECT_ORDERING_GUI_STATE=\(state.path)")
             return
@@ -84,8 +87,16 @@ struct ProjectOrderingDriver {
         try await wait("manual order restored") { !model.isSavingPreferences }
         require(coordinator.outlineView(outline, acceptDrop: drag, item: nil, childIndex: 1), "final saved move")
         try await wait("final order") { !model.isSavingPreferences && model.visibleCatalog?.projects.map(\.id) == [ids[0], ids[2], ids[1]] }
+        // The core admits one workbench per data directory, so the first model releases it before the restart;
+        // retry briefly while SwiftUI drops its last references to that workbench.
+        model.closeWorkbench()
         let restarted = WorkbenchViewModel(arguments: ["ProjectOrderingDriver", "--data-directory", state.path])
-        await restarted.start()
+        for _ in 0..<100 {
+            await restarted.start()
+            guard case .inUse? = restarted.storeRefusal else { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        require(restarted.workbench != nil, "restart must open the data directory: \(String(describing: restarted.storeRefusal))")
         require(restarted.projectSort == .manual && restarted.visibleCatalog?.projects.map(\.id) == [ids[0], ids[2], ids[1]],
                 "manual order survives restart")
         require(model.alert == nil, "no preference failure")

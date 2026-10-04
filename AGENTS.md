@@ -55,7 +55,7 @@ On a non-macOS host these scripts cannot run (`test-core.sh` forces `aarch64-app
 ## Invariants
 
 - Contracts are explicit: source bytes and identities, the database schema, provider messages and the FFI surface. A change to one needs matching validation and compatibility work.
-- Database schema: `SCHEMA_VERSION` in `crates/peer-spec-core/src/storage.rs`. A schema change needs a transactional upgrade from the previous version that preserves existing data, and a note that older builds cannot open upgraded state.
+- Database schema: `SCHEMA_VERSION` in `crates/peer-spec-core/src/storage.rs`. A schema change needs a transactional upgrade from the previous version that preserves existing data, and a note that older builds cannot open upgraded state. The SPEC-007 baseline (schema 11) replaced the earlier development schemas without migration as a one-time exception (ADR-002); an older store is refused unmodified and archived by Start fresh. Schema changes after the baseline need a transactional upgrade again.
 - Never infer successful disk writes, provider completion or authorship from timing alone.
 - Canonical specification files change only through reviewed acceptance (or explicit auto-approve). Source history, run and proposal evidence are immutable.
 - Rendering a view never starts an agent, a scan outside configured roots, a network listener or a destructive action.

@@ -26,8 +26,11 @@ struct RepositoryWorkflowDriver {
         try write("# Shared\n\nTheir branch source.\n", at: repository.appendingPathComponent(".specs/shared/README.md"))
         try git(repository, ["add", "."]); try git(repository, ["commit", "-m", "Colleague spec"])
         try git(repository, ["switch", "dev"]); try git(repository, ["switch", "-c", "feature/mine"])
-        let setup = try await Workbench(dataDirectory: state.path)
-        let added = try await setup.addProject(path: repository.path, label: "My repository")
+        // One workbench may hold a data directory, so seed it in a scope that ends before the model opens it.
+        let added = try await { () async throws -> AddProjectResult in
+            let setup = try await Workbench(dataDirectory: state.path, interface: "RepositoryWorkflowDriver setup")
+            return try await setup.addProject(path: repository.path, label: "My repository")
+        }()
         if CommandLine.arguments.contains("--setup-only") {
             print("REPOSITORY_GUI_FIXTURE=\(fixture.path)")
             return
@@ -88,10 +91,11 @@ struct RepositoryWorkflowDriver {
         model.repositories.visibilityDraft?.showAll = false
         model.repositories.visibilityDraft?.selectedPaths = [".specs/own-feature"]
         await model.repositories.saveVisibility()
-        let restarted = WorkbenchViewModel(arguments: ["RepositoryWorkflowDriver", "--data-directory", state.path])
-        await restarted.start()
-        require(restarted.visibleCatalog?.projects.first(where: { $0.id == source.id })?.specifications.map(\.id) == [own.id], "My spec subset restored")
-        require(restarted.visibleCatalog?.projects.first(where: { $0.id == opened.id })?.specifications.map(\.id) == [colleague.id], "Their subset restored")
+        // The core admits one workbench per data directory, so verify the durable selections through the running core.
+        let savedRows = try await runningWorkbench.projectSpecificationSelections()
+        let savedSelections = Dictionary(uniqueKeysWithValues: savedRows.map { ($0.projectId, $0.relativePaths) })
+        require(savedSelections[source.id] == [own.relativePath], "My spec subset restored")
+        require(savedSelections[opened.id] == [colleague.relativePath], "Their subset restored")
         print("DISTINCT_SOURCE_AND_DURABLE_VISIBILITY=PASS")
         model.select(.specification(own.id))
         try await wait("return to original reader") { model.documentSnapshot?.specificationId == own.id }

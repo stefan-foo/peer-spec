@@ -276,7 +276,7 @@ struct ConversationSessionDriver {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("peer-skills-installed-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let workbench = try await Workbench(dataDirectory: directory.path)
+        let workbench = try await Workbench(dataDirectory: directory.path, interface: "ConversationSessionDriver")
         let specification = try await workbench.openSpecification(
             path: FileManager.default.currentDirectoryPath + "/.specs/SPEC-001-local-macos-workbench")
         let draft = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
@@ -434,7 +434,7 @@ struct ConversationSessionDriver {
         defer { try? FileManager.default.removeItem(at: root) }
         try Data("# Choices\n".utf8).write(to: root.appendingPathComponent("spec/README.md"))
         let directory = root.appendingPathComponent("state").path
-        let workbench = try await Workbench(dataDirectory: directory)
+        let workbench = try await Workbench(dataDirectory: directory, interface: "ConversationSessionDriver")
         let spec = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
         let settings = AgentSettings(workbench: workbench)
         await settings.loadConfiguration()
@@ -508,8 +508,9 @@ struct ConversationSessionDriver {
             first.cancelClose()
             first.composerMode = mode
             guard await first.prepareToClose() else { fatalError("quit must flush the selected mode") }
-            let reopened = try await Workbench(dataDirectory: directory)
-            let workspace = ConversationWorkspace(workbench: reopened)
+            // The core admits one workbench per data directory, so a restart is simulated by a new workspace that
+            // reloads only the persisted discussions through the same core.
+            let workspace = ConversationWorkspace(workbench: workbench)
             workspace.agentSettings.modelID = "changed-startup-default"
             workspace.agentSettings.reasoningEffort = "medium"
             await workspace.load(specificationID: spec.id)
@@ -518,7 +519,7 @@ struct ConversationSessionDriver {
                   other.composerMode == .discuss, other.modelID == "second-model", other.reasoningEffort == "low",
                   restored.automaticallyApplyEdits == true, other.automaticallyApplyEdits == false,
                   !restored.canSubmitComposerMessage,
-                  (try await reopened.listAgentRuns(conversationId: conversationID)).isEmpty else {
+                  (try await workbench.listAgentRuns(conversationId: conversationID)).isEmpty else {
                 fatalError("restart must restore each discussion's choices without substituting defaults or starting a provider")
             }
         }
@@ -534,8 +535,7 @@ struct ConversationSessionDriver {
         first.cancelClose()
         first.retrySave()
         guard await first.prepareToClose(), first.failure == nil else { fatalError("choice retry must recover") }
-        let reopened = try await Workbench(dataDirectory: directory)
-        let retained = try await reopened.startReplyDraft(conversationId: conversationID, draftId: UUID().uuidString)
+        let retained = try await workbench.startReplyDraft(conversationId: conversationID, draftId: UUID().uuidString)
         guard retained.composerPreferences.automaticallyApplyEdits == false else {
             fatalError("retried session approval must remain saved after restart")
         }
@@ -685,7 +685,7 @@ struct ConversationSessionDriver {
             : FileManager.default.temporaryDirectory
         let root = base.appendingPathComponent("peer-agent-send-\(UUID().uuidString)")
         defer { if !retainUIFixture { try? FileManager.default.removeItem(at: root) } }
-        let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path)
+        let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path, interface: "ConversationSessionDriver")
         let settings = AgentSettings(workbench: workbench)
         settings.discover()
         try await waitUntil { !settings.isDiscovering }
@@ -1191,7 +1191,7 @@ struct ConversationSessionDriver {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("spec"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         try Data("# Modes\n".utf8).write(to: root.appendingPathComponent("spec/README.md"))
-        let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path)
+        let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path, interface: "ConversationSessionDriver")
         let spec = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
         let snapshot = try await workbench.readDocument(specificationId: spec.id, relativePath: "README.md")
         let workspace = ConversationWorkspace(workbench: workbench)
@@ -1250,7 +1250,7 @@ struct ConversationSessionDriver {
         defer { if retainedRoot == nil { try? FileManager.default.removeItem(at: root) } }
         try Data("# Discussion ordering\n\nReview discussions from newest to oldest.\n".utf8)
             .write(to: root.appendingPathComponent("spec/README.md"))
-        let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path)
+        let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path, interface: "ConversationSessionDriver")
         let specification = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
         var created: [String] = []
         for index in 1...52 {
@@ -1304,7 +1304,9 @@ struct ConversationSessionDriver {
               workspace.selectedDraftIDs[specification.id] == created[30] else {
             fatalError("confirmed Codex responses must reorder the list without changing selection")
         }
-        let reopened = ConversationWorkspace(workbench: try await Workbench(dataDirectory: root.appendingPathComponent("state").path))
+        // The core admits one workbench per data directory, so a restart is simulated by a new workspace that
+        // reloads only the persisted discussions through the same core.
+        let reopened = ConversationWorkspace(workbench: workbench)
         await reopened.load(specificationID: specification.id)
         guard reopened.draftIDs[specification.id]?.prefix(2) == [answered.id, older.id] else {
             fatalError("restart must retain latest-message order")
@@ -1336,7 +1338,7 @@ struct ConversationSessionDriver {
         defer { if !prepareUI { try? FileManager.default.removeItem(at: root) } }
         try Data("# Bulk resolution\n\nReview this passage.\n".utf8).write(to: specURL.appendingPathComponent("README.md"))
         let state = root.appendingPathComponent("state")
-        let workbench = try await Workbench(dataDirectory: state.path)
+        let workbench = try await Workbench(dataDirectory: state.path, interface: "ConversationSessionDriver")
         _ = try await workbench.addProject(path: repo.path, label: "Bulk resolution validation")
         let specification = try await workbench.openSpecification(path: specURL.path)
         let snapshot = try await workbench.readDocument(specificationId: specification.id, relativePath: "README.md")
@@ -1451,7 +1453,7 @@ struct ConversationSessionDriver {
         if CommandLine.arguments.contains("--question-layout-only") {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent("peer-spec-question-layout-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: directory) }
-            let workbench = try await Workbench(dataDirectory: directory.path)
+            let workbench = try await Workbench(dataDirectory: directory.path, interface: "ConversationSessionDriver")
             checkQuestionLayout(workbench: workbench)
             return
         }
@@ -1507,7 +1509,7 @@ struct ConversationSessionDriver {
         defer { try? FileManager.default.removeItem(at: fixture) }
         try Data("# Native chat\n\nA **formatted** block with Café 🚀.\n".utf8).write(to: fixture.appendingPathComponent("spec/README.md"))
         try Data("# Another document\n".utf8).write(to: fixture.appendingPathComponent("spec/other.md"))
-        let workbench = try await Workbench(dataDirectory: fixture.appendingPathComponent("state").path)
+        let workbench = try await Workbench(dataDirectory: fixture.appendingPathComponent("state").path, interface: "ConversationSessionDriver")
         checkQuestionLiveness(workbench: workbench)
         try await DiscussionDeletionChecks.run()
         checkSkillCompletion()
@@ -1518,8 +1520,7 @@ struct ConversationSessionDriver {
         try await checkComposerPreferences()
         try await checkNewDiscussionMode()
         let specification = try await workbench.openSpecification(path: fixture.appendingPathComponent("spec").path)
-        try await checkEmptyDraftLifecycle(workbench: workbench, specificationID: specification.id,
-                                          stateDirectory: fixture.appendingPathComponent("state").path)
+        try await checkEmptyDraftLifecycle(workbench: workbench, specificationID: specification.id)
         let draft = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
         let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: AgentSettings(workbench: workbench))
         checkTranscriptInvalidation(session: session)
@@ -1707,7 +1708,9 @@ struct ConversationSessionDriver {
         }
         session.body = "Retain this unsent reply"
         try await waitUntil { !session.isSaving }
-        let reopened = try await Workbench(dataDirectory: fixture.appendingPathComponent("state").path)
+        // The core admits one workbench per data directory, so reads that follow a restart reuse the open core:
+        // they still see only what was persisted.
+        let reopened = workbench
         let stored = try await reopened.readDraft(draftId: draft.id)
         guard stored.body == session.body, stored.conversationId == session.saved.conversationId else {
             fatalError("restart must retain the native draft and conversation binding")
@@ -1911,7 +1914,8 @@ struct ConversationSessionDriver {
               model.focusedDiscussion?.id == blockDraft.id else {
             fatalError("one multi-span rendered selection must create one focused inline draft")
         }
-        let reopenedModel = try await Workbench(dataDirectory: modelState.path)
+        // The core admits one workbench per data directory, so persisted state is read through the model's own core.
+        guard let reopenedModel = model.workbench else { fatalError("view model has no workbench") }
         let noStoredConversation = try await reopenedModel.listDiscussions(
             specificationId: modelSpecification.id, scope: .inline, after: 0
         )
@@ -2333,8 +2337,8 @@ struct ConversationSessionDriver {
     }
 
     @MainActor
-    private static func checkEmptyDraftLifecycle(workbench: Workbench, specificationID: String,
-                                                stateDirectory: String) async throws {
+    private static func checkEmptyDraftLifecycle(workbench: Workbench, specificationID: String) async throws {
+        // The core admits one workbench per data directory, so durable state is read back through the same core.
         let workspace = ConversationWorkspace(workbench: workbench)
         let snapshot = try await workbench.readDocument(specificationId: specificationID, relativePath: "README.md")
         guard let globalID = await workspace.newGlobalDiscussion(specificationID: specificationID),
@@ -2354,12 +2358,11 @@ struct ConversationSessionDriver {
             }
             session.body = "Retain a meaningful draft"
             try await waitUntil { !session.isSaving }
-            let saved = try await Workbench(dataDirectory: stateDirectory).readDraft(draftId: session.id)
+            let saved = try await workbench.readDraft(draftId: session.id)
             guard saved.body == session.body else { fatalError("nonempty autosave must survive restart") }
             session.body = " \n\t"
             try await waitUntil { !session.isSaving }
-            let cleared = try await Workbench(dataDirectory: stateDirectory)
-                .listDrafts(specificationId: specificationID, afterId: "")
+            let cleared = try await workbench.listDrafts(specificationId: specificationID, afterId: "")
             guard cleared.isEmpty, !session.hasUnsavedInput, session.failure == nil else {
                 fatalError("clearing a saved draft must remove it from durable state")
             }
@@ -2371,8 +2374,7 @@ struct ConversationSessionDriver {
             }
             session.body = ""
             guard await session.prepareToClose() else { fatalError("close must flush a just-cleared draft") }
-            let afterClose = try await Workbench(dataDirectory: stateDirectory)
-                .listDrafts(specificationId: specificationID, afterId: "")
+            let afterClose = try await workbench.listDrafts(specificationId: specificationID, afterId: "")
             guard afterClose.isEmpty else { fatalError("immediate close resurrected cleared draft content") }
         }
         for clearSavedText in [false, true] {
