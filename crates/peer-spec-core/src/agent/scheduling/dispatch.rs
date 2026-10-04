@@ -45,13 +45,14 @@ impl Workbench {
         }
         let state = self.state.clone();
         let agents = self.agents.clone();
+        let data_directory = self.data_directory.clone();
         let spec = id.to_owned();
         let cancellation = Cancellation::new();
         let stop = cancellation.clone();
         let thread = std::thread::Builder::new()
             .name("peer-editing-queue".into())
             .spawn(move || {
-                let app = Workbench { state, agents, scheduling: SchedulingRuntime::default() };
+                let app = Workbench { state, agents, scheduling: SchedulingRuntime::default(), data_directory };
                 let directory = match app.state() {
                     Ok(state) => state.store.directory.clone(),
                     Err(_) => return,

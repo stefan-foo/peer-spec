@@ -202,7 +202,7 @@ fn inventory(
         let index = match name {
             Some("agent-runs") => 0,
             Some(name) if TEMPORARY_DIRECTORIES.contains(&name) => 1,
-            Some("objects") => 2,
+            Some(crate::storage::OBJECTS_DIRECTORY) => 2,
             Some("workbench.sqlite" | "workbench.sqlite-wal" | "workbench.sqlite-shm") => 3,
             Some("worktrees") => 4,
             _ => 5,

@@ -9,7 +9,6 @@ CREATE TABLE editing_specs (
  generation INTEGER NOT NULL DEFAULT 0, saved_version INTEGER NOT NULL DEFAULT 0,
  revision INTEGER NOT NULL DEFAULT 0, paused INTEGER NOT NULL DEFAULT 0 CHECK(paused IN(0,1)),
  reason TEXT, options TEXT, last_dispatch_order INTEGER NOT NULL DEFAULT 0, worker_context_id TEXT, worker_configuration TEXT, worker_provider_thread_id TEXT, next_context_action TEXT);
-INSERT INTO editing_specs(specification_id) SELECT id FROM specifications;
 CREATE TRIGGER editing_spec_created AFTER INSERT ON specifications BEGIN
  INSERT INTO editing_specs(specification_id,selected_mode,effective_mode)
  VALUES(NEW.id,json_extract((SELECT options FROM editing_defaults WHERE id=1),'$.default_mode'),json_extract((SELECT options FROM editing_defaults WHERE id=1),'$.default_mode'));

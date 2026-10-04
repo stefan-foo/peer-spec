@@ -5,7 +5,8 @@ use crate::agent::{ActiveRun, AgentQuestion, AgentRunStatus};
 use std::{path::PathBuf, sync::mpsc, time::Duration};
 
 struct Fixture {
-    app: Workbench,
+    /// Absent only while `restart` releases the data directory.
+    app: Option<Workbench>,
     root: PathBuf,
     run: AgentRun,
 }
@@ -80,7 +81,20 @@ impl Fixture {
             record(&tx, &run).unwrap();
             tx.commit().unwrap();
         }
-        Self { app, root, run }
+        Self {
+            app: Some(app),
+            root,
+            run,
+        }
+    }
+    fn app(&self) -> &Workbench {
+        self.app.as_ref().expect("the fixture holds a workbench")
+    }
+    /// Releases the data directory before reopening it, as a process restart does; a directory
+    /// admits one workbench at a time.
+    fn restart(&mut self) {
+        self.app = None;
+        self.app = Some(Workbench::new(self.root.join("state").to_str().unwrap()).unwrap());
     }
 
     fn answers(&self) -> Vec<AgentAnswer> {
@@ -97,7 +111,7 @@ impl Fixture {
     }
 
     fn save(&self) -> AgentQuestionDraft {
-        self.app
+        self.app()
             .save_agent_question_draft(&self.run.run_id, "request-1", 0, self.answers())
             .unwrap()
     }
@@ -112,7 +126,7 @@ impl Fixture {
             }
             Ok(())
         });
-        self.app.agents.active.lock().unwrap().insert(
+        self.app().agents.active.lock().unwrap().insert(
             self.run.run_id.clone(),
             ActiveRun {
                 editing_worker: false,
@@ -129,24 +143,24 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        self.app.stop_all_agents().unwrap();
+        self.app().stop_all_agents().unwrap();
         std::fs::remove_dir_all(&self.root).unwrap();
     }
 }
 
 #[test]
 fn drafts_reject_stale_overwrite_and_survive_interruption_without_delivery() {
-    let f = Fixture::new();
+    let mut f = Fixture::new();
     let saved = f.save();
     assert_eq!(saved.revision, 1);
     assert!(!saved.submitted);
     assert!(matches!(
-        f.app
+        f.app()
             .save_agent_question_draft(&f.run.run_id, "request-1", 0, vec![]),
         Err(WorkbenchError::Conflict(_))
     ));
     assert!(
-        f.app
+        f.app()
             .save_agent_question_draft(
                 &f.run.run_id,
                 "request-1",
@@ -159,13 +173,14 @@ fn drafts_reject_stale_overwrite_and_survive_interruption_without_delivery() {
             .is_err()
     );
     assert_eq!(
-        f.app
+        f.app()
             .read_agent_question_draft(&f.run.run_id, "request-1")
             .unwrap()
             .answers,
         saved.answers
     );
-    let restarted = Workbench::new(f.root.join("state").to_str().unwrap()).unwrap();
+    f.restart();
+    let restarted = f.app();
     let retained = restarted
         .read_agent_question_draft(&f.run.run_id, "request-1")
         .unwrap();
@@ -188,14 +203,14 @@ fn exact_saved_answers_are_admitted_once_and_late_retry_only_reconciles() {
     let queue = f.attach_queue();
     let saved = f.save();
     assert!(
-        f.app
+        f.app()
             .answer_agent_questions(&f.run.run_id, "request-1", 0)
             .is_err()
     );
-    f.app
+    f.app()
         .answer_agent_questions(&f.run.run_id, "request-1", saved.revision)
         .unwrap();
-    f.app
+    f.app()
         .answer_agent_questions(&f.run.run_id, "request-1", saved.revision)
         .unwrap();
     assert!(
@@ -203,18 +218,18 @@ fn exact_saved_answers_are_admitted_once_and_late_retry_only_reconciles() {
     );
     assert!(matches!(queue.try_recv(), Err(mpsc::TryRecvError::Empty)));
     assert!(
-        f.app
+        f.app()
             .read_agent_question_draft(&f.run.run_id, "request-1")
             .unwrap()
             .submitted
     );
     assert!(
-        f.app
+        f.app()
             .save_agent_question_draft(&f.run.run_id, "request-1", saved.revision, vec![])
             .is_err()
     );
     {
-        let state = f.app.state().unwrap();
+        let state = f.app().state().unwrap();
         assert_eq!(
             submitted_answers(&state.store.connection, &f.run.run_id, "request-1")
                 .unwrap()
@@ -226,12 +241,12 @@ fn exact_saved_answers_are_admitted_once_and_late_retry_only_reconciles() {
         stopped.question_request = None;
         persistence::save(&state.store.connection, &stopped).unwrap();
     }
-    f.app
+    f.app()
         .answer_agent_questions(&f.run.run_id, "request-1", saved.revision)
         .unwrap();
     assert!(matches!(queue.try_recv(), Err(mpsc::TryRecvError::Empty)));
     assert_eq!(
-        f.app
+        f.app()
             .list_messages(&f.run.conversation_id, 0)
             .unwrap()
             .len(),
@@ -245,18 +260,18 @@ fn a_queued_command_without_a_committed_receipt_cannot_authorize_delivery() {
     let queue = f.attach_queue();
     let saved = f.save();
     {
-        let state = f.app.state().unwrap();
+        let state = f.app().state().unwrap();
         state.store.connection.execute_batch("CREATE TABLE question_admission_fault (run_id TEXT REFERENCES agent_runs(id) DEFERRABLE INITIALLY DEFERRED);
             CREATE TRIGGER reject_question_commit AFTER INSERT ON agent_answers BEGIN
             INSERT INTO question_admission_fault(run_id) VALUES('missing-run'); END;").unwrap();
     }
     assert!(
-        f.app
+        f.app()
             .answer_agent_questions(&f.run.run_id, "request-1", saved.revision)
             .is_err()
     );
     {
-        let state = f.app.state().unwrap();
+        let state = f.app().state().unwrap();
         assert!(
             submitted_answers(&state.store.connection, &f.run.run_id, "request-1")
                 .unwrap()
@@ -269,12 +284,12 @@ fn a_queued_command_without_a_committed_receipt_cannot_authorize_delivery() {
             .unwrap();
     }
     assert!(
-        !f.app
+        !f.app()
             .read_agent_question_draft(&f.run.run_id, "request-1")
             .unwrap()
             .submitted
     );
-    f.app
+    f.app()
         .answer_agent_questions(&f.run.run_id, "request-1", saved.revision)
         .unwrap();
     // Consume the abandoned command only after the retry has committed its new receipt.
@@ -287,7 +302,7 @@ fn a_queued_command_without_a_committed_receipt_cannot_authorize_delivery() {
         ..
     } = queue.try_recv().unwrap();
     {
-        let state = f.app.state().unwrap();
+        let state = f.app().state().unwrap();
         assert!(
             admitted_answers(
                 &state.store.connection,
@@ -310,7 +325,7 @@ fn a_queued_command_without_a_committed_receipt_cannot_authorize_delivery() {
         );
     }
     assert!(
-        f.app
+        f.app()
             .read_agent_question_draft(&f.run.run_id, "request-1")
             .unwrap()
             .submitted
@@ -323,7 +338,7 @@ fn concurrent_questions_remain_independent_while_agent_runs() {
     let queue = f.attach_queue();
     let saved = f.save();
     {
-        let state = f.app.state().unwrap();
+        let state = f.app().state().unwrap();
         let mut run = f.run.clone();
         run.status = AgentRunStatus::Running;
         let request = run.question_request.as_mut().unwrap();
@@ -332,37 +347,37 @@ fn concurrent_questions_remain_independent_while_agent_runs() {
         record(&state.store.connection, &run).unwrap();
         persistence::save(&state.store.connection, &run).unwrap();
     }
-    let drafts = f.app.list_agent_question_drafts(&f.run.run_id).unwrap();
+    let drafts = f.app().list_agent_question_drafts(&f.run.run_id).unwrap();
     assert_eq!(drafts.len(), 2);
     assert!(drafts.iter().all(|draft| draft.is_live));
     assert!(!drafts[1].request.is_blocking);
     // The first request remains answerable after a second request becomes the run snapshot's latest.
-    f.app
+    f.app()
         .answer_agent_questions(&f.run.run_id, "request-1", saved.revision)
         .unwrap();
     assert!(
         matches!(queue.try_recv().unwrap(), runner::Command::Answers { request_id, .. } if request_id == "request-1")
     );
     {
-        let state = f.app.state().unwrap();
+        let state = f.app().state().unwrap();
         resolve(&state.store.connection, &f.run.run_id, "request-2").unwrap();
     }
     let second = f
-        .app
+        .app()
         .save_agent_question_draft(&f.run.run_id, "request-2", 0, f.answers())
         .unwrap();
     assert!(!second.is_live);
     assert!(!second.submitted);
     assert!(matches!(
-        f.app
+        f.app()
             .answer_agent_questions(&f.run.run_id, "request-2", second.revision),
         Err(WorkbenchError::Conflict(_))
     ));
     {
-        let state = f.app.state().unwrap();
+        let state = f.app().state().unwrap();
         finish(&state.store.connection, &f.run.run_id).unwrap();
     }
-    let drafts = f.app.list_agent_question_drafts(&f.run.run_id).unwrap();
+    let drafts = f.app().list_agent_question_drafts(&f.run.run_id).unwrap();
     assert!(drafts.iter().all(|draft| !draft.is_live));
     assert_eq!(drafts[1].answers, second.answers);
 }
@@ -380,7 +395,7 @@ fn legacy_question_metadata_keeps_blocking_and_freeform_semantics() {
 fn terminal_async_answers_post_once_without_a_provider_worker() {
     let f = Fixture::new();
     {
-        let state = f.app.state().unwrap();
+        let state = f.app().state().unwrap();
         let mut run = f.run.clone();
         let request = run.question_request.as_mut().unwrap();
         request.request_id = "async:item-1".into();
@@ -393,23 +408,23 @@ fn terminal_async_answers_post_once_without_a_provider_worker() {
         finish(&state.store.connection, &run.run_id).unwrap();
     }
     let saved = f
-        .app
+        .app()
         .save_agent_question_draft(&f.run.run_id, "async:item-1", 0, f.answers())
         .unwrap();
     assert!(!saved.is_live);
-    f.app
+    f.app()
         .answer_agent_questions(&f.run.run_id, "async:item-1", saved.revision)
         .unwrap();
-    f.app
+    f.app()
         .answer_agent_questions(&f.run.run_id, "async:item-1", saved.revision)
         .unwrap();
     let posted = f
-        .app
+        .app()
         .read_agent_question_draft(&f.run.run_id, "async:item-1")
         .unwrap();
     assert!(posted.submitted);
     assert_eq!(posted.delivery, Some(AgentAnswerDelivery::Posted));
-    let messages = f.app.list_messages(&f.run.conversation_id, 0).unwrap();
+    let messages = f.app().list_messages(&f.run.conversation_id, 0).unwrap();
     assert_eq!(messages.len(), 2);
     assert_eq!(
         posted.answer_message_id.as_deref(),
@@ -418,9 +433,9 @@ fn terminal_async_answers_post_once_without_a_provider_worker() {
     assert_eq!(messages[1].actor, "local-human");
     assert!(messages[1].body.contains("Choose scope"));
     assert!(messages[1].body.contains("Markdown 🚀"));
-    assert!(f.app.agents.active.lock().unwrap().is_empty());
+    assert!(f.app().agents.active.lock().unwrap().is_empty());
     assert_eq!(
-        f.app.agent_run(&f.run.run_id).unwrap().status,
+        f.app().agent_run(&f.run.run_id).unwrap().status,
         AgentRunStatus::Completed
     );
 }
@@ -430,7 +445,7 @@ fn live_async_answers_post_and_queue_atomically_then_record_delivery() {
     let f = Fixture::new();
     let queue = f.attach_queue();
     {
-        let state = f.app.state().unwrap();
+        let state = f.app().state().unwrap();
         let mut run = f.run.clone();
         run.status = AgentRunStatus::Running;
         let request = run.question_request.as_mut().unwrap();
@@ -441,21 +456,21 @@ fn live_async_answers_post_and_queue_atomically_then_record_delivery() {
         persistence::save(&state.store.connection, &run).unwrap();
     }
     let saved = f
-        .app
+        .app()
         .save_agent_question_draft(&f.run.run_id, "async:item-2", 0, f.answers())
         .unwrap();
-    f.app
+    f.app()
         .answer_agent_questions(&f.run.run_id, "async:item-2", saved.revision)
         .unwrap();
     let pending = f
-        .app
+        .app()
         .read_agent_question_draft(&f.run.run_id, "async:item-2")
         .unwrap();
     assert_eq!(pending.delivery, Some(AgentAnswerDelivery::Queued));
     assert!(
         matches!(queue.try_recv().unwrap(), runner::Command::Answers { request_id, .. } if request_id == "async:item-2")
     );
-    let state = f.app.state().unwrap();
+    let state = f.app().state().unwrap();
     let body = formatted_answers(&state.store.connection, &f.run.run_id, "async:item-2").unwrap();
     assert!(body.contains("This specification only"));
     mark_answer_delivery(

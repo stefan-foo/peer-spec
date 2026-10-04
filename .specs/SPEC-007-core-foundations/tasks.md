@@ -12,7 +12,7 @@
 
 ### T1.1 Data-directory resolution and refusal
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: resolve `--data-directory`, then `PEERSPEC_HOME`, then `~/.peerspec`; create it with mode `0700`; stop startup with a typed, path-naming error when an override is not writable, is on a network filesystem (`statfs` without `MNT_LOCAL`) or is under `~/Library/CloudStorage/` or `~/Library/Mobile Documents/`. No fallback directory. Settings files are written owner-only.
 - Affected areas: core data-directory module (new, owned by `storage`), `Workbench::new`, `preferences.rs` and settings writers; FFI open entry point; Swift app entry (`App/`).
@@ -22,7 +22,7 @@
 
 ### T1.2 Exclusive data-directory ownership
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: hold `workbench.lock` with `File::try_lock` for the process lifetime, then write `workbench.holder` (interface, PID, start time). A process that cannot lock reads the holder, returns a typed `DataDirectoryInUse { holder }` and opens nothing else: no store, recovery, scan, watcher or provider.
 - Affected areas: data-directory module, `Workbench::new` ordering, FFI error mapping, Swift launch flow.
@@ -32,9 +32,9 @@
 
 ### T1.3 Baseline schema 11, version gate and Start fresh
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
-- Objective: create the baseline store directly as schema 11 (schema 10 tables, including the editing-coordination tables, plus the §2.4 changes) and `PRAGMA quick_check` it. Gate: open 11 with layout 1; refuse < 11 (including 0 with tables and upstream 7–10) unmodified with a Start fresh action; refuse > 11 or layout > 1 as "created by a newer Peer Spec" without deletion advice. `start_fresh` renames the directory without replacing to `<name>-archived-<UTC yyyymmdd-hhmmss>`, recreates it, takes the lock and creates the baseline. Remove the 7/8/9 → 10 upgrade code. Read-modify-write transactions use `BEGIN IMMEDIATE` with an explicit busy timeout.
+- Objective: create the baseline store directly as schema 11 (schema 10 tables, including the editing-coordination tables, plus the §2.4 changes) and `PRAGMA quick_check` it. Sequencing: T1.3 adds the §2.4 indexes; each remaining §2.4 addition (`agent_runs.status`, `admission_discussions`, proposal summary columns, `operation_steps`, `submission_receipts`, `digest_version`) joins the baseline creation SQL in the task that first writes it (T2.1, T3.1, T3.5, T4.5). The baseline is unreleased until this specification completes, so this needs no migration; development stores created mid-branch are recreated with Start fresh. Gate: open 11 with layout 1; refuse < 11 (including 0 with tables and upstream 7–10) unmodified with a Start fresh action; refuse > 11 or layout > 1 as "created by a newer Peer Spec" without deletion advice. `start_fresh` renames the directory without replacing to `<name>-archived-<UTC yyyymmdd-hhmmss>`, recreates it, takes the lock and creates the baseline. Remove the 7/8/9 → 10 upgrade code. Read-modify-write transactions use `BEGIN IMMEDIATE` with an explicit busy timeout.
 - Affected areas: `storage.rs` (`SCHEMA_VERSION`, schema creation, gate), `agent/scheduling/state.rs` (editing tables moved into the baseline creation), data-directory module, FFI, Swift launch flow.
 - Traceability: REQ-051.5, 051.6; SCN-176, SCN-177, SCN-208, SCN-247; design §2.3, §2.4; ADR-002.
 - Tests: empty directory creates schema 11 and passes `quick_check`; schema 10 store with editing jobs is refused byte-for-byte unmodified; newer store is refused without deletion text; Start fresh archives and recreates, and a rename failure leaves the original untouched. Existing `agent::scheduling::tests` run against the baseline store.
@@ -42,7 +42,7 @@
 
 ### T1.4 Object store layout 1
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: objects at `objects/<2 hex>/<digest>`, `objects/LAYOUT` = `1`, installs staged in `objects/.stage-*` and published without replacing.
 - Affected areas: object store code in `storage.rs`/`files.rs` (whichever owns object installs), `storage_maintenance` path enumeration.
@@ -52,7 +52,7 @@
 
 ### T1.5 SQLite source and compile-option assertion
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: `Store::open` compares `sqlite_source_id()` with the reviewed source ID and `PRAGMA compile_options` with the required options (`DEFENSIVE`, `OMIT_LOAD_EXTENSION`, trusted schema off). Release builds refuse storage naming the difference; debug builds log a warning.
 - Affected areas: `storage.rs`; reviewed source ID supplied at build time from `vendor/` SQLite manifest via `build-app.sh`/`test-core.sh` environment.
@@ -72,7 +72,7 @@
 
 ### T1.7 macOS continuous integration
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: a GitHub Actions workflow on `macos-14` runs `./scripts/test-core.sh -p peer-spec-core` and `./scripts/build-app.sh` for every push and pull request.
 - Affected areas: `.github/workflows/macos.yml` (new).
@@ -274,6 +274,7 @@
 - Objective: in-memory token checked each loop; durable stop flag checked once per second in the turn loop and during each setup phase; steering as a run-channel command; provider frames drained before deadlines; cancelled or timed-out `thread/start`/`thread/resume` clears the continuity fence, only an unacknowledged `turn/start` keeps it.
 - Affected areas: `agent/runner/session.rs`, `agent/transport.rs`, `agent/continuity.rs`.
 - Traceability: REQ-054.3, REQ-050.6; SCN-170.
+- Note: since T1.2 one process owns a data directory, so a stop "requested by another interface or instance" (REQ-054.3) cannot come from a second process on the same store. The durable stop flag still matters within the process (another thread, or a stop recorded before a crash), and it is still checked during every setup phase.
 - Tests: stop during `thread/start` then ask again continues context; deadline not missed when frames are queued.
 - Depends on: T4.2.
 

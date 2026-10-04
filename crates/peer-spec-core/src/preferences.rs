@@ -142,7 +142,6 @@ impl Workbench {
             &state.store.directory,
             "agent-edits.json",
             &serde_json::to_vec_pretty(&preferences)?,
-            0o600,
         )
     }
 
@@ -169,7 +168,6 @@ impl Workbench {
             &state.store.directory,
             "diagram-repair-defaults.json",
             &serde_json::to_vec_pretty(&defaults)?,
-            0o600,
         )
     }
 
@@ -197,7 +195,6 @@ impl Workbench {
             &state.store.directory,
             "inline-chat-defaults.json",
             &serde_json::to_vec_pretty(&defaults)?,
-            0o666,
         )
     }
 
@@ -224,7 +221,6 @@ impl Workbench {
             &state.store.directory,
             "presentation.json",
             &serde_json::to_vec_pretty(&preferences)?,
-            0o666,
         )
     }
 }

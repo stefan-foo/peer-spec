@@ -5,19 +5,20 @@ use std::{path::PathBuf, process::Command};
 struct Fixture {
     base: PathBuf,
     repo: PathBuf,
-    app: Workbench,
+    /// Absent only while `restart` releases the data directory.
+    app: Option<Workbench>,
     project_id: String,
 }
 impl Fixture {
     fn deletion_preview(&self, path: &Path) -> Result<RepositorySnapshot, WorkbenchError> {
-        self.app.preview_repository_worktree_deletion(
+        self.app().preview_repository_worktree_deletion(
             &self.project_id,
             path.to_str().unwrap(),
             &Cancellation::new(),
         )
     }
     fn delete(&self, target: &RepositorySnapshot) -> Result<CatalogSnapshot, WorkbenchError> {
-        self.app.delete_repository_worktree(
+        self.app().delete_repository_worktree(
             &self.project_id,
             self.generation(),
             &self.snapshot().revision,
@@ -63,18 +64,27 @@ impl Fixture {
         Self {
             base,
             repo,
-            app,
+            app: Some(app),
             project_id,
         }
     }
+    fn app(&self) -> &Workbench {
+        self.app.as_ref().expect("the fixture holds a workbench")
+    }
+    /// Releases the data directory before reopening it, as a process restart does; a directory
+    /// admits one workbench at a time.
+    fn restart(&mut self) {
+        self.app = None;
+        self.app = Some(Workbench::new(self.base.join("state").to_str().unwrap()).unwrap());
+    }
     fn snapshot(&self) -> RepositorySnapshot {
-        self.app
+        self.app()
             .repository_snapshot(&self.project_id, &Cancellation::new())
             .unwrap()
             .unwrap()
     }
     fn generation(&self) -> u64 {
-        self.app
+        self.app()
             .list_catalog()
             .unwrap()
             .projects
@@ -90,13 +100,13 @@ impl Fixture {
         new_branch: Option<&str>,
         detached: bool,
     ) -> Result<AddProjectResult, WorkbenchError> {
-        self.app.create_repository_worktree(
+        self.app().create_repository_worktree(
             &self.project_id,
             self.generation(),
             &self.snapshot().revision,
             reference,
             &self
-                .app
+                .app()
                 .repository_branch_preview(&self.project_id, reference, &Cancellation::new())?
                 .head,
             None,
@@ -110,9 +120,9 @@ impl Fixture {
 
 #[test]
 fn repository_managed_worktrees_allocate_unique_folders_and_survive_restart() {
-    let f = Fixture::new();
+    let mut f = Fixture::new();
     let preview = f
-        .app
+        .app()
         .repository_branch_preview(
             &f.project_id,
             "refs/heads/feature/review",
@@ -123,7 +133,7 @@ fn repository_managed_worktrees_allocate_unique_folders_and_survive_restart() {
     let mut ids = Vec::new();
     for detached in [false, true] {
         let opened = f
-            .app
+            .app()
             .create_repository_worktree(
                 &f.project_id,
                 f.generation(),
@@ -154,7 +164,8 @@ fn repository_managed_worktrees_allocate_unique_folders_and_survive_restart() {
     assert_ne!(ids[0], ids[1]);
     assert_eq!(f.snapshot().branch.as_deref(), Some("main"));
     assert!(!f.repo.join(".specs/feature-only").exists());
-    let restarted = Workbench::new(f.base.join("state").to_str().unwrap()).unwrap();
+    f.restart();
+    let restarted = f.app();
     let catalog = restarted.list_catalog().unwrap();
     for (id, path) in ids.iter().zip(&paths) {
         assert!(
@@ -179,7 +190,7 @@ fn repository_managed_worktrees_allocate_unique_folders_and_survive_restart() {
 fn repository_managed_worktrees_refuse_redirected_or_unavailable_storage() {
     let f = Fixture::new();
     let preview = f
-        .app
+        .app()
         .repository_branch_preview(
             &f.project_id,
             "refs/heads/feature/review",
@@ -189,7 +200,7 @@ fn repository_managed_worktrees_refuse_redirected_or_unavailable_storage() {
     let managed = f.base.join("state/worktrees");
     std::fs::write(&managed, "Keep this file").unwrap();
     let create = || {
-        f.app.create_repository_worktree(
+        f.app().create_repository_worktree(
             &f.project_id,
             f.generation(),
             &f.snapshot().revision,
@@ -215,12 +226,12 @@ fn repository_managed_worktrees_refuse_redirected_or_unavailable_storage() {
 
 #[test]
 fn deletion_removes_only_linked_files_and_retains_branch_and_catalog_identity() {
-    let f = Fixture::new();
+    let mut f = Fixture::new();
     let path = f.base.join("finished worktree");
     let added = f
         .create("refs/heads/feature/review", &path, None, false)
         .unwrap();
-    let before = f.app.list_catalog().unwrap();
+    let before = f.app().list_catalog().unwrap();
     let target_project = before
         .projects
         .iter()
@@ -242,7 +253,7 @@ fn deletion_removes_only_linked_files_and_retains_branch_and_catalog_identity() 
         preview.head.unwrap()
     );
     assert_eq!(f.snapshot().worktrees.len(), 1);
-    let state = f.app.state().unwrap();
+    let state = f.app().state().unwrap();
     let retained = state.store.retained_catalog().unwrap();
     let closed = retained
         .projects
@@ -256,7 +267,8 @@ fn deletion_removes_only_linked_files_and_retains_branch_and_catalog_identity() 
             .all(|s| !s.available && ids.contains(&s.id))
     );
     drop(state);
-    let restarted = Workbench::new(f.base.join("state").to_str().unwrap()).unwrap();
+    f.restart();
+    let restarted = f.app();
     assert!(
         restarted
             .list_catalog()
@@ -305,7 +317,7 @@ fn deletion_refuses_main_current_foreign_and_changed_confirmation() {
         .unwrap();
     assert!(f.deletion_preview(&f.repo).is_err());
     assert!(
-        f.app
+        f.app()
             .preview_repository_worktree_deletion(
                 &added.project_id,
                 f.repo.to_str().unwrap(),
@@ -314,7 +326,7 @@ fn deletion_refuses_main_current_foreign_and_changed_confirmation() {
             .is_err()
     );
     assert!(
-        f.app
+        f.app()
             .preview_repository_worktree_deletion(
                 &added.project_id,
                 path.to_str().unwrap(),
@@ -340,7 +352,7 @@ fn deletion_refuses_main_current_foreign_and_changed_confirmation() {
     let cancelled = Cancellation::new();
     cancelled.cancel();
     assert!(
-        f.app
+        f.app()
             .delete_repository_worktree(
                 &f.project_id,
                 f.generation(),
@@ -394,7 +406,7 @@ fn deletion_refuses_pending_creation_in_an_affected_project() {
         .unwrap();
     let preview = f.deletion_preview(&path).unwrap();
     {
-        let state = f.app.state().unwrap();
+        let state = f.app().state().unwrap();
         state.store.connection.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents) VALUES('pending-delete',?1,'target','stage','prepared','[]')", [&added.project_id]).unwrap();
     }
     assert!(matches!(
@@ -403,7 +415,7 @@ fn deletion_refuses_pending_creation_in_an_affected_project() {
     ));
     assert!(path.exists());
     assert!(
-        f.app
+        f.app()
             .list_catalog()
             .unwrap()
             .projects
@@ -444,7 +456,7 @@ fn git(root: &Path, args: &[&str]) -> String {
 
 #[test]
 fn repository_worktrees_keep_distinct_specs_and_history_and_reopen_without_duplicates() {
-    let f = Fixture::new();
+    let mut f = Fixture::new();
     let snapshot = f.snapshot();
     assert_eq!(snapshot.branch.as_deref(), Some("main"));
     assert!(!snapshot.has_changes);
@@ -475,11 +487,14 @@ fn repository_worktrees_keep_distinct_specs_and_history_and_reopen_without_dupli
         .unwrap();
     assert_ne!(shared.id, main.specifications[0].id);
     assert_eq!(
-        f.app.read_document(&shared.id, "README.md").unwrap().source,
+        f.app()
+            .read_document(&shared.id, "README.md")
+            .unwrap()
+            .source,
         "# Feature specification\n"
     );
     assert_eq!(
-        f.app
+        f.app()
             .read_document(&main.specifications[0].id, "README.md")
             .unwrap()
             .source,
@@ -497,15 +512,13 @@ fn repository_worktrees_keep_distinct_specs_and_history_and_reopen_without_dupli
         Some("feature/review")
     );
     let reopened = f
-        .app
+        .app()
         .open_repository_worktree(&f.project_id, path.to_str().unwrap(), &Cancellation::new())
         .unwrap();
     assert_eq!(reopened.project_id, result.project_id);
     assert_eq!(reopened.catalog.projects.len(), 2);
-    let restarted = Workbench::new(f.base.join("state").to_str().unwrap())
-        .unwrap()
-        .list_catalog()
-        .unwrap();
+    f.restart();
+    let restarted = f.app().list_catalog().unwrap();
     assert!(
         restarted
             .projects
@@ -522,13 +535,13 @@ fn repository_worktrees_keep_distinct_specs_and_history_and_reopen_without_dupli
 fn repository_switch_reconciles_inventory_and_invalidates_previews() {
     let f = Fixture::new();
     let preview = f
-        .app
+        .app()
         .preview_creation(&f.project_id, ".specs", "created")
         .unwrap();
     let old = f.snapshot();
     let generation = f.generation();
     let result = f
-        .app
+        .app()
         .switch_repository_branch(
             &f.project_id,
             generation,
@@ -549,7 +562,7 @@ fn repository_switch_reconciles_inventory_and_invalidates_previews() {
     );
     assert!(f.generation() > generation);
     assert!(
-        f.app
+        f.app()
             .create_specification(
                 &f.project_id,
                 ".specs",
@@ -569,7 +582,7 @@ fn repository_dirty_refusal_and_stale_revision_preserve_source() {
     std::fs::write(&document, "Unsaved external work\n").unwrap();
     assert!(f.snapshot().has_changes);
     assert!(
-        f.app
+        f.app()
             .switch_repository_branch(
                 &f.project_id,
                 f.generation(),
@@ -588,7 +601,7 @@ fn repository_dirty_refusal_and_stale_revision_preserve_source() {
     git(&f.repo, &["restore", "."]);
     git(&f.repo, &["switch", "feature/review"]);
     assert!(matches!(
-        f.app.switch_repository_branch(
+        f.app().switch_repository_branch(
             &f.project_id,
             f.generation(),
             &old.revision,
@@ -617,14 +630,14 @@ fn repository_checked_out_branch_refuses_reuse_and_explicit_detached_copy_works(
         .create("refs/heads/feature/review", &second, None, true)
         .unwrap();
     let snapshot = f
-        .app
+        .app()
         .repository_snapshot(&result.project_id, &Cancellation::new())
         .unwrap()
         .unwrap();
     assert!(snapshot.branch.is_none());
     assert!(snapshot.head.is_some());
     assert!(
-        f.app
+        f.app()
             .switch_repository_branch(
                 &f.project_id,
                 f.generation(),
@@ -680,14 +693,14 @@ fn repository_creation_rejects_existing_nested_paths_and_invalid_refs() {
 fn repository_subdirectory_projects_copy_configured_discovery_roots_only() {
     let f = Fixture::new();
     let sub = f
-        .app
+        .app()
         .add_project(f.repo.join(".specs").to_str().unwrap(), "Specifications")
         .unwrap();
-    f.app
+    f.app()
         .set_project_roots(&sub.project_id, vec!["shared".into()])
         .unwrap();
     let snapshot = f
-        .app
+        .app()
         .repository_snapshot(&sub.project_id, &Cancellation::new())
         .unwrap()
         .unwrap();
@@ -696,7 +709,7 @@ fn repository_subdirectory_projects_copy_configured_discovery_roots_only() {
     f.create("refs/heads/feature/review", &feature, None, false)
         .unwrap();
     let opened = f
-        .app
+        .app()
         .open_repository_worktree(
             &sub.project_id,
             feature.to_str().unwrap(),
@@ -712,7 +725,7 @@ fn repository_subdirectory_projects_copy_configured_discovery_roots_only() {
     assert_eq!(row.roots, vec!["shared"]);
     assert_eq!(row.path, feature.join(".specs").to_str().unwrap());
     assert!(
-        f.app
+        f.app()
             .open_repository_worktree(
                 &f.project_id,
                 f.base.to_str().unwrap(),
@@ -728,18 +741,18 @@ fn repository_non_git_and_unborn_head_remain_explicit() {
     let folder = f.base.join("plain");
     std::fs::create_dir(&folder).unwrap();
     let added = f
-        .app
+        .app()
         .add_project(folder.to_str().unwrap(), "Plain")
         .unwrap();
     assert!(
-        f.app
+        f.app()
             .repository_snapshot(&added.project_id, &Cancellation::new())
             .unwrap()
             .is_none()
     );
     git(&folder, &["init", "--initial-branch=main"]);
     let unborn = f
-        .app
+        .app()
         .repository_snapshot(&added.project_id, &Cancellation::new())
         .unwrap()
         .unwrap();
@@ -750,9 +763,9 @@ fn repository_non_git_and_unborn_head_remain_explicit() {
 
 #[test]
 fn repository_branch_preview_and_selected_specs_survive_restart_and_merge() {
-    let f = Fixture::new();
+    let mut f = Fixture::new();
     let preview = f
-        .app
+        .app()
         .repository_branch_preview(
             &f.project_id,
             "refs/heads/feature/review",
@@ -767,7 +780,7 @@ fn repository_branch_preview_and_selected_specs_survive_restart_and_merge() {
     assert!(!f.repo.join(".specs/feature-only").exists());
     let path = f.base.join("selected feature");
     let opened = f
-        .app
+        .app()
         .create_repository_worktree(
             &f.project_id,
             f.generation(),
@@ -781,18 +794,16 @@ fn repository_branch_preview_and_selected_specs_survive_restart_and_merge() {
             &Cancellation::new(),
         )
         .unwrap();
-    let saved = Workbench::new(f.base.join("state").to_str().unwrap())
-        .unwrap()
-        .project_specification_selections()
-        .unwrap();
+    f.restart();
+    let saved = f.app().project_specification_selections().unwrap();
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].project_id, opened.project_id);
     assert_eq!(saved[0].relative_paths, vec![".specs/feature-only"]);
-    f.app
+    f.app()
         .save_project_specification_selection(&f.project_id, Some(vec![".specs/shared".into()]))
         .unwrap();
     git(&f.repo, &["merge", "--ff-only", "feature/review"]);
-    let catalog = f.app.refresh_project(&f.project_id).unwrap();
+    let catalog = f.app().refresh_project(&f.project_id).unwrap();
     assert_eq!(
         catalog
             .projects
@@ -805,7 +816,7 @@ fn repository_branch_preview_and_selected_specs_survive_restart_and_merge() {
             .count(),
         2
     );
-    let selections = f.app.project_specification_selections().unwrap();
+    let selections = f.app().project_specification_selections().unwrap();
     assert_eq!(selections.len(), 2);
     assert_eq!(
         selections
@@ -815,32 +826,32 @@ fn repository_branch_preview_and_selected_specs_survive_restart_and_merge() {
             .relative_paths,
         vec![".specs/shared"]
     );
-    f.app
+    f.app()
         .save_project_specification_selection(&opened.project_id, None)
         .unwrap();
-    assert_eq!(f.app.project_specification_selections().unwrap().len(), 1);
+    assert_eq!(f.app().project_specification_selections().unwrap().len(), 1);
     assert!(
-        f.app
+        f.app()
             .save_project_specification_selection(&f.project_id, Some(vec!["../outside".into()]))
             .is_err()
     );
-    f.app
+    f.app()
         .save_project_specification_selection(&f.project_id, Some(Vec::new()))
         .unwrap();
     assert!(
-        f.app.project_specification_selections().unwrap()[0]
+        f.app().project_specification_selections().unwrap()[0]
             .relative_paths
             .is_empty()
     );
     std::fs::write(f.base.join("state/project-specifications.json"), "invalid").unwrap();
-    assert!(f.app.project_specification_selections().is_err());
+    assert!(f.app().project_specification_selections().is_err());
 }
 
 #[test]
 fn repository_moving_branch_preview_rejects_creation_before_files_are_written() {
     let f = Fixture::new();
     let preview = f
-        .app
+        .app()
         .repository_branch_preview(
             &f.project_id,
             "refs/heads/feature/review",
@@ -853,7 +864,7 @@ fn repository_moving_branch_preview_rejects_creation_before_files_are_written() 
     );
     let path = f.base.join("stale");
     assert!(matches!(
-        f.app.create_repository_worktree(
+        f.app().create_repository_worktree(
             &f.project_id,
             f.generation(),
             &f.snapshot().revision,
@@ -890,7 +901,7 @@ fn repository_fetch_and_remote_tracking_checkout_do_not_change_the_original_feat
     );
     git(&f.repo, &["branch", "-D", "feature/review"]);
     let fetched = f
-        .app
+        .app()
         .fetch_repository_branches(&f.project_id, &Cancellation::new())
         .unwrap();
     assert_eq!(fetched.branch.as_deref(), Some("main"));
@@ -905,7 +916,7 @@ fn repository_fetch_and_remote_tracking_checkout_do_not_change_the_original_feat
         .create("refs/remotes/origin/feature/review", &path, None, false)
         .unwrap();
     let checkout = f
-        .app
+        .app()
         .repository_snapshot(&opened.project_id, &Cancellation::new())
         .unwrap()
         .unwrap();
@@ -922,11 +933,11 @@ fn repository_pending_creation_blocks_checkout_and_cancelled_commands_do_not_cre
     let f = Fixture::new();
     let before = f.snapshot();
     {
-        let state = f.app.state().unwrap();
+        let state = f.app().state().unwrap();
         state.store.connection.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents) VALUES('pending',?1,'target','stage','prepared','[]')", [&f.project_id]).unwrap();
     }
     assert!(matches!(
-        f.app.switch_repository_branch(
+        f.app().switch_repository_branch(
             &f.project_id,
             f.generation(),
             &before.revision,
@@ -940,7 +951,7 @@ fn repository_pending_creation_blocks_checkout_and_cancelled_commands_do_not_cre
     let cancellation = Cancellation::new();
     cancellation.cancel();
     let preview = f
-        .app
+        .app()
         .repository_branch_preview(
             &f.project_id,
             "refs/heads/feature/review",
@@ -949,7 +960,7 @@ fn repository_pending_creation_blocks_checkout_and_cancelled_commands_do_not_cre
         .unwrap();
     let path = f.base.join("cancelled");
     assert!(
-        f.app
+        f.app()
             .create_repository_worktree(
                 &f.project_id,
                 f.generation(),

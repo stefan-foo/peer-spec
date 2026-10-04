@@ -187,6 +187,7 @@ fn discussion_deletion_removes_live_data_without_source_or_provenance_loss_and_n
                 0
             );
         }
+        drop(app);
         let reopened = fixture.app();
         reopened
             .delete_discussion(&fixture.conversation_id, &preview.revision_token)
@@ -253,41 +254,37 @@ fn draft_deletion_is_exact_atomic_and_cannot_expand_to_a_posted_discussion() {
         db.execute_batch("DROP TRIGGER fail_draft_delete").unwrap();
         app.delete_draft(&draft.id, &preview.revision_token)
             .unwrap();
-        let reopened = fixture.app();
         assert!(app.is_draft_deleted(&draft.id).unwrap());
-        assert!(reopened.is_draft_deleted(&draft.id).unwrap());
-        reopened
-            .delete_draft(&draft.id, &preview.revision_token)
+        drop(app);
+        let app = fixture.app();
+        assert!(app.is_draft_deleted(&draft.id).unwrap());
+        app.delete_draft(&draft.id, &preview.revision_token)
             .unwrap();
         assert!(
-            reopened
-                .save_draft(&draft.id, saved.revision, "Late", "Late text")
+            app.save_draft(&draft.id, saved.revision, "Late", "Late text")
                 .is_err()
         );
         assert!(
-            reopened
-                .submit_message(&draft.id, saved.revision, &id())
+            app.submit_message(&draft.id, saved.revision, &id())
                 .is_err()
         );
         if inline {
-            let doc = reopened
+            let doc = app
                 .read_document(&fixture.specification_id, "README.md")
                 .unwrap();
             assert!(
-                reopened
-                    .start_discussion_draft(
-                        &fixture.specification_id,
-                        &draft.id,
-                        "README.md",
-                        &doc.revision,
-                        Utf16Range::new(0, 10)
-                    )
-                    .is_err()
+                app.start_discussion_draft(
+                    &fixture.specification_id,
+                    &draft.id,
+                    "README.md",
+                    &doc.revision,
+                    Utf16Range::new(0, 10)
+                )
+                .is_err()
             );
         } else {
             assert!(
-                reopened
-                    .start_chat_draft(&fixture.specification_id, &draft.id)
+                app.start_chat_draft(&fixture.specification_id, &draft.id)
                     .is_err()
             );
         }

@@ -33,6 +33,8 @@ CREATE TABLE drafts (
     composer_preferences TEXT NOT NULL DEFAULT '{\"mode\":\"comment\",\"model\":null}',
     scope TEXT NOT NULL CHECK(scope IN ('global','inline'))
 );
+CREATE INDEX drafts_specification ON drafts(specification_id);
+CREATE INDEX drafts_conversation ON drafts(conversation_id);
 CREATE TABLE draft_versions (
     draft_id TEXT NOT NULL REFERENCES drafts(id),
     revision INTEGER NOT NULL CHECK(revision>0),

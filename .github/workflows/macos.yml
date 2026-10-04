@@ -1,0 +1,63 @@
+# macOS continuous integration (SPEC-007 REQ-072.1, design section 9).
+# The scripts need Apple Silicon, so this stays on macos-14. SPEC-004 extends
+# CI to the other targets.
+name: macOS
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  core-and-app:
+    runs-on: macos-14
+    timeout-minutes: 60
+    env:
+      # Swift 6 (swift-tools-version 6.0 in Package.swift) needs Xcode 16 or later.
+      # The macos-14 image default is older, so select Xcode explicitly.
+      XCODE_VERSION: "16.2"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select --switch "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          swift --version
+          clang --version
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # rust-toolchain.toml pins Rust 1.98.1 with rustfmt, clippy and the
+      # aarch64-apple-darwin target. Install exactly what the file declares.
+      - name: Install Rust toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup show
+          cargo --version
+
+      - name: Cache Cargo registry and build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            .build
+          key: macos14-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'tools/uniffi-cli/Cargo.lock', 'Package.swift') }}
+          restore-keys: |
+            macos14-xcode${{ env.XCODE_VERSION }}-
+
+      # The scripts build with --locked --offline, so every crate in both
+      # lockfiles must already be in the Cargo registry cache.
+      - name: Fetch locked crates
+        run: |
+          cargo fetch --locked --manifest-path Cargo.toml
+          cargo fetch --locked --manifest-path tools/uniffi-cli/Cargo.toml
+
+      - name: Core tests
+        run: ./scripts/test-core.sh -p peer-spec-core
+
+      - name: Build app
+        run: CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh

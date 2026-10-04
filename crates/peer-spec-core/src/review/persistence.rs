@@ -27,6 +27,7 @@ CREATE TABLE proposals (
             specification_id TEXT NOT NULL REFERENCES specifications(id), journal TEXT NOT NULL
         );
         CREATE INDEX source_operations_proposal ON source_operations(proposal_id);
+        CREATE INDEX source_operations_specification ON source_operations(specification_id);
         CREATE TABLE source_reservations (
             specification_id TEXT PRIMARY KEY REFERENCES specifications(id),
             operation_id TEXT NOT NULL UNIQUE REFERENCES source_operations(id)
@@ -140,7 +141,7 @@ pub(super) fn object_at(
         ));
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(directory.join("objects").join(digest))?
+    std::fs::File::open(crate::storage::object_path(directory, digest)?)?
         .take(files::ASSET_LIMIT + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > files::ASSET_LIMIT || files::digest(&bytes) != digest {

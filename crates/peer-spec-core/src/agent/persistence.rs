@@ -101,7 +101,7 @@ pub(super) fn save_configuration(
         configuration.skills_enabled,
         configuration.debug_diagnostics,
     );
-    crate::storage::write_personal_settings(&store.directory, SETTINGS_FILE, body.as_bytes(), 0o666)
+    crate::storage::write_personal_settings(&store.directory, SETTINGS_FILE, body.as_bytes())
 }
 
 fn parse_configuration(source: &str) -> Result<AgentConfiguration, WorkbenchError> {
@@ -250,7 +250,9 @@ mod tests {
     fn provider_settings_toml_round_trips_and_is_authoritative() {
         let directory =
             std::env::temp_dir().join(format!("peer-settings-{}", uuid::Uuid::new_v4()));
-        let store = Store::open(&directory).unwrap();
+        let store =
+            Store::open(crate::storage::DataDirectory::acquire(&directory, "test").unwrap())
+                .unwrap();
         let expected = AgentConfiguration {
             executable_path: "/Applications/Codex.app/Contents/Resources/codex".into(),
             model: "gpt-6-astra".into(),

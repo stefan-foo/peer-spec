@@ -21,14 +21,22 @@ pub mod storage_maintenance;
 pub use cancellation::Cancellation;
 pub use domain::*;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+/// Interface name recorded by [`Workbench::new`], the explicit-directory entry used by core tests
+/// and tools that do not name themselves.
+const CORE_INTERFACE: &str = "Peer Spec core";
+
 /// A local workbench owns one serialized SQLite writer and the in-memory catalog used for filtering.
+///
+/// It exclusively holds its data directory from construction until the last clone of its state is
+/// dropped; see [`Workbench::open`].
 pub struct Workbench {
     state: Arc<Mutex<State>>,
     agents: Arc<agent::AgentRuntime>,
     scheduling: agent::scheduling::SchedulingRuntime,
+    data_directory: PathBuf,
 }
 /// State never leaves the command boundary; native clients receive independent value snapshots.
 pub(crate) struct State {
@@ -37,10 +45,89 @@ pub(crate) struct State {
     creation_previews: HashMap<String, creation::PreparedCreation>,
     pub(crate) transient_drafts: HashMap<String, conversations::TransientDraft>,
 }
+/// A baseline store opened by [`Workbench::start_fresh`], with the archived earlier directory.
+/// The core never opens, modifies or deletes the archive.
+pub struct FreshStart {
+    pub workbench: Workbench,
+    pub archived_directory: PathBuf,
+}
 impl Workbench {
-    /// Opens application-owned storage without starting a provider, network service or source scan.
+    /// Resolves, checks, locks and opens a data directory for `interface` (REQ-051).
+    ///
+    /// The directory is `data_directory` when given, else `PEERSPEC_HOME`, else `~/.peerspec`;
+    /// it is created owner-only. Network filesystems, cloud-provider roots, unwritable
+    /// directories, a directory held by another workbench, a store from before the baseline and a
+    /// store from a newer version are refused with [`WorkbenchError::StoreRefused`]; no other
+    /// directory is tried. The lock is taken before the store is read, so a refused open runs no
+    /// recovery, scan, watcher or provider. Opening never starts a provider, network service or
+    /// source scan.
+    pub fn open(data_directory: Option<&str>, interface: &str) -> Result<Self, WorkbenchError> {
+        let path = storage::data_directory::resolve_for_process(data_directory)?;
+        Self::from_store(storage::Store::open(storage::DataDirectory::acquire(
+            &path, interface,
+        )?)?)
+    }
+
+    /// Opens an explicit data directory as [`Workbench::open`] does, without consulting the
+    /// environment. Used by tests and tools that already know their directory.
     pub fn new(data_directory: &str) -> Result<Self, WorkbenchError> {
-        let store = storage::Store::open(Path::new(data_directory))?;
+        Self::open(Some(data_directory), CORE_INTERFACE)
+    }
+
+    /// Start fresh after the user confirmed it for a refused pre-baseline store (REQ-051.5).
+    ///
+    /// Holding the old directory's lock, re-checks that it still holds a store from before the
+    /// baseline, renames it without replacing anything to `<name>-archived-<UTC yyyymmdd-hhmmss>`
+    /// beside it, then creates, locks and opens a new baseline directory at the original path.
+    /// Nothing is deleted. A failed rename leaves the original untouched and returns the error.
+    pub fn start_fresh(
+        data_directory: Option<&str>,
+        interface: &str,
+    ) -> Result<FreshStart, WorkbenchError> {
+        let path = storage::data_directory::resolve_for_process(data_directory)?;
+        let previous = storage::DataDirectory::acquire(&path, interface)?;
+        match storage::inspect(&path)? {
+            storage::StoreGeneration::PreBaseline => {}
+            storage::StoreGeneration::Newer => {
+                return Err(WorkbenchError::StoreRefused(
+                    StoreRefusal::CreatedByNewerVersion {
+                        path: path.to_string_lossy().into_owned(),
+                    },
+                ));
+            }
+            storage::StoreGeneration::Empty | storage::StoreGeneration::Baseline { .. } => {
+                return Err(WorkbenchError::Conflict(format!(
+                    "The data directory {} no longer needs a fresh start. Open it normally.",
+                    path.display()
+                )));
+            }
+        }
+        let archived_directory = previous.archive(std::time::SystemTime::now())?;
+        let opened = storage::DataDirectory::acquire(&path, interface)
+            .and_then(storage::Store::open)
+            .and_then(Self::from_store);
+        // The archive stays locked until its replacement is held, so no other process can open it
+        // in between.
+        drop(previous);
+        match opened {
+            Ok(workbench) => Ok(FreshStart {
+                workbench,
+                archived_directory,
+            }),
+            Err(error) => Err(WorkbenchError::RecoveryRequired(format!(
+                "The earlier data was archived at {}, but a new data directory could not be opened at {}: {error}",
+                archived_directory.display(),
+                path.display()
+            ))),
+        }
+    }
+
+    /// The data directory this workbench holds, as resolved (not canonicalized).
+    pub fn data_directory(&self) -> &Path {
+        &self.data_directory
+    }
+
+    fn from_store(store: storage::Store) -> Result<Self, WorkbenchError> {
         review::recover(&store)?;
         agent::scheduling::activate(&store)?;
         let initial = store.retained_catalog()?;
@@ -56,6 +143,7 @@ impl Workbench {
                 project.warnings.push(warning);
             }
         }
+        let data_directory = store.directory.clone();
         Ok(Self {
             state: Arc::new(Mutex::new(State {
                 store,
@@ -65,6 +153,7 @@ impl Workbench {
             })),
             agents: Arc::new(agent::AgentRuntime::default()),
             scheduling: agent::scheduling::SchedulingRuntime::default(),
+            data_directory,
         })
     }
     pub(crate) fn state(&self) -> Result<MutexGuard<'_, State>, WorkbenchError> {

@@ -1,16 +1,33 @@
 //! Durable catalog records and immutable captured objects. No SQLite value escapes into a view.
+//!
+//! Owns the data directory (`data_directory`), the baseline store gate and creation (ADR-002), the
+//! object store layout and the SQLite build assertion. Domain modules contribute their table
+//! definitions; only this module decides when they are created.
+pub(crate) mod data_directory;
 mod settings;
+mod sqlite_build;
 
+pub(crate) use data_directory::DataDirectory;
 pub(crate) use settings::write_personal_settings;
 
 use crate::domain::*;
 use crate::files;
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-const SCHEMA_VERSION: i64 = 10;
+/// The baseline schema (ADR-002). Builds before the baseline wrote 0–10; a store with any lower
+/// version is refused, never migrated.
+const SCHEMA_VERSION: i64 = 11;
+/// Object store layout: `objects/<first two hex digits>/<digest>`.
+const OBJECT_LAYOUT: u32 = 1;
+const DATABASE_FILE: &str = "workbench.sqlite";
+pub(crate) const OBJECTS_DIRECTORY: &str = "objects";
+const OBJECT_LAYOUT_FILE: &str = "LAYOUT";
+/// Explicit wait for the writer lock instead of relying on the library default (C-15).
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const SCHEMA: &str = "
 CREATE TABLE projects (
     id TEXT PRIMARY KEY, identity TEXT NOT NULL UNIQUE, path TEXT NOT NULL,
@@ -29,6 +46,7 @@ CREATE INDEX specifications_path ON specifications(path);
 CREATE TABLE captured_assets (
     id TEXT PRIMARY KEY, digest TEXT NOT NULL, mime_type TEXT NOT NULL
 );
+CREATE INDEX captured_assets_digest ON captured_assets(digest);
 CREATE TABLE creation_operations (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
     target TEXT NOT NULL, stage TEXT NOT NULL, stage_identity TEXT,
@@ -47,124 +65,261 @@ CREATE TRIGGER specification_resolution_activity AFTER INSERT ON resolution_even
     WHERE id=(SELECT specification_id FROM conversations WHERE id=NEW.conversation_id);
 END;";
 
+/// What a held data directory contains, judged without modifying it (design §2.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StoreGeneration {
+    /// Nothing but the lock, holder record and an uninitialized database: create the baseline.
+    Empty,
+    /// A baseline store. `layout_recorded` is false only when creation stopped after the database
+    /// committed and before `objects/LAYOUT` was written, with no objects installed yet.
+    Baseline { layout_recorded: bool },
+    /// Anything else: a store from before the baseline, or unknown contents.
+    PreBaseline,
+    /// A store or object layout written by a newer core.
+    Newer,
+}
+
+/// Classifies a held directory for the version gate. The database is opened read-only without
+/// changing its journal mode; nothing is created or written.
+pub(crate) fn inspect(directory: &Path) -> Result<StoreGeneration, WorkbenchError> {
+    let mut database_present = false;
+    let mut only_creation_entries = true;
+    for entry in std::fs::read_dir(directory)? {
+        let name = entry?.file_name();
+        match name.to_str() {
+            Some(DATABASE_FILE) => database_present = true,
+            Some(name) if is_creation_entry(name) => {}
+            _ => only_creation_entries = false,
+        }
+    }
+    if !database_present {
+        return Ok(if only_creation_entries {
+            StoreGeneration::Empty
+        } else {
+            StoreGeneration::PreBaseline
+        });
+    }
+    let inspection = Connection::open_with_flags(
+        directory.join(DATABASE_FILE),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    let version: i64 = inspection.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version > SCHEMA_VERSION {
+        return Ok(StoreGeneration::Newer);
+    }
+    if version < SCHEMA_VERSION {
+        let defined: i64 =
+            inspection.query_row("SELECT COUNT(*) FROM sqlite_schema", [], |r| r.get(0))?;
+        // An uninitialized database is what an interrupted baseline creation leaves behind.
+        return Ok(if version == 0 && defined == 0 && only_creation_entries {
+            StoreGeneration::Empty
+        } else {
+            StoreGeneration::PreBaseline
+        });
+    }
+    let objects = directory.join(OBJECTS_DIRECTORY);
+    match std::fs::read_to_string(objects.join(OBJECT_LAYOUT_FILE)) {
+        Ok(layout) => match layout.trim().parse::<u32>() {
+            Ok(OBJECT_LAYOUT) => Ok(StoreGeneration::Baseline {
+                layout_recorded: true,
+            }),
+            Ok(layout) if layout > OBJECT_LAYOUT => Ok(StoreGeneration::Newer),
+            _ => Err(WorkbenchError::RecoveryRequired(
+                "The local object store records an unrecognized layout.".into(),
+            )),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let installed = match std::fs::read_dir(&objects) {
+                Ok(mut entries) => entries.next().is_some(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                Err(error) => return Err(error.into()),
+            };
+            if installed {
+                return Err(WorkbenchError::RecoveryRequired(
+                    "The local object store has objects but no layout record.".into(),
+                ));
+            }
+            Ok(StoreGeneration::Baseline {
+                layout_recorded: false,
+            })
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Entries that may exist before a baseline store is complete: the ownership records, a staged
+/// holder record, the database's own files and Finder metadata, which browsing the folder creates.
+fn is_creation_entry(name: &str) -> bool {
+    matches!(
+        name,
+        data_directory::LOCK_FILE
+            | data_directory::HOLDER_FILE
+            | ".DS_Store"
+            | "workbench.sqlite-wal"
+            | "workbench.sqlite-shm"
+            | "workbench.sqlite-journal"
+    ) || (name.starts_with(".workbench.holder.") && name.ends_with(".tmp"))
+}
+
+/// Creates every baseline table, trigger and index in one immediate transaction, then requires
+/// `PRAGMA quick_check` to report `ok`.
+fn create_baseline(connection: &Connection) -> Result<(), WorkbenchError> {
+    let transaction = connection.unchecked_transaction()?;
+    transaction.execute_batch(SCHEMA)?;
+    transaction.execute_batch(crate::conversations::SCHEMA)?;
+    transaction.execute_batch(crate::discussions::SCHEMA)?;
+    crate::agent::install_schema(&transaction)?;
+    transaction.execute_batch(crate::review::SCHEMA)?;
+    transaction.execute_batch(crate::conversations::deletion::SCHEMA)?;
+    transaction.execute_batch(ACTIVITY_TRIGGERS)?;
+    transaction.execute_batch(crate::agent::scheduling::SCHEMA)?;
+    transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    transaction.commit()?;
+    let mut query = connection.prepare("PRAGMA quick_check")?;
+    let findings = query
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if findings != ["ok"] {
+        return Err(WorkbenchError::RecoveryRequired(format!(
+            "The new local store failed its integrity check: {}",
+            findings.join("; ")
+        )));
+    }
+    Ok(())
+}
+
+/// The only mapping from a content digest to its object file (layout 1). Installs, reads and any
+/// object enumeration derive paths here.
+pub(crate) fn object_path(directory: &Path, digest: &str) -> Result<PathBuf, WorkbenchError> {
+    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(WorkbenchError::RecoveryRequired(
+            "An object reference has an invalid digest.".into(),
+        ));
+    }
+    Ok(directory
+        .join(OBJECTS_DIRECTORY)
+        .join(&digest[..2])
+        .join(digest))
+}
+
+/// Installs content-addressed bytes at their layout-1 path. Staging is a unique sibling under
+/// `objects/.stage-*`; publication is a hard link that never replaces an existing object, so
+/// concurrent installs of one digest both succeed and an existing object is only verified.
+pub(crate) fn install_object(
+    directory: &Path,
+    digest: &str,
+    bytes: &[u8],
+) -> Result<(), WorkbenchError> {
+    let target = object_path(directory, digest)?;
+    if target.exists() {
+        if std::fs::read(&target)? != bytes {
+            return Err(WorkbenchError::RecoveryRequired(
+                "A retained content object failed verification.".into(),
+            ));
+        }
+        return Ok(());
+    }
+    let objects = directory.join(OBJECTS_DIRECTORY);
+    let shard = target.parent().ok_or_else(|| {
+        WorkbenchError::RecoveryRequired("An object path has no shard directory.".into())
+    })?;
+    std::fs::create_dir_all(shard)?;
+    let stage = objects.join(format!(".stage-{}", uuid::Uuid::new_v4()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&stage)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    // Hard-link installation is atomic and refuses an existing object name.
+    match std::fs::hard_link(&stage, &target) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if std::fs::read(&target)? != bytes {
+                return Err(WorkbenchError::RecoveryRequired(
+                    "A retained object changed during installation.".into(),
+                ));
+            }
+        }
+        Err(e) => return Err(e.into()),
+    }
+    std::fs::remove_file(stage)?;
+    std::fs::File::open(shard)?.sync_all()?;
+    std::fs::File::open(objects)?.sync_all()?;
+    Ok(())
+}
+
 /// One serialized writer, owned by the workbench; each connection configures durability explicitly.
+///
+/// The store owns its [`DataDirectory`], so the exclusive lock lives exactly as long as the
+/// database connection, including while worker threads still share the state.
 pub(crate) struct Store {
     pub connection: Connection,
     pub directory: PathBuf,
+    _ownership: DataDirectory,
 }
 impl Store {
-    pub fn open(directory: &Path) -> Result<Self, WorkbenchError> {
-        std::fs::create_dir_all(directory)?;
-        let database = directory.join("workbench.sqlite");
-        if database.try_exists()? {
-            let inspection =
-                Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            let version: i64 = inspection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            if version != 0
-                && version != 7
-                && version != 8
-                && version != 9
-                && version != SCHEMA_VERSION
-            {
-                return Err(WorkbenchError::Storage(
-                    "This local Peer Spec state uses an unsupported database version. Open it with a compatible app build or choose a separate data directory.".into(),
+    /// Opens or creates the baseline store in a held directory.
+    ///
+    /// Verifies the SQLite build, then applies the version gate before anything is written: an
+    /// older store returns `NeedsFreshStart` and a newer one `CreatedByNewerVersion`, both
+    /// unmodified. An empty directory receives the baseline schema in one immediate transaction,
+    /// which must pass `PRAGMA quick_check`, and then `objects/LAYOUT`.
+    pub fn open(ownership: DataDirectory) -> Result<Self, WorkbenchError> {
+        sqlite_build::verify()?;
+        let directory = ownership.path().to_owned();
+        let generation = inspect(&directory)?;
+        match generation {
+            StoreGeneration::PreBaseline => {
+                return Err(WorkbenchError::StoreRefused(
+                    StoreRefusal::NeedsFreshStart {
+                        path: directory.to_string_lossy().into_owned(),
+                    },
                 ));
             }
+            StoreGeneration::Newer => {
+                return Err(WorkbenchError::StoreRefused(
+                    StoreRefusal::CreatedByNewerVersion {
+                        path: directory.to_string_lossy().into_owned(),
+                    },
+                ));
+            }
+            StoreGeneration::Empty | StoreGeneration::Baseline { .. } => {}
         }
-        let connection = Connection::open(&database)?;
-        let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version != 0 && version != 7 && version != 8 && version != 9 && version != SCHEMA_VERSION
-        {
-            return Err(WorkbenchError::Storage(
-                "This local Peer Spec state uses an unsupported database version. Open it with a compatible app build or choose a separate data directory.".into(),
-            ));
-        }
+        let mut connection = Connection::open(directory.join(DATABASE_FILE))?;
+        connection.busy_timeout(BUSY_TIMEOUT)?;
+        // Every transaction on the writer takes the write lock when it begins (C-15).
+        connection.set_transaction_behavior(TransactionBehavior::Immediate);
         connection.pragma_update(None, "foreign_keys", "ON")?;
         connection.pragma_update(None, "trusted_schema", "OFF")?;
         connection.pragma_update(None, "synchronous", "FULL")?;
-        if version == 0 {
+        if generation == StoreGeneration::Empty {
             connection.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
         }
         connection.pragma_update(None, "journal_mode", "WAL")?;
-        if version == 0 {
-            connection.execute_batch(
-                "BEGIN IMMEDIATE;
-                ",
-            )?;
-            connection.execute_batch(SCHEMA)?;
-            connection.execute_batch(crate::conversations::SCHEMA)?;
-            connection.execute_batch(crate::discussions::SCHEMA)?;
-            crate::agent::install_schema(&connection)?;
-            connection.execute_batch(crate::review::SCHEMA)?;
-            connection.execute_batch(crate::conversations::deletion::SCHEMA)?;
-            connection.execute_batch(ACTIVITY_TRIGGERS)?;
-            connection.execute_batch(crate::agent::scheduling::SCHEMA)?;
-            connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-            connection.execute_batch("COMMIT;")?;
+        if generation == StoreGeneration::Empty {
+            create_baseline(&connection)?;
         }
-        if version == 7 || version == 8 || version == 9 {
-            connection.pragma_update(None, "foreign_keys", "OFF")?;
-            let transaction = rusqlite::Transaction::new_unchecked(
-                &connection,
-                rusqlite::TransactionBehavior::Immediate,
+        if matches!(
+            generation,
+            StoreGeneration::Empty
+                | StoreGeneration::Baseline {
+                    layout_recorded: false
+                }
+        ) {
+            let objects = directory.join(OBJECTS_DIRECTORY);
+            std::fs::create_dir_all(&objects)?;
+            write_personal_settings(
+                &objects,
+                OBJECT_LAYOUT_FILE,
+                OBJECT_LAYOUT.to_string().as_bytes(),
             )?;
-            let current: i64 =
-                transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
-            if current == 7 {
-                transaction.execute_batch("CREATE TABLE source_operations_v8 (
-                    id TEXT PRIMARY KEY,proposal_id TEXT NOT NULL REFERENCES proposals(id),specification_id TEXT NOT NULL REFERENCES specifications(id),journal TEXT NOT NULL);
-                    INSERT INTO source_operations_v8 SELECT * FROM source_operations ORDER BY rowid;
-                    DROP TABLE source_operations;
-                    ALTER TABLE source_operations_v8 RENAME TO source_operations;
-                    CREATE INDEX source_operations_proposal ON source_operations(proposal_id);")?;
-            }
-            if current == 7 || current == 8 {
-                transaction.execute_batch("CREATE TABLE agent_reservations_v9 (
-                    run_id TEXT PRIMARY KEY REFERENCES agent_runs(id), conversation_id TEXT NOT NULL REFERENCES conversations(id),
-                    editing_worker INTEGER NOT NULL DEFAULT 0 CHECK(editing_worker IN(0,1)), specification_id TEXT NOT NULL REFERENCES specifications(id),
-                    owner_id TEXT NOT NULL, cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK(cancel_requested IN(0,1)));
-                    INSERT INTO agent_reservations_v9(run_id,conversation_id,specification_id,owner_id,cancel_requested) SELECT run_id,conversation_id,specification_id,owner_id,cancel_requested FROM agent_reservations;
-                    DROP TABLE agent_reservations;
-                    ALTER TABLE agent_reservations_v9 RENAME TO agent_reservations;
-                    CREATE UNIQUE INDEX agent_personal_reservation ON agent_reservations(conversation_id) WHERE editing_worker=0;
-                    CREATE INDEX agent_reservations_specification ON agent_reservations(specification_id);")?;
-                transaction.execute_batch(crate::agent::scheduling::SCHEMA)?;
-            } else if current == 9 {
-                // Early schema-9 development builds did not persist fair-dispatch order. Preserve
-                // existing values when present; otherwise all specs begin without a previous turn.
-                let has_dispatch_order: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('editing_specs') WHERE name='last_dispatch_order')",
-                    [], |row| row.get(0),
-                )?;
-                if !has_dispatch_order {
-                    transaction.execute_batch("ALTER TABLE editing_specs ADD COLUMN last_dispatch_order INTEGER NOT NULL DEFAULT 0;")?;
-                }
-            } else if current != SCHEMA_VERSION {
-                return Err(WorkbenchError::Storage(
-                    "The database schema changed during editing queue migration.".into(),
-                ));
-            }
-            if current == 7 || current == 8 || current == 9 {
-                let violations: i64 = transaction.query_row(
-                    "SELECT COUNT(*) FROM pragma_foreign_key_check",
-                    [],
-                    |row| row.get(0),
-                )?;
-                if violations != 0 {
-                    return Err(WorkbenchError::Storage(
-                        "Editing queue migration failed its reference check.".into(),
-                    ));
-                }
-                transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-            }
-            transaction.commit()?;
-            connection.pragma_update(None, "foreign_keys", "ON")?;
         }
         crate::conversations::repair_placeholder_titles(&connection)?;
-        std::fs::create_dir_all(directory.join("objects"))?;
         let store = Self {
             connection,
-            directory: directory.to_owned(),
+            directory,
+            _ownership: ownership,
         };
         crate::agent::recover(&store)?;
         Ok(store)
@@ -327,40 +482,7 @@ impl Store {
         Ok(id)
     }
     pub fn install_object(&self, digest: &str, bytes: &[u8]) -> Result<(), WorkbenchError> {
-        let target = self.directory.join("objects").join(digest);
-        if target.exists() {
-            if std::fs::read(&target)? != bytes {
-                return Err(WorkbenchError::RecoveryRequired(
-                    "A retained content object failed verification.".into(),
-                ));
-            }
-            return Ok(());
-        }
-        let stage = self
-            .directory
-            .join("objects")
-            .join(format!(".stage-{}", uuid::Uuid::new_v4()));
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&stage)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        // Hard-link installation is atomic and refuses an existing object name.
-        match std::fs::hard_link(&stage, &target) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                if std::fs::read(&target)? != bytes {
-                    return Err(WorkbenchError::RecoveryRequired(
-                        "A retained object changed during installation.".into(),
-                    ));
-                }
-            }
-            Err(e) => return Err(e.into()),
-        }
-        std::fs::remove_file(stage)?;
-        std::fs::File::open(self.directory.join("objects"))?.sync_all()?;
-        Ok(())
+        install_object(&self.directory, digest, bytes)
     }
     pub fn asset(&self, id: &str) -> Result<AssetData, WorkbenchError> {
         let record = self
@@ -376,11 +498,7 @@ impl Store {
                 "This image is not part of the captured reader resources.".into(),
             )
         })?;
-        if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(WorkbenchError::RecoveryRequired(
-                "An object reference has an invalid digest.".into(),
-            ));
-        }
+        let path = object_path(&self.directory, &digest)?;
         if !matches!(
             mime_type.as_str(),
             "image/png" | "image/jpeg" | "image/gif" | "image/webp"
@@ -390,7 +508,7 @@ impl Store {
             ));
         }
         let mut bytes = Vec::new();
-        std::fs::File::open(self.directory.join("objects").join(&digest))?
+        std::fs::File::open(path)?
             .take(files::ASSET_LIMIT + 1)
             .read_to_end(&mut bytes)?;
         if bytes.len() as u64 > files::ASSET_LIMIT {
@@ -416,3 +534,6 @@ pub(crate) fn catalog_generation(row: &rusqlite::Row<'_>, index: usize) -> rusql
     let value: i64 = row.get(index)?;
     u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, value))
 }
+
+#[cfg(test)]
+mod tests;

@@ -72,7 +72,7 @@ impl Workbench {
         })?;
         let state = self.state()?;
         let directory = &state.store.directory;
-        crate::storage::write_personal_settings(directory, FILE_NAME, &body, 0o600)
+        crate::storage::write_personal_settings(directory, FILE_NAME, &body)
     }
 
     /// Validates and previews with example paths `/example/project` and
