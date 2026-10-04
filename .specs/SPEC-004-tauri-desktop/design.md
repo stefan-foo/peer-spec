@@ -1,8 +1,10 @@
 # Design — SPEC-004 Tauri desktop app
 
-Status: **Proposed for review, 2026-10-04; revised the same day after the [independent review](../REVIEW-SPEC-004-SPEC-006.md).** Inputs: [requirements](requirements.md) (decisions D1–D13 and defaults G1–G3), [analysis](analysis.md), [SPEC-007](../SPEC-007-core-foundations/design.md) and the project [engineering rules](../../AGENTS.md). Architecture decisions: [ADR-001](adrs/001-tauri-shell-in-process-core.md), [ADR-003](adrs/003-portable-source-application.md), [ADR-004](adrs/004-uniform-agent-containment.md), [ADR-005](adrs/005-dependency-gate.md); ADR-002 moved to [SPEC-007 ADR-001](../SPEC-007-core-foundations/adrs/001-core-execution-lanes-and-change-feed.md). No implementation is authorized by this design.
+Status: **Proposed for review, 2026-10-04; revised the same day after the [independent review](../REVIEW-SPEC-004-SPEC-006.md).** Inputs: [requirements](requirements.md) (decisions D1–D13 and defaults G1–G3), [analysis](analysis.md), [SPEC-007](../SPEC-007-core-foundations/design.md) and the project [engineering rules](../../AGENTS.md). Architecture decisions: [ADR-001](adrs/001-tauri-shell-in-process-core.md), [ADR-003](adrs/003-portable-source-application.md), [ADR-004](adrs/004-uniform-agent-containment.md), [ADR-005](adrs/005-dependency-gate.md), [ADR-006](adrs/006-central-platform-module.md) (proposed 2026-10-05); ADR-002 moved to [SPEC-007 ADR-001](../SPEC-007-core-foundations/adrs/001-core-execution-lanes-and-change-feed.md). No implementation is authorized by this design.
 
 **Revised 2026-10-05** for the upstream editing-coordination commits (`ec906b1`–`a8f2823`): lease porting (§4.6), provider-neutral editing types (§5.6), the Activity interface (§7.2), native work outside maintenance (§8), parity rows (§10) and the schema number (§12). Upstream specifications are cited by folder name because their IDs clash with this one (SPEC-007 Q1).
+
+**Proposed revision 2026-10-05 ([ADR-006](adrs/006-central-platform-module.md)):** platform code moves into one internal `platform` module of the core instead of submodules of `files/`, `agent/` and `repository/` (§2, §11 increment 1). This awaits approval with the rest of this design.
 
 ## 1. Overview
 
@@ -34,7 +36,8 @@ flowchart LR
 
 ```text
 crates/
-  peer-spec-core/        existing; adds platform submodules in files/, agent/, repository/
+  peer-spec-core/        existing; one internal platform/ module (macos, windows, linux, shared unix) is the only
+                         place with cfg(target_os), libc or std::os imports (ADR-006); domain modules call it
   peer-spec-ffi/         existing UniFFI adapter (mapping only after SPEC-007)
   peer-spec-desktop/     new Tauri 2 host crate: commands, change-feed channels, protocols, capabilities
 desktop/                 new Vite + React + TypeScript interface
@@ -346,7 +349,7 @@ Prerequisite: SPEC-007 complete, including the shared renderer and the parity ba
 | Increment | Outcome | Exit evidence |
 |---|---|---|
 | 0. Proofs and gates | In order: P1 deny-within-read (first gate, selects D5 or D5b); P2 Codex Windows sandbox; P3 Linux identity matrix; P4 Windows application steps with crash injection, POSIX renames and sharing violations; P5 renderer CSP, sandbox, IME and accessibility per engine; P6 cloud placeholders without hydration (Windows OneDrive, macOS File Provider); P7 Git neutralisation; P8 executable resolution. Also the dependency gate with component classes, the CI skeleton on three OSes and `.gitattributes`. | Each proof passes, applies its pre-agreed fallback, or returns a named decision to the user. |
-| 1. Portable core | Platform modules for files, durability, Windows application steps, processes, run and queue leases, Git and provider policy; enforcement matrix and probe; REQ-073 guarantees | Core tests and proofs on all three OSes; Mac session A |
+| 1. Portable core | Existing macOS calls moved behind `platform/` with no behavior change (ADR-006), then platform modules for files, durability, Windows application steps, processes, run and queue leases, Git and provider policy; enforcement matrix and probe; REQ-073 guarantees | Core tests and proofs on all three OSes; Mac session A |
 | 2. Tauri read workbench | Catalog, reader, source, find, zoom, repository inspection, external opening, settings | Ledger reading entries on three OSes |
 | 3. Discussions and agents | Conversations, composers, questions, steering, refinement, skills, notifications, matrix display | Ledger agent entries on three OSes |
 | 4. Review and recovery | Proposal review/accept/reject, recovery blockers and resolve actions, repository mutations | Ledger review and recovery entries |
