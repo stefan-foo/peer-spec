@@ -174,6 +174,7 @@ private final class MessageTypographyProbe: NSObject, WKNavigationDelegate {
     func start() {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        installRendererHost(on: configuration, rendererURL: rendererURL)
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 360, height: 200), configuration: configuration)
         view.navigationDelegate = self
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -355,6 +356,7 @@ private final class RendererCallbackProbe: NSObject, WKNavigationDelegate, WKScr
         _ = NSApplication.shared
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        installRendererHost(on: configuration, rendererURL: rendererURL)
         configuration.userContentController.add(self, name: "sourceSelection")
         configuration.userContentController.add(self, name: "focusedDiscussionPlacement")
         configuration.userContentController.add(self, name: "inlineSlots")
@@ -1036,6 +1038,7 @@ private final class TextSelectionProbe: NSObject, WKNavigationDelegate, WKScript
         _ = NSApplication.shared
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        installRendererHost(on: configuration, rendererURL: rendererURL)
         configuration.userContentController.add(self, name: "sourceSelection")
         configuration.userContentController.add(self, name: "repairDiagram")
         let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
@@ -1176,5 +1179,22 @@ private final class TextSelectionProbe: NSObject, WKNavigationDelegate, WKScript
                 finished = true
             } catch { failure = "text selection failed: \(error.localizedDescription)" }
         }
+    }
+}
+
+/// Injects the packaged WebKit host shim (`hosts/webkit.js`) exactly as the app does, so the renderer's
+/// `window.peerSpecHost.post` reaches the handlers a probe registers.
+@MainActor
+private func installRendererHost(on configuration: WKWebViewConfiguration, rendererURL: URL) {
+    let shim = rendererURL.deletingLastPathComponent()
+        .appendingPathComponent("hosts", isDirectory: true)
+        .appendingPathComponent("webkit.js", isDirectory: false)
+    do {
+        let source = try String(contentsOf: shim, encoding: .utf8)
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
+    } catch {
+        fatalError("renderer host shim is unavailable at \(shim.path): \(error.localizedDescription)")
     }
 }

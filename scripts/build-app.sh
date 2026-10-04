@@ -104,12 +104,16 @@ for mapping in "peer_spec_ffi.swift:$generated_swift_dir/peer_spec_ffi.swift" \
   fi
 done
 
-test -f "$repo_root/macOS/PeerSpecApp/Features/Reader/Resources/Renderer/index.html" || {
-  printf 'Native renderer host resource is missing: macOS/PeerSpecApp/Features/Reader/Resources/Renderer/index.html\n' >&2
+test -f "$repo_root/renderer/index.html" || {
+  printf 'Native renderer host resource is missing: renderer/index.html\n' >&2
   exit 2
 }
-test -f "$repo_root/macOS/PeerSpecApp/Features/Reader/Resources/Renderer/renderer.js" || {
-  printf 'Native renderer host resource is missing: macOS/PeerSpecApp/Features/Reader/Resources/Renderer/renderer.js\n' >&2
+test -f "$repo_root/renderer/renderer.js" || {
+  printf 'Native renderer host resource is missing: renderer/renderer.js\n' >&2
+  exit 2
+}
+test -f "$repo_root/renderer/hosts/webkit.js" || {
+  printf 'Native renderer host resource is missing: renderer/hosts/webkit.js\n' >&2
   exit 2
 }
 
@@ -186,7 +190,7 @@ if ! otool -L "$contents/MacOS/PeerSpecApp" | grep -Fq '@rpath/libpeer_spec_ffi.
   exit 2
 fi
 
-renderer_source="$repo_root/macOS/PeerSpecApp/Features/Reader/Resources/Renderer"
+renderer_source="$repo_root/renderer"
 mkdir -p "$contents/Resources/Renderer/vendor" "$contents/Resources/THIRD_PARTY_NOTICES/rust" "$contents/Resources/THIRD_PARTY_NOTICES/build-metadata"
 cp -R "$renderer_source/." "$contents/Resources/Renderer/"
 cp -R "$repo_root/vendor/renderer/vendor/." "$contents/Resources/Renderer/vendor/"

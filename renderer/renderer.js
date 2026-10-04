@@ -126,7 +126,7 @@
       repair.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a5 5 0 0 0-6.4 6.4l-5.8 5.8a2 2 0 0 0 2.8 2.8l5.8-5.8a5 5 0 0 0 6.4-6.4l-3.2 3.2-2.6-2.6z"/></svg>';
       repair.addEventListener("click", event => {
         event.stopPropagation();
-        window.webkit?.messageHandlers?.repairDiagram?.postMessage({
+        window.peerSpecPostToHost("repairDiagram", {
           generation: sourceGeneration,
           sourceSpan: Number(sourceID),
           error: message.slice(0, 1024)
@@ -393,20 +393,17 @@
   }
 
   function sendSelection(selection, geometry) {
-    const handler = window.webkit?.messageHandlers?.sourceSelection;
-    if (handler) handler.postMessage({ generation: sourceGeneration, selection: selection || null, geometry: geometry || null });
+    window.peerSpecPostToHost("sourceSelection", { generation: sourceGeneration, selection: selection || null, geometry: geometry || null });
   }
 
   function sendDiscussionMarker(markerID, geometry, markerIDs) {
-    const handler = window.webkit?.messageHandlers?.discussionMarker;
-    if (handler) handler.postMessage({ generation: sourceGeneration, markerID, markerIDs, geometry: geometry || null });
+    window.peerSpecPostToHost("discussionMarker", { generation: sourceGeneration, markerID, markerIDs, geometry: geometry || null });
   }
 
   function sendFocusedDiscussionPlacement(markerID, geometry) {
-    const handler = window.webkit?.messageHandlers?.focusedDiscussionPlacement;
     const marker = focusedDiscussionMarker();
     const markerIDs = marker ? discussionMarkerGroups.get(marker) || [] : [];
-    if (handler) handler.postMessage({ generation: sourceGeneration, sequence: ++placementSequence, markerID, markerIDs, geometry: geometry || null, inlineGeometry: inlineDiscussionGeometry(markerID) });
+    window.peerSpecPostToHost("focusedDiscussionPlacement", { generation: sourceGeneration, sequence: ++placementSequence, markerID, markerIDs, geometry: geometry || null, inlineGeometry: inlineDiscussionGeometry(markerID) });
   }
 
   function normalizedGeometry(rect) {
@@ -558,10 +555,9 @@
 
   function reportInlineSlotGeometry() {
     inlineSlotAnimationFrame = null;
-    const handler = window.webkit?.messageHandlers?.inlineSlots;
     const viewportWidth = window.innerWidth;
     const viewportHeight = window.innerHeight;
-    if (!handler || !Number.isFinite(viewportWidth) || !Number.isFinite(viewportHeight)
+    if (!Number.isFinite(viewportWidth) || !Number.isFinite(viewportHeight)
       || viewportWidth <= 0 || viewportHeight <= 0) return;
     const definitions = inlineSlotsGeneration === sourceGeneration ? inlineSlotDefinitions : [];
     const slots = definitions.flatMap(definition => {
@@ -571,7 +567,7 @@
       if (![rect.left, rect.top, rect.width, rect.height].every(Number.isFinite)) return [];
       return [{ id: definition.id, x: rect.left, y: rect.top, width: rect.width, height: rect.height }];
     });
-    handler.postMessage({ generation: sourceGeneration, viewportWidth, viewportHeight, slots });
+    window.peerSpecPostToHost("inlineSlots", { generation: sourceGeneration, viewportWidth, viewportHeight, slots });
   }
 
   function scheduleInlineSlotGeometry() {
@@ -602,8 +598,7 @@
   };
 
   function sendStartDiscussion(selection, geometry) {
-    const handler = window.webkit?.messageHandlers?.startDiscussion;
-    if (handler) handler.postMessage({ generation: sourceGeneration, selection, geometry: geometry || null });
+    window.peerSpecPostToHost("startDiscussion", { generation: sourceGeneration, selection, geometry: geometry || null });
   }
 
   function discussionStartIcon() {
@@ -1284,8 +1279,7 @@
     return true;
   };
   function reportScrollOverview() {
-    const handler = window.webkit?.messageHandlers?.scrollOverview;
-    if (!overviewScrollingEnabled || !handler) return;
+    if (!overviewScrollingEnabled) return;
     const height = document.scrollingElement.scrollHeight;
     if (height <= 0 || window.innerHeight <= 0) return;
     if (overviewBoundsDirty) {
@@ -1316,7 +1310,7 @@
         && lastOverviewReport.markers === overviewMarkers) return;
     lastOverviewReport = { generation: sourceGeneration, offset,
       viewport: window.innerHeight, height, markers: overviewMarkers, requestID: overviewScrollRequestID };
-    handler.postMessage(lastOverviewReport);
+    window.peerSpecPostToHost("scrollOverview", lastOverviewReport);
   }
 
   // Source-relative gutter positions and passage extents do not change when only the viewport scrolls.
@@ -1361,7 +1355,7 @@
     scheduleReaderGeometry(true);
     const transcript = documentRoot.querySelector(":scope > .discussion-transcript");
     if (!transcript) return;
-    window.webkit?.messageHandlers?.contentHeight?.postMessage({
+    window.peerSpecPostToHost("contentHeight", {
       generation: sourceGeneration, height: Math.ceil(documentRoot.getBoundingClientRect().height)
     });
   }).observe(documentRoot);
