@@ -1,6 +1,6 @@
 # SPEC-007 — Core foundations
 
-Status: **Proposed, 2026-10-04.** Created from the [independent review of SPEC-004 and SPEC-006](../REVIEW-SPEC-004-SPEC-006.md) at the user's request. It is sequenced **before** [SPEC-004](../SPEC-004-tauri-desktop/requirements.md). No implementation, dependency installation or schema change is authorized by this document.
+Status: **Approved for implementation, 2026-10-05.** Proposed 2026-10-04. The user approved the design and authorized all six increments on 2026-10-05, accepting the safest interpretations recorded for Q1–Q5. Created from the [independent review of SPEC-004 and SPEC-006](../REVIEW-SPEC-004-SPEC-006.md) at the user's request. It is sequenced **before** [SPEC-004](../SPEC-004-tauri-desktop/requirements.md). No new dependency is authorized by this document.
 
 **Revised 2026-10-05 for upstream editing coordination.** Upstream commits `ec906b1`–`a8f2823` on `origin/codex/v1` implemented per-specification editing modes, a durable editing queue, worker delegation and conflict policies ([SPEC-004-agent-editing-coordination](../SPEC-004-agent-editing-coordination/requirements.md)), and moved the shipped store to schema 10. The baseline, change feed, submission and shutdown requirements below now account for that behavior. Upstream also uses the IDs SPEC-004, SPEC-005 and SPEC-006 for other specifications; see [Open questions](#open-questions-after-upstream-changes-2026-10-05). In this document, "SPEC-004" and "SPEC-006" without a folder name mean the local Tauri and Claude Code specifications.
 
