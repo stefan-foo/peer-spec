@@ -120,6 +120,15 @@ pub(super) fn apply(
         rusqlite::TransactionBehavior::Immediate,
     )?;
     crate::conversations::deletion::require_live(&transaction, &proposal.summary.conversation_id)?;
+    if let Some(run_id) = &preview.automatic_run_id {
+        crate::agent::scheduling::require_source_authority(store, run_id)?;
+        let cancelled: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE run_id=?1 AND cancel_requested=1)", [run_id], |row|row.get(0))?;
+        if cancelled {
+            return Err(WorkbenchError::Conflict(
+                "Stopped before automatic source admission.".into(),
+            ));
+        }
+    }
     super::require_no_reservation(store, &operation.specification_id)?;
     // Another workbench may have posted a continuation while this preview was prepared.
     // Decide eligibility under the same writer transaction that acquires source authority.

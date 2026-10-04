@@ -87,8 +87,7 @@ struct ProposalReviewView: View {
                     }
                 }
                 if let diagnostic = detail.summary.diagnostic {
-                    Label(diagnostic, systemImage: "exclamationmark.triangle")
-                        .font(.callout).foregroundStyle(.orange).textSelection(.enabled)
+                    InlineNotice(message: diagnostic, severity: .warning)
                 }
                 ProposalSourceNotice(detail: detail)
                 HStack {
@@ -105,7 +104,7 @@ struct ProposalReviewView: View {
                     }
                 }
             }
-            if let failure = session.failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
+            if let failure = session.failure { InlineNotice(message: failure) }
         }
         .padding(14)
         .textSelection(.enabled)

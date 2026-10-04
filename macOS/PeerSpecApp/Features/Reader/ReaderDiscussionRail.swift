@@ -64,8 +64,9 @@ struct ReaderDiscussionRail: View {
     @ObservedObject var workspace: ConversationWorkspace
     let snapshot: DocumentSnapshot
     @Binding var selectedID: String?
-    @Binding var isExpanded: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isExpanded: Bool { model.isInlineChatRailExpanded }
 
     private var locations: [ReaderDiscussionLocation] {
         ReaderDiscussionLocation.locations(snapshot: snapshot,
@@ -140,7 +141,8 @@ struct ReaderDiscussionRail: View {
             if let selectedID, !ids.contains(selectedID) { closeConversation() }
         }
         .onExitCommand {
-            if selectedID != nil { closeConversation() } else { isExpanded = false }
+            if selectedID != nil { closeConversation() }
+            else if isExpanded { model.savePreferences(inlineChatRailExpanded: false) }
         }
     }
 
@@ -149,7 +151,7 @@ struct ReaderDiscussionRail: View {
         return VStack(spacing: 8) {
             Button {
                 if isExpanded { closeConversation() }
-                isExpanded.toggle()
+                model.savePreferences(inlineChatRailExpanded: !isExpanded)
             } label: {
                 Image(systemName: isExpanded ? "sidebar.right" : "text.bubble")
                     .frame(width: 28, height: 28)
@@ -158,6 +160,7 @@ struct ReaderDiscussionRail: View {
             .help(isExpanded ? "Collapse inline chats" : "Show inline chats (\(entries.count))")
             .accessibilityLabel(isExpanded ? "Collapse inline chats" : "Show inline chats, \(entries.count) discussions")
             .accessibilityIdentifier("toggle-inline-chat-rail")
+            .disabled(!model.preferencesLoaded || model.isSavingPreferences)
             ReaderRailTrack(overview: model.readerScrollOverview, entries: unresolved,
                             selectedID: selectedID, open: open, reveal: reveal)
             Text("\(unresolved.count)").font(.caption2).foregroundStyle(.secondary)
@@ -182,7 +185,7 @@ struct ReaderDiscussionRail: View {
                 Spacer()
                 Text("\(entries.count)").font(.caption).foregroundStyle(.secondary)
                 Button {
-                    model.isInlineChatRailDocked.toggle()
+                    model.savePreferences(inlineChatRailDocked: !model.isInlineChatRailDocked)
                 } label: {
                     Image(systemName: model.isInlineChatRailDocked ? "pin.fill" : "pin")
                         .foregroundStyle(model.isInlineChatRailDocked ? Color.accentColor : .secondary)
@@ -193,6 +196,7 @@ struct ReaderDiscussionRail: View {
                 .accessibilityLabel(model.isInlineChatRailDocked ? "Float inline chats" : "Dock inline chats")
                 .accessibilityValue(model.isInlineChatRailDocked ? "Docked" : "Floating")
                 .accessibilityIdentifier("dock-inline-chat-rail")
+                .disabled(!model.preferencesLoaded || model.isSavingPreferences)
             }.padding(12)
             Divider()
             if entries.isEmpty {

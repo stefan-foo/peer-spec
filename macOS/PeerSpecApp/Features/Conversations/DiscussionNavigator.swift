@@ -91,7 +91,7 @@ struct DiscussionNavigator: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 if let failure = workspace.failure {
-                    Text(failure).foregroundStyle(.red).textSelection(.enabled)
+                    InlineNotice(message: failure)
                 }
                 if let id = workspace.selectedDraftIDs[specificationID],
                    let session = sessions.first(where: { $0.id == id }) {

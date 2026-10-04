@@ -1,0 +1,463 @@
+//! Versioned queue commands acknowledge immutable input before provider/source capture.
+use super::*;
+impl Workbench {
+    pub fn editing_options(&self) -> Result<EditingOptions, WorkbenchError> {
+        Ok(options(&self.state()?.store, None)?.0)
+    }
+    /// Saves defaults for future jobs/specifications without changing captured or effective selections.
+    pub fn save_editing_options(&self, value: EditingOptions) -> Result<(), WorkbenchError> {
+        value.validate()?;
+        self.state()?.store.connection.execute(
+            "UPDATE editing_defaults SET options=?1 WHERE id=1",
+            [serde_json::to_string(&value)?],
+        )?;
+        Ok(())
+    }
+    /// Saves inheritable job configuration; None explicitly restores use of app defaults.
+    pub fn save_specification_editing_options(
+        &self,
+        id: &str,
+        value: Option<EditingOptions>,
+        revision: i64,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        if let Some(value) = &value {
+            value.validate()?;
+        }
+        {
+            let state = self.state()?;
+            let changed=state.store.connection.execute("UPDATE editing_specs SET options=?2,revision=revision+1 WHERE specification_id=?1 AND revision=?3",params![id,value.map(|v|serde_json::to_string(&v)).transpose()?,revision])?;
+            if changed != 1 {
+                return Err(stale());
+            }
+        }
+        self.editing_activity(id)
+    }
+    pub fn editing_activity_for_conversation(
+        &self,
+        id: &str,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        let spec = {
+            let state = self.state()?;
+            crate::conversations::required_conversation(&state.store.connection, id)?
+                .specification_id
+        };
+        self.editing_activity(&spec)
+    }
+    /// Read-only receipt refresh cannot resume a queue or launch any provider.
+    pub fn editing_activity(&self, id: &str) -> Result<EditingActivity, WorkbenchError> {
+        let state = self.state()?;
+        activity(&state, id, true)
+    }
+    /// Applies only to the next explicit worker submission; this command starts no provider.
+    pub fn next_worker_context(
+        &self,
+        id: &str,
+        revision: i64,
+        compact: bool,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        {
+            let state = self.state()?;
+            let changed=state.store.connection.execute("UPDATE editing_specs SET next_context_action=?3,revision=revision+1 WHERE specification_id=?1 AND revision=?2",params![id,revision,if compact{"Compact"}else{"Fresh"}])?;
+            if changed != 1 {
+                return Err(stale());
+            }
+        }
+        self.editing_activity(id)
+    }
+    /// Changes mode immediately when idle; existing work keeps its captured mode until settlement.
+    pub fn select_editing_mode(
+        &self,
+        id: &str,
+        mode: EditingMode,
+        revision: i64,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        {
+            let state = self.state()?;
+            let transaction = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            let n=transaction.execute("UPDATE editing_specs SET selected_mode=?2,saved_version=saved_version+1,revision=revision+1 WHERE specification_id=?1 AND revision=?3",params![id,encoded(&mode)?,revision])?;
+            if n != 1 {
+                return Err(stale());
+            }
+            settle_mode_transition(&state.store, id)?;
+            transaction.commit()?;
+        }
+        self.editing_activity(id)
+    }
+    /// Acknowledges immutable input before dispatch; retrying its identity cannot create another job.
+    pub fn enqueue_editing_action(
+        &self,
+        conversation_id: &str,
+        run_id: &str,
+        message_version: i64,
+        trigger_id: &str,
+        refinement: Option<&str>,
+        requires: Option<&str>,
+    ) -> Result<AgentRun, WorkbenchError> {
+        crate::conversations::valid_id(run_id)?;
+        let saved = {
+            let state = self.state()?;
+            let tx = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            if let Some(run) = persistence::load(&tx, run_id)? {
+                let identity = capture::identity(&state, &run)?;
+                let dependency: Option<String> = tx.query_row(
+                    "SELECT requires_job_id FROM editing_jobs WHERE id=?1",
+                    [run_id],
+                    |r| r.get(0),
+                )?;
+                if run.conversation_id != conversation_id
+                    || run.captured_message_version != message_version
+                    || identity.action.trigger_message_id != trigger_id
+                    || identity.selected_refinement_proposal_id.as_deref() != refinement
+                    || dependency.as_deref() != requires
+                {
+                    return Err(stale());
+                }
+                return Ok(run);
+            }
+            let conversation = crate::conversations::required_conversation(&tx, conversation_id)?;
+            crate::conversations::deletion::require_live(&tx, conversation_id)?;
+            let id = &conversation.specification_id;
+            require_editing_admission(&state.store, id)?;
+            let activated_generation = generation(&state, id)?;
+            let mode: EditingMode = decoded(tx.query_row(
+                "SELECT effective_mode FROM editing_specs WHERE specification_id=?1",
+                [id],
+                |r| r.get(0),
+            )?)?;
+            if mode == EditingMode::ParallelSessions {
+                return Err(WorkbenchError::InvalidInput(
+                    "Parallel sessions submit directly to the originating agent.".into(),
+                ));
+            }
+            let configuration = persistence::configuration(&state.store)?.ok_or_else(|| {
+                WorkbenchError::Unavailable(
+                    "Configure Codex before submitting editing work.".into(),
+                )
+            })?;
+            let mut frozen = capture::freeze(
+                &state,
+                conversation_id,
+                message_version,
+                &configuration,
+                refinement,
+                (AgentActionIntent::RequestEdit, trigger_id),
+            )?;
+            let selected_options = options(&state.store, Some(id))?.0;
+            let explicit_model =
+                crate::conversations::preferences::for_conversation(&tx, conversation_id)?
+                    .model
+                    .is_some();
+            frozen.prepare_queued(mode, selected_options.clone())?;
+            if mode == EditingMode::SingleWorker && !explicit_model {
+                if let (Some(model), Some(reasoning)) = (
+                    &selected_options.worker_model,
+                    &selected_options.worker_reasoning,
+                ) {
+                    frozen.configuration.model = model.clone();
+                    frozen.configuration.reasoning_effort = reasoning.clone();
+                }
+            }
+            let next: Option<String> = tx.query_row(
+                "SELECT next_context_action FROM editing_specs WHERE specification_id=?1",
+                [id],
+                |r| r.get(0),
+            )?;
+            if mode == EditingMode::SingleWorker {
+                frozen.worker_context_action(next.as_deref())?;
+                tx.execute(
+                    "UPDATE editing_specs SET next_context_action=NULL WHERE specification_id=?1",
+                    [id],
+                )?;
+            }
+            let input = serde_json::to_string(&frozen)?;
+            let (count,bytes):(i64,i64)=tx.query_row("SELECT COUNT(*),COALESCE(SUM(length(CAST(input AS BLOB))),0) FROM editing_jobs WHERE specification_id=?1 AND state IN('Queued','Running','WaitingForReview','NeedsResubmission','RecoveryRequired')",[id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+            if count >= 100 || bytes + input.len() as i64 > 8 * 1024 * 1024 {
+                return Err(WorkbenchError::InvalidInput("This specification's queue exceeds 100 unsettled jobs or 8 MiB. Settle or remove waiting work first.".into()));
+            }
+            if let Some(required) = requires {
+                let valid: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE id=?1 AND specification_id=?2)",
+                    params![required, id],
+                    |r| r.get(0),
+                )?;
+                if !valid {
+                    return Err(WorkbenchError::InvalidInput(
+                        "A dependency must name an earlier job in this specification.".into(),
+                    ));
+                }
+            }
+            let context_id = tx
+                .query_row(
+                    "SELECT context_id FROM agent_contexts WHERE conversation_id=?1",
+                    [conversation_id],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            let run = AgentRun {
+                run_id: run_id.into(),
+                conversation_id: conversation_id.into(),
+                specification_id: id.clone(),
+                captured_message_version: message_version,
+                context_id,
+                status: AgentRunStatus::Queued,
+                requested_model: frozen.configuration.model.clone(),
+                requested_reasoning_effort: frozen.configuration.reasoning_effort.clone(),
+                effective_model: None,
+                effective_reasoning_effort: None,
+                provisional_text: String::new(),
+                error: None,
+                question_request: None,
+                capture: AgentCaptureState::Pending,
+            };
+            tx.execute(
+                "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
+                params![run_id, conversation_id, serde_json::to_string(&run)?],
+            )?;
+            tx.execute(
+                "INSERT INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3)",
+                params![run_id, input, crate::files::digest(input.as_bytes())],
+            )?;
+            tx.execute("INSERT INTO editing_jobs(id,specification_id,conversation_id,mode,generation,ordinal,input,digest,requires_job_id) VALUES(?1,?2,?3,?4,?5,(SELECT COALESCE(MAX(ordinal),0)+1 FROM editing_jobs WHERE specification_id=?2),?6,?7,?8)",params![run_id,id,conversation_id,encoded(&mode)?,activated_generation,input,crate::files::digest(input.as_bytes()),requires])?;
+            tx.execute(
+                "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1",
+                [id],
+            )?;
+            tx.commit()?;
+            run
+        };
+        self.wake_editing_queue(&saved.specification_id)?;
+        Ok(saved)
+    }
+    /// Runs one independent waiting Sequential request in its originating chat, retaining its
+    /// frozen instruction/settings and run identity. Admission atomically claims the job; normal
+    /// capacity, conversation, project and source checks can refuse it without changing the queue.
+    pub fn run_queued_edit_now(&self, id: &str, version: i64) -> Result<AgentRun, WorkbenchError> {
+        let (run, frozen) = {
+            let state = self.state()?;
+            let run = persistence::load(&state.store.connection, id)?.ok_or_else(stale)?;
+            let frozen = persistence::admission(&state.store.connection, id)?;
+            (run, frozen)
+        };
+        let identity = frozen.identity();
+        self.begin_captured_action(
+            &run.conversation_id,
+            id,
+            run.captured_message_version,
+            identity.selected_refinement_proposal_id.as_deref(),
+            (
+                AgentActionIntent::RequestEdit,
+                &identity.action.trigger_message_id,
+            ),
+            Some(frozen),
+            Some(version),
+        )
+    }
+    /// Pause does not cancel or claim settlement of an already running provider/source operation.
+    pub fn pause_editing_queue(
+        &self,
+        id: &str,
+        revision: i64,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        self.change_queue(id, revision, true)?;
+        self.editing_activity(id)
+    }
+    /// Explicit resume skips settled failed predecessors only when requested; uncertain attempts remain held.
+    pub fn resume_editing_queue(
+        &self,
+        id: &str,
+        revision: i64,
+        continue_after_failure: bool,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        {
+            let state = self.state()?;
+            generation(&state, id)?;
+            let tx = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            if continue_after_failure {
+                tx.execute("UPDATE editing_jobs SET state='Skipped',version=version+1 WHERE specification_id=?1 AND state IN('Failed','Rejected','Cancelled','NeedsClarification')",[id])?;
+            }
+            let n=tx.execute("UPDATE editing_specs SET paused=0,reason=NULL,revision=revision+1 WHERE specification_id=?1 AND revision=?2",params![id,revision])?;
+            if n != 1 {
+                return Err(stale());
+            }
+            tx.commit()?;
+        }
+        self.wake_editing_queue(id)?;
+        self.editing_activity(id)
+    }
+    fn change_queue(&self, id: &str, revision: i64, paused: bool) -> Result<(), WorkbenchError> {
+        let state = self.state()?;
+        let n=state.store.connection.execute("UPDATE editing_specs SET paused=?3,reason='Queue paused',revision=revision+1 WHERE specification_id=?1 AND revision=?2",params![id,revision,paused])?;
+        if n != 1 {
+            return Err(stale());
+        }
+        Ok(())
+    }
+    /// Moves only waiting jobs and refuses prerequisite order violations under the same writer transaction.
+    pub fn reorder_editing_queue(
+        &self,
+        id: &str,
+        revision: i64,
+        job_ids: Vec<String>,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        {
+            let state = self.state()?;
+            let tx = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            let expected=tx.prepare("SELECT id FROM editing_jobs WHERE specification_id=?1 AND state='Queued' ORDER BY ordinal")?.query_map([id],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
+            if job_ids.len() != expected.len()
+                || job_ids.iter().any(|j| !expected.contains(j))
+                || job_ids
+                    .iter()
+                    .enumerate()
+                    .any(|(i, j)| job_ids[..i].contains(j))
+            {
+                return Err(stale());
+            }
+            for (index, job) in job_ids.iter().enumerate() {
+                let dependency: Option<String> = tx.query_row(
+                    "SELECT requires_job_id FROM editing_jobs WHERE id=?1",
+                    [job],
+                    |r| r.get(0),
+                )?;
+                if dependency
+                    .as_ref()
+                    .is_some_and(|d| job_ids[index..].contains(d))
+                {
+                    return Err(WorkbenchError::Conflict(
+                        "Reordering would place a job before its required result.".into(),
+                    ));
+                }
+            }
+            let start: i64 = tx.query_row(
+                "SELECT COALESCE(MAX(ordinal),0)+1 FROM editing_jobs WHERE specification_id=?1",
+                [id],
+                |r| r.get(0),
+            )?;
+            let n=tx.execute("UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1 AND revision=?2",params![id,revision])?;
+            if n != 1 {
+                return Err(stale());
+            }
+            for (index, job) in job_ids.iter().enumerate() {
+                tx.execute(
+                    "UPDATE editing_jobs SET ordinal=?2,version=version+1 WHERE id=?1",
+                    params![job, start + index as i64],
+                )?;
+            }
+            tx.commit()?;
+        }
+        self.editing_activity(id)
+    }
+    /// Explicitly revises waiting input, preserving the superseded version and its original attribution.
+    /// The new mode/context contract is chosen by the user; dependent waiting jobs follow the logical result.
+    pub fn revise_queued_edit(
+        &self,
+        id: &str,
+        version: i64,
+        queue_revision: i64,
+        new_id: &str,
+        instruction: &str,
+        requires: Option<&str>,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        crate::conversations::valid_id(new_id)?;
+        let spec = {
+            let state = self.state()?;
+            let tx = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            let (spec,conversation,ordinal):(String,String,i64)=tx.query_row("SELECT specification_id,conversation_id,ordinal FROM editing_jobs WHERE id=?1 AND version=?2 AND state IN('Queued','NeedsResubmission','Failed','Rejected','Cancelled','RecoveryRequired','NeedsClarification')",params![id,version],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?.ok_or_else(stale)?;
+            generation(&state, &spec)?;
+            crate::review::require_no_reservation(&state.store, &spec)?;
+            if super::ownership::RunLease::acquire(&state.store.directory, id)?.is_none() {
+                return Err(stale());
+            }
+            crate::conversations::deletion::require_live(&tx, &conversation)?;
+            let mode: EditingMode = decoded(tx.query_row(
+                "SELECT effective_mode FROM editing_specs WHERE specification_id=?1",
+                [&spec],
+                |r| r.get(0),
+            )?)?;
+            if let Some(required) = requires {
+                let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE id=?1 AND specification_id=?2 AND ordinal<?3 AND id!=?4)",params![required,spec,ordinal,id],|r|r.get(0))?;
+                if !valid {
+                    return Err(WorkbenchError::InvalidInput(
+                        "A prerequisite must remain earlier in this specification's queue.".into(),
+                    ));
+                }
+            }
+            let mut frozen = persistence::admission(&tx, id)?;
+            frozen.revise_instruction(instruction, &state.store)?;
+            let mut settings = options(&state.store, Some(&spec))?.0;
+            settings.fresh_context = true;
+            frozen.prepare_queued(mode, settings)?;
+            let input = serde_json::to_string(&frozen)?;
+            let bytes:i64=tx.query_row("SELECT COALESCE(SUM(length(CAST(input AS BLOB))),0) FROM editing_jobs WHERE specification_id=?1 AND state IN('Queued','Running','WaitingForReview','NeedsResubmission','RecoveryRequired') AND id!=?2",params![spec,id],|r|r.get(0))?;
+            if bytes + input.len() as i64 > 8 * 1024 * 1024 {
+                return Err(WorkbenchError::InvalidInput(
+                    "Queue input exceeds 8 MiB.".into(),
+                ));
+            }
+            let changed=tx.execute("UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1 AND revision=?2",params![spec,queue_revision])?;
+            if changed != 1 {
+                return Err(stale());
+            }
+            let mut run = persistence::load(&tx, id)?.ok_or_else(stale)?;
+            run.run_id = new_id.into();
+            run.status = AgentRunStatus::Queued;
+            run.context_id = uuid::Uuid::new_v4().to_string();
+            run.error = None;
+            tx.execute(
+                "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
+                params![new_id, conversation, serde_json::to_string(&run)?],
+            )?;
+            tx.execute(
+                "INSERT INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3)",
+                params![new_id, input, crate::files::digest(input.as_bytes())],
+            )?;
+            tx.execute("INSERT INTO editing_jobs(id,specification_id,conversation_id,mode,generation,ordinal,input,digest,requires_job_id,supersedes_job_id) VALUES(?1,?2,?3,?4,(SELECT generation FROM editing_specs WHERE specification_id=?2),?5,?6,?7,?8,?9)",params![new_id,spec,conversation,encoded(&mode)?,ordinal,input,crate::files::digest(input.as_bytes()),requires,id])?;
+            tx.execute("UPDATE editing_jobs SET state='Skipped',version=version+1,diagnostic='Superseded by an explicitly revised request' WHERE id=?1",[id])?;
+            tx.execute("UPDATE editing_jobs SET requires_job_id=?2,version=version+1 WHERE requires_job_id=?1 AND state IN('Queued','NeedsResubmission')",params![id,new_id])?;
+            let mut old = persistence::load(&tx, id)?.ok_or_else(stale)?;
+            if old.status == AgentRunStatus::Queued {
+                old.status = AgentRunStatus::Stopped;
+                old.error = Some("Superseded by an explicitly revised queued request.".into());
+            }
+            persistence::save(&tx, &old)?;
+            tx.commit()?;
+            spec
+        };
+        self.editing_activity(&spec)
+    }
+    /// Withdrawing waiting input preserves its posted comment and immutable execution evidence.
+    pub fn cancel_queued_edit(&self, id: &str, version: i64) -> Result<(), WorkbenchError> {
+        let state = self.state()?;
+        let tx = state.store.connection.unchecked_transaction()?;
+        let n=tx.execute("UPDATE editing_jobs SET state='Cancelled',version=version+1 WHERE id=?1 AND version=?2 AND state IN('Queued','NeedsResubmission')",params![id,version])?;
+        if n != 1 {
+            return Err(stale());
+        }
+        let mut run = persistence::load(&tx, id)?.ok_or_else(stale)?;
+        run.status = AgentRunStatus::Stopped;
+        run.error = Some("Queued request withdrawn before dispatch.".into());
+        persistence::save(&tx, &run)?;
+        tx.execute(
+            "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1",
+            [&run.specification_id],
+        )?;
+        tx.commit()?;
+        settle_mode_transition(&state.store, &run.specification_id)?;
+        Ok(())
+    }
+}

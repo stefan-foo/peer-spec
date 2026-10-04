@@ -1,0 +1,555 @@
+//! Durable configuration, generations and source receipts; reads never start dispatch.
+use super::*;
+pub(crate) const SCHEMA: &str = "
+CREATE TABLE editing_defaults (id INTEGER PRIMARY KEY CHECK(id=1), options TEXT NOT NULL);
+INSERT INTO editing_defaults VALUES(1,'{\"default_mode\":\"ParallelSessions\",\"conflict_policy\":\"CurrentBehavior\",\"fresh_context\":false,\"worker_model\":null,\"worker_reasoning\":null}');
+CREATE TABLE editing_specs (
+ specification_id TEXT PRIMARY KEY REFERENCES specifications(id),
+ selected_mode TEXT NOT NULL DEFAULT 'ParallelSessions', effective_mode TEXT NOT NULL DEFAULT 'ParallelSessions',
+ generation INTEGER NOT NULL DEFAULT 0, saved_version INTEGER NOT NULL DEFAULT 0,
+ revision INTEGER NOT NULL DEFAULT 0, paused INTEGER NOT NULL DEFAULT 0 CHECK(paused IN(0,1)),
+ reason TEXT, options TEXT, last_dispatch_order INTEGER NOT NULL DEFAULT 0, worker_context_id TEXT, worker_configuration TEXT, worker_provider_thread_id TEXT, next_context_action TEXT);
+INSERT INTO editing_specs(specification_id) SELECT id FROM specifications;
+CREATE TRIGGER editing_spec_created AFTER INSERT ON specifications BEGIN
+ INSERT INTO editing_specs(specification_id,selected_mode,effective_mode)
+ VALUES(NEW.id,json_extract((SELECT options FROM editing_defaults WHERE id=1),'$.default_mode'),json_extract((SELECT options FROM editing_defaults WHERE id=1),'$.default_mode'));
+END;
+CREATE TABLE editing_jobs (
+ id TEXT PRIMARY KEY REFERENCES agent_runs(id), specification_id TEXT NOT NULL REFERENCES specifications(id),
+ conversation_id TEXT NOT NULL REFERENCES conversations(id), mode TEXT NOT NULL,
+ generation INTEGER NOT NULL, ordinal INTEGER NOT NULL, version INTEGER NOT NULL DEFAULT 0,
+ state TEXT NOT NULL DEFAULT 'Queued', input TEXT NOT NULL, digest TEXT NOT NULL,
+ requires_job_id TEXT REFERENCES editing_jobs(id), diagnostic TEXT,
+ created_at TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ reconciliation_run_id TEXT, reconciliation_proposal_id TEXT, supersedes_job_id TEXT REFERENCES editing_jobs(id));
+CREATE INDEX editing_jobs_order ON editing_jobs(specification_id,ordinal);
+CREATE TABLE agent_reconciliation_requests (origin_run_id TEXT PRIMARY KEY REFERENCES agent_runs(id), proposal_id TEXT NOT NULL REFERENCES proposals(id), run_id TEXT NOT NULL UNIQUE REFERENCES agent_runs(id), outcome TEXT, provider_thread_id TEXT);
+CREATE TABLE agent_integration_receipts (run_id TEXT PRIMARY KEY REFERENCES agent_runs(id),proposal_id TEXT NOT NULL REFERENCES proposals(id),satisfied INTEGER NOT NULL CHECK(satisfied IN(0,1)));
+CREATE TABLE editing_context_events (id INTEGER PRIMARY KEY AUTOINCREMENT,specification_id TEXT NOT NULL REFERENCES specifications(id),run_id TEXT NOT NULL REFERENCES agent_runs(id),kind TEXT NOT NULL,recorded_at TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')));
+CREATE TABLE editing_worker_receipts (
+ job_id TEXT PRIMARY KEY REFERENCES editing_jobs(id), receipt TEXT NOT NULL);
+";
+
+pub(crate) fn options(
+    store: &Store,
+    specification_id: Option<&str>,
+) -> Result<(EditingOptions, bool), WorkbenchError> {
+    let saved: Option<String> = match specification_id {
+        Some(id) => store.connection.query_row(
+            "SELECT options FROM editing_specs WHERE specification_id=?1",
+            [id],
+            |r| r.get(0),
+        )?,
+        None => None,
+    };
+    let inherited = saved.is_none();
+    let text = match saved {
+        Some(s) => s,
+        None => store.connection.query_row(
+            "SELECT options FROM editing_defaults WHERE id=1",
+            [],
+            |r| r.get(0),
+        )?,
+    };
+    let value: EditingOptions = serde_json::from_str(&text)?;
+    value.validate()?;
+    Ok((value, inherited))
+}
+/// Startup preserves pending work and pauses abandoned queues without touching live owners.
+pub(crate) fn activate(store: &Store) -> Result<(), WorkbenchError> {
+    let tx = rusqlite::Transaction::new_unchecked(
+        &store.connection,
+        rusqlite::TransactionBehavior::Immediate,
+    )?;
+    let rows = tx
+        .prepare(
+            "SELECT specification_id,selected_mode,effective_mode,generation FROM editing_specs",
+        )?
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (id, selected, effective, _) in rows {
+        let _: EditingMode = decoded(selected.clone())?;
+        let _: EditingMode = decoded(effective.clone())?;
+        if let Some(_lease) = super::ownership::RunLease::acquire(&store.directory, &id)? {
+            tx.execute("UPDATE editing_specs SET paused=1,reason='Queue paused after restart',revision=revision+1 WHERE specification_id=?1 AND EXISTS(SELECT 1 FROM editing_jobs WHERE specification_id=?1 AND state IN('Queued','Running','WaitingForReview','NeedsResubmission','RecoveryRequired'))",[&id])?;
+        }
+        settle_mode_transition(store, &id)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+/// Activates a selected mode only after existing editing, review and recovery work has settled.
+/// This does not start providers, resume queues or rewrite immutable jobs; callers own lifecycle writes.
+pub(crate) fn settle_mode_transition(store: &Store, id: &str) -> Result<(), WorkbenchError> {
+    settle_parallel_jobs(store, id)?;
+    let pending: bool = store.connection.query_row(
+        "SELECT selected_mode!=effective_mode FROM editing_specs WHERE specification_id=?1",
+        [id],
+        |row| row.get(0),
+    )?;
+    if !pending {
+        return Ok(());
+    }
+    let transaction = if store.connection.is_autocommit() {
+        Some(rusqlite::Transaction::new_unchecked(
+            &store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?)
+    } else {
+        None
+    };
+    let work_remains: bool = store.connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM editing_jobs j JOIN agent_runs r ON r.id=j.id WHERE j.specification_id=?1 AND (j.state IN('Queued','NeedsResubmission','RecoveryRequired','NeedsClarification') OR (j.state='Running' AND json_extract(r.snapshot,'$.status')='Queued')))
+         OR EXISTS(SELECT 1 FROM conversations origin JOIN agent_runs r ON r.conversation_id=origin.id LEFT JOIN agent_admissions a ON a.run_id=r.id LEFT JOIN agent_captures c ON c.run_id=r.id WHERE origin.specification_id=?1 AND json_extract(r.snapshot,'$.status') IN('Preparing','Running','WaitingForAnswers','Applying') AND COALESCE(json_extract(a.input,'$.manifest.action.intent'),json_extract(c.manifest,'$.action.intent'))='RequestEdit')
+         OR EXISTS(SELECT 1 FROM conversations origin JOIN proposals p ON p.conversation_id=origin.id WHERE origin.specification_id=?1 AND json_extract(p.status,'$') IN('Pending','Conflicted') AND NOT EXISTS(SELECT 1 FROM proposals successor WHERE successor.conversation_id=p.conversation_id AND successor.predecessor_id=p.id) AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=p.conversation_id))
+         OR EXISTS(SELECT 1 FROM source_reservations WHERE specification_id=?1)",
+        [id], |row| row.get(0),
+    )?;
+    if !work_remains {
+        store.connection.execute(
+            "UPDATE editing_specs SET effective_mode=selected_mode,generation=generation+1,revision=revision+1 WHERE specification_id=?1 AND effective_mode!=selected_mode",
+            [id],
+        )?;
+    }
+    if let Some(transaction) = transaction {
+        transaction.commit()?;
+    }
+    Ok(())
+}
+/// New editing input cannot extend the previous mode's queue while a mode transition is pending.
+pub(crate) fn require_editing_admission(store: &Store, id: &str) -> Result<(), WorkbenchError> {
+    settle_mode_transition(store, id)?;
+    let pending: bool = store.connection.query_row(
+        "SELECT selected_mode!=effective_mode FROM editing_specs WHERE specification_id=?1",
+        [id],
+        |row| row.get(0),
+    )?;
+    if pending {
+        return Err(WorkbenchError::Unavailable("Finish or withdraw the existing editing requests and resolve their changes before submitting work in the selected mode. Personal Ask remains available.".into()));
+    }
+    Ok(())
+}
+pub(crate) fn generation(state: &State, id: &str) -> Result<i64, WorkbenchError> {
+    let current: i64 = state.store.connection.query_row(
+        "SELECT generation FROM editing_specs WHERE specification_id=?1",
+        [id],
+        |r| r.get(0),
+    )?;
+    Ok(current)
+}
+/// Claims an explicit one-job bypass inside the caller's provider-admission transaction.
+/// The immutable admission is unchanged; the durable execution mode and event record the choice.
+pub(crate) fn claim_parallel_dispatch(
+    state: &State,
+    run_id: &str,
+    version: i64,
+) -> Result<(), WorkbenchError> {
+    let db = &state.store.connection;
+    let event = format!("Queued request explicitly started in parallel (version {version})");
+    let replay: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM editing_jobs j JOIN agent_runs r ON r.id=j.id WHERE j.id=?1 AND j.mode='ParallelSessions' AND json_extract(r.snapshot,'$.status')!='Queued' AND EXISTS(SELECT 1 FROM editing_context_events e WHERE e.run_id=j.id AND e.kind=?2))",
+        params![run_id,event], |row| row.get(0),
+    )?;
+    if replay {
+        return Ok(());
+    }
+    let id: String = db.query_row(
+        "SELECT j.specification_id FROM editing_jobs j JOIN agent_runs r ON r.id=j.id JOIN editing_specs e ON e.specification_id=j.specification_id WHERE j.id=?1 AND j.version=?2 AND j.mode='SequentialSessions' AND j.state='Queued' AND j.requires_job_id IS NULL AND json_extract(r.snapshot,'$.status')='Queued' AND e.effective_mode='SequentialSessions' AND e.selected_mode=e.effective_mode AND j.generation=e.generation",
+        params![run_id,version], |row| row.get(0),
+    ).optional()?.ok_or_else(stale)?;
+    require_available(state, &id)?;
+    crate::review::require_no_reservation(&state.store, &id)?;
+    db.execute("UPDATE editing_jobs SET mode='ParallelSessions',state='Running',version=version+1 WHERE id=?1", [run_id])?;
+    db.execute(
+        "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1",
+        [&id],
+    )?;
+    db.execute(
+        "INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,?3)",
+        params![id, run_id, event],
+    )?;
+    Ok(())
+}
+pub(crate) fn require_dispatch(state: &State, run_id: &str) -> Result<(), WorkbenchError> {
+    let (id, status, mode): (String, String, String) = state.store.connection.query_row(
+        "SELECT specification_id,state,mode FROM editing_jobs WHERE id=?1",
+        [run_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    generation(state, &id)?;
+    let (effective, selected, paused): (String, String, bool) = state.store.connection.query_row(
+        "SELECT effective_mode,selected_mode,paused FROM editing_specs WHERE specification_id=?1",
+        [&id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let explicit_parallel =
+        mode == "ParallelSessions" && effective == "SequentialSessions" && selected == effective;
+    if status != "Running" || (!explicit_parallel && (paused || mode != effective)) {
+        return Err(WorkbenchError::Conflict(
+            "This editing job no longer owns an eligible dispatch.".into(),
+        ));
+    }
+    crate::conversations::deletion::require_live(
+        &state.store.connection,
+        &state.store.connection.query_row(
+            "SELECT conversation_id FROM editing_jobs WHERE id=?1",
+            [run_id],
+            |r| r.get::<_, String>(0),
+        )?,
+    )?;
+    require_available(state, &id)?;
+    crate::review::require_no_reservation(&state.store, &id)?;
+    Ok(())
+}
+/// Frozen input cannot authorize dispatch into a closed or unavailable project/specification.
+pub(crate) fn require_available(state: &State, id: &str) -> Result<(), WorkbenchError> {
+    let spec = crate::specification(state, id)?;
+    if !spec.available {
+        return Err(WorkbenchError::Unavailable(
+            "The specification is unavailable. Restore it before dispatch.".into(),
+        ));
+    }
+    state
+        .store
+        .require_open_specification_project(&state.store.spec_identity(id)?)
+}
+pub(super) fn activity(
+    state: &State,
+    id: &str,
+    include_history: bool,
+) -> Result<EditingActivity, WorkbenchError> {
+    let (effective,selected,generation,revision,paused,reason):(String,String,i64,i64,bool,Option<String>)=state.store.connection.query_row("SELECT effective_mode,selected_mode,generation,revision,paused,reason FROM editing_specs WHERE specification_id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))?;
+    let mut jobs = Vec::new();
+    let mut query=state.store.connection.prepare("SELECT id,conversation_id,mode,version,state,requires_job_id,diagnostic FROM editing_jobs WHERE specification_id=?1 AND (?2 OR state NOT IN('Applied','AlreadySatisfied','NoChanges','Skipped')) ORDER BY ordinal")?;
+    for row in query.query_map(params![id, include_history], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, i64>(3)?,
+            r.get::<_, String>(4)?,
+            r.get::<_, Option<String>>(5)?,
+            r.get::<_, Option<String>>(6)?,
+        ))
+    })? {
+        let (job_id, conversation_id, mode, version, status, requires_job_id, diagnostic) = row?;
+        let effective_run_id: String = state.store.connection.query_row(
+            "SELECT COALESCE(reconciliation_run_id,id) FROM editing_jobs WHERE id=?1",
+            [&job_id],
+            |r| r.get(0),
+        )?;
+        let run =
+            persistence::load(&state.store.connection, &effective_run_id)?.ok_or_else(stale)?;
+        let frozen = persistence::admission(&state.store.connection, &job_id)?;
+        let proposal_id = state
+            .store
+            .connection
+            .query_row(
+                "SELECT proposal_id FROM agent_result_receipts WHERE run_id=?1",
+                [&run.run_id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+        let mut job = EditingJob {
+            instruction: frozen.instruction()?.to_owned(),
+            submitted_at: frozen.submitted_at(&state.store)?,
+            submission_order: state.store.connection.query_row(
+                "SELECT ordinal FROM agent_runs WHERE id=?1",
+                [&job_id],
+                |row| row.get(0),
+            )?,
+            job_id,
+            conversation_id,
+            mode: decoded(mode)?,
+            version,
+            state: decoded(status)?,
+            requires_job_id,
+            diagnostic,
+            run,
+            proposal_id,
+        };
+        if job.mode == EditingMode::ParallelSessions && !job.run.status.is_active() {
+            job.state = settlement(state, &job)?;
+        }
+        jobs.push(job);
+    }
+    // Parallel editing sessions have no queue order. Child reconciliation remains linked to its origin.
+    let records = if include_history {
+        state.store.connection.prepare("SELECT a.run_id FROM agent_admissions a JOIN agent_runs r ON r.id=a.run_id WHERE json_extract(r.snapshot,'$.specification_id')=?1 AND json_extract(a.input,'$.manifest.action.intent')='RequestEdit' AND NOT EXISTS(SELECT 1 FROM editing_jobs j WHERE j.id=a.run_id) AND NOT EXISTS(SELECT 1 FROM agent_reconciliation_requests c WHERE c.run_id=a.run_id) ORDER BY r.ordinal DESC LIMIT 100")?.query_map([id],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?
+    } else {
+        Vec::new()
+    };
+    for origin in records {
+        let child: Option<String> = state
+            .store
+            .connection
+            .query_row(
+                "SELECT run_id FROM agent_reconciliation_requests WHERE origin_run_id=?1",
+                [&origin],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let run = persistence::load(&state.store.connection, child.as_deref().unwrap_or(&origin))?
+            .ok_or_else(stale)?;
+        let input = persistence::admission(&state.store.connection, &origin)?;
+        let proposal_id = state
+            .store
+            .connection
+            .query_row(
+                "SELECT proposal_id FROM agent_result_receipts WHERE run_id=?1",
+                [&run.run_id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+        let mut job = EditingJob {
+            submitted_at: input.submitted_at(&state.store)?,
+            submission_order: state.store.connection.query_row(
+                "SELECT ordinal FROM agent_runs WHERE id=?1",
+                [&origin],
+                |row| row.get(0),
+            )?,
+            job_id: origin,
+            conversation_id: run.conversation_id.clone(),
+            instruction: input.instruction()?.into(),
+            mode: EditingMode::ParallelSessions,
+            version: 0,
+            state: EditingJobState::Running,
+            requires_job_id: None,
+            diagnostic: None,
+            run,
+            proposal_id,
+        };
+        if !job.run.status.is_active() {
+            job.state = settlement(state, &job)?;
+        }
+        jobs.push(job);
+    }
+    let context_events=state.store.connection.prepare("SELECT kind || ' · ' || recorded_at FROM editing_context_events WHERE specification_id=?1 ORDER BY id DESC LIMIT 20")?.query_map([id],|r|r.get(0))?.collect::<Result<Vec<_>,_>>()?;
+    let next_context_action = state.store.connection.query_row(
+        "SELECT next_context_action FROM editing_specs WHERE specification_id=?1",
+        [id],
+        |r| r.get(0),
+    )?;
+    let (options, uses_app_default) = options(&state.store, Some(id))?;
+    Ok(EditingActivity {
+        specification_id: id.into(),
+        effective_mode: decoded(effective.clone())?,
+        selected_mode: decoded(selected.clone())?,
+        generation,
+        revision,
+        paused,
+        reason,
+        mode_change_pending: effective != selected,
+        options,
+        uses_app_default,
+        jobs,
+        context_events,
+        next_context_action,
+    })
+}
+pub(super) fn source_receipt(
+    state: &State,
+    job: &EditingJob,
+    outcome: EditingJobState,
+) -> Result<serde_json::Value, WorkbenchError> {
+    let mut operations = Vec::new();
+    if let Some(proposal) = &job.proposal_id {
+        let rows = state
+            .store
+            .connection
+            .prepare(
+                "SELECT id,journal FROM source_operations WHERE proposal_id=?1 ORDER BY rowid",
+            )?
+            .query_map([proposal], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        for (id, journal) in rows {
+            let journal: serde_json::Value = serde_json::from_str(&journal)?;
+            operations.push(serde_json::json!({"operation_id":id,"status":journal["status"],"application":journal["application"],"accepted_block_count":journal["accepted_block_count"]}));
+        }
+    }
+    Ok(
+        serde_json::json!({"job_id":job.job_id,"run_id":job.run.run_id,"proposal_id":job.proposal_id,"source_outcome":outcome,"source_operations":operations}),
+    )
+}
+pub(super) fn settlement(
+    state: &State,
+    job: &EditingJob,
+) -> Result<EditingJobState, WorkbenchError> {
+    source_outcome(&state.store, &job.run, job.proposal_id.as_deref())
+}
+/// Persists bypass outcomes at core terminal/review/recovery boundaries, including paused queues.
+/// The same logical row remains usable by dependent jobs and explicit recovery/revision commands.
+fn settle_parallel_jobs(store: &Store, specification_id: &str) -> Result<(), WorkbenchError> {
+    let query = "SELECT id,COALESCE(reconciliation_run_id,id) FROM editing_jobs WHERE specification_id=?1 AND mode='ParallelSessions' AND (state IN('Running','WaitingForReview','RecoveryRequired','NeedsClarification') OR (state='Failed' AND EXISTS(SELECT 1 FROM agent_result_receipts r WHERE r.run_id=COALESCE(editing_jobs.reconciliation_run_id,editing_jobs.id) AND r.proposal_id IS NOT NULL)))";
+    if !store
+        .connection
+        .prepare(query)?
+        .exists([specification_id])?
+    {
+        return Ok(());
+    }
+    let transaction = if store.connection.is_autocommit() {
+        Some(rusqlite::Transaction::new_unchecked(
+            &store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?)
+    } else {
+        None
+    };
+    let jobs = store
+        .connection
+        .prepare(query)?
+        .query_map([specification_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (id, run_id) in jobs {
+        let run = persistence::load(&store.connection, &run_id)?.ok_or_else(stale)?;
+        if run.status.is_active() || run.status == AgentRunStatus::Queued {
+            continue;
+        }
+        let proposal: Option<String> = store
+            .connection
+            .query_row(
+                "SELECT proposal_id FROM agent_result_receipts WHERE run_id=?1",
+                [&run_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        let outcome = source_outcome(store, &run, proposal.as_deref())?;
+        let changed = store.connection.execute(
+            "UPDATE editing_jobs SET state=?2,version=version+1 WHERE id=?1 AND state!=?2",
+            params![id, encoded(&outcome)?],
+        )?;
+        if changed != 0 {
+            store.connection.execute(
+                "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1",
+                [specification_id],
+            )?;
+        }
+    }
+    if let Some(transaction) = transaction {
+        transaction.commit()?;
+    }
+    Ok(())
+}
+/// Resolves a provider result separately from its queue policy and saved source outcome.
+fn source_outcome(
+    store: &Store,
+    run: &AgentRun,
+    proposal_id: Option<&str>,
+) -> Result<EditingJobState, WorkbenchError> {
+    let recovery: bool = store.connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM source_reservations WHERE specification_id=?1)",
+        [&run.specification_id],
+        |r| r.get(0),
+    )?;
+    if recovery {
+        return Ok(EditingJobState::RecoveryRequired);
+    }
+    if run.status == AgentRunStatus::Interrupted {
+        return Ok(EditingJobState::RecoveryRequired);
+    }
+    if run.status == AgentRunStatus::Stopped {
+        return Ok(EditingJobState::Cancelled);
+    }
+    if run.status == AgentRunStatus::Failed {
+        return Ok(EditingJobState::Failed);
+    }
+    if run.status != AgentRunStatus::Completed {
+        return Ok(EditingJobState::RecoveryRequired);
+    }
+    let decision: Option<String> = store
+        .connection
+        .query_row(
+            "SELECT outcome FROM agent_reconciliation_requests WHERE run_id=?1",
+            [&run.run_id],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten();
+
+    let Some(id) = proposal_id else {
+        return Ok(
+            if decision.as_deref().is_some_and(|d| d != "\"Compatible\"") {
+                EditingJobState::NeedsClarification
+            } else {
+                EditingJobState::NoChanges
+            },
+        );
+    };
+    let summary = crate::review::scheduling_summary(store, id)?;
+    if summary.operation_status == Some(crate::review::SourceOperationStatus::RecoveryRequired) {
+        return Ok(EditingJobState::RecoveryRequired);
+    }
+    Ok(match summary.status {
+        crate::review::ProposalStatus::Accepted => {
+            let satisfied: bool = store
+                .connection
+                .query_row(
+                    "SELECT satisfied FROM agent_integration_receipts WHERE run_id=?1",
+                    [&run.run_id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .unwrap_or(false);
+            if satisfied {
+                EditingJobState::AlreadySatisfied
+            } else {
+                EditingJobState::Applied
+            }
+        }
+        crate::review::ProposalStatus::Rejected => EditingJobState::Rejected,
+        _ => {
+            if decision.as_deref().is_some_and(|d| d != "\"Compatible\"") {
+                EditingJobState::NeedsClarification
+            } else {
+                EditingJobState::WaitingForReview
+            }
+        }
+    })
+}
+/// Fresh delegated outcomes for this originating chat; proposed content remains distinct from saved source.
+pub(crate) fn origin_job_receipts(
+    store: &Store,
+    conversation_id: &str,
+) -> Result<Vec<serde_json::Value>, WorkbenchError> {
+    let mut query=store.connection.prepare("SELECT j.id,j.state,j.reconciliation_run_id,r.receipt FROM editing_jobs j LEFT JOIN editing_worker_receipts r ON r.job_id=j.id WHERE j.conversation_id=?1 ORDER BY j.ordinal DESC LIMIT 20")?;
+    let mut receipts = Vec::new();
+    for row in query.query_map([conversation_id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Option<String>>(2)?,
+            r.get::<_, Option<String>>(3)?,
+        ))
+    })? {
+        let (id, status, attempt, receipt) = row?;
+        receipts.push(serde_json::json!({"job_id":id,"state":status,"replacement_run_id":attempt,"verified_source_receipt":receipt.map(|r|serde_json::from_str::<serde_json::Value>(&r)).transpose()?}));
+    }
+    Ok(receipts)
+}
+
+/// Final source admission fences mode changes and later project closure against the captured generation.
+pub(crate) fn require_source_authority(store: &Store, run_id: &str) -> Result<(), WorkbenchError> {
+    let valid: bool=store.connection.query_row("SELECT COALESCE(json_extract(c.manifest,'$.editing_generation'),0)=e.generation AND NOT EXISTS(SELECT 1 FROM specifications s JOIN projects p ON p.id=s.project_id WHERE s.id=e.specification_id AND p.opened=0) FROM agent_runs r JOIN agent_captures c ON c.run_id=r.id JOIN editing_specs e ON e.specification_id=json_extract(r.snapshot,'$.specification_id') WHERE r.id=?1",[run_id],|r|r.get(0))?;
+    if !valid {
+        return Err(WorkbenchError::Conflict(
+            "Editing authority changed after capture. Review the retained proposal explicitly."
+                .into(),
+        ));
+    }
+    Ok(())
+}

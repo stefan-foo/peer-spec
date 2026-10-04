@@ -10,10 +10,12 @@ mod policy;
 mod prompt_protocol;
 pub mod prompts;
 mod questions;
+mod reconciliation;
 pub mod refinement;
 pub(crate) mod repository;
 mod review_comments;
 mod runner;
+pub mod scheduling;
 mod skill_steering;
 pub mod skills;
 pub(crate) mod steering;
@@ -47,6 +49,7 @@ pub(crate) struct AgentRuntime {
 struct ActiveRun {
     conversation_id: String,
     specification_id: String,
+    editing_worker: bool,
     cancellation: Cancellation,
     commands: mpsc::SyncSender<runner::Command>,
     worker: JoinHandle<Result<(), WorkbenchError>>,
@@ -146,12 +149,54 @@ impl Workbench {
                 ));
             }
         }
+        {
+            let state = self.state()?;
+            if let Some(run) = persistence::load(&state.store.connection, run_id)? {
+                let identity = capture::identity(&state, &run)?;
+                if run.conversation_id != conversation_id
+                    || run.captured_message_version != expected_message_version
+                    || identity.action.intent != intent
+                    || identity.action.trigger_message_id != trigger_message_id
+                    || identity.selected_refinement_proposal_id.as_deref() != refinement_proposal_id
+                {
+                    return Err(WorkbenchError::Conflict(
+                        "This identity belongs to another captured request.".into(),
+                    ));
+                }
+                return Ok(run);
+            }
+        }
+        if intent == AgentActionIntent::RequestEdit {
+            let state = self.state()?;
+            let conversation = crate::conversations::required_conversation(
+                &state.store.connection,
+                conversation_id,
+            )?;
+            scheduling::require_editing_admission(&state.store, &conversation.specification_id)?;
+        }
+        if intent == AgentActionIntent::RequestEdit
+            && self
+                .editing_activity_for_conversation(conversation_id)?
+                .effective_mode
+                != scheduling::EditingMode::ParallelSessions
+        {
+            return self.enqueue_editing_action(
+                conversation_id,
+                run_id,
+                expected_message_version,
+                trigger_message_id,
+                refinement_proposal_id,
+                None,
+            );
+        }
         self.begin_captured_action(
             conversation_id,
             run_id,
             expected_message_version,
             refinement_proposal_id,
             (intent, trigger_message_id),
+            None,
+            None,
         )
     }
 
@@ -170,6 +215,8 @@ impl Workbench {
         expected_message_version: i64,
         refinement_proposal_id: Option<&str>,
         action_request: (AgentActionIntent, &str),
+        queued: Option<capture::FrozenInput>,
+        run_now_version: Option<i64>,
     ) -> Result<AgentRun, WorkbenchError> {
         crate::conversations::valid_id(run_id)?;
         let state = self.state()?;
@@ -179,7 +226,12 @@ impl Workbench {
             rusqlite::TransactionBehavior::Immediate,
         )?;
         crate::conversations::deletion::require_live(&transaction, conversation_id)?;
-        if let Some(run) = persistence::load(&transaction, run_id)? {
+        if let Some(version) = run_now_version {
+            scheduling::claim_parallel_dispatch(&state, run_id, version)?;
+        }
+        if let Some(run) = persistence::load(&transaction, run_id)?
+            && run.status != AgentRunStatus::Queued
+        {
             let identity = capture::identity(&state, &run)?;
             if (
                 identity.action.intent,
@@ -195,6 +247,29 @@ impl Workbench {
             }
             return Ok(run);
         }
+        let editing_worker: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE id=?1 AND mode='SingleWorker')",
+            [run_id],
+            |r| r.get(0),
+        )?;
+        if action_request.0 == AgentActionIntent::RequestEdit {
+            let conversation =
+                crate::conversations::required_conversation(&transaction, conversation_id)?;
+            scheduling::generation(&state, &conversation.specification_id)?;
+            if queued.is_none() {
+                scheduling::require_editing_admission(
+                    &state.store,
+                    &conversation.specification_id,
+                )?;
+                let parallel: bool = transaction.query_row(
+                    "SELECT effective_mode='ParallelSessions' FROM editing_specs WHERE specification_id=?1",
+                    [&conversation.specification_id], |row| row.get(0),
+                )?;
+                if !parallel {
+                    return Err(WorkbenchError::Conflict("The session run mode changed before this request was admitted. Retry the retained request to use the selected mode.".into()));
+                }
+            }
+        }
         let lease=ownership::RunLease::acquire(&state.store.directory,run_id)?.ok_or_else(|| transport::unavailable("This run identity is currently being admitted by another owner. Retry the same request."))?;
         let count: i64 =
             transaction.query_row("SELECT COUNT(*) FROM agent_reservations", [], |row| {
@@ -206,8 +281,8 @@ impl Workbench {
             ));
         }
         let busy: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1)",
-            [conversation_id],
+            "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1 AND editing_worker=?2)",
+            params![conversation_id,editing_worker],
             |row| row.get(0),
         )?;
         if busy {
@@ -221,10 +296,9 @@ impl Workbench {
             .lock()
             .map_err(|_| transport::unavailable("Agent lifecycle state is unavailable."))?;
         active.retain(|_, run| !run.worker.is_finished());
-        if active
-            .values()
-            .any(|run| run.conversation_id == conversation_id)
-        {
+        if active.values().any(|run| {
+            run.conversation_id == conversation_id && run.editing_worker == editing_worker
+        }) {
             return Err(WorkbenchError::Conflict("This discussion already has an active agent turn. Stop or finish it before another Ask.".into()));
         }
         if active.len() >= 4 {
@@ -232,29 +306,45 @@ impl Workbench {
                 "Four agent conversations are already active. Finish or stop a turn first.".into(),
             ));
         }
-        let configuration = persistence::configuration(&state.store)?.ok_or_else(|| {
-            transport::unavailable("Configure Codex and select a model before Ask.")
-        })?;
-        let frozen = capture::freeze(
-            &state,
-            conversation_id,
-            expected_message_version,
-            &configuration,
-            refinement_proposal_id,
-            action_request,
-        )?;
-        let context_id = transaction
-            .query_row(
-                "SELECT context_id FROM agent_contexts WHERE conversation_id=?1",
-                [conversation_id],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        transaction.execute(
-            "INSERT OR IGNORE INTO agent_contexts(conversation_id,context_id) VALUES(?1,?2)",
-            params![conversation_id, context_id],
-        )?;
+        let configuration = match &queued {
+            Some(input) => input.configuration.clone(),
+            None => persistence::configuration(&state.store)?.ok_or_else(|| {
+                transport::unavailable("Configure Codex and select a model before Ask.")
+            })?,
+        };
+        let frozen = match queued {
+            Some(input) => {
+                scheduling::require_dispatch(&state, run_id)?;
+                input
+            }
+            None => capture::freeze(
+                &state,
+                conversation_id,
+                expected_message_version,
+                &configuration,
+                refinement_proposal_id,
+                action_request,
+            )?,
+        };
+        let context_id =
+            if let Some(context) = scheduling::worker_context(&state, run_id, &configuration)? {
+                context
+            } else {
+                transaction
+                    .query_row(
+                        "SELECT context_id FROM agent_contexts WHERE conversation_id=?1",
+                        [conversation_id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
+            };
+        if !editing_worker {
+            transaction.execute(
+                "INSERT OR IGNORE INTO agent_contexts(conversation_id,context_id) VALUES(?1,?2)",
+                params![conversation_id, context_id],
+            )?;
+        }
         let conversation =
             crate::conversations::required_conversation(&transaction, conversation_id)?;
         let mut run = AgentRun {
@@ -274,15 +364,15 @@ impl Workbench {
             capture: AgentCaptureState::Pending,
         };
         transaction.execute(
-            "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
+            "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot",
             params![run_id, conversation_id, serde_json::to_string(&run)?],
         )?;
         let input = serde_json::to_string(&frozen)?;
         transaction.execute(
-            "INSERT INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3)",
+            "INSERT OR IGNORE INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3)",
             params![run_id, input, crate::files::digest(input.as_bytes())],
         )?;
-        transaction.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES(?1,?2,?3,?4)",params![run_id,conversation_id,conversation.specification_id,lease.token])?;
+        transaction.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,editing_worker) VALUES(?1,?2,?3,?4,?5)",params![run_id,conversation_id,conversation.specification_id,lease.token,editing_worker])?;
         transaction.commit()?;
         let storage_directory = state.store.directory.clone();
         let cancellation = Cancellation::new();
@@ -313,6 +403,7 @@ impl Workbench {
                 run.status = AgentRunStatus::Failed;
                 run.error = Some(format!("The Codex worker could not start: {error}"));
                 persistence::save(&state.store.connection, &run)?;
+                scheduling::settle_mode_transition(&state.store, &run.specification_id)?;
                 return Ok(run);
             }
         };
@@ -321,6 +412,7 @@ impl Workbench {
             ActiveRun {
                 conversation_id: conversation_id.into(),
                 specification_id: conversation.specification_id,
+                editing_worker,
                 cancellation,
                 commands,
                 worker,
@@ -382,9 +474,20 @@ impl Workbench {
         }
         self.agent_run(run_id)
     }
+    /// Reports durable provider reservations across personal and specification-worker sessions.
+    /// This read neither requests cancellation nor recovers or changes retained run state.
+    pub fn has_active_agents(&self) -> Result<bool, WorkbenchError> {
+        Ok(self.state()?.store.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_reservations)",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Requests cancellation across instances and joins local workers. Returns an error while
     /// a foreign owner is still stopping; success confirms that no durable reservation remains.
     pub fn stop_all_agents(&self) -> Result<(), WorkbenchError> {
+        self.scheduling.stop_and_join()?;
         {
             let state = self.state()?;
             persistence::recover(&state.store)?;
@@ -392,6 +495,7 @@ impl Workbench {
                 .store
                 .connection
                 .execute("UPDATE agent_reservations SET cancel_requested=1", [])?;
+            state.store.connection.execute("UPDATE editing_specs SET paused=1,reason='Queue paused during shutdown',revision=revision+1 WHERE EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=editing_specs.specification_id AND j.state IN('Queued','Running','WaitingForReview','RecoveryRequired','NeedsResubmission'))",[])?;
         }
         let active = {
             self.agents
@@ -583,6 +687,7 @@ fn prepare_run(
             }
             persistence::save(&transaction, &run)?;
             transaction.commit()?;
+            scheduling::settle_mode_transition(&state.store, &run.specification_id)?;
         }
     }
     drop(lease);

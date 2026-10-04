@@ -4,9 +4,7 @@ use super::{
     repository::RepositoryContext, review_comments,
 };
 use crate::{Cancellation, State, WorkbenchError, files};
-use rusqlite::OptionalExtension;
-#[cfg(test)]
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -61,6 +59,24 @@ pub(super) struct Manifest {
     /// Approval is immutable run input; legacy captures retain explicit review.
     #[serde(default)]
     automatically_apply_edits: bool,
+    #[serde(default)]
+    conflict_policy: super::scheduling::ConflictPolicy,
+    #[serde(default)]
+    editing_generation: i64,
+    #[serde(default)]
+    worker_options: Option<super::scheduling::EditingOptions>,
+    #[serde(default)]
+    reconciliation: Option<ReconciliationEvidence>,
+    #[serde(default)]
+    compact_worker_context: bool,
+    #[serde(default)]
+    worker_checkpoint: Vec<serde_json::Value>,
+    #[serde(default)]
+    delegated_jobs: Vec<serde_json::Value>,
+    #[serde(default)]
+    submitted_instruction: Option<String>,
+    #[serde(default)]
+    intervening_source_operations: Vec<serde_json::Value>,
     /// Rendered user template frozen at admission; older captures use the built-in default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rendered_prompt: Option<String>,
@@ -91,6 +107,8 @@ struct RefinementFile {
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct FrozenInput {
     manifest: Manifest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    submitted_at: Option<String>,
     pub configuration: AgentConfiguration,
     source_path: String,
     source_identity: String,
@@ -104,12 +122,189 @@ pub(super) struct CaptureIdentity {
     pub action: AgentAction,
     #[serde(default)]
     pub automatically_apply_edits: bool,
+    #[serde(default)]
+    pub conflict_policy: super::scheduling::ConflictPolicy,
+    #[serde(default)]
+    pub reconciliation: Option<ReconciliationEvidence>,
+}
+/// A one-turn replacement retains its immutable predecessor and cannot expand its affected paths.
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct ReconciliationEvidence {
+    pub origin_run_id: String,
+    pub proposal_id: String,
+    pub eligible_paths: Vec<String>,
 }
 impl FrozenInput {
+    pub(super) fn reconcile(
+        &mut self,
+        state: &State,
+        run: &super::AgentRun,
+        proposal_id: &str,
+    ) -> Result<(), WorkbenchError> {
+        let refinement =
+            crate::review::capture_refinement(&state.store, &run.conversation_id, proposal_id)?;
+        self.manifest.reconciliation = Some(ReconciliationEvidence {
+            origin_run_id: run.run_id.clone(),
+            proposal_id: proposal_id.into(),
+            eligible_paths: refinement.summary.affected_paths.clone(),
+        });
+        self.manifest.intervening_source_operations =
+            crate::review::reconciliation_source_receipts(&state.store, &run.specification_id)?;
+        self.manifest.selected_refinement_proposal_id = Some(proposal_id.into());
+        self.manifest.selected_refinement = None;
+        self.refinement = Some(refinement);
+        self.manifest.proposal_id = uuid::Uuid::new_v4().to_string();
+        self.manifest.conflict_policy = super::scheduling::ConflictPolicy::CleanMerge;
+        let instruction = self.instruction()?.to_owned();
+        self.manifest.rendered_prompt = Some(format!(
+            "Reconcile this original instruction against CURRENT captured source: {instruction}\nThe selected refinement contains the original base and proposed result. Preserve compatible effects already present in current source and the original requested effect. Do not choose precedence between incompatible requirements. Ask a focused clarification for contradictory behavior; otherwise retain an explanation of missing evidence. Return reconciliation_decision as Compatible, NeedsClarification or InsufficientEvidence. Only Compatible permits captured automatic approval. Use current source digests, set predecessor_id to {proposal_id}, and limit edits to the predecessor's affected files. This is the sole automatic reconciliation turn; no additional retry is authorized."
+        ));
+        Ok(())
+    }
+
+    pub(super) fn worker_context_action(
+        &mut self,
+        action: Option<&str>,
+    ) -> Result<(), WorkbenchError> {
+        match action {
+            Some("Fresh") => {
+                if let Some(options) = &mut self.manifest.worker_options {
+                    options.fresh_context = true;
+                }
+            }
+            Some("Compact") => self.manifest.compact_worker_context = true,
+            None => {}
+            Some(_) => {
+                return Err(WorkbenchError::InvalidInput(
+                    "Unknown worker context action.".into(),
+                ));
+            }
+        };
+        Ok(())
+    }
+    pub(super) fn dispatch_generation(&mut self, generation: i64) {
+        self.manifest.editing_generation = generation;
+    }
+    pub(super) fn include_worker_checkpoint(&mut self, checkpoint: Vec<serde_json::Value>) {
+        self.manifest.worker_checkpoint = checkpoint;
+    }
+    pub(super) fn revise_instruction(
+        &mut self,
+        instruction: &str,
+        store: &crate::storage::Store,
+    ) -> Result<(), WorkbenchError> {
+        if instruction.trim().is_empty() || instruction.len() > 256 * 1024 {
+            return Err(WorkbenchError::InvalidInput(
+                "Queued instructions require text within 256 KiB.".into(),
+            ));
+        }
+        let repository = self.manifest.repository.as_ref().ok_or_else(|| {
+            WorkbenchError::RecoveryRequired(
+                "Queued input has no verified repository locator.".into(),
+            )
+        })?;
+        let templates = super::prompts::load(&store.directory)?;
+        self.manifest.rendered_prompt = Some(super::prompts::render(
+            &templates.request_edit,
+            instruction,
+            &repository.root.to_string_lossy(),
+            &repository.working_directory.to_string_lossy(),
+        )?);
+        self.submitted_at = Some(store.connection.query_row(
+            "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+            [],
+            |row| row.get(0),
+        )?);
+        self.manifest.submitted_instruction = Some(instruction.into());
+        self.manifest.proposal_id = uuid::Uuid::new_v4().to_string();
+        Ok(())
+    }
+    /// Older admissions use the exact triggering message time. A deleted discussion may have
+    /// legitimately removed that version; its retained activity then has no recorded time.
+    pub(super) fn submitted_at(
+        &self,
+        store: &crate::storage::Store,
+    ) -> Result<Option<String>, WorkbenchError> {
+        if let Some(time) = &self.submitted_at {
+            return Ok(Some(time.clone()));
+        }
+        let recorded_at = store
+            .connection
+            .query_row(
+                "SELECT recorded_at FROM message_versions WHERE message_id=?1 AND version=?2",
+                params![
+                    self.manifest.action.trigger_message_id,
+                    self.manifest.action.trigger_message_version
+                ],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if recorded_at.is_some() {
+            return Ok(recorded_at);
+        }
+        let deleted: bool = store.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=?1)",
+            [&self.manifest.conversation_id],
+            |row| row.get(0),
+        )?;
+        if deleted {
+            return Ok(None);
+        }
+        Err(WorkbenchError::RecoveryRequired(
+            "The retained agent request has no recorded submission time or triggering message version.".into(),
+        ))
+    }
+
+    pub(super) fn instruction(&self) -> Result<&str, WorkbenchError> {
+        if let Some(instruction) = &self.manifest.submitted_instruction {
+            return Ok(instruction);
+        }
+        self.manifest
+            .messages
+            .iter()
+            .find(|m| m.id == self.manifest.action.trigger_message_id)
+            .map(|m| m.body.as_str())
+            .ok_or_else(|| {
+                WorkbenchError::RecoveryRequired(
+                    "Queued input lost its triggering instruction.".into(),
+                )
+            })
+    }
+    pub(super) fn worker_idle_minutes(&self) -> Option<u32> {
+        self.manifest
+            .worker_options
+            .as_ref()
+            .and_then(|o| o.idle_context_minutes)
+    }
+    pub(super) fn fresh_worker_context(&self) -> bool {
+        self.manifest
+            .worker_options
+            .as_ref()
+            .is_some_and(|o| o.fresh_context)
+    }
+    pub(super) fn prepare_queued(
+        &mut self,
+        mode: super::scheduling::EditingMode,
+        options: super::scheduling::EditingOptions,
+    ) -> Result<(), WorkbenchError> {
+        self.manifest.conflict_policy = options.conflict_policy;
+        if mode == super::scheduling::EditingMode::SingleWorker {
+            self.manifest
+                .messages
+                .retain(|m| m.id == self.manifest.action.trigger_message_id);
+            self.manifest.prior_proposals.clear();
+            self.manifest.prior_proposals_omitted = 0;
+            self.review_comments = None;
+        }
+        self.manifest.worker_options = Some(options);
+        Ok(())
+    }
     pub fn identity(&self) -> CaptureIdentity {
         CaptureIdentity {
             action: self.manifest.action.clone(),
             automatically_apply_edits: self.manifest.automatically_apply_edits,
+            conflict_policy: self.manifest.conflict_policy,
+            reconciliation: self.manifest.reconciliation.clone(),
             selected_refinement_proposal_id: self.manifest.selected_refinement_proposal_id.clone(),
         }
     }
@@ -157,10 +352,11 @@ pub(super) fn freeze(
         &state.store.connection,
         conversation_id,
     )?;
-    let automatically_apply_edits = match preferences.automatically_apply_edits {
-        Some(approval) => approval,
-        None => crate::preferences::agent_edit_preferences(&state.store)?.automatically_apply,
-    };
+    let automatically_apply_edits = action_request.0 == AgentActionIntent::RequestEdit
+        && match preferences.automatically_apply_edits {
+            Some(approval) => approval,
+            None => crate::preferences::agent_edit_preferences(&state.store)?.automatically_apply,
+        };
     let refinement = refinement_proposal_id
         .map(|id| crate::review::capture_refinement(&state.store, conversation_id, id))
         .transpose()?;
@@ -211,7 +407,7 @@ pub(super) fn freeze(
     let repository = RepositoryContext::resolve(state, &spec.id, Path::new(&spec.path))?;
     let templates = super::prompts::load(&state.store.directory)?;
     let template = match action.intent {
-        AgentActionIntent::Answer => &templates.ask,
+        AgentActionIntent::Answer | AgentActionIntent::PrepareWorkerRequest => &templates.ask,
         AgentActionIntent::RequestEdit => &templates.request_edit,
     };
     let sent_messages: Option<String> = state
@@ -228,7 +424,12 @@ pub(super) fn freeze(
         .map(|saved| serde_json::from_str::<Vec<(String, i64)>>(&saved))
         .transpose()?
         .is_some_and(|receipts| receipts.contains(&(trigger.id.clone(), trigger.version)));
-    let request = if already_sent {
+    let single_worker: bool = state.store.connection.query_row(
+        "SELECT effective_mode='SingleWorker' FROM editing_specs WHERE specification_id=?1",
+        [&spec.id],
+        |r| r.get(0),
+    )?;
+    let request = if already_sent && !(single_worker && intent == AgentActionIntent::RequestEdit) {
         "Continue this discussion from the last reply. Complete any remaining part of the selected request without repeating the previous answer."
     } else {
         &trigger.body
@@ -247,6 +448,11 @@ pub(super) fn freeze(
         None
     };
     Ok(FrozenInput {
+        submitted_at: Some(state.store.connection.query_row(
+            "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+            [],
+            |row| row.get(0),
+        )?),
         configuration: configuration.clone(),
         source_path: spec.path,
         source_identity: expected,
@@ -267,6 +473,24 @@ pub(super) fn freeze(
             selected_refinement: None,
             action,
             automatically_apply_edits,
+            conflict_policy: super::scheduling::options(
+                &state.store,
+                Some(&conversation.specification_id),
+            )?
+            .0
+            .conflict_policy,
+            worker_options: None,
+            reconciliation: None,
+            compact_worker_context: false,
+            editing_generation: state.store.connection.query_row(
+                "SELECT generation FROM editing_specs WHERE specification_id=?1",
+                [&conversation.specification_id],
+                |r| r.get(0),
+            )?,
+            worker_checkpoint: Vec::new(),
+            delegated_jobs: super::scheduling::origin_job_receipts(&state.store, conversation_id)?,
+            submitted_instruction: None,
+            intervening_source_operations: Vec::new(),
             rendered_prompt: Some(rendered_prompt),
             review_comments: None,
             skill_inputs: Vec::new(),
@@ -422,7 +646,9 @@ pub(super) fn build(
         None => {
             let defaults = super::prompts::AgentPromptTemplates::default();
             let template = match manifest.action.intent {
-                AgentActionIntent::Answer => &defaults.ask,
+                AgentActionIntent::Answer | AgentActionIntent::PrepareWorkerRequest => {
+                    &defaults.ask
+                }
                 AgentActionIntent::RequestEdit => &defaults.request_edit,
             };
             super::prompts::render(
@@ -468,6 +694,16 @@ pub(super) fn build(
 }
 
 impl Capture {
+    pub(super) fn compact_requested(&self) -> Result<bool, WorkbenchError> {
+        let manifest: Manifest = serde_json::from_str(&self.manifest)?;
+        Ok(manifest.compact_worker_context)
+    }
+
+    pub(super) fn is_reconciliation(&self) -> Result<bool, WorkbenchError> {
+        let manifest: Manifest = serde_json::from_str(&self.manifest)?;
+        Ok(manifest.reconciliation.is_some())
+    }
+
     /// Supplies actual posted text in the RPC, not a promise that the model will read a file.
     pub fn turn_prompt(&self) -> Result<String, WorkbenchError> {
         Ok(self.prompt.clone())
@@ -485,6 +721,7 @@ impl Capture {
         };
         let action = match manifest.action.intent {
             AgentActionIntent::Answer => "Action: Answer. Return proposal: null.".to_owned(),
+            AgentActionIntent::PrepareWorkerRequest => "Action: Prepare worker request. Use this personal session's posted discussion, decisions, corrections and relevant current specification source to write a self-contained instruction for a separate editing worker that cannot see this chat. Return only the worker instruction as Markdown in answer, with proposal: null. Include the goal, agreed changes, exact affected files/passages when known, constraints, acceptance criteria, required checks, and any unresolved questions. Respect later corrections and explicitly rejected alternatives. Do not invent decisions or references. Explain the context needed to locate the work; do not merely repeat the last prompt. Ask for clarification within the handoff when a material decision remains unresolved. Do not implement changes or claim worker submission; the user will review and explicitly submit the prepared instruction.".to_owned(),
             AgentActionIntent::RequestEdit => format!(
                 "Action: Request edit. Canonical repository and captured files remain read-only; prepare changes for application. The exact base and history are in {0}/turn-context.json; source copies are in {0}/specification. Inspect only relevant lines using commands when appropriate. For command-based editing: copy a captured file to {1}/proposals/, edit that copy with scripts/patch commands, compute its SHA-256, and return staged_file: {{relative_path: \"proposals/result.md\", digest: \"SHA-256\"}}. The path is relative to {1}. Do not print the whole file or put its contents into the answer. Alternatively return compact replacements: an array of {{before, after}} objects; each nonempty before must occur exactly once in the original captured file, with enough unchanged context to disambiguate. All replacements refer to the same original base, must not overlap, and apply together (maximum 128 per file). For insertions include adjacent original context; for deletions use empty after. Each edit names captured relative_path and digest as expected_revision, and exactly one of staged_file, replacements, or full text after_source. Prefer staged files for large changes and compact replacements for small changes. Peer Spec materializes the diff, retaining exact bytes. {approval} Only existing captured Markdown/configuration text files are supported, within 2 MiB per file and 4 MiB per proposal. Never refuse solely because repeating a file is expensive. Set predecessor_id to selected_refinement_proposal_id when refining, otherwise a revised prior proposal ID or null. Return proposal: null if no supported change is appropriate.",
                 self.directory.display(),
@@ -652,6 +889,90 @@ mod prompt_tests {
     use super::*;
     use crate::agent::prompts::AgentPromptTemplates;
     use crate::review::test_support::ProposalFixture;
+
+    #[test]
+    fn worker_handoff_retains_posted_decisions_and_cannot_authorize_edits() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        crate::agent::output::action_tests::reply(
+            &app,
+            &fixture.conversation_id,
+            "Use a single queue; preserve source history and validate cancellation.",
+        );
+        let selected = app
+            .latest_human_message(&fixture.conversation_id)
+            .unwrap()
+            .unwrap();
+        let configuration = AgentConfiguration {
+            executable_path: "/unused".into(),
+            model: "fixture".into(),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        };
+        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
+            automatically_apply: true,
+        })
+        .unwrap();
+        let version = app
+            .read_conversation(&fixture.conversation_id)
+            .unwrap()
+            .message_version;
+        let input = freeze(
+            &app.state().unwrap(),
+            &fixture.conversation_id,
+            version,
+            &configuration,
+            None,
+            (AgentActionIntent::PrepareWorkerRequest, &selected.id),
+        )
+        .unwrap();
+        assert!(!input.manifest.automatically_apply_edits);
+        assert_eq!(input.manifest.messages.len(), 2);
+        assert_eq!(input.manifest.messages[0].body, "Suggest exact changes");
+        let capture = build(
+            &fixture.root.join("state"),
+            &uuid::Uuid::new_v4().to_string(),
+            input,
+            &Cancellation::new(),
+            &|| Ok(()),
+        )
+        .unwrap();
+        capture
+            .write_turn_context(&serde_json::json!([]), false)
+            .unwrap();
+        let context = capture.additional_context().unwrap();
+        assert!(
+            context["peerspec_action"]["value"]
+                .as_str()
+                .unwrap()
+                .contains("self-contained instruction")
+        );
+        assert!(
+            context["peerspec_discussion"]["value"]
+                .as_str()
+                .unwrap()
+                .contains("Suggest exact changes")
+        );
+        assert!(
+            capture
+                .turn_prompt()
+                .unwrap()
+                .contains("preserve source history")
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
+            "enabled: false\n"
+        );
+        assert!(
+            app.editing_activity(&fixture.specification_id)
+                .unwrap()
+                .jobs
+                .is_empty()
+        );
+    }
 
     #[test]
     fn session_edit_approval_overrides_defaults_and_is_frozen_for_each_turn() {

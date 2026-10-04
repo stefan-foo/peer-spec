@@ -1,10 +1,26 @@
 //! Conservative three-way line relocation. Only unchanged, unambiguous source regions grant
 //! application authority; overlapping edits and exhausted matching budgets require a new suggestion.
-use crate::{WorkbenchError, files, source_diff};
+#[cfg(test)]
+use crate::WorkbenchError;
+use crate::{files, source_diff};
 use similar::DiffTag;
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
 pub(super) fn merge(base: &str, proposed: &str, current: &str) -> Result<String, WorkbenchError> {
+    merge_checked(base, proposed, current)
+        .map_err(|failure| WorkbenchError::Conflict(failure.message))
+}
+/// Matching failure distinguishes model-reconcilable correspondence from exhausted safety bounds.
+pub(super) struct RelocationFailure {
+    pub message: String,
+    pub eligible: bool,
+}
+pub(super) fn merge_checked(
+    base: &str,
+    proposed: &str,
+    current: &str,
+) -> Result<String, RelocationFailure> {
     if base == current {
         return Ok(proposed.into());
     }
@@ -12,11 +28,11 @@ pub(super) fn merge(base: &str, proposed: &str, current: &str) -> Result<String,
         return Ok(current.into());
     }
     let deadline = Instant::now() + Duration::from_millis(250);
-    let offsets = |text: &str| -> Result<Vec<usize>, WorkbenchError> {
+    let offsets = |text: &str| -> Result<Vec<usize>, RelocationFailure> {
         let mut result = vec![0];
         for line in text.split_inclusive('\n') {
             if result.len() > 100_000 {
-                return Err(conflict("Too many lines to relocate safely."));
+                return Err(limit("Too many lines to relocate safely."));
             }
             result.push(result.last().copied().unwrap_or(0) + line.len());
         }
@@ -30,7 +46,7 @@ pub(super) fn merge(base: &str, proposed: &str, current: &str) -> Result<String,
     let mut replacements = Vec::new();
     for edit in edits.ops().iter().filter(|op| op.tag() != DiffTag::Equal) {
         if Instant::now() >= deadline || replacements.len() >= 4096 {
-            return Err(conflict("The safe relocation limit was reached."));
+            return Err(limit("The safe relocation limit was reached."));
         }
         let old = edit.old_range();
         let new = edit.new_range();
@@ -38,9 +54,10 @@ pub(super) fn merge(base: &str, proposed: &str, current: &str) -> Result<String,
         // A diff may arbitrarily align a surviving duplicate with a deleted occurrence.
         let old_occurrences = occurrences(base, quote);
         let current_occurrences = occurrences(current, quote);
-        if !quote.is_empty()
-            && (old_occurrences.len() > 128 || old_occurrences.len() != current_occurrences.len())
-        {
+        if old_occurrences.len() > 128 {
+            return Err(limit("Too many repeated occurrences to relocate safely."));
+        }
+        if !quote.is_empty() && old_occurrences.len() != current_occurrences.len() {
             return Err(conflict(
                 "The changed passage overlaps an edit or has ambiguous copies.",
             ));
@@ -50,7 +67,7 @@ pub(super) fn merge(base: &str, proposed: &str, current: &str) -> Result<String,
                 let mut preserved = false;
                 for equal in changes.ops().iter().filter(|op| op.tag() == DiffTag::Equal) {
                     if Instant::now() >= deadline {
-                        return Err(conflict("The safe relocation limit was reached."));
+                        return Err(limit("The safe relocation limit was reached."));
                     }
                     let region = equal.old_range();
                     let start = old_offsets[region.start];
@@ -72,7 +89,7 @@ pub(super) fn merge(base: &str, proposed: &str, current: &str) -> Result<String,
         let mut target = None;
         for equal in changes.ops().iter().filter(|op| op.tag() == DiffTag::Equal) {
             if Instant::now() >= deadline {
-                return Err(conflict("The safe relocation limit was reached."));
+                return Err(limit("The safe relocation limit was reached."));
             }
             let region = equal.old_range();
             if old.start < region.start || old.end > region.end {
@@ -120,7 +137,7 @@ pub(super) fn merge(base: &str, proposed: &str, current: &str) -> Result<String,
         ));
     }
     if Instant::now() >= deadline {
-        return Err(conflict("The safe relocation limit was reached."));
+        return Err(limit("The safe relocation limit was reached."));
     }
     replacements.sort_by_key(|replacement| replacement.0);
     let mut result = String::new();
@@ -135,7 +152,7 @@ pub(super) fn merge(base: &str, proposed: &str, current: &str) -> Result<String,
     }
     result.push_str(&current[cursor..]);
     if result.len() as u64 > files::TEXT_LIMIT {
-        return Err(conflict("The merged document exceeds the 2 MiB limit."));
+        return Err(limit("The merged document exceeds the 2 MiB limit."));
     }
     Ok(result)
 }
@@ -156,8 +173,17 @@ fn occurrences(text: &str, quote: &str) -> Vec<usize> {
     positions
 }
 
-fn conflict(message: &str) -> WorkbenchError {
-    WorkbenchError::Conflict(message.into())
+fn conflict(message: &str) -> RelocationFailure {
+    RelocationFailure {
+        message: message.into(),
+        eligible: true,
+    }
+}
+fn limit(message: &str) -> RelocationFailure {
+    RelocationFailure {
+        message: message.into(),
+        eligible: false,
+    }
 }
 
 #[cfg(test)]

@@ -59,13 +59,13 @@ struct InlineProposalSuggestion: View {
                     }
                     ProposalResolutionAction(session: session)
                     if let diagnostic = proposal.diagnostic {
-                        Text(diagnostic).font(.caption).foregroundStyle(.orange)
+                        InlineNotice(message: diagnostic, severity: .warning)
                     }
                 } else if let failure {
-                    Text(failure).font(.caption).foregroundStyle(.red)
+                    InlineNotice(message: failure)
                 } else { ProgressView().controlSize(.small) }
                 if let failure = review.failure {
-                    Text(failure).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                    InlineNotice(message: failure)
                 }
             }
         }
@@ -103,12 +103,9 @@ struct ProposalSourceNotice: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         if let diagnostic = detail.acceptanceDiagnostic {
-            Label(diagnostic, systemImage: "exclamationmark.triangle")
-                .font(.caption).foregroundStyle(.orange).textSelection(.enabled)
+            InlineNotice(message: diagnostic, severity: .warning)
         } else if !detail.changedPaths.isEmpty {
-            Label("Changed since this suggestion: \(detail.changedPaths.joined(separator: ", ")). The diff shows non-conflicting changes at their current lines.",
-                  systemImage: "exclamationmark.triangle")
-                .font(.caption).foregroundStyle(.orange).textSelection(.enabled)
+            InlineNotice(message: "Changed since this suggestion: \(detail.changedPaths.joined(separator: ", ")). The diff shows non-conflicting changes at their current lines.", severity: .warning)
         }
     }
 }

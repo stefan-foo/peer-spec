@@ -29,9 +29,7 @@ struct AddProjectSheet: View {
             .formStyle(.grouped)
 
             if let failure = model.addProjectFailure {
-                Label(failure, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
+                InlineNotice(message: failure)
                     .accessibilityIdentifier("add-project-error")
             }
 
@@ -115,9 +113,7 @@ struct RootSettingsSheet: View {
             }
 
             if let failure = model.rootSettingsFailure {
-                Label(failure, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
+                InlineNotice(message: failure)
                     .accessibilityIdentifier("root-settings-error")
             }
 
@@ -228,9 +224,7 @@ struct NewSpecificationSheet: View {
             .accessibilityIdentifier("creation-destination-preview")
 
             if let failure = model.creationFailure {
-                Label(failure, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
+                InlineNotice(message: failure)
                     .accessibilityIdentifier("new-specification-error")
             }
 

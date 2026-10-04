@@ -12,6 +12,87 @@ fn row(usage: &StorageUsage, category: StorageCategory) -> &StorageUsageRow {
 }
 
 #[test]
+fn many_run_folders_refresh_and_clear_with_a_low_file_limit() {
+    const CHILD_ENV: &str = "PEER_SPEC_STORAGE_LOW_FILE_LIMIT";
+    if std::env::var_os(CHILD_ENV).is_none() {
+        // Limit only the isolated child so other tests retain their process-wide file budget.
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", "ulimit -n 128 && exec \"$@\"", "storage-regression"])
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "storage_maintenance::tests::many_run_folders_refresh_and_clear_with_a_low_file_limit",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD_ENV, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "Low-file-limit storage check failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let runs = fixture.root.join("state/agent-runs");
+    for _ in 0..600 {
+        let directory = runs.join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::write(directory.join("scratch"), [b'x'; 32]).unwrap();
+    }
+    for _ in 0..2 {
+        let usage = app.storage_usage(&Cancellation::new()).unwrap();
+        assert_eq!(row(&usage, StorageCategory::AgentRuns).removable_items, 601);
+        assert!(usage.reclaimable_bytes >= 600 * 32);
+    }
+    let result = app.clear_temporary_storage(&Cancellation::new()).unwrap();
+    assert_eq!(result.removed_items, 601);
+    assert_eq!(row(&result.usage, StorageCategory::AgentRuns).bytes, 0);
+    assert_eq!(std::fs::read_dir(runs).unwrap().count(), 0);
+    assert_eq!(
+        app.clear_temporary_storage(&Cancellation::new())
+            .unwrap()
+            .removed_items,
+        0
+    );
+}
+
+#[test]
+fn cleanup_rechecks_a_run_lease_acquired_after_inventory() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let state = app.state().unwrap();
+    let temporary = TemporaryFilesLease::acquire(&state.store.directory, true)
+        .unwrap()
+        .unwrap();
+    let transaction = rusqlite::Transaction::new_unchecked(
+        &state.store.connection,
+        TransactionBehavior::Immediate,
+    )
+    .unwrap();
+    let (_, candidates) = inventory(&state.store, true, &Cancellation::new()).unwrap();
+    let candidate = candidates
+        .iter()
+        .find(|candidate| candidate.run_id.as_deref() == Some(&fixture.run_id))
+        .unwrap();
+    let live_owner = crate::agent::RunLease::acquire(&state.store.directory, &fixture.run_id)
+        .unwrap()
+        .expect("Inventory must release each run lease");
+    assert!(!candidate.remove_if_idle(&state.store).unwrap());
+    assert!(candidate.path.is_dir());
+    drop(live_owner);
+    assert!(candidate.remove_if_idle(&state.store).unwrap());
+    assert!(!candidate.path.exists());
+    transaction.commit().unwrap();
+    drop(temporary);
+}
+
+#[test]
 fn cleanup_preserves_discussions_drafts_pending_proposals_and_history_after_restart() {
     let fixture = ProposalFixture::new_inline();
     let app = fixture.app();
