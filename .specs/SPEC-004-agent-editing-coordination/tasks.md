@@ -83,10 +83,10 @@ Direct Single worker Send replaces preparation/review/send controls. Selected-mo
 
 ## Authorized session-queue refinement — 2026-10-04
 
-- [ ] Coalesce waiting Sequential and Single worker admissions by originating chat; retain immutable history, order, prerequisite links and exact replay. Refresh only explicitly authorized bounded chat context at dispatch/Run now while retaining captured authority.
-- [ ] Preserve immediate Ask and update existing waiting chats during pending mode changes; retain legacy frozen scope until explicit update.
-- [ ] Repair off-page composer Send and failed pre-post intent retention; show actionable blockers without changing row-action authority.
-- [ ] Show queue positions in native session navigation and observe one cheap read-only revision per mounted specification; prevent queued jobs from starving active Ask observation.
-- [ ] Run focused/core/FFI/native checks, regenerate the matched release app and inspect actual affected UI.
+- [x] Coalesce waiting Sequential and Single worker admissions by originating chat; retain immutable history, order, prerequisite links and exact replay. Refresh only explicitly authorized bounded chat context at dispatch/Run now while retaining captured authority.
+- [x] Preserve immediate Ask and update existing waiting chats during pending mode changes; retain legacy frozen scope until explicit update.
+- [x] Repair off-page composer Send and failed pre-post intent retention; show actionable blockers without changing row-action authority.
+- [x] Show queue positions in native session navigation and observe one cheap read-only revision per mounted specification; prevent queued jobs from starving active Ask observation.
+- [x] Run focused/core/FFI/native checks, regenerate the matched release app and inspect actual affected UI.
 
-Traceability: Requirements 1–5 and 9 plus the session queue acceptance; Design Waiting session context and observation. Evidence and compatibility details are recorded in [revisions.md](revisions.md).
+Traceability: Requirements 1–5 and 9 plus the session queue acceptance; Design Waiting session context and observation. Evidence and compatibility details are recorded in [revisions.md](revisions.md) and the [session queue and Send report](evidence/reports/session-queue-send.md), including unverified visual states and optional provider/performance checks.

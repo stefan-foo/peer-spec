@@ -963,7 +963,7 @@ struct ConversationSessionDriver {
         await paged.editingActivity.refresh()
         paged.composerMode = .discuss
         await paged.loadMessages(after: 0)
-        guard let latest = paged.selectedComment, latest.ordinal == 51,
+        guard let latest = paged.selectedComment, latest.body == "Posted context 51",
               paged.messages.count == 50, !paged.messages.contains(where: { $0.id == latest.id }),
               paged.canResumeAgentAction, !paged.canAct(on: latest) else {
             fatalError("Ask must continue a freshly read newest input outside the visible page without enabling off-page row actions")
