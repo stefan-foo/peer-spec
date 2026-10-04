@@ -20,6 +20,15 @@ pub(super) struct CompletedOutput {
     answer: String,
     #[serde(deserialize_with = "required_option")]
     proposal: Option<Suggestion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reconciliation_decision: Option<ReconciliationDecision>,
+}
+/// Model assessment does not prove semantics; uncertain decisions never authorize automatic source application.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+enum ReconciliationDecision {
+    Compatible,
+    NeedsClarification,
+    InsufficientEvidence,
 }
 /// Provider suggestions contain relative captured references, not source-write authority or app IDs.
 #[derive(Debug, Serialize, Deserialize)]
@@ -102,7 +111,7 @@ pub(super) fn schema() -> Value {
 }
 
 impl CompletedOutput {
-    fn parse(text: &str) -> Result<Self, WorkbenchError> {
+    pub(super) fn parse(text: &str) -> Result<Self, WorkbenchError> {
         if text.len() > FINAL_LIMIT {
             return Err(unavailable(
                 "The final result exceeded its 6 MiB encoded limit.",
@@ -348,10 +357,32 @@ pub(super) fn commit(
             "The completed result differs from its admitted origin.".into(),
         ));
     }
-    let identity = super::capture::identity(state, &saved)?;
-    if output.proposal.is_some() && identity.action.intent == super::AgentActionIntent::Answer {
+    let mut identity = super::capture::identity(state, &saved)?;
+    if let Some(evidence) = &identity.reconciliation {
+        let decision = output.reconciliation_decision.as_ref().ok_or_else(|| {
+            unavailable("Reconciliation requires an explicit compatibility decision.")
+        })?;
+        if output.proposal.as_ref().is_some_and(|p| {
+            p.edits
+                .iter()
+                .any(|e| !evidence.eligible_paths.contains(&e.relative_path))
+        }) {
+            return Err(WorkbenchError::Conflict(
+                "Reconciliation cannot expand the original affected-file scope.".into(),
+            ));
+        }
+        if *decision != ReconciliationDecision::Compatible {
+            identity.automatically_apply_edits = false;
+        }
+        transaction.execute(
+            "UPDATE agent_reconciliation_requests SET outcome=?2 WHERE run_id=?1",
+            params![run.run_id, serde_json::to_string(decision)?],
+        )?;
+    }
+    if output.proposal.is_some() && identity.action.intent != super::AgentActionIntent::RequestEdit
+    {
         return Err(WorkbenchError::Conflict(
-            "An Answer action cannot publish proposed source changes.".into(),
+            "Only a Request edit action can publish proposed source changes.".into(),
         ));
     }
     let mut completed = run.clone();
@@ -359,6 +390,10 @@ pub(super) fn commit(
     completed.provisional_text = output.answer.clone();
     completed.error = None;
     completed.question_request = None;
+    // Keep cancellation and provider capacity through automatic source admission.
+    if identity.automatically_apply_edits {
+        completed.status = AgentRunStatus::Applying;
+    }
     persistence::save(&transaction, &completed)?;
     let proposal_id = if let Some(proposal) = &output.proposal {
         let (manifest, digest) = transaction.query_row(
@@ -450,16 +485,29 @@ pub(super) fn commit(
         params![run.run_id, digest, &proposal_id],
     )?;
     transaction.commit()?;
-    if identity.automatically_apply_edits
-        && let Some(proposal_id) = proposal_id
-        && let Err(error) = crate::review::apply_agent_proposal(state, &proposal_id)
-    {
-        completed.status = AgentRunStatus::Failed;
-        completed.error = Some(format!(
-            "Agent edits could not be applied automatically: {error}. The answer and change evidence are retained."
-        ));
+    if identity.automatically_apply_edits {
+        completed.status = AgentRunStatus::Completed;
+        if let Some(proposal_id) = proposal_id {
+            match crate::review::apply_agent_proposal_with_policy(
+                state,
+                &proposal_id,
+                Some(&run.run_id),
+                identity.conflict_policy,
+            ) {
+                Ok(satisfied) => {
+                    state.store.connection.execute("INSERT INTO agent_integration_receipts(run_id,proposal_id,satisfied) VALUES(?1,?2,?3)", params![run.run_id,proposal_id,satisfied])?;
+                }
+                Err(error) => {
+                    completed.status = AgentRunStatus::Failed;
+                    completed.error = Some(format!(
+                        "Agent edits could not be applied automatically: {error}. The answer and change evidence are retained."
+                    ));
+                }
+            }
+        }
         persistence::save(&state.store.connection, &completed)?;
     }
+
     Ok(())
 }
 
@@ -672,58 +720,61 @@ mod tests {
     }
 
     #[test]
-    fn automatic_approval_does_not_allow_ask_to_publish_or_apply_changes() {
-        let fixture = ProposalFixture::new();
-        let app = fixture.app();
-        let mut run = automatic_run(&fixture, &app, true);
-        {
-            let state = app.state().unwrap();
-            let manifest: String = state
-                .store
-                .connection
-                .query_row(
-                    "SELECT manifest FROM agent_captures WHERE run_id=?1",
-                    [&run.run_id],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
-            manifest["action"]["intent"] = json!("Answer");
-            let manifest = serde_json::to_string(&manifest).unwrap();
-            let digest = files::digest(manifest.as_bytes());
-            state
-                .store
-                .connection
-                .execute(
-                    "UPDATE agent_captures SET manifest=?2,digest=?3 WHERE run_id=?1",
-                    params![run.run_id, manifest, digest],
-                )
-                .unwrap();
-            run.capture = super::super::AgentCaptureState::Ready { digest };
-            persistence::save(&state.store.connection, &run).unwrap();
+    fn automatic_approval_does_not_allow_answer_or_handoff_to_publish_or_apply_changes() {
+        for intent in ["Answer", "PrepareWorkerRequest"] {
+            let fixture = ProposalFixture::new();
+            let app = fixture.app();
+            let mut run = automatic_run(&fixture, &app, true);
+            {
+                let state = app.state().unwrap();
+                let manifest: String = state
+                    .store
+                    .connection
+                    .query_row(
+                        "SELECT manifest FROM agent_captures WHERE run_id=?1",
+                        [&run.run_id],
+                        |row| row.get(0),
+                    )
+                    .unwrap();
+                let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
+                manifest["action"]["intent"] = json!(intent);
+                let manifest = serde_json::to_string(&manifest).unwrap();
+                let digest = files::digest(manifest.as_bytes());
+                state
+                    .store
+                    .connection
+                    .execute(
+                        "UPDATE agent_captures SET manifest=?2,digest=?3 WHERE run_id=?1",
+                        params![run.run_id, manifest, digest],
+                    )
+                    .unwrap();
+                run.capture = super::super::AgentCaptureState::Ready { digest };
+                persistence::save(&state.store.connection, &run).unwrap();
+            }
+            assert!(commit(&app.state().unwrap(), &run, &proposed(&fixture)).is_err());
+            assert!(
+                app.list_proposals(&run.conversation_id, 0)
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(app.list_messages(&run.conversation_id, 0).unwrap().len(), 1);
+            assert_eq!(
+                std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
+                "enabled: false\n"
+            );
+            let answer =
+                CompletedOutput::parse(r#"{"answer":"Answer only","proposal":null}"#).unwrap();
+            commit(&app.state().unwrap(), &run, &answer).unwrap();
+            assert_eq!(
+                app.agent_run(&run.run_id).unwrap().status,
+                AgentRunStatus::Completed
+            );
+            assert!(
+                app.list_proposals(&run.conversation_id, 0)
+                    .unwrap()
+                    .is_empty()
+            );
         }
-        assert!(commit(&app.state().unwrap(), &run, &proposed(&fixture)).is_err());
-        assert!(
-            app.list_proposals(&run.conversation_id, 0)
-                .unwrap()
-                .is_empty()
-        );
-        assert_eq!(app.list_messages(&run.conversation_id, 0).unwrap().len(), 1);
-        assert_eq!(
-            std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
-            "enabled: false\n"
-        );
-        let answer = CompletedOutput::parse(r#"{"answer":"Answer only","proposal":null}"#).unwrap();
-        commit(&app.state().unwrap(), &run, &answer).unwrap();
-        assert_eq!(
-            app.agent_run(&run.run_id).unwrap().status,
-            AgentRunStatus::Completed
-        );
-        assert!(
-            app.list_proposals(&run.conversation_id, 0)
-                .unwrap()
-                .is_empty()
-        );
     }
 
     #[test]
@@ -733,6 +784,51 @@ mod tests {
         let app = fixture.app();
         let run = automatic_run(&fixture, &app, true);
         commit(&app.state().unwrap(), &run, &proposed(&fixture)).unwrap();
+        println!("NATIVE_PROPOSAL_FIXTURE={}", fixture.root.display());
+        drop(app);
+        std::mem::forget(fixture);
+    }
+
+    #[test]
+    #[ignore = "creates a disposable native Activity preview fixture with a real editing admission"]
+    fn seed_native_activity_preview_fixture() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        super::action_tests::configure(&fixture);
+        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
+            automatically_apply: false,
+        })
+        .unwrap();
+        let run_id = uuid::Uuid::new_v4().to_string();
+        let admitted = begin_action(
+            &app,
+            &fixture.conversation_id,
+            &run_id,
+            1,
+            super::super::AgentActionIntent::RequestEdit,
+            None,
+        )
+        .unwrap();
+        let mut run = super::action_tests::await_terminal(&app, &admitted.run_id);
+        app.stop_all_agents().unwrap();
+        assert!(matches!(
+            run.capture,
+            super::super::AgentCaptureState::Ready { .. }
+        ));
+        assert!(
+            persistence::admission(&app.state().unwrap().store.connection, &run.run_id).is_ok()
+        );
+        // Only final output is synthetic; admission, capture and publication are real.
+        run.status = AgentRunStatus::Running;
+        persistence::save(&app.state().unwrap().store.connection, &run).unwrap();
+        commit(&app.state().unwrap(), &run, &proposed(&fixture)).unwrap();
+        let proposal = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+        assert_eq!(proposal.status, crate::review::ProposalStatus::Pending);
+        let activity = app.editing_activity(&fixture.specification_id).unwrap();
+        assert!(activity.jobs.iter().any(|job| {
+            job.job_id == run.run_id
+                && job.proposal_id.as_deref() == Some(proposal.proposal_id.as_str())
+        }));
         println!("NATIVE_PROPOSAL_FIXTURE={}", fixture.root.display());
         drop(app);
         std::mem::forget(fixture);
@@ -1414,8 +1510,20 @@ mod tests {
 
 #[cfg(test)]
 #[path = "action_tests.rs"]
-mod action_tests;
+pub(crate) mod action_tests;
 
 #[cfg(test)]
 #[path = "preparation_tests.rs"]
 mod preparation_tests;
+
+/// Requires a compatibility disposition only for an explicitly authorized replacement turn.
+pub(super) fn reconciliation_schema() -> Value {
+    let mut value = schema();
+    value["required"]
+        .as_array_mut()
+        .expect("static schema required list")
+        .push(json!("reconciliation_decision"));
+    value["properties"]["reconciliation_decision"] =
+        json!({"type":"string","enum":["Compatible","NeedsClarification","InsufficientEvidence"]});
+    value
+}

@@ -336,6 +336,7 @@ for line in sys.stdin:
     app.agents.active.lock().unwrap().insert(
         run.run_id.clone(),
         ActiveRun {
+            editing_worker: false,
             conversation_id: run.conversation_id.clone(),
             specification_id: run.specification_id.clone(),
             cancellation,

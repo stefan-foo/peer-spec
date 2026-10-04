@@ -17,6 +17,27 @@ struct AgentActionOutcome {
 @MainActor
 final class AgentSettings: ObservableObject {
     private let workbench: Workbench
+    private var editingActivities: [String: EditingActivityPresentation] = [:]
+
+    func editingActivity(for specificationID: String) -> EditingActivityPresentation {
+        if let saved = editingActivities[specificationID] { return saved }
+        let activity = EditingActivityPresentation(workbench: workbench, specificationID: specificationID)
+        activity.sourceDidChange = sourceDidChange
+        activity.openOrigin = openEditingOrigin
+        activity.models = setup?.models ?? []
+        editingActivities[specificationID] = activity
+        return activity
+    }
+    func prepareEditingActivitiesToClose() async -> Bool {
+        var saved = true
+        for activity in editingActivities.values { if !(await activity.prepareToClose()) { saved = false } }
+        return saved
+    }
+    /// Reconciles displayed queue and mode state after an explicit review decision, without polling history.
+    func refreshEditingActivity(for specificationID: String) async {
+        await editingActivities[specificationID]?.refresh()
+    }
+    func cancelEditingActivitiesClosing() { editingActivities.values.forEach { $0.cancelClose() } }
     @Published private(set) var setup: AgentSetup?
     @Published private(set) var isDiscovering = false
     @Published private(set) var isConfiguring = false
@@ -31,12 +52,15 @@ final class AgentSettings: ObservableObject {
     @Published var pluginsEnabled = true
     @Published var skillsEnabled = true
     @Published var debugDiagnostics = false
+    @Published private(set) var editingOptions: EditingOptions?
     @Published private(set) var automaticallyApplyEdits = false
     @Published private(set) var editPreferencesLoaded = false
     @Published private(set) var isSavingEditPreferences = false
     @Published private(set) var editPreferencesFailure: String?
     @Published var failure: String?
 
+    var openEditingOrigin: @MainActor (String) async throws -> Void = { _ in throw WorkbenchError.Unavailable(message: "Originating chat is unavailable.") }
+    var sourceDidChange: @MainActor (String, Set<String>) -> Void = { _, _ in }
     init(workbench: Workbench) { self.workbench = workbench }
 
     /// Creates an independent settings draft without contacting the provider.
@@ -49,6 +73,7 @@ final class AgentSettings: ObservableObject {
     /// Restores local selections before startup discovery contacts Codex for model metadata.
     func loadConfiguration() async {
         do {
+            editingOptions = try await workbench.editingOptions()
             automaticallyApplyEdits = try await workbench.agentEditPreferences().automaticallyApply
             editPreferencesLoaded = true
             editPreferencesFailure = nil
@@ -90,6 +115,47 @@ final class AgentSettings: ObservableObject {
         } catch { editPreferencesFailure = WorkbenchErrorPresentation.describe(error) }
     }
 
+    /// Publishes the complete worker draft only after persistence; failure retains the saved options.
+    @discardableResult
+    func saveEditingOptions(_ value: EditingOptions) async -> Bool {
+        guard !isSavingEditPreferences else { return false }
+        isSavingEditPreferences = true
+        defer { isSavingEditPreferences = false }
+        do {
+            try await workbench.saveEditingOptions(options: value)
+            editingOptions = value
+            editPreferencesFailure = nil
+            return true
+        } catch {
+            editPreferencesFailure = WorkbenchErrorPresentation.describe(error)
+            return false
+        }
+    }
+
+    /// Saves one independent provider preference without committing unsaved discussion defaults.
+    /// Existing model/reasoning selections and other persisted capabilities remain authoritative.
+    func saveProviderPreference(mcpServers: Bool? = nil, plugins: Bool? = nil,
+                                skills: Bool? = nil, diagnostics: Bool? = nil) async {
+        guard !isConfiguring, !isDiscovering else { return }
+        isConfiguring = true
+        defer { isConfiguring = false }
+        do {
+            guard var configuration = try await workbench.agentConfiguration() else {
+                throw WorkbenchError.InvalidInput(message: "Save a default model and reasoning in Inline chat before changing provider preferences.")
+            }
+            if let mcpServers { configuration.mcpServersEnabled = mcpServers }
+            if let plugins { configuration.pluginsEnabled = plugins }
+            if let skills { configuration.skillsEnabled = skills }
+            if let diagnostics { configuration.debugDiagnostics = diagnostics }
+            try await workbench.configureAgent(configuration: configuration)
+            mcpServersEnabled = configuration.mcpServersEnabled
+            pluginsEnabled = configuration.pluginsEnabled
+            skillsEnabled = configuration.skillsEnabled
+            debugDiagnostics = configuration.debugDiagnostics
+            failure = nil
+        } catch { failure = WorkbenchErrorPresentation.describe(error) }
+    }
+
     var selectedModel: AgentModel? { setup?.models.first { $0.id == modelID } }
     var supportedEfforts: [String] { selectedModel?.reasoningEfforts ?? [] }
     var canAsk: Bool {
@@ -111,6 +177,7 @@ final class AgentSettings: ObservableObject {
             do {
                 let result = try await workbench.discoverAgent()
                 setup = result
+                editingActivities.values.forEach { $0.models = result.models }
                 executablePath = result.configuration?.executablePath ?? result.executablePath
                 if modelID.isEmpty {
                     modelID = defaultModelID.isEmpty ? (result.configuration?.model ?? "") : defaultModelID
@@ -250,8 +317,12 @@ final class AgentRunPresentation: ObservableObject {
 
     deinit { pollTask?.cancel() }
 
-    var activeRun: AgentRun? { runs.first { $0.status.isActive } }
-    var latestRun: AgentRun? { runs.first }
+    var editingActivity: EditingActivityPresentation?
+    var activeRun: AgentRun? { runs.first { $0.status.isActive && !isWorkerRun($0.runId) } }
+    private var pendingRun: AgentRun? { runs.first { $0.status.isActive || $0.status == .queued } }
+    private func isWorkerRun(_ id: String) -> Bool { editingActivity?.snapshot?.jobs.contains { ($0.run.runId == id || $0.jobId == id) && $0.mode == .singleWorker } == true }
+
+    var latestRun: AgentRun? { runs.first { !isWorkerRun($0.runId) } }
     var hasActiveRun: Bool { activeRun != nil }
 
     func outcome(for run: AgentRun) -> AgentActionOutcome? { actionOutcomes[run.runId] }
@@ -259,6 +330,7 @@ final class AgentRunPresentation: ObservableObject {
 
     func load(conversationID: String) async {
         do {
+            await editingActivity?.refresh()
             runs = try await workbench.listAgentRuns(conversationId: conversationID)
             observedRunIDs.formUnion(runs.filter { $0.status.isActive }.map(\.runId))
             failure = nil
@@ -295,6 +367,7 @@ final class AgentRunPresentation: ObservableObject {
             )
             observedRunIDs.insert(run.runId)
             merge(run)
+            await editingActivity?.refresh()
             failure = nil
             ensurePolling()
             if run.status == .completed { await loadActionOutcome(for: run) }
@@ -323,6 +396,7 @@ final class AgentRunPresentation: ObservableObject {
         Task {
             do {
                 merge(try await workbench.stopAgent(runId: run.runId))
+                await editingActivity?.refresh()
                 failure = nil
             } catch {
                 failure = WorkbenchErrorPresentation.describe(error)
@@ -381,19 +455,21 @@ final class AgentRunPresentation: ObservableObject {
     }
 
     private func ensurePolling() {
-        guard activeRun != nil, pollTask == nil else { return }
+        guard pendingRun != nil, pollTask == nil else { return }
         pollTask = Task { [weak self] in
             defer { self?.pollTask = nil }
             while !Task.isCancelled {
-                guard let self, let run = self.activeRun else { return }
+                guard let self, let run = self.pendingRun else { return }
                 do {
                     try await Task.sleep(for: .milliseconds(300))
                     let refreshed = try await self.workbench.agentRun(runId: run.runId)
                     self.merge(refreshed)
                     await self.loadQuestion(for: refreshed)
-                    if !refreshed.status.isActive {
+                    if !refreshed.status.isActive && refreshed.status != .queued {
+                        await self.editingActivity?.refresh()
                         await self.loadActionOutcome(for: refreshed)
-                        return
+                        self.runs = try await self.workbench.listAgentRuns(conversationId: refreshed.conversationId)
+                        if self.pendingRun == nil { return }
                     }
                 } catch is CancellationError {
                     return

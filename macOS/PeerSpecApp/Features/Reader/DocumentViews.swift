@@ -74,11 +74,9 @@ private struct ProjectOverview: View {
                 .controlSize(.small)
             }
             if !project.warnings.isEmpty {
-                Section("Needs Attention") {
+                Section("Needs attention") {
                     ForEach(Array(project.warnings.enumerated()), id: \.offset) { _, warning in
-                        Label(warning, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
+                        InlineNotice(message: warning, severity: .warning)
                     }
                 }
             }
@@ -135,23 +133,23 @@ struct ReaderDetail: View {
         Group {
             if model.isLoadingDocuments && model.documents.isEmpty {
                 ProgressView("Loading files…")
-            } else if model.documents.isEmpty, let specification = model.selectedSpecification {
+            } else if model.documents.isEmpty, model.documentFailure == nil, let specification = model.selectedSpecification {
                 ContentUnavailableView(
                     "No Supported Documents",
                     systemImage: "doc",
-                    description: Text(model.documentFailure ?? "\(specification.title) has no supported files.")
+                    description: Text("\(specification.title) has no supported files.")
                 )
             } else if model.isLoadingDocument && model.documentSnapshot == nil && model.selectedAsset == nil {
                 ProgressView("Loading document…")
             } else if let failure = model.documentFailure {
                 ContentUnavailableView {
-                    Label("Document Unavailable", systemImage: "exclamationmark.triangle")
+                    Label("Document unavailable", systemImage: "exclamationmark.triangle")
                 } description: {
                     VStack(spacing: 8) {
                         if let path = model.selectedDocumentPath {
                             Text(path).font(.headline).textSelection(.enabled)
                         }
-                        Text(failure).textSelection(.enabled)
+                        InlineNotice(message: failure)
                     }
                 } actions: {
                     externalOpenAction
@@ -393,8 +391,7 @@ struct ReaderDetail: View {
             .overlay(alignment: .trailing) {
                 if let workspace = model.conversations {
                     ReaderDiscussionRail(model: model, workspace: workspace, snapshot: snapshot,
-                                         selectedID: $model.inlineChatRailDiscussionID,
-                                         isExpanded: $model.isInlineChatRailExpanded)
+                                         selectedID: $model.inlineChatRailDiscussionID)
                 }
             }
 

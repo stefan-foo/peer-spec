@@ -34,6 +34,81 @@ struct ReaderDiscussionRailDriver {
             print("EMPTY_LIST_TOP_ALIGNMENT=PASS")
             return
         }
+        if CommandLine.arguments.contains("--pin-persistence-only")
+            || CommandLine.arguments.contains("--disclosure-persistence-only") {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
+                styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.toolbarStyle = .unified
+            window.titleVisibility = .hidden
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            let hosting = NSHostingController(rootView: WorkbenchView(model: model).frame(minWidth: 900, minHeight: 600))
+            hosting.sizingOptions = [.minSize]
+            window.contentViewController = hosting
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            require(!model.isInlineChatRailExpanded, "new workbenches start with the list collapsed")
+            try await wait { accessibilityElement(window, identifier: "toggle-inline-chat-rail") != nil }
+            guard let disclosure = accessibilityElement(window, identifier: "toggle-inline-chat-rail") else {
+                fatalError("missing disclosure")
+            }
+            _ = disclosure.perform(NSSelectorFromString("accessibilityPerformPress"))
+            try await wait { model.isInlineChatRailExpanded && !model.isSavingPreferences }
+            require(try await core.presentationPreferences().inlineChatRailExpanded,
+                    "explicit disclosure persists through the core")
+            try await wait { accessibilityElement(window, identifier: "dock-inline-chat-rail") != nil }
+            guard let pin = accessibilityElement(window, identifier: "dock-inline-chat-rail") else { fatalError("missing pin") }
+            _ = pin.perform(NSSelectorFromString("accessibilityPerformPress"))
+            try await wait { model.isInlineChatRailDocked && !model.isSavingPreferences }
+            require(try await core.presentationPreferences().inlineChatRailDocked, "pin persists through core settings")
+            model.savePreferences(appearance: .dark)
+            try await wait { !model.isSavingPreferences && model.appearancePreference == .dark }
+            let reopened = WorkbenchViewModel(arguments: ["reader-rail-reopen", "--data-directory", state.path])
+            await reopened.start()
+            require(reopened.isInlineChatRailDocked && reopened.isInlineChatRailExpanded
+                    && reopened.appearancePreference == .dark,
+                    "pin and disclosure survive another preference save and a new app model")
+            guard let dockedPin = accessibilityElement(window, identifier: "dock-inline-chat-rail") else { fatalError("missing docked pin") }
+            _ = dockedPin.perform(NSSelectorFromString("accessibilityPerformPress"))
+            try await wait { !model.isInlineChatRailDocked && !model.isSavingPreferences }
+            let floating = WorkbenchViewModel(arguments: ["reader-rail-floating", "--data-directory", state.path])
+            await floating.start()
+            require(!floating.isInlineChatRailDocked, "unpin survives a new app model")
+            guard let expandedDisclosure = accessibilityElement(window, identifier: "toggle-inline-chat-rail") else {
+                fatalError("missing expanded disclosure")
+            }
+            _ = expandedDisclosure.perform(NSSelectorFromString("accessibilityPerformPress"))
+            try await wait { !model.isInlineChatRailExpanded && !model.isSavingPreferences }
+            let collapsed = WorkbenchViewModel(arguments: ["reader-rail-collapsed", "--data-directory", state.path])
+            await collapsed.start()
+            require(!collapsed.isInlineChatRailExpanded, "explicit collapse survives a new app model")
+            // A selected chat may disclose the list temporarily; unrelated saves retain the user's choice.
+            model.isInlineChatRailExpanded = true
+            model.savePreferences(appearance: .light)
+            try await wait { !model.isSavingPreferences && model.appearancePreference == .light }
+            require(model.isInlineChatRailExpanded, "appearance saving preserves current presentation")
+            let temporary = WorkbenchViewModel(arguments: ["reader-rail-temporary", "--data-directory", state.path])
+            await temporary.start()
+            require(!temporary.isInlineChatRailExpanded, "temporary disclosure does not overwrite explicit collapse")
+
+            let settings = state.appendingPathComponent("presentation.json")
+            let savedSettings = try Data(contentsOf: settings)
+            try FileManager.default.removeItem(at: settings)
+            try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: false)
+            model.savePreferences(inlineChatRailExpanded: false)
+            try await wait { !model.isSavingPreferences }
+            require(model.isInlineChatRailExpanded && model.alert?.title == "Unable to save preferences",
+                    "failed persistence retains the current disclosure and reports the error")
+            try FileManager.default.removeItem(at: settings)
+            try savedSettings.write(to: settings)
+            model.alert = nil
+            model.savePreferences(inlineChatRailExpanded: false)
+            try await wait { !model.isInlineChatRailExpanded && !model.isSavingPreferences }
+            print("INLINE_CHAT_PIN_PERSISTENCE=PASS INLINE_CHAT_DISCLOSURE_PERSISTENCE=PASS DISCLOSURE_SAVE_FAILURE=PASS")
+            return
+        }
         var ids: [String] = []
         guard let longStart = source.range(of: "Passage 30") else { fatalError("missing long passage fixture") }
         let longPassage = String(source[longStart.lowerBound...])

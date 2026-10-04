@@ -30,12 +30,19 @@ struct StorageSettingsDriver {
                                                    title: "Retained discussion", body: "Keep this discussion")
         let receipt = try await workbench.submitMessage(draftId: saved.id, draftRevision: saved.revision,
                                                          submissionId: UUID().uuidString)
-        let orphan = state.appendingPathComponent("agent-runs/\(UUID().uuidString)/scratch")
-        try FileManager.default.createDirectory(at: orphan, withIntermediateDirectories: true)
-        try Data(repeating: 120, count: 8192).write(to: orphan.appendingPathComponent("diagnostics.jsonl"))
+        // Match the reported large run inventory through the real async bridge and settings view.
+        let orphans = (0..<600).map { _ in
+            state.appendingPathComponent("agent-runs/\(UUID().uuidString)/scratch")
+        }
+        for orphan in orphans {
+            try FileManager.default.createDirectory(at: orphan, withIntermediateDirectories: true)
+            try Data(repeating: 120, count: 8192).write(to: orphan.appendingPathComponent("diagnostics.jsonl"))
+        }
         let presenter = StorageSettings(workbench: workbench)
         await presenter.refresh()
-        guard presenter.canClear, presenter.usage?.reclaimableBytes == 8192 else { fatalError("Storage sizes are wrong") }
+        guard presenter.canClear, presenter.usage?.reclaimableBytes == UInt64(orphans.count) * 8192 else {
+            fatalError("Storage sizes are wrong")
+        }
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -73,7 +80,9 @@ struct StorageSettingsDriver {
         }
         press(elements(confirmation).first { label($0) == "Cancel" })
         try await waitUntil { !confirmation.isVisible }
-        guard FileManager.default.fileExists(atPath: orphan.path) else { fatalError("Cancel removed files") }
+        guard orphans.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) else {
+            fatalError("Cancel removed files")
+        }
 
         press(element(window, "clear-temporary-storage"))
         try await waitUntil {
@@ -86,7 +95,9 @@ struct StorageSettingsDriver {
         try await waitUntil { element(window, "storage-cleanup-completion") != nil }
         await presenter.refresh()
         guard presenter.failure == nil, !presenter.canClear,
-              !FileManager.default.fileExists(atPath: orphan.path) else { fatalError("Cleanup bridge failed") }
+              orphans.allSatisfy({ !FileManager.default.fileExists(atPath: $0.path) }) else {
+            fatalError("Cleanup bridge failed")
+        }
         let messages = try await workbench.listMessages(conversationId: receipt.conversationId, after: 0)
         guard messages.first?.body == "Keep this discussion" else { fatalError("Cleanup lost the discussion") }
         press(element(window, "refresh-storage"))

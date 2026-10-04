@@ -314,7 +314,7 @@ fn discussion_preview(
     id: &str,
 ) -> Result<DiscussionDeletionPreview, WorkbenchError> {
     let conversation = required_conversation(&store.connection, id)?;
-    let active: bool = store.connection.query_row("SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1) OR EXISTS(SELECT 1 FROM agent_runs WHERE conversation_id=?1 AND json_extract(snapshot,'$.status') IN ('Preparing','Running','WaitingForAnswers'))", [id], |r| r.get(0))?;
+    let active: bool = store.connection.query_row("SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1) OR EXISTS(SELECT 1 FROM agent_runs WHERE conversation_id=?1 AND json_extract(snapshot,'$.status') IN ('Preparing','Running','WaitingForAnswers','Applying'))", [id], |r| r.get(0))?;
     if active {
         return Err(conflict(
             "Stop this discussion's active agent run before deleting it.",

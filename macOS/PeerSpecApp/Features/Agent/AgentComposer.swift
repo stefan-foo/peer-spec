@@ -3,8 +3,8 @@ import SwiftUI
 extension AgentRunStatus {
     var isActive: Bool {
         switch self {
-        case .preparing, .running, .waitingForAnswers: true
-        case .completed, .stopped, .failed, .interrupted: false
+        case .preparing, .running, .waitingForAnswers, .applying: true
+        case .completed, .stopped, .failed, .interrupted, .queued: false
         }
     }
 
@@ -17,6 +17,8 @@ extension AgentRunStatus {
         case .stopped: "Stopped"
         case .failed: "Failed"
         case .interrupted: "Interrupted"
+        case .queued: "Queued"
+        case .applying: "Applying changes"
         }
     }
 }
@@ -26,15 +28,20 @@ struct AgentComposer: View {
     @ObservedObject var session: ConversationSession
     @ObservedObject var settings: AgentSettings
     @ObservedObject var agent: AgentRunPresentation
+    @ObservedObject private var activity: EditingActivityPresentation
     var compact = false
+    init(session: ConversationSession, settings: AgentSettings, agent: AgentRunPresentation, compact: Bool = false) {
+        self.session = session; self.settings = settings; self.agent = agent; self.compact = compact; self.activity = session.editingActivity
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 6 : 8) {
+            EditingReceiptView(activity: session.editingActivity, conversationID: session.saved.conversationId)
             if let failure = settings.failure, failure != session.failure {
-                Text(failure).foregroundStyle(.red).textSelection(.enabled)
+                InlineNotice(message: failure)
             }
-            if let run = agent.latestRun {
-                if run.status != .completed {
+            if let run = agent.latestRun, !session.usesSingleWorker || run.status.isActive || run.error != nil {
+                if run.status.isActive {
                     HStack {
                         if run.status.isActive { ProgressView().controlSize(.small) }
                         Text(run.status.label).font(.caption)
@@ -47,9 +54,9 @@ struct AgentComposer: View {
                         .frame(maxHeight: 150)
                         .accessibilityLabel("Codex provisional response")
                 }
-                if let error = run.error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+                if let error = run.error { InlineNotice(message: error) }
                 if let outcome = agent.outcome(for: run), outcome.action.intent == .requestEdit,
-                   outcome.proposal == nil {
+                   outcome.proposal == nil, run.status == .completed {
                     Label("No changes were suggested", systemImage: "text.badge.xmark")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -63,25 +70,27 @@ struct AgentComposer: View {
                 }
             }
             if session.hasPendingAgentAction {
-                HStack {
-                    Text(agent.failure ?? "Agent action pending")
-                        .foregroundStyle(agent.failure == nil ? Color.secondary : Color.red)
-                        .textSelection(.enabled)
-                    Button { session.retryAgentAction() } label: {
-                        Label("Retry agent action", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
-                    }
-                    .help("Retry the retained agent action without posting another comment")
-                    .disabled(session.isAdmittingAgentAction || agent.isStarting || session.isClosing)
-                    if session.canRetirePendingAgentAction {
-                        Button { session.retirePendingAgentAction() } label: {
-                            Label("Retire agent action", systemImage: "xmark").labelStyle(.iconOnly)
+                VStack(alignment: .leading, spacing: 6) {
+                    InlineNotice(message: agent.failure ?? "Agent action pending",
+                                 severity: agent.failure == nil ? .information : .error)
+                    HStack(spacing: 8) {
+                        Button { session.retryAgentAction() } label: {
+                            Label("Retry agent action", systemImage: "arrow.clockwise")
                         }
-                        .help("Discard this retained action and capture a newer one explicitly")
-                        .disabled(session.isClosing)
+                        .help("Retry the retained agent action without posting another comment")
+                        .disabled(session.isAdmittingAgentAction || agent.isStarting || session.isClosing)
+                        if session.canRetirePendingAgentAction {
+                            Button { session.retirePendingAgentAction() } label: {
+                                Label("Retire agent action", systemImage: "xmark")
+                            }
+                            .help("Discard this retained action and capture a newer one explicitly")
+                            .disabled(session.isClosing)
+                        }
                     }
+                    .buttonStyle(.borderless)
                 }
             } else if let failure = agent.failure {
-                Text(failure).foregroundStyle(.red).textSelection(.enabled)
+                InlineNotice(message: failure)
             }
             if let proposal = session.refinementProposal {
                 HStack {
@@ -106,7 +115,7 @@ struct AgentComposer: View {
                 }
             }
             if let failure = session.steeringFailure {
-                Text(failure).foregroundStyle(.red).textSelection(.enabled)
+                InlineNotice(message: failure)
             }
             if session.steeringRequestID != nil {
                 Button("Check steering delivery") { session.reconcileSteering() }
@@ -121,48 +130,24 @@ struct AgentComposer: View {
                 send: { session.activateComposerAction() }, discoverSkills: session.discoverSkills)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel("Comment")
-            HStack(spacing: 8) {
-                DraftRefinementControls(session: session, refinement: session.draftRefinement)
-                    .disabled(session.isClosing || session.isPosting)
-                Spacer(minLength: 0)
-                if session.composerMode != .note || agent.hasActiveRun {
-                    AgentControls(session: session, settings: settings, presentation: agent)
-                        .disabled(session.isClosing || session.isAdmittingAgentAction)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    refinementControls
+                    Spacer(minLength: 0)
+                    agentControls
+                    messageMode
+                    submitButton
                 }
-                Menu {
-                    Picker("Message mode", selection: $session.composerMode) {
-                        ForEach(ComposerMode.allCases) { mode in
-                            Text(mode.label).tag(mode)
-                        }
-                    }.pickerStyle(.inline)
-                } label: {
-                    Text(session.composerMode.label)
-                }
-                .controlSize(.small)
-                .fixedSize()
-                .layoutPriority(1)
-                .help(session.composerSendHelp)
-                .accessibilityLabel("Message mode")
-                .accessibilityValue(session.composerMode.label)
-                .accessibilityIdentifier("composer-mode")
-                .disabled(session.isClosing)
-                Button {
-                    if agent.hasActiveRun {
-                        agent.stop()
-                    } else {
-                        session.activateComposerAction()
+                VStack(alignment: .trailing, spacing: 6) {
+                    HStack(spacing: 8) {
+                        refinementControls
+                        Spacer(minLength: 0)
+                        messageMode
+                        submitButton
                     }
-                } label: {
-                    Label(agent.hasActiveRun ? "Stop Codex" : session.showsResumeAction ? "Continue conversation" : session.composerMode.label,
-                          systemImage: agent.hasActiveRun ? "stop.fill" : session.showsResumeAction ? "play.fill" : "arrow.up")
-                        .labelStyle(.iconOnly)
+                    agentControls
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(agent.hasActiveRun ? session.isClosing : session.showsResumeAction ? !session.canResumeAgentAction : !session.canSubmitComposerMessage)
-                .help(agent.hasActiveRun ? "Stop the active Codex turn" : "\(session.composerSendHelp) (Enter); Shift–Enter adds a line")
-                .accessibilityIdentifier(agent.hasActiveRun ? "stop-codex" : "post-comment")
-            }
-            .controlSize(.small)
+            }.frame(maxWidth: .infinity, alignment: .trailing).controlSize(.small)
         }
         .layoutPriority(agent.visibleQuestionSessions.contains(where: \.showsQuestionForm) ? 1 : 0)
         .onChange(of: agent.latestRun?.status) { _, status in
@@ -172,6 +157,54 @@ struct AgentComposer: View {
         .task(id: agent.latestRun.map { "\($0.runId)/\($0.questionRequest?.requestId ?? "")/\($0.status)" }) {
             if let run = agent.latestRun { await agent.loadQuestion(for: run) }
         }
+    }
+
+    private var refinementControls: some View {
+        DraftRefinementControls(session: session, refinement: session.draftRefinement)
+            .disabled(session.isClosing || session.isPosting).fixedSize()
+    }
+    @ViewBuilder private var agentControls: some View {
+        if session.composerMode != .note || session.hasComposerActiveRun {
+            AgentControls(session: session, settings: settings, presentation: agent)
+                .disabled(session.isClosing || session.isAdmittingAgentAction).fixedSize()
+        }
+    }
+    private var messageMode: some View {
+        Menu {
+            Picker("Message mode", selection: $session.composerMode) {
+                ForEach(ComposerMode.allCases) { mode in
+                    Text(session.composerModeLabel(for: mode)).tag(mode)
+                }
+            }.pickerStyle(.inline)
+        } label: {
+            Text(session.composerModeLabel)
+        }
+        .controlSize(.small)
+        .fixedSize()
+        .layoutPriority(1)
+        .help(session.composerSendHelp)
+        .accessibilityLabel("Message mode")
+        .accessibilityValue(session.composerModeLabel)
+        .accessibilityIdentifier("composer-mode")
+        .disabled(session.isClosing)
+    }
+    private var submitButton: some View {
+        Button {
+            if session.hasComposerActiveRun {
+                agent.stop()
+            } else {
+                session.activateComposerAction()
+            }
+        } label: {
+            Label(session.hasComposerActiveRun ? "Stop Codex" : session.showsResumeAction ? "Continue conversation" : session.composerModeLabel,
+                  systemImage: session.hasComposerActiveRun ? "stop.fill" : session.showsResumeAction ? "play.fill" : "arrow.up")
+                .labelStyle(.iconOnly)
+        }
+        .buttonStyle(.borderedProminent)
+        .fixedSize()
+        .disabled(session.hasComposerActiveRun ? session.isClosing : session.showsResumeAction ? !session.canResumeAgentAction : !session.canSubmitComposerMessage)
+        .help(session.hasComposerActiveRun ? "Stop the active Codex turn" : "\(session.composerSendHelp) (Enter); Shift–Enter adds a line")
+        .accessibilityIdentifier(session.hasComposerActiveRun ? "stop-codex" : "post-comment")
     }
 
 }

@@ -115,6 +115,7 @@ impl Fixture {
         self.app.agents.active.lock().unwrap().insert(
             self.run.run_id.clone(),
             ActiveRun {
+                editing_worker: false,
                 conversation_id: self.run.conversation_id.clone(),
                 specification_id: self.run.specification_id.clone(),
                 cancellation,

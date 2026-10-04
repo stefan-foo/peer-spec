@@ -2,7 +2,12 @@ import Combine
 import SwiftUI
 import AppKit
 import Foundation
+import Darwin
 import WebKit
+
+/// Calls the system advisory lock on a fixture-owned live descriptor; Swift also imports a `flock` struct.
+@_silgen_name("flock")
+private func lockFixtureDescriptor(_ descriptor: Int32, _ operation: Int32) -> Int32
 
 /// Uses the production native session and generated async bridge against disposable SQLite.
 /// This validates state/persistence behavior, not Accessibility or keyboard interaction.
@@ -538,6 +543,354 @@ struct ConversationSessionDriver {
         print("NATIVE_COMPOSER_PREFERENCES_RESTART=PASS")
     }
 
+    /// Main-run-loop target inspects and dismisses the production modal warning without starting a provider.
+    @MainActor
+    private final class QuitWarningDismissal: NSObject {
+        var clickedKeepWorking = false
+        var failure: String?
+        private let deadline = Date().addingTimeInterval(5)
+
+        @objc func inspectWarning(_ timer: Timer) {
+            guard let window = NSApp.modalWindow else { return }
+            func buttons(in view: NSView) -> [NSButton] {
+                (view as? NSButton).map { [$0] } ?? view.subviews.flatMap { buttons(in: $0) }
+            }
+            if let content = window.contentView,
+               let keepWorking = buttons(in: content).first(where: { $0.title == "Keep working" }),
+               buttons(in: content).contains(where: { $0.title == "Stop sessions and quit" }) {
+                do {
+                    guard let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+                        throw CocoaError(.coderInvalidValue)
+                    }
+                    content.cacheDisplay(in: content.bounds, to: bitmap)
+                    guard let png = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.coderInvalidValue) }
+                    try png.write(to: URL(fileURLWithPath: FileManager.default.currentDirectoryPath + "/.build/quit-active-warning.png"))
+                } catch { failure = "The actual quit warning could not be captured: \(error)" }
+                clickedKeepWorking = true
+                timer.invalidate()
+                keepWorking.performClick(nil)
+            } else if Date() > deadline {
+                failure = "The actual quit warning did not show both expected actions"
+                timer.invalidate()
+                NSApp.abortModal()
+            }
+        }
+    }
+
+    /// Exercises the real quit gate against synthetic durable reservations, without launching providers.
+    @MainActor
+    private static func checkQuitLifecycle() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("peer-quit-lifecycle-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("spec"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("# Quit fixture\n".utf8).write(to: root.appendingPathComponent("spec/README.md"))
+        let state = root.appendingPathComponent("state")
+        let model = WorkbenchViewModel(arguments: ["quit-lifecycle", "--data-directory", state.path])
+        await model.start()
+        guard let workbench = model.workbench, let workspace = model.conversations else { fatalError("Missing quit fixture workbench") }
+        let spec = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
+        guard let id = await workspace.newGlobalDiscussion(specificationID: spec.id), let session = workspace.sessions[id] else {
+            fatalError("Missing quit fixture discussion")
+        }
+        session.body = "Posted quit fixture"
+        session.postComment()
+        try await waitUntil { !session.isPosting && !session.isSaving }
+        guard let conversation = session.conversation, let trigger = session.messages.first else { fatalError("Missing quit fixture origin") }
+        let runID = UUID().uuidString
+        let snapshot = """
+        {"run_id":"\(runID)","conversation_id":"\(conversation.id)","specification_id":"\(spec.id)","captured_message_version":\(conversation.messageVersion),"context_id":"\(UUID().uuidString)","status":"Preparing","requested_model":"fixture-no-provider","requested_reasoning_effort":"high","effective_model":null,"effective_reasoning_effort":null,"provisional_text":"No provider was launched","error":null,"question_request":null,"capture":{"Ready":{"digest":"fixture-capture"}},"action":{"intent":"Answer","trigger_message_id":"\(trigger.id)","refinement_proposal_id":null}}
+        """
+        let database = state.appendingPathComponent("workbench.sqlite").path
+        try runSQLite(database: database, statement:
+            "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES('\(runID)','\(conversation.id)','\(snapshot)');"
+            + "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES('\(runID)','\(conversation.id)','\(spec.id)','fixture-owner');")
+        var warnings = 0
+        var didFinish = false
+        let lifecycle = PeerSpecLifecycle(scheduleRelaunch: { _, _ in fatalError("Quit cannot relaunch") },
+                                         finishTermination: { didFinish = true }, confirmStopAgents: { restarting in
+            guard !restarting else { fatalError("Quit warning unexpectedly became restart") }
+            warnings += 1
+            return false
+        })
+        lifecycle.model = model
+        for worker in [0, 1] {
+            try runSQLite(database: database, statement: "UPDATE agent_reservations SET editing_worker=\(worker) WHERE run_id='\(runID)';")
+            let previousWarnings = warnings
+            guard lifecycle.applicationShouldTerminate(NSApp) == .terminateCancel else { fatalError("Busy quit must await confirmation") }
+            try await waitUntil { warnings == previousWarnings + 1 }
+            guard !didFinish, !session.isClosing, try await workbench.hasActiveAgents(),
+                  try await workbench.agentRun(runId: runID).status == .preparing else {
+                fatalError("Cancelling quit must leave personal and worker reservations and draft editing untouched")
+            }
+        }
+        let dismissal = QuitWarningDismissal()
+        let timer = Timer(timeInterval: 0.05, target: dismissal, selector: #selector(QuitWarningDismissal.inspectWarning(_:)),
+                          userInfo: nil, repeats: true)
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        RunLoop.main.add(timer, forMode: .common)
+        defer { timer.invalidate() }
+        let nativeWarning = PeerSpecLifecycle(scheduleRelaunch: { _, _ in fatalError("Cancelled quit cannot relaunch") },
+                                             finishTermination: { didFinish = true })
+        nativeWarning.model = model
+        guard nativeWarning.applicationShouldTerminate(NSApp) == .terminateCancel else { fatalError("The actual warning must hold quit") }
+        try await waitUntil { dismissal.clickedKeepWorking || dismissal.failure != nil }
+        guard dismissal.clickedKeepWorking, dismissal.failure == nil, !didFinish, !session.isClosing,
+              try await workbench.hasActiveAgents() else {
+            fatalError(dismissal.failure ?? "Keep working in the actual warning must preserve the active reservation")
+        }
+        session.body = "Draft remains editable after cancelled quit"
+        let confirmed = PeerSpecLifecycle(scheduleRelaunch: { _, _ in fatalError("Quit cannot relaunch") },
+                                         finishTermination: { didFinish = true }, confirmStopAgents: { _ in
+            warnings += 1
+            return true
+        })
+        confirmed.model = model
+        guard confirmed.applicationShouldTerminate(NSApp) == .terminateCancel else { fatalError("Confirmed quit must wait for the shutdown gate") }
+        try await waitUntil { didFinish }
+        guard warnings == 3, !(try await workbench.hasActiveAgents()),
+              try await workbench.agentRun(runId: runID).status == .interrupted,
+              try await workbench.readDraft(draftId: id).body == session.body,
+              confirmed.applicationShouldTerminate(NSApp) == .terminateNow else {
+            fatalError("Confirmed quit must settle the synthetic orphan reservation and save the draft before finishing")
+        }
+        workspace.cancelClose()
+        didFinish = false
+        let idle = PeerSpecLifecycle(scheduleRelaunch: { _, _ in }, finishTermination: { didFinish = true },
+                                    confirmStopAgents: { _ in fatalError("Idle quit must not warn") })
+        idle.model = model
+        guard idle.applicationShouldTerminate(NSApp) == .terminateCancel else { fatalError("Idle quit must flush drafts") }
+        try await waitUntil { didFinish }
+        workspace.cancelClose()
+        didFinish = false
+        try runSQLite(database: database, statement: "ALTER TABLE agent_reservations RENAME TO unavailable_reservations;")
+        let unreadable = PeerSpecLifecycle(scheduleRelaunch: { _, _ in }, finishTermination: { didFinish = true },
+                                          confirmStopAgents: { _ in fatalError("An unavailable status requires an error before confirmation") })
+        unreadable.model = model
+        guard unreadable.applicationShouldTerminate(NSApp) == .terminateCancel else { fatalError("Unreadable active status must hold quit") }
+        try await waitUntil { model.alert?.title == "Unable to check active sessions" }
+        guard !didFinish, !session.isClosing else { fatalError("A status read failure must preserve the open discussion") }
+        try runSQLite(database: database, statement: "ALTER TABLE unavailable_reservations RENAME TO agent_reservations;")
+        print("NATIVE_QUIT_ACTIVE_WARNING=PASS ACTUAL_WARNING_KEEP_WORKING=PASS CANCEL_RETAINS_WORK=PASS CONFIRM_FLUSHES_DRAFT=PASS IDLE_NO_WARNING=PASS READ_FAILURE_STAYS_OPEN=PASS")
+    }
+
+    /// Checks the real send control with provider metadata only; mode changes never launch a turn.
+    @MainActor
+    private static func checkAgentSendAvailability() async throws {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.regular)
+        NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("peer-agent-send-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path)
+        let settings = AgentSettings(workbench: workbench)
+        settings.discover()
+        try await waitUntil { !settings.isDiscovering }
+        guard settings.setup?.available == true, let providerModel = settings.setup?.models.first else {
+            fatalError("Agent send checks require installed provider metadata; no model turn is started")
+        }
+        settings.modelID = providerModel.id
+        settings.reasoningEffort = providerModel.defaultReasoningEffort
+        let window = NSWindow(contentRect: NSRect(x: 160, y: 180, width: 800, height: 420),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        func composerElements() -> [NSObject] {
+            var visited = Set<ObjectIdentifier>()
+            func collect(_ node: NSObject, depth: Int) -> [NSObject] {
+                guard depth < 40, visited.insert(ObjectIdentifier(node)).inserted else { return [] }
+                guard node.responds(to: NSSelectorFromString("accessibilityChildren")) else { return [node] }
+                return [node] + (node.value(forKey: "accessibilityChildren") as? [NSObject] ?? []).flatMap { collect($0, depth: depth + 1) }
+            }
+            return collect(window, depth: 0)
+        }
+        func sendButton() -> NSObject? {
+            composerElements().first {
+                $0.responds(to: NSSelectorFromString("accessibilityIdentifier"))
+                    && $0.value(forKey: "accessibilityIdentifier") as? String == "post-comment"
+            }
+        }
+        for mode in [EditingMode.parallelSessions, .sequentialSessions, .singleWorker] {
+            var options = try await workbench.editingOptions()
+            options.defaultMode = mode
+            options.workerModel = "unavailable-worker-model"
+            options.workerReasoning = "high"
+            try await workbench.saveEditingOptions(options: options)
+            let directory = root.appendingPathComponent(mode.label)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data("# Agent send fixture\n".utf8).write(to: directory.appendingPathComponent("README.md"))
+            let specification = try await workbench.openSpecification(path: directory.path)
+            let draft = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
+            let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: settings)
+            await session.editingActivity.refresh()
+            guard session.editingActivity.failure == nil, session.editingActivity.snapshot?.effectiveMode == mode else {
+                fatalError("A new specification must load its effective mode before enabling Agent send")
+            }
+            session.body = "Discuss this specification"
+            window.contentView = NSHostingView(rootView: AgentComposer(session: session, settings: settings, agent: session.agent).padding(12))
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            for composerMode in [ComposerMode.discuss, .proposeChanges] {
+                session.composerMode = composerMode
+                let available = mode != .singleWorker || composerMode != .proposeChanges
+                guard session.canSubmitComposerMessage == available,
+                      session.composerModeLabel == (mode == .singleWorker && composerMode == .proposeChanges ? "Submit work" : composerMode.label) else {
+                    fatalError("The mode menu must name direct worker submission and validate the model used by that action")
+                }
+                try await waitUntil { sendButton()?.value(forKey: "accessibilityEnabled") as? Bool == available }
+                try await waitUntil {
+                    let showsApproval = composerElements().contains {
+                        $0.responds(to: NSSelectorFromString("accessibilityIdentifier"))
+                            && $0.value(forKey: "accessibilityIdentifier") as? String == "session-agent-edit-approval"
+                    }
+                    return showsApproval == (composerMode == .proposeChanges)
+                }
+            }
+            if mode == .singleWorker {
+                guard !session.canSubmitComposerMessage, session.isWorkerSubmission else {
+                    fatalError("An unavailable worker model must disable direct Submit work")
+                }
+                session.activateComposerAction()
+                guard !session.isPosting, session.saved.conversationId == nil, session.body == "Discuss this specification" else {
+                    fatalError("Invalid-model submission must preserve the unposted draft")
+                }
+                session.selectModel(providerModel.id)
+                session.selectReasoningEffort(providerModel.defaultReasoningEffort)
+                guard session.canSubmitComposerMessage else { fatalError("A valid selected model must enable one-step Submit work") }
+            }
+            guard session.saved.conversationId == nil, session.messages.isEmpty,
+                  session.agent.latestRun == nil, session.editingActivity.snapshot?.jobs.isEmpty == true else {
+                fatalError("Selecting Agent must enable send without posting or delegating work")
+            }
+            // Publish a retained transition directly: this fixture checks presentation of the
+            // core's pending flag; core tests own which existing work delays a real selection.
+            let pendingMode = mode == .sequentialSessions ? "ParallelSessions" : "SequentialSessions"
+            try runSQLite(database: root.appendingPathComponent("state/workbench.sqlite").path,
+                          statement: "UPDATE editing_specs SET selected_mode='\(pendingMode)',revision=revision+1 WHERE specification_id='\(specification.id)';")
+            await session.editingActivity.refresh()
+            guard session.editingActivity.snapshot?.modeChangePending == true else { fatalError("Missing pending-mode presentation fixture") }
+            session.composerMode = .discuss
+            guard session.canSubmitComposerMessage else { fatalError("Pending editing mode must preserve personal Ask") }
+            try await waitUntil { sendButton()?.value(forKey: "accessibilityEnabled") as? Bool == true }
+            session.composerMode = .proposeChanges
+            guard !session.canSubmitComposerMessage, session.composerSendHelp.contains("Ask remains available") else {
+                fatalError("A pending session transition must block new edits with actionable composer help")
+            }
+            try await waitUntil { sendButton()?.value(forKey: "accessibilityEnabled") as? Bool == false }
+            session.submitComposerMessage()
+            guard !session.isPosting, session.saved.conversationId == nil, session.body == "Discuss this specification" else {
+                fatalError("Disabled editing admission must not post a new message or alter the draft")
+            }
+            // A valid worker override must still be blocked by the pending mode, independently
+            // of the unavailable-model regression above.
+            if mode == .singleWorker, let snapshot = session.editingActivity.snapshot {
+                var options = snapshot.options
+                options.workerModel = providerModel.id
+                options.workerReasoning = providerModel.defaultReasoningEffort
+                _ = try await workbench.saveSpecificationEditingOptions(specificationId: specification.id, options: options,
+                                                                       revision: snapshot.revision)
+                await session.editingActivity.refresh()
+                guard !session.canSubmitComposerMessage else { fatalError("A valid worker model cannot bypass a pending mode change") }
+            }
+            session.composerMode = .note
+            session.postComment()
+            try await waitUntil { !session.isPosting && !session.isSaving }
+            guard session.saved.conversationId != nil, session.messages.count == 1, session.body.isEmpty else {
+                fatalError("Pending editing mode must preserve explicit Comment posting")
+            }
+            session.composerMode = .discuss
+            guard session.canResumeAgentAction else { fatalError("Pending editing mode must preserve Ask about a posted comment") }
+            session.composerMode = .proposeChanges
+            guard !session.canResumeAgentAction, mode != .singleWorker || !session.showsResumeAction else {
+                fatalError("Pending mode must block editing resume; an empty worker draft must never reuse a posted comment")
+            }
+            session.activateComposerAction()
+            guard session.messages.count == 1, session.agent.latestRun == nil else {
+                fatalError("Disabled editing resume must not post or admit another action")
+            }
+            if mode == .singleWorker {
+                guard let snapshot = session.editingActivity.snapshot else { fatalError("Missing worker activity") }
+                _ = try await workbench.selectEditingMode(specificationId: specification.id, mode: .singleWorker, revision: snapshot.revision)
+                await session.editingActivity.refresh()
+                guard let snapshot = session.editingActivity.snapshot else { fatalError("Missing current worker activity") }
+                _ = try await workbench.pauseEditingQueue(specificationId: specification.id, revision: snapshot.revision)
+                await session.editingActivity.refresh()
+                guard let conversation = session.conversation, let trigger = session.messages.first else { fatalError("Missing personal-run origin") }
+                let personalRunID = UUID().uuidString
+                // Recovery must observe a live OS owner for this synthetic personal Ask;
+                // inserting Running alone correctly represents an abandoned run.
+                let leases = root.appendingPathComponent("state/agent-leases")
+                try FileManager.default.createDirectory(at: leases, withIntermediateDirectories: true)
+                let leaseDescriptor = Darwin.open(leases.appendingPathComponent("\(personalRunID).lock").path,
+                                                  O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
+                guard leaseDescriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                defer { Darwin.close(leaseDescriptor) }
+                guard lockFixtureDescriptor(leaseDescriptor, LOCK_EX | LOCK_NB) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                let personalSnapshot = """
+                {"run_id":"\(personalRunID)","conversation_id":"\(conversation.id)","specification_id":"\(specification.id)","captured_message_version":\(conversation.messageVersion),"context_id":"\(UUID().uuidString)","status":"Running","requested_model":"fixture-no-provider","requested_reasoning_effort":"high","effective_model":null,"effective_reasoning_effort":null,"provisional_text":"Synthetic personal Ask; no provider launched","error":null,"question_request":null,"capture":{"Ready":{"digest":"fixture-capture"}},"action":{"intent":"Answer","trigger_message_id":"\(trigger.id)","refinement_proposal_id":null}}
+                """
+                let database = root.appendingPathComponent("state/workbench.sqlite").path
+                try runSQLite(database: database, statement:
+                    "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES('\(personalRunID)','\(conversation.id)','\(personalSnapshot)');")
+                await session.agent.load(conversationID: conversation.id)
+                guard session.agent.hasActiveRun, !session.hasComposerActiveRun else { fatalError("Submit work must keep Send separate from the active personal Ask's Stop") }
+                try runSQLite(database: database, statement:
+                    "UPDATE editing_specs SET effective_mode='ParallelSessions',selected_mode='SingleWorker',revision=revision+1 WHERE specification_id='\(specification.id)';")
+                await session.editingActivity.refresh()
+                guard session.composerModeLabel == "Submit work", session.editingActivity.snapshot?.modeChangePending == true,
+                      !session.hasComposerActiveRun, !session.showsResumeAction, !session.canSubmitComposerMessage else {
+                    fatalError("A pending switch to worker must show disabled Submit work instead of Stop for an unrelated personal Ask")
+                }
+                session.composerMode = .discuss
+                guard session.hasComposerActiveRun else { fatalError("Ask must retain its personal Stop during a pending worker switch") }
+                session.composerMode = .proposeChanges
+                try runSQLite(database: database, statement:
+                    "UPDATE editing_specs SET effective_mode='SingleWorker',revision=revision+1 WHERE specification_id='\(specification.id)';")
+                await session.editingActivity.refresh()
+                session.body = "Exact direct worker instruction\n\nKeep the captured draft unchanged."
+                for compact in [false, true] {
+                    window.setContentSize(NSSize(width: compact ? 480 : 800, height: 420))
+                    window.contentView = NSHostingView(rootView: AgentComposer(session: session, settings: settings, agent: session.agent, compact: compact).padding(12))
+                    try await waitUntil { sendButton()?.value(forKey: "accessibilityEnabled") as? Bool == true }
+                    guard session.composerModeLabel == "Submit work", !session.hasComposerActiveRun else { fatalError("Worker submission must retain its own send action") }
+                    let identifiers = composerElements().compactMap { node -> String? in
+                        guard node.responds(to: NSSelectorFromString("accessibilityIdentifier")) else { return nil }
+                        return node.value(forKey: "accessibilityIdentifier") as? String
+                    }
+                    guard identifiers.filter({ $0 == "post-comment" }).count == 1,
+                          !identifiers.contains("prepare-worker-request"), !identifiers.contains("submit-worker-request"),
+                          !identifiers.contains("review-worker-request") else { fatalError("Global and compact composers must show one Send without extra worker handoff buttons") }
+                }
+                let instruction = session.body
+                session.activateComposerAction()
+                session.composerMode = .discuss
+                try await waitUntil { !session.isPosting && !session.isAdmittingAgentAction && !session.hasPendingAgentAction }
+                await session.editingActivity.refresh()
+                guard let job = session.editingActivity.snapshot?.jobs.last else { fatalError("Direct worker Send did not retain a job: \(session.failure ?? "no session failure")") }
+                guard job.instruction == instruction, job.mode == .singleWorker, job.state == .queued else {
+                    fatalError("Direct worker job changed instruction/mode/state: \(job.mode) / \(job.state) / \(job.instruction)")
+                }
+                guard session.editingActivity.snapshot?.paused == true else { fatalError("Direct worker Send unexpectedly resumed the fixture queue") }
+                guard session.messages.last?.body == instruction, session.body.isEmpty else { fatalError("Direct worker receipt did not match the posted and cleared draft") }
+                guard session.steering == nil else { fatalError("Direct worker Send steered the unrelated personal Ask") }
+                let retainedPersonal = try await workbench.agentRun(runId: personalRunID)
+                guard retainedPersonal.status == .running else { fatalError("Direct worker Send changed the live personal fixture: \(retainedPersonal.status) / \(retainedPersonal.error ?? "no diagnostic")") }
+                guard session.hasComposerActiveRun else { fatalError("Selecting Ask must expose Stop for its active personal turn") }
+                session.composerMode = .proposeChanges
+                guard !session.hasComposerActiveRun, !session.showsResumeAction, !session.canSubmitComposerMessage else { fatalError("An empty worker composer must remain disabled after acknowledgement") }
+                session.activateComposerAction()
+                await session.editingActivity.refresh()
+                guard session.editingActivity.snapshot?.jobs.count == 1 else { fatalError("Empty worker Send must not repeat the previous submission") }
+                try runSQLite(database: database, statement: "DELETE FROM agent_runs WHERE id='\(personalRunID)';")
+                await session.agent.load(conversationID: conversation.id)
+            }
+            guard await session.prepareToClose() else { fatalError("Agent send fixture must flush its retained draft") }
+        }
+        print("NATIVE_AGENT_SEND_MODES=PASS ONE_STEP_WORKER_SUBMIT=PASS WORKER_MODEL_VALIDATION=PASS NO_IMPLICIT_DELEGATION=PASS PENDING_EDIT_BLOCK=PASS PERSONAL_ASK_PRESERVED=PASS")
+    }
+
     /// New composers inherit the last changed mode even before autosave or after an empty composer closes.
     @MainActor
     private static func checkNewDiscussionMode() async throws {
@@ -782,6 +1135,14 @@ struct ConversationSessionDriver {
 
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.contains("--quit-lifecycle-only") {
+            try await checkQuitLifecycle()
+            return
+        }
+        if CommandLine.arguments.contains("--agent-send-only") {
+            try await checkAgentSendAvailability()
+            return
+        }
         if CommandLine.arguments.contains("--resolve-all-ui-fixture") {
             try await checkBulkResolution(prepareUI: true)
             return

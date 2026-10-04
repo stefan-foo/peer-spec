@@ -45,6 +45,10 @@ pub struct PresentationPreferences {
     pub external_application_path: String,
     #[serde(default = "default_inline_discussion_tab_layout")]
     pub inline_discussion_tab_layout: String,
+    #[serde(default)]
+    pub inline_chat_rail_docked: bool,
+    #[serde(default)]
+    pub inline_chat_rail_expanded: bool,
     #[serde(default = "default_project_sort")]
     pub project_sort: String,
     #[serde(default = "default_specification_sort")]
@@ -67,6 +71,8 @@ impl Default for PresentationPreferences {
             appearance: "system".into(),
             external_application_path: String::new(),
             inline_discussion_tab_layout: default_inline_discussion_tab_layout(),
+            inline_chat_rail_docked: false,
+            inline_chat_rail_expanded: false,
             project_sort: default_project_sort(),
             specification_sort: default_specification_sort(),
             manual_project_order: Vec::new(),
@@ -351,9 +357,13 @@ mod tests {
         assert_eq!(preferences.project_sort, "manual");
         assert_eq!(preferences.specification_sort, "alphabetical_ascending");
         assert_eq!(preferences.inline_discussion_tab_layout, "arrows");
+        assert!(!preferences.inline_chat_rail_docked);
+        assert!(!preferences.inline_chat_rail_expanded);
         preferences.project_sort = "last_activity".into();
         preferences.specification_sort = "last_update".into();
         preferences.inline_discussion_tab_layout = "wrap".into();
+        preferences.inline_chat_rail_docked = true;
+        preferences.inline_chat_rail_expanded = true;
         preferences.manual_project_order = vec![
             uuid::Uuid::new_v4().to_string(),
             uuid::Uuid::new_v4().to_string(),
@@ -375,6 +385,40 @@ mod tests {
         invalid.inline_discussion_tab_layout = "unknown".into();
         assert!(app.save_presentation_preferences(invalid).is_err());
         assert_eq!(app.presentation_preferences().unwrap(), preferences);
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn inline_chat_disclosure_survives_restart_and_rejects_invalid_saved_data() {
+        let root =
+            std::env::temp_dir().join(format!("peer-chat-disclosure-{}", uuid::Uuid::new_v4()));
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        let mut preferences = app.presentation_preferences().unwrap();
+        preferences.inline_chat_rail_expanded = true;
+        preferences.inline_chat_rail_docked = true;
+        app.save_presentation_preferences(preferences).unwrap();
+        drop(app);
+
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        let mut preferences = app.presentation_preferences().unwrap();
+        assert!(preferences.inline_chat_rail_expanded);
+        preferences.inline_chat_rail_expanded = false;
+        preferences.appearance = "dark".into();
+        app.save_presentation_preferences(preferences.clone())
+            .unwrap();
+        drop(app);
+
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        assert_eq!(app.presentation_preferences().unwrap(), preferences);
+        let mut invalid = serde_json::to_value(&preferences).unwrap();
+        invalid["inline_chat_rail_expanded"] = serde_json::json!("true");
+        std::fs::write(
+            root.join("presentation.json"),
+            serde_json::to_vec(&invalid).unwrap(),
+        )
+        .unwrap();
+        assert!(app.presentation_preferences().is_err());
         drop(app);
         std::fs::remove_dir_all(root).unwrap();
     }
