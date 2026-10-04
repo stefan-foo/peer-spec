@@ -27,7 +27,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// A local workbench owns one serialized SQLite writer and the in-memory catalog used for filtering.
 pub struct Workbench {
     state: Arc<Mutex<State>>,
-    agents: agent::AgentRuntime,
+    agents: Arc<agent::AgentRuntime>,
+    scheduling: agent::scheduling::SchedulingRuntime,
 }
 /// State never leaves the command boundary; native clients receive independent value snapshots.
 pub(crate) struct State {
@@ -41,6 +42,7 @@ impl Workbench {
     pub fn new(data_directory: &str) -> Result<Self, WorkbenchError> {
         let store = storage::Store::open(Path::new(data_directory))?;
         review::recover(&store)?;
+        agent::scheduling::activate(&store)?;
         let initial = store.retained_catalog()?;
         let mut warnings = Vec::new();
         for project in &initial.projects {
@@ -61,7 +63,8 @@ impl Workbench {
                 creation_previews: HashMap::new(),
                 transient_drafts: HashMap::new(),
             })),
-            agents: agent::AgentRuntime::default(),
+            agents: Arc::new(agent::AgentRuntime::default()),
+            scheduling: agent::scheduling::SchedulingRuntime::default(),
         })
     }
     pub(crate) fn state(&self) -> Result<MutexGuard<'_, State>, WorkbenchError> {

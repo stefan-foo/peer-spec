@@ -5,12 +5,15 @@ struct WorkbenchView: View {
     @ObservedObject var model: WorkbenchViewModel
 
     var body: some View {
-        NavigationSplitView {
-            CatalogSidebar(model: model)
-                .navigationSplitViewColumnWidth(min: 250, ideal: 310, max: 440)
-        } detail: {
-            WorkbenchDetail(model: model)
-                .toolbar { toolbar }
+        VStack(spacing: 0) {
+            WorkbenchFailureBanner(model: model)
+            NavigationSplitView {
+                CatalogSidebar(model: model)
+                    .navigationSplitViewColumnWidth(min: 250, ideal: 310, max: 440)
+            } detail: {
+                WorkbenchDetail(model: model)
+                    .toolbar { toolbar }
+            }
         }
         .textSelection(.enabled)
         .sheet(isPresented: $model.isShowingAddProject) {
@@ -32,13 +35,6 @@ struct WorkbenchView: View {
             RenameSpecificationSheet(model: model)
         }
         .background { RepositoryPresentationHost(workspace: model.repositories) }
-        .alert(item: $model.alert) { alert in
-            Alert(
-                title: Text(alert.title),
-                message: Text(alert.message),
-                dismissButton: .default(Text(alert.dismissTitle))
-            )
-        }
     }
 
     @ToolbarContentBuilder
@@ -62,6 +58,9 @@ struct WorkbenchView: View {
             .tint(model.isChatVisible ? .accentColor : nil)
             if let conversations = model.conversations {
                 AgentNotificationBell(workspace: conversations) { await model.openNotification($0) }
+            }
+            if let specification = model.selectedSpecification, let settings = model.conversations?.agentSettings {
+                EditingActivityButton(activity: settings.editingActivity(for: specification.id))
             }
             if let specification = model.selectedSpecification,
                specification.available,
@@ -186,11 +185,11 @@ private struct CatalogSidebar: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let failure = model.catalogFailure, model.visibleCatalog == nil {
                     ContentUnavailableView {
-                        Label("Projects Unavailable", systemImage: "exclamationmark.triangle")
+                        Label("Projects unavailable", systemImage: "exclamationmark.triangle")
                     } description: {
-                        Text(failure)
+                        InlineNotice(message: failure)
                     } actions: {
-                        Button("Try Again") { Task { await model.start() } }
+                        Button("Try again") { Task { await model.start() } }
                     }
                 } else if let catalog = model.visibleCatalog,
                           catalog.projects.isEmpty,

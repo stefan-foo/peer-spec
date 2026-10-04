@@ -5,28 +5,30 @@ struct AppSettingsView: View {
     @ObservedObject var model: WorkbenchViewModel
 
     var body: some View {
-        Group {
-            if let settings = model.conversations?.agentSettings {
-                ProviderSettingsView(settings: settings, model: model)
-            } else {
-                VStack(spacing: 20) {
-                    AppearanceSettingsView(preference: Binding(
-                        get: { model.appearancePreference },
-                        set: { model.savePreferences(appearance: $0) }
-                    ))
-                    .disabled(!model.preferencesLoaded || model.isSavingPreferences)
-                    Text(model.catalogFailure ?? "Agent settings are loading…")
-                        .foregroundStyle(.secondary)
+        VStack(spacing: 0) {
+            WorkbenchFailureBanner(model: model)
+            Group {
+                if let settings = model.conversations?.agentSettings {
+                    ProviderSettingsView(settings: settings, model: model)
+                } else {
+                    VStack(spacing: 20) {
+                        AppearanceSettingsView(preference: Binding(
+                            get: { model.appearancePreference },
+                            set: { model.savePreferences(appearance: $0) }
+                        ))
+                        .disabled(!model.preferencesLoaded || model.isSavingPreferences)
+                        if let failure = model.catalogFailure {
+                            InlineNotice(message: failure)
+                        } else {
+                            Text("Agent settings are loading…").foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding()
+                    .frame(width: 720, height: 480)
                 }
-                .padding()
-                .frame(width: 720, height: 480)
             }
         }
         .textSelection(.enabled)
-        .alert(item: $model.alert) { alert in
-            Alert(title: Text(alert.title), message: Text(alert.message),
-                  dismissButton: .default(Text(alert.dismissTitle)))
-        }
     }
 }
 
@@ -39,6 +41,7 @@ struct ProviderSettingsView: View {
     @State private var section: Section = .appearance
     @State private var isSaving = false
     @State private var showsSavedConfirmation = false
+    @State private var editingOptionsDraft: EditingOptions?
 
     /// Identifies the independently browsable groups in provider settings.
     private enum Section: String, CaseIterable {
@@ -64,6 +67,15 @@ struct ProviderSettingsView: View {
             case .agentEdits: "pencil.and.outline"
             case .storage: "internaldrive"
             }
+        }
+    }
+
+    private var canSaveSection: Bool {
+        switch section {
+        case .agentEdits: editingOptionsDraft != nil && !settings.isSavingEditPreferences
+        case .diagramRepair: settings.canSaveDiagramRepairSettings
+        case .inlineChat: settings.canSaveProviderSettings
+        default: false
         }
     }
 
@@ -94,8 +106,7 @@ struct ProviderSettingsView: View {
                         Text(section.rawValue).font(.title3.weight(.semibold))
                         sectionContent
                         if let failure = settings.failure {
-                            Label(failure, systemImage: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red).textSelection(.enabled)
+                            InlineNotice(message: failure)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -103,7 +114,7 @@ struct ProviderSettingsView: View {
                 }
             }
             .disabled(isSaving)
-            if section == .inlineChat || section == .capabilities || section == .diagnostics || section == .diagramRepair {
+            if section == .inlineChat || section == .diagramRepair || section == .agentEdits {
                 Divider()
                 HStack {
                     Spacer()
@@ -121,6 +132,8 @@ struct ProviderSettingsView: View {
                         Task {
                             if section == .diagramRepair {
                                 showsSavedConfirmation = await settings.saveDiagramRepairSettings()
+                            } else if section == .agentEdits, let editingOptionsDraft {
+                                showsSavedConfirmation = await settings.saveEditingOptions(editingOptionsDraft)
                             } else {
                                 showsSavedConfirmation = await settings.saveProviderSettings()
                             }
@@ -129,13 +142,18 @@ struct ProviderSettingsView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(isSaving || (section == .diagramRepair ? !settings.canSaveDiagramRepairSettings : !settings.canSaveProviderSettings))
+                    .disabled(isSaving || !canSaveSection)
                     .accessibilityIdentifier("save-provider-settings")
                 }
                 .padding(16)
             }
         }
         .frame(width: 720, height: 480)
+        .onAppear { if editingOptionsDraft == nil { editingOptionsDraft = settings.editingOptions } }
+        .onChange(of: settings.editingOptions) { previous, current in
+            if editingOptionsDraft == nil || editingOptionsDraft == previous { editingOptionsDraft = current }
+        }
+        .onChange(of: editingOptionsDraft) { _, _ in showsSavedConfirmation = false }
         .onChange(of: section) { _, _ in showsSavedConfirmation = false }
         .onChange(of: [settings.defaultModelID, settings.defaultReasoningEffort,
                        settings.diagramRepairModelID, settings.diagramRepairReasoningEffort,
@@ -159,6 +177,20 @@ struct ProviderSettingsView: View {
                 StorageSettingsView(workbench: workbench)
             }
         case .agentEdits:
+            if let specification = model.selectedSpecification {
+                SpecificationAgentModeSettings(activity: settings.editingActivity(for: specification.id),
+                                               optionsDraft: $editingOptionsDraft, models: settings.setup?.models ?? [],
+                                               isSavingDefaults: settings.isSavingEditPreferences)
+                Divider()
+            } else if let options = editingOptionsDraft {
+                Text("Select a specification to choose its agent mode.").font(.callout).foregroundStyle(.secondary)
+                EditingOptionsForm(options: options, models: settings.setup?.models ?? [], isAppSettings: true,
+                                   selectedMode: .parallelSessions) { value in
+                    if let value { editingOptionsDraft = value }
+                }
+                .disabled(settings.isSavingEditPreferences)
+                Divider()
+            }
             HStack(spacing: 8) {
                 Toggle("Auto-approve agent changes", isOn: Binding(
                     get: { settings.automaticallyApplyEdits },
@@ -167,11 +199,10 @@ struct ProviderSettingsView: View {
                 .toggleStyle(.switch)
                 .disabled(!settings.editPreferencesLoaded || settings.isSavingEditPreferences)
                 .accessibilityIdentifier("automatic-agent-edits")
-                InfoHelp("Automatic agent edits help", details: "Agent requests apply completed edits to existing specification files without an Accept step. The choice is saved immediately as the default for new requests. Each session can choose its own approval beside the model selector. Ask stays read-only. Changed target files stop automatic application with a visible error; source history and recovery evidence are retained.")
+                InfoHelp("Automatic agent edits help", details: "Agent requests apply completed edits to existing specification files without an Accept step. This toggle saves immediately as the default for new requests. Each session can choose its own approval beside the model selector. Ask stays read-only. Changed target files require review unless the request separately opted into clean merging or bounded reconciliation; source history and recovery evidence are retained.")
             }
             if let failure = settings.editPreferencesFailure {
-                Label(failure, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red).textSelection(.enabled)
+                InlineNotice(message: failure)
             }
         case .appearance:
             AppearanceSettingsView(preference: Binding(
@@ -199,7 +230,7 @@ struct ProviderSettingsView: View {
             .accessibilityIdentifier("inline-discussion-tab-layout")
             Divider()
             if let models = settings.setup?.models, !models.isEmpty {
-                Picker("Default model", selection: Binding(
+                SettingsPicker("Default model", selection: Binding(
                     get: { settings.defaultModelID }, set: { settings.selectDefaultModel($0) }
                 )) {
                     ForEach(models, id: \.id) { model in
@@ -207,7 +238,7 @@ struct ProviderSettingsView: View {
                     }
                 }
                 .accessibilityIdentifier("default-codex-model")
-                Picker("Default reasoning", selection: $settings.defaultReasoningEffort) {
+                SettingsPicker("Default reasoning", selection: $settings.defaultReasoningEffort) {
                     ForEach(settings.defaultSupportedEfforts, id: \.self) { effort in
                         Text(effort.capitalized).tag(effort)
                     }
@@ -226,14 +257,20 @@ struct ProviderSettingsView: View {
                 .font(.caption).foregroundStyle(.secondary)
         case .capabilities:
             capabilityToggle("MCP servers", description: "Use servers configured directly in Codex.",
-                             systemImage: "server.rack", isOn: $settings.mcpServersEnabled)
+                             systemImage: "server.rack", isOn: Binding(get: { settings.mcpServersEnabled }, set: { value in
+                                 Task { await settings.saveProviderPreference(mcpServers: value) }
+                             }))
             Divider()
             capabilityToggle("Plugins", description: "Use installed plugins and their capabilities.",
-                             systemImage: "puzzlepiece.extension", isOn: $settings.pluginsEnabled)
+                             systemImage: "puzzlepiece.extension", isOn: Binding(get: { settings.pluginsEnabled }, set: { value in
+                                 Task { await settings.saveProviderPreference(plugins: value) }
+                             }))
             Divider()
             capabilityToggle("Skills", description: "Include the Codex skills catalog for this session.",
-                             systemImage: "wand.and.stars", isOn: $settings.skillsEnabled)
-            Text("Changes apply to new agent contexts. Running contexts keep their existing capabilities.")
+                             systemImage: "wand.and.stars", isOn: Binding(get: { settings.skillsEnabled }, set: { value in
+                                 Task { await settings.saveProviderPreference(skills: value) }
+                             }))
+            Text("Toggles save immediately and apply to new agent contexts. Running contexts keep their existing capabilities.")
                 .font(.caption).foregroundStyle(.secondary)
         case .prompts:
             Text("Customize the instructions sent with comments for discussion, proposed changes, and steering.")
@@ -253,7 +290,7 @@ struct ProviderSettingsView: View {
                 Text("Fix failed Mermaid diagrams").font(.headline)
                 InfoHelp("Diagram repair help", details: "The Fix diagram button creates a diagram discussion and asks Codex to propose a correction for review. It includes the rendering error and uses this model and reasoning choice. The source changes only after you accept a proposal.")
             }
-            Picker("Model", selection: Binding(
+            SettingsPicker("Model", selection: Binding(
                 get: { settings.diagramRepairModelID },
                 set: { settings.selectDiagramRepairModel($0) }
             )) {
@@ -267,7 +304,7 @@ struct ProviderSettingsView: View {
                 }
             }
             .accessibilityIdentifier("diagram-repair-model")
-            Picker("Reasoning", selection: $settings.diagramRepairReasoningEffort) {
+            SettingsPicker("Reasoning", selection: $settings.diagramRepairReasoningEffort) {
                 Text("Choose reasoning").tag("")
                 if !settings.diagramRepairReasoningEffort.isEmpty &&
                     !settings.diagramRepairEfforts.contains(settings.diagramRepairReasoningEffort) {
@@ -285,7 +322,9 @@ struct ProviderSettingsView: View {
         case .diagnostics:
             capabilityToggle("Debug diagnostics",
                              description: "Save startup logs and prompt copies for new runs. Off by default; existing diagnostic files are retained.",
-                             systemImage: "ladybug", isOn: $settings.debugDiagnostics)
+                             systemImage: "ladybug", isOn: Binding(get: { settings.debugDiagnostics }, set: { value in
+                                 Task { await settings.saveProviderPreference(diagnostics: value) }
+                             }))
                 .accessibilityIdentifier("debug-diagnostics")
         }
     }
@@ -305,7 +344,47 @@ struct ProviderSettingsView: View {
             }
             Spacer(minLength: 12)
             Toggle(title, isOn: isOn).labelsHidden().toggleStyle(.switch).help(description)
+                .disabled(settings.isConfiguring || settings.isDiscovering)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Presents one mode choice for the open specification and shared defaults for future submissions.
+private struct SpecificationAgentModeSettings: View {
+    @ObservedObject var activity: EditingActivityPresentation
+    @Binding var optionsDraft: EditingOptions?
+    let models: [AgentModel]
+    let isSavingDefaults: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let view = activity.snapshot {
+                SettingsPicker("Agent mode", selection: Binding(get: { view.selectedMode }, set: { activity.selectMode($0) }),
+                               helpTitle: "Agent mode help", helpDetails: "Applies to the open specification. Parallel lets sessions run independently; Sequential orders their edits; Single worker receives drafts explicitly sent with Submit work. Existing work keeps its submitted choices.") {
+                    Text("Parallel").tag(EditingMode.parallelSessions)
+                    Text("Sequential").tag(EditingMode.sequentialSessions)
+                    Text("Single worker").tag(EditingMode.singleWorker)
+                }
+                .disabled(activity.isSaving)
+                .accessibilityIdentifier("spec-editing-mode")
+                if view.selectedMode != view.effectiveMode {
+                    Text("Current: \(view.effectiveMode.label). Existing work will finish before switching.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let failure = activity.failure { InlineNotice(message: failure) }
+                if let options = optionsDraft {
+                    Divider()
+                    EditingOptionsForm(options: options, models: models, isAppSettings: true,
+                                       selectedMode: view.selectedMode) { value in
+                        if let value { optionsDraft = value }
+                    }
+                    .disabled(isSavingDefaults)
+                }
+            } else {
+                ProgressView()
+            }
+        }
+        .task { await activity.refresh() }
     }
 }

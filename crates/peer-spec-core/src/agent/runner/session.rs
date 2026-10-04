@@ -666,11 +666,13 @@ impl TurnSession {
                 let guard = state
                     .lock()
                     .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-                crate::conversations::adopt_provider_title(
-                    &guard.store.connection,
-                    &run.conversation_id,
-                    name,
-                )?;
+                if continuity::owns_discussion(&guard.store.connection, run)? {
+                    crate::conversations::adopt_provider_title(
+                        &guard.store.connection,
+                        &run.conversation_id,
+                        name,
+                    )?;
+                }
             }
             return Ok(());
         }
@@ -875,6 +877,14 @@ impl TurnSession {
         run: &mut AgentRun,
         item: &Value,
     ) -> Result<(), WorkbenchError> {
+        if item["type"] == "contextCompaction" {
+            let guard = state
+                .lock()
+                .map_err(|_| unavailable("Workbench storage unavailable."))?;
+            if !continuity::owns_discussion(&guard.store.connection, run)? {
+                guard.store.connection.execute("INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,'Provider compacted context')",rusqlite::params![run.specification_id,run.run_id])?;
+            }
+        }
         if item["type"] != "agentMessage" {
             return Ok(());
         }

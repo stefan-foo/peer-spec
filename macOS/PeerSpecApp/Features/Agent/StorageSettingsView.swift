@@ -122,8 +122,7 @@ struct StorageSettingsView: View {
                     .accessibilityIdentifier("storage-cleanup-completion")
             }
             if let failure = storage.failure {
-                Label(failure, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red).textSelection(.enabled)
+                InlineNotice(message: failure)
                     .accessibilityIdentifier("storage-failure")
             }
         }

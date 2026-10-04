@@ -1,0 +1,390 @@
+//! Typed native commands for independently configured specification editing activity.
+use crate::agent::AgentRun;
+use crate::{Workbench, WorkbenchError, dispatch};
+use peer_spec_core::{Cancellation, agent::scheduling as core};
+
+/// Saved specification execution selection; changes activate after existing work settles.
+#[derive(uniffi::Enum)]
+pub enum EditingMode {
+    ParallelSessions,
+    SequentialSessions,
+    SingleWorker,
+}
+impl From<EditingMode> for core::EditingMode {
+    fn from(value: EditingMode) -> Self {
+        match value {
+            EditingMode::ParallelSessions => Self::ParallelSessions,
+            EditingMode::SequentialSessions => Self::SequentialSessions,
+            EditingMode::SingleWorker => Self::SingleWorker,
+        }
+    }
+}
+impl From<core::EditingMode> for EditingMode {
+    fn from(value: core::EditingMode) -> Self {
+        match value {
+            core::EditingMode::ParallelSessions => Self::ParallelSessions,
+            core::EditingMode::SequentialSessions => Self::SequentialSessions,
+            core::EditingMode::SingleWorker => Self::SingleWorker,
+        }
+    }
+}
+/// Additional captured conflict authority, independent of automatic approval.
+#[derive(uniffi::Enum)]
+pub enum ConflictPolicy {
+    CurrentBehavior,
+    CleanMerge,
+    ReconcileOverlap,
+}
+impl From<ConflictPolicy> for core::ConflictPolicy {
+    fn from(value: ConflictPolicy) -> Self {
+        match value {
+            ConflictPolicy::CurrentBehavior => Self::CurrentBehavior,
+            ConflictPolicy::CleanMerge => Self::CleanMerge,
+            ConflictPolicy::ReconcileOverlap => Self::ReconcileOverlap,
+        }
+    }
+}
+impl From<core::ConflictPolicy> for ConflictPolicy {
+    fn from(value: core::ConflictPolicy) -> Self {
+        match value {
+            core::ConflictPolicy::CurrentBehavior => Self::CurrentBehavior,
+            core::ConflictPolicy::CleanMerge => Self::CleanMerge,
+            core::ConflictPolicy::ReconcileOverlap => Self::ReconcileOverlap,
+        }
+    }
+}
+/// Durable job/source outcome; terminal provider state alone does not imply application.
+#[derive(uniffi::Enum)]
+pub enum EditingJobState {
+    Queued,
+    Running,
+    WaitingForReview,
+    Applied,
+    AlreadySatisfied,
+    NoChanges,
+    Failed,
+    Cancelled,
+    Rejected,
+    RecoveryRequired,
+    NeedsResubmission,
+    Skipped,
+    NeedsClarification,
+}
+impl From<EditingJobState> for core::EditingJobState {
+    fn from(value: EditingJobState) -> Self {
+        match value {
+            EditingJobState::Queued => Self::Queued,
+            EditingJobState::Running => Self::Running,
+            EditingJobState::WaitingForReview => Self::WaitingForReview,
+            EditingJobState::Applied => Self::Applied,
+            EditingJobState::AlreadySatisfied => Self::AlreadySatisfied,
+            EditingJobState::NoChanges => Self::NoChanges,
+            EditingJobState::Failed => Self::Failed,
+            EditingJobState::Cancelled => Self::Cancelled,
+            EditingJobState::Rejected => Self::Rejected,
+            EditingJobState::RecoveryRequired => Self::RecoveryRequired,
+            EditingJobState::NeedsResubmission => Self::NeedsResubmission,
+            EditingJobState::Skipped => Self::Skipped,
+            EditingJobState::NeedsClarification => Self::NeedsClarification,
+        }
+    }
+}
+impl From<core::EditingJobState> for EditingJobState {
+    fn from(value: core::EditingJobState) -> Self {
+        match value {
+            core::EditingJobState::Queued => Self::Queued,
+            core::EditingJobState::Running => Self::Running,
+            core::EditingJobState::WaitingForReview => Self::WaitingForReview,
+            core::EditingJobState::Applied => Self::Applied,
+            core::EditingJobState::AlreadySatisfied => Self::AlreadySatisfied,
+            core::EditingJobState::NoChanges => Self::NoChanges,
+            core::EditingJobState::Failed => Self::Failed,
+            core::EditingJobState::Cancelled => Self::Cancelled,
+            core::EditingJobState::Rejected => Self::Rejected,
+            core::EditingJobState::RecoveryRequired => Self::RecoveryRequired,
+            core::EditingJobState::NeedsResubmission => Self::NeedsResubmission,
+            core::EditingJobState::Skipped => Self::Skipped,
+            core::EditingJobState::NeedsClarification => Self::NeedsClarification,
+        }
+    }
+}
+/// Defaults/overrides for subsequent submissions; existing jobs retain their captured settings.
+#[derive(uniffi::Record)]
+pub struct EditingOptions {
+    pub default_mode: EditingMode,
+    pub conflict_policy: ConflictPolicy,
+    pub fresh_context: bool,
+    pub worker_model: Option<String>,
+    pub worker_reasoning: Option<String>,
+    pub idle_context_minutes: Option<u32>,
+}
+impl From<EditingOptions> for core::EditingOptions {
+    fn from(v: EditingOptions) -> Self {
+        Self {
+            default_mode: v.default_mode.into(),
+            conflict_policy: v.conflict_policy.into(),
+            fresh_context: v.fresh_context,
+            worker_model: v.worker_model,
+            worker_reasoning: v.worker_reasoning,
+            idle_context_minutes: v.idle_context_minutes,
+        }
+    }
+}
+impl From<core::EditingOptions> for EditingOptions {
+    fn from(v: core::EditingOptions) -> Self {
+        Self {
+            default_mode: v.default_mode.into(),
+            conflict_policy: v.conflict_policy.into(),
+            fresh_context: v.fresh_context,
+            worker_model: v.worker_model,
+            worker_reasoning: v.worker_reasoning,
+            idle_context_minutes: v.idle_context_minutes,
+        }
+    }
+}
+/// Origin-bound instruction and inspectable provider/source evidence.
+#[derive(uniffi::Record)]
+pub struct EditingJob {
+    pub job_id: String,
+    pub conversation_id: String,
+    pub instruction: String,
+    /// Durable admission time; absent when an older request's triggering discussion was deleted.
+    pub submitted_at: Option<String>,
+    /// Immutable admission order, independent of mutable execution order.
+    pub submission_order: i64,
+    pub mode: EditingMode,
+    pub version: i64,
+    pub state: EditingJobState,
+    pub requires_job_id: Option<String>,
+    pub diagnostic: Option<String>,
+    pub run: AgentRun,
+    pub proposal_id: Option<String>,
+}
+impl From<core::EditingJob> for EditingJob {
+    fn from(v: core::EditingJob) -> Self {
+        Self {
+            job_id: v.job_id,
+            conversation_id: v.conversation_id,
+            instruction: v.instruction,
+            submitted_at: v.submitted_at,
+            submission_order: v.submission_order,
+            mode: v.mode.into(),
+            version: v.version,
+            state: v.state.into(),
+            requires_job_id: v.requires_job_id,
+            diagnostic: v.diagnostic,
+            run: v.run.into(),
+            proposal_id: v.proposal_id,
+        }
+    }
+}
+/// Read-only activity snapshot; reading it never dispatches work.
+#[derive(uniffi::Record)]
+pub struct EditingActivity {
+    pub specification_id: String,
+    pub effective_mode: EditingMode,
+    pub selected_mode: EditingMode,
+    pub generation: i64,
+    pub revision: i64,
+    pub paused: bool,
+    pub reason: Option<String>,
+    pub mode_change_pending: bool,
+    pub options: EditingOptions,
+    pub uses_app_default: bool,
+    pub jobs: Vec<EditingJob>,
+    pub context_events: Vec<String>,
+    pub next_context_action: Option<String>,
+}
+impl From<core::EditingActivity> for EditingActivity {
+    fn from(v: core::EditingActivity) -> Self {
+        Self {
+            specification_id: v.specification_id,
+            effective_mode: v.effective_mode.into(),
+            selected_mode: v.selected_mode.into(),
+            generation: v.generation,
+            revision: v.revision,
+            paused: v.paused,
+            reason: v.reason,
+            mode_change_pending: v.mode_change_pending,
+            options: v.options.into(),
+            uses_app_default: v.uses_app_default,
+            jobs: v.jobs.into_iter().map(Into::into).collect(),
+            context_events: v.context_events,
+            next_context_action: v.next_context_action,
+        }
+    }
+}
+#[uniffi::export]
+impl Workbench {
+    pub async fn editing_options(&self) -> Result<EditingOptions, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(
+            dispatch(Cancellation::new(), move |_| Ok(inner.editing_options()?))?
+                .await?
+                .into(),
+        )
+    }
+    pub async fn save_editing_options(
+        &self,
+        options: EditingOptions,
+    ) -> Result<(), WorkbenchError> {
+        let inner = self.inner.clone();
+        dispatch(Cancellation::new(), move |_| {
+            Ok(inner.save_editing_options(options.into())?)
+        })?
+        .await
+    }
+    pub async fn save_specification_editing_options(
+        &self,
+        specification_id: String,
+        options: Option<EditingOptions>,
+        revision: i64,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(dispatch(Cancellation::new(), move |_| {
+            Ok(inner.save_specification_editing_options(
+                &specification_id,
+                options.map(Into::into),
+                revision,
+            )?)
+        })?
+        .await?
+        .into())
+    }
+    /// Reads queue freshness without reconstructing history or changing scheduling state.
+    pub async fn editing_queue_revision(
+        &self,
+        specification_id: String,
+    ) -> Result<i64, WorkbenchError> {
+        let inner = self.inner.clone();
+        dispatch(Cancellation::new(), move |_| {
+            Ok(inner.editing_queue_revision(&specification_id)?)
+        })?
+        .await
+    }
+    pub async fn editing_activity(
+        &self,
+        specification_id: String,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(dispatch(Cancellation::new(), move |_| {
+            Ok(inner.editing_activity(&specification_id)?)
+        })?
+        .await?
+        .into())
+    }
+    pub async fn select_editing_mode(
+        &self,
+        specification_id: String,
+        mode: EditingMode,
+        revision: i64,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(dispatch(Cancellation::new(), move |_| {
+            Ok(inner.select_editing_mode(&specification_id, mode.into(), revision)?)
+        })?
+        .await?
+        .into())
+    }
+    pub async fn pause_editing_queue(
+        &self,
+        specification_id: String,
+        revision: i64,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(dispatch(Cancellation::new(), move |_| {
+            Ok(inner.pause_editing_queue(&specification_id, revision)?)
+        })?
+        .await?
+        .into())
+    }
+    pub async fn resume_editing_queue(
+        &self,
+        specification_id: String,
+        revision: i64,
+        continue_after_failure: bool,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(dispatch(Cancellation::new(), move |_| {
+            Ok(inner.resume_editing_queue(&specification_id, revision, continue_after_failure)?)
+        })?
+        .await?
+        .into())
+    }
+    pub async fn reorder_editing_queue(
+        &self,
+        specification_id: String,
+        revision: i64,
+        job_ids: Vec<String>,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(dispatch(Cancellation::new(), move |_| {
+            Ok(inner.reorder_editing_queue(&specification_id, revision, job_ids)?)
+        })?
+        .await?
+        .into())
+    }
+    pub async fn cancel_queued_edit(
+        &self,
+        job_id: String,
+        version: i64,
+    ) -> Result<(), WorkbenchError> {
+        let inner = self.inner.clone();
+        dispatch(Cancellation::new(), move |_| {
+            Ok(inner.cancel_queued_edit(&job_id, version)?)
+        })?
+        .await
+    }
+    /// Explicitly starts one eligible Sequential request in parallel, retaining its captured input.
+    /// Stale versions, dependencies, pending mode changes and provider/source limits remain checked.
+    pub async fn run_queued_edit_now(
+        &self,
+        job_id: String,
+        version: i64,
+    ) -> Result<AgentRun, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(dispatch(Cancellation::new(), move |_| {
+            Ok(inner.run_queued_edit_now(&job_id, version)?)
+        })?
+        .await?
+        .into())
+    }
+    /// Schedules a context action for the next explicit submission; no provider starts here.
+    pub async fn next_worker_context(
+        &self,
+        specification_id: String,
+        revision: i64,
+        compact: bool,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(dispatch(Cancellation::new(), move |_| {
+            Ok(inner.next_worker_context(&specification_id, revision, compact)?)
+        })?
+        .await?
+        .into())
+    }
+    /// Supersedes waiting input atomically and preserves its attribution and original version.
+    pub async fn revise_queued_edit(
+        &self,
+        job_id: String,
+        version: i64,
+        queue_revision: i64,
+        new_id: String,
+        instruction: String,
+        requires: Option<String>,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(dispatch(Cancellation::new(), move |_| {
+            Ok(inner.revise_queued_edit(
+                &job_id,
+                version,
+                queue_revision,
+                &new_id,
+                &instruction,
+                requires.as_deref(),
+            )?)
+        })?
+        .await?
+        .into())
+    }
+}

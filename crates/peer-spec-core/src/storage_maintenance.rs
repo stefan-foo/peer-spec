@@ -122,13 +122,16 @@ impl Workbench {
         let mut removed_items = 0;
         for candidate in candidates {
             cancellation.check()?;
-            // Inventory retains every run lease until deletion is finished. The writer transaction
-            // prevents a new admission or proposal publication from crossing this checked boundary.
-            remove_directory(&candidate.path).map_err(|error| {
+            // Recheck each run under its lease. The writer transaction prevents new admissions
+            // and publications; retaining only this run's lease bounds open descriptors.
+            let removed = candidate.remove_if_idle(&state.store).map_err(|error| {
                 WorkbenchError::Storage(format!(
                     "Cleanup stopped after removing {removed_items} items ({removed_bytes} bytes): {error}. Refresh storage and retry; saved history is retained."
                 ))
             })?;
+            if !removed {
+                continue;
+            }
             removed_bytes += candidate.bytes;
             removed_items += 1;
         }
@@ -142,11 +145,28 @@ impl Workbench {
     }
 }
 
-/// A removable directory remains owned through the OS lease until the candidate is dropped.
+/// A point-in-time cleanup candidate; run eligibility is rechecked under its lease before removal.
 struct Candidate {
     path: PathBuf,
     bytes: u64,
-    _run_lease: Option<crate::agent::RunLease>,
+    run_id: Option<String>,
+}
+
+impl Candidate {
+    /// Requires the storage writer transaction; temporary-file candidates also require its lease.
+    /// A run that acquired a live owner after inventory is skipped; its lease spans removal.
+    fn remove_if_idle(&self, store: &Store) -> Result<bool, WorkbenchError> {
+        let _run_lease = if let Some(id) = &self.run_id {
+            let Some(lease) = removable_run_lease(store, id)? else {
+                return Ok(false);
+            };
+            Some(lease)
+        } else {
+            None
+        };
+        remove_directory(&self.path)?;
+        Ok(true)
+    }
 }
 
 fn inventory(
@@ -205,13 +225,13 @@ fn inventory(
                     }
                     _ => None,
                 };
-                if let Some(lease) = lease {
+                if lease.is_some() {
                     row.reclaimable_bytes += bytes;
                     row.removable_items += 1;
                     candidates.push(Candidate {
                         path: run_path,
                         bytes,
-                        _run_lease: Some(lease),
+                        run_id: id.to_str().map(str::to_owned),
                     });
                 } else {
                     row.retained_items += 1;
@@ -227,7 +247,7 @@ fn inventory(
                 candidates.push(Candidate {
                     path,
                     bytes,
-                    _run_lease: None,
+                    run_id: None,
                 });
             } else {
                 row.retained_items += 1;
