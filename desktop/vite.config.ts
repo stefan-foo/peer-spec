@@ -1,8 +1,9 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
-// The Tauri host loads `dist/` as packaged assets in release builds. The development server is
-// used only by debug builds (`devUrl` in crates/peer-spec-desktop/tauri.conf.json) and listens on
+// The Tauri host loads `dist/` as packaged assets when built with `tauri/custom-protocol`. The
+// development server is used only by builds without it
+// (`devUrl` in crates/peer-spec-desktop/tauri.conf.json) and listens on
 // the loopback interface only.
 export default defineConfig({
   plugins: [react()],

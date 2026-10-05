@@ -37,13 +37,18 @@ shipped = [
     "Unicode-3.0",
     "Zlib",
 ]
-# Additional permissive licences allowed only for build-only components.
+# Additional permissive licences allowed only for build-only components. bzip2-1.0.6 and
+# CDLA-Permissive-2.0 (D34) are reached only through cef-dll-sys's build-dependency download-cef;
+# cargo-deny cannot express a class, so deny.toml scopes them to exact crate versions through
+# the `[[build-only-license-exception]]` entries below.
 build-only-extra = [
     "0BSD",
     "BlueOak-1.0.0",
     "CC-BY-4.0",
+    "CDLA-Permissive-2.0",
     "Python-2.0",
     "Unlicense",
+    "bzip2-1.0.6",
 ]
 # Licences that always fail, whatever the class. Listed so a failure names the reason.
 rejected = [
@@ -68,6 +73,21 @@ ecosystem = "cargo"
 names = ["uniffi", "uniffi_bindgen", "uniffi_core", "uniffi_internal_macros", "uniffi_macros", "uniffi_meta", "uniffi_pipeline", "uniffi_udl"]
 license = "MPL-2.0"
 replaceable-by = "Retiring the native app removes UniFFI."
+
+# Per-crate licence exceptions for build-only crates (D34). cargo-deny has no build-only class, so
+# deny.toml admits each licence for the exact crate version only; `consistency` requires deny.toml's
+# exceptions to equal the weak-copyleft cargo exceptions plus these.
+[[build-only-license-exception]]
+crate = "libbz2-rs-sys@0.2.5"
+license = "bzip2-1.0.6"
+reason = "Reached only through cef-dll-sys's build-dependency download-cef; never shipped."
+approval = "user, D34, 2026-10-05"
+
+[[build-only-license-exception]]
+crate = "webpki-roots@1.0.9"
+license = "CDLA-Permissive-2.0"
+reason = "Reached only through cef-dll-sys's build-dependency download-cef; never shipped."
+approval = "user, D34, 2026-10-05"
 
 [[weak-copyleft-exception]]
 ecosystem = "renderer"

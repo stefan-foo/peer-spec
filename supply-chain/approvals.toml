@@ -1,11 +1,12 @@
 # Dependency approval record (SPEC-008 ADR-005, REQ-059.1, decision D27).
 #
-# Every dependency added from SPEC-008 on is listed here before it is installed: what it is, its
-# class (supply-chain/policy.toml), its exact version and licence, and why it passes the gate.
+# The direct dependencies added from SPEC-008 on, and notable transitive ones, are listed here
+# before they are installed: what it is, its class (supply-chain/policy.toml), its exact version and licence, and why it passes the gate.
 # Dependencies licensed MIT, Apache-2.0, BSD-2/3-Clause, ISC or Zlib that pass the gate and are
 # actively maintained have the user's standing approval (D27, 2026-10-05); any other licence needs
 # the user's explicit approval, recorded in `approval`.
-# Crates locked before SPEC-008 are recorded in vendor/rust-license-inventory.tsv.
+# Crates locked before SPEC-008 are recorded in vendor/rust-license-inventory.tsv. A superseded
+# version's entry is removed when its replacement is recorded (git history keeps it).
 
 [[dependency]]
 name = "cargo-deny"
@@ -39,17 +40,6 @@ approval = "D27 standing approval, 2026-10-05"
 # approval = "D27 standing approval, <date>" or "user, <date>"
 
 [[dependency]]
-name = "@tauri-apps/api"
-ecosystem = "npm"
-version = "2.12.1"
-class = "shipped"
-license = "Apache-2.0 OR MIT"
-source = "registry.npmjs.org, desktop/package-lock.json"
-maintenance = "Tauri project (CrabNebula/Tauri Programme); official Tauri 2 JavaScript API"
-purpose = "IPC calls from desktop/src/ipc/ to the host (T2.1)"
-approval = "D27 standing approval, 2026-10-05"
-
-[[dependency]]
 name = "react"
 ecosystem = "npm"
 version = "19.3.0"
@@ -72,17 +62,6 @@ purpose = "Renders the interface into the window (T2.1)"
 approval = "D27 standing approval, 2026-10-05"
 
 [[dependency]]
-name = "@tauri-apps/cli"
-ecosystem = "npm"
-version = "2.12.1"
-class = "build-only"
-license = "Apache-2.0 OR MIT"
-source = "registry.npmjs.org, desktop/package-lock.json"
-maintenance = "Tauri project; official Tauri 2 build and bundling CLI"
-purpose = "Builds and packages the desktop app; generated the app icons (T2.1)"
-approval = "D27 standing approval, 2026-10-05"
-
-[[dependency]]
 name = "typescript"
 ecosystem = "npm"
 version = "6.0.3"
@@ -91,28 +70,6 @@ license = "Apache-2.0"
 source = "registry.npmjs.org, desktop/package-lock.json"
 maintenance = "Microsoft; 6.0 is the latest line supported by typescript-eslint (7.x has no JavaScript API yet)"
 purpose = "Strict type checking of desktop/ (T2.1)"
-approval = "D27 standing approval, 2026-10-05"
-
-[[dependency]]
-name = "vite"
-ecosystem = "npm"
-version = "7.3.6"
-class = "build-only"
-license = "MIT"
-source = "registry.npmjs.org, desktop/package-lock.json"
-maintenance = "Vite team; widely used bundler. 7.x because Vite 8 depends on lightningcss (MPL-2.0), outside the standing approval"
-purpose = "Development server and production bundle of desktop/ (T2.1)"
-approval = "D27 standing approval, 2026-10-05"
-
-[[dependency]]
-name = "@vitejs/plugin-react"
-ecosystem = "npm"
-version = "5.2.0"
-class = "build-only"
-license = "MIT"
-source = "registry.npmjs.org, desktop/package-lock.json"
-maintenance = "Vite team; the official React plugin (6.x requires Vite 8)"
-purpose = "JSX transform and fast refresh (T2.1)"
 approval = "D27 standing approval, 2026-10-05"
 
 [[dependency]]
@@ -316,3 +273,35 @@ source = "registry.npmjs.org, desktop/package-lock.json"
 maintenance = "Vite team; the official React plugin for Vite 8"
 purpose = "JSX transform and fast refresh; supersedes 5.2.0"
 approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "cef"
+ecosystem = "cargo"
+version = "152.3.0+152.0.6"
+class = "shipped"
+license = "Apache-2.0 OR MIT"
+source = "crates.io, Cargo.lock"
+maintenance = "tauri-apps/cef-rs; Rust bindings of CEF used by tauri-runtime-cef, which pins it exactly"
+purpose = "CEF bindings of the Windows and Linux web engine (D29)"
+approval = "D27 standing approval; D29, 2026-10-05"
+
+[[dependency]]
+name = "download-cef"
+ecosystem = "cargo"
+version = "3.0.0"
+class = "build-only"
+license = "Apache-2.0 OR MIT"
+source = "crates.io, Cargo.lock; build-dependency of cef-dll-sys"
+maintenance = "tauri-apps/cef-rs; fetches the CEF distribution over the network at build time unless CEF_PATH names a tree prepared by tools/cef-fetch"
+purpose = "Build-time CEF download; replaced by tools/cef-fetch for pinned, hash-verified builds (D29). Brings libbz2-rs-sys (bzip2-1.0.6) and webpki-roots (CDLA-Permissive-2.0), allowed build-only by D34"
+approval = "D27 standing approval; D34, 2026-10-05"
+
+[[deny-exception]]
+id = "advisory RUSTSEC-2025-0057"
+reason = "fxhash is unmaintained (no vulnerability); shipped on Windows and Linux via selectors 0.24, kuchikiki, tauri-utils and tauri-runtime-cef. Re-check on every Tauri upgrade."
+approval = "user, D34, 2026-10-05"
+
+[[deny-exception]]
+id = "advisory RUSTSEC-2024-0370"
+reason = "proc-macro-error is unmaintained (no vulnerability); appears only in cargo-deny's merged multi-target graph via tauri-runtime-wry's tauri/gtk3 on the macOS path. The real Linux build uses GTK4 and does not contain it. Re-check on every Tauri upgrade."
+approval = "user, D34, 2026-10-05"
