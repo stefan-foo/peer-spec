@@ -200,7 +200,7 @@ fn located_skill_mentions_carry_byte_and_utf16_offsets() {
         located,
         vec![LocatedSkillMention {
             name: "review".into(),
-            path: a("/p/SKILL.md").into(),
+            path: a("/p/SKILL.md"),
             digest: digest.clone(),
             start_utf8: 5,
             end_utf8: 5 + bytes,

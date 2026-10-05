@@ -523,7 +523,10 @@
 ### T1.17 Provider and Git process ownership
 
 - [ ] Implemented
-- Status 2026-10-05 (merge `3d76e2c` of `9322288` and `1201baa`): partial. A platform `ProcessTree` replaces the process-group functions. On Windows each child is created suspended, assigned to a kill-on-close Job object, then resumed. Git, schema generation and the provider transport spawn through it. Writer-thread and join deadlines are not done.
+- Status 2026-10-05 (merge `3d76e2c` of `9322288` and `1201baa`): partial. A platform `ProcessTree` replaces the process-group functions. On Windows each child is created suspended, assigned to a kill-on-close Job object, then resumed. Git, schema generation and the provider transport spawn through it.
+- Status 2026-10-05 (bounded waits): stdin frames are written on a writer thread (`transport/process.rs`); a send waits at most 5 s, a run stop during the wait interrupts it, and after a failed or unfinished write every later send fails. Teardown closes stdin, waits 2 s, kills the tree, then waits at most 2 s for the child and the pipe threads; anything still running is detached, named on stderr and traced (`teardown_incomplete`). `AgentRuntime::drop` joins within 10 s and detaches the rest with a diagnostic; a detached worker keeps its own core reference, so the store and data-directory lock stay held until it exits.
+  - Tests (pass on Windows): `a_descendant_holding_stdout_ends_with_the_tree_and_teardown_is_bounded` (SCN-169 through `fake-codex`) and `a_provider_that_never_reads_stdin_does_not_block_stop_or_teardown`. Type-checked for `aarch64-apple-darwin`; not run on Linux or macOS.
+  - **Open:** Unix teardown sends no SIGTERM step and kills the group even when `try_wait` already reaped the leader ("no signal after reap"); Linux pidfd and subreaper (DR-11); a Git cancellation test through the same API; no dedicated test of the bounded drop.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -538,12 +541,13 @@
 ### T1.18 Portable fake provider and portable tests
 
 - [ ] Implemented
-- Status 2026-10-05 (merge `3d76e2c` of `9322288` and `1201baa`): partial.
-  - Done: the core builds and its tests run on Windows. Fixtures use `AccessMode`, so the `src/` boundary allowlist is empty.
-  - Windows test results: 356 unit tests pass, 1 fails and 119 are ignored; 63 integration tests pass and 10 are ignored.
-  - The one failure is `change_feed::tests::versioned_notices_skip_versions_already_published` (expects 4 publishes, gets 5). It is pure in-memory logic, so it probably fails on macOS too; to be checked.
-  - Ignored tests carry a one-line gate naming their task: T1.10, T1.18 (fake provider), T1.19, T1.4/T1.5, T1.14 and T1.23. The boundary check counts these gates (114).
-  - The portable fake provider is not done.
+- Status 2026-10-05 (merge `3d76e2c` of `9322288` and `1201baa`): partial. The core builds and its tests run on Windows; fixtures use `AccessMode`.
+- Status 2026-10-05 (fake provider): partial.
+  - `tools/fake-codex/main.rs` is a scripted JSONL app-server built as the `fake-codex` binary target of `peer-spec-core`, so `cargo test -p peer-spec-core` builds it beside the test binaries. `test_support::fake_provider` installs a copy next to a JSON script: rules per method, templated responses and errors, delays, stalls, file barriers, schema generation, a descendant holding stdout, never reading stdin. A `--lib`-only run does not build it; run `cargo build -p peer-spec-core --bin fake-codex` first.
+  - The provider shebang fakes (transport, stop, continuity, provider cache, refinement, session, session protocol, skill steering, skills) use it. `/bin/sleep` is `fake_provider::sleep_command`; `/usr/bin/git` and `/opt/homebrew/bin/python3` in the real-Codex tests resolve from `PATH`. The remaining `#!/bin/sh` files are never run as providers (Git filter scripts, executable-bit fixtures, the real-Codex wrapper).
+  - `test_support::git::command` gives fixtures an isolated Git (empty `HOME`, `GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL`, ambient `GIT_*` removed). `test_support::absolute` turns POSIX-absolute fixtures into `C:\…` paths on Windows. The FIFO step uses a platform fixture and is skipped on Windows, which has no FIFO.
+  - Windows results after merging `12b4c8c`: 502 unit tests pass, 0 fail, 34 ignored; 68 integration tests pass, 7 ignored. The boundary check counts 27 gates (53 before).
+  - **Open:** six scheduling tests are gated `fixture is inside a Git repo on Windows (T1.18)`. On this host the temp folder lies inside a Git repository (the user's home) and they fail; the cause was not isolated. Two repository tests are gated for the same host reason. Not run on Linux or macOS.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
