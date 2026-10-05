@@ -15,6 +15,15 @@ export function catalogView(
   return call("catalog_view", { sort, query, visibility });
 }
 
+/** `moved_manual_order`: the complete manual order after dragging a project to an insertion gap. */
+export function movedManualOrder(
+  sort: CatalogSort,
+  projectId: string,
+  destination: number,
+): Promise<string[]> {
+  return call("moved_manual_order", { sort, project_id: projectId, destination });
+}
+
 /** `presentation_preferences`: the saved presentation preferences. */
 export function presentationPreferences(): Promise<PresentationPreferences> {
   return call("presentation_preferences");

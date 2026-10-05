@@ -8,7 +8,12 @@ import type {
   ProjectSort,
   SpecificationSort,
 } from "../../generated/bindings";
-import { catalogView, presentationPreferences, updatePresentationPreferences } from "../../ipc/catalog";
+import {
+  catalogView,
+  movedManualOrder,
+  presentationPreferences,
+  updatePresentationPreferences,
+} from "../../ipc/catalog";
 import { describeFailure } from "../../ipc/host";
 import { catalogSortFrom, withProjectSort, withSpecificationSort } from "./catalogSort";
 
@@ -29,6 +34,8 @@ export interface CatalogModel {
   reload: () => void;
   saveProjectSort: (sort: ProjectSort) => Promise<void>;
   saveSpecificationSort: (sort: SpecificationSort) => Promise<void>;
+  /** Saves the manual order after dragging a project to insertion gap `gap` (core: `moved_manual_order`). */
+  moveProject: (projectId: string, gap: number) => Promise<void>;
 }
 
 /**
@@ -155,6 +162,17 @@ export function useCatalog(query: string): CatalogModel {
     [preferences, save],
   );
 
+  const moveProject = useCallback(
+    async (projectId: string, gap: number) => {
+      if (sort === undefined) {
+        return;
+      }
+      const order = await movedManualOrder(sort, projectId, gap);
+      await save((saved) => ({ ...saved, manual_project_order: order }));
+    },
+    [sort, save],
+  );
+
   return {
     preferences,
     preferencesFailure,
@@ -164,5 +182,6 @@ export function useCatalog(query: string): CatalogModel {
     reload,
     saveProjectSort,
     saveSpecificationSort,
+    moveProject,
   };
 }

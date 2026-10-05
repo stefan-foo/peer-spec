@@ -27,11 +27,13 @@ pub(crate) mod changes;
 pub(crate) mod content;
 pub(crate) mod documents;
 pub(crate) mod folders;
+pub(crate) mod locations;
 pub(crate) mod operations;
 pub(crate) mod preferences;
 pub(crate) mod projects;
 pub(crate) mod references;
 pub(crate) mod repositories;
+pub(crate) mod specifications;
 pub(crate) mod startup;
 pub(crate) mod storage;
 

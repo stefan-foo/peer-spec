@@ -1,0 +1,183 @@
+import { useEffect, useState } from "react";
+
+import { Button, InfoButton, InlineNotice } from "../../components";
+import type { CatalogSort, ProjectRow } from "../../generated/bindings";
+import { catalogView } from "../../ipc/catalog";
+import { describeFailure } from "../../ipc/host";
+import { projectSpecificationSelections, saveProjectSpecificationSelection } from "../../ipc/projects";
+import { ModalDialog } from "./ModalDialog";
+
+interface VisibleSpecificationsDialogProps {
+  project: ProjectRow;
+  /** The displayed catalog order, so the complete list has the order of the sidebar. */
+  sort: CatalogSort;
+  onSaved: () => void;
+  onClose: () => void;
+}
+
+/** One specification the dialog can show or hide, by project-relative path. */
+interface Choice {
+  path: string;
+  title: string;
+}
+
+type Draft =
+  | { kind: "loading" }
+  | { kind: "failed"; message: string }
+  | { kind: "ready"; choices: Choice[]; showAll: boolean; selected: ReadonlySet<string> };
+
+/**
+ * Visible specifications (the native sheet): which of a project's specifications the sidebar
+ * shows. All specifications is the default and also shows specifications found later; otherwise
+ * the chosen relative paths are saved, including paths that are missing for now, so a choice
+ * survives a branch change. Hidden specifications keep their source, drafts and history.
+ */
+export function VisibleSpecificationsDialog({
+  project,
+  sort,
+  onSaved,
+  onClose,
+}: VisibleSpecificationsDialogProps) {
+  const [draft, setDraft] = useState<Draft>({ kind: "loading" });
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    // The sidebar presentation omits hidden specifications, so the complete catalog lists them.
+    Promise.all([catalogView(sort, "", "Complete"), projectSpecificationSelections()]).then(
+      ([presentation, selections]) => {
+        if (!current) {
+          return;
+        }
+        const discovered = presentation.projects.find((candidate) => candidate.id === project.id);
+        const saved = selections.find((selection) => selection.project_id === project.id);
+        const choices: Choice[] = (discovered?.specifications ?? []).map((specification) => ({
+          path: specification.relative_path,
+          title: specification.title,
+        }));
+        // Saved paths that nothing matches now stay listed and selected, so they are not dropped.
+        for (const path of saved?.relative_paths ?? []) {
+          if (!choices.some((choice) => choice.path === path)) {
+            choices.push({ path, title: path });
+          }
+        }
+        setDraft({
+          kind: "ready",
+          choices,
+          showAll: saved === undefined,
+          selected: new Set(saved?.relative_paths ?? choices.map((choice) => choice.path)),
+        });
+      },
+      (error: unknown) => {
+        if (current) {
+          setDraft({ kind: "failed", message: describeFailure(error) });
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [project.id, sort]);
+
+  const save = async () => {
+    if (draft.kind !== "ready") {
+      return;
+    }
+    setSaving(true);
+    setFailure(null);
+    try {
+      await saveProjectSpecificationSelection(
+        project.id,
+        draft.showAll
+          ? null
+          : draft.choices.filter((choice) => draft.selected.has(choice.path)).map((choice) => choice.path),
+      );
+      onSaved();
+    } catch (error: unknown) {
+      setFailure(describeFailure(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ModalDialog
+      title="Visible specifications"
+      onCancel={onClose}
+      busy={saving}
+      className="add-project-dialog"
+    >
+      <form
+        className="dialog-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
+        <div className="dialog-subtitle">
+          <span className="dialog-subtitle-text" title={project.path}>
+            {project.label}
+          </span>
+          <InfoButton
+            title="About visible specifications"
+            details="Choose which specifications appear under this project in the sidebar. Hidden specifications keep their source, drafts and history. Your choices use relative paths and stay saved when branches change. Use All specifications to include newly discovered ones too."
+          />
+        </div>
+        {draft.kind === "loading" && <p className="dialog-note">Loading specifications…</p>}
+        {draft.kind === "failed" && <InlineNotice>{draft.message}</InlineNotice>}
+        {draft.kind === "ready" && (
+          <>
+            <label className="dialog-check">
+              <input
+                type="checkbox"
+                checked={draft.showAll}
+                disabled={saving}
+                onChange={(event) => {
+                  setDraft({ ...draft, showAll: event.target.checked });
+                }}
+              />
+              <span>All specifications</span>
+            </label>
+            <ul className="visibility-list" aria-label="Specifications">
+              {draft.choices.map((choice) => (
+                <li key={choice.path}>
+                  <label className="dialog-check">
+                    <input
+                      type="checkbox"
+                      checked={draft.showAll || draft.selected.has(choice.path)}
+                      disabled={draft.showAll || saving}
+                      onChange={(event) => {
+                        const selected = new Set(draft.selected);
+                        if (event.target.checked) {
+                          selected.add(choice.path);
+                        } else {
+                          selected.delete(choice.path);
+                        }
+                        setDraft({ ...draft, selected });
+                      }}
+                    />
+                    <span className="visibility-name">
+                      <span>{choice.title}</span>
+                      {choice.title !== choice.path && <span className="tree-secondary">{choice.path}</span>}
+                    </span>
+                  </label>
+                </li>
+              ))}
+              {draft.choices.length === 0 && <li className="location-empty">No specifications found.</li>}
+            </ul>
+          </>
+        )}
+        {failure !== null && <InlineNotice>{failure}</InlineNotice>}
+        <div className="dialog-actions">
+          <Button disabled={saving} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="prominent" disabled={saving || draft.kind !== "ready"} onClick={() => void save()}>
+            Save
+          </Button>
+        </div>
+      </form>
+    </ModalDialog>
+  );
+}
