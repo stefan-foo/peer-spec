@@ -1,6 +1,16 @@
-# Phase 2 research and implementation baseline
+# SPEC-009 research and implementation baseline
 
 Status: **Planning evidence, 2026-10-02.** No collaboration code, dependencies, network listener or benchmark was run. The user confirmed shared discussions, agent proposals, accepted changes and live presence, plus plugin-like activation/deactivation. Simultaneous text typing is outside this increment. [Design and reading order](design.md).
+
+## Cross-platform revision — 2026-10-05
+
+The user merged SPEC-002 and SPEC-003 into SPEC-009 and decided that LAN collaboration must work in both the native macOS app and the SPEC-008 Tauri app (requirements D1, D2). The evidence below dates from 2026-10-02 and assumed macOS-only peers. These parts are superseded:
+
+- **Transport and identity.** Network.framework and Keychain handles in Swift serve only the native app. Both apps embed the Rust core (SPEC-008 D1, ADR-001), so the core owns TLS, listeners and DNS-SD, and the core's platform module (SPEC-008 ADR-006) reaches each OS's credential store. This adds Rust dependencies for TLS, X.509 issuance and DNS-SD, which the 2026-10-02 plan avoided. P0 selects them under the SPEC-008 dependency gate (ADR-005); no candidate is approved yet.
+- **FFI dispatcher.** The two-worker UniFFI dispatcher noted below was replaced by SPEC-007's execution lanes and change feed (SPEC-008 ADR-002). The session runtime must still not hold those lanes with indefinite waits.
+- **Schema.** The schema 8 observation predates the SPEC-007 baseline (schema 11); use the current `SCHEMA_VERSION` at implementation.
+
+Open questions for P0: whether the native app and the Tauri app on macOS can share one Keychain identity (it depends on signing and access groups; otherwise REQ-074.5 requires re-enrollment), which credential store to use on Windows and on Linux sessions without a running Secret Service, and how each OS reports a firewall or permission denial distinctly from multicast absence.
 
 ## Recommendation
 
@@ -56,7 +66,7 @@ Sources were accessed on 2026-10-02. These are documented approaches, not perfor
 
 | Candidate | Evaluation | Decision for this plan |
 |---|---|---|
-| Native TLS 1.3 over TCP, separate control/object/presence connections | Reliable ordered bytes, available platform stack, no Rust TLS/runtime dependency by default. Separate paths avoid a bulk file blocking the command stream; TCP loss can still delay its own stream. | Selected baseline. Measure real Wi-Fi behavior before freezing the first interoperable release. |
+| TLS 1.3 over TCP, separate control/object/presence connections | Reliable ordered bytes. Separate paths avoid a bulk file blocking the command stream; TCP loss can still delay its own stream. The 2026-10-02 evaluation used the native platform stack to avoid a Rust TLS dependency; after D2 the core must own TLS for both apps. | Selected baseline, core-owned since 2026-10-05. Measure real Wi-Fi behavior before freezing the first interoperable release. |
 | QUIC streams/datagrams | Useful stream isolation and transient datagrams, but adds protocol/API/UDP deployment proof to a five-person LAN feature. It does not replace durability, authorization or convergence rules. | Deferred optimization if the baseline misses measured targets; not a second simultaneous implementation. |
 | WebSocket over TLS | Works for a browser/server product, but this app has native endpoints and needs no HTTP gateway. | No extra HTTP/WebSocket layer. |
 | WebRTC/Multipeer Connectivity | More signaling/topology or Apple-specific session behavior than the fixed host/LAN contract requires. | No dependency on these frameworks for session authority. |

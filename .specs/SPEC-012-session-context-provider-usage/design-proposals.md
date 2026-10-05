@@ -43,7 +43,7 @@ Direct source search found no handlers/types for `thread/tokenUsage/updated`, `a
 
 See [local protocol evidence](evidence/provider-protocol.md) for schema verification. The current public app-server documentation describes manual compaction progress through normal turn/item events, token notifications and account-limit reads; its latest surface must not substitute for checking the selected executable. [Official OpenAI documentation](https://developers.openai.com/codex/app-server).
 
-Keep existing [Rust/native ownership](../SPEC-001-local-macos-workbench/adrs/002-reusable-rust-core.md) and [per-specification editing authority](../SPEC-004-agent-editing-coordination/adrs/001-per-specification-editing-authority.md). Both files currently say Proposed while recording earlier user selections; this proposal does not promote their status. Immediate worker compaction adds a separate explicit operation alongside SPEC-004 Requirement 5; it does not reinterpret the deferred command as immediate.
+Keep existing [Rust/native ownership](../SPEC-001-local-macos-workbench/adrs/002-reusable-rust-core.md) and [per-specification editing authority](../SPEC-002-agent-editing-coordination/adrs/001-per-specification-editing-authority.md). Both files currently say Proposed while recording earlier user selections; this proposal does not promote their status. Immediate worker compaction adds a separate explicit operation alongside SPEC-004 Requirement 5; it does not reinterpret the deferred command as immediate.
 
 ## Recommended technical direction
 
