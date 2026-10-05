@@ -309,21 +309,15 @@ impl ProviderCache {
 
 /// Follows symbolic links: the identity is that of the file the provider process executes.
 fn file_stat(path: &Path) -> Result<FileStat, WorkbenchError> {
-    // A FIFO or device in place of the executable must not block the check.
-    let file = platform::open_guarded(
-        std::fs::OpenOptions::new().read(true),
-        path,
-        platform::OpenGuard::NonBlocking,
-    )?;
-    let metadata = file.metadata()?;
-    let index = platform::file_index(&file)?;
+    // Read without opening the file's data, so an execute-only executable is checked too.
+    let stat = platform::path_stat(path)?;
     Ok(FileStat {
         path: path.to_owned(),
-        device: index.device,
-        inode: index.file,
-        size: metadata.len(),
-        modified_ns: platform::modified_time(&metadata).as_nanoseconds(),
-        changed_ns: platform::status_changed_time(&file)?.as_nanoseconds(),
+        device: stat.index.device,
+        inode: stat.index.file,
+        size: stat.size,
+        modified_ns: stat.modified.as_nanoseconds(),
+        changed_ns: stat.changed.as_nanoseconds(),
     })
 }
 

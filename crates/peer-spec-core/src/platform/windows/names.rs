@@ -13,9 +13,12 @@
 use std::ffi::OsStr;
 use std::io;
 
-const RESERVED_DEVICES: [&str; 22] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+/// Device names Win32 path parsing maps to devices, in any case and with any extension. `COM0`
+/// and `LPT0` are reserved since Windows 11; `CONIN$` and `CONOUT$` name the console buffers.
+const RESERVED_DEVICES: [&str; 26] = [
+    "CON", "PRN", "AUX", "NUL", "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
+    "COM8", "COM9", "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    "CONIN$", "CONOUT$",
 ];
 
 /// Refuses a name that is not exactly one component of an existing entry.
@@ -95,7 +98,20 @@ mod tests {
     #[test]
     fn created_names_refuse_devices_trailing_dots_and_reserved_characters() {
         for name in [
-            "CON", "con.md", "Nul.txt", "COM1", "lpt9.log", "COM¹", "a.", "a ", "a?b", "a|b",
+            "CON",
+            "con.md",
+            "Nul.txt",
+            "COM1",
+            "lpt9.log",
+            "COM¹",
+            "a.",
+            "a ",
+            "a?b",
+            "a|b",
+            "COM0",
+            "lpt0.md",
+            "CONIN$",
+            "conout$.txt",
         ] {
             assert!(require_creatable(OsStr::new(name)).is_err(), "{name:?}");
         }

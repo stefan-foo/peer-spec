@@ -264,9 +264,7 @@ fn apply_prepared(
                 ..Observation::default()
             },
         )?;
-        if exchange.stage_name.contains('\0') {
-            return Err(WorkbenchError::InvalidInput("Invalid staging name.".into()));
-        }
+
         // The exclusive create refuses collisions with the private name.
         let mut stage =
             platform::create_new_child_file(&staging, exchange.stage_name.as_ref(), mode)?;
@@ -477,6 +475,9 @@ fn install(
         })?;
     platform::sync_directory(staging)?;
     platform::sync_directory(parent)?;
+    // The stage was created in the owner-only staging directory; once installed it takes the
+    // access of the folder it now belongs to.
+    platform::inherit_access(parent, name.as_ref())?;
     let installed = files::identity(&files::open_child(parent, name, false)?)?;
     journal.record(
         &operation.id,
@@ -593,13 +594,8 @@ fn exchange_names(
     staging: &File,
     stage: &str,
 ) -> Result<(), WorkbenchError> {
-    if source.contains('\0') {
-        return Err(WorkbenchError::InvalidInput("Invalid source name.".into()));
-    }
-    if stage.contains('\0') {
-        return Err(WorkbenchError::InvalidInput("Invalid stage name.".into()));
-    }
-    // Both single-component names are relative to held, verified directory descriptors.
+    // Both single-component names are relative to held, verified directory descriptors; the
+    // platform refuses a name with a NUL byte as invalid input.
     platform::exchange(parent, source.as_ref(), staging, stage.as_ref())?;
     Ok(())
 }
@@ -1023,6 +1019,15 @@ fn settle_observed(
             Settlement::Failed
         }
         Observed::Installed => {
+            if platform::SOURCE_REPLACEMENT == SourceReplacement::MoveAsideThenInstall {
+                // A crash between an install and its access step left the installed file with
+                // the staging directory's access.
+                let root = journal.root(&operation.specification_id)?;
+                for exchange in &operation.exchanges {
+                    let (parent, name) = parent(&root, &exchange.relative_path)?;
+                    platform::inherit_access(&parent, name.as_ref())?;
+                }
+            }
             journal.with_store(|store| finalize(store, proposal, operation, None))?;
             Settlement::Applied
         }

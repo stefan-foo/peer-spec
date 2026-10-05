@@ -48,22 +48,27 @@ pub(crate) use macos::{
 #[cfg(unix)]
 pub(crate) use unix::{
     ProcessTree, access_mode, create_child_directory, create_directory_with, create_file,
-    create_new_child_file, exit_signal, file_index, grants_group_or_other, is_executable,
+    create_new_child_file, exit_signal, grants_group_or_other, inherit_access, is_executable,
     link_count, modified_time, open_child, open_directory, open_directory_following, open_guarded,
-    open_refusal, read_directory, remove_child, set_access_mode, set_file_access_mode,
-    set_modified_time, status_changed_time, symlink, sync_directory, sync_directory_path,
-    unblock_child_exit_signal,
+    open_refusal, path_stat, read_directory, remove_child, set_access_mode, set_file_access_mode,
+    set_modified_time, symlink, sync_directory, sync_directory_path, unblock_child_exit_signal,
 };
 #[cfg(windows)]
 pub(crate) use windows::{
     HELD_DIRECTORY_RENAME, ProcessTree, SOURCE_REPLACEMENT, access_mode, create_child_directory,
-    create_directory_with, create_file, create_new_child_file, exchange, exit_signal, file_index,
-    filesystem_kind, grants_group_or_other, is_cloud_synced, is_executable, is_sharing_violation,
-    link_count, modified_time, object_identity, open_child, open_directory,
-    open_directory_following, open_guarded, open_refusal, read_directory, remove_child,
-    rename_no_replace, set_access_mode, set_file_access_mode, set_modified_time,
-    status_changed_time, symlink, sync_directory, sync_directory_path, unblock_child_exit_signal,
+    create_directory_with, create_file, create_new_child_file, exchange, exit_signal,
+    filesystem_kind, grants_group_or_other, inherit_access, is_cloud_synced, is_executable,
+    is_sharing_violation, link_count, modified_time, object_identity, open_child, open_directory,
+    open_directory_following, open_guarded, open_refusal, path_stat, read_directory, remove_child,
+    rename_no_replace, set_access_mode, set_file_access_mode, set_modified_time, symlink,
+    sync_directory, sync_directory_path, unblock_child_exit_signal,
 };
+
+/// The OS's index of an open file, for tests that compare file identities.
+#[cfg(all(test, unix))]
+pub(crate) use unix::file_index;
+#[cfg(all(test, windows))]
+pub(crate) use windows::file_index;
 
 /// Fixtures for unit tests that need OS-specific access modes, process checks or commands.
 #[cfg(all(test, unix))]
@@ -136,6 +141,18 @@ impl Timestamp {
     pub(crate) fn as_nanoseconds(self) -> i128 {
         i128::from(self.seconds) * 1_000_000_000 + i128::from(self.nanoseconds)
     }
+}
+
+/// The identity-relevant facts of a file read by path without opening its data
+/// ([`path_stat`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PathStat {
+    pub index: FileIndex,
+    pub size: u64,
+    /// When the contents last changed.
+    pub modified: Timestamp,
+    /// When the contents or metadata last changed (Unix `ctime`, Windows `ChangeTime`).
+    pub changed: Timestamp,
 }
 
 /// The OS's index of a file on its volume. Valid only while the file exists: it is reused after

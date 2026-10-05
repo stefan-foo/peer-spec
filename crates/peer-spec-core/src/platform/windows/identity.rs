@@ -1,6 +1,7 @@
 //! `windows-v1` durable identities from the opened handle (design §4.2, DR-14) and their
 //! admission: only local NTFS and ReFS volumes that support open-by-file-ID qualify.
 use crate::platform::windows::metadata::query;
+use crate::platform::windows::nt::zeroed_status_block;
 use crate::platform::{IdentityUnavailable, ObjectIdentity};
 use std::fs::File;
 use std::io;
@@ -10,10 +11,7 @@ use windows_sys::Wdk::Storage::FileSystem::{
 };
 use windows_sys::Wdk::System::SystemServices::{FILE_FS_DEVICE_INFORMATION, FILE_REMOTE_DEVICE};
 use windows_sys::Win32::Foundation::HANDLE;
-use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ID_INFO, FileIdInfo, GetVolumeInformationByHandleW,
-};
-use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+use windows_sys::Win32::Storage::FileSystem::{FILE_ID_INFO, GetVolumeInformationByHandleW};
 use windows_sys::Win32::System::SystemServices::FILE_SUPPORTS_OPEN_BY_FILE_ID;
 
 /// Reads the volume serial number and 128-bit file ID of an open file or directory from its
@@ -28,7 +26,7 @@ pub(crate) fn object_identity(file: &File) -> Result<ObjectIdentity, IdentityUna
     }
     let (name, flags) = volume_information(file).map_err(IdentityUnavailable::Query)?;
     admitted(&name, flags)?;
-    let info: FILE_ID_INFO = query(file, FileIdInfo).map_err(IdentityUnavailable::Query)?;
+    let info: FILE_ID_INFO = query(file).map_err(IdentityUnavailable::Query)?;
     validated(info.VolumeSerialNumber, info.FileId.Identifier)
 }
 
@@ -90,9 +88,9 @@ fn volume_information(file: &File) -> io::Result<(String, u32)> {
 
 /// Whether the handle's device is a network redirector (`FILE_REMOTE_DEVICE`).
 fn is_remote(file: &File) -> io::Result<bool> {
-    // SAFETY: both structures are plain data for which zero bytes are valid.
+    // SAFETY: the structure is plain data for which zero bytes are valid.
     let mut device: FILE_FS_DEVICE_INFORMATION = unsafe { std::mem::zeroed() };
-    let mut status_block: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+    let mut status_block = zeroed_status_block();
     // SAFETY: `file` owns a live handle; `device` is writable storage of the passed size for the
     // FileFsDeviceInformation class.
     let status = unsafe {

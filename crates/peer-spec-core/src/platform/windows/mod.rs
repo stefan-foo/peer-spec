@@ -22,8 +22,8 @@ mod volume;
 pub(crate) mod fixtures;
 
 pub(crate) use access::{
-    access_mode, create_directory_with, grants_group_or_other, is_executable, set_access_mode,
-    set_file_access_mode,
+    access_mode, create_directory_with, grants_group_or_other, inherit_access, is_executable,
+    set_access_mode, set_file_access_mode,
 };
 pub(crate) use fs::{
     HELD_DIRECTORY_RENAME, SOURCE_REPLACEMENT, create_child_directory, create_file,
@@ -32,6 +32,8 @@ pub(crate) use fs::{
     rename_no_replace, set_modified_time, symlink, sync_directory, sync_directory_path,
 };
 pub(crate) use identity::object_identity;
-pub(crate) use metadata::{file_index, link_count, modified_time, status_changed_time};
+#[cfg(test)]
+pub(crate) use metadata::file_index;
+pub(crate) use metadata::{link_count, modified_time, path_stat};
 pub(crate) use process::{ProcessTree, exit_signal, unblock_child_exit_signal};
 pub(crate) use volume::{filesystem_kind, is_cloud_synced};
