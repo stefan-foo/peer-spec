@@ -308,7 +308,6 @@ fn scheduling_mode_switch_preserves_waiting_jobs_and_blocks_only_new_editing_inp
     );
 }
 
-#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn scheduling_pending_mode_preserves_parallel_review_through_restart_and_acceptance() {
     let fixture = ProposalFixture::new();
@@ -538,7 +537,6 @@ fn scheduling_dependencies_reject_inverted_order_and_specifications_are_independ
     );
     assert!(app.editing_activity(&spec.id).unwrap().jobs.is_empty());
 }
-#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn scheduling_dispatch_captures_predecessor_saved_source_and_waits_for_full_review() {
     let fixture = ProposalFixture::new();
@@ -702,7 +700,6 @@ fn scheduling_waiting_receipts_survive_cleanup_and_read_only_restarts() {
     );
 }
 
-#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn scheduling_clean_merge_preserves_current_changes_and_identical_results_make_no_revision() {
     for identical in [false, true] {
@@ -977,7 +974,6 @@ fn scheduling_reconciliation_is_one_fresh_attempt_and_rejects_scope_expansion() 
     );
 }
 
-#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn scheduling_partial_review_and_rejection_retain_saved_subset_and_block_dependents() {
     let fixture = ProposalFixture::new();
@@ -1190,7 +1186,6 @@ fn scheduling_run_now_retains_frozen_input_and_replays_while_another_edit_is_act
     action_tests::await_terminal(&app, &first.run_id);
 }
 
-#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn scheduling_run_now_refuses_ineligible_or_unavailable_admission_without_changing_queue() {
     for refusal in [
@@ -1332,7 +1327,6 @@ fn scheduling_run_now_refuses_ineligible_or_unavailable_admission_without_changi
     }
 }
 
-#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn scheduling_run_now_parallel_review_does_not_block_independent_queue_and_retains_dependencies() {
     let fixture = ProposalFixture::new();

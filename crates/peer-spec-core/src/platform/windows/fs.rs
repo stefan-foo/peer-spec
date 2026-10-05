@@ -7,10 +7,13 @@
 use crate::platform::windows::access::{OwnerOnlyDescriptor, wide_path};
 use crate::platform::windows::names::{require_component, require_creatable};
 use crate::platform::windows::nt::{
-    Request, SHARING_RETRIES, is_sharing_violation, open_relative, require_followable,
-    sharing_backoff, status_error,
+    Request, SHARING_RETRIES, is_sharing_violation as nt_sharing_violation, open_relative,
+    require_followable, sharing_backoff, status_error,
 };
-use crate::platform::{AccessMode, FileCreation, OpenGuard, OpenRefusal, Unavailable};
+use crate::platform::{
+    AccessMode, FileCreation, HeldDirectoryRename, OpenGuard, OpenRefusal, SourceReplacement,
+    Unavailable,
+};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -384,7 +387,7 @@ pub(crate) fn rename_no_replace(
         match result {
             Err(error)
                 if attempt < SHARING_RETRIES
-                    && (is_sharing_violation(&error)
+                    && (nt_sharing_violation(&error)
                         || (directory
                             && error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32))) =>
             {
@@ -448,19 +451,31 @@ fn rename_by_handle(
     }
     Ok(())
 }
-/// Windows has no atomic exchange of two names (ADR-003). Proposals are applied through the
-/// two-step original-move and install protocol (SPEC-008 T1.10), which is not implemented yet,
-/// so this always fails with [`Unavailable`] before anything changes.
+/// Windows has no atomic exchange: a target moves aside to its original slot, then the stage is
+/// installed, each by [`rename_no_replace`] (ADR-003, SPEC-008 design §4.5).
+pub(crate) const SOURCE_REPLACEMENT: SourceReplacement = SourceReplacement::MoveAsideThenInstall;
+
+/// A directory cannot be renamed while any file inside it is open, so Start fresh closes the
+/// data-directory lock first (SPEC-008 design §4.6).
+pub(crate) const HELD_DIRECTORY_RENAME: HeldDirectoryRename =
+    HeldDirectoryRename::AfterClosingHandles;
+
+/// Whether `error` is a sharing violation: another program holds the entry open without the
+/// sharing the operation needs. [`rename_no_replace`] returns it only after its bounded retries.
+pub(crate) fn is_sharing_violation(error: &io::Error) -> bool {
+    nt_sharing_violation(error)
+}
+
+/// Windows has no atomic exchange of two names (ADR-003); proposal application uses
+/// [`SOURCE_REPLACEMENT`] instead and never calls this. It always fails with [`Unavailable`]
+/// before anything changes.
 pub(crate) fn exchange(
     _first_parent: &File,
     _first: &OsStr,
     _second_parent: &File,
     _second: &OsStr,
 ) -> io::Result<()> {
-    Err(Unavailable(
-        "Applying a suggestion to source files is not available on Windows yet: Windows has no atomic file exchange, and the two-step install that replaces it is not implemented.",
-    )
-    .into_error())
+    Err(Unavailable("Windows has no atomic file exchange.").into_error())
 }
 
 /// Makes a held directory's entries durable. Windows cannot flush a directory handle; renames

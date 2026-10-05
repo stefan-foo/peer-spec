@@ -26,12 +26,12 @@ pub(crate) use access::{
     set_file_access_mode,
 };
 pub(crate) use fs::{
-    create_child_directory, create_file, create_new_child_file, exchange, open_child,
-    open_directory, open_directory_following, open_guarded, open_refusal, read_directory,
-    remove_child, rename_no_replace, set_modified_time, symlink, sync_directory,
-    sync_directory_path,
+    HELD_DIRECTORY_RENAME, SOURCE_REPLACEMENT, create_child_directory, create_file,
+    create_new_child_file, exchange, is_sharing_violation, open_child, open_directory,
+    open_directory_following, open_guarded, open_refusal, read_directory, remove_child,
+    rename_no_replace, set_modified_time, symlink, sync_directory, sync_directory_path,
 };
 pub(crate) use identity::object_identity;
 pub(crate) use metadata::{file_index, link_count, modified_time, status_changed_time};
 pub(crate) use process::{ProcessTree, exit_signal, unblock_child_exit_signal};
-pub(crate) use volume::filesystem_kind;
+pub(crate) use volume::{filesystem_kind, is_cloud_synced};

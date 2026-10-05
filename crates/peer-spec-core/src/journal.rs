@@ -39,7 +39,10 @@ BEGIN SELECT RAISE(ABORT,'Operation steps are append-only.'); END;";
 ///
 /// Proposal application uses `Reserved`, `StagingIntent`/`StagingCreated`, `StageIntent`/`Staged`,
 /// `SwapIntent`/`Swapped`, `Verified` and `SettleIntent`/`Settled`; its Revert action adds
-/// `RevertIntent`/`Reverted`. Creation uses `Reserved`, `ParentIntent`/`ParentCreated`, the staging
+/// `RevertIntent`/`Reverted`. Where the platform has no atomic exchange (Windows, SPEC-008
+/// design §4.5), each file's swap pair is replaced by `OriginalMoveIntent`/`OriginalMoved` (the
+/// target moves to its original slot) and `InstallIntent`/`Installed` (the stage moves to the
+/// target); these four names are additive persisted values. Creation uses `Reserved`, `ParentIntent`/`ParentCreated`, the staging
 /// and stage pairs, `PublishIntent`/`Published` and `SettleIntent`/`Settled`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum StepKind {
@@ -52,6 +55,10 @@ pub(crate) enum StepKind {
     Staged,
     SwapIntent,
     Swapped,
+    OriginalMoveIntent,
+    OriginalMoved,
+    InstallIntent,
+    Installed,
     RevertIntent,
     Reverted,
     Verified,
@@ -62,7 +69,7 @@ pub(crate) enum StepKind {
 }
 
 impl StepKind {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 20] = [
         Self::Reserved,
         Self::ParentIntent,
         Self::ParentCreated,
@@ -72,6 +79,10 @@ impl StepKind {
         Self::Staged,
         Self::SwapIntent,
         Self::Swapped,
+        Self::OriginalMoveIntent,
+        Self::OriginalMoved,
+        Self::InstallIntent,
+        Self::Installed,
         Self::RevertIntent,
         Self::Reverted,
         Self::Verified,
@@ -92,6 +103,10 @@ impl StepKind {
             Self::Staged => "Staged",
             Self::SwapIntent => "SwapIntent",
             Self::Swapped => "Swapped",
+            Self::OriginalMoveIntent => "OriginalMoveIntent",
+            Self::OriginalMoved => "OriginalMoved",
+            Self::InstallIntent => "InstallIntent",
+            Self::Installed => "Installed",
             Self::RevertIntent => "RevertIntent",
             Self::Reverted => "Reverted",
             Self::Verified => "Verified",
@@ -130,6 +145,9 @@ pub(crate) struct Observation {
     /// For `StageIntent`: the private stage entry name inside the staging directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage_name: Option<String>,
+    /// For `OriginalMoveIntent`: the original slot's entry name inside the staging directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_name: Option<String>,
     /// For `SettleIntent`/`Settled`: the outcome name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<String>,
