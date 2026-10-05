@@ -44,11 +44,7 @@ impl Workbench {
             }
             match files::open_child(&directory, &name, true) {
                 Ok(_) => matches.push(format!("{parent}{name}/")),
-                Err(error)
-                    if matches!(
-                        error.raw_os_error(),
-                        Some(libc::ENOTDIR | libc::ELOOP | libc::ENOENT)
-                    ) => {}
+                Err(error) if crate::platform::open_refusal(&error).is_some() => {}
                 Err(error) => return Err(error.into()),
             }
         }

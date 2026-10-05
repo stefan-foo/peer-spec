@@ -95,19 +95,19 @@ fn turn(
     if configuration.debug_diagnostics {
         // Keep the exact app-supplied input separate from transport metadata. This contains
         // references to the retained capture, not credentials or provider-generated context.
+        use crate::platform::{self, AccessMode};
         use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut context_file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(
-                capture
-                    .directory
-                    .parent()
-                    .ok_or_else(|| unavailable("Capture parent unavailable."))?
-                    .join("provider-context.json"),
-            )?;
+        let mut context_file = platform::create_with(
+            std::fs::OpenOptions::new().write(true).create_new(true),
+            AccessMode::OWNER_READ_WRITE,
+        )
+        .open(
+            capture
+                .directory
+                .parent()
+                .ok_or_else(|| unavailable("Capture parent unavailable."))?
+                .join("provider-context.json"),
+        )?;
         serde_json::to_writer_pretty(
             &mut context_file,
             &json!({

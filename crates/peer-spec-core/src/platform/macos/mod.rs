@@ -1,0 +1,10 @@
+//! Darwin-only implementation, grouped by concern: object identities, renames and `errno`,
+//! and volume facts. Shared POSIX calls live in `unix`.
+mod fs;
+mod identity;
+mod volume;
+
+pub(in crate::platform) use fs::clear_errno;
+pub(crate) use fs::{exchange, rename_no_replace};
+pub(crate) use identity::object_identity;
+pub(crate) use volume::filesystem_kind;

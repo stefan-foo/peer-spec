@@ -126,12 +126,11 @@ fn select_executable_with(
 }
 
 fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path)
-        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+        .is_ok_and(|metadata| metadata.is_file() && crate::platform::is_executable(&metadata))
 }
 pub(super) fn verify_binary(executable: &Path) -> Result<(), WorkbenchError> {
-    if !cfg!(target_os = "macos") {
+    if !crate::platform::PROVIDER_PROFILE_VERIFIED {
         return Err(unavailable(
             "This provider profile is verified only on macOS.",
         ));
@@ -169,7 +168,7 @@ pub(super) fn verify_runtime(
         for path in ["repository/source", "capture/source", "outside"] {
             std::fs::write(root.join(path), b"sentinel")?;
         }
-        std::os::unix::fs::symlink(root.join("outside"), root.join("repository/escape"))?;
+        crate::platform::symlink(root.join("outside"), root.join("repository/escape"))?;
         let overrides = run_overrides(
             base_overrides(),
             &root.join("capture"),
@@ -608,15 +607,14 @@ mod tests {
 
     #[test]
     fn executable_discovery_skips_invalid_candidates_and_preserves_custom_selection() {
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("peer-executable-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
         let plain = root.join("plain");
         let executable = root.join("codex");
         std::fs::write(&plain, "fixture").unwrap();
-        std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::fixtures::set_mode(&plain, 0o600).unwrap();
         std::fs::write(&executable, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        crate::platform::fixtures::set_mode(&executable, 0o700).unwrap();
         let candidates = vec![
             root.join("missing"),
             root.clone(),
@@ -821,7 +819,7 @@ mod tests {
         std::fs::write(base.join("repo/uncommitted"), "repository evidence").unwrap();
         std::fs::write(base.join("capture/base"), "captured base").unwrap();
         std::fs::write(base.join("outside"), "sibling evidence").unwrap();
-        std::os::unix::fs::symlink(base.join("outside"), base.join("repo/escape")).unwrap();
+        crate::platform::symlink(base.join("outside"), base.join("repo/escape")).unwrap();
         let temporary = std::env::temp_dir().join(format!("peer-outside-{}", uuid::Uuid::new_v4()));
         std::fs::write(&temporary, "unrelated temporary evidence").unwrap();
         let executable = default_executable();

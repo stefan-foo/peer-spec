@@ -286,7 +286,7 @@ fn replaced_staging_identity_symlinks_and_unknown_contents_are_never_deleted() {
                     }
                     "symlink" => {
                         std::fs::rename(&directory, root.join("retained-staging")).unwrap();
-                        std::os::unix::fs::symlink(root.join("retained-staging"), &directory)
+                        crate::platform::symlink(root.join("retained-staging"), &directory)
                             .unwrap();
                     }
                     "extra" => std::fs::write(directory.join("unknown"), "Keep").unwrap(),
@@ -344,7 +344,7 @@ fn a_symlinked_staging_container_cannot_write_outside_the_specification() {
     let outside = fixture.root.join("outside");
     std::fs::create_dir(&outside).unwrap();
     std::fs::write(outside.join("sentinel"), "Keep").unwrap();
-    std::os::unix::fs::symlink(&outside, fixture.root.join("spec/.peer-spec")).unwrap();
+    crate::platform::symlink(&outside, fixture.root.join("spec/.peer-spec")).unwrap();
     // Nothing was exchanged, so the operation settles failed and releases the specification.
     assert!(fixture.accept(&app, &proposal).is_err());
     assert_eq!(

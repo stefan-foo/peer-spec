@@ -2,6 +2,7 @@
 use super::{
     AgentConfiguration, persistence, policy, repository::RepositoryContext, transport::Transport,
 };
+use crate::platform::{self, AccessMode};
 use crate::skill_mentions::{self, SkillMention};
 use crate::{Cancellation, Workbench, WorkbenchError, files};
 use serde::Deserialize;
@@ -9,7 +10,6 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 const PACKAGE_FILES: usize = 256;
@@ -504,11 +504,15 @@ pub(super) fn capture_mentions(
                 if let Some(parent) = target.parent() {
                     fs::create_dir_all(parent)?;
                 }
-                let mut output = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(if file.executable { 0o500 } else { 0o400 })
-                    .open(&target)?;
+                let mut output = platform::create_with(
+                    OpenOptions::new().write(true).create_new(true),
+                    if file.executable {
+                        AccessMode::OWNER_READ_EXECUTE
+                    } else {
+                        AccessMode::OWNER_READ
+                    },
+                )
+                .open(&target)?;
                 output.write_all(&file.bytes)?;
                 output.sync_all()?;
             }
@@ -648,7 +652,7 @@ fn read_package(path: &Path, cancellation: &Cancellation) -> Result<Package, Wor
             entries.push(PackageFile {
                 relative: child_relative,
                 bytes,
-                executable: metadata.permissions().mode() & 0o111 != 0,
+                executable: platform::is_executable(&metadata),
             });
         }
     }
@@ -823,7 +827,7 @@ mod tests {
         let fixture = Fixture::new();
         let skill = fixture.skill("source", "test", "user");
         fs::write(fixture.root.join("outside"), "private").unwrap();
-        std::os::unix::fs::symlink(
+        crate::platform::symlink(
             fixture.root.join("outside"),
             fixture.root.join("source/escape"),
         )
@@ -844,8 +848,7 @@ mod tests {
     fn symlinked_package_root_is_supported_but_resource_mode_changes_affect_digest() {
         let fixture = Fixture::new();
         let skill = fixture.skill("source", "test", "user");
-        std::os::unix::fs::symlink(fixture.root.join("source"), fixture.root.join("alias"))
-            .unwrap();
+        crate::platform::symlink(fixture.root.join("source"), fixture.root.join("alias")).unwrap();
         let original = read_package(Path::new(&skill.path), &Cancellation::new())
             .unwrap()
             .digest;
@@ -855,11 +858,8 @@ mod tests {
                 .unwrap()
                 .digest
         );
-        fs::set_permissions(
-            fixture.root.join("source/references/rules.md"),
-            fs::Permissions::from_mode(0o700),
-        )
-        .unwrap();
+        crate::platform::fixtures::set_mode(fixture.root.join("source/references/rules.md"), 0o700)
+            .unwrap();
         assert_ne!(
             original,
             read_package(Path::new(&skill.path), &Cancellation::new())
@@ -887,7 +887,7 @@ mod tests {
         let response = json!({"id":2,"result":{"data":[{"cwd":spec,"skills":[{"name":skill.name,"description":skill.description,"path":skill.path,"scope":skill.scope,"enabled":true}],"errors":[]}]}});
         let executable = fixture.root.join("provider");
         fs::write(&executable, format!("#!/bin/sh\nread -r first\nprintf '%s\\n' '{{\"id\":1,\"result\":{{}}}}'\nread -r initialized\nread -r request\nprintf '%s\\n' '{}'\nread -r eof\n", response)).unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::platform::fixtures::set_mode(&executable, 0o700).unwrap();
         let configuration = AgentConfiguration {
             executable_path: executable.to_string_lossy().into_owned(),
             model: "unused".into(),
@@ -1045,7 +1045,7 @@ mod tests {
             ),
             Err(WorkbenchError::Unavailable(_))
         ));
-        std::os::unix::fs::symlink(
+        crate::platform::symlink(
             fixture.root.join("plugin/external"),
             fixture.root.join("project/linked"),
         )
@@ -1114,7 +1114,7 @@ mod tests {
             ),
         )
         .unwrap();
-        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::platform::fixtures::set_mode(&wrapper, 0o700).unwrap();
         let app = Workbench::new(fixture.root.join("state").to_str().unwrap()).unwrap();
         let specification = app
             .open_specification(project.join("spec").to_str().unwrap())

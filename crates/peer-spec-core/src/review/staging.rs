@@ -4,11 +4,10 @@
 //! identity and bytes are the operation's own, never by filename-prefix scan or while reserved.
 use super::{source_changes::Journal, types::*};
 use crate::journal::{Observation, StepKind, Steps};
+use crate::platform::{self, AccessMode};
 use crate::{Cancellation, WorkbenchError, files};
 use std::ffi::CString;
 use std::fs::File;
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::MetadataExt;
 
 const CONTAINER: &str = ".peer-spec";
 
@@ -33,19 +32,17 @@ pub(super) fn create(
         &Observation::default(),
     )?;
     let container_name = c".peer-spec";
-    // SAFETY: the fixed single-component name is relative to the held source-root descriptor.
-    if unsafe { libc::mkdirat(root.as_raw_fd(), container_name.as_ptr(), 0o700) } != 0 {
-        let error = std::io::Error::last_os_error();
-        if error.kind() != std::io::ErrorKind::AlreadyExists {
-            return Err(error.into());
-        }
+    // The fixed single-component name is relative to the held source-root descriptor.
+    if let Err(error) =
+        platform::create_child_directory(root, container_name, AccessMode::OWNER_ONLY_DIRECTORY)
+        && error.kind() != std::io::ErrorKind::AlreadyExists
+    {
+        return Err(error.into());
     }
     let container = files::open_child(root, CONTAINER, true)?;
     root.sync_all()?;
-    // SAFETY: a validated UUID is one component below the no-follow container descriptor.
-    if unsafe { libc::mkdirat(container.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
+    // A validated UUID is one component below the no-follow container descriptor.
+    platform::create_child_directory(&container, &name, AccessMode::OWNER_ONLY_DIRECTORY)?;
     let directory = files::open_child(&container, &operation.id, true)?;
     directory.sync_all()?;
     container.sync_all()?;
@@ -254,7 +251,7 @@ fn reclaim(operation: &SourceOperation, steps: &Steps, root: &File) -> Result<()
             })?;
         let file = files::open_child(&directory, name, false)?;
         let metadata = file.metadata()?;
-        if !metadata.is_file() || metadata.nlink() != 1 {
+        if !metadata.is_file() || platform::link_count(&metadata) != 1 {
             return Err(WorkbenchError::Conflict(format!(
                 "Staging entry \"{name}\" is not a private ordinary file; it is retained."
             )));

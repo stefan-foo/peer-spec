@@ -39,10 +39,10 @@ use super::{
     transport::unavailable,
 };
 use crate::WorkbenchError;
+use crate::platform;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -310,15 +310,14 @@ impl ProviderCache {
 /// Follows symbolic links: the identity is that of the file the provider process executes.
 fn file_stat(path: &Path) -> Result<FileStat, WorkbenchError> {
     let metadata = std::fs::metadata(path)?;
+    let index = platform::file_index(&metadata);
     Ok(FileStat {
         path: path.to_owned(),
-        device: metadata.dev(),
-        inode: metadata.ino(),
+        device: index.device,
+        inode: index.inode,
         size: metadata.len(),
-        modified_ns: i128::from(metadata.mtime()) * 1_000_000_000
-            + i128::from(metadata.mtime_nsec()),
-        changed_ns: i128::from(metadata.ctime()) * 1_000_000_000
-            + i128::from(metadata.ctime_nsec()),
+        modified_ns: platform::modified_time(&metadata).as_nanoseconds(),
+        changed_ns: platform::status_changed_time(&metadata).as_nanoseconds(),
     })
 }
 

@@ -4,7 +4,6 @@ use crate::WorkbenchError;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
-use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
@@ -231,7 +230,7 @@ impl Transport {
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 let status = self.process.child.try_wait()?;
                 let code = status.and_then(|status| status.code());
-                let signal = status.and_then(|status| status.signal());
+                let signal = status.and_then(|status| crate::platform::exit_signal(&status));
                 self.trace.record(
                     "provider_disconnected",
                     json!({"exit_code":code,"signal":signal,"stderr_bytes":self.process.stderr_bytes.load(Ordering::Relaxed)}),
@@ -278,7 +277,7 @@ pub(super) fn unavailable(message: &str) -> WorkbenchError {
 mod tests {
     use super::*;
     use crate::Cancellation;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::platform::fixtures;
     use std::path::PathBuf;
 
     /// A disposable JSONL child delays setup responses without contacting a model service.
@@ -294,7 +293,7 @@ mod tests {
             std::fs::write(&executable, format!(
                 "#!/bin/sh\nread -r request\nprintf '%s\\n' '{{\"id\":1,\"result\":{{}}}}'\nread -r initialized\nread -r request\nsleep {delay_seconds}\nprintf '%s\\n' '{{\"method\":\"startup/progress\",\"params\":{{}}}}' '{{\"id\":2,\"result\":{{\"ready\":true}}}}'\nread -r until_closed\n"
             )).unwrap();
-            std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+            fixtures::set_mode(&executable, 0o700).unwrap();
             Self { directory }
         }
         fn spawn(&self, cancellation: &Cancellation) -> Transport {
@@ -360,31 +359,16 @@ for line in sys.stdin:
 "#,
             )
             .unwrap();
-            // SAFETY: these initialized signal sets affect only this disposable test thread.
-            unsafe {
-                let mut mask = std::mem::zeroed();
-                assert_eq!(libc::sigemptyset(&mut mask), 0);
-                assert_eq!(libc::sigaddset(&mut mask, libc::SIGCHLD), 0);
-                assert_eq!(libc::sigaddset(&mut mask, libc::SIGUSR1), 0);
-                assert_eq!(
-                    libc::pthread_sigmask(libc::SIG_BLOCK, &mask, std::ptr::null_mut()),
-                    0
-                );
-            }
+            // The blocked signals affect only this disposable test thread.
+            fixtures::block_child_exit_and_user_signals();
             let mut transport = provider.spawn(&Cancellation::new());
             let result = transport.request("thread/start", json!({})).unwrap();
             assert_eq!(result["child_exit_blocked"], false);
             assert_eq!(result["user_signal_blocked"], true);
-            // SAFETY: querying the calling thread's mask writes to a valid signal set.
-            unsafe {
-                let mut mask = std::mem::zeroed();
-                assert_eq!(
-                    libc::pthread_sigmask(libc::SIG_BLOCK, std::ptr::null(), &mut mask),
-                    0
-                );
-                assert_eq!(libc::sigismember(&mask, libc::SIGCHLD), 1);
-                assert_eq!(libc::sigismember(&mask, libc::SIGUSR1), 1);
-            }
+            assert_eq!(
+                fixtures::child_exit_and_user_signals_blocked(),
+                (true, true)
+            );
         })
         .join()
         .unwrap();

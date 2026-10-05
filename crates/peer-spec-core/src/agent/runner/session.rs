@@ -1171,7 +1171,6 @@ fn async_question_request(item: &Value) -> Result<AgentQuestionRequest, Workbenc
 mod tests {
     use super::*;
     use crate::review::test_support::ProposalFixture;
-    use std::os::unix::fs::PermissionsExt;
 
     /// C-07: an acknowledgement that arrived while the worker was busy past the 30 s deadline is
     /// processed before the deadline is judged, so the turn completes instead of failing.
@@ -1224,7 +1223,7 @@ for line in sys.stdin:
 "#,
         )
         .unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        crate::platform::fixtures::set_mode(&executable, 0o700).unwrap();
         let stop = StopCheckpoint::from(&Cancellation::new());
         let mut transport = Transport::spawn(
             &executable,

@@ -2,8 +2,8 @@
 //! Previews read source and object files only: callers pass the database inputs (the previous
 //! operation and detail records) read beforehand, so no lock or connection is held here.
 use super::{persistence, relocation, types::*};
+use crate::platform;
 use crate::{Cancellation, WorkbenchError, files, storage::ObjectStore};
-use std::os::unix::fs::MetadataExt;
 use std::{fs::File, path::Path};
 
 /// A transient application plan contains only affected files and their recalculated replacements.
@@ -224,10 +224,7 @@ pub(super) fn target_inventory(
         .iter()
         .map(|replacement| {
             let relative = files::relative_path(&replacement.relative_path)?;
-            if files::open_relative(root, &relative, false)?
-                .metadata()?
-                .nlink()
-                != 1
+            if platform::link_count(&files::open_relative(root, &relative, false)?.metadata()?) != 1
             {
                 return Err(WorkbenchError::Conflict(format!(
                     "{} is hard-linked and cannot be replaced by this proposal workflow.",

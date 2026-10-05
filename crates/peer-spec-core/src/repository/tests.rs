@@ -218,7 +218,7 @@ fn repository_managed_worktrees_refuse_redirected_or_unavailable_storage() {
     std::fs::remove_file(&managed).unwrap();
     let outside = f.base.join("outside");
     std::fs::create_dir(&outside).unwrap();
-    std::os::unix::fs::symlink(&outside, &managed).unwrap();
+    crate::platform::symlink(&outside, &managed).unwrap();
     assert!(matches!(create(), Err(WorkbenchError::Conflict(_))));
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
     assert_eq!(f.snapshot().worktrees.len(), 1);
