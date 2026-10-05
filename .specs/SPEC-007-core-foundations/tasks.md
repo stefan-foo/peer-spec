@@ -122,7 +122,7 @@
 
 ### T2.4 Change feed and `wait_for_changes`
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: closed `ChangeNotice` enum (`CatalogChanged`, `DocumentChanged`, `ConversationChanged`, `RunChanged`, `SteeringChanged`, `EditingChanged`, `OperationSettled`, `RecoveryChanged`, `Resync`) with sequence numbers, appended after commit with the committed version; 1,024-notice subscriber queues with `Resync` on overflow; UniFFI async `wait_for_changes(after_sequence, timeout)` waiting in a waker list, holding no lane worker or thread.
 - Affected areas: `service` module, every committing command that changes the listed state, FFI.
@@ -132,7 +132,7 @@
 
 ### T2.5 Dispatcher wake-ups
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: queue dispatchers wait on a per-specification signal raised after admission, settlement, resume, reorder or released provider capacity, with a bounded fallback re-check; a failed pause write becomes a `RecoveryChanged` blocker. Reading Activity never dispatches.
 - Affected areas: `agent/scheduling/dispatch.rs`, `agent/scheduling/commands.rs`.

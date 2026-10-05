@@ -345,6 +345,12 @@ impl Executor {
         self.lanes[lane.index()].refused.load(Ordering::SeqCst)
     }
 
+    /// A future that completes after `delay`. It occupies no lane worker and no thread while
+    /// pending: this executor's timer thread wakes it at its deadline.
+    pub(crate) fn sleep(&self, delay: Duration) -> Sleep<'_> {
+        Sleep::new(&self.timer, delay)
+    }
+
     fn admission<T, F>(
         &self,
         lane: Lane,
@@ -722,8 +728,8 @@ impl Timer {
     }
 }
 
-/// Completes after a delay without occupying a thread.
-struct Sleep<'a> {
+/// Completes after a delay without occupying a thread. Dropping it disarms its alarm.
+pub(crate) struct Sleep<'a> {
     timer: &'a Timer,
     deadline: Instant,
     alarm: Option<AlarmKey>,

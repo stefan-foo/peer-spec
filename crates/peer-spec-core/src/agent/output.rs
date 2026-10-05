@@ -506,6 +506,7 @@ pub(super) fn commit(
             params![run.run_id, digest, &proposal_id],
         )?;
         transaction.commit()?;
+        persistence::publish_run(&state, &run.run_id)?;
         (completed, identity, proposal_id)
     };
     if identity.automatically_apply_edits {
@@ -531,7 +532,7 @@ pub(super) fn commit(
         if let Some((proposal_id, satisfied)) = receipt {
             state.store.connection.execute("INSERT INTO agent_integration_receipts(run_id,proposal_id,satisfied) VALUES(?1,?2,?3)", params![run.run_id,proposal_id,satisfied])?;
         }
-        persistence::save(&state.store.connection, &completed)?;
+        persistence::save_published(&state, &completed)?;
     }
 
     Ok(())

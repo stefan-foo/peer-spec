@@ -1,6 +1,6 @@
 //! Durable human conversations. SQLite commits own acknowledgements and ordering;
 //! neither message text nor opening a draft can start a provider or change source.
-use crate::{Workbench, WorkbenchError};
+use crate::{ChangeKind, Workbench, WorkbenchError, WriterSection};
 use rusqlite::{Connection, OptionalExtension, params};
 pub(crate) mod deletion;
 mod drafts;
@@ -22,9 +22,16 @@ CREATE TABLE conversations (
     resolution_version INTEGER NOT NULL DEFAULT 0,
     resolved INTEGER NOT NULL DEFAULT 0 CHECK(resolved IN (0,1)),
     scope TEXT NOT NULL CHECK(scope IN ('global','inline')),
-    read_message_version INTEGER NOT NULL DEFAULT 0 CHECK(read_message_version>=0 AND read_message_version<=message_version)
+    read_message_version INTEGER NOT NULL DEFAULT 0 CHECK(read_message_version>=0 AND read_message_version<=message_version),
+    version INTEGER NOT NULL DEFAULT 0 CHECK(version>=0)
 );
 CREATE INDEX conversations_specification ON conversations(specification_id,ordinal);
+-- The change version that ConversationChanged notices carry: every committed update of a
+-- discussion row (messages, corrections, resolution, title, read state, composer selection,
+-- deletion) advances it, and it never decreases.
+CREATE TRIGGER conversation_version AFTER UPDATE ON conversations WHEN NEW.version=OLD.version BEGIN
+    UPDATE conversations SET version=OLD.version+1 WHERE ordinal=NEW.ordinal;
+END;
 CREATE TABLE drafts (
     id TEXT PRIMARY KEY,
     specification_id TEXT NOT NULL REFERENCES specifications(id),
@@ -555,6 +562,7 @@ impl Workbench {
             )?;
         }
         transaction.commit()?;
+        publish_changed(&state, &conversation_id)?;
         Ok(Submission {
             id: submission_id.to_owned(),
             draft_id: draft_id.to_owned(),
@@ -620,6 +628,7 @@ impl Workbench {
         transaction.execute("UPDATE conversations SET read_message_version=MAX(read_message_version,?2) WHERE id=?1", params![conversation_id,observed_message_version])?;
         let result = required_conversation(&transaction, conversation_id)?;
         transaction.commit()?;
+        publish_changed(&state, conversation_id)?;
         Ok(result)
     }
 
@@ -730,6 +739,7 @@ impl Workbench {
             [message_id], message_row,
         )?;
         transaction.commit()?;
+        publish_changed(&state, &conversation_id)?;
         Ok(result)
     }
 
@@ -782,6 +792,7 @@ impl Workbench {
         record_resolution(&transaction, &conversation, resolved)?;
         let result = required_conversation(&transaction, conversation_id)?;
         transaction.commit()?;
+        publish_changed(&state, conversation_id)?;
         Ok(result)
     }
 
@@ -825,6 +836,9 @@ impl Workbench {
             resolved.push(required_conversation(&transaction, &conversation.id)?);
         }
         transaction.commit()?;
+        for conversation in &resolved {
+            publish_changed(&state, &conversation.id)?;
+        }
         Ok(resolved)
     }
 
@@ -851,6 +865,7 @@ impl Workbench {
         )?;
         let renamed = required_conversation(&transaction, conversation_id)?;
         transaction.commit()?;
+        publish_changed(&state, conversation_id)?;
         Ok(renamed)
     }
 }
@@ -893,6 +908,26 @@ pub(crate) fn required_conversation(
         "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
          (SELECT MAX(ordinal) FROM messages WHERE conversation_id=conversations.id) FROM conversations WHERE id=?1", [id], conversation_row,
     ).optional()?.ok_or_else(|| WorkbenchError::Unavailable("The conversation does not exist.".into()))
+}
+
+/// Publishes `ConversationChanged` with the discussion's committed change version. Call inside
+/// the writer section whose transaction changed it, after the commit.
+pub(crate) fn publish_changed(
+    state: &WriterSection<'_>,
+    conversation_id: &str,
+) -> Result<(), WorkbenchError> {
+    let version = state.store.connection.query_row(
+        "SELECT version FROM conversations WHERE id=?1",
+        [conversation_id],
+        |row| row.get(0),
+    );
+    state.publish(ChangeKind::committed(version, |version| {
+        ChangeKind::ConversationChanged {
+            conversation_id: conversation_id.to_owned(),
+            version,
+        }
+    }))?;
+    Ok(())
 }
 
 /// Uses the opening sentence (or its first 80 Unicode characters) as the provisional name.

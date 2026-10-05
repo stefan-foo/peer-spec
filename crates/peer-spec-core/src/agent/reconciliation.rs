@@ -98,6 +98,7 @@ pub(super) fn execute(
         tx.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,editing_worker) VALUES(?1,?2,?3,?4,1)",params![run_id,run.conversation_id,run.specification_id,lease.token])?;
         tx.execute("UPDATE editing_jobs SET reconciliation_run_id=?2,reconciliation_proposal_id=?3 WHERE id=?1",params![origin.run_id,run_id,proposal])?;
         tx.commit()?;
+        persistence::publish_run(&state, &run_id)?;
         (run, frozen, state.store.directory.clone(), lease)
     };
     let (run, input, directory, lease) = prepared;

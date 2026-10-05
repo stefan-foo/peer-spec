@@ -3,7 +3,7 @@ use super::{
     AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus, capture::FrozenInput,
     ownership::RunLease,
 };
-use crate::{WorkbenchError, storage::Store};
+use crate::{ChangeKind, WorkbenchError, WriterSection, storage::Store};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
 
@@ -12,8 +12,13 @@ const SETTINGS_FILE: &str = "settings.toml";
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE agent_settings (id INTEGER PRIMARY KEY CHECK(id=1), configuration TEXT NOT NULL);
     CREATE TABLE agent_contexts (conversation_id TEXT PRIMARY KEY REFERENCES conversations(id), context_id TEXT NOT NULL, provider_thread_id TEXT);
-    CREATE TABLE agent_runs (ordinal INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, conversation_id TEXT NOT NULL REFERENCES conversations(id), snapshot TEXT NOT NULL);
+    CREATE TABLE agent_runs (ordinal INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, conversation_id TEXT NOT NULL REFERENCES conversations(id), snapshot TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 0 CHECK(version>=0), steering_version INTEGER NOT NULL DEFAULT 0 CHECK(steering_version>=0));
     CREATE INDEX agent_runs_conversation ON agent_runs(conversation_id,ordinal);
+    -- RunChanged notices carry version: every committed snapshot write advances it.
+    CREATE TRIGGER agent_run_version AFTER UPDATE OF snapshot ON agent_runs BEGIN
+        UPDATE agent_runs SET version=OLD.version+1 WHERE ordinal=NEW.ordinal;
+    END;
     CREATE TABLE agent_captures (run_id TEXT PRIMARY KEY, manifest TEXT NOT NULL,digest TEXT NOT NULL);
     CREATE TABLE agent_answers (run_id TEXT NOT NULL REFERENCES agent_runs(id),request_id TEXT NOT NULL,answers TEXT NOT NULL,admission_id TEXT,delivery TEXT NOT NULL DEFAULT 'queued',message_id TEXT,PRIMARY KEY(run_id,request_id));
     CREATE TABLE agent_admissions (
@@ -215,9 +220,82 @@ pub(super) fn save(connection: &Connection, run: &AgentRun) -> Result<(), Workbe
     }
     Ok(())
 }
+/// Saves `run` in its own transaction on the section's writer, then publishes it with
+/// [`publish_run`]. The section must not have a transaction open.
+pub(super) fn save_published(
+    state: &WriterSection<'_>,
+    run: &AgentRun,
+) -> Result<(), WorkbenchError> {
+    if !state.store.connection.is_autocommit() {
+        return Err(WorkbenchError::RecoveryRequired(
+            "A run snapshot cannot be saved and published inside another transaction.".into(),
+        ));
+    }
+    save(&state.store.connection, run)?;
+    publish_run(state, &run.run_id)
+}
+/// Publishes the committed state around one run after the commit that changed it: `RunChanged`,
+/// `SteeringChanged`, `ConversationChanged` for its discussion (agent replies and provider titles)
+/// and `EditingChanged` for its specification, each only when its version advanced.
+///
+/// A run whose new snapshot is terminal may have released one of the shared provider reservations
+/// (REQ-050.10), so it raises every queue dispatcher's wake signal.
+pub(crate) fn publish_run(state: &WriterSection<'_>, run_id: &str) -> Result<(), WorkbenchError> {
+    let row = state.store.connection.query_row(
+        "SELECT r.version,r.steering_version,r.conversation_id,c.version,c.specification_id,json_extract(r.snapshot,'$.status')
+         FROM agent_runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=?1",
+        [run_id],
+        |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+            ))
+        },
+    );
+    let Ok((version, steering, conversation_id, conversation, specification_id, status)) = row
+    else {
+        state.publish(ChangeKind::Resync)?;
+        return Ok(());
+    };
+    let run_changed = state.publish(ChangeKind::committed(Ok(version), |version| {
+        ChangeKind::RunChanged {
+            run_id: run_id.to_owned(),
+            version,
+        }
+    }))?;
+    // A run that never had a steering request has nothing to announce.
+    if steering > 0 {
+        state.publish(ChangeKind::committed(Ok(steering), |version| {
+            ChangeKind::SteeringChanged {
+                run_id: run_id.to_owned(),
+                version,
+            }
+        }))?;
+    }
+    state.publish(ChangeKind::committed(Ok(conversation), |version| {
+        ChangeKind::ConversationChanged {
+            conversation_id,
+            version,
+        }
+    }))?;
+    super::scheduling::publish_editing(state, &specification_id)?;
+    let status: Option<AgentRunStatus> =
+        serde_json::from_value(serde_json::Value::String(status)).ok();
+    if run_changed
+        && status.is_none_or(|status| !status.is_active() && status != AgentRunStatus::Queued)
+    {
+        state.queue_wakeups().raise_all();
+    }
+    Ok(())
+}
 /// Recovery never interrupts a live lease owner or starts a provider. Unowned activity is retained
-/// as Interrupted; only incomplete application-owned capture files may be discarded.
-pub(crate) fn recover(store: &Store) -> Result<(), WorkbenchError> {
+/// as Interrupted; only incomplete application-owned capture files may be discarded. Returns the
+/// runs it interrupted, for the caller to publish after the commit.
+pub(crate) fn recover(store: &Store) -> Result<Vec<String>, WorkbenchError> {
     let transaction = rusqlite::Transaction::new_unchecked(
         &store.connection,
         rusqlite::TransactionBehavior::Immediate,
@@ -229,6 +307,7 @@ pub(crate) fn recover(store: &Store) -> Result<(), WorkbenchError> {
             .collect::<Result<Vec<_>, _>>()?
     };
     let mut leases = Vec::new();
+    let mut interrupted = Vec::new();
     for snapshot in snapshots {
         let mut run: AgentRun = serde_json::from_str(&snapshot)?;
         if !run.status.is_active() {
@@ -245,8 +324,16 @@ pub(crate) fn recover(store: &Store) -> Result<(), WorkbenchError> {
         run.error=Some("The run owner stopped before a confirmed outcome. Its admitted input is retained; a retry returns this outcome without recapturing or restarting.".into());
         save(&transaction, &run)?;
         leases.push(lease);
+        interrupted.push(run.run_id);
     }
     transaction.commit()?;
+    Ok(interrupted)
+}
+/// [`recover`] on the section's writer, publishing every run it interrupted after its commit.
+pub(super) fn recover_published(state: &WriterSection<'_>) -> Result<(), WorkbenchError> {
+    for run_id in recover(&state.store)? {
+        publish_run(state, &run_id)?;
+    }
     Ok(())
 }
 

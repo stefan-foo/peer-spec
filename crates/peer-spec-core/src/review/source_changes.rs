@@ -1,7 +1,9 @@
 //! Checked source replacement uses descriptor-relative atomic exchange and a durable journal.
 //! Displaced files remain private until durable completion permits verified staging cleanup.
 use super::{persistence, preview, staging, types::*};
-use crate::{Cancellation, CoreState, WorkbenchError, files, storage::Store};
+use crate::{
+    Cancellation, ChangeKind, CoreState, WorkbenchError, WriterSection, files, storage::Store,
+};
 use rusqlite::params;
 use std::ffi::CString;
 use std::fs::File;
@@ -203,7 +205,13 @@ pub(super) fn apply(
         operation.diagnostic = Some(format!(
             "Source application stopped: {error}. Retained journal and displaced files require recovery."
         ));
-        journal.save(&operation)?;
+        {
+            let state = core.writer()?;
+            persistence::save_operation(&state.store, &operation)?;
+            state.publish(ChangeKind::RecoveryChanged {
+                specification_id: operation.specification_id.clone(),
+            })?;
+        }
         retain_conflict(journal, proposal, &root, &stable_inventory(&root)?)?;
         return Err(WorkbenchError::RecoveryRequired(
             operation.diagnostic.clone().ok_or_else(|| {
@@ -211,8 +219,34 @@ pub(super) fn apply(
             })?,
         ));
     }
-    journal.with_store(|store| finalize(store, proposal, &mut operation))?;
+    {
+        let state = core.writer()?;
+        finalize(&state.store, proposal, &mut operation)?;
+        publish_applied(&state, proposal)?;
+    }
     staging::cleanup(journal, proposal, &mut operation)
+}
+
+/// After the commit that finalized an application: announces each document whose saved bytes
+/// changed, with the digest of its new bytes as the revision, and wakes the specification's
+/// queue dispatcher, since the released source reservation and the proposal decision can make a
+/// waiting job settle.
+fn publish_applied(state: &WriterSection<'_>, proposal: &Proposal) -> Result<(), WorkbenchError> {
+    let specification_id = &proposal.summary.specification_id;
+    for replacement in proposal
+        .replacements
+        .iter()
+        .filter(|replacement| replacement.before_digest != replacement.after_digest)
+    {
+        state.publish(ChangeKind::DocumentChanged {
+            specification_id: specification_id.clone(),
+            relative_path: replacement.relative_path.clone(),
+            revision: replacement.after_digest.clone(),
+        })?;
+    }
+    crate::agent::scheduling::publish_editing(state, specification_id)?;
+    state.queue_wakeups().raise(specification_id);
+    Ok(())
 }
 
 fn apply_prepared(

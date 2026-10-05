@@ -157,6 +157,7 @@ impl Workbench {
         state
             .transient_drafts
             .retain(|_, draft| draft.draft.conversation_id.as_deref() != Some(conversation_id));
+        super::publish_changed(&state, conversation_id)?;
         Ok(())
     }
 

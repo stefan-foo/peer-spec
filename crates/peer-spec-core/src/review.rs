@@ -217,6 +217,7 @@ impl Workbench {
         {
             let state = self.writer()?;
             crate::agent::scheduling::settle_mode_transition(&state.store, &accepted)?;
+            publish_decision(&state, &accepted)?;
         }
         self.proposal_preview(proposal_id)
     }
@@ -267,6 +268,7 @@ impl Workbench {
                     &state.store,
                     &proposal.summary.specification_id,
                 )?;
+                publish_decision(&state, &proposal.summary.specification_id)?;
             }
         }
         self.proposal_detail(proposal_id)
@@ -281,6 +283,10 @@ impl Workbench {
         let state = self.writer()?;
         source_changes::recover(&state.store, Some(specification_id))?;
         crate::agent::scheduling::settle_mode_transition(&state.store, specification_id)?;
+        state.publish(crate::ChangeKind::RecoveryChanged {
+            specification_id: specification_id.to_owned(),
+        })?;
+        publish_decision(&state, specification_id)?;
         let mut query = state.store.connection.prepare(
             "SELECT proposal_id FROM source_operations WHERE specification_id=?1 GROUP BY proposal_id ORDER BY MIN(rowid)",
         )?;
@@ -815,6 +821,18 @@ fn accept_review(
     prepared.select(core.objects(), block)?;
     source_changes::apply(core, &prepared, &row.path)?;
     Ok(specification_id)
+}
+
+/// After the commit of a proposal decision or source recovery: publishes the specification's
+/// editing revision and wakes its queue dispatcher, because the decision can release the hold of
+/// a job that waits for review. Call inside the committing writer section.
+fn publish_decision(
+    state: &crate::WriterSection<'_>,
+    specification_id: &str,
+) -> Result<(), WorkbenchError> {
+    crate::agent::scheduling::publish_editing(state, specification_id)?;
+    state.queue_wakeups().raise(specification_id);
+    Ok(())
 }
 
 pub(crate) fn require_no_reservation(
