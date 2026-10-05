@@ -25,6 +25,7 @@ const FIND_IN_DOCUMENT: &str = "find_in_document";
 const ZOOM_IN: &str = "zoom_in";
 const ZOOM_OUT: &str = "zoom_out";
 const ZOOM_ACTUAL: &str = "zoom_actual";
+const OPEN_SETTINGS: &str = "open_settings";
 #[cfg(not(target_os = "macos"))]
 const QUIT: &str = "quit";
 
@@ -69,6 +70,7 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     )?;
     let zoom_in = MenuItem::with_id(app, ZOOM_IN, "Zoom in", true, Some("CmdOrCtrl+="))?;
     let zoom_out = MenuItem::with_id(app, ZOOM_OUT, "Zoom out", true, Some("CmdOrCtrl+-"))?;
+    let settings = MenuItem::with_id(app, OPEN_SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?;
     let zoom_actual =
         MenuItem::with_id(app, ZOOM_ACTUAL, "Actual size", true, Some("CmdOrCtrl+0"))?;
 
@@ -79,6 +81,7 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         &[
             &PredefinedMenuItem::about(app, None, None)?,
+            &settings,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::hide(app, None)?,
             &PredefinedMenuItem::hide_others(app, None)?,
@@ -87,6 +90,11 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         ],
     )?;
     let file = Submenu::with_items(app, "File", true, &[&add_project, &refresh])?;
+    #[cfg(not(target_os = "macos"))]
+    {
+        file.append(&PredefinedMenuItem::separator(app)?)?;
+        file.append(&settings)?;
+    }
     #[cfg(not(target_os = "macos"))]
     {
         file.append(&PredefinedMenuItem::separator(app)?)?;

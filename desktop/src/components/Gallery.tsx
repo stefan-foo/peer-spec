@@ -79,7 +79,7 @@ const readerModes = [
 
 /** Shows every base control in the workbench layout. */
 export function Gallery(): ReactElement {
-  const [appearance, setAppearance] = useAppearance();
+  const { preference: appearance, setPreference: setAppearance } = useAppearance();
   const [mode, setMode] = useState<(typeof editingModes)[number]["value"]>("single");
   const [reader, setReader] = useState<(typeof readerModes)[number]["value"]>("read");
   const [selectedRequest, setSelectedRequest] = useState<string | undefined>("b");

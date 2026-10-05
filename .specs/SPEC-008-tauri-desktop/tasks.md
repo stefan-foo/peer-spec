@@ -453,6 +453,10 @@
   - **Compatibility:** additive Rust DTO only; no FFI, wire, schema or persisted change. Warnings are not yet exposed through the FFI or the interface commands (open).
   - **Tests (Windows):** unreadable entry (exclusive handle) leaves the other documents readable; single-path membership. Written but not run here: backslash name (unix), Latin-1 name (SCN-157, Linux only).
   - **Open:** Linux and macOS runs; surfacing `DocumentInventory` warnings in the interface.
+  - **Review fixes 2026-10-05:**
+    - Agent capture is fail-closed again: both inventory passes use `Inventory::into_complete`, which fails with `Io` naming every skipped entry (the variant an unreadable entry produced before T1.13). Test: `agent::capture::inventory_tests::an_unreadable_entry_fails_the_capture` (Windows).
+    - Discovery (`inspect_candidate_with_cancellation`) skips a subfolder that opens but cannot be listed with a warning, through the same `walked_listing` step as the inventory walk; warnings are named relative to the candidate. No test: such a folder cannot be made with the existing fixtures.
+    - The desktop interface shows the warnings (T2.8): new command `document_inventory` returns `DocumentInventory` (specta type added, bindings regenerated); the FFI `list_documents` is unchanged.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -507,6 +511,7 @@
   - Type-checked for `aarch64-apple-darwin`; platform-boundary check passes. Not run on Linux or macOS.
   - Host wiring 2026-10-05: `state.rs` calls `start_file_events` after every successful open and Start fresh; a watcher failure is reported on stderr and does not refuse the open. The host builds and runs on Windows; the sidebar update from a disk change was not confirmed on screen.
   - **Open:** a root deleted without any catalog change is not re-watched until the next catalog publication.
+  - **Review fixes 2026-10-05:** a watched root no longer stays watched forever. A create, remove or rename event on a root or an ancestor, or a watcher error naming it, marks it stale and wakes the follower (`ProjectWatchSet::watch_roots_changed`, renamed from `catalog_published`); at each resolution a stale root, or one that is no longer a directory, is unwatched and watched again while wanted. A recreated root is re-watched at once when an event reaches it through a watched ancestor, otherwise at the next catalog publication. Existing `watch::` tests pass on Windows; no new test (it would need real timing).
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -647,11 +652,12 @@
   - provider-carrying model and context references (`agent_contexts`, `agent_continuity`, `editing_specs.worker_provider_thread_id`, `agent_reconciliation_requests`);
   - the Windows journal step kinds;
   - the probe cache, if persisted;
-  - the policy version recorded per agent context (discussion continuity and Single worker), so existing contexts resume under it (D20).
+  - the policy version recorded per agent context (discussion continuity and Single worker), so existing contexts resume under it (D20);
+  - **project trust (D39, REQ-053.10):** a per-project trust state; the upgrade marks every existing project trusted. The core sets it through add project (a required trust answer) and a separate trust/untrust call, exposes it in the catalog view, and refuses agent runs, refinement, editing jobs and user-started network Git operations (fetch, switch, worktree creation) of an untrusted project with a typed refusal, checked where those operations start (not in interfaces). FFI and desktop commands carry it; the Tauri add-project dialog asks and the project menu offers Trust/Stop trusting (T2.8); the native app adopts it in T1.27.
 
   Also: a `settings.toml` parser that tolerates the old format (integration switches keep their values, D19); and the release note that older builds cannot open schema 12 and that both macOS apps writing it release together.
-- Traceability: AGENTS.md invariants; design §12; DR-03, DR-04.
-- Tests: an upgrade of a populated schema 11 store preserves its data; an older build refuses the upgraded store; an existing context keeps resuming after the upgrade (SCN-258).
+- Traceability: AGENTS.md invariants; design §12; DR-03, DR-04; D39, REQ-053.10, SCN-259, SCN-260.
+- Tests: an upgrade of a populated schema 11 store preserves its data; an older build refuses the upgraded store; an existing context keeps resuming after the upgrade (SCN-258); existing projects are trusted after the upgrade (SCN-260); an untrusted project refuses an agent run and a fetch without starting a process, while reading works (SCN-259).
 - Depends on: T1.1.
 
 ### T1.22 Provider seam
@@ -724,7 +730,14 @@
 
 ### T1.26 Reference opening policy
 
-- [ ] Implemented
+- [x] Implemented
+- Status 2026-10-05: implemented in the core and FFI.
+  - **Results:** `ReferenceTarget` is `Specification` (in-specification text, shown inertly in the reader, unchanged), `OpenInEditor { path, line }` or `RevealOnly { path }`. `Unavailable` stays the existing typed errors (escapes, symlinks, exclusions, ambiguity, binary or missing lines), so the wire and FFI carry no `Unavailable` variant.
+  - **Policy:** `references.rs` `REVEAL_ONLY_EXTENSIONS` is the single list, compared case-insensitively and ignoring trailing dots and spaces. A launcher outside specification text resolves `RevealOnly` after the path, symlink and regular-file checks, without reading its content or its cited line. A `.app` bundle is a directory and is still refused as "not a regular file". The core launches nothing; URL-scheme and shell-free editor launching stays in the interfaces.
+  - **Contract:** wire shape pinned (`{"OpenInEditor": {path, line}}`, `{"RevealOnly": {path}}`); FFI enum renamed accordingly. The Swift call site maps `openInEditor` to `ExternalEditor.open` and `revealOnly` to `NSWorkspace.activateFileViewerSelecting` (unverified: no Swift build on Windows; full adoption in T1.27). The desktop host and `bindings.ts` do not reference `ReferenceTarget` yet.
+  - **Windows tests:** `--test references` 4 passed, 1 ignored, including `launcher_citations_resolve_reveal_only` (SCN-173: `scripts/deploy.bat:3` with no line 3, and `Run.COMMAND`); `wire::` passed. FFI checks on the host and `aarch64-apple-darwin`; clippy adds no lints in touched files.
+  - **Open:** Swift build and macOS run (`./scripts/test-core.sh -p peer-spec-core references`), Linux run.
+  - **Desktop side, 2026-10-05:** host command `open_reference(specification_id, reference)` (`commands/references.rs`, granted in `capabilities/main.json`, `ReferenceTarget` in `bindings.ts`, wrapper `desktop/src/ipc/references.ts`) resolves through the core, then reveals `RevealOnly` in the file manager and opens `OpenInEditor` with the system default application, without the line (the host cannot tell the default application on Windows), off the async runtime; `Specification` is returned for the reader. It uses only the Rust functions of `tauri-plugin-opener` 3.0.0-alpha.2 (Apache-2.0 OR MIT, recorded in `supply-chain/approvals.toml`, gate passed); the plugin is not registered and no `opener:*` permission is granted. `REVEAL_ONLY_EXTENSIONS` gained the Windows executing, installer, shell-command and script types (`.py`, `.jar`, `.reg`, `.scr`, `.wsf`, `.psm1`, `.appref-ms`, `.msix`, `.settingcontent-ms`, `.bash`, `.rb`, `.php` and others); SCN-173 test row `scripts/build.py:1`. Checks: core `--test references` (4 passed, 1 ignored), `cargo test -p peer-spec-desktop` (32), clippy `-D warnings` on the desktop crate, core+FFI `cargo check --target aarch64-apple-darwin`, npm lint/build/vitest (85). **Open:** no desktop view renders message citations yet (conversations are later tasks), so a click, a reveal and an open were not seen in the running app; opening at the cited line in a known editor on Windows; the TOCTOU window between resolution and the shell call (local trust, D32).
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -737,7 +750,7 @@
 
 - [ ] Implemented
 - [ ] Verified on macOS
-- Objective: the native app adopts the core file-event source in place of FSEvents (D25), the integration labels and the newer-policy notice, the matrix and weakest label in run details and Settings, the new reference-opening results, the `ModelRef` selector, and Git progress and cancel where the FFI changed. Run the macOS parts of P1 (if still open), P6 and P8. This lands together with T1.23 and T1.24, so native behaviour never changes without its UI (DR-04).
+- Objective: the native app adopts the core file-event source in place of FSEvents (D25), project trust (D39: the add-project sheet asks whether the folder is trusted, the project menu offers Trust/Stop trusting, and refusals for untrusted projects are shown; lands with the schema 12 release), the integration labels and the newer-policy notice, the matrix and weakest label in run details and Settings, the new reference-opening results, the `ModelRef` selector, and Git progress and cancel where the FFI changed. Run the macOS parts of P1 (if still open), P6 and P8. This lands together with T1.23 and T1.24, so native behaviour never changes without its UI (DR-04).
 - Traceability: REQ-061.1, 061.2; design §8; DR-04.
 - Tests: `build-app.sh`; `test-native-proposals.sh`, `test-native-conversations.sh`, `test-native-external-files.sh`, `test-native-repositories.sh` and `test-native-errors.sh`; manual policy checks recorded.
 - Depends on: T1.20, T1.22–T1.26. Mac session.
@@ -866,6 +879,7 @@
     - one IPC round trip per renderer message (batch if scroll reports prove costly);
     - native reader suites in a Mac session for the shared renderer change (only new files under `renderer/hosts/`, which `build-app.sh` copies too).
   - **Leftovers from the first reader, 2026-10-05:** document links, images and other file kinds, the frame's appearance, the serif fallback and code highlighting are fixed in T2.9 (see its status).
+  - **Review fixes 2026-10-05:** the main-window CSP is `default-src 'self'` again, with an explicit `frame-src` naming only the two renderer origins (`tauri.conf.json`, `csp` and `devCsp`). Tauri adds the generated isolation origin to `default-src` only, so `content::permit_isolation_frame` appends it to `frame-src` at startup. A host test checks both policies. **Not verified in the real app:** another `peer-spec-desktop.exe` held the shared target binary, so the isolation frame, the content frame and IPC were not checked on screen.
 - [x] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -935,6 +949,11 @@
     - **Window state (D25):** `window-state.json` under the data directory, written when the main window closes and clamped to the monitors present at launch (`window_state.rs`, unit-tested); restore checked at a saved position and size. Not written for a refused launch, so a cloud-synced or archived directory never receives it. The web engine profile now also stays out of a refused directory.
     - **Keymap and menu:** one keymap in `desktop/src/app/appCommands.ts` (add project, refresh project, search, show or hide sidebar; Ctrl, Cmd on macOS) drives the keyboard, the interface's View options menu and the host menu. Windows has no menu bar by design (the drawn title bar replaces it); the View options menu offers the sidebar and search entries with their shortcuts. `menu.rs` builds the native menu bar with the same accelerators for macOS and Linux only; the macOS-only parts were not compiled and neither platform was run. Keyboard shortcuts were not exercised on screen (synthetic key input would reach whichever window had focus on the shared desktop).
   - **Not done:** detached discussion windows, Windows Snap layouts, a full macOS menu, Linux and macOS runs.
+  - **Review fixes 2026-10-05:**
+    - The single-instance key canonicalizes the deepest existing ancestor of the data directory and appends the missing names, so the first launch (directory not created yet) and later launches get the same identifier. Test: `instance::tests::a_directory_has_the_same_identifier_before_and_after_it_is_created`.
+    - Window state is also saved on `RunEvent::ExitRequested` while the main window is open (menu Quit, `quit_application`, Cmd+Q); after a close the window is gone and nothing is written twice.
+    - A restored window is moved before it is resized, so a different-DPI monitor does not rescale the saved size.
+    - Not checked on screen (the shared target binary was in use by another instance).
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -963,7 +982,7 @@
   - **Not built:**
     - drag ordering;
     - specification locations, creation and repair;
-    - repository badges and the branch footer;
+    - ~~repository badges and the branch footer~~ (built by T2.10 on 2026-10-05; see there);
     - recovery badges;
     - tauri-driver end-to-end tests;
     - Linux and macOS.
@@ -974,10 +993,14 @@
   - Rows are part of the tree's keyboard model; selecting a specification expands it, and selecting a Markdown document renders it in the content surface.
   - Vitest covers the document rows and notices.
   - **Not yet:** a document segment in the title-bar breadcrumb (shell, T2.7); refreshing the list on change notices; showing images and other kinds.
+  - **Review fixes 2026-10-05:**
+    - The document rows come from `document_inventory`; each skipped entry is a notice row (info icon, caption, secondary) after the documents. Vitest covers it in the existing tree test.
+    - The document list and the reader refresh: both subscribe to the catalog entry of the entity cache (stale on `CatalogChanged`, which every background scan publishes, and on `Resync`), and the reader also to its document's entry (`DocumentChanged`). A manual project refresh calls `EntityCache.refresh(catalog)`, so it reaches the catalog, the list and the reader even when the feed has ended. An unchanged revision keeps the shown reading; a changed one of the same document keeps its reading position.
+    - **Open:** the desktop does not register open documents (`set_open_documents`), so the core publishes no `DocumentChanged` for it yet; refreshes come from `CatalogChanged`. Not checked on screen.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
-- Objective: the project tree with sorting, manual drag ordering, archive, search and filters from `catalog_view`. Add, rename and remove projects; location completion; roots; specification creation and repair; repository membership; warnings and unavailable entries.
+- Objective: the project tree with sorting, manual drag ordering, archive, search and filters from `catalog_view`. Project trust (D39, after T1.21): the add-project dialog asks whether the folder is trusted, untrusted projects show a badge, and the project menu offers Trust/Stop trusting. Add, rename and remove projects; location completion; roots; specification creation and repair; repository membership; warnings and unavailable entries.
 - Traceability: REQ-046.4; SCN-153; ledger projects-and-catalog rows.
 - Tests: tauri-driver E2E on Windows and Linux; a manual record on macOS (DR-31).
 - Depends on: T2.3, T2.7.
@@ -998,6 +1021,7 @@
   - **Open:**
     - diagram zoom was not checked together with a magnified document (HUD placement under CSS zoom), nor with pinch;
     - external opening through T1.26 (links and the Open button are inert);
+      - 2026-10-05: `open_reference` exists for message citations (T1.26). External links stay inert, as in the native reader ("External links are unavailable in the local reader", now the tooltip); the native app opens no http(s) link from the reader. The toolbar's Open in editor stays disabled: the shown document is not a citation, and opening it needs a core location for an inventory document with the same reveal-only check (not built); the Choose an editor menu belongs with Settings.
     - Mermaid theme on an appearance change was not checked; the outline, discussions and overlays are later tasks;
     - the frame's dark canvas is Chromium's `#121212`, not the `#1e1e1e` token (DESIGN.md);
     - the reading position is stored in the frame's own pixels, so it is only approximate after the zoom changed;
@@ -1013,6 +1037,13 @@
 ### T2.10 Repository inspection
 
 - [ ] Implemented
+- Status 2026-10-05: built, not yet checked on screen (`desktop/design/swift-reference/projects.md` §4, §7).
+  - **Host:** `repository_snapshot` and `repository_branch_preview` forward to the core's `Workbench` (External lane, cancellable); the core's repository types gained the `specta` derive for the generated bindings. No logic in the host or the interface.
+  - **Interface (`features/repositories/`):** the sidebar footer (checkout name, orange local-changes dot, chevron; `Git…` while reading, `Git unavailable` on failure; hidden outside Git), a worktree badge on project rows (main or linked, tooltip with checkout and root), and a narrow Git dialog with the current checkout, Branches and Worktrees lists with search, the specifications committed at the selected branch, and an explicit Refresh.
+  - **Too-old Git (SCN-227):** the core's `Unavailable` message, which names Git 2.36, shows in the dialog; the footer reads `Git unavailable`. Vitest covers the footer states.
+  - **Refresh:** the snapshot is read on selecting a project, on catalog changes and on the Refresh button. The core publishes no repository change notice, so Git changes made elsewhere appear on refresh (REQ-055.7).
+  - **Disabled until T4.3:** Fetch branches and Switch branch. New worktree, open and delete worktree, and new-branch creation are not shown.
+  - **Not done:** row badges only for projects already read this session; no check on screen; Linux and macOS.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -1029,6 +1060,7 @@
 - Objective: presentation preferences, storage usage and cleanup, the data directory, About with versions, and disclosure of provider and web-engine network traffic.
 - Traceability: REQ-058.5, REQ-057.4.
 - Depends on: T2.7.
+- Status 2026-10-05: implemented on Windows, not yet run in the real window. In-window Settings panel (720 x 480, Appearance, Storage, About) opened by Ctrl+, / the app menu / a sidebar Settings button on Windows and Linux; the toolbar View options menu is removed. Appearance persists through the presentation preferences (read-modify-write, shared with the sidebar orders). Storage shows the data directory, usage and cancellable cleanup behind the Swift confirmation, through the thin `storage_usage` / `clear_temporary_storage` commands; `app_info` now carries the data directory. About shows versions and the provider and web-engine traffic disclosure. Not done: provider/agent sections (later increments), macOS View > Appearance menu item, native check on macOS and Linux.
 
 ### T2.12 Test harness and reading evidence
 

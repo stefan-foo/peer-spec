@@ -1,0 +1,55 @@
+import { InlineNotice } from "../../components";
+import type { HostState } from "../../ipc/appInfo";
+
+/** The Chromium line of About, or the note that the system owns the engine's version. */
+function engineVersion(info: { version: string | null; cef_version: string | null }): string {
+  if (info.version === null) {
+    return "Version provided by the operating system";
+  }
+  return info.cef_version === null ? info.version : `${info.version} (CEF ${info.cef_version})`;
+}
+
+/**
+ * The About pane: versions, and what network traffic Peer Spec does not control (REQ-058.5). The
+ * disclosure stays visible because it is a statement about privacy, not an optional explanation.
+ */
+export function AboutSettings({ host }: { host: HostState }) {
+  return (
+    <div className="settings-pane-body">
+      {host.kind === "ready" ? (
+        <dl className="settings-facts">
+          <dt>Peer Spec</dt>
+          <dd>{host.info.version}</dd>
+          <dt>Interface</dt>
+          <dd>{host.info.interface}</dd>
+          <dt>Web engine</dt>
+          <dd>
+            {host.info.web_engine.name}
+            <span className="settings-secondary"> · {engineVersion(host.info.web_engine)}</span>
+          </dd>
+        </dl>
+      ) : (
+        <InlineNotice severity="warning">Version information is not available.</InlineNotice>
+      )}
+      <hr className="settings-rule" />
+      <h3 className="settings-subheading">Network activity</h3>
+      <p className="settings-body">
+        Peer Spec itself makes no network connections while no agent turn is running. Two kinds of traffic
+        come from components it does not control:
+      </p>
+      <ul className="settings-list">
+        <li>
+          <strong>Agent provider.</strong> When an agent turn runs, Codex sends your prompts and the document
+          context it needs to its model provider. The tools and integrations it uses, such as web search, MCP
+          servers and plugins, may make their own requests, following your Codex configuration.
+        </li>
+        <li>
+          <strong>Web engine.</strong>{" "}
+          {host.kind === "ready" && host.info.web_engine.version === null
+            ? "The operating system's WebKit shows documents and may make its own background requests, such as certificate checks."
+            : "The Chromium engine built into Peer Spec shows documents and may make its own background requests, such as certificate checks. Peer Spec disables its extensions."}
+        </li>
+      </ul>
+    </div>
+  );
+}

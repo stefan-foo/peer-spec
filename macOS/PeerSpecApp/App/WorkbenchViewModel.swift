@@ -1362,9 +1362,11 @@ final class WorkbenchViewModel: ObservableObject {
             setReaderMode(.source)
             sourceReveal = SourceRevealRequest(relativePath: relativePath, revision: revision, startUtf8: start, endUtf8: end)
             isChatVisible = false
-        case let .external(path, line):
+        case let .openInEditor(path, line):
             try await ExternalEditor.open(fileURL: URL(fileURLWithPath: path), line: line,
                                           applicationPath: externalApplicationPath)
+        case let .revealOnly(path):
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
         }
     }
 

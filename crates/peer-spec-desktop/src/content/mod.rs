@@ -43,11 +43,51 @@ pub(crate) const ASSET_SCHEME: &str = "peerspec-asset";
 mod origins {
     pub(crate) const RENDERER: &str = "http://peerspec-renderer.localhost";
     pub(crate) const ASSET: &str = "http://peerspec-asset.localhost";
+
+    /// The origin of any custom scheme, in the same format.
+    pub(crate) fn of_scheme(scheme: &str) -> String {
+        format!("http://{scheme}.localhost")
+    }
 }
 #[cfg(target_os = "macos")]
 mod origins {
     pub(crate) const RENDERER: &str = "peerspec-renderer://localhost";
     pub(crate) const ASSET: &str = "peerspec-asset://localhost";
+
+    /// The origin of any custom scheme, in the same format.
+    pub(crate) fn of_scheme(scheme: &str) -> String {
+        format!("{scheme}://localhost")
+    }
+}
+
+/// Completes the application windows' `frame-src` (D24): `tauri.conf.json` names the renderer
+/// origins, and this adds the Isolation pattern's frame, whose scheme Tauri generates per build.
+/// Tauri adds that origin to `default-src` only, which an explicit `frame-src` overrides for
+/// frames, so without this the isolation frame, and with it every IPC message, is refused.
+///
+/// # Panics
+///
+/// Panics when a configured policy is not a directive map with a `frame-src`: the packaged
+/// configuration is wrong, and the window must not start with a policy this did not complete.
+pub(crate) fn permit_isolation_frame<R: Runtime>(context: &mut tauri::Context<R>) {
+    let tauri::Pattern::Isolation { schema, .. } = context.pattern() else {
+        return;
+    };
+    let isolation = origins::of_scheme(schema);
+    let security = &mut context.config_mut().app.security;
+    for policy in [security.csp.as_mut(), security.dev_csp.as_mut()] {
+        add_frame_source(policy, &isolation);
+    }
+}
+
+fn add_frame_source(policy: Option<&mut tauri::utils::config::Csp>, source: &str) {
+    match policy {
+        Some(tauri::utils::config::Csp::DirectiveMap(directives)) => directives
+            .get_mut("frame-src")
+            .expect("tauri.conf.json declares frame-src for application windows")
+            .push(source),
+        _ => panic!("tauri.conf.json declares each window CSP as a directive map"),
+    }
 }
 
 /// The content frame's policy (design §7.3, D24): packaged scripts, styles and fonts from the
@@ -339,5 +379,41 @@ mod tests {
         assert_eq!(directive("img-src"), origins::ASSET);
         assert_eq!(directive("connect-src"), "'none'");
         assert!(!policy.contains("'self'") && !policy.contains("unsafe-eval"));
+    }
+
+    /// The main window's policies keep every other source at `'self'` and allow frames only from
+    /// the renderer origins and, once completed at startup, the isolation frame.
+    #[test]
+    fn the_window_policy_allows_frames_only_from_the_renderer_and_the_isolation_frame() {
+        use tauri::utils::config::Csp;
+
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../../tauri.conf.json")).expect("valid JSON");
+        let isolation = origins::of_scheme("isolation-generated");
+        for name in ["csp", "devCsp"] {
+            let policy = &config["app"]["security"][name];
+            assert_eq!(policy["default-src"], "'self'", "{name}");
+            assert_eq!(
+                policy["frame-src"],
+                "http://peerspec-renderer.localhost peerspec-renderer://localhost",
+                "{name}"
+            );
+            assert_eq!(policy["object-src"], "'none'", "{name}");
+            let mut csp: Csp = serde_json::from_value(policy.clone()).expect("a CSP");
+            add_frame_source(Some(&mut csp), &isolation);
+            let Csp::DirectiveMap(mut directives) = csp else {
+                panic!("{name} is a directive map");
+            };
+            let frames: Vec<String> = directives.remove("frame-src").expect("frame-src").into();
+            assert_eq!(
+                frames,
+                [
+                    "http://peerspec-renderer.localhost",
+                    "peerspec-renderer://localhost",
+                    isolation.as_str()
+                ],
+                "{name}"
+            );
+        }
     }
 }

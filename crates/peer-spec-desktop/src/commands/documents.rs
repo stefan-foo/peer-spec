@@ -2,7 +2,7 @@
 //! verifies and renders the saved bytes; images are referenced by revision and served by the asset
 //! protocol (`crate::content`), not returned here.
 
-use peer_spec_core::{DocumentEntry, DocumentSnapshot, Lane, WorkbenchFailure};
+use peer_spec_core::{DocumentEntry, DocumentInventory, DocumentSnapshot, Lane, WorkbenchFailure};
 use serde::Serialize;
 use tauri::State;
 
@@ -18,6 +18,21 @@ pub async fn list_documents(
     let workbench = workbench(&launched)?;
     submit(Lane::Interactive, move |cancellation| {
         workbench.list_documents_with_cancellation(&specification_id, &cancellation)
+    })
+    .await
+}
+
+/// The files of a specification's bounded inventory, in the core's order, with a warning naming
+/// each entry the inventory skipped (unreadable, not Unicode, or no specification path), so the
+/// interface can show what is missing (REQ-048.6).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn document_inventory(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+) -> Result<DocumentInventory, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |cancellation| {
+        workbench.document_inventory_with_cancellation(&specification_id, &cancellation)
     })
     .await
 }
