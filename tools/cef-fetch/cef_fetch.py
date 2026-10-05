@@ -32,6 +32,7 @@ import tarfile
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from typing import BinaryIO
 
 TOOL_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TOOL_DIR.parents[1]
@@ -85,14 +86,31 @@ def versioned_location(record: dict, out: Path) -> Path:
     return out / short
 
 
-def digests(path: Path) -> tuple[int, str, str]:
+def file_digests(file: BinaryIO) -> tuple[int, str, str]:
+    """Size, SHA-1 and SHA-256 of `file` from its current position to its end."""
     size, sha1, sha256 = 0, hashlib.sha1(), hashlib.sha256()
-    with path.open("rb") as file:
-        while chunk := file.read(CHUNK):
-            size += len(chunk)
-            sha1.update(chunk)
-            sha256.update(chunk)
+    while chunk := file.read(CHUNK):
+        size += len(chunk)
+        sha1.update(chunk)
+        sha256.update(chunk)
     return size, sha1.hexdigest(), sha256.hexdigest()
+
+
+def digests(path: Path) -> tuple[int, str, str]:
+    with path.open("rb") as file:
+        return file_digests(file)
+
+
+def check_archive_file(file: BinaryIO, name: str, entry: dict) -> None:
+    """Checks an open archive against the record and leaves it positioned at the start."""
+    size, sha1, sha256 = file_digests(file)
+    file.seek(0)
+    expected = (entry["size"], entry["sha1"], entry["sha256"])
+    if (size, sha1, sha256) != expected:
+        raise Failure(
+            f"{name} does not match the record: size {size}, sha1 {sha1}, sha256 {sha256}; "
+            f"expected size {expected[0]}, sha1 {expected[1]}, sha256 {expected[2]}"
+        )
 
 
 def check_archive(path: Path, entry: dict) -> None:
@@ -157,8 +175,11 @@ def extract(archive: Path, entry: dict, location: Path) -> Path:
     if staging.exists():
         shutil.rmtree(staging)
     staging.mkdir(parents=True)
-    with tarfile.open(archive, "r:bz2") as tar:
-        tar.extractall(staging, filter="data")
+    # Hash and extract from one open handle, so the verified bytes are the extracted bytes.
+    with archive.open("rb") as file:
+        check_archive_file(file, archive.name, entry)
+        with tarfile.open(fileobj=file, mode="r:bz2") as tar:
+            tar.extractall(staging, filter="data")
     top = staging / entry["name"].removesuffix(".tar.bz2")
     if not top.is_dir():
         raise Failure(f"{archive.name} does not contain {top.name}/")
@@ -243,6 +264,12 @@ def print_environment(out: Path, style: str) -> None:
 
 
 def main() -> int:
+    if sys.version_info < (3, 11, 4):
+        print(
+            f"cef-fetch: Python 3.11.4 or newer is required for tarfile extraction filters; this is {platform.python_version()}",
+            file=sys.stderr,
+        )
+        return 2
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=["prepare", "verify"])
     parser.add_argument("--target", help="Rust target triple (default: the host)")
