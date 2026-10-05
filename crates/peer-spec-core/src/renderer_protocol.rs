@@ -40,11 +40,6 @@ pub(crate) const ANCHOR_SLUG_CHARACTERS: &str = "[\\p{Alphabetic}\\p{N}_-]";
 /// Longest heading-anchor slug in Unicode scalar values, after the `md-` prefix. A JavaScript
 /// `u`-flag quantifier counts the same unit.
 pub(crate) const MAXIMUM_ANCHOR_SLUG_SCALARS: u64 = 4_096;
-/// Transitional alias of [`MAXIMUM_ANCHOR_SLUG_SCALARS`] under the name `renderer.js` still
-/// reads. The limit never counted bytes in the renderer, and the core no longer does. Delete it
-/// with the renderer's use of `maximumAnchorSlugBytes` when the native app adopts the grammar
-/// (T5.6).
-pub(crate) const MAXIMUM_ANCHOR_SLUG_BYTES: u64 = MAXIMUM_ANCHOR_SLUG_SCALARS;
 /// Longest marker, inline-slot or diagram identifier in bytes.
 pub(crate) const MAXIMUM_IDENTIFIER_BYTES: u64 = 512;
 /// Largest source-span index (spans are counted in 16 bits).
@@ -80,7 +75,6 @@ const REJECTION_REPORT_FUNCTION: &str = "peerSpecReportRejectedMessage";
 
 /// Every limit, in the order the file lists them (the file is keyed, so order is not significant).
 const LIMITS: &[(&str, u64)] = &[
-    ("maximumAnchorSlugBytes", MAXIMUM_ANCHOR_SLUG_BYTES),
     ("maximumAnchorSlugScalars", MAXIMUM_ANCHOR_SLUG_SCALARS),
     ("maximumDiagramCharacters", MAXIMUM_DIAGRAM_CHARACTERS),
     ("maximumDiagramScale", MAXIMUM_DIAGRAM_SCALE),

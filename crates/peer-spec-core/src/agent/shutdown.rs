@@ -38,8 +38,9 @@ pub struct ShutdownSourceOperation {
     pub operation_id: String,
 }
 
-/// A live composer whose content exists only in memory and is lost by closing: an inline
-/// selection not yet saved, or unsaved text.
+/// A live composer with unsaved text, which closing would lose. A composer with no content yet
+/// (including an inline composer holding only its captured selection) is not listed: quitting
+/// loses nothing the user typed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShutdownDraft {
     pub draft_id: String,
@@ -184,9 +185,7 @@ impl Workbench {
         let mut unsaved_drafts: Vec<ShutdownDraft> = state
             .transient_drafts
             .values()
-            .filter(|transient| {
-                transient.inline.is_some() || !transient.draft.body.trim().is_empty()
-            })
+            .filter(|transient| !transient.draft.body.trim().is_empty())
             .map(|transient| ShutdownDraft {
                 draft_id: transient.draft.id.clone(),
                 specification_id: transient.draft.specification_id.clone(),

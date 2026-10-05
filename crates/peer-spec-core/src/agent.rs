@@ -783,16 +783,6 @@ impl Workbench {
         }
         self.agent_run(run_id)
     }
-    /// Reports durable provider reservations across personal and specification-worker sessions.
-    /// This read neither requests cancellation nor recovers or changes retained run state.
-    pub fn has_active_agents(&self) -> Result<bool, WorkbenchError> {
-        Ok(self.writer()?.store.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM agent_reservations)",
-            [],
-            |row| row.get(0),
-        )?)
-    }
-
     /// Stops every agent for shutdown, without waiting (control lane, T4.6): signals the queue
     /// dispatchers to stop, commits the durable stop flag on every reservation, pauses every queue
     /// that holds unsettled jobs with "Queue paused during shutdown" (paused, not cancelled; it

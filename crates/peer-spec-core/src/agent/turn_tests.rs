@@ -286,6 +286,61 @@ fn shutdown_lists_running_and_queued_work_and_pauses_queues_without_cancelling()
 }
 
 #[test]
+fn shutdown_reports_only_composers_with_unsaved_text() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let source = app
+        .read_document(&fixture.specification_id, "README.md")
+        .unwrap();
+    let draft_id = uuid::Uuid::new_v4().to_string();
+    app.start_discussion_draft(
+        &fixture.specification_id,
+        &draft_id,
+        "README.md",
+        &source.revision,
+        crate::anchors::Utf16Range::new(2, 10),
+    )
+    .unwrap();
+    let preparation = app.prepare_shutdown().unwrap();
+    assert!(
+        preparation.unsaved_drafts.is_empty(),
+        "an empty inline composer loses nothing"
+    );
+    assert!(preparation.is_idle());
+
+    let set_body = |body: &str| {
+        let mut state = app.writer().unwrap();
+        state
+            .transient_drafts
+            .get_mut(&draft_id)
+            .unwrap()
+            .draft
+            .body = body.to_owned();
+    };
+    set_body(
+        " 
+	",
+    );
+    assert!(
+        app.prepare_shutdown().unwrap().is_idle(),
+        "whitespace is not content"
+    );
+
+    set_body("Unsent thought");
+    let preparation = app.prepare_shutdown().unwrap();
+    assert_eq!(
+        preparation
+            .unsaved_drafts
+            .iter()
+            .map(|draft| draft.draft_id.as_str())
+            .collect::<Vec<_>>(),
+        [draft_id.as_str()]
+    );
+    assert!(!preparation.is_idle());
+    assert!(!preparation.requires_agent_stop());
+}
+
+#[test]
 fn close_releases_the_directory_and_wakes_pending_waits_while_references_remain() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();

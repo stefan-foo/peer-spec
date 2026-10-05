@@ -23,40 +23,6 @@ pub(crate) fn configure(fixture: &ProposalFixture) {
         .unwrap();
 }
 
-#[test]
-fn active_agent_status_reads_personal_and_worker_reservations_without_mutation() {
-    let fixture = ProposalFixture::new();
-    let app = fixture.app();
-    assert!(!app.has_active_agents().unwrap());
-    for worker in [false, true] {
-        fixture.database().execute(
-            "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,editing_worker) VALUES(?1,?2,?3,'fixture-owner',?4)",
-            rusqlite::params![fixture.run_id, fixture.conversation_id, fixture.specification_id, worker],
-        ).unwrap();
-        let changes = app.writer().unwrap().store.connection.total_changes();
-        assert!(app.has_active_agents().unwrap());
-        assert!(app.has_active_agents().unwrap());
-        assert_eq!(
-            app.writer().unwrap().store.connection.total_changes(),
-            changes
-        );
-        let cancel_requested: bool = fixture
-            .database()
-            .query_row(
-                "SELECT cancel_requested FROM agent_reservations WHERE run_id=?1",
-                [&fixture.run_id],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(!cancel_requested);
-        fixture
-            .database()
-            .execute("DELETE FROM agent_reservations", [])
-            .unwrap();
-        assert!(!app.has_active_agents().unwrap());
-    }
-}
-
 fn start_action(
     app: &Workbench,
     conversation: &str,
