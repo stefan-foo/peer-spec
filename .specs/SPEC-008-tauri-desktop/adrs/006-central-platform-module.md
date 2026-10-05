@@ -1,6 +1,6 @@
 # ADR-006 — One internal platform module in the core
 
-Status: **Proposed, 2026-10-05.** Recorded at the user's request during SPEC-007 implementation. Implementation is not authorized.
+Status: **Approved by the user on 2026-10-05** with the design. Recorded at the user's request during SPEC-007 implementation. Amended (DR-23): the function set below also covers neutral open-error classes (link, not found, not a directory), file metadata for stable reads (timestamps, hard-link count), process exit status, OS facts (home or profile directory, temporary-directory variables, OS metadata file names, executable search locations, the credential catalog) and the file-event source (D25).
 
 ## Context
 
@@ -18,6 +18,8 @@ Design §2 placed per-platform code in submodules of `files/`, `agent/` and `rep
   - filesystem kind (local, network, cloud root)
   - cloud-placeholder state
   - process-tree ownership and termination
+  - neutral open errors, stable-read metadata, exit status and OS facts (DR-23)
+  - file-event source for watch roots (D25)
 - `cfg(target_os)`, `cfg(unix)`, `cfg(windows)`, direct `libc` calls and `std::os::{unix,windows}` imports appear only inside `platform/`. A CI check fails the build when they appear elsewhere in `crates/peer-spec-core/src`. Tests are exempt where they build platform fixtures.
 - The module stays inside the core crate. It becomes a separate `peer-spec-platform` crate only if the CI rule proves insufficient or build times justify it. Then the compiler enforces the boundary because the core no longer depends on `libc` directly. Callers do not change.
 - Increment 1 of this specification starts by moving the existing macOS calls behind `platform/` with no behavior change, proven by the existing macOS suites. Windows and Linux are then implemented as new `platform` submodules only.

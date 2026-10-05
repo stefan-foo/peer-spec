@@ -1,10 +1,10 @@
 # ADR-005 — Licence and supply-chain gate for dependencies
 
-Status: **Proposed, 2026-10-04; revised the same day after the [independent review](../../REVIEW-SPEC-004-SPEC-006.md) (REV-13). The user approved the system-runtime class, subject to legal review.** Implementation is not authorized.
+Status: **Proposed, 2026-10-04; revised the same day after the [independent review](../../REVIEW-SPEC-004-SPEC-006.md) (REV-13). The user approved the system-runtime class, subject to legal review.** **Approved by the user on 2026-10-05** with the design. Amendments: the Linux AppImage is dropped, so no artifact bundles a system runtime (D23, DR-10); WebView2 install modes that ship the runtime fail the gate (DR-33); dependencies licensed MIT, Apache-2.0, BSD-2/3-Clause, ISC or Zlib that pass the gate and are actively maintained have standing approval and are listed in the approval record, and other licences ask the user (D27).
 
 ## Context
 
-SPEC-004 adds Tauri, React and supporting libraries. The project already pins Rust crates, verifies vendored inputs and records OSV results manually. However, there is no CI enforcement, the renderer bundles cannot be rebuilt from the repository, and notice inventories have drifted (analysis B-04–B-06).
+SPEC-008 adds Tauri, React and supporting libraries. The project already pins Rust crates, verifies vendored inputs and records OSV results manually. However, there is no CI enforcement, the renderer bundles cannot be rebuilt from the repository, and notice inventories have drifted (analysis B-04–B-06).
 
 Tauri's Linux runtime (WebKitGTK, GTK) is LGPL and is dynamically linked from the OS. The Windows runtime (WebView2) is proprietary and provided by the OS. An unscoped "reject LGPL" rule would reject the Linux target's own runtime.
 

@@ -4,7 +4,7 @@
 //!
 //! **Event sources are platform integration** (AGENTS.md). The native app keeps its FSEvents
 //! streams, configures them from [`Workbench::watch_roots`] and forwards the changed paths to
-//! [`Workbench::note_file_events`]. SPEC-004 adds in-core event sources for other platforms; they
+//! [`Workbench::note_file_events`]. SPEC-008 adds in-core event sources for other platforms; they
 //! feed the same entry point.
 //!
 //! **Owners and sources.** An owner is a project or the set of standalone specifications. Its
