@@ -166,18 +166,22 @@
   color: var(--color-text-secondary);
 }
 
-/* Footer: the repository control under the tree, behind a hairline. */
+/* Footer: one row under the tree, behind a hairline: Settings (Windows, Linux) and the Git control. */
 .sidebar-footer {
+  display: flex;
   flex: 0 0 auto;
+  gap: var(--space-1);
+  align-items: center;
   padding: var(--space-1) var(--space-2);
   border-top: 1px solid var(--color-separator);
 }
 
 .sidebar-footer-button {
   display: flex;
+  flex: 1 1 auto;
   gap: var(--space-3);
   align-items: center;
-  width: 100%;
+  min-width: 0;
   height: 28px;
   margin: 0;
   padding: 0 var(--space-3);

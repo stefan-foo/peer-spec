@@ -1,9 +1,12 @@
 import { type KeyboardEvent, type ReactNode, Fragment, useEffect, useId, useRef } from "react";
 
+import { useAnchoredOverlay } from "./anchoredOverlay";
 import { type ButtonVariant, type ControlSize, IconButton } from "./Button";
 import { Icon } from "./icons/Icon";
 
 import "./MenuButton.css";
+
+const menuGap = 4;
 
 /** One entry of a {@link MenuButton}. */
 export interface MenuAction {
@@ -60,6 +63,7 @@ export function MenuButton({
   const menuId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLUListElement>(null);
+  useAnchoredOverlay(open, menuRef, buttonRef, align, menuGap);
 
   useEffect(() => {
     if (!open) {
@@ -138,7 +142,6 @@ export function MenuButton({
           ref={menuRef}
           id={menuId}
           className="ps-menu"
-          data-align={align}
           role="menu"
           aria-label={label}
           onKeyDown={onMenuKeyDown}

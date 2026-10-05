@@ -8,11 +8,12 @@
   flex: 0 0 auto;
 }
 
+/* Fixed and placed by useAnchoredOverlay, so clipping containers (dialogs, panes) cannot cut it. */
 .ps-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  z-index: 20;
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
   box-sizing: border-box;
   min-width: 200px;
   max-width: 320px;
@@ -26,11 +27,6 @@
   box-shadow: var(--shadow-menu);
   backdrop-filter: blur(20px);
   animation: ps-menu-appear var(--motion-duration-short) var(--motion-easing-standard);
-}
-
-.ps-menu[data-align="start"] {
-  right: auto;
-  left: 0;
 }
 
 .ps-menu-item {

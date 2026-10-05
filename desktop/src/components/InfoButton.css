@@ -37,13 +37,12 @@
   white-space: nowrap;
 }
 
+/* Fixed and placed by useAnchoredOverlay, so clipping containers (dialogs, panes) cannot cut it. */
 .ps-info-popover {
-  --ps-popover-shift: 0px;
-
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 50%;
-  z-index: 10;
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
   box-sizing: border-box;
   width: var(--size-popover-width);
   max-width: calc(100vw - 16px);
@@ -61,21 +60,19 @@
   box-shadow:
     0 8px 24px rgba(0, 0, 0, 0.18),
     0 1px 3px rgba(0, 0, 0, 0.12);
-  transform: translateX(calc(-50% + var(--ps-popover-shift)));
   animation: ps-info-appear var(--motion-duration-short) var(--motion-easing-standard);
 }
 
-.ps-info-popover[data-placement="top"] {
-  top: auto;
-  bottom: calc(100% + 6px);
-}
-
-/* A hover bridge so the pointer can cross the gap into the popover. */
+/* A hover bridge so the pointer can cross the gap between the button and the popover. */
 .ps-info-popover::before {
   position: absolute;
   inset: -8px 0 auto;
   height: 8px;
   content: "";
+}
+
+.ps-info-popover[data-placement="top"]::before {
+  inset: auto 0 -8px;
 }
 
 @keyframes ps-info-appear {
