@@ -79,9 +79,9 @@ describe("catalogTree", () => {
 });
 
 describe("visibleRows", () => {
-  it("skips the children of collapsed rows", () => {
+  it("skips the children of rows that are not expanded", () => {
     const nodes = catalogTree(presentation([project("a", 2), project("b", 1)]), compact);
-    const rows = visibleRows(nodes, new Set(["project:a"]));
+    const rows = visibleRows(nodes, (node) => node.id !== "project:a");
     expect(rows.map((row) => [row.node.id, row.level])).toEqual([
       ["project:a", 1],
       ["project:b", 1],

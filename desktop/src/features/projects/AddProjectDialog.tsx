@@ -1,5 +1,6 @@
-import { useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 
+import { Button, InlineNotice } from "../../components";
 import type { AddProjectResult } from "../../generated/bindings";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { addProject, cancelOperation, chooseProjectFolder, newOperationId } from "../../ipc/projects";
@@ -13,8 +14,9 @@ interface AddProjectDialogProps {
 }
 
 /**
- * Add project: a folder chosen in the native dialog (or typed as an absolute path) and the name to
- * show. While the core scans the folder, Cancel stops the scan and keeps the form and its input.
+ * Add project (the native Add Project sheet): the name to show and a folder chosen in the native
+ * dialog, or typed as an absolute path. Choosing a folder fills a blank name with the folder's
+ * name. While the core scans the folder, Cancel stops the scan and keeps the form and its input.
  */
 export function AddProjectDialog({ onAdded, onCatalogMayHaveChanged, onClose }: AddProjectDialogProps) {
   const [path, setPath] = useState("");
@@ -22,9 +24,9 @@ export function AddProjectDialog({ onAdded, onCatalogMayHaveChanged, onClose }: 
   const [failure, setFailure] = useState<string | null>(null);
   const [operationId, setOperationId] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
-  const nameRef = useRef<HTMLInputElement>(null);
   const folderId = useId();
   const adding = operationId !== null;
+  const canAdd = !adding && path.trim() !== "" && label.trim() !== "";
 
   const choose = async () => {
     setChoosing(true);
@@ -35,7 +37,6 @@ export function AddProjectDialog({ onAdded, onCatalogMayHaveChanged, onClose }: 
         if (label.trim() === "" && chosen.name !== null) {
           setLabel(chosen.name);
         }
-        nameRef.current?.focus();
       }
     } catch (error: unknown) {
       setFailure(describeFailure(error));
@@ -45,6 +46,9 @@ export function AddProjectDialog({ onAdded, onCatalogMayHaveChanged, onClose }: 
   };
 
   const add = async () => {
+    if (!canAdd) {
+      return;
+    }
     const id = newOperationId();
     setOperationId(id);
     setFailure(null);
@@ -71,14 +75,32 @@ export function AddProjectDialog({ onAdded, onCatalogMayHaveChanged, onClose }: 
   };
 
   return (
-    <ModalDialog title="Add project" onCancel={cancel} busy={adding}>
+    <ModalDialog title="Add project" onCancel={cancel} busy={adding} className="add-project-dialog">
       <form
         className="dialog-form"
         onSubmit={(event) => {
           event.preventDefault();
           void add();
         }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
+            event.preventDefault();
+            void add();
+          }
+        }}
       >
+        <label className="dialog-field">
+          <span>Name</span>
+          <input
+            type="text"
+            value={label}
+            disabled={adding}
+            autoFocus
+            onChange={(event) => {
+              setLabel(event.target.value);
+            }}
+          />
+        </label>
         <div className="dialog-field">
           <label htmlFor={folderId}>Folder</label>
           <span className="dialog-field-row">
@@ -93,44 +115,22 @@ export function AddProjectDialog({ onAdded, onCatalogMayHaveChanged, onClose }: 
                 setPath(event.target.value);
               }}
             />
-            <button type="button" disabled={adding || choosing} onClick={() => void choose()}>
+            <Button disabled={adding || choosing} onClick={() => void choose()}>
               Choose…
-            </button>
+            </Button>
           </span>
         </div>
-        <label className="dialog-field">
-          <span>Name</span>
-          <input
-            ref={nameRef}
-            type="text"
-            value={label}
-            disabled={adding}
-            onChange={(event) => {
-              setLabel(event.target.value);
-            }}
-          />
-        </label>
-        {adding && (
-          <p className="dialog-status" role="status">
-            Looking for specifications…
-          </p>
-        )}
-        {failure !== null && (
-          <p className="dialog-failure" role="alert">
-            {failure}
-          </p>
-        )}
+        {failure !== null && <InlineNotice>{failure}</InlineNotice>}
         <div className="dialog-actions">
-          <button type="button" onClick={cancel}>
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="dialog-default-action"
-            disabled={adding || path.trim() === "" || label.trim() === ""}
-          >
+          {adding && (
+            <span className="dialog-status" role="status">
+              Scanning project…
+            </span>
+          )}
+          <Button onClick={cancel}>Cancel</Button>
+          <Button variant="prominent" disabled={!canAdd} onClick={() => void add()}>
             Add
-          </button>
+          </Button>
         </div>
       </form>
     </ModalDialog>

@@ -1,17 +1,28 @@
-import { type FocusEvent, type KeyboardEvent, useMemo, useRef, useState } from "react";
+import { type FocusEvent, type KeyboardEvent, type MouseEvent, useMemo, useRef, useState } from "react";
 
-import type { ProjectRow } from "../../generated/bindings";
+import type { ProjectRow, SpecificationRow } from "../../generated/bindings";
 import { ActionMenu, type MenuAction } from "./ActionMenu";
+import {
+  DisclosureIcon,
+  DocumentIcon,
+  EllipsisIcon,
+  FolderIcon,
+  InfoIcon,
+  UnavailableDocumentIcon,
+} from "./icons";
 import { type CatalogSelection, type TreeNode, visibleRows } from "./treeModel";
 
 interface CatalogTreeProps {
   nodes: readonly TreeNode[];
   selection: CatalogSelection | null;
   onSelect: (selection: CatalogSelection) => void;
-  collapsed: ReadonlySet<string>;
-  onCollapsedChange: (id: string, collapsed: boolean) => void;
+  /** Whether a project or specification row is expanded; sections are always expanded. */
+  isExpanded: (node: TreeNode) => boolean;
+  /** Expands or collapses a row; ignored for rows that cannot collapse (sections, searching). */
+  onExpandedChange: (node: TreeNode, expanded: boolean) => void;
   onShowAll: (projectId: string, all: boolean) => void;
   projectActions: (project: ProjectRow) => MenuAction[];
+  specificationActions: (specification: SpecificationRow) => MenuAction[];
   /** Projects with a refresh or close in progress. */
   busyProjects: ReadonlySet<string>;
 }
@@ -33,21 +44,23 @@ function isSelected(node: TreeNode, selection: CatalogSelection | null): boolean
 }
 
 /**
- * The project tree (tree view pattern): one tab stop, arrow keys move between visible rows, Right
- * and Left expand, collapse or move to the parent, Return or Space selects, and the context-menu
- * key (or Shift+F10) opens a project's actions. Rows render only what the core returned.
+ * The project tree (tree view pattern), following the native source-list outline: one tab stop,
+ * Up and Down move between visible rows, Right and Left expand, collapse or move to the parent,
+ * Return or Space selects, and the context-menu key, Shift+F10 or a right click open a row's
+ * actions. Rows render only what the core returned.
  */
 export function CatalogTree({
   nodes,
   selection,
   onSelect,
-  collapsed,
-  onCollapsedChange,
+  isExpanded,
+  onExpandedChange,
   onShowAll,
   projectActions,
+  specificationActions,
   busyProjects,
 }: CatalogTreeProps) {
-  const rows = useMemo(() => visibleRows(nodes, collapsed), [nodes, collapsed]);
+  const rows = useMemo(() => visibleRows(nodes, isExpanded), [nodes, isExpanded]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const rowRefs = useRef(new Map<string, HTMLElement>());
@@ -64,6 +77,9 @@ export function CatalogTree({
       rowRefs.current.get(id)?.focus();
     }
   };
+
+  const hasMenu = (node: TreeNode) => node.row.kind === "project" || node.row.kind === "specification";
+  const canExpand = (node: TreeNode) => node.children.length > 0 || node.row.kind === "project";
 
   const activate = (node: TreeNode) => {
     switch (node.row.kind) {
@@ -88,8 +104,7 @@ export function CatalogTree({
     if (current === undefined) {
       return;
     }
-    const expandable = current.node.children.length > 0 || current.node.row.kind === "project";
-    const expanded = expandable && !collapsed.has(current.node.id);
+    const expanded = canExpand(current.node) && isExpanded(current.node);
     switch (event.key) {
       case "ArrowDown":
         focusRow(rows[index + 1]?.node.id);
@@ -104,15 +119,15 @@ export function CatalogTree({
         focusRow(rows.at(-1)?.node.id);
         break;
       case "ArrowRight":
-        if (expandable && !expanded) {
-          onCollapsedChange(current.node.id, false);
+        if (canExpand(current.node) && !expanded) {
+          onExpandedChange(current.node, true);
         } else if (expanded) {
           focusRow(current.node.children[0]?.id);
         }
         break;
       case "ArrowLeft":
         if (expanded) {
-          onCollapsedChange(current.node.id, true);
+          onExpandedChange(current.node, false);
         } else {
           focusRow(current.parentId ?? undefined);
         }
@@ -126,7 +141,7 @@ export function CatalogTree({
         if (event.key === "F10" && !event.shiftKey) {
           return;
         }
-        if (current.node.row.kind === "project") {
+        if (hasMenu(current.node)) {
           setMenuFor(current.node.id);
         }
         break;
@@ -136,9 +151,29 @@ export function CatalogTree({
     event.preventDefault();
   };
 
+  const openMenu = (node: TreeNode) => (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    focusRow(node.id);
+    setMenuFor(node.id);
+  };
+
+  const menu = (node: TreeNode, label: string, actions: MenuAction[]) => (
+    <ActionMenu
+      label={`Actions for ${label}`}
+      icon={<EllipsisIcon />}
+      actions={actions}
+      open={menuFor === node.id}
+      onOpenChange={(open) => {
+        setMenuFor(open ? node.id : null);
+      }}
+      excludeFromTabOrder
+    />
+  );
+
   const renderNode = (node: TreeNode, level: number) => {
-    const expandable = node.children.length > 0 || node.row.kind === "project";
-    const expanded = expandable && !collapsed.has(node.id);
+    const expandable = canExpand(node);
+    const expanded = expandable && isExpanded(node);
     const selected = isSelected(node, selection);
     const common = {
       role: "treeitem",
@@ -159,21 +194,19 @@ export function CatalogTree({
         }
       },
     } as const;
-    const toggle = expandable ? (
-      <button
-        type="button"
+    const disclosure = expandable ? (
+      <span
         className="tree-disclosure"
-        tabIndex={-1}
         aria-hidden="true"
         onClick={(event) => {
           event.stopPropagation();
-          onCollapsedChange(node.id, expanded);
+          onExpandedChange(node, !expanded);
         }}
       >
-        {expanded ? "▾" : "▸"}
-      </button>
+        <DisclosureIcon expanded={expanded} />
+      </span>
     ) : (
-      <span className="tree-disclosure-placeholder" aria-hidden="true" />
+      <span className="tree-disclosure" aria-hidden="true" />
     );
     const children =
       expanded && node.children.length > 0 ? (
@@ -181,6 +214,10 @@ export function CatalogTree({
       ) : null;
     const rowClass = (kind: string) =>
       ["tree-row", `tree-row-${kind}`, selected ? "tree-row-selected" : ""].join(" ");
+    const select = () => {
+      focusRow(node.id);
+      activate(node);
+    };
 
     switch (node.row.kind) {
       case "project": {
@@ -192,43 +229,26 @@ export function CatalogTree({
             {...common}
             aria-label={project.label}
             aria-busy={busy}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              setMenuFor(node.id);
-            }}
+            onContextMenu={openMenu(node)}
           >
             <div
               className={rowClass("project")}
-              title={project.path}
-              onClick={() => {
-                focusRow(node.id);
-                activate(node);
-              }}
+              onClick={select}
               onDoubleClick={() => {
-                onCollapsedChange(node.id, expanded);
+                onExpandedChange(node, !expanded);
               }}
             >
-              {toggle}
+              {disclosure}
               <span className="tree-icon" aria-hidden="true">
-                📁
+                <FolderIcon />
               </span>
               <span className="tree-label">{project.label}</span>
               {busy && (
-                <span className="tree-progress" role="status">
-                  Working…
+                <span className="tree-progress" role="status" aria-label={`Working on ${project.label}`}>
+                  <span className="tree-spinner" aria-hidden="true" />
                 </span>
               )}
-              <ActionMenu
-                label={`Actions for ${project.label}`}
-                icon="⋯"
-                actions={projectActions(project)}
-                open={menuFor === node.id}
-                onOpenChange={(open) => {
-                  setMenuFor(open ? node.id : null);
-                }}
-                excludeFromTabOrder
-              />
+              {menu(node, project.label, projectActions(project))}
             </div>
             {children}
           </li>
@@ -238,7 +258,6 @@ export function CatalogTree({
         return (
           <li key={node.id} {...common} aria-label={node.row.title}>
             <div className={rowClass("section")}>
-              {toggle}
               <span className="tree-label">{node.row.title}</span>
             </div>
             {children}
@@ -248,19 +267,17 @@ export function CatalogTree({
         const specification = node.row.specification;
         const name = specification.available ? specification.title : `${specification.title}, unavailable`;
         return (
-          <li key={node.id} {...common} aria-label={name}>
+          <li key={node.id} {...common} aria-label={name} onContextMenu={openMenu(node)}>
             <div
               className={rowClass("specification")}
               data-available={specification.available}
+              data-two-line={specification.relative_path !== ""}
               title={specification.available ? specification.path : `Unavailable: ${specification.path}`}
-              onClick={() => {
-                focusRow(node.id);
-                activate(node);
-              }}
+              onClick={select}
             >
-              <span className="tree-disclosure-placeholder" aria-hidden="true" />
+              {disclosure}
               <span className="tree-icon" aria-hidden="true">
-                {specification.available ? "📄" : "⚠"}
+                {specification.available ? <DocumentIcon /> : <UnavailableDocumentIcon />}
               </span>
               <span className="tree-label-stack">
                 <span className="tree-label">{specification.title}</span>
@@ -268,7 +285,9 @@ export function CatalogTree({
                   <span className="tree-secondary">{specification.relative_path}</span>
                 )}
               </span>
+              {menu(node, specification.title, specificationActions(specification))}
             </div>
+            {children}
           </li>
         );
       }
@@ -277,14 +296,8 @@ export function CatalogTree({
         const label = node.row.kind === "show_more" ? "Show more" : "Show less";
         return (
           <li key={node.id} {...common} aria-label={label}>
-            <div
-              className={rowClass("more")}
-              onClick={() => {
-                focusRow(node.id);
-                activate(node);
-              }}
-            >
-              <span className="tree-disclosure-placeholder" aria-hidden="true" />
+            <div className={rowClass("more")} onClick={select}>
+              <span className="tree-disclosure" aria-hidden="true" />
               <span className="tree-link">{label}</span>
             </div>
           </li>
@@ -294,9 +307,9 @@ export function CatalogTree({
         return (
           <li key={node.id} {...common} aria-label={node.row.message}>
             <div className={rowClass("notice")} title={node.row.message}>
-              <span className="tree-disclosure-placeholder" aria-hidden="true" />
+              <span className="tree-disclosure" aria-hidden="true" />
               <span className="tree-icon" aria-hidden="true">
-                ⓘ
+                <InfoIcon />
               </span>
               <span className="tree-label">{node.row.message}</span>
             </div>
@@ -311,8 +324,8 @@ export function CatalogTree({
       role="tree"
       aria-label="Projects and specifications"
       onKeyDown={onKeyDown}
-      // The browser's own context menu has nothing for these rows; projects open their actions.
       onContextMenu={(event) => {
+        // The browser's own context menu has nothing for these rows.
         event.preventDefault();
       }}
     >

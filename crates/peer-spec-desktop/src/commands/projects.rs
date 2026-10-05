@@ -79,3 +79,18 @@ pub async fn remove_project(
     })
     .await
 }
+
+/// Saves an explicit specification name; the source folder is not renamed. The name then stays
+/// fixed across folder renames and restarts.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn rename_specification(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    title: String,
+) -> Result<CatalogSnapshot, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.rename_specification(&specification_id, &title)
+    })
+    .await
+}

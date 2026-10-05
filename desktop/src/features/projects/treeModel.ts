@@ -92,12 +92,15 @@ export interface VisibleRow {
   parentId: string | null;
 }
 
-/** The rows on screen, depth first, skipping the children of collapsed nodes. */
-export function visibleRows(nodes: readonly TreeNode[], collapsed: ReadonlySet<string>): VisibleRow[] {
+/** The rows on screen, depth first, skipping the children of rows that are not expanded. */
+export function visibleRows(
+  nodes: readonly TreeNode[],
+  isExpanded: (node: TreeNode) => boolean,
+): VisibleRow[] {
   const rows: VisibleRow[] = [];
   const visit = (node: TreeNode, level: number, parentId: string | null) => {
     rows.push({ node, level, parentId });
-    if (!collapsed.has(node.id)) {
+    if (isExpanded(node)) {
       for (const child of node.children) {
         visit(child, level + 1, node.id);
       }
