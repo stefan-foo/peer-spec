@@ -1,6 +1,6 @@
-# ADR-001 — Tauri 2 shell with the Rust core in process
+# ADR-001 — Tauri shell with the Rust core in process
 
-Status: **Approved by the user on 2026-10-05** with the design (proposed 2026-10-04). The user selected Tauri 2 during the SPEC-008 interview.
+Status: **Approved by the user on 2026-10-05** with the design (proposed 2026-10-04). The user selected Tauri 2 during the SPEC-008 interview. **Amended 2026-10-05 (D29):** Tauri 3 (alpha, pinned exactly). Windows and Linux use the embedded Chromium (CEF) runtime; macOS uses the system WebKit runtime.
 
 ## Context
 
@@ -19,3 +19,19 @@ Build one cross-platform application with Tauri 2 and a React/TypeScript interfa
 ## Consequences
 
 Two web engines (WebView2, WebKitGTK) plus WKWebView on macOS must be verified. A core panic would affect the whole process, which the service layer's panic containment and journaled recovery address ([SPEC-007 ADR-001](../../SPEC-007-core-foundations/adrs/001-core-execution-lanes-and-change-feed.md), formerly ADR-002 here). AGENTS.md needs Tauri interface rules. The macOS Tauri build makes native-app retirement possible later.
+
+## Amendment 2026-10-05 — Tauri 3 and CEF (D29–D31)
+
+The user moved the app to Tauri 3 while it is still alpha (3.0.0-alpha.4 at the decision) and chose Tauri's CEF runtime on Windows and Linux. macOS keeps the system WebKit runtime, because CEF packaging on macOS is unproven upstream and the native SwiftUI app remains the main macOS interface.
+
+- **Gains:**
+  - One engine (Chromium) on the two platforms the Tauri app mainly serves. P5 and the engine tests run against CEF plus WKWebView, not three engines.
+  - The Linux GTK3 stack goes away, and with it the unmaintained `proc-macro-error` (RUSTSEC-2024-0370) it pulls in.
+  - Rendering no longer depends on WebKitGTK's quality.
+- **Costs:**
+  - Peer Spec ships and patches Chromium itself (D31).
+  - Installers grow by roughly 170 MB.
+  - The CEF binary archive is a new supply-chain input with its own hashes and notices (D29, D30).
+  - Alpha risk: the APIs can change between alphas, and upstream has open Linux CEF bugs (idle CPU, X11/XWayland only).
+- **Electron becomes a weaker fallback.** It was kept mainly for consistent Chromium rendering, which CEF now provides.
+
