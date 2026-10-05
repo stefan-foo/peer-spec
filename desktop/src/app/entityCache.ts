@@ -165,6 +165,20 @@ export class EntityCache {
     }
   }
 
+  /**
+   * Marks the entry under `key` stale and notifies its subscribers without a notice: a refresh the
+   * user asked for, which must reach every view of the entry even when the change feed has ended.
+   */
+  refresh(key: string): void {
+    const entry = this.entries.get(key);
+    if (entry !== undefined) {
+      entry.stale = true;
+    }
+    for (const listener of [...(this.listeners.get(key) ?? [])]) {
+      listener();
+    }
+  }
+
   /** Calls `listener` whenever the entry under `key` becomes stale. Returns the unsubscribe. */
   subscribe(key: string, listener: () => void): () => void {
     let listeners = this.listeners.get(key);

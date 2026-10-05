@@ -60,8 +60,9 @@ pub struct DocumentEntry {
 }
 
 /// The documents of a specification and a warning naming each entry that was skipped.
-/// Additive: not yet carried by the FFI or the wire format.
+/// Additive: the desktop interface reads it (`document_inventory`); the FFI does not carry it yet.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DocumentInventory {
     pub entries: Vec<DocumentEntry>,
     pub warnings: Vec<String>,

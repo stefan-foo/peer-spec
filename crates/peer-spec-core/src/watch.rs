@@ -211,9 +211,10 @@ impl ProjectWatchSet {
         Ok(())
     }
 
-    /// Tells a running source that the published catalog changed. Never blocks on file-system
-    /// work, so the publication that calls it is not delayed.
-    pub(crate) fn catalog_published(&self) {
+    /// Tells a running source that its watch roots may have changed: the published catalog
+    /// changed, or a watched root was removed or recreated. Never blocks on file-system work, so
+    /// the publication or event delivery that calls it is not delayed.
+    pub(crate) fn watch_roots_changed(&self) {
         if let Some(source) = recover_lock(&self.source).as_ref() {
             source.roots_changed();
         }
