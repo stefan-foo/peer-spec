@@ -93,11 +93,15 @@ replaceable-by = "Mermaid can be bundled without ELK layout."
 cargo-registries = ["https://github.com/rust-lang/crates.io-index"]
 npm-registries = ["https://registry.npmjs.org/"]
 
-# Operating-system runtimes: required, never shipped. A release artifact that contains a file
-# matching `bundled-file-patterns` fails the gate (`scripts/dependency-gate.py bundle`).
+# Operating-system runtimes: never shipped. A release artifact that contains a file matching
+# `bundled-file-patterns` fails the gate (`scripts/dependency-gate.py bundle`). `required` says
+# whether the app needs the runtime on that OS. Since D29, Windows and Linux run the shipped CEF
+# (`[[binary-distribution]]`) and macOS the system WebKit; WebView2, WebKitGTK and GTK 3 are no
+# longer required but stay listed so a release that bundles them still fails.
 [[system-runtime]]
 name = "WebKitGTK 4.1"
 os = "linux"
+required = false
 package = "libwebkit2gtk-4.1-0"
 license = "LGPL-2.1-or-later AND BSD-2-Clause"
 source = "Ubuntu 24.04 archive"
@@ -106,6 +110,7 @@ bundled-file-patterns = ["libwebkit2gtk-4.1.so*", "libjavascriptcoregtk-4.1.so*"
 [[system-runtime]]
 name = "GTK 3"
 os = "linux"
+required = false
 package = "libgtk-3-0t64"
 license = "LGPL-2.1-or-later"
 source = "Ubuntu 24.04 archive"
@@ -114,7 +119,43 @@ bundled-file-patterns = ["libgtk-3.so*", "libgdk-3.so*"]
 [[system-runtime]]
 name = "Microsoft Edge WebView2 Runtime"
 os = "windows"
+required = false
 package = "Evergreen WebView2 Runtime"
 license = "Microsoft Software License Terms"
 source = "Windows"
 bundled-file-patterns = ["msedgewebview2.exe", "MicrosoftEdgeWebview2Setup.exe", "MicrosoftEdgeWebView2RuntimeInstaller*.exe", "EBWebView"]
+
+# Tauri's CEF runtime on Linux uses GTK 4 (D29). The other system libraries CEF needs on Ubuntu
+# (NSS, X11, ALSA and others) are listed here once the `.deb` inventory of T0.11 names them.
+[[system-runtime]]
+name = "GTK 4"
+os = "linux"
+required = true
+package = "libgtk-4-1"
+license = "LGPL-2.1-or-later"
+source = "Ubuntu 24.04 archive"
+bundled-file-patterns = ["libgtk-4.so*"]
+
+[[system-runtime]]
+name = "WKWebView (WebKit framework)"
+os = "macos"
+required = true
+package = "macOS 14 or later"
+license = "Apple macOS licence (system component)"
+source = "macOS"
+bundled-file-patterns = ["WebKit.framework", "JavaScriptCore.framework"]
+
+# Prebuilt binary inputs that are shipped but come from no package registry (D29). Each is pinned
+# to an exact version with verified archive hashes in its `record`, can be built offline from a
+# recorded local copy, and is listed in the notices with its licence files.
+[[binary-distribution]]
+name = "Chromium Embedded Framework (CEF), minimal distribution"
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
+version = "152.0.6+g708dc14+chromium-152.0.7977.83"
+license = "BSD-3-Clause"
+notice-files = ["LICENSE.txt", "CREDITS.html"]
+source = "https://cef-builds.spotifycdn.com (CEF project builds)"
+record = "tools/cef-fetch/cef-archives.json"
+verification = "tools/cef-fetch/cef_fetch.py checks size, SHA-1 and SHA-256 before extraction; crates/peer-spec-desktop/build.rs refuses any other CEF directory"
+offline = "PEERSPEC_CEF_ARCHIVE_DIR or --archive-dir names a directory holding the recorded archive"
+note = "CREDITS.html lists Chromium's third-party components and their licences; the legal review of the shipped Chromium is a release prerequisite (design 9.2)"
