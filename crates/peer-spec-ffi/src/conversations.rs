@@ -245,27 +245,6 @@ impl From<core::Message> for Message {
     }
 }
 
-/// A committed receipt that reconciles one captured draft submission across restart.
-#[derive(uniffi::Record)]
-pub struct Submission {
-    pub id: String,
-    pub draft_id: String,
-    pub draft_revision: i64,
-    pub message_id: String,
-    pub conversation_id: String,
-}
-impl From<core::Submission> for Submission {
-    fn from(value: core::Submission) -> Self {
-        Self {
-            id: value.id,
-            draft_id: value.draft_id,
-            draft_revision: value.draft_revision,
-            message_id: value.message_id,
-            conversation_id: value.conversation_id,
-        }
-    }
-}
-
 #[uniffi::export]
 impl Workbench {
     pub async fn start_chat_draft(
@@ -319,19 +298,6 @@ impl Workbench {
         let inner = self.inner.clone();
         let result = run(Lane::Mutation, move |_| {
             inner.save_draft(&draft_id, expected_revision, &title, &body)
-        })
-        .await?;
-        Ok(result.into())
-    }
-    pub async fn submit_message(
-        &self,
-        draft_id: String,
-        draft_revision: i64,
-        submission_id: String,
-    ) -> Result<Submission, WorkbenchError> {
-        let inner = self.inner.clone();
-        let result = run(Lane::Mutation, move |_| {
-            inner.submit_message(&draft_id, draft_revision, &submission_id)
         })
         .await?;
         Ok(result.into())
