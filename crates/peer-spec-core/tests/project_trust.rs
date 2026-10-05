@@ -153,6 +153,12 @@ fn an_untrusted_project_is_readable_but_refuses_agents_and_fetch_until_trusted()
             .refine_prompt(&specification_id, "Tighten this", &Cancellation::new()),
         Err(WorkbenchError::ProjectNotTrusted(_))
     ));
+    // Skill discovery starts Codex in the project, so it is refused too.
+    assert!(matches!(
+        f.app()
+            .discover_skills(&specification_id, &Cancellation::new()),
+        Err(WorkbenchError::ProjectNotTrusted(_))
+    ));
     assert!(matches!(
         f.app().fetch_repository_branches(
             &added.project_id,

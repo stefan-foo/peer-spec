@@ -675,7 +675,7 @@
   - **Not yet, added to this same unreleased 11 → 12 step before schema 12 ships:** enforcement matrices, integration records, `ModelRef` columns, the probe cache (T1.22–T1.24) and the `settings.toml` parser.
   - **Start fresh needed:** a development store already at 12 will not receive those additions. When they land, it must be archived with Start fresh; it cannot be upgraded.
   - **Open:**
-    - skills discovery (`discover_skills`) still starts Codex metadata discovery in an untrusted project; it is not in D39's list (user decision);
+    - skills discovery: resolved 2026-10-05 (cleanup review). `discover_skills` and `validate_skill_mentions` start Codex in the project, so they are refused with `ProjectNotTrusted` before Codex starts; `tests/project_trust.rs` covers it. Global discovery without a specification runs in the app's own folder and is not refused;
     - steering and question answers continue an already running turn and are not checked.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
