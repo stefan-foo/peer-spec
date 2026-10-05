@@ -1,5 +1,6 @@
 import { InlineNotice } from "../../components";
 import type { HostState } from "../../ipc/appInfo";
+import { SettingsPage } from "./SettingsPage";
 
 /** The Chromium line of About, or the note that the system owns the engine's version. */
 function engineVersion(info: { version: string | null; cef_version: string | null }): string {
@@ -15,7 +16,7 @@ function engineVersion(info: { version: string | null; cef_version: string | nul
  */
 export function AboutSettings({ host }: { host: HostState }) {
   return (
-    <div className="settings-pane-body">
+    <SettingsPage title="About">
       {host.kind === "ready" ? (
         <dl className="settings-facts">
           <dt>Peer Spec</dt>
@@ -50,6 +51,6 @@ export function AboutSettings({ host }: { host: HostState }) {
             : "The Chromium engine built into Peer Spec shows documents and may make its own background requests, such as certificate checks. Peer Spec disables its extensions."}
         </li>
       </ul>
-    </div>
+    </SettingsPage>
   );
 }
