@@ -302,10 +302,11 @@ pub(crate) struct Store {
 impl Store {
     /// Opens or creates the baseline store in a held directory.
     ///
-    /// Verifies the SQLite build, then applies the version gate before anything is written: an
-    /// older store returns `NeedsFreshStart` and a newer one `CreatedByNewerVersion`, both
+    /// Verifies the SQLite build, then applies the version gate before anything is written: a
+    /// pre-baseline store returns `NeedsFreshStart` and a newer one `CreatedByNewerVersion`, both
     /// unmodified. An empty directory receives the baseline schema in one immediate transaction,
-    /// which must pass `PRAGMA quick_check`, and then `objects/LAYOUT`.
+    /// which must pass `PRAGMA quick_check`, and then `objects/LAYOUT`. A valid schema-11 baseline
+    /// receives the additive session deadline in a transaction that advances its version only on success.
     pub fn open(ownership: DataDirectory) -> Result<Self, WorkbenchError> {
         sqlite_build::verify()?;
         let directory = ownership.path().to_owned();

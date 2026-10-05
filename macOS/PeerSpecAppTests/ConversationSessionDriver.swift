@@ -1244,20 +1244,17 @@ struct ConversationSessionDriver {
                 try await waitUntil { window.sheets.isEmpty }
                 guard session.body == "Retained unsent draft", session.composerMode == .discuss,
                       activity.queuePosition(conversationID: conversationID) == 1 else { fatalError("Cancelled Ask Send must preserve selection, queue and draft") }
-                // Configuration fails before any provider turn; confirmation still posts exactly one Ask.
-                let executable = settings.executablePath
-                settings.executablePath = root.appendingPathComponent("no-provider-executable").path
-                let messageCount = session.messages.count
+                // The atomic common-core submission posts one Ask after confirmed withdrawal.
+                let messageCount = session.messages.filter { $0.author.isLocalHuman }.count
                 session.activateComposerAction()
                 try await waitUntil { !window.sheets.isEmpty }
                 guard let confirm = elements(window.sheets[0]).first(where: { $0.responds(to: NSSelectorFromString("accessibilityLabel")) && $0.value(forKey: "accessibilityLabel") as? String == "Remove job and send" }) else { fatalError("Missing dequeue/send confirmation") }
                 _ = confirm.perform(NSSelectorFromString("accessibilityPerformPress"))
-                try await waitUntil { !session.isDequeuingForAsk && !session.isPosting && session.hasPendingAgentAction && !session.isAdmittingAgentAction }
+                try await waitUntil { !session.isDequeuingForAsk && !session.isPosting && session.body.isEmpty && !session.hasPendingMessageSubmission }
                 guard activity.queuePosition(conversationID: conversationID) == nil,
-                      session.messages.count == messageCount + 1, session.messages.last?.body == "Retained unsent draft",
-                      session.body.isEmpty else { fatalError("Confirmed Ask must dequeue before posting exactly one message") }
-                session.retirePendingAgentAction()
-                settings.executablePath = executable
+                      session.messages.filter({ $0.author.isLocalHuman }).count == messageCount + 1,
+                      session.messages.filter({ $0.body == "Retained unsent draft" }).count == 1 else { fatalError("Confirmed Ask must dequeue before posting exactly one message") }
+                try await waitUntil { !session.agent.hasActiveRun }
                 session.body = "Editing instruction"
             } else {
                 session.selectComposerMode(.discuss)
