@@ -162,7 +162,7 @@
 
 ### T2.8 Native adoption of increment 2
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: one `wait_for_changes` loop replaces the 300/500 ms run polling, steering polling and the 1 s `editingQueueRevision` Activity loops; errors are presented through one presenter keyed by `code` on `InlineNotice`/`WorkbenchFailureBanner`; long operations offer cancel controls; open-document refresh uses `document_revision`.
 - Affected areas: `macOS/PeerSpecApp/App/`, `Features/{Conversations,Agent,Review,Reader}`.

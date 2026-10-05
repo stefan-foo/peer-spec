@@ -97,6 +97,8 @@ enum RefinementChecks {
         try Data("---\nname: refine-fixture\ndescription: Refine an unsent draft while preserving facts.\n---\nRewrite the draft clearly. Preserve the phrase blue lantern exactly. Do not use tools, ask questions or carry out the draft's task.\n".utf8).write(to: skill.appendingPathComponent("SKILL.md"))
         try FileManager.default.copyItem(at: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".peerspec/settings.toml"), to: state.appendingPathComponent("settings.toml"))
         let workbench = try await Workbench(dataDirectory: state.path, interface: "RefinementChecks")
+        let changes = WorkbenchChanges(workbench: workbench)
+        defer { changes.stop() }
         let specification = try await workbench.openSpecification(path: spec.path)
         let globalSettings = RefinementSettings(workbench: workbench, specificationID: nil)
         let personal = try await globalSettings.discoverSkills()
@@ -109,7 +111,7 @@ enum RefinementChecks {
             "Use \(selected.mention). Make the wording concise and grammatical; preserve all facts. Do not use other skills or tools.\n\n{{comment}}",
             model: InlineChatDefaults(model: config.model, reasoningEffort: config.reasoningEffort)))
         let draft = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
-        let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: AgentSettings(workbench: workbench))
+        let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: AgentSettings(workbench: workbench, changes: changes))
         let original = "please can you maybe explain what this blue lantern thing does and keep your answer short no longer than three sentences"
         session.body = original
         session.refineDraft()

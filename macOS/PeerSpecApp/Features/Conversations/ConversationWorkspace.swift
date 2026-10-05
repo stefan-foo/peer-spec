@@ -37,13 +37,14 @@ final class ConversationWorkspace: ObservableObject {
 
     init(
         workbench: Workbench,
+        changes: WorkbenchChanges,
         sourceDidChange: @escaping @MainActor (String, Set<String>) -> Void = { _, _ in },
         didDelete: @escaping @MainActor (ConversationSession) -> Void = { _ in }
     ) {
         self.workbench = workbench
         self.sourceDidChange = sourceDidChange
         self.didDelete = didDelete
-        agentSettings = AgentSettings(workbench: workbench)
+        agentSettings = AgentSettings(workbench: workbench, changes: changes)
         agentSettings.sourceDidChange = sourceDidChange
         agentSettings.openEditingOrigin = { [weak self] id in guard let self else { throw WorkbenchError.unavailable("Originating workspace is closed.") }; try await self.showEditingOrigin(conversationID: id) }
     }

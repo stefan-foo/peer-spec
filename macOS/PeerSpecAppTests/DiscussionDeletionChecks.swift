@@ -13,6 +13,8 @@ enum DiscussionDeletionChecks {
         try Data("# Delete regression\n\nA passage to discuss.\n".utf8)
             .write(to: specification.appendingPathComponent("README.md"))
         let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path, interface: "DiscussionDeletionChecks")
+        let changes = WorkbenchChanges(workbench: workbench)
+        defer { changes.stop() }
         let opened = try await workbench.openSpecification(path: specification.path)
         let snapshot = try await workbench.readDocument(operationId: UUID().uuidString, specificationId: opened.id, relativePath: "README.md")
         try await checkAbandonedInlineMarker(specification: specification, root: root)
@@ -20,7 +22,7 @@ enum DiscussionDeletionChecks {
         for inline in [false, true] {
             for unsavedInput in [false, true] {
                 var removed: [String] = []
-                let workspace = ConversationWorkspace(workbench: workbench, didDelete: { removed.append($0.id) })
+                let workspace = ConversationWorkspace(workbench: workbench, changes: changes, didDelete: { removed.append($0.id) })
                 let draftID = if inline {
                     await workspace.newDiscussion(snapshot: snapshot, range: NSRange(location: 2, length: 6))
                 } else {
@@ -32,7 +34,7 @@ enum DiscussionDeletionChecks {
                 session.body = "Saved text still visible in a stale editor"
                 guard await session.prepareToClose() else { fatalError("fixture draft must save") }
                 session.cancelClose()
-                let other = ConversationWorkspace(workbench: workbench)
+                let other = ConversationWorkspace(workbench: workbench, changes: changes)
                 await other.load(specificationID: opened.id)
                 guard let otherSession = other.sessions[draftID] else { fatalError("missing second editor") }
                 var confirmations = 0
@@ -83,7 +85,7 @@ enum DiscussionDeletionChecks {
                 }
             }
         }
-        let workspace = ConversationWorkspace(workbench: workbench)
+        let workspace = ConversationWorkspace(workbench: workbench, changes: changes)
         guard let draftID = await workspace.newGlobalDiscussion(specificationID: opened.id),
               let session = workspace.sessions[draftID] else { fatalError("missing conflict fixture") }
         session.body = "Preserve this live draft"
@@ -107,7 +109,7 @@ enum DiscussionDeletionChecks {
                                                        title: "Posted discussion", body: "Original comment")
         let receipt = try await workbench.submitMessage(draftId: postedDraft.id, draftRevision: postedInput.revision,
                                                         submissionId: UUID().uuidString)
-        let postedWorkspace = ConversationWorkspace(workbench: workbench)
+        let postedWorkspace = ConversationWorkspace(workbench: workbench, changes: changes)
         await postedWorkspace.load(specificationID: opened.id)
         guard let postedSession = postedWorkspace.sessions[postedDraft.id] else { fatalError("missing posted editor") }
         await postedSession.loadMessages(after: 0)
