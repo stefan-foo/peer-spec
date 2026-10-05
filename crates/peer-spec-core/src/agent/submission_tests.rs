@@ -288,9 +288,18 @@ fn sequential_submissions_are_queued_and_a_later_one_replaces_the_waiting_job() 
         AgentRunStatus::Queued,
         "no turn starts before the queue reaches it"
     );
-    // Ask is never queued.
+    // Sequential Ask must explicitly withdraw this chat's queued work before admission.
     let ask = reply_draft(&app, &fixture.conversation_id, "Why this order?");
     let ask_id = uuid::Uuid::new_v4().to_string();
+    assert!(matches!(
+        app.submit_and_act(request(&ask, &ask_id, SubmitMode::Ask)),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert_eq!(app.read_draft(&ask.id).unwrap().body, ask.body);
+    assert!(app.submission_receipt(&ask_id).unwrap().is_none());
+    let before = app.editing_activity(&fixture.specification_id).unwrap();
+    app.dequeue_editing_session(&fixture.conversation_id, before.revision)
+        .unwrap();
     assert_eq!(
         app.submit_and_act(request(&ask, &ask_id, SubmitMode::Ask))
             .unwrap()
