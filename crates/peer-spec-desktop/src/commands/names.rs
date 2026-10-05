@@ -25,4 +25,6 @@ pub const COMMANDS: &[&str] = &[
     "read_document",
     "describe_image",
     "check_frame_message",
+    "repository_snapshot",
+    "repository_branch_preview",
 ];

@@ -24,6 +24,8 @@
     "allow-list-documents",
     "allow-read-document",
     "allow-describe-image",
-    "allow-check-frame-message"
+    "allow-check-frame-message",
+    "allow-repository-snapshot",
+    "allow-repository-branch-preview"
   ]
 }
