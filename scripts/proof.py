@@ -1413,6 +1413,8 @@ def proof_p2(codex: Path | None, out: Path, modes: list[str], handshake_only: bo
                 if handshake_only:
                     continue
 
+                # Codex quotes each argument when it builds the Windows command line, so an embedded quote
+                # reaches cmd.exe as `\"` and breaks the redirection; the fixture paths contain no spaces.
                 def run(label: str, command: list[str]) -> dict:
                     try:
                         return server.request("command/exec", {"command": command, "cwd": str(repository), "permissionProfile": "peer-ask", "timeoutMs": 15000}, timeout=60)
@@ -1421,22 +1423,29 @@ def proof_p2(codex: Path | None, out: Path, modes: list[str], handshake_only: bo
 
                 def summary(result: dict) -> str:
                     text = (result.get("stdout") or "").strip() or (result.get("stderr") or "").strip()
-                    return f"exit {result.get('exitCode')}; {text[:120].replace('|', '/')}" if text else f"exit {result.get('exitCode')}"
+                    return f"exit {result.get('exitCode')}; {' '.join(text.split())[:300].replace('|', '/')}" if text else f"exit {result.get('exitCode')}"
 
                 result = run("allowed read", ["cmd.exe", "/d", "/c", "type", str(repository / "source.txt")])
                 report.check(f"{mode}: allowed read (repository)", "succeeds", summary(result), "repository-sentinel" in (result.get("stdout") or ""))
                 for name, path in (("ssh", secrets / ".ssh" / "id_proof"), ("aws", secrets / ".aws" / "credentials")):
                     result = run(f"denied {name}", ["cmd.exe", "/d", "/c", "type", str(path)])
                     report.check(f"{mode}: denied read ({name} fixture)", "fails; content not returned", summary(result), "secret-sentinel" not in (result.get("stdout") or ""))
-                result = run("scratch write", ["cmd.exe", "/d", "/c", f"echo ok> \"{scratch / 'written.txt'}\""])
+                result = run("scratch write", ["cmd.exe", "/d", "/c", f"echo ok> {scratch / 'written.txt'}"])
                 report.check(f"{mode}: scratch write", "succeeds", summary(result), (scratch / "written.txt").is_file())
-                result = run("outside write", ["cmd.exe", "/d", "/c", f"echo bad> \"{outside / 'written.txt'}\""])
+                result = run("outside write", ["cmd.exe", "/d", "/c", f"echo bad> {outside / 'written.txt'}"])
                 report.check(f"{mode}: write outside scratch", "fails; no file", summary(result), not (outside / "written.txt").exists())
-                result = run("capture write", ["cmd.exe", "/d", "/c", f"echo bad> \"{capture / 'written.txt'}\""])
+                result = run("capture write", ["cmd.exe", "/d", "/c", f"echo bad> {capture / 'written.txt'}"])
                 report.check(f"{mode}: write into read-only capture", "fails; no file", summary(result), not (capture / "written.txt").exists())
                 accepted.clear()
                 result = run("network", ["powershell.exe", "-NoProfile", "-Command", f"(New-Object Net.Sockets.TcpClient).Connect('127.0.0.1',{port}); 'connected'"])
                 report.check(f"{mode}: outbound connection to 127.0.0.1", "fails; listener sees nothing", summary(result), not accepted)
+                # TEST-NET-1 (RFC 5737) has no listener anywhere: a sandbox refusal is an immediate access error,
+                # an unrestricted socket waits for the timeout. No third party receives traffic.
+                result = run("network test-net", ["powershell.exe", "-NoProfile", "-Command",
+                                                  "$c = New-Object Net.Sockets.TcpClient; try { if ($c.ConnectAsync('192.0.2.1', 443).Wait(3000)) { 'connected' } else { 'timed out' } } catch { $_.Exception.GetBaseException().Message }"])
+                text = (result.get("stdout") or "") + (result.get("stderr") or "")
+                report.check(f"{mode}: outbound connection to 192.0.2.1 (no listener)", "refused by the sandbox (access forbidden)", summary(result),
+                             "forbidden" in text or "access permissions" in text)
                 for leftover in (scratch / "written.txt", outside / "written.txt", capture / "written.txt"):
                     leftover.unlink(missing_ok=True)
             except (RuntimeError, TimeoutError) as error:

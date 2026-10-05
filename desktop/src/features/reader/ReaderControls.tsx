@@ -1,4 +1,4 @@
-import { type ReactNode, createContext, useCallback, useContext, useMemo, useState } from "react";
+import { type ReactNode, createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
 
 import { useAppCommand } from "../../app/appCommands";
 import type { DocumentKind } from "../../generated/bindings";
@@ -28,6 +28,13 @@ export interface ReaderControls {
   zoomActual: () => void;
   /** The find bar: `focusRequest` increases each time find is requested again. */
   find: { open: boolean; focusRequest: number };
+  /** Opens the reader's find bar, or focuses it when it is open. */
+  openFind: () => void;
+  /**
+   * Lets another view (the discussion transcript) take the find request first: `handler` returns
+   * whether it handled it. Pass `null` to remove it.
+   */
+  setFindOverride: (handler: (() => boolean) | null) => void;
   closeFind: () => void;
   /** Where each document view was scrolled to, for this window's lifetime. */
   positions: ReadingPositions;
@@ -97,7 +104,12 @@ export function ReaderControlsProvider({
   // A document with text, rendered or as source, can be searched; an image or a file that cannot be
   // previewed has none.
   const canFind = document?.kind === "Markdown" || document?.kind === "SourceText";
+  const findOverride = useRef<(() => boolean) | null>(null);
+  const setFindOverride = useCallback((handler: (() => boolean) | null) => {
+    findOverride.current = handler;
+  }, []);
   const openFind = useCallback(() => {
+    if (findOverride.current?.() === true) return;
     if (canFind) setFind((current) => ({ open: true, focusRequest: current.focusRequest + 1 }));
   }, [canFind]);
   const closeFind = useCallback(() => {
@@ -121,6 +133,8 @@ export function ReaderControlsProvider({
       zoomOut,
       zoomActual,
       find,
+      openFind,
+      setFindOverride,
       closeFind,
       positions,
     }),
@@ -135,6 +149,8 @@ export function ReaderControlsProvider({
       zoomOut,
       zoomActual,
       find,
+      openFind,
+      setFindOverride,
       closeFind,
       positions,
     ],

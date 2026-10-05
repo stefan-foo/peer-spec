@@ -3,10 +3,23 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
 import { InlineNotice } from "../../components";
-import type { DocumentEntry, DocumentSnapshot, SpecificationRow } from "../../generated/bindings";
+import type {
+  DocumentEntry,
+  DocumentSnapshot,
+  RenderedSelection,
+  SpecificationRow,
+} from "../../generated/bindings";
+import { reattachDiscussion, resolveRenderedSelection } from "../../ipc/discussions";
 import { describeImage, listDocuments, readDocument } from "../../ipc/documents";
 import { describeFailure } from "../../ipc/host";
-import { type AnchorReveal, ContentSurface, type SurfaceContent } from "./ContentSurface";
+import { useDiscussions } from "../discussions/DiscussionsContext";
+import { discussionMarkers } from "../discussions/discussionModel";
+import {
+  type AnchorReveal,
+  type ContentDiscussions,
+  ContentSurface,
+  type SurfaceContent,
+} from "./ContentSurface";
 import { FindBar, type FindTarget } from "./FindBar";
 import { imageMarkup } from "./imageMarkup";
 import { useReaderControls } from "./ReaderControls";
@@ -148,6 +161,82 @@ export function DocumentReader({
     return result?.kind === "image" ? { document: key, markup: result.markup } : null;
   }, [result, document.kind, key]);
 
+  // The discussions of this document: a marker on each block an inline discussion is attached to,
+  // and, while one is being reattached, the control that picks its new block (T3.1).
+  const discussions = useDiscussions();
+  const {
+    anchors,
+    reattach,
+    openDiscussion,
+    cancelReattach,
+    selectedId,
+    reveal: revealRequest,
+  } = discussions;
+  const [reattachFailure, setReattachFailure] = useState<string | null>(null);
+  const shownRevision = result?.kind === "text" ? result.snapshot.revision : null;
+  const shownSpans = result?.kind === "text" ? result.snapshot.source_spans : null;
+  const markers = useMemo(
+    () =>
+      shownRevision === null || shownSpans === null
+        ? {}
+        : discussionMarkers(anchors.anchors, {
+            relativePath: path,
+            revision: shownRevision,
+            spans: shownSpans,
+          }),
+    [anchors.anchors, path, shownRevision, shownSpans],
+  );
+  const reattaching = reattach?.specificationId === specification.id ? reattach : null;
+  const reload = anchors.reload;
+  const startReattachment = useCallback(
+    (selection: RenderedSelection) => {
+      if (reattaching === null || shownRevision === null) return;
+      const attach = async () => {
+        const range = await resolveRenderedSelection(specification.id, path, shownRevision, selection);
+        await reattachDiscussion(
+          reattaching.conversationId,
+          crypto.randomUUID(),
+          reattaching.anchorVersion,
+          path,
+          shownRevision,
+          range,
+        );
+        setReattachFailure(null);
+        cancelReattach();
+        reload();
+      };
+      attach().catch((error: unknown) => {
+        setReattachFailure(describeFailure(error));
+      });
+    },
+    [reattaching, shownRevision, specification.id, path, cancelReattach, reload],
+  );
+  const surfaceDiscussions = useMemo<ContentDiscussions>(
+    () => ({
+      markers,
+      focused: selectedId !== null && selectedId in markers ? selectedId : null,
+      reveal:
+        revealRequest === null
+          ? null
+          : { id: revealRequest.conversationId, path: revealRequest.path, serial: revealRequest.serial },
+      onRevealed: discussions.revealed,
+      onMarker: (ids) => {
+        const first = ids[0];
+        if (first !== undefined) openDiscussion(first, "Inline");
+      },
+      onStart: reattaching === null ? null : startReattachment,
+    }),
+    [
+      markers,
+      selectedId,
+      revealRequest,
+      discussions.revealed,
+      openDiscussion,
+      reattaching,
+      startReattachment,
+    ],
+  );
+
   if (document.kind === "Unsupported") {
     return (
       <section className="document-reader" aria-label={document.title}>
@@ -171,6 +260,29 @@ export function DocumentReader({
       {result?.kind === "failed" && (
         <InlineNotice title="Couldn't open the document">{result.message}</InlineNotice>
       )}
+      {reattaching !== null && (
+        <InlineNotice
+          severity="information"
+          title="Reattach discussion"
+          onDismiss={() => {
+            setReattachFailure(null);
+            cancelReattach();
+          }}
+        >
+          Hover the block this discussion belongs to and choose its discussion control. The messages and the
+          original passage stay as they are.
+        </InlineNotice>
+      )}
+      {reattachFailure !== null && (
+        <InlineNotice
+          title="Couldn't reattach the discussion"
+          onDismiss={() => {
+            setReattachFailure(null);
+          }}
+        >
+          {reattachFailure}
+        </InlineNotice>
+      )}
       {linkFailure !== null && (
         <InlineNotice
           title="Linked document unavailable"
@@ -193,6 +305,7 @@ export function DocumentReader({
             onRevealed={revealed}
             onOpenDocument={openLink}
             onFindTarget={setReadTarget}
+            {...(document.kind === "Markdown" ? { discussions: surfaceDiscussions } : {})}
           />
         )}
         {showsSource && (
