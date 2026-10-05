@@ -13,7 +13,11 @@ all-features = true
 [advisories]
 # RustSec; yanked versions fail. Each ignored advisory needs an id and a reason.
 yanked = "deny"
-ignore = []
+# Both are unmaintained notices, not vulnerabilities; re-check on every Tauri upgrade.
+ignore = [
+    { id = "RUSTSEC-2025-0057", reason = "fxhash is unmaintained; reached on Windows and Linux through selectors 0.24 <- kuchikiki <- tauri-utils and tauri-runtime-cef. No safe upgrade; the maintained replacement needs an upstream Tauri change (D34)." },
+    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error is unmaintained, a build-time proc-macro only; appears only in cargo-deny's merged multi-target graph via tauri-runtime-wry's tauri/gtk3 on the macOS path. The real Linux build uses GTK4 and does not contain it (D34)." },
+]
 
 [licenses]
 # Shipped allowlist from supply-chain/policy.toml. GPL, AGPL, LGPL, SSPL, BUSL and non-commercial
@@ -46,6 +50,10 @@ exceptions = [
     { allow = ["MPL-2.0"], crate = "uniffi_meta" },
     { allow = ["MPL-2.0"], crate = "uniffi_pipeline" },
     { allow = ["MPL-2.0"], crate = "uniffi_udl" },
+    # Build-only licences (D34): cargo-deny cannot express a class, so each is scoped to the exact
+    # crate version. Both are reached only through cef-dll-sys's build-dependency download-cef.
+    { allow = ["bzip2-1.0.6"], crate = "libbz2-rs-sys@0.2.5" },
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots@1.0.9" },
 ]
 
 [licenses.private]

@@ -489,7 +489,24 @@
 
 ### T1.19 Git hardening
 
-- [ ] Implemented
+- [x] Implemented
+- Status 2026-10-05 (merge `efb6909` of `09c0f8e` and `b33a41b`):
+  - `repository/policy.rs` applies the P7 `a069db3` flag list.
+  - **Git resolution:** Git is found on `PATH` (absolute entries only), then in the Git for Windows install locations (`platform::git_install_locations`). A version below 2.36 is refused with `Unavailable`, naming the minimum. Only success is cached, so installing Git needs no restart.
+  - **Environment:** commands run with an environment allowlist. All ambient `GIT_*` variables are dropped, except that commands the user starts keep `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_SSH_VARIANT`, `GIT_ASKPASS`, `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE` and `GIT_HTTP_PROXY_AUTHMETHOD` (D33). The hooks folder is an empty app-owned `<data dir>/empty-git-hooks`.
+  - **Drivers:** only drivers in local or worktree scope are reset. Names containing `=` go through `GIT_CONFIG_KEY_n`.
+  - **Inspection:** `--no-optional-locks`, every transport refused, and `GCM_INTERACTIVE=never`.
+  - **Fetch:** one run per remote with a pinned `--upload-pack`. A remote whose name starts with `-` is refused.
+  - **Tests:** policy unit tests, plus a hostile fixture with unguarded controls. In it no repository program runs, the global driver still runs, and inspection makes no connection.
+  - **Windows results (Git 2.42.0.windows.2):** repository tests 19 passed and 15 ignored. Thirteen are re-gated on T1.4/T1.5: `\\?\` paths reach Git, and relative paths use native separators. The core library run gives 372 passed, 1 failed (the known change_feed test) and 112 ignored.
+  - **Verification:** the macOS-target type-check is clean, with no new clippy lints.
+  - **Open:**
+    - the Git 2.36 run;
+    - `%PROGRAMDATA%\Git\config`;
+    - Linux and macOS runs (`./scripts/test-core.sh -p peer-spec-core repository::`);
+    - whether a too-old Git needs its own error code rather than `Unavailable`, which would be an FFI contract change (SCN-227).
+  - **Still to do:** the Git part of T1.20 (progress, cancellation and lock detection), which needs a new `ChangeKind` variant.
+  - **Integration test:** `tests/references.rs` `citations_reject_ambiguity_missing_lines_escapes_and_symlinks` aborts on Windows. Its fixture's `Drop` runs `remove_dir_all` while the workbench still holds files (os error 32); probably pre-existing.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -689,11 +706,18 @@
   - The runtime is chosen per target: CEF on Windows and Linux (GTK 4 on Linux), WKWebView on macOS.
   - The CEF archive is verified by size, SHA-1 and SHA-256, and builds can work offline from `PEERSPEC_CEF_ARCHIVE_DIR`.
   - Windows check: a CEF window opened and `app_info` made the round trip against a stub core.
-  - Open:
-    - the cargo gate (two build-only licences and two advisories, waiting on the user);
-    - a build against the real core;
-    - CI packages;
-    - the CEF profile under the data directory (D25) and the CEF version in About (D31).
+  - Update 2026-10-05 (`b4315c2`, gate `57b97a9`/`0d3e231`): the host builds and runs against the real core on Windows.
+    - Build: `cargo build -p peer-spec-desktop --features tauri/custom-protocol`, with the MSVC environment, CMake and Ninja, `CEF_PATH` and the reviewed SQLite variables.
+    - Runtime: the window opened and `app_info` worked against the real `Workbench`. The holder records "Peer Spec Desktop". Two instances with different data directories both started, each with its CEF profile at `<data dir>/webview/cef` (D25).
+    - `app_info` reports the web engine and the CEF and Chromium versions (D31).
+    - Review fixes:
+      - A release-profile build in development mode is refused in `build.rs`.
+      - Capabilities are narrowed to `allow-app-info`.
+      - Navigation is limited to the application origin, and new windows are denied.
+      - Arguments other than `--data-directory <absolute path>` are refused, and `args_os` is used throughout.
+    - Validation: host fmt and clippy (`--no-deps`, because the core still has its known lints), 10 host tests, and the frontend typecheck, lint, test and build all pass.
+    - Not shown: the release-profile refusal and a release build. Also untested: Linux, macOS and CI packages.
+    - Residual risk: a refused open with no explicit data directory falls back to CEF's shared profile.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
