@@ -1,4 +1,9 @@
 //! Saved Markdown presentation. Source bytes remain authoritative; HTML never grants file authority.
+use crate::renderer_protocol::{
+    ASSET_ATTRIBUTE, ASSET_REVISION_ATTRIBUTE, ASSET_SPECIFICATION_ATTRIBUTE, CITATION_ATTRIBUTE,
+    CITATION_LINE_ATTRIBUTE, DOCUMENT_ATTRIBUTE, DOCUMENT_FRAGMENT_ATTRIBUTE,
+    MAXIMUM_ANCHOR_SLUG_BYTES,
+};
 use crate::{Cancellation, domain::*, files};
 use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, TagEnd, html};
 use std::collections::HashSet;
@@ -8,9 +13,12 @@ use unicode_normalization::UnicodeNormalization;
 mod selection;
 
 const MARKDOWN_ANCHOR_PREFIX: &str = "md-";
-const MARKDOWN_SLUG_LIMIT: usize = 4_096;
+const MARKDOWN_SLUG_LIMIT: usize = MAXIMUM_ANCHOR_SLUG_BYTES as usize;
 
 /// Formats messages and inert file citations without reading files or granting asset access.
+///
+/// A citation is emitted as `<a data-ps-citation="<path>" data-ps-citation-line="<line>">`; the
+/// host maps it to a URL (see [`crate::renderer_protocol`]).
 pub(crate) fn render_message(source: &str) -> String {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
@@ -27,13 +35,18 @@ pub(crate) fn render_message(source: &str) -> String {
             event
         }
         Event::Start(Tag::Link { dest_url, .. }) => {
-            let href = (literal_depth == 0)
-                .then(|| decode(&dest_url).ok().and_then(|url| citation_href(&url)))
+            let attributes = (literal_depth == 0)
+                .then(|| {
+                    decode(&dest_url)
+                        .ok()
+                        .and_then(|url| citation_attributes(&url))
+                })
                 .flatten();
-            wrappers.push(href.is_some());
+            wrappers.push(attributes.is_some());
             literal_depth += 1;
             Event::Html(
-                href.map(|href| format!("<a href=\"{href}\">"))
+                attributes
+                    .map(|attributes| format!("<a {attributes}>"))
                     .unwrap_or_else(|| "<span>".into())
                     .into(),
             )
@@ -56,8 +69,8 @@ pub(crate) fn render_message(source: &str) -> String {
         }
         Event::Text(text) if literal_depth == 0 => Event::Html(link_citations(&text).into()),
         Event::Code(text) if literal_depth == 0 => {
-            let body = citation_href(&text)
-                .map(|href| format!("<a href=\"{href}\">{}</a>", escape(&text)))
+            let body = citation_attributes(&text)
+                .map(|attributes| format!("<a {attributes}>{}</a>", escape(&text)))
                 .unwrap_or_else(|| escape(&text));
             Event::Html(format!("<code>{body}</code>").into())
         }
@@ -68,11 +81,12 @@ pub(crate) fn render_message(source: &str) -> String {
     html
 }
 
-fn citation_href(value: &str) -> Option<String> {
+/// The scheme-neutral attributes of a citation: its raw path and first line.
+fn citation_attributes(value: &str) -> Option<String> {
     let (path, line) = crate::references::parse(value)?;
     Some(format!(
-        "peerspec-document:///citation/{}#L{line}",
-        encode(path)
+        "{CITATION_ATTRIBUTE}=\"{}\" {CITATION_LINE_ATTRIBUTE}=\"{line}\"",
+        escape(path)
     ))
 }
 
@@ -83,10 +97,10 @@ fn link_citations(text: &str) -> String {
             .trim()
             .trim_start_matches(['(', '[', '"', '\''])
             .trim_end_matches([',', ';', '.', ')', ']', '"', '\'']);
-        if let Some(href) = citation_href(reference) {
+        if let Some(attributes) = citation_attributes(reference) {
             let start = token.find(reference).unwrap_or(0);
             output.push_str(&escape(&token[..start]));
-            output.push_str(&format!("<a href=\"{href}\">{}</a>", escape(reference)));
+            output.push_str(&format!("<a {attributes}>{}</a>", escape(reference)));
             output.push_str(&escape(&token[start + reference.len()..]));
         } else {
             output.push_str(&escape(token));
@@ -236,22 +250,73 @@ fn resolve(document: &str, destination: &str) -> Result<PathBuf, WorkbenchError>
     }
     files::relative_path(&files::path_string(&result)?)
 }
-/// The live-asset reference placed in rendered HTML for a specification image (REQ-052.1):
-/// `peerspec-asset://<specification id>/<path>?revision=<content digest>`, where `<path>` is the
-/// specification-relative path with each segment percent-encoded (unreserved characters kept) and
-/// joined by `/`, and the revision is the lowercase SHA-256 of the bytes read while rendering.
-/// The interface serves it with `read_asset(specification id, decoded path)` and treats a
-/// returned revision that differs from the URL's as a changed image.
-fn asset_reference(spec_id: &str, relative: &str, revision: &str) -> String {
-    let path = relative
-        .split('/')
-        .map(encode)
-        .collect::<Vec<_>>()
-        .join("/");
+/// The live-asset reference placed in rendered HTML for a specification image (REQ-052.1,
+/// REQ-071.2): the attributes `data-ps-asset="<specification-relative path>"`,
+/// `data-ps-asset-spec="<specification id>"` and `data-ps-asset-revision="<revision>"`, with
+/// HTML-escaped raw values. The revision is the lowercase SHA-256 of the bytes read while
+/// rendering. The host's shim maps the reference to a URL, serves it with
+/// `read_asset(specification id, path)` and treats a returned revision that differs from the
+/// reference's as a changed image.
+fn asset_attributes(spec_id: &str, relative: &str, revision: &str) -> String {
     format!(
-        "peerspec-asset://{}/{path}?revision={revision}",
-        encode(spec_id)
+        "{ASSET_ATTRIBUTE}=\"{}\" {ASSET_SPECIFICATION_ATTRIBUTE}=\"{}\" {ASSET_REVISION_ATTRIBUTE}=\"{revision}\"",
+        escape(relative),
+        escape(spec_id)
     )
+}
+
+/// The reference placed in rendered HTML for a link to another inventory document (REQ-071.2):
+/// `<a data-ps-doc="<path>" [data-ps-doc-fragment="<heading anchor>"] [title="…"]>`. The host's
+/// shim maps it to a URL; `#anchor` links inside the document stay plain `href`s.
+fn document_link_opening(path: &str, fragment: Option<&str>, title: &str) -> String {
+    let mut opening = format!("<a {DOCUMENT_ATTRIBUTE}=\"{}\"", escape(path));
+    if let Some(fragment) = fragment {
+        opening.push_str(&format!(
+            " {DOCUMENT_FRAGMENT_ATTRIBUTE}=\"{}\"",
+            escape(fragment)
+        ));
+    }
+    if !title.is_empty() {
+        opening.push_str(&format!(" title=\"{}\"", escape(title)));
+    }
+    opening.push('>');
+    opening
+}
+
+/// An image whose reference is known at its start event and whose alternative text is complete only
+/// at its end event.
+struct PendingImage {
+    attributes: String,
+    title: String,
+    alt: String,
+    /// Images nested in the alternative text; only their text counts.
+    nesting: usize,
+}
+
+impl PendingImage {
+    fn markup(&self) -> String {
+        let title = if self.title.is_empty() {
+            String::new()
+        } else {
+            format!(" title=\"{}\"", escape(&self.title))
+        };
+        let separator = if self.attributes.is_empty() { "" } else { " " };
+        format!(
+            "<img {}{separator}alt=\"{}\"{title}>",
+            self.attributes,
+            escape(&self.alt)
+        )
+    }
+}
+
+/// Where a Markdown link points after it is resolved against the specification inventory.
+enum LinkTarget {
+    /// An in-page anchor or, when the destination is refused, an empty `href`.
+    Href(String),
+    Document {
+        path: String,
+        fragment: Option<String>,
+    },
 }
 
 fn require_text_document(relative: &str) -> Result<DocumentKind, WorkbenchError> {
@@ -345,13 +410,38 @@ pub(crate) fn render_with_cancellation(
     let mut warnings = Vec::new();
     let mut source_spans: Vec<SourceSpan> = Vec::new();
     let mut code_span: Option<usize> = None;
-    let mut image_depth = 0;
+    let mut image: Option<PendingImage> = None;
     // A UTF-8 BOM is encoding metadata, not Markdown text. Keep offsets in the original saved bytes.
     let parsed_source = source.strip_prefix('\u{feff}').unwrap_or(&source);
     let source_offset = source.len() - parsed_source.len();
     for (event, range) in Parser::new_ext(parsed_source, options).into_offset_iter() {
         let range = range.start + source_offset..range.end + source_offset;
         cancellation.check()?;
+        // Inside an image only its text survives, as the alternative text.
+        if let Some(pending) = &mut image {
+            match event {
+                Event::Start(Tag::Image { .. }) => pending.nesting += 1,
+                Event::End(TagEnd::Image) if pending.nesting > 0 => pending.nesting -= 1,
+                Event::End(TagEnd::Image) => {
+                    events.push(Event::Html(pending.markup().into()));
+                    image = None;
+                }
+                Event::Text(ref text) | Event::Code(ref text) => {
+                    pending.alt.push_str(text);
+                    if let Some(entry) = &mut heading {
+                        entry.title.push_str(text)
+                    }
+                }
+                Event::SoftBreak | Event::HardBreak => {
+                    pending.alt.push(' ');
+                    if let Some(entry) = &mut heading {
+                        entry.title.push(' ')
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
         let event = match event {
             Event::Html(raw) | Event::InlineHtml(raw) => {
                 selection::mapped_text(&mut source_spans, range, &raw, false)?
@@ -435,8 +525,6 @@ pub(crate) fn render_with_cancellation(
                     }
                     span.text.push_str(text);
                     event
-                } else if image_depth > 0 {
-                    event
                 } else {
                     selection::mapped_text(
                         &mut source_spans,
@@ -453,12 +541,8 @@ pub(crate) fn render_with_cancellation(
                 event
             }
             Event::Start(Tag::Image {
-                link_type,
-                dest_url,
-                title,
-                id,
+                dest_url, title, ..
             }) => {
-                image_depth += 1;
                 let asset = (|| {
                     let target = resolve(relative, &dest_url)?;
                     let target_text = files::path_string(&target)?;
@@ -476,33 +560,30 @@ pub(crate) fn render_with_cancellation(
                         files::ASSET_LIMIT,
                         cancellation,
                     )?;
-                    Ok(asset_reference(
+                    Ok(asset_attributes(
                         spec_id,
                         &target_text,
                         &files::digest(&bytes),
                     ))
                 })();
-                match asset {
-                    Ok(reference) => Event::Start(Tag::Image {
-                        link_type,
-                        dest_url: CowStr::from(reference),
-                        title,
-                        id,
-                    }),
+                image = Some(match asset {
+                    Ok(attributes) => PendingImage {
+                        attributes,
+                        title: title.into_string(),
+                        alt: String::new(),
+                        nesting: 0,
+                    },
                     Err(error) => {
                         warnings.push(format!("Image {dest_url}: {error}"));
-                        Event::Start(Tag::Image {
-                            link_type,
-                            dest_url: CowStr::from(""),
-                            title: CowStr::from("Image unavailable; see source"),
-                            id,
-                        })
+                        PendingImage {
+                            attributes: String::new(),
+                            title: "Image unavailable; see source".into(),
+                            alt: String::new(),
+                            nesting: 0,
+                        }
                     }
-                }
-            }
-            Event::End(TagEnd::Image) => {
-                image_depth -= 1;
-                event
+                });
+                continue;
             }
             Event::Start(Tag::Link {
                 link_type,
@@ -510,13 +591,13 @@ pub(crate) fn render_with_cancellation(
                 title,
                 id,
             }) => {
-                let href = if dest_url.starts_with('#') {
+                let target = if dest_url.starts_with('#') {
                     let fragment = dest_url.strip_prefix('#').unwrap_or_default();
-                    if fragment.is_empty() {
+                    LinkTarget::Href(if fragment.is_empty() {
                         String::new()
                     } else {
                         format!("#{}", encode(&fragment_anchor(fragment)?))
-                    }
+                    })
                 } else {
                     match resolve(relative, &dest_url) {
                         Ok(target) => {
@@ -528,29 +609,35 @@ pub(crate) fn render_with_cancellation(
                                         (!fragment.is_empty()).then_some(fragment)
                                     })
                                     .map(fragment_anchor)
-                                    .transpose()?
-                                    .map(|anchor| format!("#{}", encode(&anchor)))
-                                    .unwrap_or_default();
-                                format!("peerspec-document:///{}{fragment}", encode(&target))
+                                    .transpose()?;
+                                LinkTarget::Document {
+                                    path: target,
+                                    fragment,
+                                }
                             } else {
                                 warnings.push(format!(
                                     "Link {dest_url}: target is outside the inventory."
                                 ));
-                                String::new()
+                                LinkTarget::Href(String::new())
                             }
                         }
                         Err(_) => {
                             warnings.push(format!("Link {dest_url}: external links are not opened by the contained reader."));
-                            String::new()
+                            LinkTarget::Href(String::new())
                         }
                     }
                 };
-                Event::Start(Tag::Link {
-                    link_type,
-                    dest_url: CowStr::from(href),
-                    title,
-                    id,
-                })
+                match target {
+                    LinkTarget::Href(href) => Event::Start(Tag::Link {
+                        link_type,
+                        dest_url: CowStr::from(href),
+                        title,
+                        id,
+                    }),
+                    LinkTarget::Document { path, fragment } => Event::Html(
+                        document_link_opening(&path, fragment.as_deref(), &title).into(),
+                    ),
+                }
             }
             other => other,
         };
@@ -573,4 +660,43 @@ pub(crate) fn render_with_cancellation(
         outline,
         source_spans,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_message;
+
+    #[test]
+    fn message_citations_are_scheme_neutral_references() {
+        let html = render_message(
+            "see tasks.md:93, `src/app.rs:2` and [x](notes/a&b.md#L7) but not https://example.com or `plain`",
+        );
+        assert!(
+            html.contains(
+                "<a data-ps-citation=\"tasks.md\" data-ps-citation-line=\"93\">tasks.md:93</a>"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "<code><a data-ps-citation=\"src/app.rs\" data-ps-citation-line=\"2\">src/app.rs:2</a></code>"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains("<a data-ps-citation=\"notes/a&amp;b.md\" data-ps-citation-line=\"7\">"),
+            "{html}"
+        );
+        assert!(!html.contains("peerspec-"), "{html}");
+        assert!(!html.contains("href"), "{html}");
+        assert_eq!(html.matches("data-ps-citation=").count(), 3, "{html}");
+    }
+
+    #[test]
+    fn message_images_and_raw_html_never_become_references() {
+        let html = render_message("![x](a.png:3) <a href=\"y.rs:1\">z</a>");
+        assert!(!html.contains("<img"), "{html}");
+        assert!(!html.contains("data-ps-citation"), "{html}");
+        assert!(!html.contains("<a "), "{html}");
+    }
 }

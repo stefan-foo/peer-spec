@@ -2,14 +2,39 @@
   "use strict";
 
   const documentRoot = document.getElementById("document");
-  const assetPattern = /^peerspec-asset:\/\/[a-f0-9]{64}-image-(?:png|jpeg|gif|webp)\/?$/;
-  const documentPattern = /^peerspec-document:\/\/\/[A-Za-z0-9._~%/-]+(?:#[A-Za-z0-9._~%/-]*)?$/;
+  // Limits, message names and reference attributes come from protocol.json, which the host supplies as
+  // window.peerSpecProtocol (see host-bridge.js).
+  const protocol = window.peerSpecProtocol;
+  if (!protocol || typeof protocol.limits !== "object" || typeof protocol.references !== "object") {
+    throw new Error("The renderer protocol (protocol.json) is unavailable.");
+  }
+  const limits = protocol.limits;
+  const references = protocol.references;
   const mermaidConfiguration = /^\s*%%\s*\{\s*(?:init|config)\s*:/im;
-  const maximumDiagrams = 20;
-  const maximumDiagramCharacters = 100000;
-  const maximumInlineSlots = 128;
-  const maximumInlineSlotHeight = 10000;
-  const maximumInlineSlotMarkupCharacters = 1000000;
+  const maximumDiagrams = limits.maximumDiagrams;
+  const maximumDiagramCharacters = limits.maximumDiagramCharacters;
+  const maximumInlineSlots = limits.maximumInlineSlots;
+  const maximumInlineSlotHeight = limits.maximumInlineSlotHeight;
+  const maximumInlineSlotMarkupCharacters = limits.maximumInlineSlotMarkupCharacters;
+  const maximumSpanIndex = limits.maximumSpanIndex;
+  const identifierPattern = new RegExp(`^[A-Za-z0-9._~-]{1,${limits.maximumIdentifierBytes}}$`);
+  const sourceSpanPattern = new RegExp(`^[0-9]{1,${String(maximumSpanIndex).length}}$`);
+  const anchorPattern = new RegExp(`^(?:h-[0-9]+|md-[\\p{L}\\p{N}_-]{1,${limits.maximumAnchorSlugBytes}})$`, "u");
+  const referenceText = new TextEncoder();
+  const validReferencePath = value => value !== ""
+    && referenceText.encode(value).length <= limits.maximumReferencePathBytes
+    && !/[\u0000-\u001f\u007f]/.test(value);
+  // The attributes Rust puts on images and links in place of URLs, and what each may hold. Anything else
+  // that is not a plain in-page anchor is removed by the sanitizer.
+  const referenceRules = new Map([
+    [references.asset.attribute, { tag: "img", valid: validReferencePath }],
+    [references.asset.specificationAttribute, { tag: "img", valid: value => identifierPattern.test(value) }],
+    [references.asset.revisionAttribute, { tag: "img", valid: value => /^[a-f0-9]{64}$/.test(value) }],
+    [references.document.attribute, { tag: "a", valid: validReferencePath }],
+    [references.document.fragmentAttribute, { tag: "a", valid: value => anchorPattern.test(value) }],
+    [references.citation.attribute, { tag: "a", valid: validReferencePath }],
+    [references.citation.lineAttribute, { tag: "a", valid: value => /^[1-9][0-9]{0,9}$/.test(value) }]
+  ]);
   const appearance = window.matchMedia("(prefers-color-scheme: dark)");
   let renderGeneration = 0;
   let diagramRenderOrdinal = 0;
@@ -46,13 +71,18 @@
   DOMPurify.addHook("uponSanitizeAttribute", function (node, data) {
     const tag = node.nodeName.toLowerCase();
     const attribute = data.attrName.toLowerCase();
+    const reference = referenceRules.get(attribute);
+    if (reference) {
+      data.keepAttr = tag === reference.tag && reference.valid(data.attrValue);
+      return;
+    }
+    // Content never carries a source: images arrive as references and the host maps them to one.
     if (attribute === "src") {
-      data.keepAttr = tag === "img" && assetPattern.test(data.attrValue);
+      data.keepAttr = false;
       return;
     }
     if (attribute === "href") {
-      data.keepAttr = tag === "a"
-        && (data.attrValue.startsWith("#") || documentPattern.test(data.attrValue));
+      data.keepAttr = tag === "a" && data.attrValue.startsWith("#");
       return;
     }
     if (attribute.startsWith("on")) {
@@ -96,7 +126,39 @@
       ALLOW_DATA_ATTR: true,
       ADD_ATTR: ["data-ps-source"],
       SANITIZE_DOM: true,
-      ALLOWED_URI_REGEXP: /^(?:#|peerspec-(?:asset|document):)/i
+      ALLOWED_URI_REGEXP: /^#/
+    });
+  }
+
+  // Maps the scheme-neutral references Rust emits (images, document links, citations) to the URLs the host
+  // serves them from. Run on sanitized markup only; the references were validated by the sanitizer hook.
+  function resolveHostReferences(root) {
+    const { asset, document: documentLink, citation } = references;
+    root.querySelectorAll(`img[${asset.attribute}]`).forEach(image => {
+      const specification = image.getAttribute(asset.specificationAttribute);
+      const revision = image.getAttribute(asset.revisionAttribute);
+      if (specification === null || revision === null) {
+        console.error("Peer Spec renderer: an image reference is incomplete and was not resolved.");
+        return;
+      }
+      const url = window.peerSpecHostURL("asset", { specification, path: image.getAttribute(asset.attribute), revision });
+      if (url !== null) image.setAttribute("src", url);
+    });
+    root.querySelectorAll(`a[${documentLink.attribute}]`).forEach(link => {
+      const url = window.peerSpecHostURL("document", {
+        path: link.getAttribute(documentLink.attribute),
+        fragment: link.getAttribute(documentLink.fragmentAttribute)
+      });
+      if (url !== null) link.setAttribute("href", url);
+    });
+    root.querySelectorAll(`a[${citation.attribute}]`).forEach(link => {
+      const line = link.getAttribute(citation.lineAttribute);
+      if (line === null) {
+        console.error("Peer Spec renderer: a citation reference has no line and was not resolved.");
+        return;
+      }
+      const url = window.peerSpecHostURL("citation", { path: link.getAttribute(citation.attribute), line: Number(line) });
+      if (url !== null) link.setAttribute("href", url);
     });
   }
 
@@ -116,7 +178,7 @@
     container.setAttribute("role", "note");
     const sourceID = code.parentElement.getAttribute("data-ps-source");
     bindDiagramSelection(container, sourceID);
-    if (className === "diagram-error" && /^[0-9]{1,5}$/.test(sourceID || "")
+    if (className === "diagram-error" && sourceSpanPattern.test(sourceID || "")
         && !code.closest(".peer-spec-inline-slot")) {
       const repair = document.createElement("button");
       repair.type = "button";
@@ -129,7 +191,7 @@
         window.peerSpecPostToHost("repairDiagram", {
           generation: sourceGeneration,
           sourceSpan: Number(sourceID),
-          error: message.slice(0, 1024)
+          error: message.slice(0, limits.maximumRepairErrorCharacters)
         });
       });
       container.appendChild(repair);
@@ -188,7 +250,7 @@
   async function renderDiagram(code, index, generation, diagramID, pendingViewports) {
     const definition = code.textContent;
     if (definition.length > maximumDiagramCharacters) {
-      replaceWithLimitation(code, "This Mermaid diagram exceeds the 100,000 character renderer limit.", "diagram-limit");
+      replaceWithLimitation(code, `This Mermaid diagram exceeds the ${maximumDiagramCharacters.toLocaleString("en-US")} character renderer limit.`, "diagram-limit");
       return;
     }
     if (mermaidConfiguration.test(definition)) {
@@ -235,7 +297,7 @@
       if (index >= maximumDiagrams) {
         replaceWithLimitation(
           diagrams[index],
-          "Only the first 20 Mermaid diagrams are rendered. This source remains available.",
+          `Only the first ${maximumDiagrams} Mermaid diagrams are rendered. This source remains available.`,
           "diagram-limit"
         );
         continue;
@@ -300,6 +362,7 @@
     const generation = ++renderGeneration;
     const stage = document.createElement("div");
     stage.innerHTML = sanitizeDocument(nextMarkup);
+    resolveHostReferences(stage);
     const blockKeys = Array.from(stage.children, readingBlockKey);
     stage.querySelectorAll("a").forEach(function (link) {
       link.removeAttribute("target");
@@ -431,9 +494,9 @@
       const slot = slots[order];
       if (!slot || typeof slot !== "object" || Array.isArray(slot)
         || typeof slot.id !== "string"
-        || !/^[A-Za-z0-9._~-]{1,512}$/.test(slot.id)
+        || !identifierPattern.test(slot.id)
         || identifiers.has(slot.id)
-        || !Number.isInteger(slot.spanIndex) || slot.spanIndex < 0 || slot.spanIndex > 65535
+        || !Number.isInteger(slot.spanIndex) || slot.spanIndex < 0 || slot.spanIndex > maximumSpanIndex
         || !Number.isFinite(slot.height) || slot.height < 0 || slot.height > maximumInlineSlotHeight) {
         return null;
       }
@@ -531,6 +594,7 @@
           slot.style.removeProperty("height");
           if (isNewSlot || kindChanged || renderedInlineSlotMarkup.get(definition.id) !== definition.markup) {
             slot.innerHTML = sanitizeDocument(definition.markup);
+            resolveHostReferences(slot);
             removeSlotSourceMapAttributes(slot);
             renderedInlineSlotMarkup.set(definition.id, definition.markup);
             markupRenders.push(renderDiagramsIn(slot, renderGeneration));
@@ -635,14 +699,14 @@
     });
     return sources.filter(source => {
       const index = Number(source.getAttribute("data-ps-source"));
-      return Number.isInteger(index) && index >= 0 && index <= 65535;
+      return Number.isInteger(index) && index >= 0 && index <= maximumSpanIndex;
     });
   }
 
   function discussionCreationSelectionForSources(sources) {
     const validSources = sources.filter(source => {
       const index = Number(source.getAttribute("data-ps-source"));
-      return Number.isInteger(index) && index >= 0 && index <= 65535;
+      return Number.isInteger(index) && index >= 0 && index <= maximumSpanIndex;
     });
     const first = validSources[0];
     const last = validSources.at(-1);
@@ -870,7 +934,7 @@
     documentRoot.querySelectorAll(".discussion-marker[data-peer-spec-discussion-marker-owned=\"true\"]").forEach(marker => marker.remove());
     const groups = new Map();
     Object.entries(markers).forEach(([markerID, sourceID]) => {
-      if (typeof markerID !== "string" || markerID.length > 512 || !Number.isInteger(sourceID) || sourceID < 0 || sourceID > 65535) return;
+      if (typeof markerID !== "string" || markerID.length > limits.maximumIdentifierBytes || !Number.isInteger(sourceID) || sourceID < 0 || sourceID > maximumSpanIndex) return;
       const target = sourceElementForSpan(sourceID);
       const block = discussionHighlightElement(target);
       if (!block) return;
@@ -1367,7 +1431,7 @@
   window.visualViewport?.addEventListener("resize", () => scheduleReaderGeometry(true));
 
   window.peerSpecRevealAnchor = function (anchor) {
-    if (!/^(?:h-[0-9]+|md-[\p{L}\p{N}_-]{1,4096})$/u.test(anchor)) {
+    if (!anchorPattern.test(anchor)) {
       return false;
     }
     const target = document.getElementById(anchor);

@@ -294,21 +294,27 @@ final class ReaderInlineFlow {
         (controls[id]?.preferredHeight ?? 1) / pointsPerCSSPixel
     }
 
-    /// Full rectangles retain negative/offscreen origins; clipping must not shift a partially visible composer.
-    func receiveGeometry(_ body: [String: Any]) {
-        guard let host, let width = number(body["viewportWidth"]), width > 0,
-              let height = number(body["viewportHeight"]), height > 0,
-              let slots = body["slots"] as? [[String: Any]], slots.count <= 128 else { return }
+    /// Applies a renderer `inlineSlots` report to the native controls. Full rectangles retain
+    /// negative/offscreen origins; clipping must not shift a partially visible composer.
+    /// - Returns: `false` when the payload breaks the renderer protocol's limits; `true` otherwise, including
+    ///   when no host is attached or the reader has no width yet and there is nothing to place.
+    func receiveGeometry(_ body: [String: Any], limits: RendererProtocol.Limits) -> Bool {
+        guard let width = limits.measurement(body["viewportWidth"]), width > 0,
+              let height = limits.measurement(body["viewportHeight"]), height > 0,
+              let slots = body["slots"] as? [[String: Any]], slots.count <= limits.maximumInlineSlots else {
+            return false
+        }
+        guard let host else { return true }
         let scale = host.webView.bounds.width / width
-        guard scale.isFinite, scale > 0 else { return }
+        guard scale.isFinite, scale > 0 else { return true }
         let changedScale = abs(pointsPerCSSPixel - scale) > 0.001
         pointsPerCSSPixel = scale
         var visible = Set<String>()
         for slot in slots {
             guard let id = slot["id"] as? String, let control = controls[id],
-                  let x = number(slot["x"]), let y = number(slot["y"]),
-                  let w = number(slot["width"]), w > 0,
-                  let h = number(slot["height"]), h >= 0 else { continue }
+                  let x = limits.measurement(slot["x"]), let y = limits.measurement(slot["y"]),
+                  let w = limits.measurement(slot["width"]), w > 0,
+                  let h = limits.measurement(slot["height"]), h >= 0 else { continue }
             let rect = CGRect(x: x * scale, y: y * scale, width: w * scale, height: max(1, h * scale))
             control.place(in: rect)
             if !rect.intersects(host.webView.bounds) { control.isHidden = true }
@@ -316,12 +322,6 @@ final class ReaderInlineFlow {
         }
         for (id, control) in controls where !visible.contains(id) { control.isHidden = true }
         if changedScale { scheduleUpdate() }
-    }
-
-    private func number(_ value: Any?) -> CGFloat? {
-        guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
-        let number = value.doubleValue
-        guard number.isFinite, abs(number) <= 1_000_000 else { return nil }
-        return CGFloat(number)
+        return true
     }
 }
