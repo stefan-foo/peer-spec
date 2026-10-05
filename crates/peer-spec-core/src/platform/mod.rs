@@ -63,7 +63,7 @@ pub(crate) use unix::{
     inherit_access, is_executable, link_count, modified_time, open_child, open_directory,
     open_directory_following, open_guarded, open_refusal, path_stat, read_directory, remove_child,
     reported_path, set_access_mode, set_file_access_mode, set_modified_time, symlink,
-    sync_directory, sync_directory_path, unblock_child_exit_signal,
+    sync_directory, sync_directory_path, unblock_child_exit_signal, user_folders,
 };
 #[cfg(windows)]
 pub(crate) use windows::{
@@ -75,7 +75,7 @@ pub(crate) use windows::{
     native_program_refusal, object_identity, open_child, open_directory, open_directory_following,
     open_guarded, open_refusal, path_stat, read_directory, remove_child, rename_no_replace,
     reported_path, set_access_mode, set_file_access_mode, set_modified_time, symlink,
-    sync_directory, sync_directory_path, unblock_child_exit_signal,
+    sync_directory, sync_directory_path, unblock_child_exit_signal, user_folders,
 };
 
 /// The OS's index of an open file, for tests that compare file identities.
@@ -90,9 +90,41 @@ pub(crate) use unix::fixtures;
 #[cfg(all(test, windows))]
 pub(crate) use windows::fixtures;
 
-/// Whether the provider's runtime containment profile has been verified on this operating
-/// system. Executable resolution is separate (SPEC-008 T1.25) and verified on macOS and Windows.
-pub(crate) const PROVIDER_PROFILE_VERIFIED: bool = cfg!(target_os = "macos");
+/// An operating system the core targets. Domain code that keeps per-OS data (the containment
+/// policy's credential catalog, SPEC-008 T1.23) matches on it instead of using `cfg`, so every
+/// OS's data compiles and is tested on every host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "outside tests only the host's variant is constructed; Linux has no platform module yet (T1.6)"
+    )
+)]
+pub(crate) enum HostOs {
+    Macos,
+    Linux,
+    Windows,
+}
+
+/// The operating system this build runs on.
+#[cfg(target_os = "macos")]
+pub(crate) const HOST_OS: HostOs = HostOs::Macos;
+/// The operating system this build runs on.
+#[cfg(windows)]
+pub(crate) const HOST_OS: HostOs = HostOs::Windows;
+
+/// The user's folders that hold credentials, from [`user_folders`]. A folder the OS does not
+/// have, or whose location is not known, is `None`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct UserFolders {
+    /// The home or profile folder.
+    pub home: Option<PathBuf>,
+    /// Windows: the roaming application-data folder (`APPDATA`).
+    pub roaming_app_data: Option<PathBuf>,
+    /// Windows: the local application-data folder (`LOCALAPPDATA`).
+    pub local_app_data: Option<PathBuf>,
+}
 
 /// Where this OS's Codex installations are searched outside the saved path, `CODEX_INSTALL_DIR`
 /// and `PATH` (SPEC-008 design §5.5). Only layouts proven on the OS are listed (T0.7).
@@ -280,8 +312,6 @@ pub(crate) enum OpenGuard {
     /// Refuse a symbolic link (see [`OpenRefusal::Link`]), and a FIFO or device never blocks the
     /// open. Not inherited by child processes.
     NoFollowNonBlocking,
-    /// Follow links, but a FIFO or device never blocks the open.
-    NonBlocking,
 }
 
 /// How proposal application replaces a target file with its staged file on this OS (ADR-003,

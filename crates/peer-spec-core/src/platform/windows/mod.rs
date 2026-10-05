@@ -39,7 +39,7 @@ pub(crate) use identity::object_identity;
 #[cfg(test)]
 pub(crate) use metadata::file_index;
 pub(crate) use metadata::{link_count, modified_time, name_case, path_stat};
-pub(crate) use paths::{canonicalize, reported_path};
+pub(crate) use paths::{canonicalize, reported_path, user_folders};
 pub(crate) use process::{
     ProcessTree, exit_signal, git_install_locations, unblock_child_exit_signal,
 };

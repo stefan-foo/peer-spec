@@ -291,6 +291,10 @@ pub enum WorkbenchError {
     /// The specification's project is not trusted, so agents and network Git are refused for it
     /// (D39). Nothing started; trusting the project allows the request.
     ProjectNotTrusted(String),
+    /// The installed provider's own sandbox is not set up the way the containment policy needs
+    /// (Codex on Windows: its elevated sandbox, D14). Nothing started; the message names the
+    /// setup, which whoever installs the provider performs, never Peer Spec.
+    ProviderSetupRequired(String),
 }
 
 /// How a Git command failed. `Other` is the explicit unclassified case, used when Git's
@@ -347,6 +351,7 @@ impl WorkbenchError {
     /// | `steering_target_ended` | [`Self::SteeringTargetEnded`] |
     /// | `closed` | [`Self::Closed`] |
     /// | `project_not_trusted` | [`Self::ProjectNotTrusted`] |
+    /// | `provider_setup_required` | [`Self::ProviderSetupRequired`] |
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidInput(_) => "invalid_input",
@@ -368,6 +373,7 @@ impl WorkbenchError {
             Self::SteeringTargetEnded(_) => "steering_target_ended",
             Self::Closed(_) => "closed",
             Self::ProjectNotTrusted(_) => "project_not_trusted",
+            Self::ProviderSetupRequired(_) => "provider_setup_required",
         }
     }
 }
@@ -402,6 +408,7 @@ impl WorkbenchError {
             Self::SteeringTargetEnded(s) => Self::SteeringTargetEnded(append(s)),
             Self::Closed(s) => Self::Closed(append(s)),
             Self::ProjectNotTrusted(s) => Self::ProjectNotTrusted(append(s)),
+            Self::ProviderSetupRequired(s) => Self::ProviderSetupRequired(append(s)),
         }
     }
 }
@@ -439,6 +446,7 @@ impl std::fmt::Display for WorkbenchError {
             Self::SteeringTargetEnded(s) => ("Agent turn ended", s),
             Self::Closed(s) => ("Workbench closed", s),
             Self::ProjectNotTrusted(s) => ("Project not trusted", s),
+            Self::ProviderSetupRequired(s) => ("Provider setup required", s),
         };
         write!(f, "{kind}: {detail}")
     }

@@ -6,8 +6,8 @@ use super::{
 };
 use crate::agent::refinement::{TEXT_LIMIT, validate_text};
 use crate::agent::{
-    AgentConfiguration, prompts, repository::RepositoryContext, skills, stop::StopCheckpoint,
-    unavailable,
+    AgentConfiguration, policy::ContainmentPolicy, prompts, repository::RepositoryContext, skills,
+    stop::StopCheckpoint, unavailable,
 };
 use crate::{Cancellation, WorkbenchError};
 use serde::Deserialize;
@@ -19,10 +19,12 @@ const INSTRUCTIONS: &str = "You refine an unsent prompt. Apply the user's refine
 
 /// Refines `draft` in a fresh ephemeral thread. The session is opened by the same function as
 /// discussion turns (`opening::open`, with the discovery cache), without continuity: refinement
-/// never resumes or binds a thread.
+/// never resumes or binds a thread. It runs under the current containment `policy`.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::agent) fn execute(
     cache: &ProviderCache,
     configuration: &AgentConfiguration,
+    policy: &ContainmentPolicy,
     repository: &RepositoryContext,
     directory: &Path,
     instructions: &str,
@@ -53,6 +55,7 @@ pub(in crate::agent) fn execute(
             } else {
                 ProtocolContract::Skills
             },
+            policy,
         },
         &stop,
     )?;
@@ -61,7 +64,7 @@ pub(in crate::agent) fn execute(
     let response = transport.request("thread/start", json!({
         "cwd":repository.working_directory, "model":configuration.model.model_id,
         "approvalPolicy":"never", "permissions":"peer-ask", "developerInstructions":INSTRUCTIONS,
-        "runtimeWorkspaceRoots":super::policy::runtime_workspace_roots(&repository.root, &capture, configuration)?,
+        "runtimeWorkspaceRoots":super::policy::runtime_workspace_roots(&repository.root, &capture, configuration, policy)?,
         "allowProviderModelFallback":false, "ephemeral":true
     }))?;
     super::policy::verify_thread(&response, configuration, &repository.working_directory)?;

@@ -183,7 +183,6 @@ pub(crate) fn open_guarded(
     options
         .custom_flags(match guard {
             OpenGuard::NoFollowNonBlocking => libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
-            OpenGuard::NonBlocking => libc::O_NONBLOCK,
         })
         .open(path)
 }

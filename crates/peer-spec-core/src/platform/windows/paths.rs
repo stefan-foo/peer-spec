@@ -58,6 +58,22 @@ fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
     PathBuf::from(ordinary)
 }
 
+/// The user's folders the containment policy names (SPEC-008 T1.23): the profile folder
+/// (`USERPROFILE`) and the roaming and local application-data folders (`APPDATA`,
+/// `LOCALAPPDATA`), as Windows sets them for the signed-in user. A relative value is unknown.
+pub(crate) fn user_folders() -> crate::platform::UserFolders {
+    let folder = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    crate::platform::UserFolders {
+        home: folder("USERPROFILE"),
+        roaming_app_data: folder("APPDATA"),
+        local_app_data: folder("LOCALAPPDATA"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

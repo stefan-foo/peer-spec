@@ -39,6 +39,7 @@ impl Preparation {
                     prompt_protocol::verify_skills(
                         Path::new(&configuration.executable_path),
                         &scratch,
+                        &super::policy::spawn_overrides(&configuration),
                         &(&signal).into(),
                     )?;
                 }

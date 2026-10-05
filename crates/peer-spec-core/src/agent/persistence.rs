@@ -1,7 +1,7 @@
 //! Agent schema and transitions share the workbench's single serialized SQLite writer.
 use super::{
     AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus, ModelRef, ProviderKind,
-    capture::FrozenInput, ownership::RunLease,
+    capture::FrozenInput, ownership::RunLease, policy::RunContainment,
 };
 use crate::recovery::RunRecoveryFailure;
 use crate::{ChangeKind, WorkbenchError, WriterSection, storage::Store};
@@ -31,6 +31,52 @@ CREATE TABLE agent_settings (id INTEGER PRIMARY KEY CHECK(id=1), configuration T
         cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK(cancel_requested IN (0,1)));
 CREATE UNIQUE INDEX agent_personal_reservation ON agent_reservations(conversation_id) WHERE editing_worker=0;
 CREATE INDEX agent_reservations_specification ON agent_reservations(specification_id);";
+/// Schema 11 → 12: the containment record of each run ([`RunContainment`], D19, REQ-053.3),
+/// written when its provider session opens. A run that opened no session, or ran before schema
+/// 12, has none.
+pub(super) fn upgrade_to_12(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "ALTER TABLE agent_runs ADD COLUMN containment TEXT
+             CHECK (containment IS NULL OR json_valid(containment));",
+    )?;
+    Ok(())
+}
+
+/// Records what contained `run_id`'s provider session.
+pub(super) fn record_containment(
+    connection: &Connection,
+    run_id: &str,
+    containment: &RunContainment,
+) -> Result<(), WorkbenchError> {
+    let changed = connection.execute(
+        "UPDATE agent_runs SET containment=?2 WHERE id=?1",
+        params![run_id, serde_json::to_string(containment)?],
+    )?;
+    if changed != 1 {
+        return Err(WorkbenchError::NotFound("Agent run is unavailable.".into()));
+    }
+    Ok(())
+}
+
+/// The containment record of `run_id`, `None` when its session has not opened (or opened
+/// before schema 12).
+pub(super) fn containment(
+    connection: &Connection,
+    run_id: &str,
+) -> Result<Option<RunContainment>, WorkbenchError> {
+    let value: Option<Option<String>> = connection
+        .query_row(
+            "SELECT containment FROM agent_runs WHERE id=?1",
+            [run_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    value
+        .ok_or_else(|| WorkbenchError::NotFound("Agent run is unavailable.".into()))?
+        .map(|text| serde_json::from_str(&text).map_err(Into::into))
+        .transpose()
+}
+
 pub(super) fn admission(
     connection: &Connection,
     run_id: &str,
