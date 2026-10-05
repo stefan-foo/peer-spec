@@ -11,8 +11,9 @@ use crate::references::ReferenceTarget;
 use crate::review::SourceRecoveryKind;
 use crate::skill_mentions::{LocatedSkillMention, encode, locate};
 use crate::{
-    ChangeKind, ChangeNotice, Lane, OperationId, OperationOutcome, RecoveryAction, RecoveryBlocker,
-    RecoveryBlockerKind, RecoveryScope, StoreRefusal, WorkbenchError, WorkbenchFailure,
+    ChangeKind, ChangeNotice, Lane, OperationId, OperationOutcome, OperationProgress,
+    RecoveryAction, RecoveryBlocker, RecoveryBlockerKind, RecoveryScope, StoreRefusal,
+    WorkbenchError, WorkbenchFailure,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -65,6 +66,17 @@ fn change_notices_have_a_pinned_shape() {
         json!({"OperationSettled": {"operation_id": "o", "outcome": {"Failed": {"code": "git_network"}}}}),
     );
     pinned(OperationOutcome::Cancelled, json!("Cancelled"));
+    pinned(
+        ChangeKind::OperationProgressed {
+            operation_id: "o".into(),
+            progress: OperationProgress {
+                phase: "Counting objects".into(),
+                completed: 12,
+                total: None,
+            },
+        },
+        json!({"OperationProgressed": {"operation_id": "o", "progress": {"phase": "Counting objects", "completed": 12, "total": null}}}),
+    );
 }
 
 #[test]

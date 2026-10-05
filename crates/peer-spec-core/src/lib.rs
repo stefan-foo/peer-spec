@@ -39,7 +39,9 @@ pub use catalog_view::{
     CatalogPresentation, CatalogSort, CatalogVisibility, ProjectSort, RepositoryMembership,
     SpecificationSort,
 };
-pub use change_feed::{ChangeKind, ChangeNotice, LONGEST_WAIT, OperationOutcome, SUBSCRIBER_QUEUE};
+pub use change_feed::{
+    ChangeKind, ChangeNotice, LONGEST_WAIT, OperationOutcome, OperationProgress, SUBSCRIBER_QUEUE,
+};
 pub use domain::*;
 pub use execution::{Executor, ExecutorConfig, Lane, LaneLimits};
 pub use instrumentation::HistogramSnapshot;

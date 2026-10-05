@@ -45,6 +45,12 @@ pub enum ChangeKind {
         operation_id: String,
         outcome: OperationOutcome,
     },
+    /// A long operation reported progress (fetch and branch switch). Not versioned; a later
+    /// notice for the same operation supersedes an earlier one.
+    OperationProgressed {
+        operation_id: String,
+        progress: OperationProgress,
+    },
     RecoveryChanged {
         specification_id: String,
     },
@@ -62,6 +68,15 @@ pub enum OperationOutcome {
     Failed {
         code: String,
     },
+}
+
+/// One progress sample of a running operation: Git's phase name (English), units done and,
+/// once Git counted them, units in the phase.
+#[derive(uniffi::Record)]
+pub struct OperationProgress {
+    pub phase: String,
+    pub completed: u64,
+    pub total: Option<u64>,
 }
 
 impl From<core::ChangeNotice> for ChangeNotice {
@@ -112,6 +127,17 @@ impl From<core::ChangeKind> for ChangeKind {
             } => Self::OperationSettled {
                 operation_id,
                 outcome: outcome.into(),
+            },
+            core::ChangeKind::OperationProgressed {
+                operation_id,
+                progress,
+            } => Self::OperationProgressed {
+                operation_id,
+                progress: OperationProgress {
+                    phase: progress.phase,
+                    completed: progress.completed,
+                    total: progress.total,
+                },
             },
             core::ChangeKind::RecoveryChanged { specification_id } => {
                 Self::RecoveryChanged { specification_id }
