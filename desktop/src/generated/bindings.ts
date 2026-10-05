@@ -181,6 +181,63 @@ export type DataDirectoryHolder = {
 	started_at: string,
 };
 
+/**  A regular file in the bounded specification inventory. */
+export type DocumentEntry = {
+	relative_path: string,
+	title: string,
+	kind: DocumentKind,
+	size: number,
+};
+
+/**  Supported presentation kinds; unsupported files remain explicit inventory entries. */
+export type DocumentKind = "Markdown" | "Image" | "Unsupported" | "SourceText";
+
+/**  Exact saved UTF-8 document source and its escaped presentation, bound to a byte digest. */
+export type DocumentSnapshot = {
+	specification_id: string,
+	relative_path: string,
+	source: string,
+	html: string,
+	revision: string,
+	outline: OutlineEntry[],
+	source_spans: SourceSpan[],
+};
+
+/**
+ *  What a host makes of one envelope its sandboxed renderer frame posted (S-10).
+ * 
+ *  Produced by [`check_frame_message`]. Only [`FrameMessage::RendererMessage`] and
+ *  [`FrameMessage::CallResult`] carry content the host acts on; it reads that content from the
+ *  envelope it checked. Every rejection names its reason, which the host reports instead of
+ *  dropping the message.
+ */
+export type FrameMessage = 
+/**  The frame's scripts loaded and it sees no Tauri bridge. */
+"Ready" | 
+/**  The outcome of the host call `id`. */
+({ CallResult: {
+	id: number,
+	ok: boolean,
+} }) & { Rejected?: never; RendererMessage?: never; Superseded?: never; Violation?: never } | 
+/**  A renderer message of the current generation whose payload matches its schema and limits. */
+({ RendererMessage: {
+	name: string,
+} }) & { CallResult?: never; Rejected?: never; Superseded?: never; Violation?: never } | 
+/**  The frame's content security policy blocked something (SCN-236). */
+({ Violation: {
+	directive: string,
+	blocked_uri: string,
+} }) & { CallResult?: never; Rejected?: never; RendererMessage?: never; Superseded?: never } | 
+/**  A well-formed renderer message for an earlier generation: superseded, not invalid. */
+({ Superseded: {
+	name: string,
+} }) & { CallResult?: never; Rejected?: never; RendererMessage?: never; Violation?: never } | 
+/**  The envelope breaks the protocol; `name` is the renderer message or envelope kind when known. */
+({ Rejected: {
+	name: string | null,
+	reason: string,
+} }) & { CallResult?: never; RendererMessage?: never; Superseded?: never; Violation?: never };
+
 /**  A Start fresh that archived the earlier data directory and opened a new one. */
 export type FreshStarted = {
 	/**  Where the earlier data directory was archived, beside the new one. Nothing was deleted. */
@@ -207,6 +264,15 @@ export type OperationProgress = {
 	completed: number,
 	/**  Units in this phase, absent while Git is still counting. */
 	total: number | null,
+};
+
+/**  A heading points to UTF-8 source coordinates and a generated presentation anchor. */
+export type OutlineEntry = {
+	title: string,
+	level: number,
+	anchor: string,
+	start_utf8: number,
+	end_utf8: number,
 };
 
 /**  Saved presentation choices; absence of the file selects the initial platform defaults. */
@@ -241,6 +307,17 @@ export type ProjectSort =
 "LastActivity" | 
 /**  The saved manual order; projects missing from it follow in catalog order. */
 "Manual";
+
+/**  App-generated source map; its index is valid only for this exact document revision. */
+export type SourceSpan = {
+	start_utf8: number,
+	end_utf8: number,
+	text: string,
+	kind: SourceSpanKind,
+};
+
+/**  A renderer location is either text with UTF-16 endpoints or a complete diagram source block. */
+export type SourceSpanKind = "Text" | "Diagram";
 
 /**  A catalog identity that survives temporary source unavailability. */
 export type SpecificationRow = {

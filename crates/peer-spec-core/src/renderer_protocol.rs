@@ -4,11 +4,19 @@
 //! the shared renderer (`renderer/`) and its hosts live here as Rust constants. [`document`] turns
 //! them into the checked-in `renderer/protocol.json`, which the renderer and the Swift app read; a
 //! test fails when the file differs from the constants. This module depends on nothing but
-//! `serde_json` and is depended on by the document presentation (`reader`) and citation parsing
-//! (`references`) that emit and bound the references.
+//! `serde` and `serde_json` and is depended on by the document presentation (`reader`) and citation
+//! parsing (`references`) that emit and bound the references.
+//!
+//! Both directions are described. Renderer-to-host messages (`messages`) are what the renderer
+//! posts through `peerSpecHost.post`. Host-to-renderer calls (`hostMessages`) are the renderer
+//! functions a host invokes; the native macOS app calls them directly, while a host that runs the
+//! renderer in a sandboxed frame (the Tauri desktop app, SPEC-008 design §7.3) sends them as `call`
+//! envelopes (`frame`) through `postMessage`. [`check_frame_message`] is the host-side validation
+//! of every envelope such a frame posts (S-10).
 //!
 //! Regenerate the file after changing a constant with
 //! `PEER_SPEC_UPDATE_RENDERER_PROTOCOL=1 ./scripts/test-core.sh -p peer-spec-core renderer_protocol`.
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 /// Incremented when a message, record or reference attribute changes incompatibly.
@@ -69,13 +77,23 @@ pub(crate) const MAXIMUM_DIAGRAM_CHARACTERS: u64 = 100_000;
 /// Smallest and largest diagram zoom scale.
 pub(crate) const MINIMUM_DIAGRAM_SCALE: u64 = 1;
 pub(crate) const MAXIMUM_DIAGRAM_SCALE: u64 = 8;
+/// A sandboxed frame truncates diagnostic text it reports (a blocked load's directive or URL, a
+/// failed call's error) to this many UTF-16 code units.
+pub(crate) const MAXIMUM_DIAGNOSTIC_CHARACTERS: u64 = 1_024;
+/// The host refuses frame diagnostic text longer than this many UTF-8 bytes.
+pub(crate) const MAXIMUM_DIAGNOSTIC_BYTES: u64 = 4_096;
 
 /// The native diagnostic function the host calls on the renderer when it rejects a message.
 const REJECTION_REPORT_FUNCTION: &str = "peerSpecReportRejectedMessage";
 
+/// The key every frame envelope carries, with [`PROTOCOL_VERSION`] as its value.
+pub const FRAME_VERSION_KEY: &str = "peerSpecProtocol";
+
 /// Every limit, in the order the file lists them (the file is keyed, so order is not significant).
 const LIMITS: &[(&str, u64)] = &[
     ("maximumAnchorSlugScalars", MAXIMUM_ANCHOR_SLUG_SCALARS),
+    ("maximumDiagnosticBytes", MAXIMUM_DIAGNOSTIC_BYTES),
+    ("maximumDiagnosticCharacters", MAXIMUM_DIAGNOSTIC_CHARACTERS),
     ("maximumDiagramCharacters", MAXIMUM_DIAGRAM_CHARACTERS),
     ("maximumDiagramScale", MAXIMUM_DIAGRAM_SCALE),
     ("maximumDiagramViewports", MAXIMUM_DIAGRAM_VIEWPORTS),
@@ -110,6 +128,8 @@ enum Kind {
     Number,
     /// A finite number in 0...1 (a viewport fraction).
     Fraction,
+    /// `true` or `false`.
+    Boolean,
     /// An array of strings.
     Strings,
     /// An object described by the named record.
@@ -118,6 +138,10 @@ enum Kind {
     Records(&'static str),
     /// An object whose values are described by the named record, keyed by identifier.
     RecordsByIdentifier(&'static str),
+    /// An object whose values are non-negative whole numbers, keyed by identifier.
+    IntegersByIdentifier,
+    /// Any JSON value; its own schema, if any, is described elsewhere.
+    Json,
 }
 
 impl Kind {
@@ -127,10 +151,13 @@ impl Kind {
             Kind::Integer => json!({ "type": "integer" }),
             Kind::Number => json!({ "type": "number" }),
             Kind::Fraction => json!({ "type": "fraction" }),
+            Kind::Boolean => json!({ "type": "boolean" }),
             Kind::Strings => json!({ "type": "array", "items": "string" }),
             Kind::Record(name) => json!({ "type": "record", "record": name }),
             Kind::Records(name) => json!({ "type": "array", "items": name }),
             Kind::RecordsByIdentifier(name) => json!({ "type": "map", "values": name }),
+            Kind::IntegersByIdentifier => json!({ "type": "map", "values": "integer" }),
+            Kind::Json => json!({ "type": "json" }),
         }
     }
 }
@@ -258,6 +285,22 @@ const RECORDS: &[Record] = &[
             Field::new("scale", Kind::Number).limited("maximumDiagramScale"),
         ],
     },
+    Record {
+        name: "scrollPoint",
+        fields: &[
+            Field::new("x", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("y", Kind::Number).limited("maximumGeometryMagnitude"),
+        ],
+    },
+    Record {
+        name: "inlineSlot",
+        fields: &[
+            Field::new("id", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("spanIndex", Kind::Integer).limited("maximumSpanIndex"),
+            Field::new("height", Kind::Number).limited("maximumInlineSlotHeight"),
+            Field::new("markup", Kind::String).nullable(),
+        ],
+    },
 ];
 
 const MESSAGES: &[Message] = &[
@@ -353,6 +396,262 @@ const MESSAGES: &[Message] = &[
     },
 ];
 
+/// A host-to-renderer call: a renderer function and its arguments, in call order. The native
+/// macOS app calls the function directly; a frame host sends a `call` envelope naming the message.
+/// The renderer function validates its arguments itself.
+struct HostMessage {
+    name: &'static str,
+    function: &'static str,
+    purpose: &'static str,
+    arguments: &'static [Field],
+}
+
+const GENERATION_ID: Field = Field::new("generationID", Kind::String);
+const MARKER_ID: Field = Field::new("markerID", Kind::String).limited("maximumIdentifierBytes");
+
+const HOST_MESSAGES: &[HostMessage] = &[
+    HostMessage {
+        name: "clearDiscussionFind",
+        function: "peerSpecClearDiscussionFind",
+        purpose: "Removes the find highlight from a discussion transcript.",
+        arguments: &[],
+    },
+    HostMessage {
+        name: "discussionTexts",
+        function: "peerSpecDiscussionTexts",
+        purpose: "The searchable text of each discussion message's markup, in order.",
+        arguments: &[Field::new("markup", Kind::Strings)],
+    },
+    HostMessage {
+        name: "focusDiscussion",
+        function: "peerSpecFocusDiscussion",
+        purpose: "Focuses a discussion marker (null clears it), optionally revealing its block.",
+        arguments: &[
+            MARKER_ID.nullable(),
+            GENERATION_ID,
+            Field::new("reveal", Kind::Boolean),
+            Field::new("reserveScrollSpace", Kind::Boolean),
+        ],
+    },
+    HostMessage {
+        name: "highlightDiscussionFind",
+        function: "peerSpecHighlightDiscussionFind",
+        purpose: "Highlights a find match in a discussion transcript and returns its rectangle.",
+        arguments: &[
+            Field::new("start", Kind::Integer).limited("maximumTextOffset"),
+            Field::new("length", Kind::Integer).limited("maximumTextOffset"),
+        ],
+    },
+    HostMessage {
+        name: "render",
+        function: "peerSpecRender",
+        purpose: "Renders core document markup for a new generation, with its discussion markers by span.",
+        arguments: &[
+            Field::new("markup", Kind::String),
+            GENERATION_ID,
+            Field::new("discussionMarkers", Kind::IntegersByIdentifier),
+            Field::new("preservePosition", Kind::Boolean),
+            Field::new("savedPosition", Kind::Record("scrollPoint")).nullable(),
+        ],
+    },
+    HostMessage {
+        name: "reportRejectedMessage",
+        function: REJECTION_REPORT_FUNCTION,
+        purpose: "Writes a message rejection by the host to the renderer console (S-10).",
+        arguments: &[
+            Field::new("name", Kind::String),
+            Field::new("reason", Kind::String),
+        ],
+    },
+    HostMessage {
+        name: "resetDiagram",
+        function: "peerSpecResetDiagram",
+        purpose: "Returns a diagram to its fitted size.",
+        arguments: &[
+            Field::new("diagramID", Kind::String).limited("maximumIdentifierBytes"),
+            GENERATION_ID,
+        ],
+    },
+    HostMessage {
+        name: "revealAnchor",
+        function: "peerSpecRevealAnchor",
+        purpose: "Scrolls a heading anchor into view.",
+        arguments: &[Field::new("anchor", Kind::String)],
+    },
+    HostMessage {
+        name: "revealDiscussionCard",
+        function: "peerSpecRevealDiscussionCard",
+        purpose: "Scrolls so that an overlay discussion card of the given height fits below its block.",
+        arguments: &[
+            MARKER_ID,
+            GENERATION_ID,
+            Field::new("height", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("viewportHeight", Kind::Number).limited("maximumGeometryMagnitude"),
+        ],
+    },
+    HostMessage {
+        name: "revealInlineSlot",
+        function: "peerSpecRevealInlineSlot",
+        purpose: "Scrolls a host-owned inline slot into view.",
+        arguments: &[
+            Field::new("slotID", Kind::String).limited("maximumIdentifierBytes"),
+            GENERATION_ID,
+        ],
+    },
+    HostMessage {
+        name: "scrollOverview",
+        function: "peerSpecScrollOverview",
+        purpose: "Scrolls to a fraction of the document for the overview scroller.",
+        arguments: &[
+            Field::new("value", Kind::Fraction),
+            GENERATION_ID,
+            Field::new("requestID", Kind::String).nullable(),
+        ],
+    },
+    HostMessage {
+        name: "setDiscussionCreationEnabled",
+        function: "peerSpecSetDiscussionCreationEnabled",
+        purpose: "Shows or hides the controls that start a discussion on a selection.",
+        arguments: &[Field::new("enabled", Kind::Boolean), GENERATION_ID],
+    },
+    HostMessage {
+        name: "setDiscussionMarkers",
+        function: "peerSpecSetDiscussionMarkers",
+        purpose: "Replaces the discussion markers by span without rendering again.",
+        arguments: &[
+            Field::new("markers", Kind::IntegersByIdentifier),
+            GENERATION_ID,
+        ],
+    },
+    HostMessage {
+        name: "setFocusedDiscussion",
+        function: "peerSpecSetFocusedDiscussion",
+        purpose: "Marks a discussion marker as focused without scrolling; null clears it.",
+        arguments: &[MARKER_ID.nullable()],
+    },
+    HostMessage {
+        name: "setInlineSlots",
+        function: "peerSpecSetInlineSlots",
+        purpose: "Lays out host-owned inline slots after source spans.",
+        arguments: &[
+            Field::new("slots", Kind::Records("inlineSlot")).limited("maximumInlineSlots"),
+            GENERATION_ID,
+        ],
+    },
+    HostMessage {
+        name: "setOverviewScrolling",
+        function: "peerSpecSetOverviewScrolling",
+        purpose: "Turns overview scroll reports on or off, with each marker's last span.",
+        arguments: &[
+            Field::new("enabled", Kind::Boolean),
+            Field::new("endSpans", Kind::IntegersByIdentifier),
+        ],
+    },
+    HostMessage {
+        name: "startDiscussionOnFocusedBlock",
+        function: "peerSpecStartDiscussionOnFocusedBlock",
+        purpose: "Starts a discussion on the focused marker's block, as its control would.",
+        arguments: &[MARKER_ID, GENERATION_ID],
+    },
+    HostMessage {
+        name: "zoomDiagram",
+        function: "peerSpecZoomDiagram",
+        purpose: "Zooms a diagram by a factor around an anchor point in its viewport.",
+        arguments: &[
+            Field::new("diagramID", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("factor", Kind::Number),
+            Field::new("anchorX", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("anchorY", Kind::Number).limited("maximumGeometryMagnitude"),
+            GENERATION_ID,
+        ],
+    },
+];
+
+/// One kind of frame envelope: `{ "peerSpecProtocol": <version>, "kind": <kind>, <fields> }`.
+struct Envelope {
+    kind: &'static str,
+    purpose: &'static str,
+    fields: &'static [Field],
+}
+
+/// Envelopes a sandboxed renderer frame posts to its host window.
+const FRAME_TO_HOST: &[Envelope] = &[
+    Envelope {
+        kind: "message",
+        purpose: "A renderer-to-host message (`messages`) and its payload.",
+        fields: &[
+            Field::new("name", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("payload", Kind::Json),
+        ],
+    },
+    Envelope {
+        kind: "ready",
+        purpose: "The frame's scripts loaded. bridge names every Tauri bridge global the frame can see; it must be empty (SPEC-008 D37).",
+        fields: &[Field::new("bridge", Kind::Strings).limited("maximumIdentifierBytes")],
+    },
+    Envelope {
+        kind: "result",
+        purpose: "The outcome of the host call with the same id: the function's return value, or its error.",
+        fields: &[
+            Field::new("id", Kind::Integer).limited("maximumPlacementSequence"),
+            Field::new("ok", Kind::Boolean),
+            Field::new("value", Kind::Json).nullable(),
+            Field::new("error", Kind::String)
+                .nullable()
+                .limited("maximumDiagnosticBytes"),
+        ],
+    },
+    Envelope {
+        kind: "violation",
+        purpose: "The frame's content security policy blocked a load or script (SCN-236).",
+        fields: &[
+            Field::new("directive", Kind::String).limited("maximumDiagnosticBytes"),
+            Field::new("blockedURI", Kind::String).limited("maximumDiagnosticBytes"),
+        ],
+    },
+];
+
+/// Envelopes a host window posts to its sandboxed renderer frame.
+const HOST_TO_FRAME: &[Envelope] = &[Envelope {
+    kind: "call",
+    purpose: "Calls a host message (`hostMessages`) with its arguments by name; the frame answers with a result of the same id.",
+    fields: &[
+        Field::new("id", Kind::Integer).limited("maximumPlacementSequence"),
+        Field::new("name", Kind::String),
+        Field::new("arguments", Kind::Json),
+    ],
+}];
+
+fn fields_array(fields: &[Field]) -> Value {
+    Value::Array(
+        fields
+            .iter()
+            .map(|field| {
+                let mut description = field.describe();
+                description
+                    .as_object_mut()
+                    .expect("fields describe themselves as objects")
+                    .insert("name".into(), Value::String(field.name.into()));
+                description
+            })
+            .collect(),
+    )
+}
+
+fn envelopes_object(envelopes: &[Envelope]) -> Value {
+    Value::Object(
+        envelopes
+            .iter()
+            .map(|envelope| {
+                (
+                    envelope.kind.to_owned(),
+                    json!({ "purpose": envelope.purpose, "fields": fields_object(envelope.fields) }),
+                )
+            })
+            .collect(),
+    )
+}
+
 fn fields_object(fields: &[Field]) -> Value {
     Value::Object(
         fields
@@ -382,8 +681,27 @@ pub fn document() -> String {
             )
         })
         .collect();
+    let host_messages: Map<_, _> = HOST_MESSAGES
+        .iter()
+        .map(|message| {
+            (
+                message.name.to_owned(),
+                json!({
+                    "purpose": message.purpose,
+                    "function": message.function,
+                    "arguments": fields_array(message.arguments),
+                }),
+            )
+        })
+        .collect();
     let document = json!({
         "protocolVersion": PROTOCOL_VERSION,
+        "hostMessages": host_messages,
+        "frame": {
+            "versionKey": FRAME_VERSION_KEY,
+            "toHost": envelopes_object(FRAME_TO_HOST),
+            "toRenderer": envelopes_object(HOST_TO_FRAME),
+        },
         "references": {
             "anchor": {
                 "offsetPrefix": ANCHOR_OFFSET_PREFIX,
@@ -415,6 +733,264 @@ pub fn document() -> String {
     text
 }
 
+/// What a host makes of one envelope its sandboxed renderer frame posted (S-10).
+///
+/// Produced by [`check_frame_message`]. Only [`FrameMessage::RendererMessage`] and
+/// [`FrameMessage::CallResult`] carry content the host acts on; it reads that content from the
+/// envelope it checked. Every rejection names its reason, which the host reports instead of
+/// dropping the message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum FrameMessage {
+    /// The frame's scripts loaded and it sees no Tauri bridge.
+    Ready,
+    /// The outcome of the host call `id`.
+    CallResult { id: u64, ok: bool },
+    /// A renderer message of the current generation whose payload matches its schema and limits.
+    RendererMessage { name: String },
+    /// The frame's content security policy blocked something (SCN-236).
+    Violation {
+        directive: String,
+        blocked_uri: String,
+    },
+    /// A well-formed renderer message for an earlier generation: superseded, not invalid.
+    Superseded { name: String },
+    /// The envelope breaks the protocol; `name` is the renderer message or envelope kind when known.
+    Rejected {
+        name: Option<String>,
+        reason: String,
+    },
+}
+
+fn rejected(name: Option<&str>, reason: impl Into<String>) -> FrameMessage {
+    FrameMessage::Rejected {
+        name: name.map(str::to_owned),
+        reason: reason.into(),
+    }
+}
+
+/// Validates an envelope a sandboxed renderer frame posted, for a host showing renderer
+/// `generation`: the protocol version, the envelope kind and fields, and for a renderer message its
+/// name, generation, payload schema and limits. Unknown and missing fields are rejected. The host
+/// checks that the envelope came from its content frame before calling this; this function sees
+/// only the data.
+pub fn check_frame_message(envelope: &Value, generation: &str) -> FrameMessage {
+    let Some(object) = envelope.as_object() else {
+        return rejected(None, "it is not an object");
+    };
+    if object.get(FRAME_VERSION_KEY) != Some(&json!(PROTOCOL_VERSION)) {
+        return rejected(
+            None,
+            format!("it does not carry {FRAME_VERSION_KEY} {PROTOCOL_VERSION}"),
+        );
+    }
+    let Some(kind) = object.get("kind").and_then(Value::as_str) else {
+        return rejected(None, "it has no kind");
+    };
+    let Some(definition) = FRAME_TO_HOST.iter().find(|envelope| envelope.kind == kind) else {
+        return rejected(
+            None,
+            format!("its kind {kind:?} is not one a frame may post"),
+        );
+    };
+    if let Err(reason) = check_fields(object, definition.fields, &[FRAME_VERSION_KEY, "kind"]) {
+        return rejected(Some(kind), reason);
+    }
+    let text = |field: &str| object[field].as_str().unwrap_or_default().to_owned();
+    match kind {
+        "ready" => {
+            let bridge: Vec<&str> = object["bridge"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if bridge.is_empty() {
+                FrameMessage::Ready
+            } else {
+                rejected(
+                    Some(kind),
+                    format!(
+                        "the content frame can reach the Tauri bridge ({})",
+                        bridge.join(", ")
+                    ),
+                )
+            }
+        }
+        "result" => FrameMessage::CallResult {
+            id: object["id"].as_u64().unwrap_or_default(),
+            ok: object["ok"].as_bool().unwrap_or_default(),
+        },
+        "violation" => FrameMessage::Violation {
+            directive: text("directive"),
+            blocked_uri: text("blockedURI"),
+        },
+        _ => check_renderer_message(&text("name"), &object["payload"], generation),
+    }
+}
+
+fn check_renderer_message(name: &str, payload: &Value, generation: &str) -> FrameMessage {
+    let Some(message) = MESSAGES.iter().find(|message| message.name == name) else {
+        return rejected(Some(name), "it is not defined in the renderer protocol");
+    };
+    let Some(payload) = payload.as_object() else {
+        return rejected(Some(name), "its payload is not an object");
+    };
+    match payload.get("generation").and_then(Value::as_str) {
+        None => rejected(Some(name), "its payload has no generation"),
+        Some(sent) if sent != generation => FrameMessage::Superseded {
+            name: name.to_owned(),
+        },
+        Some(_) => match check_fields(payload, message.fields, &[]) {
+            Ok(()) => FrameMessage::RendererMessage {
+                name: name.to_owned(),
+            },
+            Err(reason) => rejected(Some(name), reason),
+        },
+    }
+}
+
+fn limit(name: &str) -> u64 {
+    LIMITS
+        .iter()
+        .find(|(limit, _)| *limit == name)
+        .map(|(_, value)| *value)
+        .expect("field limits name declared limits (checked by a test)")
+}
+
+/// Checks that `object` has exactly `fields` (plus the `envelope` keys) and that each value fits
+/// its field.
+fn check_fields(
+    object: &Map<String, Value>,
+    fields: &[Field],
+    envelope: &[&str],
+) -> Result<(), String> {
+    if let Some(unknown) = object
+        .keys()
+        .find(|key| !envelope.contains(&key.as_str()) && !fields.iter().any(|f| f.name == *key))
+    {
+        return Err(format!("it has the unknown field {unknown:?}"));
+    }
+    for field in fields {
+        let value = object
+            .get(field.name)
+            .ok_or_else(|| format!("{} is missing", field.name))?;
+        check_value(field, value)?;
+    }
+    Ok(())
+}
+
+fn check_value(field: &Field, value: &Value) -> Result<(), String> {
+    let name = field.name;
+    if value.is_null() {
+        return if field.nullable {
+            Ok(())
+        } else {
+            Err(format!("{name} is null"))
+        };
+    }
+    let bound = field.limit.map(limit);
+    let within = |amount: u64, what: &str| match bound {
+        Some(maximum) if amount > maximum => {
+            Err(format!("{name} {what} {amount}, more than {maximum}"))
+        }
+        _ => Ok(()),
+    };
+    match field.kind {
+        Kind::String => {
+            let text = value
+                .as_str()
+                .ok_or_else(|| format!("{name} is not a string"))?;
+            within(text.len() as u64, "has a length of")
+        }
+        Kind::Integer => {
+            let number = whole_number(value).ok_or_else(|| {
+                format!("{name} is not a whole number from 0 to {MAXIMUM_PLACEMENT_SEQUENCE}")
+            })?;
+            within(number, "is")
+        }
+        Kind::Number => {
+            let number = value
+                .as_f64()
+                .ok_or_else(|| format!("{name} is not a number"))?;
+            match bound {
+                Some(maximum) if number.abs() > maximum as f64 => {
+                    Err(format!("{name} is {number}, beyond {maximum}"))
+                }
+                _ => Ok(()),
+            }
+        }
+        Kind::Fraction => match value.as_f64() {
+            Some(number) if (0.0..=1.0).contains(&number) => Ok(()),
+            _ => Err(format!("{name} is not a number from 0 to 1")),
+        },
+        Kind::Boolean => value
+            .is_boolean()
+            .then_some(())
+            .ok_or_else(|| format!("{name} is not a boolean")),
+        Kind::Strings => {
+            let items = value
+                .as_array()
+                .ok_or_else(|| format!("{name} is not an array"))?;
+            for item in items {
+                let text = item
+                    .as_str()
+                    .ok_or_else(|| format!("{name} has an item that is not a string"))?;
+                within(text.len() as u64, "has an item with a length of")?;
+            }
+            Ok(())
+        }
+        Kind::Record(record) => check_record(name, record, value),
+        Kind::Records(record) => {
+            let items = value
+                .as_array()
+                .ok_or_else(|| format!("{name} is not an array"))?;
+            within(items.len() as u64, "has a count of")?;
+            items
+                .iter()
+                .try_for_each(|item| check_record(name, record, item))
+        }
+        Kind::RecordsByIdentifier(record) => value
+            .as_object()
+            .ok_or_else(|| format!("{name} is not an object"))?
+            .values()
+            .try_for_each(|item| check_record(name, record, item)),
+        Kind::IntegersByIdentifier => {
+            let entries = value
+                .as_object()
+                .ok_or_else(|| format!("{name} is not an object"))?;
+            if entries.values().all(|item| whole_number(item).is_some()) {
+                Ok(())
+            } else {
+                Err(format!("{name} has a value that is not a whole number"))
+            }
+        }
+        Kind::Json => Ok(()),
+    }
+}
+
+fn check_record(field: &str, record: &str, value: &Value) -> Result<(), String> {
+    let fields = RECORDS
+        .iter()
+        .find(|candidate| candidate.name == record)
+        .expect("record kinds name declared records (checked by a test)")
+        .fields;
+    let object = value
+        .as_object()
+        .ok_or_else(|| format!("{field} is not an object"))?;
+    check_fields(object, fields, &[]).map_err(|reason| format!("{field}: {reason}"))
+}
+
+/// A JSON number that is a whole number a JavaScript number holds exactly.
+fn whole_number(value: &Value) -> Option<u64> {
+    if let Some(number) = value.as_u64() {
+        return (number <= MAXIMUM_PLACEMENT_SEQUENCE).then_some(number);
+    }
+    let number = value.as_f64()?;
+    (number >= 0.0 && number.fract() == 0.0 && number <= MAXIMUM_PLACEMENT_SEQUENCE as f64)
+        .then_some(number as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,28 +1020,138 @@ mod tests {
         );
     }
 
+    /// Every field of every record, message, host message and envelope.
+    fn all_fields() -> impl Iterator<Item = &'static Field> {
+        RECORDS
+            .iter()
+            .flat_map(|record| record.fields)
+            .chain(MESSAGES.iter().flat_map(|message| message.fields))
+            .chain(HOST_MESSAGES.iter().flat_map(|message| message.arguments))
+            .chain(
+                FRAME_TO_HOST
+                    .iter()
+                    .chain(HOST_TO_FRAME)
+                    .flat_map(|envelope| envelope.fields),
+            )
+    }
+
     #[test]
     fn every_field_limit_names_a_declared_limit() {
         let declared: Vec<_> = LIMITS.iter().map(|(name, _)| *name).collect();
-        let all_fields = RECORDS
-            .iter()
-            .flat_map(|record| record.fields)
-            .chain(MESSAGES.iter().flat_map(|message| message.fields));
-        for field in all_fields {
+        for field in all_fields() {
             if let Some(limit) = field.limit {
                 assert!(declared.contains(&limit), "{} names {limit}", field.name);
             }
         }
     }
 
+    /// The other direction of the drift check: every host message names a function one of the
+    /// shared renderer's scripts defines, so a renamed renderer function fails here, not at run time.
+    #[test]
+    fn every_host_message_calls_a_renderer_function() {
+        let renderer = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../renderer");
+        let scripts: String = [
+            "renderer.js",
+            "diagram-viewport.js",
+            "discussion-find.js",
+            "host-bridge.js",
+        ]
+        .iter()
+        .map(|name| std::fs::read_to_string(renderer.join(name)).expect("renderer script"))
+        .collect();
+        for message in HOST_MESSAGES {
+            let function = message.function;
+            // host-bridge.js defines the rejection report under the name protocol.json gives it.
+            let definition = if function == REJECTION_REPORT_FUNCTION {
+                "window[protocol.diagnostics.rejectedMessageFunction] =".to_owned()
+            } else {
+                format!("window.{function} =")
+            };
+            assert!(
+                scripts.contains(&definition),
+                "{} calls {function}, which no renderer script defines",
+                message.name
+            );
+        }
+    }
+
+    fn message(payload: Value) -> Value {
+        json!({ "peerSpecProtocol": 1, "kind": "message", "name": "contentHeight", "payload": payload })
+    }
+
+    #[test]
+    fn a_frame_message_of_the_current_generation_is_accepted() {
+        assert_eq!(
+            check_frame_message(&message(json!({ "generation": "3", "height": 120.5 })), "3"),
+            FrameMessage::RendererMessage {
+                name: "contentHeight".into()
+            }
+        );
+        assert_eq!(
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "ready", "bridge": [] }),
+                "3"
+            ),
+            FrameMessage::Ready
+        );
+    }
+
+    #[test]
+    fn an_earlier_generation_is_superseded_not_rejected() {
+        assert_eq!(
+            check_frame_message(&message(json!({ "generation": "2", "height": 120 })), "3"),
+            FrameMessage::Superseded {
+                name: "contentHeight".into()
+            }
+        );
+    }
+
+    #[test]
+    fn frame_envelopes_that_break_the_protocol_are_rejected_with_a_reason() {
+        let rejection = |envelope: Value| match check_frame_message(&envelope, "3") {
+            FrameMessage::Rejected { name, reason } => (name, reason),
+            other => panic!("{envelope} was not rejected: {other:?}"),
+        };
+        // Out of the protocol's limits.
+        let (name, reason) = rejection(message(json!({ "generation": "3", "height": 2e6 })));
+        assert_eq!(name.as_deref(), Some("contentHeight"));
+        assert!(reason.contains("height"), "{reason}");
+        // A field the schema does not name.
+        let (_, reason) = rejection(message(
+            json!({ "generation": "3", "height": 1, "script": "x" }),
+        ));
+        assert!(reason.contains("\"script\""), "{reason}");
+        // A message name the renderer never sends.
+        let (name, _) = rejection(json!({
+            "peerSpecProtocol": 1, "kind": "message", "name": "invoke", "payload": { "generation": "3" }
+        }));
+        assert_eq!(name.as_deref(), Some("invoke"));
+        // Another protocol version, and a kind only the host may post.
+        rejection(json!({ "peerSpecProtocol": 2, "kind": "ready", "bridge": [] }));
+        rejection(
+            json!({ "peerSpecProtocol": 1, "kind": "call", "id": 1, "name": "render", "arguments": {} }),
+        );
+        // A nested record checked against its own schema.
+        let (_, reason) = rejection(json!({
+            "peerSpecProtocol": 1, "kind": "message", "name": "inlineSlots",
+            "payload": { "generation": "3", "viewportWidth": 10, "viewportHeight": 10,
+                         "slots": [{ "id": "a", "x": 0, "y": 0, "width": -1 }] }
+        }));
+        assert!(
+            reason.contains("slots") && reason.contains("height"),
+            "{reason}"
+        );
+        // A frame that can see the Tauri bridge (D37).
+        let (_, reason) = rejection(json!({
+            "peerSpecProtocol": 1, "kind": "ready", "bridge": ["__TAURI_INTERNALS__"]
+        }));
+        assert!(reason.contains("__TAURI_INTERNALS__"), "{reason}");
+    }
+
     #[test]
     fn every_record_reference_names_a_declared_record() {
         let records: Vec<_> = RECORDS.iter().map(|record| record.name).collect();
-        let all_fields = RECORDS
-            .iter()
-            .flat_map(|record| record.fields)
-            .chain(MESSAGES.iter().flat_map(|message| message.fields));
-        for field in all_fields {
+        for field in all_fields() {
             if let Kind::Record(name) | Kind::Records(name) | Kind::RecordsByIdentifier(name) =
                 field.kind
             {

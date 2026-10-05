@@ -24,6 +24,8 @@ use crate::state::LaunchedWorkbench;
 pub(crate) mod app;
 pub(crate) mod catalog;
 pub(crate) mod changes;
+pub(crate) mod content;
+pub(crate) mod documents;
 pub(crate) mod folders;
 pub(crate) mod operations;
 pub(crate) mod preferences;
