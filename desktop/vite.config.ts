@@ -12,8 +12,11 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 5173,
     strictPort: true,
-    // The content frame's envelope keys come from the generated renderer protocol.
-    fs: { allow: [".", "../renderer/protocol.json"] },
+    // The content frame's envelope keys come from the generated renderer protocol, and the shared
+    // renderer's behaviour tests (src/features/reader/sharedRenderer.test.ts) read its scripts and
+    // vendored libraries as raw text, which Vite permits only for allowed directories. All of them
+    // ship in the app anyway.
+    fs: { allow: [".", "../renderer", "../vendor/renderer/vendor"] },
   },
   build: {
     target: "es2022",

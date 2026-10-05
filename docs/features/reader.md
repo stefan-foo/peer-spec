@@ -29,3 +29,7 @@ The reader places an outstanding suggestion's changed passages over the document
 ## Images and changed files
 
 Images in a rendered document load from the saved file on disk, each bound to the revision the document was rendered against. If an image changed on disk after rendering, it shows as unavailable instead of silently differing from the text, and the reader offers the usual reload of the changed document. Checking whether the open document changed on disk compares only the saved file's revision; it does not render the document again. Run `scripts/test-native-reader.sh` for the image URL parsing checks.
+
+## Mermaid diagrams
+
+Mermaid diagrams render in the document. A diagram that carries its own Mermaid configuration (an `%%{init}%%`, `%%{initialize}%%` or `%%{config}%%` directive, or front matter with anything but a one-line `title` or `displayMode`) is not rendered; it shows as unavailable with its source, so a document cannot change the renderer's security settings or restyle the page. Run `npm test` in `desktop/` (`sharedRenderer.test.ts`) for the configuration and loading checks, and `scripts/test-native-reader.sh` and `scripts/test-diagram-zoom.sh` for the native app.
