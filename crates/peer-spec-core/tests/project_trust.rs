@@ -46,7 +46,7 @@ impl Fixture {
             "INSERT INTO agent_settings(id,configuration) VALUES(1,?1)",
             [serde_json::to_string(&AgentConfiguration {
                 executable_path: "/missing/codex".into(),
-                model: "gpt-6-astra".into(),
+                model: peer_spec_core::agent::ModelRef::codex("gpt-6-astra"),
                 reasoning_effort: "low".into(),
                 mcp_servers_enabled: true,
                 plugins_enabled: true,

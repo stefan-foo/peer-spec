@@ -1,8 +1,7 @@
 //! Global prompt-refinement preferences and isolated, cancellable draft transformations.
 //! Refinement never posts messages or borrows a discussion's provider continuity.
-mod provider;
 
-use super::{persistence, repository::RepositoryContext};
+use super::{ProviderKind, persistence, providers, repository::RepositoryContext};
 use crate::platform::{self, OpenGuard};
 use crate::{Cancellation, Workbench, WorkbenchError, preferences::InlineChatDefaults};
 use serde::{Deserialize, Serialize};
@@ -46,7 +45,7 @@ impl PromptRefinementSettings {
         super::prompts::render_optional_comment(&self.instructions, "", "", "")?;
         if let Some(model) = &self.model {
             model.validate()?;
-            if model.model.len() > 256 || model.reasoning_effort.len() > 64 {
+            if model.model.model_id.len() > 256 || model.reasoning_effort.len() > 64 {
                 return Err(WorkbenchError::InvalidInput(
                     "Refinement model selection is too long.".into(),
                 ));
@@ -134,15 +133,21 @@ impl Workbench {
             .clone_from(&model.reasoning_effort);
         std::fs::create_dir_all(directory.join("scratch"))?;
         std::fs::create_dir(directory.join("capture"))?;
-        let result = provider::execute(
-            self.core.provider_cache(),
-            &configuration,
-            &repository,
-            &crate::platform::canonicalize(&directory)?,
-            &settings.instructions,
-            draft,
-            cancellation,
-        );
+        let result = match configuration.model.provider {
+            ProviderKind::Codex => providers::codex::refinement::execute(
+                self.core.provider_cache(),
+                &configuration,
+                &repository,
+                &crate::platform::canonicalize(&directory)?,
+                &settings.instructions,
+                draft,
+                cancellation,
+            ),
+            #[cfg(test)]
+            ProviderKind::Fake => Err(super::unavailable(
+                "The fake provider does not refine prompts.",
+            )),
+        };
         let cleanup = std::fs::remove_dir_all(&directory);
         let result = result?;
         cleanup?;
@@ -175,9 +180,12 @@ fn load(directory: &Path) -> Result<PromptRefinementSettings, WorkbenchError> {
             "Refinement settings exceed their size limit.".into(),
         ));
     }
-    let saved: SettingsFile = serde_json::from_slice(&bytes).map_err(|error| {
+    let invalid = |error: serde_json::Error| {
         WorkbenchError::InvalidInput(format!("Invalid prompt-refinement.json: {error}"))
-    })?;
+    };
+    let mut saved: serde_json::Value = serde_json::from_slice(&bytes).map_err(invalid)?;
+    providers::legacy_model(&mut saved, "/settings/model/model");
+    let saved: SettingsFile = serde_json::from_value(saved).map_err(invalid)?;
     if saved.version != 1 {
         return Err(WorkbenchError::InvalidInput(format!(
             "Unsupported refinement settings version {}.",

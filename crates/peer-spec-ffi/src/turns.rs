@@ -14,14 +14,14 @@ pub struct AgentIntegrations {
 /// The provider choice for one turn; absent integrations use the Settings switches.
 #[derive(uniffi::Record)]
 pub struct AgentChoice {
-    pub model: String,
+    pub model: crate::agent::ModelRef,
     pub reasoning_effort: String,
     pub integrations: Option<AgentIntegrations>,
 }
 impl From<AgentChoice> for core::AgentChoice {
     fn from(v: AgentChoice) -> Self {
         Self {
-            model: v.model,
+            model: v.model.into(),
             reasoning_effort: v.reasoning_effort,
             integrations: v.integrations.map(|i| core::AgentIntegrations {
                 mcp_servers_enabled: i.mcp_servers_enabled,

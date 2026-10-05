@@ -25,8 +25,8 @@
 //!
 //! Dependency direction: uses `platform` for OS facts and process trees; used by `policy`,
 //! `provider_cache`, `composer`, `skills` and the workbench's discovery.
-use super::{stop::StopCheckpoint, transport::unavailable};
 use crate::WorkbenchError;
+use crate::agent::{stop::StopCheckpoint, unavailable};
 use crate::platform::{self, CodexLocations, CodexRelocation, ProgramRefusal};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -43,14 +43,16 @@ const FEATURES_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The executable resolution finds without a saved path. Fails only when the OS's installation
 /// list cannot be read.
-pub(super) fn default_executable() -> Result<PathBuf, WorkbenchError> {
+pub(in crate::agent) fn default_executable() -> Result<PathBuf, WorkbenchError> {
     configured_executable(None)
 }
 
 /// The executable for the saved path `saved`, resolved as the module documentation describes.
 /// When nothing is found it is the saved path, else the OS's expected location, else an empty
 /// path; [`verify_binary`] reports either with installation guidance.
-pub(super) fn configured_executable(saved: Option<&Path>) -> Result<PathBuf, WorkbenchError> {
+pub(in crate::agent) fn configured_executable(
+    saved: Option<&Path>,
+) -> Result<PathBuf, WorkbenchError> {
     let found = select(
         saved,
         saved.and_then(platform::codex_relocation),
@@ -61,7 +63,7 @@ pub(super) fn configured_executable(saved: Option<&Path>) -> Result<PathBuf, Wor
 }
 
 /// Refuses a path that is not an installed native program the OS starts directly.
-pub(super) fn verify_binary(executable: &Path) -> Result<(), WorkbenchError> {
+pub(in crate::agent) fn verify_binary(executable: &Path) -> Result<(), WorkbenchError> {
     if !executable.is_absolute() || !executable.is_file() {
         return Err(unavailable(
             "Choose an installed absolute Codex executable path, or install Codex (the Codex app, or `npm install -g @openai/codex`).",
@@ -84,7 +86,7 @@ pub(super) fn verify_binary(executable: &Path) -> Result<(), WorkbenchError> {
 /// `config.toml`. Only a failure with the user's configuration and a success without it returns
 /// the refusal; any other outcome (including a timeout or a build without `features`) is
 /// inconclusive and returns `None`, so the caller keeps its own error.
-pub(super) fn configuration_refusal(
+pub(in crate::agent) fn configuration_refusal(
     executable: &Path,
     scratch: &Path,
     stop: &StopCheckpoint,

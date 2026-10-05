@@ -1,4 +1,5 @@
 //! Stable product values; provider-private thread identifiers never enter native presentation.
+use super::{ModelRef, ProviderKind};
 use serde::{Deserialize, Serialize};
 
 /// Explicit discussion actions separate answering from authoring immutable review suggestions.
@@ -22,7 +23,8 @@ pub struct AgentAction {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentConfiguration {
     pub executable_path: String,
-    pub model: String,
+    /// The default model; its provider runs turns that do not choose another (D22).
+    pub model: ModelRef,
     pub reasoning_effort: String,
     /// Allows configured direct MCP servers in provider sessions.
     #[serde(default = "enabled_by_default")]
@@ -42,14 +44,29 @@ pub struct AgentConfiguration {
 fn enabled_by_default() -> bool {
     true
 }
-/// One supported model and its exact advertised reasoning choices.
+/// One supported model of one provider and its exact advertised reasoning choices. Models of
+/// every registered provider share one selector (SCN-235).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AgentModel {
+    pub provider: ProviderKind,
     pub id: String,
     pub display_name: String,
     pub description: String,
     pub reasoning_efforts: Vec<String>,
     pub default_reasoning_effort: String,
+}
+impl AgentModel {
+    /// The model this entry describes.
+    pub fn model_ref(&self) -> ModelRef {
+        ModelRef {
+            provider: self.provider,
+            model_id: self.id.clone(),
+        }
+    }
+    /// Whether this entry describes `model`.
+    pub fn is(&self, model: &ModelRef) -> bool {
+        self.provider == model.provider && self.id == model.model_id
+    }
 }
 /// Explicit setup result; absence or verification failure never starts a turn.
 #[derive(Clone, Debug, Serialize)]
@@ -162,9 +179,9 @@ pub struct AgentRun {
     pub captured_message_version: i64,
     pub context_id: String,
     pub status: AgentRunStatus,
-    pub requested_model: String,
+    pub requested_model: ModelRef,
     pub requested_reasoning_effort: String,
-    pub effective_model: Option<String>,
+    pub effective_model: Option<ModelRef>,
     pub effective_reasoning_effort: Option<String>,
     pub provisional_text: String,
     pub error: Option<String>,

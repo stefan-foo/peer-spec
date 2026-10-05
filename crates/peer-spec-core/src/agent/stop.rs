@@ -118,7 +118,7 @@ impl StopCheckpoint {
         let requested = {
             let reads = durable.core.reads().map_err(|error| match error {
                 WorkbenchError::Closed(_) => error,
-                _ => super::transport::unavailable("Workbench storage is unavailable."),
+                _ => super::unavailable("Workbench storage is unavailable."),
             })?;
             super::persistence::cancellation_requested(&reads, &durable.run_id)?
         };

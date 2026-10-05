@@ -34,11 +34,9 @@
 //! Ownership: part of the shared core state. The map lock is a leaf held only to read or insert
 //! entries, never across hashing, file reads or provider processes; two concurrent misses may both
 //! run the same check, and either result is kept.
-use super::{
-    AgentConfiguration, AgentModel, executable::verify_binary, policy, prompt_protocol,
-    stop::StopCheckpoint, transport::unavailable,
-};
+use super::{executable::verify_binary, policy, prompt_protocol};
 use crate::WorkbenchError;
+use crate::agent::{AgentConfiguration, AgentModel, stop::StopCheckpoint, unavailable};
 use crate::platform;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -67,7 +65,7 @@ struct CacheState {
 
 /// Which prompt-protocol contract a session needs before model-visible input is submitted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum ProtocolContract {
+pub(in crate::agent) enum ProtocolContract {
     /// Separate prompt context only.
     Context,
     /// Separate prompt context plus explicit skill activation.
@@ -108,7 +106,7 @@ impl ProviderCache {
     /// The models the configured executable advertises with `configuration`'s integration
     /// switches in `cwd`, discovering them only when no result for the same executable and
     /// configuration is cached.
-    pub(super) fn discovery(
+    pub(in crate::agent) fn discovery(
         &self,
         configuration: &AgentConfiguration,
         cwd: &Path,
@@ -144,7 +142,7 @@ impl ProviderCache {
     /// The cached model list for `configuration` in `cwd`, without hashing the executable, reading
     /// more than its metadata and the Codex configuration file, or starting a process. `None` when
     /// nothing is cached for the current executable and configuration.
-    pub(super) fn advertised_models(
+    pub(in crate::agent) fn advertised_models(
         &self,
         configuration: &AgentConfiguration,
         cwd: &Path,
@@ -163,7 +161,7 @@ impl ProviderCache {
     /// reading more than its metadata and the Codex configuration file, or starting a process.
     /// `None` when nothing is cached. When several working directories were discovered, the one
     /// that sorts first answers, so the result is stable.
-    pub(super) fn known_models(
+    pub(in crate::agent) fn known_models(
         &self,
         configuration: &AgentConfiguration,
     ) -> Option<Vec<AgentModel>> {
@@ -198,7 +196,7 @@ impl ProviderCache {
 
     /// Verifies the prompt-protocol `contract` of the configured executable unless that check
     /// already passed for the same executable.
-    pub(super) fn protocol(
+    pub(in crate::agent) fn protocol(
         &self,
         configuration: &AgentConfiguration,
         contract: ProtocolContract,
@@ -227,7 +225,7 @@ impl ProviderCache {
 
     /// Proves the runtime containment profile unless the proof already passed for the same
     /// executable and configuration.
-    pub(super) fn runtime(
+    pub(in crate::agent) fn runtime(
         &self,
         configuration: &AgentConfiguration,
         scratch: &Path,
@@ -253,7 +251,7 @@ impl ProviderCache {
 
     /// Records a discovery that ran outside the cache (Settings), so the next turn with the same
     /// executable and configuration reuses it.
-    pub(super) fn record_discovery(
+    pub(in crate::agent) fn record_discovery(
         &self,
         configuration: &AgentConfiguration,
         cwd: &Path,

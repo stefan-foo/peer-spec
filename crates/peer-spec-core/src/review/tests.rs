@@ -446,7 +446,7 @@ fn seed_native_proposal_fixture() {
     assert_eq!(proposal.summary.status, ProposalStatus::Pending);
     assert_eq!(
         app.agent_run(&fixture.run_id).unwrap().requested_model,
-        "fixture"
+        crate::agent::ModelRef::codex("fixture")
     );
     drop(app);
     let root = fixture.root.clone();
@@ -500,7 +500,7 @@ fn seed_native_inline_proposal_fixture() {
     assert_eq!(proposal.summary.conversation_id, fixture.conversation_id);
     assert_eq!(
         app.agent_run(&fixture.run_id).unwrap().requested_model,
-        "fixture"
+        crate::agent::ModelRef::codex("fixture")
     );
     drop(app);
     let root = fixture.root.clone();

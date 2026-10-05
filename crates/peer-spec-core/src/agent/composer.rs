@@ -28,7 +28,8 @@
 //! (`require_editing_admission`), so a stale state can enable a send that is then refused with
 //! the matching typed error, never the other way round.
 use super::{
-    AgentConfiguration, AgentModel, choice, executable, persistence,
+    AgentConfiguration, AgentModel, ModelRef, ProviderKind, choice, persistence,
+    providers::codex::executable,
     repository::RepositoryContext,
     scheduling::{EditingMode, options_at},
 };
@@ -52,7 +53,7 @@ pub enum EditingAction {
 /// choice, else (for a Single worker submission) the worker override, else the Settings defaults.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ComposerSelection {
-    pub model: String,
+    pub model: ModelRef,
     pub reasoning_effort: String,
 }
 
@@ -66,9 +67,11 @@ pub enum SendUnavailableReason {
     ProviderUnavailable { detail: String },
     /// The selection names no model.
     ModelMissing,
-    /// The selected model is not among the models the provider advertises.
+    /// The selected model is not among the models its provider advertises. `model` is the
+    /// provider's model identifier.
     ModelNotAdvertised { model: String },
-    /// The model does not support the selected reasoning effort.
+    /// The model does not support the selected reasoning effort. `model` is the provider's model
+    /// identifier.
     EffortUnsupported { model: String, effort: String },
     /// The specification's selected editing mode is not effective yet and this discussion has no
     /// waiting request to update; finish or resolve existing editing work first. Ask remains
@@ -106,13 +109,14 @@ pub(super) enum Readiness {
     Discovered(Vec<AgentModel>),
 }
 
-/// The saved provider settings and the readiness of the configured provider.
+/// The saved provider settings and the readiness of every registered provider, so a selection
+/// of any provider is judged by its own provider (D22).
 #[derive(Clone, Debug)]
 pub(super) enum Provider {
     NotConfigured,
     Configured {
         configuration: AgentConfiguration,
-        readiness: Readiness,
+        readiness: Vec<(ProviderKind, Readiness)>,
     },
 }
 
@@ -122,7 +126,7 @@ pub(super) struct ComposerFacts {
     pub preferences: ComposerPreferences,
     pub selected_mode: EditingMode,
     pub effective_mode: EditingMode,
-    pub worker_override: Option<(String, String)>,
+    pub worker_override: Option<(ModelRef, String)>,
     pub waiting_job_id: Option<String>,
     /// The discussion has a personal provider turn in progress (a Single worker's runs do not count).
     pub has_active_personal_run: bool,
@@ -143,7 +147,7 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
             let worker = is_worker_submission
                 .then_some(facts.worker_override.as_ref())
                 .flatten()
-                .map(|(model, effort)| (model.as_str(), effort.as_str()));
+                .map(|(model, effort)| (model, effort.as_str()));
             let (model, reasoning_effort) = choice::select_model(
                 None,
                 facts.preferences.model.as_ref(),
@@ -189,6 +193,12 @@ fn provider_reason(
     let (Provider::Configured { readiness, .. }, Some(selection)) = (provider, selection) else {
         return Some(SendUnavailableReason::ProviderNotConfigured);
     };
+    let Some((_, readiness)) = readiness
+        .iter()
+        .find(|(kind, _)| *kind == selection.model.provider)
+    else {
+        return Some(SendUnavailableReason::ProviderNotConfigured);
+    };
     let models = match readiness {
         Readiness::Unavailable(detail) => {
             return Some(SendUnavailableReason::ProviderUnavailable {
@@ -198,13 +208,13 @@ fn provider_reason(
         Readiness::Undiscovered => None,
         Readiness::Discovered(models) => Some(models),
     };
-    if selection.model.is_empty() {
+    if selection.model.model_id.is_empty() {
         return Some(SendUnavailableReason::ModelMissing);
     }
     let models = models?;
-    let Some(model) = models.iter().find(|model| model.id == selection.model) else {
+    let Some(model) = models.iter().find(|model| model.is(&selection.model)) else {
         return Some(SendUnavailableReason::ModelNotAdvertised {
-            model: selection.model.clone(),
+            model: selection.model.model_id.clone(),
         });
     };
     if !model
@@ -212,7 +222,7 @@ fn provider_reason(
         .contains(&selection.reasoning_effort)
     {
         return Some(SendUnavailableReason::EffortUnsupported {
-            model: selection.model.clone(),
+            model: selection.model.model_id.clone(),
             effort: selection.reasoning_effort.clone(),
         });
     }
@@ -225,7 +235,7 @@ struct Rows {
     preferences: ComposerPreferences,
     selected_mode: EditingMode,
     effective_mode: EditingMode,
-    worker_override: Option<(String, String)>,
+    worker_override: Option<(ModelRef, String)>,
     waiting_job_id: Option<String>,
     has_active_personal_run: bool,
 }
@@ -353,35 +363,61 @@ impl Workbench {
         }))
     }
 
-    /// The saved provider settings and what the discovery cache knows of the configured provider:
-    /// the discovery from the specification's working directory, which is what its admission
-    /// validates against (a project-level Codex configuration can change the models), else any
-    /// discovery for the same executable and configuration.
+    /// The saved provider settings and what is known of every registered provider.
     fn provider_facts(&self, specification_id: &str) -> Result<Provider, WorkbenchError> {
         let Some(configuration) =
             persistence::configuration_at(self.core.directory(), || self.core.reads())?
         else {
             return Ok(Provider::NotConfigured);
         };
-        let readiness = match executable::verify_binary(Path::new(&configuration.executable_path)) {
-            Err(WorkbenchError::Unavailable(detail)) => Readiness::Unavailable(detail),
-            Err(error) => return Err(error),
-            Ok(()) => {
-                let cache = self.core.provider_cache();
-                let working_directory = self.working_directory(specification_id)?;
-                match cache
-                    .advertised_models(&configuration, &working_directory)
-                    .or_else(|| cache.known_models(&configuration))
-                {
-                    Some(models) => Readiness::Discovered(models),
-                    None => Readiness::Undiscovered,
-                }
-            }
-        };
+        let readiness = ProviderKind::all()
+            .iter()
+            .map(|&kind| {
+                Ok((
+                    kind,
+                    self.readiness(kind, &configuration, specification_id)?,
+                ))
+            })
+            .collect::<Result<_, WorkbenchError>>()?;
         Ok(Provider::Configured {
             configuration,
             readiness,
         })
+    }
+
+    /// What is known of `provider` without starting it. For Codex: the discovery from the
+    /// specification's working directory, which is what its admission validates against (a
+    /// project-level Codex configuration can change the models), else any discovery for the same
+    /// executable and configuration.
+    fn readiness(
+        &self,
+        provider: ProviderKind,
+        configuration: &AgentConfiguration,
+        specification_id: &str,
+    ) -> Result<Readiness, WorkbenchError> {
+        match provider {
+            ProviderKind::Codex => {
+                match executable::verify_binary(Path::new(&configuration.executable_path)) {
+                    Err(WorkbenchError::Unavailable(detail)) => Ok(Readiness::Unavailable(detail)),
+                    Err(error) => Err(error),
+                    Ok(()) => {
+                        let cache = self.core.provider_cache();
+                        let working_directory = self.working_directory(specification_id)?;
+                        Ok(
+                            match cache
+                                .advertised_models(configuration, &working_directory)
+                                .or_else(|| cache.known_models(configuration))
+                            {
+                                Some(models) => Readiness::Discovered(models),
+                                None => Readiness::Undiscovered,
+                            },
+                        )
+                    }
+                }
+            }
+            #[cfg(test)]
+            ProviderKind::Fake => Ok(Readiness::Discovered(super::providers::fake::models())),
+        }
     }
 
     /// The provider working directory of a specification: its canonical folder, resolved the way

@@ -12,7 +12,7 @@ fn run(id: &str) -> AgentRun {
         captured_message_version: 1,
         context_id: "context".into(),
         status: AgentRunStatus::Queued,
-        requested_model: "model".into(),
+        requested_model: crate::agent::ModelRef::codex("model"),
         requested_reasoning_effort: "high".into(),
         effective_model: None,
         effective_reasoning_effort: None,
