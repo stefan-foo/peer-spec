@@ -16,7 +16,15 @@
 //! - the [`ChangeFeed`] numbers change notices, which writer sections append after their commit
 //!   ([`WriterSection::publish`]);
 //! - the [`QueueWakeups`] hold each running queue dispatcher's wake signal, raised by the commits
-//!   that can make its head eligible.
+//!   that can make its head eligible;
+//! - the [`ProviderCache`] keeps provider discovery and compatibility results per executable and
+//!   configuration (a leaf lock, never held across provider work).
+//!
+//! Closing (`Workbench::close`, T4.6): [`CoreState::close`] takes the writer state out of its
+//! mutex, closes the read pool, checkpoints the log and drops the store, which releases the
+//! data-directory lock even while other references to the core remain. Afterwards the writer and
+//! the read pool refuse with [`WorkbenchError::Closed`], and the change feed wakes every pending
+//! wait with the same error.
 //!
 //! Poisoned locks (a panic while one was held; lanes contain such panics, design §3.2): the writer
 //! rolls back any open transaction and continues with the same connection, and the in-memory
@@ -35,6 +43,7 @@
 //! Slow commands follow prepare → commit: inputs are gathered through the read pool or the
 //! published catalog, slow work runs with no lock, and a short `BEGIN IMMEDIATE` transaction on the
 //! writer revalidates generations, revisions and identities before it commits.
+use crate::agent::ProviderCache;
 use crate::agent::scheduling::QueueWakeups;
 use crate::change_feed::{ChangeFeed, ChangeKind};
 use crate::instrumentation::{Histogram, HistogramSnapshot};
@@ -56,13 +65,16 @@ const READ_CONNECTIONS: usize = 2;
 /// until the last worker that writes storage has finished. Dropping it truncates the write-ahead
 /// log after the read connections are closed (REQ-052.4).
 pub(crate) struct CoreState {
-    writer: Mutex<WriterState>,
+    /// `None` only after [`CoreState::close`]; a [`WriterSection`] is created only while it holds
+    /// the state, and closing takes the mutex, so no section exists without a state.
+    writer: Mutex<Option<WriterState>>,
     reads: ReadPool,
     catalog: CatalogView,
     objects: Arc<storage::ObjectStore>,
     operations: OperationRegistry,
     changes: ChangeFeed,
     queue_wakeups: QueueWakeups,
+    provider_cache: ProviderCache,
     writer_hold: Histogram,
     directory: PathBuf,
 }
@@ -83,7 +95,8 @@ pub(crate) struct WriterState {
 /// A section may read the published catalog (writer → catalog order) and is the only place that
 /// publishes a new one, after its transaction committed and before the writer is released.
 pub(crate) struct WriterSection<'a> {
-    guard: MutexGuard<'a, WriterState>,
+    /// Always `Some`: [`CoreState::writer`] refuses a closed state before creating a section.
+    guard: MutexGuard<'a, Option<WriterState>>,
     core: &'a CoreState,
     entered: Instant,
 }
@@ -108,8 +121,15 @@ pub(crate) struct CatalogView {
 /// Invariant: a borrowed [`ReadConnection`] is returned on drop and is never held across
 /// file-system work or while waiting for the writer.
 pub(crate) struct ReadPool {
-    idle: Mutex<Vec<Connection>>,
+    idle: Mutex<ReadConnections>,
     returned: Condvar,
+}
+
+/// The idle connections, and whether the pool was closed (connections returned afterwards are
+/// closed instead of kept).
+struct ReadConnections {
+    connections: Vec<Connection>,
+    closed: bool,
 }
 
 /// One borrowed read-only connection; returns to its pool when dropped.
@@ -157,16 +177,17 @@ impl CoreState {
                     snapshot: Arc::new(catalog),
                 }),
             },
-            writer: Mutex::new(WriterState {
+            writer: Mutex::new(Some(WriterState {
                 store,
                 creation_previews: HashMap::new(),
                 transient_drafts: HashMap::new(),
                 checkouts: CheckoutReservations::default(),
-            }),
+            })),
             objects,
             operations: OperationRegistry::new(),
             changes: ChangeFeed::new(),
             queue_wakeups: QueueWakeups::default(),
+            provider_cache: ProviderCache::default(),
             writer_hold: Histogram::new(),
             directory,
         })
@@ -176,14 +197,17 @@ impl CoreState {
     ///
     /// A writer poisoned by a panic in an earlier section is recovered: a transaction that the
     /// panic left open is rolled back, so nothing of that section commits, and the same connection
-    /// continues. Only a failed rollback reports [`WorkbenchError::RecoveryRequired`].
+    /// continues. Only a failed rollback reports [`WorkbenchError::RecoveryRequired`]. A closed
+    /// core refuses with [`WorkbenchError::Closed`].
     pub(crate) fn writer(&self) -> Result<WriterSection<'_>, WorkbenchError> {
         let guard = match self.writer.lock() {
             Ok(guard) => guard,
             Err(poisoned) => {
                 let guard = poisoned.into_inner();
-                if !guard.store.connection.is_autocommit() {
-                    guard
+                if let Some(state) = guard.as_ref()
+                    && !state.store.connection.is_autocommit()
+                {
+                    state
                         .store
                         .connection
                         .execute_batch("ROLLBACK")
@@ -197,6 +221,9 @@ impl CoreState {
                 guard
             }
         };
+        if guard.is_none() {
+            return Err(closed());
+        }
         Ok(WriterSection {
             guard,
             core: self,
@@ -217,6 +244,31 @@ impl CoreState {
     /// The wake signals of this workbench's running queue dispatchers.
     pub(crate) fn queue_wakeups(&self) -> &QueueWakeups {
         &self.queue_wakeups
+    }
+
+    /// Cached provider discovery and compatibility results.
+    pub(crate) fn provider_cache(&self) -> &ProviderCache {
+        &self.provider_cache
+    }
+
+    /// Releases storage deterministically (see the module documentation): waits for the current
+    /// writer section, takes the writer state, closes the read pool, truncates the log and drops
+    /// the store with its data-directory lock. Pending change waits resolve with
+    /// [`WorkbenchError::Closed`]. Idempotent. The caller stops every worker that writes storage
+    /// first; a worker still running afterwards receives `Closed` from its next writer section.
+    pub(crate) fn close(&self) {
+        let state = crate::execution::recover_lock(&self.writer).take();
+        self.reads.close();
+        if let Some(state) = state {
+            checkpoint_at_close(&state.store);
+            drop(state);
+        }
+        self.changes.close();
+    }
+
+    /// Whether [`Self::close`] ran.
+    pub(crate) fn is_closed(&self) -> bool {
+        crate::execution::recover_lock(&self.writer).is_none()
     }
 
     /// Borrows a read-only connection for one query.
@@ -254,14 +306,27 @@ impl Drop for CoreState {
             .writer
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        match writer.store.checkpoint_wal() {
-            Ok(checkpoint) if checkpoint.complete => {}
-            Ok(_) => {
-                eprintln!("Peer Spec: the shutdown checkpoint left frames in the database log.")
-            }
-            Err(error) => eprintln!("Peer Spec: the shutdown checkpoint failed: {error}"),
+        // A closed core checkpointed when it closed.
+        if let Some(writer) = writer {
+            checkpoint_at_close(&writer.store);
         }
     }
+}
+
+/// Truncates the write-ahead log at shutdown (REQ-052.4), reporting an incomplete checkpoint.
+fn checkpoint_at_close(store: &storage::Store) {
+    match store.checkpoint_wal() {
+        Ok(checkpoint) if checkpoint.complete => {}
+        Ok(_) => eprintln!("Peer Spec: the shutdown checkpoint left frames in the database log."),
+        Err(error) => eprintln!("Peer Spec: the shutdown checkpoint failed: {error}"),
+    }
+}
+
+/// The refusal of every storage access after [`CoreState::close`].
+pub(crate) fn closed() -> WorkbenchError {
+    WorkbenchError::Closed(
+        "This workbench was closed. Open the data directory again to continue.".into(),
+    )
 }
 
 impl<'a> WriterSection<'a> {
@@ -308,7 +373,7 @@ impl<'a> WriterSection<'a> {
     ) -> Result<u64, WorkbenchError> {
         self.require_committed("A catalog snapshot")?;
         let previous = self.core.catalog();
-        let mut catalog = self.guard.store.catalog()?;
+        let mut catalog = self.store.catalog()?;
         for row in &mut catalog.projects {
             if let Some(prior) = previous.projects.iter().find(|p| p.id == row.id) {
                 row.warnings = prior.warnings.clone();
@@ -341,7 +406,7 @@ impl<'a> WriterSection<'a> {
     }
 
     fn require_committed(&self, what: &str) -> Result<(), WorkbenchError> {
-        if !self.guard.store.connection.is_autocommit() {
+        if !self.store.connection.is_autocommit() {
             return Err(WorkbenchError::RecoveryRequired(format!(
                 "{what} cannot be published before its transaction commits."
             )));
@@ -355,8 +420,8 @@ impl<'a> WriterSection<'a> {
         mut self,
         root: &Path,
     ) -> Result<CheckoutReservation<'a>, WorkbenchError> {
-        self.guard.checkouts.require_unreserved(root)?;
-        self.guard.checkouts.roots.push(root.to_owned());
+        self.checkouts.require_unreserved(root)?;
+        self.checkouts.roots.push(root.to_owned());
         Ok(CheckoutReservation {
             core: self.core,
             root: root.to_owned(),
@@ -374,12 +439,18 @@ impl Drop for WriterSection<'_> {
 impl Deref for WriterSection<'_> {
     type Target = WriterState;
     fn deref(&self) -> &WriterState {
-        &self.guard
+        // Invariant of `guard`: a section exists only while the state is present.
+        self.guard
+            .as_ref()
+            .expect("an open writer section holds the writer state")
     }
 }
 impl DerefMut for WriterSection<'_> {
     fn deref_mut(&mut self) -> &mut WriterState {
-        &mut self.guard
+        // Invariant of `guard`: a section exists only while the state is present.
+        self.guard
+            .as_mut()
+            .expect("an open writer section holds the writer state")
     }
 }
 
@@ -406,22 +477,29 @@ impl CatalogView {
 
 impl ReadPool {
     fn open(directory: &Path) -> Result<Self, WorkbenchError> {
-        let idle = (0..READ_CONNECTIONS)
+        let connections = (0..READ_CONNECTIONS)
             .map(|_| storage::open_reader(directory))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
-            idle: Mutex::new(idle),
+            idle: Mutex::new(ReadConnections {
+                connections,
+                closed: false,
+            }),
             returned: Condvar::new(),
         })
     }
 
     /// Waits for an idle connection. Connections are lent for one query at a time, so the wait is
-    /// bounded by the slowest concurrent query.
+    /// bounded by the slowest concurrent query. A closed pool refuses with
+    /// [`WorkbenchError::Closed`].
     fn connection(&self) -> Result<ReadConnection<'_>, WorkbenchError> {
         // A poisoned pool still holds valid idle connections.
         let mut idle = crate::execution::recover_lock(&self.idle);
         loop {
-            if let Some(connection) = idle.pop() {
+            if idle.closed {
+                return Err(closed());
+            }
+            if let Some(connection) = idle.connections.pop() {
                 return Ok(ReadConnection {
                     pool: self,
                     connection: Some(connection),
@@ -434,11 +512,14 @@ impl ReadPool {
         }
     }
 
-    fn close(&mut self) {
-        self.idle
-            .get_mut()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clear();
+    /// Closes the idle connections now and every lent one when it is returned; wakes waiters so
+    /// they observe the closed pool.
+    fn close(&self) {
+        let mut idle = crate::execution::recover_lock(&self.idle);
+        idle.closed = true;
+        idle.connections.clear();
+        drop(idle);
+        self.returned.notify_all();
     }
 }
 
@@ -454,11 +535,14 @@ impl Drop for ReadConnection<'_> {
     fn drop(&mut self) {
         if let Some(connection) = self.connection.take() {
             // A poisoned pool still holds valid connections; returning this one keeps its size.
-            self.pool
-                .idle
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .push(connection);
+            let mut idle = crate::execution::recover_lock(&self.pool.idle);
+            if idle.closed {
+                drop(idle);
+                drop(connection);
+                return;
+            }
+            idle.connections.push(connection);
+            drop(idle);
             self.pool.returned.notify_one();
         }
     }
@@ -481,6 +565,11 @@ impl CheckoutReservations {
 }
 
 impl CheckoutReservations {
+    /// The checkout roots reserved now, for shutdown preparation.
+    pub(crate) fn reserved_roots(&self) -> &[PathBuf] {
+        &self.roots
+    }
+
     fn remove(&mut self, root: &Path) {
         if let Some(index) = self.roots.iter().position(|r| r == root) {
             self.roots.swap_remove(index);
@@ -502,13 +591,16 @@ impl Drop for CheckoutReservation<'_> {
             return;
         }
         // Release even when the writer was poisoned by a panic elsewhere: the reservation list is
-        // independent of any half-finished transaction.
-        self.core
+        // independent of any half-finished transaction. A closed core has no reservations left.
+        if let Some(state) = self
+            .core
             .writer
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .checkouts
-            .remove(&self.root);
+            .as_mut()
+        {
+            state.checkouts.remove(&self.root);
+        }
     }
 }
 

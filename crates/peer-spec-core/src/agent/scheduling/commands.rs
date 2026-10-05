@@ -99,6 +99,8 @@ impl Workbench {
         self.editing_activity(id)
     }
     /// Acknowledges immutable input before dispatch; retrying its identity cannot create another job.
+    /// The provider choice is the discussion's saved composer model, else the worker override
+    /// (Single worker), else the Settings defaults.
     pub fn enqueue_editing_action(
         &self,
         conversation_id: &str,
@@ -108,202 +110,281 @@ impl Workbench {
         refinement: Option<&str>,
         requires: Option<&str>,
     ) -> Result<AgentRun, WorkbenchError> {
+        self.enqueue_editing_action_with_choice(
+            conversation_id,
+            run_id,
+            message_version,
+            trigger_id,
+            refinement,
+            requires,
+            None,
+        )
+    }
+
+    /// [`Self::enqueue_editing_action`] with an explicit per-turn choice (REQ-054.2). A Single
+    /// worker job's model and effort are replaced at dispatch when the specification has a
+    /// worker override then.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn enqueue_editing_action_with_choice(
+        &self,
+        conversation_id: &str,
+        run_id: &str,
+        message_version: i64,
+        trigger_id: &str,
+        refinement: Option<&str>,
+        requires: Option<&str>,
+        choice: Option<AgentChoice>,
+    ) -> Result<AgentRun, WorkbenchError> {
         crate::conversations::valid_id(run_id)?;
-        // Prepare the capture's repository walk and templates without the writer; an error
-        // surfaces only if this submission needs a new capture.
-        let admission = capture::AdmissionContext::prepare(&self.core, conversation_id);
-        let saved = {
+        // Prepare the capture's repository walk, templates and choices without the writer; an
+        // error surfaces only if this submission needs a new capture.
+        let preparation = TurnPreparation::prepare(
+            &self.core,
+            capture::AdmissionContext::prepare(&self.core, conversation_id),
+            choice,
+        );
+        let enqueued = {
             let state = self.writer()?;
             let tx = rusqlite::Transaction::new_unchecked(
                 &state.store.connection,
                 rusqlite::TransactionBehavior::Immediate,
             )?;
-            if let Some(run) = persistence::load(&tx, run_id)? {
-                let identity = capture::identity(&state, &run)?;
-                let dependency: Option<String> = tx.query_row(
-                    "SELECT requires_job_id FROM editing_jobs WHERE id=?1",
-                    [run_id],
-                    |r| r.get(0),
-                )?;
-                if run.conversation_id != conversation_id
-                    || run.captured_message_version != message_version
-                    || identity.action.trigger_message_id != trigger_id
-                    || identity.selected_refinement_proposal_id.as_deref() != refinement
-                    || !persistence::admission(&tx, run_id)?
-                        .matches_queue_dependency(requires, dependency.as_deref())
-                {
-                    return Err(stale());
-                }
-                return Ok(run);
-            }
-            let conversation = crate::conversations::required_conversation(&tx, conversation_id)?;
-            crate::conversations::deletion::require_live(&tx, conversation_id)?;
-            let id = &conversation.specification_id;
-            let activated_generation = generation(&state, id)?;
-            let mode: EditingMode = decoded(tx.query_row(
-                "SELECT effective_mode FROM editing_specs WHERE specification_id=?1",
-                [id],
-                |r| r.get(0),
-            )?)?;
-            if mode == EditingMode::ParallelSessions {
-                return Err(WorkbenchError::InvalidInput(
-                    "Parallel sessions submit directly to the originating agent.".into(),
-                ));
-            }
-            let waiting = tx.prepare("SELECT id,ordinal,requires_job_id FROM editing_jobs WHERE conversation_id=?1 AND specification_id=?2 AND mode=?3 AND state='Queued' ORDER BY ordinal")?
-                .query_map(params![conversation_id,id,encoded(&mode)?], |row| Ok((row.get::<_, String>(0)?,row.get::<_, i64>(1)?,row.get::<_, Option<String>>(2)?)))?
-                .collect::<Result<Vec<_>,_>>()?;
-            if waiting.is_empty() {
-                require_editing_admission(&state.store, id)?;
-            }
-            let ordinal = match waiting.first() {
-                Some((_, ordinal, _)) => *ordinal,
-                None => tx.query_row(
-                    "SELECT COALESCE(MAX(ordinal),0)+1 FROM editing_jobs WHERE specification_id=?1",
-                    [id],
-                    |r| r.get(0),
-                )?,
-            };
-            let mut prerequisites = Vec::new();
-            for required in waiting
-                .iter()
-                .filter_map(|(_, _, requires)| requires.as_deref())
-                .chain(requires)
-            {
-                if !waiting.iter().any(|(old, _, _)| old == required)
-                    && !prerequisites.contains(&required)
-                {
-                    prerequisites.push(required);
-                }
-            }
-            if prerequisites.len() > 1 {
-                return Err(WorkbenchError::Conflict("This waiting session has distinct required results. Revise its dependencies explicitly before combining requests.".into()));
-            }
-            let required = prerequisites.first().copied();
-            if let Some(required) = required {
-                let valid: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE id=?1 AND specification_id=?2 AND ordinal<?3)",params![required,id,ordinal],|row|row.get(0))?;
-                if !valid {
-                    return Err(WorkbenchError::Conflict("Combining this waiting session would move it before its required result. Revise its dependencies explicitly.".into()));
-                }
-            }
-            for (old, _, _) in &waiting {
-                if super::ownership::RunLease::acquire(&state.store.directory, old)?.is_none() {
-                    return Err(stale());
-                }
-            }
-            let configuration = persistence::configuration(&state.store)?.ok_or_else(|| {
-                WorkbenchError::Unavailable(
-                    "Configure Codex before submitting editing work.".into(),
-                )
-            })?;
-            let mut frozen = capture::freeze_prepared(
+            let enqueued = Self::enqueue_queued(
                 &state,
-                conversation_id,
-                message_version,
-                &configuration,
-                refinement,
-                (AgentActionIntent::RequestEdit, trigger_id),
-                admission,
+                &tx,
+                QueuedRequest {
+                    conversation_id,
+                    run_id,
+                    message_version,
+                    trigger_id,
+                    refinement,
+                    requires,
+                },
+                preparation,
             )?;
-            let selected_options = options(&state.store, Some(id))?.0;
-            let explicit_model =
-                crate::conversations::preferences::for_conversation(&tx, conversation_id)?
-                    .model
-                    .is_some();
-            frozen.prepare_queued(mode, selected_options.clone())?;
-            frozen.queue_dependency(requires);
-            if mode == EditingMode::SingleWorker && !explicit_model {
-                if let (Some(model), Some(reasoning)) = (
-                    &selected_options.worker_model,
-                    &selected_options.worker_reasoning,
-                ) {
-                    frozen.configuration.model = model.clone();
-                    frozen.configuration.reasoning_effort = reasoning.clone();
-                }
+            if enqueued.existing {
+                return Ok(enqueued.run);
             }
-            let next: Option<String> = tx.query_row(
-                "SELECT next_context_action FROM editing_specs WHERE specification_id=?1",
-                [id],
-                |r| r.get(0),
-            )?;
-            if mode == EditingMode::SingleWorker {
-                frozen.worker_context_action(next.as_deref())?;
-                tx.execute(
-                    "UPDATE editing_specs SET next_context_action=NULL WHERE specification_id=?1",
-                    [id],
-                )?;
-            }
-            let input = serde_json::to_string(&frozen)?;
-            for (old, _, _) in &waiting {
-                tx.execute("UPDATE editing_jobs SET state='Skipped',version=version+1,diagnostic='Superseded by an updated queued session' WHERE id=?1", [old])?;
-                let mut previous = persistence::load(&tx, old)?.ok_or_else(stale)?;
-                if previous.status != AgentRunStatus::Queued {
-                    return Err(stale());
-                }
-                previous.status = AgentRunStatus::Stopped;
-                previous.error = Some("Superseded by an updated queued session.".into());
-                persistence::save(&tx, &previous)?;
-            }
-            let (count,bytes):(i64,i64)=tx.query_row("SELECT COUNT(*),COALESCE(SUM(length(CAST(input AS BLOB))),0) FROM editing_jobs WHERE specification_id=?1 AND state IN('Queued','Running','WaitingForReview','NeedsResubmission','RecoveryRequired')",[id],|r|Ok((r.get(0)?,r.get(1)?)))?;
-            if count >= 100 || bytes + input.len() as i64 > 8 * 1024 * 1024 {
-                return Err(WorkbenchError::Limit("This specification's queue exceeds 100 unsettled jobs or 8 MiB. Settle or remove waiting work first.".into()));
-            }
-            let context_id = tx
-                .query_row(
-                    "SELECT context_id FROM agent_contexts WHERE conversation_id=?1",
-                    [conversation_id],
-                    |r| r.get::<_, String>(0),
-                )
-                .optional()?
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-            let run = AgentRun {
-                run_id: run_id.into(),
-                conversation_id: conversation_id.into(),
-                specification_id: id.clone(),
-                captured_message_version: message_version,
-                context_id,
-                status: AgentRunStatus::Queued,
-                requested_model: frozen.configuration.model.clone(),
-                requested_reasoning_effort: frozen.configuration.reasoning_effort.clone(),
-                effective_model: None,
-                effective_reasoning_effort: None,
-                provisional_text: String::new(),
-                error: None,
-                question_request: None,
-                capture: AgentCaptureState::Pending,
-            };
-            tx.execute(
-                "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
-                params![run_id, conversation_id, serde_json::to_string(&run)?],
-            )?;
-            tx.execute(
-                "INSERT INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3)",
-                params![run_id, input, crate::files::digest(input.as_bytes())],
-            )?;
-            tx.execute("INSERT INTO editing_jobs(id,specification_id,conversation_id,mode,generation,ordinal,input,digest,requires_job_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![run_id,id,conversation_id,encoded(&mode)?,activated_generation,ordinal,input,crate::files::digest(input.as_bytes()),required])?;
-            for (old, _, _) in &waiting {
-                tx.execute("UPDATE editing_jobs SET requires_job_id=?2,version=version+1 WHERE requires_job_id=?1 AND state IN('Queued','NeedsResubmission')", params![old,run_id])?;
-            }
-            if let Some((old, _, _)) = waiting.first() {
-                tx.execute(
-                    "UPDATE editing_jobs SET supersedes_job_id=?2 WHERE id=?1",
-                    params![run_id, old],
-                )?;
-                tx.execute("INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,'Waiting session updated without changing its queue position')",params![id,run_id])?;
-            }
-            tx.execute(
-                "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1",
-                [id],
-            )?;
             tx.commit()?;
-            for (old, _, _) in &waiting {
+            for old in &enqueued.replaced {
                 persistence::publish_run(&state, old)?;
             }
             persistence::publish_run(&state, run_id)?;
-            run
+            enqueued
         };
-        self.wake_editing_queue(&saved.specification_id)?;
-        Ok(saved)
+        self.wake_editing_queue(&enqueued.run.specification_id)?;
+        Ok(enqueued.run)
+    }
+
+    /// Writes one editing admission into the durable queue inside the caller's open
+    /// `BEGIN IMMEDIATE` transaction on `state`'s writer, coalescing the chat's waiting job at the
+    /// same position. Commits nothing; the caller commits, publishes the new and replaced runs
+    /// and wakes the queue. An identical retry returns the stored run with `existing` set.
+    pub(in crate::agent) fn enqueue_queued(
+        state: &WriterSection<'_>,
+        tx: &rusqlite::Connection,
+        request: QueuedRequest<'_>,
+        preparation: TurnPreparation,
+    ) -> Result<Enqueued, WorkbenchError> {
+        let QueuedRequest {
+            conversation_id,
+            run_id,
+            message_version,
+            trigger_id,
+            refinement,
+            requires,
+        } = request;
+        let TurnPreparation {
+            context: admission,
+            choice,
+        } = preparation;
+        if let Some(run) = persistence::load(tx, run_id)? {
+            let identity = capture::identity(state, &run)?;
+            let dependency: Option<String> = tx.query_row(
+                "SELECT requires_job_id FROM editing_jobs WHERE id=?1",
+                [run_id],
+                |r| r.get(0),
+            )?;
+            if run.conversation_id != conversation_id
+                || run.captured_message_version != message_version
+                || identity.action.trigger_message_id != trigger_id
+                || identity.selected_refinement_proposal_id.as_deref() != refinement
+                || !persistence::admission(tx, run_id)?
+                    .matches_queue_dependency(requires, dependency.as_deref())
+            {
+                return Err(stale());
+            }
+            return Ok(Enqueued {
+                run,
+                replaced: Vec::new(),
+                position: 0,
+                existing: true,
+            });
+        }
+        let conversation = crate::conversations::required_conversation(tx, conversation_id)?;
+        crate::conversations::deletion::require_live(tx, conversation_id)?;
+        let id = &conversation.specification_id;
+        let activated_generation = generation(state, id)?;
+        let mode: EditingMode = decoded(tx.query_row(
+            "SELECT effective_mode FROM editing_specs WHERE specification_id=?1",
+            [id],
+            |r| r.get(0),
+        )?)?;
+        if mode == EditingMode::ParallelSessions {
+            return Err(WorkbenchError::InvalidInput(
+                "Parallel sessions submit directly to the originating agent.".into(),
+            ));
+        }
+        let waiting = tx.prepare("SELECT id,ordinal,requires_job_id FROM editing_jobs WHERE conversation_id=?1 AND specification_id=?2 AND mode=?3 AND state='Queued' ORDER BY ordinal")?
+                .query_map(params![conversation_id,id,encoded(&mode)?], |row| Ok((row.get::<_, String>(0)?,row.get::<_, i64>(1)?,row.get::<_, Option<String>>(2)?)))?
+                .collect::<Result<Vec<_>,_>>()?;
+        if waiting.is_empty() {
+            require_editing_admission(&state.store, id)?;
+        }
+        let ordinal = match waiting.first() {
+            Some((_, ordinal, _)) => *ordinal,
+            None => tx.query_row(
+                "SELECT COALESCE(MAX(ordinal),0)+1 FROM editing_jobs WHERE specification_id=?1",
+                [id],
+                |r| r.get(0),
+            )?,
+        };
+        let mut prerequisites = Vec::new();
+        for required in waiting
+            .iter()
+            .filter_map(|(_, _, requires)| requires.as_deref())
+            .chain(requires)
+        {
+            if !waiting.iter().any(|(old, _, _)| old == required)
+                && !prerequisites.contains(&required)
+            {
+                prerequisites.push(required);
+            }
+        }
+        if prerequisites.len() > 1 {
+            return Err(WorkbenchError::Conflict("This waiting session has distinct required results. Revise its dependencies explicitly before combining requests.".into()));
+        }
+        let required = prerequisites.first().copied();
+        if let Some(required) = required {
+            let valid: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE id=?1 AND specification_id=?2 AND ordinal<?3)",params![required,id,ordinal],|row|row.get(0))?;
+            if !valid {
+                return Err(WorkbenchError::Conflict("Combining this waiting session would move it before its required result. Revise its dependencies explicitly.".into()));
+            }
+        }
+        for (old, _, _) in &waiting {
+            if super::ownership::RunLease::acquire(&state.store.directory, old)?.is_none() {
+                return Err(stale());
+            }
+        }
+        let selected_options = options(&state.store, Some(id))?.0;
+        let saved = crate::conversations::preferences::for_conversation(tx, conversation_id)?.model;
+        let worker = match (
+            mode,
+            &selected_options.worker_model,
+            &selected_options.worker_reasoning,
+        ) {
+            (EditingMode::SingleWorker, Some(model), Some(reasoning)) => {
+                Some((model.as_str(), reasoning.as_str()))
+            }
+            _ => None,
+        };
+        let configuration = choice?.resolve(saved.as_ref(), worker)?;
+        let mut frozen = capture::freeze_prepared(
+            state,
+            conversation_id,
+            message_version,
+            &configuration,
+            refinement,
+            (AgentActionIntent::RequestEdit, trigger_id),
+            admission,
+        )?;
+        frozen.prepare_queued(mode, selected_options.clone())?;
+        frozen.queue_dependency(requires);
+        let next: Option<String> = tx.query_row(
+            "SELECT next_context_action FROM editing_specs WHERE specification_id=?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        if mode == EditingMode::SingleWorker {
+            frozen.worker_context_action(next.as_deref())?;
+            tx.execute(
+                "UPDATE editing_specs SET next_context_action=NULL WHERE specification_id=?1",
+                [id],
+            )?;
+        }
+        let input = serde_json::to_string(&frozen)?;
+        for (old, _, _) in &waiting {
+            tx.execute("UPDATE editing_jobs SET state='Skipped',version=version+1,diagnostic='Superseded by an updated queued session' WHERE id=?1", [old])?;
+            let mut previous = persistence::load(tx, old)?.ok_or_else(stale)?;
+            if previous.status != AgentRunStatus::Queued {
+                return Err(stale());
+            }
+            previous.status = AgentRunStatus::Stopped;
+            previous.error = Some("Superseded by an updated queued session.".into());
+            persistence::save(tx, &previous)?;
+        }
+        let (count,bytes):(i64,i64)=tx.query_row("SELECT COUNT(*),COALESCE(SUM(length(CAST(input AS BLOB))),0) FROM editing_jobs WHERE specification_id=?1 AND state IN('Queued','Running','WaitingForReview','NeedsResubmission','RecoveryRequired')",[id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        if count >= 100 || bytes + input.len() as i64 > 8 * 1024 * 1024 {
+            return Err(WorkbenchError::Limit("This specification's queue exceeds 100 unsettled jobs or 8 MiB. Settle or remove waiting work first.".into()));
+        }
+        let context_id = tx
+            .query_row(
+                "SELECT context_id FROM agent_contexts WHERE conversation_id=?1",
+                [conversation_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let run = AgentRun {
+            run_id: run_id.into(),
+            conversation_id: conversation_id.into(),
+            specification_id: id.clone(),
+            captured_message_version: message_version,
+            context_id,
+            status: AgentRunStatus::Queued,
+            requested_model: frozen.configuration.model.clone(),
+            requested_reasoning_effort: frozen.configuration.reasoning_effort.clone(),
+            effective_model: None,
+            effective_reasoning_effort: None,
+            provisional_text: String::new(),
+            error: None,
+            question_request: None,
+            capture: AgentCaptureState::Pending,
+        };
+        tx.execute(
+            "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
+            params![run_id, conversation_id, serde_json::to_string(&run)?],
+        )?;
+        tx.execute(
+            "INSERT INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3)",
+            params![run_id, input, crate::files::digest(input.as_bytes())],
+        )?;
+        tx.execute("INSERT INTO editing_jobs(id,specification_id,conversation_id,mode,generation,ordinal,input,digest,requires_job_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![run_id,id,conversation_id,encoded(&mode)?,activated_generation,ordinal,input,crate::files::digest(input.as_bytes()),required])?;
+        for (old, _, _) in &waiting {
+            tx.execute("UPDATE editing_jobs SET requires_job_id=?2,version=version+1 WHERE requires_job_id=?1 AND state IN('Queued','NeedsResubmission')", params![old,run_id])?;
+        }
+        if let Some((old, _, _)) = waiting.first() {
+            tx.execute(
+                "UPDATE editing_jobs SET supersedes_job_id=?2 WHERE id=?1",
+                params![run_id, old],
+            )?;
+            tx.execute("INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,'Waiting session updated without changing its queue position')",params![id,run_id])?;
+        }
+        tx.execute(
+            "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1",
+            [id],
+        )?;
+        let position: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM editing_jobs WHERE specification_id=?1 AND state IN('Queued','NeedsResubmission') AND ordinal<=?2",
+                params![id, ordinal],
+                |r| r.get(0),
+            )?;
+        Ok(Enqueued {
+            run,
+            replaced: waiting.into_iter().map(|(old, _, _)| old).collect(),
+            position,
+            existing: false,
+        })
     }
     /// Runs one independent waiting Sequential request in its originating chat, retaining its
     /// frozen instruction/settings and run identity. Admission atomically claims the job; normal
@@ -317,16 +398,19 @@ impl Workbench {
         };
         let identity = frozen.identity();
         self.begin_captured_action(
-            &run.conversation_id,
-            id,
-            run.captured_message_version,
-            identity.selected_refinement_proposal_id.as_deref(),
-            (
-                AgentActionIntent::RequestEdit,
-                &identity.action.trigger_message_id,
-            ),
-            Some(frozen),
-            Some(version),
+            CapturedRequest {
+                conversation_id: &run.conversation_id,
+                run_id: id,
+                expected_message_version: run.captured_message_version,
+                refinement_proposal_id: identity.selected_refinement_proposal_id.as_deref(),
+                action: (
+                    AgentActionIntent::RequestEdit,
+                    &identity.action.trigger_message_id,
+                ),
+                queued: Some(frozen),
+                run_now_version: Some(version),
+            },
+            None,
         )
     }
     /// Pause does not cancel or claim settlement of an already running provider/source operation.
@@ -534,4 +618,26 @@ impl Workbench {
         settle_mode_transition(&state.store, &run.specification_id)?;
         persistence::publish_run(&state, id)
     }
+}
+
+/// One editing submission for the durable queue.
+pub(in crate::agent) struct QueuedRequest<'a> {
+    pub conversation_id: &'a str,
+    pub run_id: &'a str,
+    pub message_version: i64,
+    pub trigger_id: &'a str,
+    pub refinement: Option<&'a str>,
+    pub requires: Option<&'a str>,
+}
+
+/// The queue admission written by [`Workbench::enqueue_queued`].
+pub(in crate::agent) struct Enqueued {
+    pub run: AgentRun,
+    /// The chat's waiting jobs this admission replaced at the same position.
+    pub replaced: Vec<String>,
+    /// One-based position among the specification's waiting jobs (`Queued` or
+    /// `NeedsResubmission`) in queue order; 0 for a replayed admission.
+    pub position: i64,
+    /// The identity was already admitted with the same request; nothing was written.
+    pub existing: bool,
 }
