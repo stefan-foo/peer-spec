@@ -124,7 +124,10 @@ fn older_unknown_and_newer_contents_are_classified_without_writes() {
 
     let newer = Scratch::new("newer");
     database(&newer.0)
-        .execute_batch("CREATE TABLE future(id TEXT); PRAGMA user_version=12;")
+        .execute_batch(&format!(
+            "CREATE TABLE future(id TEXT); PRAGMA user_version={};",
+            SCHEMA_VERSION + 1
+        ))
         .unwrap();
     assert_eq!(inspect(&newer.0).unwrap(), StoreGeneration::Newer);
 }
