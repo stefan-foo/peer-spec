@@ -276,3 +276,53 @@ fn baseline_upgrade_failure_does_not_advance_schema_or_change_records() {
         "Retained project"
     );
 }
+
+/// The pre-common session branch wrote schema 11, but its number is not a baseline contract.
+#[test]
+fn legacy_session_schema_eleven_is_refused_without_changing_its_database() {
+    let legacy = Scratch::new("legacy-session-eleven");
+    database(&legacy.0).execute_batch("CREATE TABLE projects(id TEXT); CREATE TABLE agent_runs(id TEXT,snapshot TEXT); CREATE TABLE editing_jobs(id TEXT,session_stop_until REAL); PRAGMA user_version=11;").unwrap();
+    let before = std::fs::read(legacy.0.join(DATABASE_FILE)).unwrap();
+    assert_eq!(inspect(&legacy.0).unwrap(), StoreGeneration::PreBaseline);
+    assert!(matches!(
+        legacy.open(),
+        Err(WorkbenchError::StoreRefused(
+            StoreRefusal::NeedsFreshStart { .. }
+        ))
+    ));
+    assert_eq!(std::fs::read(legacy.0.join(DATABASE_FILE)).unwrap(), before);
+    std::fs::create_dir_all(legacy.0.join(OBJECTS_DIRECTORY)).unwrap();
+    std::fs::write(
+        legacy.0.join(OBJECTS_DIRECTORY).join(OBJECT_LAYOUT_FILE),
+        "2",
+    )
+    .unwrap();
+    assert_eq!(inspect(&legacy.0).unwrap(), StoreGeneration::Newer);
+    assert!(matches!(
+        legacy.open(),
+        Err(WorkbenchError::StoreRefused(
+            StoreRefusal::CreatedByNewerVersion { .. }
+        ))
+    ));
+    assert_eq!(std::fs::read(legacy.0.join(DATABASE_FILE)).unwrap(), before);
+}
+
+/// A recorded common layout with missing baseline records is damage, not an older development store.
+#[test]
+fn an_incomplete_common_baseline_refuses_upgrade_without_changing_its_database() {
+    let scratch = Scratch::new("damaged-baseline-eleven");
+    drop(scratch.open().unwrap());
+    let db = database(&scratch.0);
+    db.execute_batch("DROP TABLE submission_receipts; PRAGMA user_version=11;")
+        .unwrap();
+    drop(db);
+    let before = std::fs::read(scratch.0.join(DATABASE_FILE)).unwrap();
+    assert!(matches!(
+        scratch.open(),
+        Err(WorkbenchError::RecoveryRequired(_))
+    ));
+    assert_eq!(
+        std::fs::read(scratch.0.join(DATABASE_FILE)).unwrap(),
+        before
+    );
+}
