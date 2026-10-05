@@ -88,7 +88,7 @@ export type ChangeKind =
 /**  The published catalog changed; `generation` is its publication generation. */
 ({ CatalogChanged: {
 	generation: number,
-} }) & { ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
+} }) & { ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
 /**
  *  The core changed or learned of a change to a document's saved bytes; `revision` is the
  *  content digest that `Workbench::document_revision` reports for them.
@@ -97,7 +97,7 @@ export type ChangeKind =
 	specification_id: string,
 	relative_path: string,
 	revision: string,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; EditingChanged?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
 /**
  *  A discussion's messages, resolution, title, read state or composer selection changed;
  *  `version` is its committed change version.
@@ -105,7 +105,7 @@ export type ChangeKind =
 ({ ConversationChanged: {
 	conversation_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
 /**
  *  An agent run's snapshot changed (including `Queued` and `Applying` statuses and previews);
  *  `version` is its committed snapshot version.
@@ -113,7 +113,7 @@ export type ChangeKind =
 ({ RunChanged: {
 	run_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationSettled?: never; RecoveryChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; SteeringChanged?: never } | 
 /**
  *  A steering request of a run was admitted or changed status; `version` counts the run's
  *  committed steering changes.
@@ -121,7 +121,7 @@ export type ChangeKind =
 ({ SteeringChanged: {
 	run_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never } | 
 /**
  *  A specification's editing mode, options, queue, job state or pause reason changed;
  *  `revision` is the value `Workbench::editing_queue_revision` returns.
@@ -129,19 +129,28 @@ export type ChangeKind =
 ({ EditingChanged: {
 	specification_id: string,
 	revision: number,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
 /**  A long operation registered under an interface-chosen identifier settled. */
 ({ OperationSettled: {
 	operation_id: string,
 	outcome: OperationOutcome,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
+/**
+ *  A long operation registered under an interface-chosen identifier reported progress
+ *  (fetch and branch switch; design §6, DR-18). Not tied to a commit and not versioned;
+ *  samples are rate-limited by their producer, and a later notice supersedes an earlier one.
+ */
+({ OperationProgressed: {
+	operation_id: string,
+	progress: OperationProgress,
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
 /**
  *  A specification's recovery state changed: a source operation needs or finished recovery,
  *  or its editing queue could not record why it stopped. Re-read its recovery and activity.
  */
 ({ RecoveryChanged: {
 	specification_id: string,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationSettled?: never; RunChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RunChanged?: never; SteeringChanged?: never } | 
 /**  Notices were missed or cannot be described; re-read every visible snapshot. */
 "Resync";
 
@@ -186,6 +195,19 @@ export type OperationOutcome = "Succeeded" |
 { Failed: {
 	code: string,
 } };
+
+/**  One progress sample of a running operation, as Git reported it on stderr. */
+export type OperationProgress = {
+	/**
+	 *  The phase as Git names it, for example `Receiving objects`. Git runs with `LC_ALL=C`, so
+	 *  the name is English; interfaces may show it or map known names.
+	 */
+	phase: string,
+	/**  Units done in this phase. */
+	completed: number,
+	/**  Units in this phase, absent while Git is still counting. */
+	total: number | null,
+};
 
 /**  Saved presentation choices; absence of the file selects the initial platform defaults. */
 export type PresentationPreferences = {
