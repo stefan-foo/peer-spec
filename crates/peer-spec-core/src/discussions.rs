@@ -15,7 +15,10 @@ pub(crate) const SCHEMA: &str = "
 CREATE TABLE discussion_anchors (
     draft_id TEXT PRIMARY KEY REFERENCES drafts(id),
     source_revision TEXT NOT NULL,
-    original_evidence TEXT NOT NULL
+    original_evidence TEXT NOT NULL,
+    -- SourceAnchor::evidence_digest in the encoding of crate::digest; the baseline has only 2.
+    evidence_digest TEXT NOT NULL,
+    digest_version INTEGER NOT NULL CHECK(digest_version=2)
 );
 CREATE TABLE conversation_anchors (
     conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),
@@ -27,6 +30,8 @@ CREATE TABLE discussion_reattachments (
     version INTEGER NOT NULL CHECK(version>1),
     source_revision TEXT NOT NULL,
     evidence TEXT NOT NULL,
+    evidence_digest TEXT NOT NULL,
+    digest_version INTEGER NOT NULL CHECK(digest_version=2),
     actor TEXT NOT NULL,
     recorded_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     PRIMARY KEY(conversation_id,version)
@@ -91,7 +96,7 @@ impl Workbench {
                 .store
                 .connection
                 .query_row(
-                    "SELECT d.specification_id,a.original_evidence,a.source_revision
+                    "SELECT d.specification_id,a.original_evidence,a.source_revision,a.evidence_digest
                  FROM drafts d LEFT JOIN discussion_anchors a ON a.draft_id=d.id WHERE d.id=?1",
                     [draft_id],
                     |r| {
@@ -99,18 +104,20 @@ impl Workbench {
                             r.get::<_, String>(0)?,
                             r.get::<_, Option<String>>(1)?,
                             r.get::<_, Option<String>>(2)?,
+                            r.get::<_, Option<String>>(3)?,
                         ))
                     },
                 )
                 .optional()?;
-            if let Some((spec_id, evidence, revision)) = existing {
-                let (Some(evidence), Some(revision)) = (evidence, revision) else {
+            if let Some((spec_id, evidence, revision, digest)) = existing {
+                let (Some(evidence), Some(revision), Some(digest)) = (evidence, revision, digest)
+                else {
                     return Err(WorkbenchError::Conflict(
                         "This draft is already an unanchored chat.".into(),
                     ));
                 };
                 let bytes = retained_source(&state.store.directory, &revision)?;
-                let anchor = SourceAnchor::decode(&evidence, &bytes)?;
+                let anchor = SourceAnchor::decode(&evidence, &digest, &bytes)?;
                 let range = crate::anchors::utf16_range_to_utf8(&bytes, selection)
                     .map_err(crate::anchor_error)?;
                 if spec_id != specification_id
@@ -217,10 +224,10 @@ impl Workbench {
             } else {
                 let draft = required_draft(&state.store.connection, draft_id)?;
                 let evidence = state.store.connection.query_row(
-                "SELECT source_revision,original_evidence FROM discussion_anchors WHERE draft_id=?1", [draft_id],
-                |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)),
+                "SELECT source_revision,original_evidence,evidence_digest FROM discussion_anchors WHERE draft_id=?1", [draft_id],
+                |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)),
             ).optional()?;
-                let Some((revision, evidence)) = evidence else {
+                let Some((revision, evidence, digest)) = evidence else {
                     if draft.scope == crate::conversations::DiscussionScope::Inline {
                         return Err(WorkbenchError::RecoveryRequired(
                             "Inline draft has no original evidence.".into(),
@@ -231,7 +238,7 @@ impl Workbench {
                 let source = retained_source(&state.store.directory, &revision)?;
                 (
                     draft.specification_id,
-                    SourceAnchor::decode(&evidence, &source)?,
+                    SourceAnchor::decode(&evidence, &digest, &source)?,
                     source,
                 )
             }

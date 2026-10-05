@@ -36,13 +36,16 @@ pub(super) fn compute(before: &str, after: &str) -> Result<Vec<ProposalBlock>, W
             }
             index += 1;
         }
-        let id = files::digest(&serde_json::to_vec(&(
-            &before_digest,
-            &after_digest,
-            start,
-            offset,
-            &replacement,
-        ))?);
+        let id = {
+            let mut encoder = crate::digest::DigestEncoder::new("proposal-block");
+            encoder
+                .text(&before_digest)
+                .text(&after_digest)
+                .number(start as u64)
+                .number(offset as u64)
+                .text(&replacement);
+            encoder.finish()
+        };
         let mut context_start = first;
         while context_start > first.saturating_sub(2)
             && rows[context_start - 1].kind == ProposalDiffRowKind::Context

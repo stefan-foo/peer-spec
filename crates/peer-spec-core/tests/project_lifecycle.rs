@@ -221,7 +221,7 @@ fn remove_and_reopen_preserve_identity_configuration_discussions_and_other_proje
 }
 
 #[test]
-fn pending_creation_blocks_removal_and_retained_recovery_ignores_tree_visibility() {
+fn failed_creation_never_blocks_removal_and_retained_recovery_ignores_tree_visibility() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let added = app
@@ -237,27 +237,27 @@ fn pending_creation_blocks_removal_and_retained_recovery_ignores_tree_visibility
         app.create_specification(&project.id, "specs", "Created", "Created", &preview.plan_id),
         Err(WorkbenchError::Storage(_))
     ));
-    assert!(matches!(
-        app.remove_project(&project.id, project.catalog_generation),
-        Err(WorkbenchError::RecoveryRequired(_))
-    ));
-    assert_eq!(app.list_catalog().unwrap().projects[0].id, project.id);
+    // The published folder could not be registered: the creation is failed, offered for
+    // discard, and does not block the project (REQ-049.3, SCN-160).
     assert_eq!(
         database
             .query_row("SELECT state FROM creation_operations", [], |r| r
                 .get::<_, String>(0))
             .unwrap(),
-        "ready"
+        "failed"
     );
+    assert!(app.recovery_blockers().unwrap().iter().any(|blocker| {
+        blocker.scope
+            == peer_spec_core::RecoveryScope::Project {
+                project_id: project.id.clone(),
+            }
+            && blocker.actions == [peer_spec_core::RecoveryAction::Discard]
+    }));
     database
         .execute_batch("DROP TRIGGER interrupt_registration;")
         .unwrap();
-    // A retained journal must remain recoverable independently of the current tree projection.
-    database
-        .execute(
-            "UPDATE projects SET opened=0,catalog_generation=catalog_generation+1 WHERE id=?",
-            [&project.id],
-        )
+    // Removal is not blocked; the retained journal stays recoverable while the project is closed.
+    app.remove_project(&project.id, project.catalog_generation)
         .unwrap();
     drop(app);
     let restarted = fixture.app();

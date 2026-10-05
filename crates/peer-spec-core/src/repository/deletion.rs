@@ -68,7 +68,7 @@ impl Workbench {
                 crate::review::require_no_reservation(&state.store.connection, id)?;
             }
             for (id, _) in &affected {
-                crate::creation::require_no_pending(&state.store, id)?;
+                crate::creation::require_no_creation_in_progress(&state.store, id)?;
             }
             cancellation.check()?;
             // Even an interrupted filesystem mutation invalidates in-flight catalog scans.

@@ -19,6 +19,20 @@ pub(super) struct StagedFile {
     digest: String,
 }
 
+impl TextReplacement {
+    /// Appends (before, after) to a `digest-v2` encoding.
+    pub(super) fn encode(&self, encoder: &mut crate::digest::DigestEncoder) {
+        encoder.text(&self.before).text(&self.after);
+    }
+}
+
+impl StagedFile {
+    /// Appends (relative path, digest) to a `digest-v2` encoding.
+    pub(super) fn encode(&self, encoder: &mut crate::digest::DigestEncoder) {
+        encoder.text(&self.relative_path).text(&self.digest);
+    }
+}
+
 /// Reads only regular no-follow descendants of this run's scratch/proposals directory.
 pub(super) fn read_staged(
     directory: &Path,

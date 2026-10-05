@@ -465,7 +465,7 @@ fn references_live_asset_bytes_and_rejects_invalid_source_without_modifying_it()
 }
 
 #[test]
-fn restart_finishes_only_unchanged_published_creation_once() {
+fn restart_registers_a_failed_published_creation_once() {
     for external_edit in [false, true] {
         let fixture = Fixture::new();
         std::fs::create_dir(fixture.path("project")).unwrap();
@@ -492,7 +492,7 @@ fn restart_finishes_only_unchanged_published_creation_once() {
             db.query_row("SELECT state FROM creation_operations", [], |r| r
                 .get::<_, String>(0))
                 .unwrap(),
-            "ready"
+            "failed"
         );
         assert_eq!(
             db.query_row("SELECT count(*) FROM specifications", [], |r| r
@@ -509,26 +509,25 @@ fn restart_finishes_only_unchanged_published_creation_once() {
         }
         let reopened = fixture.app();
         let catalog = reopened.list_catalog().unwrap();
-        if external_edit {
-            assert_eq!(catalog.projects[0].specifications.len(), 0);
-            assert!(!catalog.projects[0].warnings.is_empty());
-            assert_eq!(
-                std::fs::read(fixture.path("project/.specs/Created/README.md")).unwrap(),
-                b"External edit\r\n"
-            );
-        } else {
-            assert_eq!(catalog.projects[0].specifications.len(), 1);
-            let id = catalog.projects[0].specifications[0].id.clone();
-            assert_eq!(
-                reopened.read_document(&id, "README.md").unwrap().source,
+        // The destination is the creation's own published folder, so restart registers it once,
+        // keeping any edit made to it since (design §4.2).
+        assert_eq!(catalog.projects[0].specifications.len(), 1);
+        assert!(catalog.projects[0].warnings.is_empty());
+        let id = catalog.projects[0].specifications[0].id.clone();
+        assert_eq!(
+            reopened.read_document(&id, "README.md").unwrap().source,
+            if external_edit {
+                "External edit\r\n"
+            } else {
                 "# Created\n"
-            );
-            drop(reopened);
-            assert_eq!(
-                fixture.app().list_catalog().unwrap().projects[0].specifications[0].id,
-                id
-            );
-        }
+            }
+        );
+        assert!(reopened.recovery_blockers().unwrap().is_empty());
+        drop(reopened);
+        assert_eq!(
+            fixture.app().list_catalog().unwrap().projects[0].specifications[0].id,
+            id
+        );
     }
 }
 

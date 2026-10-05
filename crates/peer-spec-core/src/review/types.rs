@@ -19,12 +19,56 @@ pub enum ProposalStatus {
 }
 
 /// Filesystem preparation and recovery are distinct from the proposal's review decision.
+///
+/// `Preparing` is an operation in flight (or interrupted, until startup classifies it).
+/// `RecoveryRequired` holds the specification's source reservation until the user resolves it
+/// (see [`SourceRecoveryAction`]). The remaining states are settled and released the reservation:
+/// `Applied` (every file installed), `Failed` (no file changed), `Reverted` (installed files were
+/// swapped back) and `Abandoned` (released by the user with every file kept as found).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SourceOperationStatus {
     Preparing,
     Applied,
     Failed,
     RecoveryRequired,
+    Reverted,
+    Abandoned,
+}
+
+/// Why an operation needs a decision, which also fixes the actions it offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SourceRecoveryKind {
+    /// Some files were installed and others not, or an installed file no longer verifies:
+    /// Complete, Revert and Abandon (keep files) apply.
+    PartiallyApplied,
+    /// The staging directory or the specification folder could not be observed, or a record is
+    /// unreadable: only Abandon (keep files) applies.
+    Unobservable,
+}
+
+impl SourceRecoveryKind {
+    /// The resolve actions this kind offers; never empty, so a reservation always has an action.
+    pub fn actions(self) -> Vec<SourceRecoveryAction> {
+        match self {
+            Self::PartiallyApplied => vec![
+                SourceRecoveryAction::Complete,
+                SourceRecoveryAction::Revert,
+                SourceRecoveryAction::Abandon,
+            ],
+            Self::Unobservable => vec![SourceRecoveryAction::Abandon],
+        }
+    }
+}
+
+/// A user-confirmed resolution of an operation that needs recovery (REQ-049.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SourceRecoveryAction {
+    /// Install the remaining files, then settle `Applied`.
+    Complete,
+    /// Swap every installed file back to its displaced original, then settle `Reverted`.
+    Revert,
+    /// Release the reservation and keep every file, including staging, exactly as found.
+    Abandon,
 }
 
 /// Bounded history rows retain the exact immutable version and acceptance-group identity.
@@ -92,7 +136,7 @@ pub struct ProposalCurrentFile {
     pub revision: Option<String>,
 }
 
-/// Complete captured source inventory, including files the proposal does not edit.
+/// One captured or affected source file: path, content digest, identity and size.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct SourceEntry {
     pub relative_path: String,
@@ -118,38 +162,38 @@ pub(super) struct Replacement {
     pub after_digest: String,
 }
 
-/// Durable exchange intent keeps both filesystem identities across an interrupted atomic swap.
+/// The planned exchange of one affected file: its parent's identity and the private stage name
+/// inside `.peer-spec/<operation ID>/`. Observed identities live in the operation's journal steps.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Exchange {
     pub relative_path: String,
     pub parent_identity: String,
     pub stage_name: String,
-    pub stage_identity: Option<String>,
-    #[serde(default)]
-    pub cleaned: bool,
 }
 
-/// A source reservation remains owned until verified application or an all-before failure.
+/// One proposal application: its plan and settled state (`source_operations.journal`).
+///
+/// The filesystem progress (staging directory, stage files, exchanges, verification, cleanup) is
+/// recorded only as append-only `operation_steps` rows (`crate::journal`); this record holds what
+/// the steps do not: the plan, the review outcome, diagnostics and the decision state. Its
+/// `status` changes only together with the matching settle step and reservation change.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct SourceOperation {
     pub id: String,
     pub proposal_id: String,
     pub specification_id: String,
-    pub root_path: String,
     pub exchanges: Vec<Exchange>,
     pub status: SourceOperationStatus,
     pub diagnostic: Option<String>,
-    /// Identity of the private `.peer-spec/<operation ID>` directory; only these operations clean up.
+    /// Present exactly while `status` is `RecoveryRequired`.
     #[serde(default)]
-    pub staging_directory_identity: Option<String>,
-    #[serde(default)]
-    pub cleanup_complete: bool,
+    pub recovery: Option<SourceRecoveryKind>,
+    /// Set while removal of app-owned staging is pending after settlement.
     #[serde(default)]
     pub cleanup_diagnostic: Option<String>,
-    /// Current target-only before/after evidence. Older journals retain their full captured inventory.
-    #[serde(default)]
-    pub application: Option<SourceApplication>,
-    /// Residual exact evidence after this decision; None denotes a legacy whole-group decision.
+    /// Exact affected-file before/after evidence of this application.
+    pub application: SourceApplication,
+    /// Residual exact evidence after this decision; None denotes a whole-group decision.
     #[serde(default)]
     pub remaining: Option<Vec<Replacement>>,
     /// Cumulative confirmed blocks, committed with this operation's source outcome.
@@ -168,10 +212,8 @@ impl SourceOperation {
     /// Projects journalled application bytes without changing the original proposal record.
     pub(super) fn application_proposal(&self, proposal: &Proposal) -> Proposal {
         let mut result = proposal.clone();
-        if let Some(application) = &self.application {
-            result.inventory = application.inventory.clone();
-            result.replacements = application.replacements.clone();
-        }
+        result.inventory = self.application.inventory.clone();
+        result.replacements = self.application.replacements.clone();
         result
     }
 }
