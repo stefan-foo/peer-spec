@@ -2,50 +2,78 @@
 use super::*;
 use crate::review::test_support::ProposalFixture;
 
-/// Each spawn is a distinct process; the script records RPCs and echoes the requested execution boundary.
+/// Each spawn is a distinct process; the script records RPCs and echoes the requested execution
+/// boundary. `mode` varies the thread response: `stall`, `reject` (resume), `wrong-id`, `write`,
+/// `wrong-cwd` or `named`.
 struct Provider {
     path: std::path::PathBuf,
     log: std::path::PathBuf,
+    requests: std::path::PathBuf,
 }
 impl Provider {
     fn new(root: &Path, mode: &str) -> Self {
-        let path = root.join(format!("provider-{mode}"));
         let log = root.join(format!("calls-{mode}"));
-        let script = r#"#!/usr/bin/python3
-import json, sys
-mode, log = MODE, LOG
-for line in sys.stdin:
-    request = json.loads(line)
-    method = request.get('method')
-    if 'id' not in request: continue
-    with open(log, 'a') as f: f.write(method + '\n')
-    params = request.get('params', {})
-    if method == 'config/read': result = {'config': {'features': {}, 'web_search': 'disabled'}}
-    elif method == 'skills/list': result = {'data': []}
-    elif method in ['thread/start', 'thread/resume']:
-        if mode == 'stall': continue
-        if method == 'thread/resume' and mode == 'reject':
-            print(json.dumps({'id':request['id'], 'error':{'code':-1, 'message':'unavailable'}}), flush=True)
-            continue
-        assert ('threadId' in params) == (method == 'thread/resume')
-        assert 'history' not in params and 'path' not in params
-        ident = params.get('threadId', 'fixture-thread')
-        if mode == 'wrong-id': ident = 'wrong-thread'
-        result = {'model':params['model'], 'reasoningEffort':'high', 'modelProvider':'fixture',
-            'approvalPolicy':'never', 'activePermissionProfile':{'id':'peer-ask','extends':None},
-            'cwd':params['cwd'], 'runtimeWorkspaceRoots':params['runtimeWorkspaceRoots'],
-            'instructionSources':[], 'approvalsReviewer':'user',
-            'thread':{'id':ident,'ephemeral':False,'cwd':params['cwd'],
-                'environments':[{'environmentId':'local','cwd':params['cwd'],'runtimeWorkspaceRoots':params['runtimeWorkspaceRoots']} ]}}
-        if mode == 'write': result['activePermissionProfile']['id'] = 'peer-iterate'
-        if mode == 'wrong-cwd': result['thread']['cwd'] = '/wrong'
-        if mode == 'named': result['thread']['name'] = 'Codex review title'
-    else: result = {}
-    print(json.dumps({'id':request['id'], 'result':result}), flush=True)
-"#.replace("MODE", &serde_json::to_string(mode).unwrap()).replace("LOG", &serde_json::to_string(&log).unwrap());
-        std::fs::write(&path, script).unwrap();
-        crate::platform::fixtures::make_executable(&path);
-        Self { path, log }
+        let requests = root.join(format!("requests-{mode}"));
+        let thread = |method: &str, id: Value| {
+            let mut result = json!({"model": "${/params/model}", "reasoningEffort": "high",
+                "modelProvider": "fixture", "approvalPolicy": "never",
+                "activePermissionProfile": {"id": "peer-ask", "extends": null},
+                "cwd": "${/params/cwd}", "runtimeWorkspaceRoots": "${/params/runtimeWorkspaceRoots}",
+                "instructionSources": [], "approvalsReviewer": "user",
+                "thread": {"id": id, "ephemeral": false, "cwd": "${/params/cwd}",
+                    "environments": [{"environmentId": "local", "cwd": "${/params/cwd}",
+                        "runtimeWorkspaceRoots": "${/params/runtimeWorkspaceRoots}"}]}});
+            match mode {
+                "write" => result["activePermissionProfile"]["id"] = json!("peer-iterate"),
+                "wrong-cwd" => result["thread"]["cwd"] = json!("/wrong"),
+                "named" => result["thread"]["name"] = json!("Codex review title"),
+                _ => {}
+            }
+            let steps = match (mode, method) {
+                ("stall", _) => json!([]),
+                ("reject", "thread/resume") => {
+                    json!([{"error": {"code": -1, "message": "unavailable"}}])
+                }
+                _ => json!([{"respond": result}]),
+            };
+            json!({"method": method, "steps": steps})
+        };
+        let (start_id, resume_id) = match mode {
+            "wrong-id" => (json!("wrong-thread"), json!("wrong-thread")),
+            _ => (json!("fixture-thread"), json!("${/params/threadId}")),
+        };
+        let path = crate::test_support::fake_provider::install(
+            root,
+            &format!("provider-{mode}"),
+            &json!({"log": log, "requests": requests, "rules": [
+                {"method": "config/read",
+                    "steps": [{"respond": {"config": {"features": {}, "web_search": "disabled"}}}]},
+                {"method": "skills/list", "steps": [{"respond": {"data": []}}]},
+                thread("thread/start", start_id),
+                thread("thread/resume", resume_id)
+            ]}),
+        );
+        Self {
+            path,
+            log,
+            requests,
+        }
+    }
+    /// The thread requests received so far: only a resume names a thread, and neither carries
+    /// history or a rollout path.
+    fn assert_thread_requests(&self) {
+        for line in std::fs::read_to_string(&self.requests)
+            .unwrap_or_default()
+            .lines()
+        {
+            let frame: Value = serde_json::from_str(line).unwrap();
+            let method = frame["method"].as_str().unwrap_or_default();
+            if matches!(method, "thread/start" | "thread/resume") {
+                let params = &frame["params"];
+                assert_eq!(params.get("threadId").is_some(), method == "thread/resume");
+                assert!(params.get("history").is_none() && params.get("path").is_none());
+            }
+        }
     }
     fn spawn(&self, capture: &Capture) -> Transport {
         Transport::spawn(
@@ -123,7 +151,7 @@ fn establish(
     let mut transport = provider.spawn(capture);
     let settings =
         policy::verify_integrations(&mut transport, &capture.repository.working_directory)?;
-    open_thread(
+    let opened = open_thread(
         &app.core,
         run,
         &configuration(),
@@ -131,10 +159,11 @@ fn establish(
         &[],
         &settings,
         &mut transport,
-    )
+    );
+    provider.assert_thread_requests();
+    opened
 }
 
-#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn persistent_thread_resumes_after_reopen_with_only_new_content_and_immutable_audit() {
     let fixture = ProposalFixture::new();
@@ -180,7 +209,6 @@ fn persistent_thread_resumes_after_reopen_with_only_new_content_and_immutable_au
     assert_eq!(calls.matches("thread/resume").count(), 1);
 }
 
-#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn persistent_context_resumes_after_run_working_files_are_cleared() {
     let fixture = ProposalFixture::new();
@@ -211,7 +239,6 @@ fn persistent_context_resumes_after_run_working_files_are_cleared() {
     assert_eq!(app.list_messages(&run.conversation_id, 0).unwrap().len(), 2);
 }
 
-#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn provider_name_replaces_only_the_initial_fallback_title() {
     let fixture = ProposalFixture::new();
@@ -277,7 +304,6 @@ fn provider_name_replaces_only_the_initial_fallback_title() {
     );
 }
 
-#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn rejected_resume_and_changed_thread_boundary_never_fall_back_to_start() {
     for mode in ["reject", "wrong-id", "write", "wrong-cwd"] {
@@ -340,7 +366,6 @@ fn unverified_provider_ids_and_uncertain_starts_require_a_new_context() {
     assert!(continuity::load(db, &run).is_err());
 }
 
-#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not() {
     let fixture = ProposalFixture::new();
@@ -393,16 +418,15 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
     std::fs::write(&instructions, "Changed instruction").unwrap();
     assert!(boundary.verify_requested(&requested).is_ok());
     std::fs::remove_file(&instructions).unwrap();
-    std::process::Command::new("/usr/bin/mkfifo")
-        .arg(&instructions)
-        .status()
-        .unwrap();
-    let started = Instant::now();
-    assert!(
-        continuity::Boundary::from_response(requested, &response, &configuration(), &capture)
-            .is_err()
-    );
-    assert!(started.elapsed() < Duration::from_secs(1));
+    // An instruction file whose read would block is refused at once. Only Unix can create one.
+    if crate::platform::fixtures::create_fifo(&instructions) {
+        let started = Instant::now();
+        assert!(
+            continuity::Boundary::from_response(requested, &response, &configuration(), &capture)
+                .is_err()
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
 }
 
 /// Opens a thread on `provider` and stops the setup 200 ms into `thread/start` or
@@ -446,7 +470,6 @@ fn stopped_during_thread_setup(
 
 /// SCN-170 (C-09): a stop during `thread/start` or `thread/resume` clears the continuity fence,
 /// so the next turn in the discussion continues its context instead of requiring a new one.
-#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn stop_during_thread_setup_lets_the_next_turn_continue_the_context() {
     let fixture = ProposalFixture::new();

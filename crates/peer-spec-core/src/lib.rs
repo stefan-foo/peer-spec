@@ -31,6 +31,8 @@ pub mod source_diff;
 mod spec_path;
 mod storage;
 pub mod storage_maintenance;
+#[cfg(test)]
+mod test_support;
 mod watch;
 mod wire;
 mod workbench_state;

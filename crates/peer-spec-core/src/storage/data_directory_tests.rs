@@ -33,26 +33,27 @@ fn refusal(result: Result<impl Sized, WorkbenchError>) -> StoreRefusal {
     }
 }
 
-#[cfg_attr(not(unix), ignore = "POSIX-absolute string fixtures (T1.18)")]
 #[test]
 fn resolution_prefers_explicit_then_environment_then_home() {
-    let home = Path::new("/Users/example");
+    let a = crate::test_support::absolute;
+    let home = a("/Users/example");
+    let home = Path::new(&home);
     assert_eq!(
         resolve(
-            Some("/explicit"),
-            Some(OsStr::new("/environment")),
+            Some(&a("/explicit")),
+            Some(OsStr::new(&a("/environment"))),
             Some(home)
         )
         .unwrap(),
-        PathBuf::from("/explicit")
+        PathBuf::from(a("/explicit"))
     );
     assert_eq!(
-        resolve(None, Some(OsStr::new("/environment")), Some(home)).unwrap(),
-        PathBuf::from("/environment")
+        resolve(None, Some(OsStr::new(&a("/environment"))), Some(home)).unwrap(),
+        PathBuf::from(a("/environment"))
     );
     assert_eq!(
         resolve(None, None, Some(home)).unwrap(),
-        PathBuf::from("/Users/example/.peerspec")
+        PathBuf::from(a("/Users/example/.peerspec"))
     );
 }
 

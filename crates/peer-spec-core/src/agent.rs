@@ -59,9 +59,9 @@ pub use types::*;
 
 /// Provider turns that may run at once, across personal and specification-worker sessions.
 const AGENT_CAPACITY: i64 = 4;
-/// How long [`AgentRuntime`]'s drop waits for cancelled workers before it reports that it is
-/// still waiting; see its `Drop`.
-const SHUTDOWN_REPORT_AFTER: Duration = Duration::from_secs(5);
+/// How long [`AgentRuntime`]'s drop waits for cancelled workers before it detaches the rest;
+/// see its `Drop`.
+const SHUTDOWN_JOIN_BOUND: Duration = Duration::from_secs(10);
 /// How long [`Workbench::close`] waits for stopped workers and dispatchers before it refuses to
 /// release storage that a worker could still write.
 const CLOSE_WAIT: Duration = Duration::from_secs(10);
@@ -147,13 +147,14 @@ impl Drop for InFlightGuard<'_> {
     }
 }
 impl Drop for AgentRuntime {
-    /// Cancels every live worker and joins it, also after a panic poisoned the map.
+    /// Cancels every live worker and joins those that stop within [`SHUTDOWN_JOIN_BOUND`], also
+    /// after a panic poisoned the map (SPEC-008 T1.17, a deviation from SPEC-007 F-04's
+    /// unbounded join).
     ///
-    /// Every run worker can still write to the store until it exits, so none is ever detached.
-    /// The join is bounded only in what it reports: workers are given [`SHUTDOWN_REPORT_AFTER`]
-    /// to observe cancellation, after which the drop reports how many are still stopping and
-    /// keeps waiting for them. A worker that ignored cancellation forever would therefore keep
-    /// the core alive rather than leave a writer running against a closed store.
+    /// A worker still running after the bound is detached with a diagnostic instead of blocking
+    /// the caller's drop forever. It never writes against a released store: each worker holds its
+    /// own reference to the core state, so the store and the data-directory lock stay held until
+    /// it exits, and [`Workbench::close`] refuses to release them while a worker is stopping.
     fn drop(&mut self) {
         let active = self
             .active
@@ -164,21 +165,24 @@ impl Drop for AgentRuntime {
         }
         let started = Instant::now();
         while active.values().any(|run| !run.worker.is_finished())
-            && started.elapsed() < SHUTDOWN_REPORT_AFTER
+            && started.elapsed() < SHUTDOWN_JOIN_BOUND
         {
             std::thread::sleep(Duration::from_millis(10));
         }
-        let stopping = active
-            .values()
-            .filter(|run| !run.worker.is_finished())
-            .count();
-        if stopping > 0 {
-            eprintln!(
-                "Peer Spec: waiting for {stopping} provider worker(s) to stop before closing local data."
-            );
-        }
+        let mut detached = 0;
         for (_, run) in active.drain() {
-            let _ = run.worker.join();
+            if run.worker.is_finished() {
+                // A worker panic was already contained and recorded by its run; nothing to add.
+                let _ = run.worker.join();
+            } else {
+                detached += 1;
+            }
+        }
+        if detached > 0 {
+            eprintln!(
+                "Peer Spec: {detached} provider worker(s) did not stop within {} s and were detached; local data stays locked until they exit.",
+                SHUTDOWN_JOIN_BOUND.as_secs()
+            );
         }
     }
 }

@@ -10,7 +10,9 @@ pub(crate) fn configure(fixture: &ProposalFixture) {
         .execute(
             "INSERT INTO agent_settings(id,configuration) VALUES(1,?1)",
             [serde_json::to_string(&AgentConfiguration {
-                executable_path: "/missing/peer-spec-action-test-codex".into(),
+                executable_path: crate::test_support::absolute(
+                    "/missing/peer-spec-action-test-codex",
+                ),
                 model: "fixture".into(),
                 reasoning_effort: "high".into(),
                 mcp_servers_enabled: true,

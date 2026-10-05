@@ -136,7 +136,7 @@ mod tests {
         std::fs::remove_dir_all(base).unwrap();
     }
 
-    #[cfg_attr(not(unix), ignore = "temp folder is inside a Git repo here (T1.18)")]
+    #[cfg_attr(not(unix), ignore = "temp folder is inside a Git repo on Windows")]
     #[test]
     fn non_git_project_uses_registered_root_and_independent_folder_uses_itself() {
         let base =

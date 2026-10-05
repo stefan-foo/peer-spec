@@ -1,5 +1,5 @@
 use super::*;
-use std::{path::PathBuf, process::Command};
+use std::path::PathBuf;
 
 /// Disposable real repository; fixtures never modify the developer's checkout or global Git config.
 struct Fixture {
@@ -436,19 +436,8 @@ impl Drop for Fixture {
     }
 }
 fn git(root: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args([
-            "-c",
-            "user.name=Peer Spec",
-            "-c",
-            "user.email=test@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-C",
-        ])
-        .arg(root)
+    let out = crate::test_support::git::command(root)
+        .args(["-c", "core.hooksPath=/dev/null"])
         .args(args)
         .output()
         .unwrap();
@@ -461,7 +450,7 @@ fn git(root: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim_end().into()
 }
 
-#[cfg_attr(not(unix), ignore = "a newline in a folder name is Unix-only (T1.18)")]
+#[cfg_attr(not(unix), ignore = "a newline in a folder name is Unix-only")]
 #[test]
 fn repository_worktrees_keep_distinct_specs_and_history_and_reopen_without_duplicates() {
     let mut f = Fixture::new();
@@ -789,7 +778,7 @@ fn a_worktree_recorded_in_another_spelling_is_matched_by_identity() {
     assert!(!feature.exists());
 }
 
-#[cfg_attr(not(unix), ignore = "temp folder is inside a Git repo here (T1.18)")]
+#[cfg_attr(not(unix), ignore = "temp folder is inside a Git repo on Windows")]
 #[test]
 fn repository_non_git_and_unborn_head_remain_explicit() {
     let f = Fixture::new();
