@@ -41,6 +41,26 @@ fn stale() -> WorkbenchError {
         "Editing activity changed. Refresh and retry the displayed version.".into(),
     )
 }
+/// Advances the specification's queue revision so clients comparing it observe the change.
+fn bump_revision(connection: &rusqlite::Connection, id: &str) -> Result<(), WorkbenchError> {
+    connection.execute(
+        "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1",
+        [id],
+    )?;
+    Ok(())
+}
+/// Pauses the specification's queue with a visible reason and advances its revision.
+fn pause_queue(
+    connection: &rusqlite::Connection,
+    id: &str,
+    reason: &str,
+) -> Result<(), WorkbenchError> {
+    connection.execute(
+        "UPDATE editing_specs SET paused=1,reason=?2,revision=revision+1 WHERE specification_id=?1",
+        params![id, reason],
+    )?;
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests;

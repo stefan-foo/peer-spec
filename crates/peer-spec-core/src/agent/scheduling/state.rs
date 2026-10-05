@@ -225,10 +225,7 @@ pub(crate) fn claim_parallel_dispatch(
     require_available(state, &id)?;
     crate::review::require_no_reservation(&state.store.connection, &id)?;
     db.execute("UPDATE editing_jobs SET mode='ParallelSessions',state='Running',version=version+1 WHERE id=?1", [run_id])?;
-    db.execute(
-        "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1",
-        [&id],
-    )?;
+    bump_revision(db, &id)?;
     db.execute(
         "INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,?3)",
         params![id, run_id, event],
@@ -514,10 +511,7 @@ fn settle_parallel_jobs(store: &Store, specification_id: &str) -> Result<(), Wor
             params![id, encoded(&outcome)?],
         )?;
         if changed != 0 {
-            store.connection.execute(
-                "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1",
-                [specification_id],
-            )?;
+            bump_revision(&store.connection, specification_id)?;
         }
     }
     if let Some(transaction) = transaction {

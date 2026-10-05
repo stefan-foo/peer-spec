@@ -21,6 +21,9 @@ struct InlineProposalSuggestion: View {
     private var isExpanded: Bool {
         userExpansion ?? displayed.map { !$0.transcript.startsCollapsed } ?? proposal.isOutstanding
     }
+    /// Only an outstanding suggestion, or a decided one the person opened, needs the core's presentation. Expanding
+    /// or collapsing an outstanding one does not change this, so it never re-reads the presentation.
+    private var needsPresentation: Bool { proposal.isOutstanding || isExpanded }
     private var title: String { proposal.status == .accepted ? "Applied changes" : "Suggestion" }
     private var offersDecisions: Bool {
         displayed?.transcript.offersInlineDecisions == true && !review.isDeciding && !review.isClosing
@@ -82,13 +85,13 @@ struct InlineProposalSuggestion: View {
         .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 7))
         .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color(nsColor: .separatorColor)))
         .padding(.vertical, 4)
-        .onChange(of: displayed?.transcript.startsCollapsed) { _, collapsed in
-            // Deciding or continuing the discussion collapses the suggestion; the reader may expand it again.
-            if collapsed == true { userExpansion = nil }
+        .onChange(of: displayed?.transcript.startsCollapsed) { previous, collapsed in
+            // Deciding or continuing the discussion collapses the suggestion; the reader may expand it again. The
+            // first read of a decided suggestion the person just expanded is no such change and keeps it open.
+            if previous == false, collapsed == true { userExpansion = nil }
         }
-        .task(id: "\(proposal.proposalId)/\(proposal.status)/\(String(describing: proposal.operationStatus))/\(review.presentationRevision)/\(isExpanded)") {
-            // Only an outstanding suggestion, or a decided one the person opened, needs the core's presentation.
-            guard proposal.isOutstanding || isExpanded else { return }
+        .task(id: "\(proposal.proposalId)/\(proposal.status)/\(String(describing: proposal.operationStatus))/\(review.presentationRevision)/\(needsPresentation)") {
+            guard needsPresentation else { return }
             // A decided version is retained evidence; it needs no second read unless its recorded state changed.
             if let current = loaded, current.isDecided, current.detail.summary.status == proposal.status,
                current.detail.summary.operationStatus == proposal.operationStatus { return }

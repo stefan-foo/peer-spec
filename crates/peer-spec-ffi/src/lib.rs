@@ -175,6 +175,10 @@ pub enum StoreRefusal {
     NeedsFreshStart {
         path: String,
     },
+    /// Other files and no Peer Spec data; never offer Start fresh.
+    NotADataDirectory {
+        path: String,
+    },
     CreatedByNewerVersion {
         path: String,
     },
@@ -197,6 +201,7 @@ impl From<core::StoreRefusal> for StoreRefusal {
             core::StoreRefusal::NetworkFilesystem { path } => Self::NetworkFilesystem { path },
             core::StoreRefusal::CloudProviderRoot { path } => Self::CloudProviderRoot { path },
             core::StoreRefusal::NeedsFreshStart { path } => Self::NeedsFreshStart { path },
+            core::StoreRefusal::NotADataDirectory { path } => Self::NotADataDirectory { path },
             core::StoreRefusal::CreatedByNewerVersion { path } => {
                 Self::CreatedByNewerVersion { path }
             }

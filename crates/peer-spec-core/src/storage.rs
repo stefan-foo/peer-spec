@@ -84,8 +84,11 @@ pub(crate) enum StoreGeneration {
     /// A baseline store. `layout_recorded` is false only when creation stopped after the database
     /// committed and before `objects/LAYOUT` was written, with no objects installed yet.
     Baseline { layout_recorded: bool },
-    /// Anything else: a store from before the baseline, or unknown contents.
+    /// A store from before the baseline: a Peer Spec database with an older schema.
     PreBaseline,
+    /// Not a Peer Spec data directory: other files and no Peer Spec database (or only the
+    /// uninitialized one an interrupted creation leaves). It is never offered for archiving.
+    Unrelated,
     /// A store or object layout written by a newer core.
     Newer,
 }
@@ -93,21 +96,15 @@ pub(crate) enum StoreGeneration {
 /// Classifies a held directory for the version gate. The database is opened read-only without
 /// changing its journal mode; nothing is created or written.
 pub(crate) fn inspect(directory: &Path) -> Result<StoreGeneration, WorkbenchError> {
-    let mut database_present = false;
-    let mut only_creation_entries = true;
-    for entry in std::fs::read_dir(directory)? {
-        let name = entry?.file_name();
-        match name.to_str() {
-            Some(DATABASE_FILE) => database_present = true,
-            Some(name) if is_creation_entry(name) => {}
-            _ => only_creation_entries = false,
-        }
-    }
+    let DirectoryContents {
+        database_present,
+        only_creation_entries,
+    } = DirectoryContents::read(directory)?;
     if !database_present {
         return Ok(if only_creation_entries {
             StoreGeneration::Empty
         } else {
-            StoreGeneration::PreBaseline
+            StoreGeneration::Unrelated
         });
     }
     let inspection = Connection::open_with_flags(
@@ -121,12 +118,15 @@ pub(crate) fn inspect(directory: &Path) -> Result<StoreGeneration, WorkbenchErro
     if version < SCHEMA_VERSION {
         let defined: i64 =
             inspection.query_row("SELECT COUNT(*) FROM sqlite_schema", [], |r| r.get(0))?;
-        // An uninitialized database is what an interrupted baseline creation leaves behind.
-        return Ok(if version == 0 && defined == 0 && only_creation_entries {
-            StoreGeneration::Empty
-        } else {
-            StoreGeneration::PreBaseline
-        });
+        // An uninitialized database is what an interrupted baseline creation leaves behind; among
+        // other files it does not make the directory a store.
+        return Ok(
+            match (version == 0 && defined == 0, only_creation_entries) {
+                (true, true) => StoreGeneration::Empty,
+                (true, false) => StoreGeneration::Unrelated,
+                (false, _) => StoreGeneration::PreBaseline,
+            },
+        );
     }
     let objects = directory.join(OBJECTS_DIRECTORY);
     match std::fs::read_to_string(objects.join(OBJECT_LAYOUT_FILE)) {
@@ -155,6 +155,37 @@ pub(crate) fn inspect(directory: &Path) -> Result<StoreGeneration, WorkbenchErro
             })
         }
         Err(error) => Err(error.into()),
+    }
+}
+
+/// What a directory's entry names say, before any file is opened.
+pub(crate) struct DirectoryContents {
+    /// The directory has a Peer Spec database file.
+    pub database_present: bool,
+    /// Every other entry is one a baseline creation may leave ([`is_creation_entry`]).
+    pub only_creation_entries: bool,
+}
+
+impl DirectoryContents {
+    pub(crate) fn read(directory: &Path) -> std::io::Result<Self> {
+        let mut contents = Self {
+            database_present: false,
+            only_creation_entries: true,
+        };
+        for entry in std::fs::read_dir(directory)? {
+            let name = entry?.file_name();
+            match name.to_str() {
+                Some(DATABASE_FILE) => contents.database_present = true,
+                Some(name) if is_creation_entry(name) => {}
+                _ => contents.only_creation_entries = false,
+            }
+        }
+        Ok(contents)
+    }
+
+    /// Other files without a Peer Spec database: a folder this application does not own.
+    pub(crate) fn is_unrelated(&self) -> bool {
+        !self.database_present && !self.only_creation_entries
     }
 }
 
@@ -232,6 +263,13 @@ impl Store {
             StoreGeneration::Newer => {
                 return Err(WorkbenchError::StoreRefused(
                     StoreRefusal::CreatedByNewerVersion {
+                        path: directory.to_string_lossy().into_owned(),
+                    },
+                ));
+            }
+            StoreGeneration::Unrelated => {
+                return Err(WorkbenchError::StoreRefused(
+                    StoreRefusal::NotADataDirectory {
                         path: directory.to_string_lossy().into_owned(),
                     },
                 ));

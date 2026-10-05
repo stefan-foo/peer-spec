@@ -6,8 +6,8 @@
 //! temporary-files lease, and objects by the object store's sweep fence and grace period. Only
 //! the orphan captured-asset rows, the page reclamation and the log checkpoint are short writer
 //! sections.
-use crate::{Cancellation, CoreState, Workbench, WorkbenchError, agent::AgentRun};
-use rusqlite::{Connection, OptionalExtension};
+use crate::{Cancellation, CoreState, Workbench, WorkbenchError};
+use rusqlite::Connection;
 use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;
@@ -484,13 +484,7 @@ fn removable_run_lease(
 ) -> Result<Option<crate::agent::RunLease>, WorkbenchError> {
     {
         let reads = core.reads()?;
-        let snapshot: Option<String> = reads
-            .query_row("SELECT snapshot FROM agent_runs WHERE id=?1", [id], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        if let Some(snapshot) = snapshot {
-            let run: AgentRun = serde_json::from_str(&snapshot)?;
+        if let Some(run) = crate::agent::load_run(&reads, id)? {
             if run.run_id != id {
                 return Err(WorkbenchError::RecoveryRequired(
                     "Run storage identity differs from its record.".into(),

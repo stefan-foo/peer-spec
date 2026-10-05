@@ -135,13 +135,6 @@ final class ConversationWorkspace: ObservableObject {
         }
     }
 
-    /// Quitting is the only lifecycle path that deliberately stops active providers before draft flushing.
-    func stopActiveAgentRuns() async {
-        for session in sessions.values where session.agent.hasActiveRun {
-            await session.agent.stopAll()
-        }
-    }
-
     func prepareToClose() async -> Bool {
         isClosing = true
         for session in sessions.values { session.beginClosing() }

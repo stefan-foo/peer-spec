@@ -12,6 +12,10 @@
 use super::*;
 use std::collections::HashSet;
 
+/// The SQL form of [`EditingJobState::holds_queue_until_skipped`]; the two lists change together.
+pub(super) const HOLDS_QUEUE_UNTIL_SKIPPED: &str =
+    "state IN('Failed','Rejected','Cancelled','NeedsClarification')";
+
 /// The jobs a person may start now, outside the queue (Run now), and the claim that starts one.
 ///
 /// The job is a waiting Sequential request without a prerequisite whose run has not started,

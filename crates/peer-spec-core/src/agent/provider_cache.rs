@@ -22,9 +22,9 @@
 //! project-level Codex configuration is distinguished by location (edits to a project
 //! configuration file are not detected). The working directory is not part of the digest:
 //! [`ProviderCache::known_models`] answers whether anything is known for the executable and
-//! configuration, which is what the composer needs (it has no turn and counts Settings
-//! discovery). Model and reasoning effort are not part of any key: they are validated against
-//! the cached model list for every turn.
+//! configuration; the composer falls back to it when its specification's directory has no entry
+//! (it has no turn and counts Settings discovery). Model and reasoning effort are not part of any
+//! key: they are validated against the cached model list for every turn.
 //!
 //! Continuity: integration settings are still read on every turn's own transport
 //! (`config/read`, see `opening`), so the effective-settings digest that a continuity boundary

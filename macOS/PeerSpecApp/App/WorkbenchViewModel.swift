@@ -1751,6 +1751,10 @@ final class WorkbenchViewModel: ObservableObject {
                 guard refreshGenerations[projectID] == generation,
                       lifecycle == catalogLifecycle, !Task.isCancelled else { return }
                 await acceptCatalog(snapshot).value
+                // The sidebar read does not carry this task's cancellation; a checkout or newer refresh may have
+                // superseded it meanwhile.
+                guard refreshGenerations[projectID] == generation,
+                      lifecycle == catalogLifecycle, !Task.isCancelled else { return }
                 if let selectedSpecification,
                    selectedSpecification.projectId == projectID {
                     let specificationID = selectedSpecification.id
@@ -1777,6 +1781,7 @@ final class WorkbenchViewModel: ObservableObject {
             }
             guard lifecycle == catalogLifecycle, !Task.isCancelled else { return }
             await acceptCatalog(snapshot).value
+            guard lifecycle == catalogLifecycle, !Task.isCancelled else { return }
             if let specification = selectedSpecification, specification.projectId == nil {
                 await reconcileOpenDocuments(specificationID: specification.id)
             }

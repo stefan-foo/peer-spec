@@ -315,7 +315,8 @@ fn mount_flags(path: &Path) -> std::io::Result<u32> {
     Ok(unsafe { status.assume_init() }.f_flags)
 }
 
-/// Creates the directory with mode 0700 and narrows an existing directory to its owner.
+/// Creates the directory with mode 0700 and narrows an existing directory to its owner, unless it
+/// holds unrelated files: that folder is refused when opened and its permissions stay the owner's.
 fn create_owner_only(path: &Path) -> Result<(), WorkbenchError> {
     DirBuilder::new()
         .recursive(true)
@@ -329,7 +330,11 @@ fn create_owner_only(path: &Path) -> Result<(), WorkbenchError> {
             reason: "it is not a directory".into(),
         }));
     }
-    if metadata.permissions().mode() & 0o077 != 0 {
+    if metadata.permissions().mode() & 0o077 != 0
+        && !super::DirectoryContents::read(path)
+            .map_err(|error| not_writable(path, &error))?
+            .is_unrelated()
+    {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
             .map_err(|error| not_writable(path, &error))?;
     }

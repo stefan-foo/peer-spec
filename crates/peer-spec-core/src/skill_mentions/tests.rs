@@ -20,6 +20,11 @@ fn paths<'a>(ranked: &[&'a AgentSkill]) -> Vec<&'a str> {
 #[test]
 fn encoded_mentions_round_trip_exact_paths_and_ranges() {
     let digest = "a".repeat(64);
+    // A name Markdown reads as emphasis keeps its underscores.
+    for name in ["_draft_", "__strict__", "a_b_c"] {
+        let mention = encode(name, "/p/SKILL.md", &digest).unwrap();
+        assert_eq!(decode(&format!("Use {mention} now")).unwrap()[0].name, name);
+    }
     for path in [
         "/project/.agents/skills/review/SKILL.md",
         "/tmp/a space/#percent%/навигација/SKILL.md",
@@ -49,6 +54,7 @@ fn only_active_markdown_links_decode_and_damaged_selections_are_errors() {
     assert!(decode("[$test](</p/SKILL.md#peer-skill=bad>)").is_err());
     assert!(decode(&format!("[test](</p/SKILL.md{MARKER}{digest}>)")).is_err());
     assert!(decode(&format!("[$test](</p/%ZZ/SKILL.md{MARKER}{digest}>)")).is_err());
+    assert!(decode(&format!("[$test](</p/%+f/SKILL.md{MARKER}{digest}>)")).is_err());
     assert!(decode(&format!("[$test](</p/SKILL.md{MARKER}{}>)", "A".repeat(64))).is_err());
 }
 

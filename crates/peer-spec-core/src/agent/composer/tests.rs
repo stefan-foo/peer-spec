@@ -379,6 +379,34 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
             effort: "high".into()
         })
     );
+
+    // A discovery from the specification's working directory, which its admission validates
+    // against, answers before any other discovery, including one whose directory sorts first.
+    let working_directory = app.working_directory(&fixture.specification_id).unwrap();
+    app.core
+        .provider_cache()
+        .record_discovery(
+            &configuration,
+            std::path::Path::new("/"),
+            &[model("fixture", &["high"])],
+        )
+        .unwrap();
+    app.core
+        .provider_cache()
+        .record_discovery(
+            &configuration,
+            &working_directory,
+            &[model("project-only", &["high"])],
+        )
+        .unwrap();
+    set_composer_preferences(
+        &fixture,
+        r#"{"mode":"ask","model":{"model":"project-only","reasoning_effort":"high"}}"#,
+    );
+    assert_eq!(
+        app.composer_state(conversation).unwrap().send_unavailable,
+        None
+    );
 }
 
 #[test]

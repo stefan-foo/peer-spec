@@ -285,7 +285,8 @@ impl Executor {
     ///
     /// A full lane is retried after each [`ExecutorConfig::retry_backoff`] delay; when every
     /// attempt was refused the result is [`WorkbenchError::NotAdmitted`] and the job did not run.
-    /// A job that was cancelled before it started is not run and resolves to
+    /// A job that was cancelled before it started, including while it waited to be retried, is not
+    /// run and resolves to
     /// [`WorkbenchError::Cancelled`]; a panicking job resolves to
     /// [`WorkbenchError::RecoveryRequired`]. Dropping the returned future before admission
     /// discards the job; after admission it cancels `cancellation`.
@@ -302,6 +303,10 @@ impl Executor {
         let mut job = job;
         let mut backoff = self.retry_backoff.iter();
         loop {
+            // A request cancelled while it waits for a full lane stops retrying; it never ran.
+            if cancellation.is_cancelled() {
+                return Err(Cancellation::cancelled());
+            }
             match self.admission(lane, cancellation.clone(), job).await {
                 AdmissionOutcome::Admitted(running) => return running.await.and_then(|r| r),
                 AdmissionOutcome::Refused(returned) => job = returned,

@@ -98,7 +98,8 @@ fn command_error(status: ExitStatus, stderr: Vec<u8>) -> WorkbenchError {
 pub(super) fn classify(signalled: bool, diagnostics: &str) -> GitFailureKind {
     const AUTHENTICATION: &[&str] = &[
         "authentication failed",
-        "permission denied",
+        "permission denied (publickey",
+        "permission denied, please try again",
         "could not read username",
         "could not read password",
         "terminal prompts disabled",
@@ -110,7 +111,7 @@ pub(super) fn classify(signalled: bool, diagnostics: &str) -> GitFailureKind {
     const NETWORK: &[&str] = &[
         "could not resolve host",
         "could not resolve hostname",
-        "unable to access",
+        "unable to access 'http",
         "failed to connect",
         "couldn't connect",
         "unable to connect",
