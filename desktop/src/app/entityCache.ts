@@ -30,6 +30,11 @@ export const entityKeys = {
   catalog: "catalog",
   document: (specificationId: string, relativePath: string) => `document:${specificationId}:${relativePath}`,
   conversation: (conversationId: string) => `conversation:${conversationId}`,
+  /**
+   * Any discussion changed. A discussion list cannot name the discussions it does not hold yet (a
+   * new one, one that left a filter), so every `ConversationChanged` notice also marks this entry.
+   */
+  conversations: "conversations",
   run: (runId: string) => `run:${runId}`,
   steering: (runId: string) => `steering:${runId}`,
   editing: (specificationId: string) => `editing:${specificationId}`,
@@ -155,6 +160,10 @@ export class EntityCache {
       } else if (effect.kind === "entity") {
         if (this.invalidate(effect.key, effect.version)) {
           invalidated.add(effect.key);
+        }
+        if (typeof notice.kind === "object" && "ConversationChanged" in notice.kind) {
+          // Not versioned: the list is refetched for every discussion change.
+          invalidated.add(entityKeys.conversations);
         }
       }
     }

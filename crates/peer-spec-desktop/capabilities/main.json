@@ -39,6 +39,20 @@
     "allow-create-specification",
     "allow-repair-specification",
     "allow-project-specification-selections",
-    "allow-save-project-specification-selection"
+    "allow-save-project-specification-selection",
+    "allow-discussion-summaries",
+    "allow-conversation-snapshot",
+    "allow-message-page",
+    "allow-read-conversation-anchor",
+    "allow-resolve-rendered-selection",
+    "allow-reattach-discussion",
+    "allow-mark-conversation-read",
+    "allow-rename-conversation",
+    "allow-set-conversation-resolved",
+    "allow-resolve-discussions",
+    "allow-correct-message",
+    "allow-export-discussion",
+    "allow-preview-discussion-deletion",
+    "allow-delete-discussion"
   ]
 }

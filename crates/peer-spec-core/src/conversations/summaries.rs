@@ -31,6 +31,7 @@ pub const DISCUSSION_PAGE_SIZE: usize = 50;
 
 /// Which discussions of a scope a page contains.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DiscussionFilter {
     All,
     /// Not resolved.
@@ -44,6 +45,7 @@ pub enum DiscussionFilter {
 
 /// How discussions are ordered; every order is total and stable across pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DiscussionSort {
     /// Newest committed message first; discussions without messages last.
     LatestActivity,
@@ -54,6 +56,7 @@ pub enum DiscussionSort {
 /// Opaque continuation of a [`DiscussionPage`]. Interfaces store and return it unchanged; it is
 /// only valid with the sort that produced it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DiscussionCursor(String);
 
 impl DiscussionCursor {
@@ -70,6 +73,7 @@ impl DiscussionCursor {
 /// The persisted state a discussion list row shows.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DiscussionSummary {
     pub id: String,
     pub specification_id: String,
@@ -90,6 +94,7 @@ pub struct DiscussionSummary {
 /// One page of discussions in the requested order.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DiscussionPage {
     pub items: Vec<DiscussionSummary>,
     /// Present exactly when `has_more` is true; pass it back to continue.

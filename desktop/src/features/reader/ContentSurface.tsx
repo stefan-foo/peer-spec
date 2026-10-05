@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { InlineNotice } from "../../components";
+import type { RenderedSelection } from "../../generated/bindings";
 import { checkFrameMessage, rendererDocumentUrl } from "../../ipc/content";
 import { useResolvedTheme } from "../../theme/useResolvedTheme";
 import { ContentFrameChannel, type FrameDiagnostic } from "./contentFrame";
@@ -24,6 +25,26 @@ export interface AnchorReveal {
   serial: number;
 }
 
+/**
+ * What a content surface shows of discussions: the markers on the blocks of the shown document,
+ * which discussion is open, a passage to bring into view, and whether blocks offer to start (here:
+ * reattach) a discussion. The markers' placement is the shared renderer's; the app only says
+ * which source span each discussion is on.
+ */
+export interface ContentDiscussions {
+  /** Marker id (a discussion id) to the index of the source span it is on. */
+  markers: Readonly<Record<string, number>>;
+  /** The marker of the open discussion, or `null`. */
+  focused: string | null;
+  /** Bring this discussion's block into view once `path` is shown; `serial` tells repeats apart. */
+  reveal: { id: string; path: string; serial: number } | null;
+  onRevealed: (serial: number) => void;
+  /** The person chose a marker; every discussion id on its block, the chosen one first. */
+  onMarker: (ids: readonly string[]) => void;
+  /** When set, blocks show the control that starts a discussion; the person's choice arrives here. */
+  onStart: ((selection: RenderedSelection) => void) | null;
+}
+
 interface ContentSurfaceProps {
   title: string;
   content: SurfaceContent | null;
@@ -37,7 +58,13 @@ interface ContentSurfaceProps {
   onOpenDocument: (path: string, fragment: string | null) => void;
   /** Gives the find bar this surface's find; `null` when the surface goes away. */
   onFindTarget: (target: FindTarget | null) => void;
+  /** Where a view never read before starts: at its top (documents) or its end (transcripts). */
+  startAt?: "top" | "end";
+  discussions?: ContentDiscussions;
 }
+
+/** Further than any view scrolls; the renderer clamps a saved position to the content. */
+const endOfContent = 1_000_000;
 
 function isFindResult(value: unknown): value is FindResult {
   const result = value as Partial<Record<keyof FindResult, unknown>> | null;
@@ -77,6 +104,8 @@ export function ContentSurface({
   onRevealed,
   onOpenDocument,
   onFindTarget,
+  startAt = "top",
+  discussions,
 }: ContentSurfaceProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const channelRef = useRef<ContentFrameChannel | null>(null);
@@ -86,14 +115,16 @@ export function ContentSurface({
   const [diagramReport, setDiagramReport] = useState<DiagramReport | null>(null);
   const theme = useResolvedTheme();
   // What the frame's messages need, without recreating the channel when it changes.
-  const latest = useRef({ positions, onOpenDocument });
+  const latest = useRef({ positions, onOpenDocument, discussions });
   useEffect(() => {
-    latest.current = { positions, onOpenDocument };
+    latest.current = { positions, onOpenDocument, discussions };
   });
   // The document each renderer generation showed, to attribute its scroll reports.
   const generationDocuments = useRef(new Map<string, DocumentKey>());
 
   const renderedRef = useRef<DocumentKey | null>(null);
+  // The markers the shown render holds, so an unchanged set is not sent again.
+  const appliedMarkers = useRef("{}");
   const report = useCallback((diagnostic: FrameDiagnostic) => {
     setDiagnostics((shown) => [...shown, diagnostic].slice(-shownDiagnostics));
   }, []);
@@ -112,6 +143,30 @@ export function ContentSurface({
             const fragment = payloadField(payload, "fragment");
             if (typeof path === "string") {
               latest.current.onOpenDocument(path, typeof fragment === "string" ? fragment : null);
+            }
+          } else if (name === "discussionMarker") {
+            const ids = payloadField(payload, "markerIDs");
+            if (Array.isArray(ids) && ids.every((id): id is string => typeof id === "string")) {
+              latest.current.discussions?.onMarker(ids);
+            }
+          } else if (name === "startDiscussion") {
+            const selection = payloadField(payload, "selection");
+            const start = payloadField(selection, "startSpan");
+            const startOffset = payloadField(selection, "startOffset");
+            const end = payloadField(selection, "endSpan");
+            const endOffset = payloadField(selection, "endOffset");
+            if (
+              typeof start === "number" &&
+              typeof startOffset === "number" &&
+              typeof end === "number" &&
+              typeof endOffset === "number"
+            ) {
+              latest.current.discussions?.onStart?.({
+                start_span: start,
+                start_offset: startOffset,
+                end_span: end,
+                end_offset: endOffset,
+              });
             }
           } else if (name === "diagramViewports") {
             setDiagramReport(parseDiagramReport(payload));
@@ -175,13 +230,17 @@ export function ContentSurface({
       await channel.call("render", {
         markup: content.markup,
         generationID: generation,
-        discussionMarkers: {},
+        discussionMarkers: latest.current.discussions?.markers ?? {},
         preservePosition: sameDocument,
-        // A document never read before starts at its top, not where the previous one was scrolled to.
-        savedPosition: sameDocument ? null : (positions.get(content.document, "read") ?? { x: 0, y: 0 }),
+        // A view never read before starts at its top (or its end), not where the previous one was
+        // scrolled to.
+        savedPosition: sameDocument
+          ? null
+          : (positions.get(content.document, "read") ?? { x: 0, y: startAt === "end" ? endOfContent : 0 }),
       });
       if (channel.generation === generation) {
         renderedRef.current = content.document;
+        appliedMarkers.current = JSON.stringify(latest.current.discussions?.markers ?? {});
         setRendered(content.document);
       }
     };
@@ -190,7 +249,7 @@ export function ContentSurface({
         report({ kind: "failed", message: `The document could not be rendered: ${String(error)}` });
       }
     });
-  }, [ready, content, positions, report]);
+  }, [ready, content, positions, startAt, report]);
 
   // A link's heading, once the linked document is on screen.
   useEffect(() => {
@@ -214,6 +273,76 @@ export function ContentSurface({
       },
     );
   }, [ready, rendered, content, reveal, onRevealed, report]);
+
+  // Markers that changed without a new render (a discussion changed, an anchor moved).
+  const markers = discussions?.markers;
+  useEffect(() => {
+    const channel = channelRef.current;
+    if (!ready || channel === null || rendered === null || markers === undefined) return;
+    const serialized = JSON.stringify(markers);
+    if (serialized === appliedMarkers.current) return;
+    appliedMarkers.current = serialized;
+    channel
+      .call("setDiscussionMarkers", { markers, generationID: channel.generation })
+      .catch((error: unknown) => {
+        report({ kind: "failed", message: `The discussion markers could not be shown: ${String(error)}` });
+      });
+  }, [ready, rendered, markers, report]);
+
+  const focused = discussions?.focused ?? null;
+  useEffect(() => {
+    const channel = channelRef.current;
+    if (!ready || channel === null || rendered === null) return;
+    channel.call("setFocusedDiscussion", { markerID: focused }).catch(() => undefined);
+  }, [ready, rendered, focused, markers]);
+
+  // A request to bring a discussion's block into view, once its document is shown with the marker.
+  const discussionReveal = discussions?.reveal ?? null;
+  const onMarkerRevealed = discussions?.onRevealed;
+  useEffect(() => {
+    const channel = channelRef.current;
+    if (
+      !ready ||
+      channel === null ||
+      discussionReveal === null ||
+      onMarkerRevealed === undefined ||
+      rendered?.path !== discussionReveal.path ||
+      content?.document.path !== discussionReveal.path
+    ) {
+      return;
+    }
+    if (markers?.[discussionReveal.id] === undefined) {
+      // Not on this revision of the document any more; there is nothing to bring into view.
+      onMarkerRevealed(discussionReveal.serial);
+      return;
+    }
+    channel
+      .call("focusDiscussion", {
+        markerID: discussionReveal.id,
+        generationID: channel.generation,
+        reveal: true,
+        reserveScrollSpace: false,
+      })
+      .then(
+        () => {
+          onMarkerRevealed(discussionReveal.serial);
+        },
+        (error: unknown) => {
+          report({ kind: "failed", message: `The discussion could not be shown: ${String(error)}` });
+          onMarkerRevealed(discussionReveal.serial);
+        },
+      );
+  }, [ready, rendered, content, discussionReveal, markers, onMarkerRevealed, report]);
+
+  // The control that starts a discussion on a block, offered only while the app asks for one.
+  const creating = discussions?.onStart != null;
+  useEffect(() => {
+    const channel = channelRef.current;
+    if (!ready || channel === null || rendered === null) return;
+    channel
+      .call("setDiscussionCreationEnabled", { enabled: creating, generationID: channel.generation })
+      .catch(() => undefined);
+  }, [ready, rendered, creating]);
 
   // The find bar's view of this surface.
   useEffect(() => {
