@@ -291,6 +291,7 @@ The other findings can be carried as recorded follow-ups once their decisions ar
 - **Evidence:** installing an update quits the app (§9.3), but no section routes it through `prepare_shutdown` (active turns, queued jobs, Git and source operations, drafts; SPEC-007 §5.3).
 - **Failure scenario:** an update kills a running turn or a journaled application step. It recovers safely but surprises the user, and queued work pauses with no warning.
 - **Resolution direction:** install updates only after the quit flow (T3.5, T5.4).
+- **Moved 2026-10-06 (D40):** the update half moved to [SPEC-013](../SPEC-013-desktop-updater/requirements.md) (REQ-075.1, SCN-264). The quit flow itself stays T3.5.
 
 ### DR-22 — A single instance per app breaks separate data directories
 
@@ -344,6 +345,7 @@ The other findings can be carried as recorded follow-ups once their decisions ar
 - **Evidence:** design §9.3 rests update integrity on TLS and the artifact signature, and states that the manifest is unsigned. The Tauri updater refuses downgrades by comparing the *manifest's* version. Unless `requireSignedVersion` is enabled (default off), the version inside the artifact's signature is not checked against the manifest (external, updater source).
 - **Failure scenario:** whoever controls the release origin or its TLS, for example through a compromised GitHub account, serves an old, validly signed build labelled with a higher version. Pilots then roll back to a release with known vulnerabilities.
 - **Resolution direction:** enable `requireSignedVersion`, keep `allowDowngrades` off, and test a mismatched manifest (T5.4).
+- **Moved 2026-10-06 (D40):** to [SPEC-013](../SPEC-013-desktop-updater/requirements.md) (REQ-075.2, SCN-263).
 
 ## Minor findings (recorded follow-ups)
 
