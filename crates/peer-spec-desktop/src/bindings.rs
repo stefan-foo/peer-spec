@@ -22,7 +22,8 @@ use peer_spec_core::storage_maintenance::{
 };
 use peer_spec_core::{
     AddProjectResult, CatalogPresentation, CatalogSnapshot, CatalogSort, CatalogVisibility,
-    CreationPlan, DocumentEntry, DocumentInventory, DocumentSnapshot, ProjectTrust, WorkbenchFailure,
+    CreationPlan, DocumentEntry, DocumentInventory, DocumentSnapshot, ProjectTrust,
+    WorkbenchFailure,
 };
 use specta::Type;
 use specta::Types;
