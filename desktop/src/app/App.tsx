@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { Icon, SplitView } from "../components";
+import { Icon, IconButton, SplitView } from "../components";
 import { ProjectSidebar, type SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
 import { ReaderControlsProvider, type ReaderDocument } from "../features/reader/ReaderControls";
@@ -94,20 +94,18 @@ export function App() {
                       selection={selection}
                       onSelectionChange={setSelection}
                       onSelectedEntryChange={setSelectedEntry}
+                      footerLeading={
+                        // macOS opens Settings from the app menu.
+                        currentPlatform === "macos" ? undefined : (
+                          <IconButton
+                            label="Settings"
+                            shortcut={commandShortcutLabel("open_settings")}
+                            icon={<Icon name="settings" />}
+                            onClick={openSettings}
+                          />
+                        )
+                      }
                     />
-                    {currentPlatform !== "macos" && (
-                      <div className="sidebar-settings">
-                        <button
-                          type="button"
-                          className="sidebar-settings-button"
-                          title={`Settings (${commandShortcutLabel("open_settings")})`}
-                          onClick={openSettings}
-                        >
-                          <Icon name="settings" size={14} />
-                          <span>Settings</span>
-                        </button>
-                      </div>
-                    )}
                   </div>
                 ),
               },

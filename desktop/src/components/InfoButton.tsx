@@ -5,17 +5,17 @@ import {
   useCallback,
   useEffect,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 
+import { useAnchoredOverlay } from "./anchoredOverlay";
 import { Icon } from "./icons/Icon";
 
 import "./InfoButton.css";
 
 const closeDelayMilliseconds = 150;
-const viewportMargin = 8;
+const popoverGap = 6;
 
 /** Props of {@link InfoButton}. */
 export interface InfoButtonProps {
@@ -38,6 +38,7 @@ export function InfoButton({ title, details }: InfoButtonProps): ReactElement {
   const pinned = useRef(false);
   const closeTimer = useRef<number | undefined>(undefined);
   const wrapperRef = useRef<HTMLSpanElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLSpanElement>(null);
   const popoverId = useId();
   const descriptionId = useId();
@@ -68,24 +69,7 @@ export function InfoButton({ title, details }: InfoButtonProps): ReactElement {
     };
   }, [open, close]);
 
-  // Keep the popover inside the window: flip above when there is no room below, and slide
-  // horizontally.
-  useLayoutEffect(() => {
-    const popover = popoverRef.current;
-    if (!open || popover === null) return;
-    popover.dataset["placement"] = "bottom";
-    popover.style.removeProperty("--ps-popover-shift");
-    const rect = popover.getBoundingClientRect();
-    if (rect.bottom > window.innerHeight - viewportMargin) popover.dataset["placement"] = "top";
-    if (rect.left < viewportMargin) {
-      popover.style.setProperty("--ps-popover-shift", `${String(viewportMargin - rect.left)}px`);
-    } else if (rect.right > window.innerWidth - viewportMargin) {
-      popover.style.setProperty(
-        "--ps-popover-shift",
-        `${String(window.innerWidth - viewportMargin - rect.right)}px`,
-      );
-    }
-  }, [open]);
+  useAnchoredOverlay(open, popoverRef, buttonRef, "center", popoverGap);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLSpanElement>): void => {
     if (event.key === "Escape" && open) {
@@ -116,6 +100,7 @@ export function InfoButton({ title, details }: InfoButtonProps): ReactElement {
       onBlur={handleBlur}
     >
       <button
+        ref={buttonRef}
         type="button"
         className="ps-info-button"
         aria-label={title}
