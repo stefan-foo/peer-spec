@@ -8,12 +8,18 @@
 //! cached provider discovery, so every interface gets the same answer and only maps the typed
 //! [`SendUnavailableReason`] to text.
 //!
+//! **Two targets.** A posted discussion is read with [`Workbench::composer_state`]; an unposted
+//! chat is read with [`Workbench::composer_state_for_draft`], which applies the same rules to the
+//! draft's specification and saved composer mode (an unposted chat has no waiting request and no
+//! turn in progress). A reply draft of a posted discussion answers as its discussion.
+//!
 //! **No process starts.** Provider readiness comes from the discovery cache
-//! ([`ProviderCache::advertised_models`](super::provider_cache::ProviderCache::advertised_models)):
-//! when no discovery for the configured executable and the specification's working directory is
-//! cached, the reason is [`SendUnavailableReason::ModelsNotDiscovered`] and the interface asks
-//! for an explicit discovery (`discover_agent`). Whether a discovery is running or Settings are
-//! being saved is interface state the core does not know; the interface shows those itself.
+//! ([`ProviderCache::known_models`](super::provider_cache::ProviderCache::known_models)): the
+//! entry for the current executable and configuration counts wherever it was discovered, Settings
+//! discovery included. When none is cached the model cannot be judged here, so there is no
+//! provider-model reason and the admission, which validates against a discovery it runs itself,
+//! decides. Whether a discovery is running or Settings are being saved is interface state the
+//! core does not know; the interface shows those itself.
 //!
 //! **Advice, not authority.** The admission validates the same choice again
 //! ([`choice`](super::choice)) and the editing admission refuses a pending mode change
@@ -21,7 +27,6 @@
 //! the matching typed error, never the other way round.
 use super::{
     AgentConfiguration, AgentModel, choice, persistence, policy,
-    repository::RepositoryContext,
     scheduling::{EditingMode, options_at},
 };
 use crate::{
@@ -56,8 +61,6 @@ pub enum SendUnavailableReason {
     ProviderNotConfigured,
     /// The configured executable cannot be used (it is missing, not absolute or unsupported here).
     ProviderUnavailable { detail: String },
-    /// No model discovery is cached for the configured executable; run discovery.
-    ModelsNotDiscovered,
     /// The selection names no model.
     ModelMissing,
     /// The selected model is not among the models the provider advertises.
@@ -94,8 +97,9 @@ pub struct ComposerState {
 pub(super) enum Readiness {
     /// The executable cannot be used.
     Unavailable(String),
-    /// The executable is usable but no discovery for it is cached.
-    NotDiscovered,
+    /// The executable is usable but no discovery for it is cached: the models are not known, so
+    /// only the selection itself can be judged.
+    Undiscovered,
     Discovered(Vec<AgentModel>),
 }
 
@@ -188,12 +192,13 @@ fn provider_reason(
                 detail: detail.clone(),
             });
         }
-        Readiness::NotDiscovered => return Some(SendUnavailableReason::ModelsNotDiscovered),
-        Readiness::Discovered(models) => models,
+        Readiness::Undiscovered => None,
+        Readiness::Discovered(models) => Some(models),
     };
     if selection.model.is_empty() {
         return Some(SendUnavailableReason::ModelMissing);
     }
+    let models = models?;
     let Some(model) = models.iter().find(|model| model.id == selection.model) else {
         return Some(SendUnavailableReason::ModelNotAdvertised {
             model: selection.model.clone(),
@@ -213,7 +218,6 @@ fn provider_reason(
 
 /// The rows the composer rules read, in one consistent read.
 struct Rows {
-    specification_id: String,
     preferences: ComposerPreferences,
     selected_mode: EditingMode,
     effective_mode: EditingMode,
@@ -222,18 +226,12 @@ struct Rows {
     has_active_personal_run: bool,
 }
 
-fn read_rows(connection: &Connection, conversation_id: &str) -> Result<Rows, WorkbenchError> {
+/// Reads a posted discussion's rows.
+fn read_conversation_rows(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<Rows, WorkbenchError> {
     let conversation = crate::conversations::required_conversation(connection, conversation_id)?;
-    let specification_id = conversation.specification_id;
-    let (selected, effective): (String, String) = connection.query_row(
-        "SELECT selected_mode,effective_mode FROM editing_specs WHERE specification_id=?1",
-        [&specification_id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    let decode = |value: String| -> Result<EditingMode, WorkbenchError> {
-        Ok(serde_json::from_value(serde_json::Value::String(value))?)
-    };
-    let options = options_at(connection, Some(&specification_id))?.0;
     let waiting_job_id = connection
         .query_row(
             "SELECT id FROM editing_jobs WHERE conversation_id=?1 AND state='Queued'
@@ -243,17 +241,40 @@ fn read_rows(connection: &Connection, conversation_id: &str) -> Result<Rows, Wor
         )
         .optional()?;
     let (active_run_id, _) = super::personal_run_ids(connection, conversation_id)?;
+    read_rows(
+        connection,
+        &conversation.specification_id,
+        crate::conversations::preferences::for_conversation(connection, conversation_id)?,
+        waiting_job_id,
+        active_run_id.is_some(),
+    )
+}
+
+/// The rows shared by both targets: the specification's editing state around the given
+/// discussion-specific facts.
+fn read_rows(
+    connection: &Connection,
+    specification_id: &str,
+    preferences: ComposerPreferences,
+    waiting_job_id: Option<String>,
+    has_active_personal_run: bool,
+) -> Result<Rows, WorkbenchError> {
+    let (selected, effective): (String, String) = connection.query_row(
+        "SELECT selected_mode,effective_mode FROM editing_specs WHERE specification_id=?1",
+        [specification_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let decode = |value: String| -> Result<EditingMode, WorkbenchError> {
+        Ok(serde_json::from_value(serde_json::Value::String(value))?)
+    };
+    let options = options_at(connection, Some(specification_id))?.0;
     Ok(Rows {
-        specification_id,
-        preferences: crate::conversations::preferences::for_conversation(
-            connection,
-            conversation_id,
-        )?,
+        preferences,
         selected_mode: decode(selected)?,
         effective_mode: decode(effective)?,
         worker_override: options.worker_model.zip(options.worker_reasoning),
         waiting_job_id,
-        has_active_personal_run: active_run_id.is_some(),
+        has_active_personal_run,
     })
 }
 
@@ -268,14 +289,54 @@ impl Workbench {
     /// # Errors
     ///
     /// [`WorkbenchError::InvalidInput`] for an unknown conversation, and the errors of reading
-    /// the saved provider settings or resolving the specification's working directory.
+    /// the saved provider settings.
     pub fn composer_state(&self, conversation_id: &str) -> Result<ComposerState, WorkbenchError> {
         let rows = {
             let reads = self.core.reads()?;
             let transaction = reads.unchecked_transaction()?;
-            read_rows(&transaction, conversation_id)?
+            read_conversation_rows(&transaction, conversation_id)?
         };
-        let provider = self.provider_facts(&rows.specification_id)?;
+        self.compose_rows(rows)
+    }
+
+    /// Reads the composer of an unposted chat draft, with the same rules as
+    /// [`Self::composer_state`]: the draft's saved composer mode and choice, and its
+    /// specification's editing state and provider readiness. An unposted chat has no waiting
+    /// request and no turn in progress. A reply draft of a posted discussion answers as that
+    /// discussion.
+    ///
+    /// Reads the draft (which may live only in the writer's transient state, so this takes the
+    /// writer briefly), then the read pool, the saved provider settings and the discovery cache.
+    /// It never starts a provider process or a discovery and never writes.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkbenchError::InvalidInput`] for an unknown or deleted draft, and the errors of reading
+    /// the saved provider settings.
+    pub fn composer_state_for_draft(
+        &self,
+        draft_id: &str,
+    ) -> Result<ComposerState, WorkbenchError> {
+        let draft = self.read_draft(draft_id)?;
+        if let Some(conversation_id) = &draft.conversation_id {
+            return self.composer_state(conversation_id);
+        }
+        let rows = {
+            let reads = self.core.reads()?;
+            let transaction = reads.unchecked_transaction()?;
+            read_rows(
+                &transaction,
+                &draft.specification_id,
+                draft.composer_preferences,
+                None,
+                false,
+            )?
+        };
+        self.compose_rows(rows)
+    }
+
+    fn compose_rows(&self, rows: Rows) -> Result<ComposerState, WorkbenchError> {
+        let provider = self.provider_facts()?;
         Ok(compose(&ComposerFacts {
             preferences: rows.preferences,
             selected_mode: rows.selected_mode,
@@ -287,9 +348,8 @@ impl Workbench {
         }))
     }
 
-    /// The saved provider settings and what the discovery cache knows of the configured provider
-    /// for a specification's working directory.
-    fn provider_facts(&self, specification_id: &str) -> Result<Provider, WorkbenchError> {
+    /// The saved provider settings and what the discovery cache knows of the configured provider.
+    fn provider_facts(&self) -> Result<Provider, WorkbenchError> {
         let Some(configuration) =
             persistence::configuration_at(self.core.directory(), || self.core.reads())?
         else {
@@ -298,36 +358,15 @@ impl Workbench {
         let readiness = match policy::verify_binary(Path::new(&configuration.executable_path)) {
             Err(WorkbenchError::Unavailable(detail)) => Readiness::Unavailable(detail),
             Err(error) => return Err(error),
-            Ok(()) => {
-                let working_directory = self.working_directory(specification_id)?;
-                match self
-                    .core
-                    .provider_cache()
-                    .advertised_models(&configuration, &working_directory)
-                {
-                    Some(models) => Readiness::Discovered(models),
-                    None => Readiness::NotDiscovered,
-                }
-            }
+            Ok(()) => match self.core.provider_cache().known_models(&configuration) {
+                Some(models) => Readiness::Discovered(models),
+                None => Readiness::Undiscovered,
+            },
         };
         Ok(Provider::Configured {
             configuration,
             readiness,
         })
-    }
-
-    /// The provider working directory of a specification: its canonical folder, resolved the way
-    /// an admission resolves it.
-    fn working_directory(
-        &self,
-        specification_id: &str,
-    ) -> Result<std::path::PathBuf, WorkbenchError> {
-        let project = {
-            let reads = self.core.reads()?;
-            RepositoryContext::registered_project(&reads, specification_id)?
-        };
-        let path = crate::specification(&self.core.catalog(), specification_id)?.path;
-        Ok(RepositoryContext::resolve(project, Path::new(&path))?.working_directory)
     }
 }
 

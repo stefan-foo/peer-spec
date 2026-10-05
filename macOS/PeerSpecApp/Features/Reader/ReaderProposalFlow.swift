@@ -70,8 +70,10 @@ final class ReaderProposalFlow {
 
     private func refresh() {
         guard let snapshot else { return }
+        // Only an outstanding suggestion is placed in the document, so a decided one is never read.
         let candidates = sessions.compactMap { session -> (ConversationSession, ProposalSummary)? in
-            session.review.latestProposal.map { (session, $0) }
+            guard let latest = session.review.latestProposal, latest.isOutstanding else { return nil }
+            return (session, latest)
         }
         // The review session advances `presentationRevision` whenever the core may place or decide differently.
         let key = candidates.map {
@@ -105,7 +107,7 @@ final class ReaderProposalFlow {
                                 diagnostic: "The displayed document is out of date. Reload it to place this suggestion inline."))
                         }
                     case let .unplaced(reason):
-                        // A decided suggestion is not placed; the discussion's own row still shows it.
+                        // A suggestion decided since the list was read is not placed; the discussion's own row shows it.
                         if case .notOutstanding = reason { continue }
                         loaded.append(entry(passages: [], diagnostic: reason.explanation))
                     }

@@ -135,6 +135,12 @@ fn the_transcript_places_a_suggestion_after_its_answer_or_its_run() {
         transcript_placement(&unanswered, false).after_message_id,
         "run"
     );
+    // The list rows carry the same key without a presentation read.
+    assert_eq!(placement_message_id(&unanswered), "run");
+    assert_eq!(
+        placement_message_id(&summary(ProposalStatus::Pending, None)),
+        placed.after_message_id
+    );
 }
 
 #[test]

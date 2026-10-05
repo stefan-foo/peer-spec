@@ -121,8 +121,8 @@ final class ConversationSession: ObservableObject, Identifiable {
     @Published private(set) var hasNextPage = false
     /// The message the core currently lets a person correct, from the conversation snapshot read with the page.
     @Published private(set) var editableMessageID: String?
-    /// The core's answer about this discussion's composer. Absent for an unposted discussion, which has no
-    /// conversation to ask about, and until the first read; the admission then decides.
+    /// The core's answer about this discussion's composer, read for the posted discussion or, before the first
+    /// post, for its draft. Absent until the first read; the admission then decides.
     @Published private(set) var composerState: ComposerState?
     /// The composer choices `composerState` was read for, so a state read before a later choice was saved is
     /// never taken for the answer to the choices now shown.
@@ -430,20 +430,29 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
     }
 
-    /// Reads the core's composer answer for this posted discussion: the persisted mode and choices, the
-    /// specification's editing state and the cached provider discovery. It starts no provider process. The
-    /// answer is read for the choices already saved, so `currentComposerState` can tell when it is outdated.
+    /// Reads the core's composer answer for this discussion, or for its draft until the first post: the
+    /// persisted mode and choices, the specification's editing state and the cached provider discovery. It starts
+    /// no provider process. The answer is read for the choices already saved, so `currentComposerState` can tell
+    /// when it is outdated.
     func refreshComposerState() async {
-        guard !isDeleted, !isClosing, let conversationID = saved.conversationId else { return }
+        guard !isDeleted, !isClosing else { return }
+        let conversationID = saved.conversationId
+        let draftID = id
         let choices = savedComposerPreferences
         do {
-            let state = try await workbench.composerState(conversationId: conversationID)
+            let state: ComposerState
+            if let conversationID {
+                state = try await workbench.composerState(conversationId: conversationID)
+            } else {
+                state = try await workbench.composerStateForDraft(draftId: draftID)
+            }
             guard !isDeleted, saved.conversationId == conversationID else { return }
             composerState = state
             composerStateChoices = choices
             composerStateFailure = nil
         } catch {
-            guard !isDeleted, !WorkbenchErrorPresentation.isCancellation(error) else { return }
+            guard !isDeleted, saved.conversationId == conversationID,
+                  !WorkbenchErrorPresentation.isCancellation(error) else { return }
             composerState = nil
             composerStateFailure = "Send availability could not be read: \(WorkbenchErrorPresentation.describe(error))"
         }
@@ -492,12 +501,14 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
 
     /// Whether nothing this object does and nothing the core advises holds a send back. The admission validates
-    /// the provider choice and the editing state again, so this is advice that avoids a refused send. An unposted
-    /// discussion has no conversation to ask the core about, so only its own transient work holds it back.
+    /// the provider choice and the editing state again, so this is advice that avoids a refused send. The core
+    /// answers for an unposted discussion through its draft, so the same notices apply before the first post.
+    /// While no answer matches the choices shown (a choice was just made, so the answer is being read again), a
+    /// posted discussion waits for it; an unposted one may still send, because the first post is also the
+    /// admission, which refuses what the core would have advised against.
     private var canSendAsAdvised: Bool {
         guard agentSettings.sendBlockedReason == nil else { return false }
-        guard saved.conversationId != nil else { return true }
-        return currentComposerState.map { $0.sendUnavailable?.blockingMessage == nil } ?? false
+        return currentComposerState.map { $0.sendUnavailable == nil } ?? (saved.conversationId == nil)
     }
 
     /// Required decisions stay visible beside a nonempty draft or an explicitly selected posted input.
@@ -508,7 +519,6 @@ final class ConversationSession: ObservableObject, Identifiable {
         if composerMode == .proposeChanges, editingActivity.snapshot == nil {
             return editingActivity.failure ?? "Loading editing settings…"
         }
-        guard saved.conversationId != nil else { return nil }
         guard let state = currentComposerState else { return composerStateFailure }
         return state.sendUnavailable?.blockingMessage
     }
@@ -1450,19 +1460,14 @@ extension MessageActor {
 }
 
 extension SendUnavailableReason {
-    /// Sentence-case text for the core's typed reason, or nil when the composer does not hold a send back for it.
-    /// A model list the core has not cached for the specification's folder is advice only: the admission
-    /// validates the choice against the models its own turn discovers, and the Refresh models action discovers
-    /// outside any specification folder, so it can never make the core's cache answer. Every other reason is the
-    /// admission's own refusal in advance, and each names what resolves it.
-    var blockingMessage: String? {
+    /// Sentence-case text for the core's typed reason. Each reason is the admission's own refusal in advance and
+    /// names what resolves it; a model list the core has not cached is no reason (the admission discovers its own).
+    var blockingMessage: String {
         switch self {
         case .providerNotConfigured:
             "Codex is not set up. Configure it in Settings before sending."
         case let .providerUnavailable(detail):
             "Codex is unavailable: \(detail)"
-        case .modelsNotDiscovered:
-            nil
         case .modelMissing:
             "Choose a model before sending."
         case .modelNotAdvertised:

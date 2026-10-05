@@ -116,6 +116,16 @@ pub struct ProposalTranscriptPlacement {
     pub offers_inline_decisions: bool,
 }
 
+/// The message a suggestion follows in its discussion: the answer the run committed, else the last
+/// message at publication, else the run identity. Stored rows alone decide it, so list rows carry
+/// it without a presentation read.
+pub fn placement_message_id(summary: &ProposalSummary) -> &str {
+    summary
+        .after_message_id
+        .as_deref()
+        .unwrap_or(&summary.run_id)
+}
+
 /// Places a suggestion in the transcript.
 pub fn transcript_placement(
     summary: &ProposalSummary,
@@ -123,10 +133,7 @@ pub fn transcript_placement(
 ) -> ProposalTranscriptPlacement {
     let outstanding = is_outstanding(summary.status);
     ProposalTranscriptPlacement {
-        after_message_id: summary
-            .after_message_id
-            .clone()
-            .unwrap_or_else(|| summary.run_id.clone()),
+        after_message_id: placement_message_id(summary).to_owned(),
         has_following_person_message,
         starts_collapsed: !outstanding || has_following_person_message,
         offers_inline_decisions: outstanding
@@ -361,10 +368,7 @@ impl Workbench {
         let summary = &detail.summary;
         let has_following_person_message = {
             let reads = self.core.reads()?;
-            let placement_message = summary
-                .after_message_id
-                .as_deref()
-                .unwrap_or(&summary.run_id);
+            let placement_message = placement_message_id(summary);
             crate::conversations::has_following_person_message(
                 &reads,
                 &summary.conversation_id,
