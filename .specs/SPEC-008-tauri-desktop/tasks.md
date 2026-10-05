@@ -316,6 +316,14 @@
 ### T1.8 Windows platform module: identity, traversal and names
 
 - [ ] Implemented
+- Status 2026-10-05 (merge `3d76e2c` of `9322288` and `1201baa`): partial.
+  - Done: the `windows-v1` identity (`FILE_ID_INFO`), admission of local NTFS and ReFS, handle-relative opens through `NtCreateFile` with `RootDirectory` and `FILE_OPEN_REPARSE_POINT`, the reparse policy and the name rules.
+  - Missing:
+    - Read-only access for unadmitted volumes; they are refused, as on macOS, because the domain has no read-only source mode yet.
+    - Short-name aliases.
+    - Case collisions decided by directory case sensitivity.
+    - Skipping names with unpaired surrogates with a warning; they still error.
+    - Cloud no-recall opens: `FILE_OPEN_NO_RECALL` returned "invalid parameter" on NTFS here, so T1.12 needs a design.
 - [ ] Verified on Windows
 - Objective: `platform/windows.rs` (`windows-sys`, G4) provides:
   - the `windows-v1` identity from the opened handle (`FileIdInfo`: 128-bit file ID and volume serial; DR-14);
@@ -331,6 +339,16 @@
 ### T1.9 Windows platform module: writes, durability and permissions
 
 - [ ] Implemented
+- Status 2026-10-05 (merge `3d76e2c` of `9322288` and `1201baa`): mostly done.
+  - Done:
+    - Owner-only access as a protected single-user DACL.
+    - Directory delete that ignores the read-only attribute.
+    - No-replace rename through `NtSetInformationFile`.
+    - Short retries on sharing violations for opens and renames.
+    - Directory sync as a documented no-op.
+  - Open:
+    - `exchange` returns Unavailable, so applying a proposal settles as Failed with no file changed; it belongs to T1.10.
+    - The DR-12 retries do not cover `settings.rs` `std::fs::rename`.
 - [ ] Verified on Windows
 - Objective:
   - exclusive create;
@@ -411,6 +429,7 @@
 ### T1.15 Leases on Windows and Linux
 
 - [ ] Implemented
+- Status 2026-10-05 (merge `3d76e2c` of `9322288` and `1201baa`): the lock primitive is std `try_lock` (`LockFileEx` on Windows, `flock` on macOS) in place of `unix/lock.rs`. SCN-251 is not tested.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - Objective: `RunLease` (keyed by run, specification queue and job) and `TemporaryFilesLease` (shared and exclusive) go through one `platform` lock API, which the data-directory lock joins (DR-26).
@@ -435,6 +454,7 @@
 ### T1.17 Provider and Git process ownership
 
 - [ ] Implemented
+- Status 2026-10-05 (merge `3d76e2c` of `9322288` and `1201baa`): partial. A platform `ProcessTree` replaces the process-group functions. On Windows each child is created suspended, assigned to a kill-on-close Job object, then resumed. Git, schema generation and the provider transport spawn through it. Writer-thread and join deadlines are not done.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -449,6 +469,12 @@
 ### T1.18 Portable fake provider and portable tests
 
 - [ ] Implemented
+- Status 2026-10-05 (merge `3d76e2c` of `9322288` and `1201baa`): partial.
+  - Done: the core builds and its tests run on Windows. Fixtures use `AccessMode`, so the `src/` boundary allowlist is empty.
+  - Windows test results: 356 unit tests pass, 1 fails and 119 are ignored; 63 integration tests pass and 10 are ignored.
+  - The one failure is `change_feed::tests::versioned_notices_skip_versions_already_published` (expects 4 publishes, gets 5). It is pure in-memory logic, so it probably fails on macOS too; to be checked.
+  - Ignored tests carry a one-line gate naming their task: T1.10, T1.18 (fake provider), T1.19, T1.4/T1.5, T1.14 and T1.23. The boundary check counts these gates (114).
+  - The portable fake provider is not done.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -658,6 +684,16 @@
 ### T2.1 Host crate and interface scaffolding
 
 - [ ] Implemented
+- Status 2026-10-05: implemented on Tauri 3 (D29).
+  - Commits: `461d4a9` (interface), `0462bea` (MPL policy), `e82ed88` (`tools/cef-fetch`), `6d45970` (host), `3e0d81d` (Vite 8 and Tauri 3 JavaScript packages).
+  - The runtime is chosen per target: CEF on Windows and Linux (GTK 4 on Linux), WKWebView on macOS.
+  - The CEF archive is verified by size, SHA-1 and SHA-256, and builds can work offline from `PEERSPEC_CEF_ARCHIVE_DIR`.
+  - Windows check: a CEF window opened and `app_info` made the round trip against a stub core.
+  - Open:
+    - the cargo gate (two build-only licences and two advisories, waiting on the user);
+    - a build against the real core;
+    - CI packages;
+    - the CEF profile under the data directory (D25) and the CEF version in About (D31).
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
