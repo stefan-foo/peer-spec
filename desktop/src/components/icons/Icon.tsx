@@ -45,6 +45,13 @@ const glyphs = {
   zoomIn: "MagnifyingGlassPlus", // plus.magnifyingglass
   outline: "TextIndent", // list.bullet.indent
   pin: "PushPin", // pin, pin.fill
+  // Settings
+  settings: "Gear", // gearshape
+  appearance: "Palette", // paintpalette
+  storage: "HardDrive", // internaldrive
+  selected: "CheckCircle", // checkmark.circle(.fill)
+  unselected: "Circle", // circle
+  desktop: "Desktop", // desktopcomputer
   // Notices
   information: "Info", // info.circle, info.circle.fill
   warning: "Warning", // exclamationmark.triangle.fill

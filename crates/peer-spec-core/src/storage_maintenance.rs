@@ -26,6 +26,7 @@ const MAXIMUM_DEPTH: usize = 128;
 /// Finite storage groups; run working files, provider temporary files and unreferenced saved
 /// objects are disposable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum StorageCategory {
     AgentRuns,
     TemporaryFiles,
@@ -37,6 +38,7 @@ pub enum StorageCategory {
 
 /// Summed file lengths in one group, including the subset eligible for explicit cleanup.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct StorageUsageRow {
     pub category: StorageCategory,
     pub bytes: u64,
@@ -47,6 +49,7 @@ pub struct StorageUsageRow {
 
 /// A point-in-time inventory; new activity may reduce eligibility before cleanup begins.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct StorageUsage {
     pub rows: Vec<StorageUsageRow>,
     pub total_bytes: u64,
@@ -56,6 +59,7 @@ pub struct StorageUsage {
 
 /// Confirmed removed file lengths and an independently refreshed inventory after cleanup.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct StorageCleanupResult {
     pub removed_bytes: u64,
     pub removed_items: u64,

@@ -407,7 +407,7 @@ impl<'a> WriterSection<'a> {
         self.core
             .changes
             .publish(ChangeKind::CatalogChanged { generation });
-        self.core.watch.catalog_published();
+        self.core.watch.watch_roots_changed();
         Ok(generation)
     }
 

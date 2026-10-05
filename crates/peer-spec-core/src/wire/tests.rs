@@ -172,11 +172,17 @@ fn reference_targets_have_a_pinned_shape() {
             "revision": "rev", "start_utf8": 4, "end_utf8": 9}}),
     );
     pinned(
-        ReferenceTarget::External {
+        ReferenceTarget::OpenInEditor {
             path: "/x.rs".into(),
             line: 3,
         },
-        json!({"External": {"path": "/x.rs", "line": 3}}),
+        json!({"OpenInEditor": {"path": "/x.rs", "line": 3}}),
+    );
+    pinned(
+        ReferenceTarget::RevealOnly {
+            path: "/run.command".into(),
+        },
+        json!({"RevealOnly": {"path": "/run.command"}}),
     );
 }
 

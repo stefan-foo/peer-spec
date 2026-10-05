@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { commandShortcutLabel, useAppCommand } from "../../app/appCommands";
+import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
 import { Button, Icon, IconButton, InlineNotice, type MenuAction, MenuButton } from "../../components";
 import type { AddProjectResult, DocumentEntry, ProjectRow, SpecificationRow } from "../../generated/bindings";
-import { listDocuments } from "../../ipc/documents";
+import { documentInventory } from "../../ipc/documents";
 import { describeFailure, failureCode } from "../../ipc/host";
 import {
   newOperationId,
@@ -13,6 +14,9 @@ import {
   renameProject,
   renameSpecification,
 } from "../../ipc/projects";
+import { RepositoryDialog } from "../repositories/RepositoryDialog";
+import { RepositoryFooter, WorktreeBadge } from "../repositories/RepositoryFooter";
+import { useRepositories } from "../repositories/useRepositories";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { CatalogTree } from "./CatalogTree";
 import { catalogSortFrom, projectSortOptions, specificationSortOptions } from "./catalogSort";
@@ -57,6 +61,7 @@ type OpenDialog =
   | { kind: "rename_project"; project: ProjectRow }
   | { kind: "rename_specification"; specification: SpecificationRow }
   | { kind: "archive" }
+  | { kind: "repository"; projectId: string }
   | null;
 
 function toggled(set: ReadonlySet<string>, id: string, member: boolean): ReadonlySet<string> {
@@ -80,12 +85,11 @@ function toggled(set: ReadonlySet<string>, id: string, member: boolean): Readonl
  * project (Cmd on macOS).
  */
 export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryChange }: ProjectSidebarProps) {
-  const { ready, feed } = useWorkbenchData();
+  const { cache, ready, feed } = useWorkbenchData();
   const [query, setQuery] = useState("");
   const [searchVisible, setSearchVisible] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const catalog = useCatalog(query);
-  const reloadCatalog = catalog.reload;
   // Projects start collapsed, as in the native outline; adding one expands it.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [expandedLists, setExpandedLists] = useState<ReadonlySet<string>>(new Set());
@@ -96,18 +100,31 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
 
   const searching = query.trim() !== "";
   const presentation = catalog.presentation;
-  // The documents of the active specification, from the core's inventory (list_documents).
+  // The documents of the active specification, from the core's inventory (document_inventory),
+  // listed again whenever the catalog is stale: a scan after a change on disk (`CatalogChanged`),
+  // missed notices (`Resync`) or a manual refresh. The previous listing stays while it reloads.
   const activeSpecification = activeSpecificationId(selection);
   const [listing, setListing] = useState<DocumentListing | null>(null);
+  const [documentReloads, setDocumentReloads] = useState(0);
+  useEffect(
+    () =>
+      cache.subscribe(entityKeys.catalog, () => {
+        setDocumentReloads((count) => count + 1);
+      }),
+    [cache],
+  );
   useEffect(() => {
     if (activeSpecification === null) {
       return;
     }
     let current = true;
-    listDocuments(activeSpecification).then(
-      (entries) => {
+    documentInventory(activeSpecification).then(
+      (inventory) => {
         if (current)
-          setListing({ specificationId: activeSpecification, documents: { kind: "loaded", entries } });
+          setListing({
+            specificationId: activeSpecification,
+            documents: { kind: "loaded", entries: inventory.entries, warnings: inventory.warnings },
+          });
       },
       (error: unknown) => {
         if (current) {
@@ -121,7 +138,7 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
     return () => {
       current = false;
     };
-  }, [activeSpecification]);
+  }, [activeSpecification, documentReloads]);
   // A listing of another specification is stale: the active one is still loading.
   const documents = useMemo<DocumentListing | null>(
     () =>
@@ -190,6 +207,14 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
     );
   }, [presentation, selection]);
 
+  const repositories = useRepositories(selectedProject?.id);
+  const selectedRepository =
+    selectedProject === undefined ? undefined : repositories.entries.get(selectedProject.id);
+  const repositoryProject =
+    dialog?.kind === "repository"
+      ? presentation?.projects.find((project) => project.id === dialog.projectId)
+      : undefined;
+
   const setBusy = (projectId: string, busy: boolean) => {
     setBusyProjects((current) => toggled(current, projectId, busy));
   };
@@ -199,8 +224,9 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
       setBusyProjects((current) => toggled(current, project.id, true));
       try {
         await refreshProject(newOperationId(), project.id);
-        // The change feed reports it too; reading now keeps the tree current if the feed has ended.
-        reloadCatalog();
+        // The change feed reports it too; refreshing now keeps the tree, the documents and the
+        // reader current if the feed has ended.
+        cache.refresh(entityKeys.catalog);
       } catch (error: unknown) {
         if (failureCode(error) !== "cancelled") {
           setFailure(`${project.label} could not be refreshed: ${describeFailure(error)}`);
@@ -209,7 +235,7 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
         setBusyProjects((current) => toggled(current, project.id, false));
       }
     },
-    [reloadCatalog],
+    [cache],
   );
 
   const close = async (project: ProjectRow) => {
@@ -452,6 +478,10 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
         projectActions={projectActions}
         specificationActions={specificationActions}
         busyProjects={busyProjects}
+        projectBadge={(project) => {
+          const entry = repositories.entries.get(project.id);
+          return entry === undefined ? null : <WorktreeBadge entry={entry} />;
+        }}
       />
     );
   }
@@ -550,20 +580,14 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
         <InlineNotice severity="warning">Changes on disk are no longer followed: {feed.message}</InlineNotice>
       )}
       <div className="sidebar-content">{content}</div>
-      {selectedProject !== undefined && (
-        <div className="sidebar-footer">
-          {/* The repository control (branch, local changes, Git browser) arrives with the Git work. */}
-          <button
-            type="button"
-            className="sidebar-footer-button"
-            title={`Git branches and worktrees · ${selectedProject.label} (not available in this version yet)`}
-            disabled
-          >
-            <Icon name="branch" size={14} />
-            <span className="sidebar-footer-label">Branches and worktrees</span>
-            <Icon name="disclosure" size={9} />
-          </button>
-        </div>
+      {selectedProject !== undefined && selectedRepository !== undefined && (
+        <RepositoryFooter
+          project={selectedProject}
+          entry={selectedRepository}
+          onOpen={() => {
+            setDialog({ kind: "repository", projectId: selectedProject.id });
+          }}
+        />
       )}
       {dialog?.kind === "add" && (
         <AddProjectDialog
@@ -596,6 +620,24 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
           onRenamed={() => {
             setDialog(null);
             catalog.reload();
+          }}
+          onClose={() => {
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.kind === "repository" && repositoryProject !== undefined && (
+        <RepositoryDialog
+          project={repositoryProject}
+          entry={
+            repositories.entries.get(repositoryProject.id) ?? {
+              snapshot: undefined,
+              loading: false,
+              failure: null,
+            }
+          }
+          onRefresh={() => {
+            repositories.refresh(repositoryProject.id);
           }}
           onClose={() => {
             setDialog(null);
