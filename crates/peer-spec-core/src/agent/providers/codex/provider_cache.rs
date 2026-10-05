@@ -34,7 +34,7 @@
 //! Ownership: part of the shared core state. The map lock is a leaf held only to read or insert
 //! entries, never across hashing, file reads or provider processes; two concurrent misses may both
 //! run the same check, and either result is kept.
-use super::{policy, prompt_protocol};
+use super::{executable::verify_binary, policy, prompt_protocol};
 use crate::WorkbenchError;
 use crate::agent::{AgentConfiguration, AgentModel, stop::StopCheckpoint, unavailable};
 use crate::platform;
@@ -114,7 +114,7 @@ impl ProviderCache {
         stop: &StopCheckpoint,
     ) -> Result<Vec<AgentModel>, WorkbenchError> {
         let executable = Path::new(&configuration.executable_path);
-        crate::agent::policy::verify_binary(executable)?;
+        verify_binary(executable)?;
         let key = DiscoveryKey {
             executable: self.executable_identity(executable)?,
             configuration: configuration_digest(configuration)?,
@@ -232,7 +232,7 @@ impl ProviderCache {
         stop: &StopCheckpoint,
     ) -> Result<(), WorkbenchError> {
         let executable = Path::new(&configuration.executable_path);
-        crate::agent::policy::verify_binary(executable)?;
+        verify_binary(executable)?;
         let key = (
             self.executable_identity(executable)?,
             configuration_digest(configuration)?,

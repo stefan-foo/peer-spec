@@ -14,6 +14,7 @@ pub(crate) const LOCAL_HUMAN: &str = "local-human";
 
 /// Who authored one message version.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum Actor {
     /// The person using this app; only these messages can be corrected or acted on.
     LocalHuman,

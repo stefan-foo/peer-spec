@@ -40,6 +40,7 @@ CREATE TABLE discussion_reattachments (
 
 /// Original immutable evidence with an independently verified current attachment.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DiscussionAnchor {
     pub original: SourceAnchor,
     pub attachment_version: i64,
@@ -48,6 +49,7 @@ pub struct DiscussionAnchor {
 
 /// A current mapping or explicit source unavailability; the original anchor is retained in either case.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DiscussionAttachment {
     Located(AnchorResolution),
     SourceUnavailable(String),

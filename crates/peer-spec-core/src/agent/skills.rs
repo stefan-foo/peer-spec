@@ -1031,8 +1031,8 @@ mod tests {
         fs::write(project.join("spec/README.md"), "# Test specification").unwrap();
         let project_skill = fixture.skill("repo/.agents/skills/shared", "shared-test", "repo");
         let personal_skill = fixture.skill("home/.codex/skills/shared", "shared-test", "user");
-        let executable = crate::agent::policy::default_executable();
-        crate::agent::policy::verify_binary(&executable).unwrap();
+        let executable = crate::agent::providers::codex::executable::default_executable().unwrap();
+        crate::agent::providers::codex::executable::verify_binary(&executable).unwrap();
         let wrapper = fixture.root.join("provider");
         let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
         fs::write(

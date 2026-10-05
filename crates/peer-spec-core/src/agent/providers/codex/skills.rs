@@ -1,6 +1,6 @@
 //! Codex skill discovery (`skills/list`): the catalog Codex reports for one working directory.
 //! Binding selections to verified package bytes is `agent::skills`.
-use super::{policy, transport::Transport};
+use super::{executable, policy, transport::Transport};
 use crate::agent::AgentConfiguration;
 use crate::platform;
 use crate::{Cancellation, WorkbenchError};
@@ -60,10 +60,10 @@ pub(in crate::agent) fn discover_at(
     }
     fs::create_dir_all(scratch)?;
     let scratch = platform::canonicalize(scratch)?;
-    let executable = configuration
-        .map(|value| PathBuf::from(&value.executable_path))
-        .unwrap_or_else(crate::agent::policy::default_executable);
-    crate::agent::policy::verify_binary(&executable)?;
+    let executable = configuration.map_or_else(executable::default_executable, |value| {
+        Ok(PathBuf::from(&value.executable_path))
+    })?;
+    executable::verify_binary(&executable)?;
     let mut overrides = policy::base_overrides();
     if configuration.is_some_and(|value| !value.plugins_enabled) {
         overrides.push(("features.plugins".into(), "false".into()));
