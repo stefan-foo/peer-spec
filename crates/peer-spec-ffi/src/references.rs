@@ -12,10 +12,10 @@ pub enum ReferenceTarget {
         start_utf8: u64,
         end_utf8: u64,
     },
-    External {
-        path: String,
-        line: u32,
-    },
+    /// A repository text file to open in the user's editor at `line`.
+    OpenInEditor { path: String, line: u32 },
+    /// An executable or launcher file; reveal it in the file manager, never open it.
+    RevealOnly { path: String },
 }
 
 #[uniffi::export]
@@ -43,7 +43,10 @@ impl Workbench {
                         start_utf8,
                         end_utf8,
                     },
-                    CoreTarget::External { path, line } => ReferenceTarget::External { path, line },
+                    CoreTarget::OpenInEditor { path, line } => {
+                        ReferenceTarget::OpenInEditor { path, line }
+                    }
+                    CoreTarget::RevealOnly { path } => ReferenceTarget::RevealOnly { path },
                 },
             )
         })
