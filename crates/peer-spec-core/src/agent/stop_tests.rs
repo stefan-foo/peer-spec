@@ -9,28 +9,23 @@ use std::path::{Path, PathBuf};
 /// A provider that answers every request except `stall`, which it never answers. `schema` stalls
 /// the prompt-protocol schema generator instead.
 fn stalled_provider(directory: &Path, stall: &str) -> PathBuf {
-    let path = directory.join(format!("provider-{}", stall.replace('/', "-")));
-    let script = r#"#!/usr/bin/python3
-import json, sys, time
-stall = STALL
-if len(sys.argv) > 2 and sys.argv[2] == 'generate-json-schema':
-    if stall == 'schema':
-        time.sleep(60)
-    sys.exit(1)
-for line in sys.stdin:
-    request = json.loads(line)
-    if 'id' not in request:
-        continue
-    if request['method'] == stall:
-        time.sleep(60)
-        continue
-    result = {'data': [], 'nextCursor': None} if request['method'] == 'model/list' else {'config': {}}
-    print(json.dumps({'id': request['id'], 'result': result}), flush=True)
-"#
-    .replace("STALL", &serde_json::to_string(stall).unwrap());
-    std::fs::write(&path, script).unwrap();
-    crate::platform::fixtures::make_executable(&path);
-    path
+    let schema_steps = if stall == "schema" {
+        serde_json::json!([{"stall": true}])
+    } else {
+        serde_json::json!([])
+    };
+    crate::test_support::fake_provider::install(
+        directory,
+        &format!("provider-{}", stall.replace('/', "-")),
+        &serde_json::json!({
+            "schema": {"steps": schema_steps, "exit": 1},
+            "rules": [
+                {"method": stall, "steps": [{"stall": true}]},
+                {"method": "model/list", "steps": [{"respond": {"data": [], "nextCursor": null}}]}
+            ],
+            "default": [{"respond": {"config": {}}}]
+        }),
+    )
 }
 
 fn configuration(executable: &Path) -> AgentConfiguration {
@@ -85,7 +80,6 @@ fn assert_stop_observed(
     );
 }
 
-#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn durable_stop_is_observed_during_every_setup_phase_within_one_second() {
     let fixture = ProposalFixture::new();

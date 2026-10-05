@@ -1,9 +1,8 @@
-//! OS-specific fixtures for unit tests: access modes read back from DACLs, executables, a long
-//! running command and process checks.
+//! OS-specific fixtures for unit tests: access modes read back from DACLs, executables and
+//! process checks.
 use crate::platform::AccessMode;
 use crate::platform::windows::access::{NamedDescriptor, allow_entries, current_user, owner_bits};
 use std::path::Path;
-use std::process::Command;
 use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
 use windows_sys::Win32::Security::EqualSid;
 use windows_sys::Win32::System::Threading::{
@@ -55,14 +54,6 @@ pub(crate) fn hold_with_delete_sharing(path: &Path) -> std::fs::File {
 
 /// Marks a fixture file executable. Windows has no executable bit; nothing changes.
 pub(crate) fn make_executable(_path: &Path) {}
-
-/// A command that runs for about `seconds` seconds and then exits successfully.
-pub(crate) fn sleep_command(seconds: u32) -> Command {
-    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let mut command = Command::new(Path::new(&root).join(r"System32\PING.EXE"));
-    command.args(["-n", &(seconds + 1).to_string(), "127.0.0.1"]);
-    command
-}
 
 /// Whether no running process with `pid` exists: it cannot be opened, or it has exited.
 pub(crate) fn process_is_gone(pid: u32) -> bool {

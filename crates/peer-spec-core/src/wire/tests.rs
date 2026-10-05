@@ -180,11 +180,11 @@ fn reference_targets_have_a_pinned_shape() {
     );
 }
 
-#[cfg_attr(not(unix), ignore = "POSIX-absolute string fixtures (T1.18)")]
 #[test]
 fn located_skill_mentions_carry_byte_and_utf16_offsets() {
+    let a = crate::test_support::absolute;
     let digest = "a".repeat(64);
-    let mention = encode("review", "/p/SKILL.md", &digest).unwrap();
+    let mention = encode("review", &a("/p/SKILL.md"), &digest).unwrap();
     // The prefix is 5 bytes and 3 UTF-16 code units.
     let body = format!("\u{1F680} {mention}");
     let bytes = mention.len() as u64;
@@ -194,7 +194,7 @@ fn located_skill_mentions_carry_byte_and_utf16_offsets() {
         located,
         vec![LocatedSkillMention {
             name: "review".into(),
-            path: "/p/SKILL.md".into(),
+            path: a("/p/SKILL.md").into(),
             digest: digest.clone(),
             start_utf8: 5,
             end_utf8: 5 + bytes,
@@ -204,7 +204,7 @@ fn located_skill_mentions_carry_byte_and_utf16_offsets() {
     );
     pinned(
         located[0].clone(),
-        json!({"name": "review", "path": "/p/SKILL.md", "digest": digest, "start_utf8": 5,
+        json!({"name": "review", "path": &a("/p/SKILL.md"), "digest": digest, "start_utf8": 5,
             "end_utf8": 5 + bytes, "start_utf16": 3, "end_utf16": 3 + units}),
     );
 }

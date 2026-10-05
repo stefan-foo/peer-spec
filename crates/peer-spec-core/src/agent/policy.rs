@@ -800,7 +800,7 @@ mod tests {
         }
         let base = crate::platform::canonicalize(&base).unwrap();
         assert!(
-            std::process::Command::new("/usr/bin/git")
+            std::process::Command::new("git")
                 .args(["init", "-q"])
                 .arg(base.join("repo"))
                 .status()
@@ -923,7 +923,7 @@ print('REPOSITORY_READ_ONLY_PROFILE=PASS')
             .request(
                 "command/exec",
                 json!({
-                    "command":["/opt/homebrew/bin/python3", "-c", script, base, temporary],
+                    "command":["python3", "-c", script, base, temporary],
                     "cwd":base.join("repo/spec"), "permissionProfile":"peer-ask", "timeoutMs":10000
                 }),
             )

@@ -86,22 +86,18 @@ mod tests {
     use crate::review::test_support::ProposalFixture;
     use std::time::{Duration, Instant};
 
-    #[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
+    #[cfg_attr(not(unix), ignore = "provider profile is macOS-only (T1.23)")]
     #[test]
     fn stalled_skill_discovery_runs_off_loop_and_cancels_on_drop() {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
-        let executable = fixture.root.join("stalled-provider");
         let started = fixture.root.join("started");
-        std::fs::write(
-            &executable,
-            format!(
-                "#!/usr/bin/python3\nimport time\nopen({}, 'w').close()\ntime.sleep(30)\n",
-                serde_json::to_string(&started).unwrap()
-            ),
-        )
-        .unwrap();
-        crate::platform::fixtures::make_executable(&executable);
+        // Never reads stdin: it records its start and stalls.
+        let executable = crate::test_support::fake_provider::install(
+            &fixture.root,
+            "stalled-provider",
+            &serde_json::json!({"start": [{"touch": started}, {"stall": true}]}),
+        );
         let configuration = AgentConfiguration {
             executable_path: executable.to_string_lossy().into_owned(),
             model: "fixture".into(),
@@ -120,10 +116,12 @@ mod tests {
             &configuration,
         )
         .unwrap();
-        let body = format!(
-            "[$review](</fixture/SKILL.md#peer-skill={}>)",
-            "a".repeat(64)
-        );
+        let body = crate::skill_mentions::encode(
+            "review",
+            &crate::test_support::absolute("/fixture/SKILL.md"),
+            &"a".repeat(64),
+        )
+        .unwrap();
         let delivery = steering::Delivery {
             receipt: AgentSteering {
                 request_id: uuid::Uuid::new_v4().to_string(),

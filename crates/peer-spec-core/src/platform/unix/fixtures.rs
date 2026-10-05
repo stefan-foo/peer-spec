@@ -1,10 +1,9 @@
-//! OS-specific fixtures for unit tests: access modes, executables, signal masks, a long-running
-//! command and process checks.
+//! OS-specific fixtures for unit tests: access modes, executables, signal masks and process
+//! checks.
 use crate::platform::AccessMode;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::Command;
 
 /// The access mode (`0o777` mask of the permission bits) of `path`, following links.
 pub(crate) fn access_mode(path: &Path) -> AccessMode {
@@ -25,13 +24,6 @@ pub(crate) fn hold_with_delete_sharing(path: &Path) -> std::fs::File {
 /// Marks a fixture file executable by its owner only (`0o700`).
 pub(crate) fn make_executable(path: &Path) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
-}
-
-/// A command that runs for about `seconds` seconds and then exits successfully.
-pub(crate) fn sleep_command(seconds: u32) -> Command {
-    let mut command = Command::new("/bin/sleep");
-    command.arg(seconds.to_string());
-    command
 }
 
 /// Blocks SIGCHLD and SIGUSR1 on the calling thread, like a Dispatch worker.

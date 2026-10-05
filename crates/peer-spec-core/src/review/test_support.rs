@@ -171,7 +171,13 @@ impl ProposalFixture {
 }
 impl Drop for ProposalFixture {
     fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.root).unwrap();
+        // A failed test can leave its provider running, and Windows cannot delete a running
+        // executable; a second panic here would abort the whole test binary.
+        if let Err(error) = std::fs::remove_dir_all(&self.root)
+            && !std::thread::panicking()
+        {
+            panic!("{}: {error}", self.root.display());
+        }
     }
 }
 

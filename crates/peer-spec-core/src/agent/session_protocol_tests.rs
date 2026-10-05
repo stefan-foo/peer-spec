@@ -14,13 +14,11 @@ fn wait_for(mut condition: impl FnMut() -> bool) {
     }
 }
 
-#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn streamed_answer_stays_provisional_until_completion_and_start_ack() {
     streamed_answer_case(false);
 }
 
-#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn stopping_a_stream_retains_its_preview_without_publishing() {
     streamed_answer_case(true);
@@ -54,42 +52,36 @@ fn streamed_answer_case(stop: bool) {
         digest: capture.digest.clone(),
     };
     capture.write_turn_context(&json!([]), false).unwrap();
-    let executable = fixture.root.join("pre-ack-provider.py");
     let events_sent = fixture.root.join("pre-ack-events-sent");
     let release_final = fixture.root.join("release-final");
     let release_ack = fixture.root.join("release-start-ack");
-    std::fs::write(
-        &executable,
-        r#"#!/usr/bin/python3
-import json,os,sys,time
-thread='fixture-thread'; turn='fixture-turn'
-root=os.path.dirname(__file__)
-def emit(v): print(json.dumps(v),flush=True)
-for line in sys.stdin:
-    request=json.loads(line)
-    if request.get('method')=='initialize':
-        emit({'id':request['id'],'result':{}})
-    elif request.get('method')=='turn/start':
-        emit({'method':'turn/started','params':{'threadId':thread,'turn':{'id':turn}}})
-        emit({'method':'item/started','params':{'threadId':thread,'turnId':turn,'item':{'id':'final','type':'agentMessage','phase':'final_answer','text':''}}})
-        emit({'method':'item/agentMessage/delta','params':{'threadId':thread,'turnId':turn,'itemId':'final','delta':'{"answer":"Completed before'}})
-        while not os.path.exists(os.path.join(root,'release-final')):
-            time.sleep(0.01)
-        item={'id':'final','type':'agentMessage','phase':'final_answer','text':json.dumps({'answer':'Completed before acknowledgement','proposal':None})}
-        emit({'method':'item/completed','params':{'threadId':thread,'turnId':turn,'item':item}})
-        emit({'method':'turn/completed','params':{'threadId':thread,'turn':{'id':turn,'status':'completed'}}})
-        emit({'id':991,'method':'fixture/terminalBarrier','params':{'threadId':thread,'turnId':turn}})
-        rejection=json.loads(sys.stdin.readline())
-        assert rejection['id']==991
-        assert rejection['error']['code']==-32601
-        open(os.path.join(root,'pre-ack-events-sent'),'w').close()
-        while not os.path.exists(os.path.join(root,'release-start-ack')):
-            time.sleep(0.01)
-        emit({'id':request['id'],'result':{'turn':{'id':turn}}})
-"#,
-    )
-    .unwrap();
-    crate::platform::fixtures::make_executable(&executable);
+    let requests = fixture.root.join("pre-ack-requests");
+    let (thread, turn) = ("fixture-thread", "fixture-turn");
+    let final_item = json!({"id": "final", "type": "agentMessage", "phase": "final_answer",
+        "text": json!({"answer": "Completed before acknowledgement", "proposal": null}).to_string()});
+    let executable = crate::test_support::fake_provider::install(
+        &fixture.root,
+        "pre-ack-provider",
+        &json!({"requests": requests, "default": [], "rules": [
+            {"method": "initialize", "steps": [{"respond": {}}]},
+            {"method": "turn/start", "steps": [
+                {"emit": {"method": "turn/started", "params": {"threadId": thread, "turn": {"id": turn}}}},
+                {"emit": {"method": "item/started", "params": {"threadId": thread, "turnId": turn,
+                    "item": {"id": "final", "type": "agentMessage", "phase": "final_answer", "text": ""}}}},
+                {"emit": {"method": "item/agentMessage/delta", "params": {"threadId": thread,
+                    "turnId": turn, "itemId": "final", "delta": "{\"answer\":\"Completed before"}}},
+                {"wait_file": release_final},
+                {"emit": {"method": "item/completed", "params": {"threadId": thread, "turnId": turn, "item": final_item}}},
+                {"emit": {"method": "turn/completed", "params": {"threadId": thread,
+                    "turn": {"id": turn, "status": "completed"}}}},
+                {"emit": {"id": 991, "method": "fixture/terminalBarrier", "params": {"threadId": thread, "turnId": turn}}},
+                {"read": true},
+                {"touch": events_sent},
+                {"wait_file": release_ack},
+                {"respond": {"turn": {"id": turn}}}
+            ]}
+        ]}),
+    );
     let cancellation = Cancellation::new();
     let mut transport = Transport::spawn(
         &executable,
@@ -157,10 +149,11 @@ for line in sys.stdin:
 
     std::fs::write(&release_final, []).unwrap();
     wait_for(|| events_sent.exists());
-    assert_eq!(
-        app.agent_run(&fixture.run_id).unwrap().provisional_text,
-        "Completed before acknowledgement"
-    );
+    // The live preview is persisted on its own interval, so it may trail the events.
+    wait_for(|| {
+        app.agent_run(&fixture.run_id).unwrap().provisional_text
+            == "Completed before acknowledgement"
+    });
     assert!(
         !worker.is_finished(),
         "terminal output published before turn/start ACK"
@@ -172,6 +165,15 @@ for line in sys.stdin:
         initial_messages,
         "terminal output entered the conversation before turn/start ACK"
     );
+
+    // The server request sent after the terminal events was rejected as unsupported.
+    let rejection = std::fs::read_to_string(&requests)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|frame| frame["id"] == 991)
+        .unwrap();
+    assert_eq!(rejection["error"]["code"], -32601);
 
     std::fs::write(&release_ack, []).unwrap();
     wait_for(|| worker.is_finished());
@@ -189,7 +191,6 @@ for line in sys.stdin:
     );
 }
 
-#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn steering_and_overlapping_async_dialogs_survive_terminal_before_ack() {
     steering_terminal_case(true, false);
@@ -226,55 +227,12 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
         digest: capture.digest.clone(),
     };
     capture.write_turn_context(&json!([]), false).unwrap();
-    let executable = fixture.root.join("protocol.py");
-    std::fs::write(&executable,r#"#!/usr/bin/python3
-import json,sys
-thread='fixture-thread'; turn='fixture-turn'
-def emit(v): print(json.dumps(v),flush=True)
-def event(method,params): emit({'method':method,'params':dict(threadId=thread,**params)})
-def question(i,blocking): emit({'id':i,'method':'item/tool/requestUserInput','params':{'threadId':thread,'turnId':turn,'itemId':str(i),'isBlocking':blocking,'questions':[{'id':'choice','header':'Choice','question':'Choose a format','isOther':True,'isSecret':False,'options':[{'label':'Brief','description':'A short answer'}]}]}})
-for line in sys.stdin:
-    r=json.loads(line); method=r.get('method')
-    if method=='initialize': emit({'id':r['id'],'result':{}})
-    elif method=='turn/start':
-        text=r['params']['input'][0]['text']
-        assert text == 'Answer the following comment.\n\nSuggest exact changes'
-        context=r['params']['additionalContext']
-        assert context['peerspec_action']['kind']=='application'
-        assert 'Action: Answer' in context['peerspec_action']['value']
-        assert 'peerspec_discussion' not in context
-        assert 'peerspec_inline_source' not in context
-        emit({'id':r['id'],'result':{'turn':{'id':turn}}})
-        emit({'method':'thread/name/updated','params':{'threadId':'other-thread','threadName':'Wrong discussion'}})
-        event('thread/name/updated',{'threadName':None})
-        event('thread/name/updated',{'threadName':'  '})
-        event('thread/name/updated',{'threadName':'Provider thread title'})
-        event('error',{'turnId':turn,'willRetry':True,'error':{'message':'transient fixture failure'}})
-        question(10,False); question(11,False); question(12,True)
-        event('serverRequest/resolved',{'requestId':11})
-        event('item/completed',{'turnId':turn,'item':{'id':'async-progress','type':'agentMessage','delivery':'async','text':'Working while you decide','questions':None}})
-        item={'id':'async-choice','type':'agentMessage','delivery':'async','text':'Choose without blocking','questions':[{'title':'Async format','options':['Brief','Detailed']}]}
-        event('item/started',{'turnId':turn,'item':item})
-        event('item/agentMessage/delta',{'turnId':turn,'itemId':'async-choice','delta':'Not a final answer'})
-        event('item/completed',{'turnId':turn,'item':item})
-    elif method=='turn/steer':
-        assert r['params']['expectedTurnId']==turn
-        text=r['params']['input'][0]['text']
-        is_async='Async format' in text
-        assert ('Brief' in text) if is_async else (text == 'Steer this earlier comment')
-        if is_async != ASYNC_TERMINAL:
-            emit({'id':r['id'],'result':{'turnId':turn}})
-            continue
-        event('item/completed',{'turnId':turn,'item':{'id':'final','type':'agentMessage','phase':'final_answer','text':json.dumps({'answer':'Completed after steering','proposal':None})}})
-        event('turn/completed',{'turn':{'id':turn,'status':'completed'}})
-        if not ACKNOWLEDGE: sys.exit(0)
-        emit({'id':r['id'],'result':{'turnId':turn}})
-    elif 'result' in r:
-        assert r['id'] in [10,12]
-        assert r['result']['answers']['choice']['answers']==['Brief']
-        event('serverRequest/resolved',{'requestId':r['id']})
-"#.replace("ACKNOWLEDGE", if acknowledge { "True" } else { "False" }).replace("ASYNC_TERMINAL", if async_terminal { "True" } else { "False" })).unwrap();
-    crate::platform::fixtures::make_executable(&executable);
+    let requests = fixture.root.join("protocol-requests");
+    let executable = crate::test_support::fake_provider::install(
+        &fixture.root,
+        "protocol",
+        &steering_provider(&requests, acknowledge, async_terminal),
+    );
     let cancellation = Cancellation::new();
     let mut transport = Transport::spawn(
         &executable,
@@ -512,4 +470,124 @@ for line in sys.stdin:
         )
         .is_err()
     );
+    assert_steering_requests(&requests);
+}
+
+/// The steering fixture: answers the turn, then emits title updates, a retried error, three
+/// questions (one resolved elsewhere) and an async choice. A steer whose kind (async answer or
+/// comment) matches `async_terminal` completes the turn, acknowledged only when `acknowledge`;
+/// the other is acknowledged at once. Every received line is recorded in `requests`.
+fn steering_provider(requests: &Path, acknowledge: bool, async_terminal: bool) -> Value {
+    let (thread, turn) = ("fixture-thread", "fixture-turn");
+    let event = |method: &str, mut params: Value| {
+        params["threadId"] = json!(thread);
+        json!({"emit": {"method": method, "params": params}})
+    };
+    let question = |id: u64, blocking: bool| {
+        json!({"emit": {"id": id, "method": "item/tool/requestUserInput", "params": {
+            "threadId": thread, "turnId": turn, "itemId": id.to_string(), "isBlocking": blocking,
+            "questions": [{"id": "choice", "header": "Choice", "question": "Choose a format",
+                "isOther": true, "isSecret": false,
+                "options": [{"label": "Brief", "description": "A short answer"}]}]}}})
+    };
+    let async_item = json!({"id": "async-choice", "type": "agentMessage", "delivery": "async",
+        "text": "Choose without blocking",
+        "questions": [{"title": "Async format", "options": ["Brief", "Detailed"]}]});
+    let turn_start = json!([
+        {"respond": {"turn": {"id": turn}}},
+        {"emit": {"method": "thread/name/updated",
+            "params": {"threadId": "other-thread", "threadName": "Wrong discussion"}}},
+        event("thread/name/updated", json!({"threadName": null})),
+        event("thread/name/updated", json!({"threadName": "  "})),
+        event("thread/name/updated", json!({"threadName": "Provider thread title"})),
+        event("error", json!({"turnId": turn, "willRetry": true,
+            "error": {"message": "transient fixture failure"}})),
+        question(10, false),
+        question(11, false),
+        question(12, true),
+        event("serverRequest/resolved", json!({"requestId": 11})),
+        event("item/completed", json!({"turnId": turn, "item": {"id": "async-progress",
+            "type": "agentMessage", "delivery": "async", "text": "Working while you decide",
+            "questions": null}})),
+        event("item/started", json!({"turnId": turn, "item": async_item})),
+        event("item/agentMessage/delta", json!({"turnId": turn, "itemId": "async-choice",
+            "delta": "Not a final answer"})),
+        event("item/completed", json!({"turnId": turn, "item": async_item})),
+    ]);
+    let acknowledged = json!([{"respond": {"turnId": turn}}]);
+    let mut terminal = vec![
+        event(
+            "item/completed",
+            json!({"turnId": turn, "item": {"id": "final",
+            "type": "agentMessage", "phase": "final_answer",
+            "text": json!({"answer": "Completed after steering", "proposal": null}).to_string()}}),
+        ),
+        event(
+            "turn/completed",
+            json!({"turn": {"id": turn, "status": "completed"}}),
+        ),
+    ];
+    terminal.push(if acknowledge {
+        json!({"respond": {"turnId": turn}})
+    } else {
+        json!({"exit": 0})
+    });
+    let terminal = Value::Array(terminal);
+    let (async_steer, comment_steer) = if async_terminal {
+        (terminal, acknowledged)
+    } else {
+        (acknowledged, terminal)
+    };
+    json!({"requests": requests, "default": [], "rules": [
+        {"method": "initialize", "steps": [{"respond": {}}]},
+        {"method": "turn/start", "steps": turn_start},
+        {"method": "turn/steer", "when": [{"pointer": "/params/input/0/text", "contains": "Async format"}],
+            "steps": async_steer},
+        {"method": "turn/steer", "steps": comment_steer},
+        {"reply": true, "steps": [event("serverRequest/resolved", json!({"requestId": "${/id}"}))]}
+    ]})
+}
+
+/// What the steering fixture received: the turn's prompt and context, steers against the active
+/// turn, and answers only to the two questions that stayed open.
+fn assert_steering_requests(requests: &Path) {
+    let frames: Vec<Value> = std::fs::read_to_string(requests)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let start = frames.iter().find(|f| f["method"] == "turn/start").unwrap();
+    assert_eq!(
+        start["params"]["input"][0]["text"],
+        "Answer the following comment.\n\nSuggest exact changes"
+    );
+    let context = &start["params"]["additionalContext"];
+    assert_eq!(context["peerspec_action"]["kind"], "application");
+    assert!(
+        context["peerspec_action"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("Action: Answer")
+    );
+    assert!(context.get("peerspec_discussion").is_none());
+    assert!(context.get("peerspec_inline_source").is_none());
+    for steer in frames.iter().filter(|f| f["method"] == "turn/steer") {
+        assert_eq!(steer["params"]["expectedTurnId"], "fixture-turn");
+        let text = steer["params"]["input"][0]["text"].as_str().unwrap();
+        if text.contains("Async format") {
+            assert!(text.contains("Brief"), "{text}");
+        } else {
+            assert_eq!(text, "Steer this earlier comment");
+        }
+    }
+    for reply in frames
+        .iter()
+        .filter(|f| f.get("method").is_none() && f.get("result").is_some())
+    {
+        assert!([json!(10), json!(12)].contains(&reply["id"]), "{reply}");
+        assert_eq!(
+            reply["result"]["answers"]["choice"]["answers"],
+            json!(["Brief"])
+        );
+    }
 }
