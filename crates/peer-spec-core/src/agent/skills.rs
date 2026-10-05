@@ -22,7 +22,9 @@ const PACKAGE_FILES: usize = 256;
 const PACKAGE_BYTES: u64 = 8 * 1024 * 1024;
 
 /// A selectable provider skill retains its exact path; names need not be unique.
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentSkill {
     pub name: String,
     pub description: String,
@@ -35,6 +37,7 @@ pub struct AgentSkill {
 
 /// Metadata discovery reports unavailable packages individually rather than hiding failed work.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SkillCatalog {
     pub skills: Vec<AgentSkill>,
     pub diagnostics: Vec<String>,

@@ -1,7 +1,8 @@
 import { useState } from "react";
 
 import { Button, Icon, InlineNotice, PopUpButton, SegmentedControl, SelectableList } from "../../components";
-import type { DiscussionFilter, DiscussionScope, DiscussionSummary } from "../../generated/bindings";
+import type { DiscussionFilter, DiscussionScope, DiscussionSummary, Draft } from "../../generated/bindings";
+import { useComposerSession, useComposerSnapshot } from "../composer/ComposerSessions";
 import { useDiscussions } from "./DiscussionsContext";
 import {
   type Attachment,
@@ -15,16 +16,28 @@ import {
 import { ResolveAllDialog } from "./ResolveAllDialog";
 import { useDiscussionList } from "./useDiscussionList";
 
+/** A row of the list: a posted discussion, or an unposted one that has no message yet. */
+type Entry = { kind: "draft"; draft: Draft } | { kind: "posted"; summary: DiscussionSummary };
+
+const draftPrefix = "draft:";
+
+const entryId = (entry: Entry): string =>
+  entry.kind === "draft" ? `${draftPrefix}${entry.draft.id}` : entry.summary.id;
+
+/** The longest first line of an unposted discussion's text shown in its row. */
+const draftPreviewCharacters = 80;
+
 /**
  * The list half of the Discussions pane (`conversations-review.md` §2): New and Resolve all, the
  * Global and Inline scopes, the status filter, the rows and More discussions. The core orders,
  * filters and pages the rows; each row shows what it reports (unread, resolved) and, for an inline
- * discussion, where the core currently finds its passage. New discussion starts a composer, which
- * the next increment adds, so the button is present and disabled.
+ * discussion, where the core currently finds its passage. Unposted discussions (composers without a
+ * message yet, including those saved before a restart) come first, as in the native list; they are
+ * new and open, so they appear under All and Open only. New starts a specification-wide one.
  */
 export function DiscussionList() {
   const discussions = useDiscussions();
-  const { specificationId, scope, filter, selectedId, anchors } = discussions;
+  const { specificationId, scope, filter, selectedId, selectedDraftId, anchors, drafts } = discussions;
   const list = useDiscussionList(specificationId, scope, filter);
   const [resolvingAll, setResolvingAll] = useState(false);
 
@@ -33,6 +46,16 @@ export function DiscussionList() {
     return anchor === undefined ? undefined : attachmentOf(anchor);
   };
 
+  const showsDrafts = filter === "All" || filter === "Open";
+  const entries: Entry[] = [
+    ...(showsDrafts
+      ? drafts.drafts
+          .filter((draft) => draft.conversation_id === null && draft.scope === scope)
+          .map((draft): Entry => ({ kind: "draft", draft }))
+      : []),
+    ...list.items.map((summary): Entry => ({ kind: "posted", summary })),
+  ];
+
   return (
     <div className="discussion-list">
       <div className="discussion-list-header">
@@ -40,8 +63,9 @@ export function DiscussionList() {
         <div className="discussion-list-actions">
           <Button
             size="small"
-            disabled
-            title="New global discussion (needs the composer, which is not available yet)"
+            disabled={specificationId === null}
+            title="Start a discussion about the whole specification"
+            onClick={discussions.newDiscussion}
           >
             <Icon name="newDiscussion" size={12} />
             New
@@ -76,6 +100,18 @@ export function DiscussionList() {
           />
         </label>
       </div>
+      {discussions.creationFailure !== null && (
+        <div className="discussion-list-notice">
+          <InlineNotice onDismiss={discussions.dismissCreationFailure}>
+            {discussions.creationFailure}
+          </InlineNotice>
+        </div>
+      )}
+      {drafts.failure !== null && (
+        <div className="discussion-list-notice">
+          <InlineNotice severity="warning">{drafts.failure}</InlineNotice>
+        </div>
+      )}
       {list.failure !== null && (
         <div className="discussion-list-notice">
           <InlineNotice title="Couldn't load discussions">{list.failure}</InlineNotice>
@@ -88,12 +124,15 @@ export function DiscussionList() {
           </InlineNotice>
         </div>
       )}
-      <SelectableList<DiscussionSummary>
+      <SelectableList<Entry>
         label="Discussions"
-        items={list.items}
-        getId={(summary) => summary.id}
-        selectedId={selectedId ?? undefined}
-        onSelect={discussions.select}
+        items={entries}
+        getId={entryId}
+        selectedId={selectedDraftId === null ? (selectedId ?? undefined) : `${draftPrefix}${selectedDraftId}`}
+        onSelect={(id) => {
+          if (id.startsWith(draftPrefix)) discussions.selectDraft(id.slice(draftPrefix.length));
+          else discussions.select(id);
+        }}
         emptyContent={
           list.loading ? (
             <span className="discussion-list-empty">Loading…</span>
@@ -104,7 +143,9 @@ export function DiscussionList() {
             </span>
           )
         }
-        renderItem={(summary) => {
+        renderItem={(entry) => {
+          if (entry.kind === "draft") return <DraftRow draft={entry.draft} />;
+          const { summary } = entry;
           const attachment = attachmentOfRow(summary);
           const tone = summary.resolved
             ? "resolved"
@@ -144,6 +185,37 @@ export function DiscussionList() {
           }}
         />
       )}
+    </div>
+  );
+}
+
+/** The row of an unposted discussion: the first line of what is written so far, or "New discussion". */
+function DraftRow({ draft }: { draft: Draft }) {
+  const { drafts } = useDiscussions();
+  const snapshot = useComposerSnapshot(useComposerSession(draft));
+  const anchor = drafts.anchors.get(draft.id);
+  const firstLine = snapshot.projection.text
+    .split("\n")
+    .map((line) => line.trim())
+    .find((line) => line !== "");
+  const preview =
+    firstLine === undefined
+      ? "New discussion"
+      : firstLine.length > draftPreviewCharacters
+        ? `${firstLine.slice(0, draftPreviewCharacters)}…`
+        : firstLine;
+  return (
+    <div className="discussion-row">
+      <span className="discussion-row-icon">
+        <Icon
+          name={rowIcon(draft.scope, anchor === undefined ? undefined : attachmentOf(anchor))}
+          size={14}
+        />
+      </span>
+      <span className="discussion-row-text">
+        <span className="discussion-row-title">{preview}</span>
+        <span className="discussion-row-status">{snapshot.unsaved ? "Draft · Saving" : "Draft"}</span>
+      </span>
     </div>
   );
 }

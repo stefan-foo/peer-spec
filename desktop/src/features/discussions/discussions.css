@@ -247,6 +247,12 @@
   text-align: center;
 }
 
+/* An unposted discussion has no transcript: the empty note takes the room above its composer. */
+.discussion-unposted-empty {
+  flex: 1 1 auto;
+  margin: 0;
+}
+
 .discussion-transcript-area {
   display: flex;
   flex: 1 1 auto;

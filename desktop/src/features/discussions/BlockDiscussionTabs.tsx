@@ -17,17 +17,20 @@ const arrowStep = 0.8;
  * The tabs of the discussions on one block, above the card's thread (`conversations-review.md`
  * §3): a strip that scrolls sideways with arrows when the tabs do not fit, and a button for a new
  * discussion on the block. A tab is a pill with the title (one line, cut with an ellipsis) and a
- * dot while unread; the selected one is accent filled. New discussion is present and disabled until
- * the composer exists.
+ * dot while unread; the selected one is accent filled. New discussion starts a composer on the same
+ * block, through the renderer's own block control.
  */
 export function BlockDiscussionTabs({
   tabs,
   selectedId,
   onSelect,
+  onNew,
 }: {
   tabs: ReadonlyArray<BlockTab>;
   selectedId: string;
   onSelect: (id: string) => void;
+  /** Starts a discussion on the block these tabs are on. */
+  onNew: () => void;
 }) {
   const strip = useRef<HTMLDivElement>(null);
   const [overflow, setOverflow] = useState({ before: false, after: false, scrolls: false });
@@ -120,8 +123,7 @@ export function BlockDiscussionTabs({
         size="small"
         label="New discussion on this block"
         icon={<Icon name="add" size={12} />}
-        disabled
-        title="New discussion on this block (needs the composer, which is not available yet)"
+        onClick={onNew}
       />
     </div>
   );
