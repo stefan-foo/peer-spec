@@ -9,3 +9,6 @@ target/
 .local/
 macOS/PeerSpecApp/Generated/
 macOS/PeerSpecApp/GeneratedFFI/
+
+# Agent worktrees
+.claude/worktrees/
