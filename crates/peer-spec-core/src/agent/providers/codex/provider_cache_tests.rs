@@ -65,7 +65,7 @@ impl Fixture {
     fn configuration(&self) -> AgentConfiguration {
         AgentConfiguration {
             executable_path: self.executable.to_string_lossy().into_owned(),
-            model: "fixture".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
             reasoning_effort: "high".into(),
             mcp_servers_enabled: false,
             plugins_enabled: false,

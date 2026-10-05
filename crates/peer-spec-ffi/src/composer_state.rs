@@ -26,7 +26,7 @@ impl From<core::EditingAction> for EditingAction {
 /// The model and reasoning effort the composer's next submission would use.
 #[derive(uniffi::Record)]
 pub struct ComposerSelection {
-    pub model: String,
+    pub model: crate::agent::ModelRef,
     pub reasoning_effort: String,
 }
 
@@ -91,7 +91,7 @@ impl From<core::ComposerState> for ComposerState {
             next_submission_queued: value.next_submission_queued,
             waiting_job_id: value.waiting_job_id,
             selection: value.selection.map(|selection| ComposerSelection {
-                model: selection.model,
+                model: selection.model.into(),
                 reasoning_effort: selection.reasoning_effort,
             }),
             send_unavailable: value.send_unavailable.map(Into::into),

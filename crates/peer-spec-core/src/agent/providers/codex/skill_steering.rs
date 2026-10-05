@@ -1,11 +1,12 @@
 //! Skill metadata and package reads must not block the live provider's event and acknowledgement loop.
-use super::{capture::Capture, prompt_protocol, skills, steering};
+use super::prompt_protocol;
+use crate::agent::{capture::Capture, skills, steering};
 use crate::{Cancellation, WorkbenchError};
 use std::path::Path;
 use std::thread::JoinHandle;
 
 /// At most one owned preparation runs per active turn. Dropping it cancels and joins its child work.
-pub(super) struct Preparation {
+pub(in crate::agent) struct Preparation {
     pub request_id: String,
     pub turn_id: String,
     cancellation: Cancellation,
@@ -100,7 +101,7 @@ mod tests {
         );
         let configuration = AgentConfiguration {
             executable_path: executable.to_string_lossy().into_owned(),
-            model: "fixture".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
             reasoning_effort: "high".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,

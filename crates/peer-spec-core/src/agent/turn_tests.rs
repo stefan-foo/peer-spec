@@ -8,7 +8,7 @@ use crate::review::test_support::ProposalFixture;
 
 fn choice(model: &str, effort: &str) -> AgentChoice {
     AgentChoice {
-        model: model.into(),
+        model: ModelRef::codex(model),
         reasoning_effort: effort.into(),
         integrations: Some(AgentIntegrations {
             mcp_servers_enabled: false,
@@ -70,10 +70,10 @@ fn concurrent_discussions_freeze_their_own_choices_and_never_write_settings() {
         );
     }
     for (run, (model, effort)) in runs.iter().zip([("model-a", "low"), ("model-b", "max")]) {
-        assert_eq!(run.requested_model, model);
+        assert_eq!(run.requested_model, ModelRef::codex(model));
         assert_eq!(run.requested_reasoning_effort, effort);
         let frozen = admitted_configuration(&app, &run.run_id);
-        assert_eq!(frozen.model, model);
+        assert_eq!(frozen.model, ModelRef::codex(model));
         assert_eq!(frozen.reasoning_effort, effort);
         assert!(!frozen.mcp_servers_enabled && frozen.plugins_enabled && !frozen.skills_enabled);
     }
@@ -98,7 +98,7 @@ fn concurrent_discussions_freeze_their_own_choices_and_never_write_settings() {
             Some(choice("model-c", "high")),
         )
         .unwrap();
-    assert_eq!(replay.requested_model, "model-a");
+    assert_eq!(replay.requested_model, ModelRef::codex("model-a"));
     assert!(
         app.wait_for_agents_to_stop(Duration::from_secs(10))
             .unwrap()
@@ -116,7 +116,7 @@ fn saved_discussion_choice_precedes_the_settings_default() {
         crate::conversations::ComposerPreferences {
             mode: crate::conversations::DiscussionComposerMode::Ask,
             model: Some(crate::preferences::InlineChatDefaults {
-                model: "chat-model".into(),
+                model: crate::agent::ModelRef::codex("chat-model"),
                 reasoning_effort: "medium".into(),
             }),
             automatically_apply_edits: None,
@@ -139,7 +139,7 @@ fn saved_discussion_choice_precedes_the_settings_default() {
             None,
         )
         .unwrap();
-    assert_eq!(run.requested_model, "chat-model");
+    assert_eq!(run.requested_model, ModelRef::codex("chat-model"));
     assert_eq!(run.requested_reasoning_effort, "medium");
     await_terminal(&app, &run.run_id);
     assert!(
@@ -171,12 +171,12 @@ fn single_worker_jobs_take_the_worker_selection_at_dispatch_and_persist_it() {
             Some(choice("chat-model", "high")),
         )
         .unwrap();
-    assert_eq!(job.requested_model, "chat-model");
+    assert_eq!(job.requested_model, ModelRef::codex("chat-model"));
     let activity = app.editing_activity(&fixture.specification_id).unwrap();
     app.save_specification_editing_options(
         &fixture.specification_id,
         Some(EditingOptions {
-            worker_model: Some("worker-model".into()),
+            worker_model: Some(crate::agent::ModelRef::codex("worker-model")),
             worker_reasoning: Some("low".into()),
             ..activity.options.clone()
         }),
@@ -196,10 +196,13 @@ fn single_worker_jobs_take_the_worker_selection_at_dispatch_and_persist_it() {
     app.dispatch_editing_head(&fixture.specification_id)
         .unwrap();
     let dispatched = app.agent_run(&job.run_id).unwrap();
-    assert_eq!(dispatched.requested_model, "worker-model");
+    assert_eq!(dispatched.requested_model, ModelRef::codex("worker-model"));
     let frozen = admitted_configuration(&app, &job.run_id);
     assert_eq!(
-        (frozen.model.as_str(), frozen.reasoning_effort.as_str()),
+        (
+            frozen.model.model_id.as_str(),
+            frozen.reasoning_effort.as_str()
+        ),
         ("worker-model", "low"),
         "recovery reads the input that was dispatched"
     );

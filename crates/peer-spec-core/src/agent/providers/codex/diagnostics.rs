@@ -12,7 +12,7 @@ const LIMIT: usize = 512 * 1024;
 /// One process's opt-in private diagnostic stream, owned and written by its transport worker.
 /// Disabled streams never open a file. The selection is fixed for the process lifetime.
 /// Reaching the byte budget writes a truncation marker and stops recording.
-pub(super) struct StartupTrace {
+pub(in crate::agent) struct StartupTrace {
     file: Option<File>,
     started: Instant,
     bytes: usize,
@@ -60,7 +60,7 @@ impl StartupTrace {
 }
 
 /// Closed JSON-RPC categories avoid exposing provider messages containing credentials or source.
-pub(super) fn rpc_error_category(code: Option<i64>) -> &'static str {
+pub(in crate::agent) fn rpc_error_category(code: Option<i64>) -> &'static str {
     match code {
         Some(-32700) => "invalid protocol JSON",
         Some(-32600) => "invalid request",
@@ -73,7 +73,7 @@ pub(super) fn rpc_error_category(code: Option<i64>) -> &'static str {
 }
 
 /// Select only lifecycle fields; arbitrary error messages, hook output and nested config stay private.
-pub(super) fn frame_detail(frame: &super::transport::Frame) -> Value {
+pub(in crate::agent) fn frame_detail(frame: &super::transport::Frame) -> Value {
     let mut detail = json!({"id":frame.id, "method":frame.method, "has_result":frame.result.is_some(), "has_error":frame.error.is_some()});
     if let Some(error) = frame.error.as_ref() {
         let code = error["code"].as_i64();
@@ -147,7 +147,8 @@ mod tests {
     #[test]
     #[ignore = "Explicit installed-provider startup diagnostic; no model turn, retains private traces in .local"]
     fn real_provider_startup_probe() {
-        use super::super::{AgentConfiguration, policy, transport::Transport};
+        use super::super::{policy, transport::Transport};
+        use crate::agent::AgentConfiguration;
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.local")
             .join(format!("startup-probe-{}", uuid::Uuid::new_v4()));
@@ -163,17 +164,17 @@ mod tests {
         let repository = std::env::var_os("PEER_SPEC_PROBE_REPOSITORY")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| cwd.clone());
-        let executable = policy::default_executable();
+        let executable = crate::agent::policy::default_executable();
         let configuration = AgentConfiguration {
             executable_path: executable.to_str().unwrap().into(),
-            model: "gpt-5.6-luna".into(),
+            model: crate::agent::ModelRef::codex("gpt-5.6-luna"),
             reasoning_effort: "max".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,
             skills_enabled: true,
             debug_diagnostics: false,
         };
-        let cancel = super::super::stop::StopCheckpoint::from(&crate::Cancellation::new());
+        let cancel = crate::agent::stop::StopCheckpoint::from(&crate::Cancellation::new());
         eprintln!("Startup diagnostic directory: {}", root.display());
         for attempt in 1..=2 {
             let started = Instant::now();
@@ -207,7 +208,7 @@ mod tests {
             let runtime_workspace_roots =
                 policy::runtime_workspace_roots(&repository, &root.join("capture"), &configuration)
                     .unwrap();
-            let result = transport.request("thread/start",json!({"cwd":cwd,"model":configuration.model,"approvalPolicy":"never","permissions":"peer-ask","developerInstructions":super::super::continuity::INSTRUCTIONS,"runtimeWorkspaceRoots":runtime_workspace_roots,"allowProviderModelFallback":false,"ephemeral":false}));
+            let result = transport.request("thread/start",json!({"cwd":cwd,"model":configuration.model.model_id,"approvalPolicy":"never","permissions":"peer-ask","developerInstructions":crate::agent::continuity::INSTRUCTIONS,"runtimeWorkspaceRoots":runtime_workspace_roots,"allowProviderModelFallback":false,"ephemeral":false}));
             eprintln!(
                 "Attempt {attempt}: {:.3}s, thread setup {}",
                 started.elapsed().as_secs_f64(),

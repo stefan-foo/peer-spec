@@ -1,6 +1,6 @@
 //! Bounded JSONL transport owns its child, reader and process group; it never exposes a listener.
-use super::stop::StopCheckpoint;
 use crate::WorkbenchError;
+use crate::agent::{stop::StopCheckpoint, unavailable};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -17,7 +17,7 @@ const SETUP_TIMEOUT: Duration = Duration::from_secs(30);
 const THREAD_SETUP_TIMEOUT: Duration = Duration::from_secs(300);
 /// Frames processed after a deadline passed before the deadline is enforced anyway. Larger than
 /// the reader's queue, so every frame received before the deadline is processed first.
-pub(super) const LATE_FRAME_BOUND: usize = 1024;
+pub(in crate::agent) const LATE_FRAME_BOUND: usize = 1024;
 fn setup_timeout(method: &str) -> Duration {
     match method {
         "thread/start" | "thread/resume" => THREAD_SETUP_TIMEOUT,
@@ -26,7 +26,7 @@ fn setup_timeout(method: &str) -> Duration {
 }
 /// Typed envelope shared by provider responses, notifications and server requests.
 #[derive(Debug, Deserialize)]
-pub(super) struct Frame {
+pub(in crate::agent) struct Frame {
     pub id: Option<Value>,
     pub method: Option<String>,
     #[serde(default)]
@@ -39,7 +39,7 @@ pub(super) struct Frame {
 ///
 /// Every synchronous request observes the run's [`StopCheckpoint`] between receive waits, so a
 /// stop (in-memory or durable) interrupts each setup phase that waits on this transport.
-pub(super) struct Transport {
+pub(in crate::agent) struct Transport {
     process: ProviderProcess,
     next_id: u64,
     stop: StopCheckpoint,
@@ -259,7 +259,7 @@ impl Transport {
     /// Test support: waits until `count` frames have arrived and holds them, so a test can judge a
     /// deadline while those frames are already received but not yet processed.
     #[cfg(test)]
-    pub(super) fn hold_received(&mut self, count: usize, timeout: Duration) {
+    pub(in crate::agent) fn hold_received(&mut self, count: usize, timeout: Duration) {
         let deadline = Instant::now() + timeout;
         while self.held.len() < count {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -273,16 +273,12 @@ impl Transport {
 }
 /// Describes an explicit provider rejection using safe protocol metadata, never arbitrary payload text.
 /// Unlike a timeout/disconnect, this response establishes that the RPC was rejected.
-pub(super) fn rpc_rejection(method: &str, error: &Value) -> WorkbenchError {
+pub(in crate::agent) fn rpc_rejection(method: &str, error: &Value) -> WorkbenchError {
     let code = error["code"].as_i64();
     let category = super::diagnostics::rpc_error_category(code);
     unavailable(&format!(
         "Codex rejected {method}: {category} (RPC code {code:?}). The request was not retried."
     ))
-}
-
-pub(super) fn unavailable(message: &str) -> WorkbenchError {
-    WorkbenchError::Unavailable(message.into())
 }
 
 #[cfg(test)]

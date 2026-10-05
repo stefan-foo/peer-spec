@@ -1,7 +1,10 @@
 //! Provider durability and explicit real-account acceptance through the production command boundary.
 use peer_spec_core::{
     Workbench,
-    agent::{AgentActionIntent, AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus},
+    agent::{
+        AgentActionIntent, AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus,
+        ModelRef,
+    },
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -72,7 +75,7 @@ impl Fixture {
             "INSERT INTO agent_settings(id,configuration) VALUES(1,?1)",
             [serde_json::to_string(&AgentConfiguration {
                 executable_path: "/missing/codex".into(),
-                model: "gpt-6-astra".into(),
+                model: ModelRef::codex("gpt-6-astra"),
                 reasoning_effort: "low".into(),
                 mcp_servers_enabled: true,
                 plugins_enabled: true,
@@ -308,7 +311,7 @@ fn real_codex_ask_and_followup_keep_conversation_capture_and_authorship() {
     f.app()
         .configure_agent(AgentConfiguration {
             executable_path: setup.executable_path,
-            model: "gpt-6-astra".into(),
+            model: ModelRef::codex("gpt-6-astra"),
             reasoning_effort: "low".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,
@@ -333,7 +336,7 @@ fn real_codex_ask_and_followup_keep_conversation_capture_and_authorship() {
         .unwrap();
     let run = f.await_run(&first);
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
-    assert_eq!(run.effective_model.as_deref(), Some("gpt-6-astra"));
+    assert_eq!(run.effective_model, Some(ModelRef::codex("gpt-6-astra")));
     let messages = f.app().list_messages(&conversation, 0).unwrap();
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[1].actor, "codex:gpt-6-astra");
@@ -420,7 +423,7 @@ fn real_luna_max_ask_completes_after_provider_setup() {
     f.app()
         .configure_agent(AgentConfiguration {
             executable_path: setup.executable_path,
-            model: "gpt-5.6-luna".into(),
+            model: ModelRef::codex("gpt-5.6-luna"),
             reasoning_effort: "max".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,
@@ -434,7 +437,7 @@ fn real_luna_max_ask_completes_after_provider_setup() {
     f.begin_answer(&conversation, &run_id, 1).unwrap();
     let run = f.await_run(&run_id);
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
-    assert_eq!(run.effective_model.as_deref(), Some("gpt-5.6-luna"));
+    assert_eq!(run.effective_model, Some(ModelRef::codex("gpt-5.6-luna")));
     assert_eq!(run.effective_reasoning_effort.as_deref(), Some("max"));
     let messages = f.app().list_messages(&conversation, 0).unwrap();
     assert_eq!(messages.len(), 2);
@@ -517,7 +520,7 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
     f.app()
         .configure_agent(AgentConfiguration {
             executable_path: setup.executable_path,
-            model: "gpt-6-astra".into(),
+            model: ModelRef::codex("gpt-6-astra"),
             reasoning_effort: "low".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,
@@ -580,7 +583,10 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
         "{:?}",
         first_run.error
     );
-    assert_eq!(first_run.effective_model.as_deref(), Some("gpt-6-astra"));
+    assert_eq!(
+        first_run.effective_model,
+        Some(ModelRef::codex("gpt-6-astra"))
+    );
     let proposals = f.app().list_proposals(&conversation, 0).unwrap();
     assert_eq!(
         proposals.len(),
@@ -759,7 +765,7 @@ fn real_codex_reads_repository_and_loads_nested_instructions() {
     f.app()
         .configure_agent(AgentConfiguration {
             executable_path: setup.executable_path,
-            model: "gpt-6-astra".into(),
+            model: ModelRef::codex("gpt-6-astra"),
             reasoning_effort: "low".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,
@@ -802,7 +808,7 @@ fn real_codex_questions_and_explicit_steering() {
     f.app()
         .configure_agent(AgentConfiguration {
             executable_path: setup.executable_path,
-            model: "gpt-6-astra".into(),
+            model: ModelRef::codex("gpt-6-astra"),
             reasoning_effort: "low".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,
@@ -970,7 +976,9 @@ fn real_global_refinement_reads_unresolved_comments_on_demand() {
     f.app()
         .configure_agent(AgentConfiguration {
             executable_path: setup.executable_path,
-            model: std::env::var("PEER_SPEC_TEST_MODEL").unwrap_or_else(|_| "gpt-5.6-sol".into()),
+            model: ModelRef::codex(
+                std::env::var("PEER_SPEC_TEST_MODEL").unwrap_or_else(|_| "gpt-5.6-sol".into()),
+            ),
             reasoning_effort: "low".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,

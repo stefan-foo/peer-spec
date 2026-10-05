@@ -1,39 +1,42 @@
 //! Message authorship (REQ-047.1; design §6, "Actor identity").
 //!
 //! The store keeps each message's author as a short string: `local-human`, or
-//! `<provider>:<model>` for provider output (today only `codex:<model>`). The native app used to
+//! `<provider>:<model>` for provider output, where `<provider>` is the identifier of a registered
+//! [`ProviderKind`] (`codex` in release builds). The native app used to
 //! compare and split those strings itself (`ConversationSession.actorLabel`, the `"local-human"`
 //! and `"codex:"` checks in the transcript and in comment selection). [`Actor`] is the typed form
 //! derived from the same stored value, so no stored format changes and no interface parses it.
+use crate::agent::ProviderKind;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 
 /// The stored author of a local person's messages.
 pub(crate) const LOCAL_HUMAN: &str = "local-human";
-
-/// The provider whose output is attributed as `codex:<model>`.
-const CODEX: &str = "codex";
 
 /// Who authored one message version.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Actor {
     /// The person using this app; only these messages can be corrected or acted on.
     LocalHuman,
-    /// A provider-owned message, attributed to the model that produced it.
+    /// A provider-owned message, attributed to the model that produced it. `provider` is the
+    /// registered provider's [`ProviderKind::id`].
     Provider { provider: String, model: String },
 }
 
 impl Actor {
-    /// Decodes a stored author. A value that is neither `local-human` nor `codex:<model>` is
-    /// reported instead of being shown as an author it is not.
+    /// Decodes a stored author. A value that is neither `local-human` nor
+    /// `<registered provider>:<model>` is reported instead of being shown as an author it is not.
     pub(crate) fn from_stored(stored: &str) -> Result<Self, String> {
         if stored == LOCAL_HUMAN {
             return Ok(Self::LocalHuman);
         }
         match stored.split_once(':') {
-            Some((CODEX, model)) if !model.is_empty() => Ok(Self::Provider {
-                provider: CODEX.to_owned(),
-                model: model.to_owned(),
-            }),
+            Some((provider, model)) if !model.is_empty() => match ProviderKind::from_id(provider) {
+                Some(kind) => Ok(Self::Provider {
+                    provider: kind.id().to_owned(),
+                    model: model.to_owned(),
+                }),
+                None => Err(format!("Unrecognized message author {stored:?}.")),
+            },
             _ => Err(format!("Unrecognized message author {stored:?}.")),
         }
     }
@@ -75,8 +78,23 @@ mod tests {
                 model: "org:model".into()
             })
         );
-        for stored in ["", "codex:", "codex", "Local-Human", "other:model"] {
+        for stored in [
+            "",
+            "codex:",
+            "codex",
+            "Local-Human",
+            "other:model",
+            "Codex:model",
+        ] {
             assert!(Actor::from_stored(stored).is_err(), "{stored:?}");
         }
+        // Every registered provider is accepted, the test-only fake included (SCN-235).
+        assert_eq!(
+            Actor::from_stored("fake:fake-model"),
+            Ok(Actor::Provider {
+                provider: "fake".into(),
+                model: "fake-model".into()
+            })
+        );
     }
 }
