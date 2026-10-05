@@ -404,3 +404,58 @@ source = "crates.io; enabled by the `isolation` feature of tauri 3.0.0-alpha.4 a
 maintenance = "RustCrypto; the standard AES-GCM implementation for Rust, used by Tauri's Isolation pattern"
 purpose = "Tauri's Isolation pattern (SPEC-008 D24, T2.4): the isolation frame encrypts every IPC message of the main window with a per-launch AES-GCM key"
 approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "@codemirror/state"
+ecosystem = "npm"
+version = "6.7.6"
+class = "shipped"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "CodeMirror 6 (Marijn Haverbeke); the editor component named in the SPEC-008 expected dependency list, released 2026; its small dependency set (style-mod, w3c-keyname, crelt, @marijn/find-cluster-break, @lezer/*) is MIT and passes the gate"
+purpose = "Editor state of the read-only source view (SPEC-008 T2.9, read-only rendered/source views)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "@codemirror/view"
+ecosystem = "npm"
+version = "6.43.13"
+class = "shipped"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "CodeMirror 6 (Marijn Haverbeke); the editor component named in the SPEC-008 expected dependency list, released 2026; its small dependency set (style-mod, w3c-keyname, crelt, @marijn/find-cluster-break, @lezer/*) is MIT and passes the gate"
+purpose = "Editor view with line numbers for the read-only source view (SPEC-008 T2.9, read-only rendered/source views)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "@codemirror/language"
+ecosystem = "npm"
+version = "6.12.4"
+class = "shipped"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "CodeMirror 6 (Marijn Haverbeke); the editor component named in the SPEC-008 expected dependency list, released 2026; its small dependency set (style-mod, w3c-keyname, crelt, @marijn/find-cluster-break, @lezer/*) is MIT and passes the gate"
+purpose = "Syntax highlighting infrastructure for the source view (SPEC-008 T2.9, read-only rendered/source views)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "@codemirror/lang-markdown"
+ecosystem = "npm"
+version = "6.5.2"
+class = "shipped"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "CodeMirror 6 (Marijn Haverbeke); the editor component named in the SPEC-008 expected dependency list, released 2026; its small dependency set (style-mod, w3c-keyname, crelt, @marijn/find-cluster-break, @lezer/*) is MIT and passes the gate"
+purpose = "Markdown highlighting in the source view; brings @lezer/markdown and the HTML, CSS and JavaScript language packages it nests, with @codemirror/autocomplete, @codemirror/lint and @lezer/* (SPEC-008 T2.9, read-only rendered/source views)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "@lezer/highlight"
+ecosystem = "npm"
+version = "1.2.5"
+class = "shipped"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "CodeMirror 6 (Marijn Haverbeke); the editor component named in the SPEC-008 expected dependency list, released 2026; its small dependency set (style-mod, w3c-keyname, crelt, @marijn/find-cluster-break, @lezer/*) is MIT and passes the gate"
+purpose = "Highlight tags for the source view's markdown theme (SPEC-008 T2.9, read-only rendered/source views)"
+approval = "D27 standing approval, 2026-10-05"

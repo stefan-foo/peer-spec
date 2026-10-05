@@ -4,8 +4,9 @@
 //! the shared renderer (`renderer/`) and its hosts live here as Rust constants. [`document`] turns
 //! them into the checked-in `renderer/protocol.json`, which the renderer and the Swift app read; a
 //! test fails when the file differs from the constants. This module depends on nothing but
-//! `serde` and `serde_json` and is depended on by the document presentation (`reader`) and citation
-//! parsing (`references`) that emit and bound the references.
+//! `serde`, `serde_json` and the heading-anchor grammar (`heading_anchor`, which takes its constants
+//! from here), and is depended on by the document presentation (`reader`) and citation parsing
+//! (`references`) that emit and bound the references.
 //!
 //! Both directions are described. Renderer-to-host messages (`messages`) are what the renderer
 //! posts through `peerSpecHost.post`. Host-to-renderer calls (`hostMessages`) are the renderer
@@ -16,6 +17,7 @@
 //!
 //! Regenerate the file after changing a constant with
 //! `PEER_SPEC_UPDATE_RENDERER_PROTOCOL=1 ./scripts/test-core.sh -p peer-spec-core renderer_protocol`.
+use crate::heading_anchor::HeadingAnchor;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -82,6 +84,10 @@ pub(crate) const MAXIMUM_DIAGRAM_SCALE: u64 = 8;
 pub(crate) const MAXIMUM_DIAGNOSTIC_CHARACTERS: u64 = 1_024;
 /// The host refuses frame diagnostic text longer than this many UTF-8 bytes.
 pub(crate) const MAXIMUM_DIAGNOSTIC_BYTES: u64 = 4_096;
+/// A heading anchor in UTF-8 bytes: the `md-` prefix and the longest slug of 4-byte scalars.
+pub(crate) const MAXIMUM_ANCHOR_BYTES: u64 = 3 + 4 * MAXIMUM_ANCHOR_SLUG_SCALARS;
+/// Longest find query the interface sends, in UTF-8 bytes.
+pub(crate) const MAXIMUM_FIND_QUERY_BYTES: u64 = 1_024;
 
 /// The native diagnostic function the host calls on the renderer when it rejects a message.
 const REJECTION_REPORT_FUNCTION: &str = "peerSpecReportRejectedMessage";
@@ -91,6 +97,7 @@ pub const FRAME_VERSION_KEY: &str = "peerSpecProtocol";
 
 /// Every limit, in the order the file lists them (the file is keyed, so order is not significant).
 const LIMITS: &[(&str, u64)] = &[
+    ("maximumAnchorBytes", MAXIMUM_ANCHOR_BYTES),
     ("maximumAnchorSlugScalars", MAXIMUM_ANCHOR_SLUG_SCALARS),
     ("maximumDiagnosticBytes", MAXIMUM_DIAGNOSTIC_BYTES),
     ("maximumDiagnosticCharacters", MAXIMUM_DIAGNOSTIC_CHARACTERS),
@@ -98,6 +105,7 @@ const LIMITS: &[(&str, u64)] = &[
     ("maximumDiagramScale", MAXIMUM_DIAGRAM_SCALE),
     ("maximumDiagramViewports", MAXIMUM_DIAGRAM_VIEWPORTS),
     ("maximumDiagrams", MAXIMUM_DIAGRAMS),
+    ("maximumFindQueryBytes", MAXIMUM_FIND_QUERY_BYTES),
     ("maximumGeometryMagnitude", MAXIMUM_GEOMETRY_MAGNITUDE),
     ("maximumIdentifierBytes", MAXIMUM_IDENTIFIER_BYTES),
     ("maximumInlineSlotHeight", MAXIMUM_INLINE_SLOT_HEIGHT),
@@ -356,6 +364,17 @@ const MESSAGES: &[Message] = &[
         ],
     },
     Message {
+        name: "openDocumentLink",
+        purpose: "The user followed a link to another document of the specification; the host opens it, never the frame.",
+        fields: &[
+            GENERATION,
+            Field::new("path", Kind::String).limited("maximumReferencePathBytes"),
+            Field::new("fragment", Kind::String)
+                .nullable()
+                .limited("maximumAnchorBytes"),
+        ],
+    },
+    Message {
         name: "repairDiagram",
         purpose: "The user asked the agent to fix a diagram that failed to render.",
         fields: &[
@@ -374,6 +393,15 @@ const MESSAGES: &[Message] = &[
             Field::new("height", Kind::Number).limited("maximumGeometryMagnitude"),
             Field::new("markers", Kind::RecordsByIdentifier("markerBounds")),
             Field::new("requestID", Kind::String).nullable(),
+        ],
+    },
+    Message {
+        name: "scrollPosition",
+        purpose: "Where the document is scrolled to, in CSS pixels, so the host can restore it later. Posted by the Tauri host's shim only.",
+        fields: &[
+            GENERATION,
+            Field::new("x", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("y", Kind::Number).limited("maximumGeometryMagnitude"),
         ],
     },
     Message {
@@ -417,10 +445,25 @@ const HOST_MESSAGES: &[HostMessage] = &[
         arguments: &[],
     },
     HostMessage {
+        name: "clearFind",
+        function: "peerSpecClearFind",
+        purpose: "Removes the find highlights from the document. Defined by the Tauri host's shim only.",
+        arguments: &[],
+    },
+    HostMessage {
         name: "discussionTexts",
         function: "peerSpecDiscussionTexts",
         purpose: "The searchable text of each discussion message's markup, in order.",
         arguments: &[Field::new("markup", Kind::Strings)],
+    },
+    HostMessage {
+        name: "findInDocument",
+        function: "peerSpecFindInDocument",
+        purpose: "Highlights every match of a query and selects the first, next or previous one (step `first`, `next` or `previous`); returns the match count and the current match, counted from 1. Defined by the Tauri host's shim only.",
+        arguments: &[
+            Field::new("query", Kind::String).limited("maximumFindQueryBytes"),
+            Field::new("step", Kind::String),
+        ],
     },
     HostMessage {
         name: "focusDiscussion",
@@ -539,12 +582,28 @@ const HOST_MESSAGES: &[HostMessage] = &[
         ],
     },
     HostMessage {
+        name: "setMagnification",
+        function: "peerSpecSetMagnification",
+        purpose: "Magnifies the document by a factor (1 is actual size). Defined by the Tauri host's shim only; the native app scales its web view.",
+        arguments: &[Field::new("factor", Kind::Number)],
+    },
+    HostMessage {
         name: "setOverviewScrolling",
         function: "peerSpecSetOverviewScrolling",
         purpose: "Turns overview scroll reports on or off, with each marker's last span.",
         arguments: &[
             Field::new("enabled", Kind::Boolean),
             Field::new("endSpans", Kind::IntegersByIdentifier),
+        ],
+    },
+    HostMessage {
+        name: "setPresentation",
+        function: "peerSpecSetPresentation",
+        purpose: "Sets the appearance (`light` or `dark`) and the font stacks of the host's theme. Defined by the Tauri host's shim only; the native app's web view follows the system.",
+        arguments: &[
+            Field::new("appearance", Kind::String),
+            Field::new("fontFamily", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("monospaceFamily", Kind::String).limited("maximumIdentifierBytes"),
         ],
     },
     HostMessage {
@@ -841,12 +900,33 @@ fn check_renderer_message(name: &str, payload: &Value, generation: &str) -> Fram
         Some(sent) if sent != generation => FrameMessage::Superseded {
             name: name.to_owned(),
         },
-        Some(_) => match check_fields(payload, message.fields, &[]) {
+        Some(_) => match check_fields(payload, message.fields, &[])
+            .and_then(|()| check_meaning(name, payload))
+        {
             Ok(()) => FrameMessage::RendererMessage {
                 name: name.to_owned(),
             },
             Err(reason) => rejected(Some(name), reason),
         },
+    }
+}
+
+/// Rules a message must meet beyond its fields' types and limits. A document link names a path
+/// and, optionally, a heading anchor of the one anchor grammar; the host still resolves the path
+/// against the specification's inventory.
+fn check_meaning(name: &str, payload: &Map<String, Value>) -> Result<(), String> {
+    if name != "openDocumentLink" {
+        return Ok(());
+    }
+    let path = payload["path"].as_str().unwrap_or_default();
+    if path.is_empty() || path.chars().any(char::is_control) {
+        return Err("path is empty or holds a control character".into());
+    }
+    match payload["fragment"].as_str() {
+        Some(fragment) => HeadingAnchor::parse(fragment)
+            .map(|_| ())
+            .map_err(|error| format!("fragment is not a heading anchor: {error}")),
+        None => Ok(()),
     }
 }
 
@@ -1050,11 +1130,13 @@ mod tests {
     #[test]
     fn every_host_message_calls_a_renderer_function() {
         let renderer = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../renderer");
+        // `hosts/tauri.js` defines the functions only the Tauri host's shim implements.
         let scripts: String = [
             "renderer.js",
             "diagram-viewport.js",
             "discussion-find.js",
             "host-bridge.js",
+            "hosts/tauri.js",
         ]
         .iter()
         .map(|name| std::fs::read_to_string(renderer.join(name)).expect("renderer script"))
@@ -1149,6 +1231,35 @@ mod tests {
     }
 
     #[test]
+    fn a_document_link_is_checked_for_its_path_and_its_heading_anchor() {
+        let link = |path: &str, fragment: Value| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "openDocumentLink",
+                         "payload": { "generation": "3", "path": path, "fragment": fragment } }),
+                "3",
+            )
+        };
+        let accepted = FrameMessage::RendererMessage {
+            name: "openDocumentLink".into(),
+        };
+        assert_eq!(link("design.md", json!(null)), accepted);
+        assert_eq!(link("docs/Über.md", json!("md-ziele")), accepted);
+        assert_eq!(link("design.md", json!("h-120")), accepted);
+        for (path, fragment) in [
+            ("", json!(null)),
+            ("design\n.md", json!(null)),
+            ("design.md", json!("ziele")),
+            ("design.md", json!("md-has space")),
+            ("design.md", json!("h-007")),
+        ] {
+            assert!(
+                matches!(link(path, fragment.clone()), FrameMessage::Rejected { .. }),
+                "{path:?} {fragment}"
+            );
+        }
+    }
+
+    #[test]
     fn every_record_reference_names_a_declared_record() {
         let records: Vec<_> = RECORDS.iter().map(|record| record.name).collect();
         for field in all_fields() {
@@ -1161,7 +1272,7 @@ mod tests {
     }
 
     #[test]
-    fn the_host_message_names_are_the_nine_the_renderer_sends() {
+    fn the_message_names_are_the_eleven_the_renderer_and_the_tauri_shim_send() {
         let names: Vec<_> = MESSAGES.iter().map(|message| message.name).collect();
         assert_eq!(
             names,
@@ -1171,8 +1282,10 @@ mod tests {
                 "discussionMarker",
                 "focusedDiscussionPlacement",
                 "inlineSlots",
+                "openDocumentLink",
                 "repairDiagram",
                 "scrollOverview",
+                "scrollPosition",
                 "sourceSelection",
                 "startDiscussion",
             ]

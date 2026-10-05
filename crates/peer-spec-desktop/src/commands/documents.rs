@@ -3,6 +3,7 @@
 //! protocol (`crate::content`), not returned here.
 
 use peer_spec_core::{DocumentEntry, DocumentSnapshot, Lane, WorkbenchFailure};
+use serde::Serialize;
 use tauri::State;
 
 use super::{submit, workbench};
@@ -32,6 +33,34 @@ pub async fn read_document(
     let workbench = workbench(&launched)?;
     submit(Lane::Interactive, move |cancellation| {
         workbench.read_document_with_cancellation(&specification_id, &relative_path, &cancellation)
+    })
+    .await
+}
+
+/// A specification image shown as a document of its own: the digest of its bytes, which names the
+/// image in the asset protocol (`crate::content`) so that a changed file is refused, not served.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
+pub struct ImageDocument {
+    /// Lowercase hex SHA-256 of the saved bytes.
+    pub revision: String,
+}
+
+/// Verifies the saved image at `relative_path` against the specification's inventory and reports
+/// its revision. The bytes are read and dropped here; the content frame loads them from the asset
+/// protocol, which checks the same revision again.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn describe_image(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    relative_path: String,
+) -> Result<ImageDocument, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |cancellation| {
+        workbench
+            .read_asset_with_cancellation(&specification_id, &relative_path, &cancellation)
+            .map(|asset| ImageDocument {
+                revision: asset.revision,
+            })
     })
     .await
 }

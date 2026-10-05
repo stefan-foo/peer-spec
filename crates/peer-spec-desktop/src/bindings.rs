@@ -23,6 +23,7 @@ use specta::datatype::{DataType, Fields, Primitive};
 
 use crate::commands::app::AppInfo;
 use crate::commands::changes::ChangeFeedEvent;
+use crate::commands::documents::ImageDocument;
 use crate::commands::folders::ChosenFolder;
 use crate::commands::startup::FreshStarted;
 
@@ -45,6 +46,7 @@ fn types() -> Types {
         .register::<ChangeFeedEvent>()
         .register::<DocumentEntry>()
         .register::<DocumentSnapshot>()
+        .register::<ImageDocument>()
         .register::<FrameMessage>()
 }
 

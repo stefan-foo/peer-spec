@@ -86,6 +86,11 @@
       "function": "peerSpecClearDiscussionFind",
       "purpose": "Removes the find highlight from a discussion transcript."
     },
+    "clearFind": {
+      "arguments": [],
+      "function": "peerSpecClearFind",
+      "purpose": "Removes the find highlights from the document. Defined by the Tauri host's shim only."
+    },
     "discussionTexts": {
       "arguments": [
         {
@@ -96,6 +101,21 @@
       ],
       "function": "peerSpecDiscussionTexts",
       "purpose": "The searchable text of each discussion message's markup, in order."
+    },
+    "findInDocument": {
+      "arguments": [
+        {
+          "limit": "maximumFindQueryBytes",
+          "name": "query",
+          "type": "string"
+        },
+        {
+          "name": "step",
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecFindInDocument",
+      "purpose": "Highlights every match of a query and selects the first, next or previous one (step `first`, `next` or `previous`); returns the match count and the current match, counted from 1. Defined by the Tauri host's shim only."
     },
     "focusDiscussion": {
       "arguments": [
@@ -321,6 +341,16 @@
       "function": "peerSpecSetInlineSlots",
       "purpose": "Lays out host-owned inline slots after source spans."
     },
+    "setMagnification": {
+      "arguments": [
+        {
+          "name": "factor",
+          "type": "number"
+        }
+      ],
+      "function": "peerSpecSetMagnification",
+      "purpose": "Magnifies the document by a factor (1 is actual size). Defined by the Tauri host's shim only; the native app scales its web view."
+    },
     "setOverviewScrolling": {
       "arguments": [
         {
@@ -335,6 +365,26 @@
       ],
       "function": "peerSpecSetOverviewScrolling",
       "purpose": "Turns overview scroll reports on or off, with each marker's last span."
+    },
+    "setPresentation": {
+      "arguments": [
+        {
+          "name": "appearance",
+          "type": "string"
+        },
+        {
+          "limit": "maximumIdentifierBytes",
+          "name": "fontFamily",
+          "type": "string"
+        },
+        {
+          "limit": "maximumIdentifierBytes",
+          "name": "monospaceFamily",
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecSetPresentation",
+      "purpose": "Sets the appearance (`light` or `dark`) and the font stacks of the host's theme. Defined by the Tauri host's shim only; the native app's web view follows the system."
     },
     "startDiscussionOnFocusedBlock": {
       "arguments": [
@@ -382,6 +432,7 @@
     }
   },
   "limits": {
+    "maximumAnchorBytes": 16387,
     "maximumAnchorSlugScalars": 4096,
     "maximumDiagnosticBytes": 4096,
     "maximumDiagnosticCharacters": 1024,
@@ -389,6 +440,7 @@
     "maximumDiagramScale": 8,
     "maximumDiagramViewports": 128,
     "maximumDiagrams": 20,
+    "maximumFindQueryBytes": 1024,
     "maximumGeometryMagnitude": 1000000,
     "maximumIdentifierBytes": 512,
     "maximumInlineSlotHeight": 10000,
@@ -510,6 +562,23 @@
       },
       "purpose": "Rectangles of the native-owned inline slots the renderer laid out."
     },
+    "openDocumentLink": {
+      "fields": {
+        "fragment": {
+          "limit": "maximumAnchorBytes",
+          "nullable": true,
+          "type": "string"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "path": {
+          "limit": "maximumReferencePathBytes",
+          "type": "string"
+        }
+      },
+      "purpose": "The user followed a link to another document of the specification; the host opens it, never the frame."
+    },
     "repairDiagram": {
       "fields": {
         "error": {
@@ -553,6 +622,22 @@
         }
       },
       "purpose": "Scroll position, viewport and document height, with the discussion marker extents as fractions."
+    },
+    "scrollPosition": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "x": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        },
+        "y": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        }
+      },
+      "purpose": "Where the document is scrolled to, in CSS pixels, so the host can restore it later. Posted by the Tauri host's shim only."
     },
     "sourceSelection": {
       "fields": {

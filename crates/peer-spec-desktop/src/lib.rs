@@ -99,6 +99,7 @@ pub fn run() {
             commands::startup::quit_application,
             commands::documents::list_documents,
             commands::documents::read_document,
+            commands::documents::describe_image,
             commands::content::check_frame_message,
         ])
         .register_uri_scheme_protocol(content::RENDERER_SCHEME, content::serve_renderer)

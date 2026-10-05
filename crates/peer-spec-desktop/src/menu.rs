@@ -5,8 +5,8 @@
 //! sidebar. Quit is the one action the host performs itself.
 //!
 //! The actions are the ones the interface has today: add a project, refresh the selected project,
-//! search, and show or hide the sidebar. Later features add their items here, with their
-//! accelerators, in the same place.
+//! search, show or hide the sidebar, and the reader's find and zoom. Later features add their items
+//! here, with their accelerators, in the same place.
 
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Runtime};
@@ -21,6 +21,10 @@ const ADD_PROJECT: &str = "add_project";
 const REFRESH_PROJECT: &str = "refresh_project";
 const SEARCH_PROJECTS: &str = "search_projects";
 const TOGGLE_SIDEBAR: &str = "toggle_sidebar";
+const FIND_IN_DOCUMENT: &str = "find_in_document";
+const ZOOM_IN: &str = "zoom_in";
+const ZOOM_OUT: &str = "zoom_out";
+const ZOOM_ACTUAL: &str = "zoom_actual";
 #[cfg(not(target_os = "macos"))]
 const QUIT: &str = "quit";
 
@@ -55,6 +59,18 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         Some("CmdOrCtrl+Alt+F"),
     )?;
+
+    let find = MenuItem::with_id(
+        app,
+        FIND_IN_DOCUMENT,
+        "Find in document",
+        true,
+        Some("CmdOrCtrl+F"),
+    )?;
+    let zoom_in = MenuItem::with_id(app, ZOOM_IN, "Zoom in", true, Some("CmdOrCtrl+="))?;
+    let zoom_out = MenuItem::with_id(app, ZOOM_OUT, "Zoom out", true, Some("CmdOrCtrl+-"))?;
+    let zoom_actual =
+        MenuItem::with_id(app, ZOOM_ACTUAL, "Actual size", true, Some("CmdOrCtrl+0"))?;
 
     #[cfg(target_os = "macos")]
     let application = Submenu::with_items(
@@ -97,7 +113,20 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &PredefinedMenuItem::select_all(app, None)?,
         ],
     )?;
-    let view = Submenu::with_items(app, "View", true, &[&toggle_sidebar, &search])?;
+    let view = Submenu::with_items(
+        app,
+        "View",
+        true,
+        &[
+            &toggle_sidebar,
+            &search,
+            &PredefinedMenuItem::separator(app)?,
+            &find,
+            &zoom_in,
+            &zoom_out,
+            &zoom_actual,
+        ],
+    )?;
 
     #[cfg(target_os = "macos")]
     return Menu::with_items(app, &[&application, &file, &edit, &view]);

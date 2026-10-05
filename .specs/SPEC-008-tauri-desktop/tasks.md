@@ -863,12 +863,9 @@
   - **Verified:** host fmt and clippy (`--no-deps`, no warnings), 21 host tests, the core `renderer_protocol` tests (drift both ways: the generated file, and every host message names a renderer function), and the frontend typecheck, lint and 78 tests all pass. P5 on CEF/Windows: `evidence/proof-p5-windows.md`.
   - **Open:**
     - overlays driven by geometry messages, and accessible names on overlay cards (T2.9, no overlays yet);
-    - following document links, which are intercepted in the frame for now;
-    - images and other file kinds in the reader;
-    - the frame follows the system appearance, not the app's;
-    - Times New Roman fallback and no code highlighting on Windows (T2.5);
     - one IPC round trip per renderer message (batch if scroll reports prove costly);
     - native reader suites in a Mac session for the shared renderer change (only new files under `renderer/hosts/`, which `build-app.sh` copies too).
+  - **Leftovers from the first reader, 2026-10-05:** document links, images and other file kinds, the frame's appearance, the serif fallback and code highlighting are fixed in T2.9 (see its status).
 - [x] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -988,6 +985,24 @@
 ### T2.9 Reader
 
 - [ ] Implemented
+- Status 2026-10-05 (Windows; `Implemented` stays open for external opening):
+  - **Done and seen in the real app (CEF, dark and light, 100 % and 144 %):**
+    - **Leftovers of T2.4.** Body text uses the theme's UI font stack and code the mono stack; the shim sends the appearance and fonts with `setPresentation`, and the frame follows the app's chosen appearance, not the system's (the interface sets `color-scheme` on the iframe element and the shim on the frame's root; with the app light and the system dark the frame showed the light highlight palette, so the frame's `prefers-color-scheme` follows it on Chromium). Swift fences are highlighted as natively (only Swift is bundled). A document link posts a validated `openDocumentLink` message; the interface checks the path against `list_documents`, selects the document and scrolls to the heading. The frame never navigates. External links stay inert with a tooltip until T1.26. The window ancestors are `overflow: clip` because the frame's `scrollIntoView` scrolled them.
+    - **Read | Source and zoom.** Source is read-only CodeMirror 6 (6 packages pinned and recorded in `supply-chain/approvals.toml`, gate passed) with line numbers and markdown highlighting. It lives in a shadow root, because the main window's CSP refuses the style elements CodeMirror adds to a document. Zoom is 0.5 to 4 in steps of 1.2 for both views (CSS zoom in the frame, font size in the source view), from the toolbar and Ctrl+=, Ctrl++, Ctrl+-, Ctrl+0. The mode is kept per document, in memory.
+    - **Find.** Ctrl+F opens the 36 px find bar (also View > Find in document). Both views highlight every match, select one, count them (n of m), and Return, Shift+Return and Escape work. The frame finds text across inline elements with the CSS Custom Highlight API.
+    - **Images.** An image document is shown by the content frame through `describe_image` (revision) and the asset protocol. An image the protocol refuses, or the core left without a reference, becomes an "Image unavailable" block (SCN-220 as far as the frame is concerned; the online-only guidance is T1.12's).
+    - **Diagram zoom.** The renderer's `diagramViewports` report places the native HUD's three controls (zoom out, fit, zoom in; step 1.2) at the top-right of each diagram's visible part, hidden below 78 x 30. Positions are fractions of the frame's viewport, so they do not depend on its magnification. Zoom in worked on a Mermaid diagram.
+    - **Reading positions** per document and mode, in memory for the window's lifetime (D25): the frame reports its scroll offset (`scrollPosition`, throttled) and the source view's offset is kept directly; both are restored when the document is shown again. A document never read starts at its top.
+  - **Protocol:** `renderer_protocol.rs` gained the messages `openDocumentLink` (checked: path without control characters, fragment in the heading-anchor grammar) and `scrollPosition`, and the host messages `setPresentation`, `setMagnification`, `findInDocument` and `clearFind`, which only the Tauri shim defines (`renderer/hosts/tauri.js`; the drift test now reads it too). `protocol.json` changed additively; the native app only gains two names in `messages` it never receives. New command `describe_image`; new menu items and commands for find and zoom.
+  - **Verified:** `cargo test -p peer-spec-desktop` (30), core `renderer_protocol` tests (9, including link validation), clippy `-D warnings` on the desktop crate, `npm run lint`, `npm run build`, `npx vitest run`; the behaviours above by screenshots of the running app, driven by window messages and UI Automation.
+  - **Open:**
+    - diagram zoom was not checked together with a magnified document (HUD placement under CSS zoom), nor with pinch;
+    - external opening through T1.26 (links and the Open button are inert);
+    - Mermaid theme on an appearance change was not checked; the outline, discussions and overlays are later tasks;
+    - the frame's dark canvas is Chromium's `#121212`, not the `#1e1e1e` token (DESIGN.md);
+    - the reading position is stored in the frame's own pixels, so it is only approximate after the zoom changed;
+    - no `docs/features` entry exists for the desktop reader (docs/features/reader.md describes the macOS app); open;
+    - the native reader suites must run in a Mac session only if `renderer/protocol.json` is considered a shared change (it gained entries); `renderer/hosts/tauri.*` are not used by the native app.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS

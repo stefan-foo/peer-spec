@@ -9,7 +9,15 @@ import { type Shortcut, currentPlatform, shortcutLabel } from "../theme/platform
  * host's application menu (`crates/peer-spec-desktop/src/menu.rs`, which lists the same
  * accelerators) or a click on the control that registered it, so every route behaves alike.
  */
-export type AppCommand = "add_project" | "refresh_project" | "search_projects" | "toggle_sidebar";
+export type AppCommand =
+  | "add_project"
+  | "refresh_project"
+  | "search_projects"
+  | "toggle_sidebar"
+  | "find_in_document"
+  | "zoom_in"
+  | "zoom_out"
+  | "zoom_actual";
 
 /** The shortcut of each command. Change it together with `menu.rs`. */
 export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
@@ -17,7 +25,17 @@ export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
   refresh_project: { key: "r" },
   search_projects: { key: "f", alt: true },
   toggle_sidebar: { key: "s", alt: true },
+  find_in_document: { key: "f" },
+  zoom_in: { key: "=" },
+  zoom_out: { key: "-" },
+  zoom_actual: { key: "0" },
 };
+
+/**
+ * A second key that triggers a command: Zoom in is Ctrl+= and also Ctrl++, which a keyboard types
+ * with Shift (the shortcut label shows the unshifted one, as menus do).
+ */
+const alternativeKeys: Readonly<Partial<Record<AppCommand, string>>> = { zoom_in: "+" };
 
 const commands = Object.keys(appCommandShortcuts) as AppCommand[];
 
@@ -38,6 +56,9 @@ export function commandForKeyboardEvent(event: KeyboardEvent): AppCommand | unde
   }
   return commands.find((command) => {
     const shortcut = appCommandShortcuts[command];
+    if (event.key === alternativeKeys[command] && !event.altKey) {
+      return true;
+    }
     return (
       event.shiftKey === (shortcut.shift === true) &&
       event.altKey === (shortcut.alt === true) &&

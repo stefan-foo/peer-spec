@@ -23,6 +23,7 @@
     "allow-quit-application",
     "allow-list-documents",
     "allow-read-document",
+    "allow-describe-image",
     "allow-check-frame-message"
   ]
 }

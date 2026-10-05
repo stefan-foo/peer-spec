@@ -3,6 +3,8 @@ import { useState } from "react";
 import { Icon, IconButton, MenuButton, SegmentedControl } from "../components";
 import type { SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
+import { useReaderControls } from "../features/reader/ReaderControls";
+import { zoomLabel, zoomLimits } from "../features/reader/readerState";
 import { type AppearancePreference, appearanceOptions } from "../theme/appearance";
 import { commandShortcutLabel, runAppCommand } from "./appCommands";
 import { Breadcrumb } from "./Breadcrumb";
@@ -12,6 +14,9 @@ import type { WindowChrome } from "./windowChrome";
 import "./WindowToolbar.css";
 
 const sidebarShortcut = commandShortcutLabel("toggle_sidebar");
+const zoomInShortcut = commandShortcutLabel("zoom_in");
+const zoomOutShortcut = commandShortcutLabel("zoom_out");
+const zoomActualShortcut = commandShortcutLabel("zoom_actual");
 
 /** Marks a title-bar area that drags the window, where the interface draws the title bar. */
 export function dragRegion(chrome: WindowChrome): { "data-tauri-drag-region"?: "deep" } {
@@ -67,9 +72,10 @@ const readerModes = [
 
 /**
  * The content column's part of the unified title bar, in the native order: the app name and the
- * location, then the document tools. Tools of features that are not built yet (discussions,
- * notifications, activity, open in editor, presentation, zoom, outline; T2.9 onwards) are present
- * but disabled, so the layout is final and nothing pretends to work. The trailing More menu holds
+ * location, then the document tools. The presentation (Read or Source) and the zoom work on the
+ * shown document (T2.9). Tools of features that are not built yet (discussions, notifications,
+ * activity, open in editor, outline) are present but disabled, so the layout is final and nothing
+ * pretends to work. The trailing More menu holds
  * the appearance until Settings exist. On Windows the caption buttons end the bar.
  */
 export function WindowToolbar({
@@ -82,6 +88,7 @@ export function WindowToolbar({
   onAppearanceChange,
 }: WindowToolbarProps) {
   const [moreOpen, setMoreOpen] = useState(false);
+  const reader = useReaderControls();
 
   return (
     <header className="titlebar titlebar-content" {...dragRegion(chrome)}>
@@ -125,17 +132,38 @@ export function WindowToolbar({
           <SegmentedControl
             label="Presentation"
             segments={readerModes}
-            value="read"
-            onChange={() => undefined}
-            disabled
+            value={reader.mode}
+            onChange={reader.setMode}
+            disabled={!reader.canSwitchMode}
           />
         </div>
         <div className="toolbar-group toolbar-group-zoom" role="group" aria-label="Zoom">
-          <IconButton variant="toolbar" label="Zoom out" icon={<Icon name="zoomOut" />} disabled />
-          <button type="button" className="toolbar-zoom-value" title="Actual size" disabled>
-            100%
+          <IconButton
+            variant="toolbar"
+            label="Zoom out"
+            shortcut={zoomOutShortcut}
+            icon={<Icon name="zoomOut" />}
+            disabled={!reader.canZoom || reader.zoom <= zoomLimits.minimum}
+            onClick={reader.zoomOut}
+          />
+          <button
+            type="button"
+            className="toolbar-zoom-value"
+            title={`Actual size (${zoomActualShortcut})`}
+            aria-label={`Actual size, ${zoomLabel(reader.zoom)}`}
+            disabled={!reader.canZoom}
+            onClick={reader.zoomActual}
+          >
+            {zoomLabel(reader.zoom)}
           </button>
-          <IconButton variant="toolbar" label="Zoom in" icon={<Icon name="zoomIn" />} disabled />
+          <IconButton
+            variant="toolbar"
+            label="Zoom in"
+            shortcut={zoomInShortcut}
+            icon={<Icon name="zoomIn" />}
+            disabled={!reader.canZoom || reader.zoom >= zoomLimits.maximum}
+            onClick={reader.zoomIn}
+          />
         </div>
         <div className="toolbar-group" role="group" aria-label="View">
           <IconButton variant="toolbar" label="Show outline" icon={<Icon name="outline" />} disabled />

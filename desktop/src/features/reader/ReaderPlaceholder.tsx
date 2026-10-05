@@ -5,11 +5,19 @@ import { DocumentReader } from "./DocumentReader";
 import "./reader.css";
 
 /**
- * Reader area. A document selected in the sidebar opens in the minimal reader, which renders it in
- * the sandboxed content surface (T2.4); the full reader is T2.9. Otherwise it names the selected
- * project or specification and reports whether the host and its workbench are available.
+ * Reader area. A document selected in the sidebar opens in the reader (T2.4, T2.9). Otherwise it
+ * names the selected project or specification and reports whether the host and its workbench are
+ * available. `onOpenDocument` selects a document a link in the shown document points to.
  */
-export function ReaderPlaceholder({ host, selected }: { host: HostState; selected: SelectedEntry | null }) {
+export function ReaderPlaceholder({
+  host,
+  selected,
+  onOpenDocument,
+}: {
+  host: HostState;
+  selected: SelectedEntry | null;
+  onOpenDocument: (specificationId: string, path: string) => void;
+}) {
   if (host.kind === "ready" && selected?.kind === "specification" && selected.document !== undefined) {
     return (
       <main className="reader reader-document" aria-label="Reader">
@@ -17,6 +25,7 @@ export function ReaderPlaceholder({ host, selected }: { host: HostState; selecte
           key={selected.specification.id}
           specification={selected.specification}
           document={selected.document}
+          onOpenDocument={onOpenDocument}
         />
       </main>
     );
