@@ -1,9 +1,16 @@
 # Desktop design system
 
 The native macOS app (`macOS/PeerSpecApp`) is the visual reference for the desktop app on every OS
-(SPEC-008 D36, D10, REQ-057.1). Layout, visual style and flows match it; only OS conventions differ:
-menus, Ctrl or Cmd shortcuts, window controls and the system font. This file records the reference
-and how `src/theme` and `src/components` implement it.
+(SPEC-008 D36, D10, REQ-057.1). This file records the reference and how `src/theme`,
+`src/components` and the shell (`src/app`) implement it.
+
+**Principle (user, 2026-10-05).** The app is a general, cross-platform desktop app, not a macOS
+clone. The Swift app supplies the foundation: its density, hierarchy, quiet chrome and polish. On
+top of that each OS keeps its own conventions (window controls, menus, shortcuts, system font), and
+improvements to layout, hierarchy and flows are welcome wherever they make the app better. Each
+deliberate improvement is listed under "Improvements over the Swift app" with its reason. The
+current look of the Swift app is recorded in `design/swift-reference/main-window.md` and its
+screenshot; the code-derived inventories beside it hold sizes, icon mappings and UX suggestions.
 
 Sources of the values below:
 
@@ -17,29 +24,51 @@ Sources of the values below:
 
 ## Window layout
 
-One window, a toolbar on top, a split view below (Swift: `WorkbenchView`, `NavigationSplitView`).
+One window: a full-height sidebar and the content column under one unified title-bar toolbar
+(Swift: `WorkbenchView`, `NavigationSplitView`, `.unified(showsTitle: false)`).
 
 ```
-+--------------------------------------------------------------------------------------+
-| Peer Spec | folder > spec > doc | [Discussions] [bell] [Activity] [open] [Read|Source] [...] |  toolbar 52
-+--------------------------------------------------------------------------------------+
-| error / info banner (InlineNotice + dismiss), 12 padding, on window background       |
-+----------------+----------------------------------------------+----------------------+
-| Projects  / + ..| Reader (rendered document, discussion rail)  | Outline / inspector   |
-| tree rows 28    |                                              | 340-600, ideal 420    |
-| 250-440, 310    |                                              |                       |
-+----------------+----------------------------------------------+----------------------+
++-[toggle]-------------+-Peer Spec | repo > spec ---- [panels] [open v] [Read|Source] [zoom] [outline][...] [_][#][X]-+ 40
+| Projects    [Q][..][+]| (banners)                                                                             |
+| > project          ...|                                                                                       |
+|   spec title          |  Reader (document, discussion rail)                       | Outline / inspector       |
+|   .specs/path         |                                                           | 340-600, ideal 420        |
+|   Show more           |                                                                                       |
+| [branch] footer       |                                                                                       |
++-----------------------+---------------------------------------------------------------------------------------+
 ```
 
-- **Sidebar** (projects): min 250, ideal 310, max 440 _(Swift: `navigationSplitViewColumnWidth`)_.
-  Header: "Projects" in callout secondary, then search, a more-actions menu and an add button, each
-  24x24; padding 16 horizontal, 10 top, 4 bottom. Source-list rows, 28 tall, selection inset with
-  radius 6. Footer: the repository control.
+- **Title bar** (`src/app/WindowToolbar.tsx`), 40 tall. The sidebar column owns its part (the
+  sidebar toggle, on the sidebar material), so the sidebar divider runs the full window height as in
+  the native window. The content part shows the app name in headline weight, a 14 tall hairline,
+  the breadcrumb (`Breadcrumb.tsx`), a flexible space, then the document tools in groups: panels
+  (discussions, notifications, activity), open in editor (split button with a chevron), the
+  Read | Source segmented control, zoom (out, the value as text, in), outline, and a More menu
+  that holds the appearance until Settings exist. Tools of features not built yet are present and
+  disabled, so the layout is final and nothing pretends to work.
+- **Window chrome per OS** (`src/app/windowChrome.ts` mirrors `app_windows.rs`): Windows has no
+  system title bar; the toolbar drags the window (`data-tauri-drag-region="deep"`, double click
+  maximizes) and ends with the caption buttons (`WindowControls.tsx`: 46 px wide, full bar height,
+  Segoe Fluent Icons glyphs, red close hover). macOS uses a transparent title bar with the native
+  traffic lights, and the toolbar leaves 76 px for them (not verified yet). Linux keeps the desktop
+  environment's title bar above the toolbar.
+- **Narrow windows**: the toolbar drops whole groups by container width instead of an overflow menu
+  hiding arbitrary items: zoom below 760 px, open and panels below 640, presentation below 540; the
+  breadcrumb truncates, the current entry last.
+
+- **Sidebar** (projects): min 250, ideal 310, max 440 _(Swift: `navigationSplitViewColumnWidth`)_,
+  resizable with the split view divider, hidden with the toolbar toggle (Ctrl+Alt+S, Cmd+Option+S)
+  while staying mounted. Header: "Projects" as an 11 px semibold secondary section title, then
+  search, the projects menu and add, as 24 px toolbar items with 15 px glyphs. Source-list rows
+  inset 8 px with a radius 6 selection: projects 28 tall, specifications 36 with the title and the
+  relative path in 11 px secondary; 16 px indentation per level; a rotating disclosure chevron.
+  "Show more" in accent after five specifications. Row `…` menus appear on hover, focus and
+  selection. Footer: the repository control (a disabled placeholder until the Git work).
 - **Reader**: min 360 wide, takes the remaining space. Reading modes Read and Source are a 150 wide
   segmented control in the toolbar.
 - **Inspector / outline** (right): min 340, ideal 420, max 600, a list with 10 px indentation per
   heading level. The discussions column sits between reader and inspector in the Swift app.
-- **Toolbar**: 52 tall. Navigation group at the start (app title in headline weight, a 14 tall
+- **Toolbar** (the Swift reference; ours is described above): Navigation group at the start (app title in headline weight, a 14 tall
   divider, breadcrumb of repository, specification and document in subheadline secondary, the
   document in medium weight, chevron separators in tertiary). Primary actions at the end:
   discussions toggle, notification bell, activity button, open in editor, the presentation
@@ -63,23 +92,26 @@ One window, a toolbar on top, a split view below (Swift: `WorkbenchView`, `Navig
 
 ## Metrics
 
-| Token                   | Value                                                             | Source      |
-| ----------------------- | ----------------------------------------------------------------- | ----------- |
-| `--size-toolbar-height` | 52                                                                | shot        |
-| `--size-sidebar-*`      | 250 / 310 / 440 (min, ideal, max)                                 | Swift       |
-| `--size-inspector-*`    | 340 / 420 / 600                                                   | Swift       |
-| `--size-request-list-*` | 240 / 290 / 320                                                   | Swift       |
-| `--size-detail-min`     | 300                                                               | Swift       |
-| `--size-control-height` | 22 regular, 19 small                                              | shot        |
-| `--size-row-height`     | 28 (tree rows), request rows 7 vertical padding                   | shot, Swift |
-| `--size-popover-width`  | 280, padding 12, callout text                                     | Swift       |
-| `--space-*`             | 2, 4, 6, 8, 10, 12, 14, 16, 24, 32                                | Swift       |
-| `--radius-small`        | 4 (chevron pill, notice dismiss)                                  | shot        |
-| `--radius-medium`       | 6 (buttons, selection, notices, rows)                             | Swift       |
-| `--radius-field`        | 8 (text fields, segmented track, composer)                        | Swift       |
-| `--radius-large`        | 10 (popovers)                                                     | shot        |
-| `--radius-sheet`        | 12 (rails, overlays)                                              | Swift       |
-| Separators              | 1 px; split dividers `--color-divider`, lists `--color-separator` | shot        |
+| Token                   | Value                                                             | Source     |
+| ----------------------- | ----------------------------------------------------------------- | ---------- |
+| `--size-toolbar-height` | 40, the unified title bar                                         | shot       |
+| `--size-toolbar-item`   | 28 hit area, 16 glyph; 24 small (sidebar header)                  | shot       |
+| `--size-caption-button` | 46 (Windows caption buttons)                                      | Windows 11 |
+| `--size-traffic-lights` | 76 (room for the macOS window buttons)                            | shot       |
+| `--size-sidebar-*`      | 250 / 310 / 440 (min, ideal, max)                                 | Swift      |
+| `--size-inspector-*`    | 340 / 420 / 600                                                   | Swift      |
+| `--size-request-list-*` | 240 / 290 / 320                                                   | Swift      |
+| `--size-detail-min`     | 300                                                               | Swift      |
+| `--size-control-height` | 22 regular, 19 small, 16 mini (`-small`, `-mini`)                 | shot       |
+| `--size-row-height`     | 28 single line, 36 with a path line (`-two-line`)                 | shot       |
+| `--size-popover-width`  | 280, padding 12, callout text                                     | Swift      |
+| `--space-*`             | 2, 4, 6, 8, 10, 12, 14, 16, 24, 32                                | Swift      |
+| `--radius-small`        | 4 (chevron pill, notice dismiss)                                  | shot       |
+| `--radius-medium`       | 6 (buttons, selection, notices, rows)                             | Swift      |
+| `--radius-field`        | 8 (text fields, segmented track, composer)                        | Swift      |
+| `--radius-large`        | 10 (popovers)                                                     | shot       |
+| `--radius-sheet`        | 12 (rails, overlays)                                              | Swift      |
+| Separators              | 1 px; split dividers `--color-divider`, lists `--color-separator` | shot       |
 
 Common paddings: sheet 16 to 18, panel header 16, list row 10 horizontal, notice 10, banner 12.
 
@@ -141,14 +173,24 @@ Forced colors mode (Windows high contrast) maps focus, selection and borders to 
 
 ## Control styles
 
-- **Bordered button**: 22 tall (19 small), radius 6, horizontal padding 10 (8 small), body text,
+- **Bordered button**: 22 tall (19 small, 16 mini; text 13, 11, 10), radius 6 (5 small, 4 mini), horizontal padding 10 (8 small), body text,
   control fill and `--shadow-control`, hairline border in light mode. Hover and pressed darken the fill.
   Disabled uses tertiary text. **Prominent**: accent fill, white text. **Borderless**: no fill;
-  hover shows a translucent fill. **Icon button**: square, min 22x22, needs an accessible label.
-- **Pop-up button**: the same field as a button, text start-aligned with 8 padding, a 18 wide accent
-  pill with up/down chevrons inset 2 on the right (shot). The menu is the native select menu.
-- **Segmented control**: track radius 8, 2 padding, segments radius 6 with 12 horizontal padding;
-  the selected segment is raised (white in light, translucent white in dark).
+  hover shows a translucent fill. **Toolbar**: borderless, 28 px square hit area (24 small) around a
+  16 px glyph in secondary text that darkens on hover; a toggle that is on (`aria-pressed`) takes
+  the accent. **Icon button**: square, needs an accessible label, which is also the tooltip; an
+  optional `shortcut` is added to the tooltip in the platform's spelling (`Ctrl+Shift+O`, `⇧⌘O`).
+- **Pop-up button**: the same field as a button, text start-aligned with 8 padding, an accent pill
+  with up/down chevrons inset 2.5 on the right: 16 wide (14 small, 12 mini) (shot). The menu is the native select menu.
+- **Segmented control**: 22 tall in total (19 small), track radius 7 with 2 padding, segments radius
+  5 with 10 horizontal padding in 12 px text; the selected segment is raised (white in light,
+  translucent white in dark).
+- **Menu button** (`MenuButton`): an icon button that opens a native-style menu: a radius 8 panel
+  with a soft shadow and 5 padding, 22 tall entries in body text, accent highlight radius 4, a
+  checkmark column (radio entries), group headings in 11 semibold secondary, separators and
+  right-aligned shortcuts. Keyboard as in the menu button pattern.
+- **Search field** (sidebar): a 22 tall rounded field with the magnifier inside and a filled clear
+  button; Escape clears and closes.
 - **Info button**: a 16 outlined "i" in secondary text, popover 280 wide with 12 padding in callout
   text, radius 10, soft shadow. Opens on hover and on activation; hover alone closes after 150 ms,
   activation keeps it open. The text is also the button's accessible description (Swift:
@@ -207,21 +249,74 @@ control that opens them follows this design.
 - **Focus ring** is solid, not the translucent AppKit ring, for contrast (see above).
 - **Window-inactive states** (dimmed controls, gray selection when the window is in the background)
   are not reproduced; the gray "unfocused list" selection is.
-- **Icons** are drawn as inline SVG; the Swift app uses SF Symbols, which are not redistributable
-  to other platforms. The set is small and replaced by the same shapes where a feature needs more.
+- **Icons** are Phosphor glyphs, because SF Symbols are not redistributable to other platforms
+  (see Icons).
+
+## Icons
+
+Screens name icons by meaning (`<Icon name="discussions" />`, `src/components/icons/Icon.tsx`),
+never by glyph. The one map there says which glyph stands for which meaning and which SF Symbol it
+replaces, so the set can be swapped in one file. Sizes: 16 in the toolbar, 15 in the sidebar
+header, 14 in rows and the breadcrumb, 12 or less in small controls.
+
+**Choice: Phosphor (regular, and fill where SF uses a `.fill` symbol), vendored.** Phosphor
+(`@phosphor-icons/react` 2.1.10) and Lucide (`lucide-react` 1.52.0, stroke 1.5, and 1.25 at 16)
+were rendered side by side for 31 toolbar and sidebar meanings at 13, 14 and 16 px in Chromium
+(the Vite development page; the real app's CEF window did not paint at the time, see Verification
+status). Phosphor is closer to SF Symbols:
+
+- its outlines are filled shapes on a 256 grid, which at 13 to 16 px give the light, even, about
+  1 px strokes of SF's regular weight; Lucide's strokes look heavier;
+- it has a filled weight for the states SF draws filled (pin, notices, the clear button);
+- its metaphors match more often: two speech bubbles for discussions (`Chats`), a single clockwise
+  arrow for refresh, a dashed file for unavailable, carets like SF chevrons, magnifiers with plus
+  and minus for zoom.
+
+Lucide was better only for the ellipsis dots and the upright pin. Phosphor's npm package has had
+no release since 2025-05, so instead of a dependency the geometry of the 32 glyphs in use is copied
+unmodified into `src/components/icons/phosphor.ts`, with the MIT licence beside it
+(`PHOSPHOR-LICENSE.txt`), and recorded in `supply-chain/approvals.toml`. Nothing is hand-drawn. To
+add a glyph, copy its `regular` and `fill` paths from the package's `dist/defs/<Name>.es.js`.
+
+## Improvements over the Swift app
+
+Each is a deliberate departure, with its reason:
+
+1. **Row actions on hover, focus and selection** (projects.md §15.1). An always-visible `…` on
+   every row adds noise at 310 px. The menu stays reachable by keyboard (context-menu key,
+   Shift+F10), stays visible without hover (touch and pen) and while it is open.
+2. **Clickable breadcrumb** (app-shell.md §9.13). Each segment selects its project or
+   specification; in Swift the title is display only. The full path is the tooltip.
+3. **Toolbar groups that drop by width** (app-shell.md §9.1). Whole groups leave in a fixed order
+   as the content column narrows, instead of the system overflow hiding arbitrary items.
+4. **Shortcuts in tooltips and menus** (app-shell.md §9.12, §9.10). Tooltips and menu entries show
+   the shortcut in the platform's spelling, and the empty sidebar shows the Add project shortcut.
+5. **Search result count** (projects.md §15.7). While searching, the field says how many
+   specifications match, announced politely to screen readers.
+6. **Project path as the project row tooltip** (projects.md §15.2). In Swift the path is only in
+   the Git footer tooltip.
+7. **Sentence case throughout** (app-shell.md §9.2), including the sidebar ("Add project…", "No
+   projects").
+8. **Windows caption buttons that follow Windows 11** (D36). The unified toolbar is kept on
+   Windows, with the system's caption glyphs, sizes and red close hover at the right, instead of a
+   system title bar above a second toolbar.
+9. **Appearance in the toolbar's More menu** until Settings exist (T2.7), instead of a pop-up in
+   the toolbar.
 
 ## Implementation map
 
-| File                                          | Role                                                                                                                                   |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/theme/tokens.css`                        | Color, type, spacing, radii, layout, motion tokens; light, dark, system; reduced motion                                                |
-| `src/theme/platform.css`, `platform.ts`       | Per-OS font stack and focus ring; `applyPlatform(root, userAgent)`                                                                     |
-| `src/theme/appearance.ts`, `useAppearance.ts` | Preference (system, light, dark) and `data-theme`                                                                                      |
-| `src/components/*.tsx`                        | Button, IconButton, PopUpButton, SegmentedControl, InfoButton, SelectableList and ListRow, SplitView, Toolbar, InlineNotice, Separator |
-| `src/components/Gallery.tsx`                  | Non-routed gallery in the workbench layout; dev URL `/src/components/gallery.html`                                                     |
+| File                                          | Role                                                                                                                                               |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/theme/tokens.css`                        | Color, type, spacing, radii, layout, motion tokens; light, dark, system; reduced motion                                                            |
+| `src/theme/platform.css`, `platform.ts`       | Per-OS font stack and focus ring; `applyPlatform(root, userAgent)`                                                                                 |
+| `src/theme/appearance.ts`, `useAppearance.ts` | Preference (system, light, dark) and `data-theme`                                                                                                  |
+| `src/components/*.tsx`                        | Button, IconButton, MenuButton, PopUpButton, SegmentedControl, InfoButton, SelectableList and ListRow, SplitView, Toolbar, InlineNotice, Separator |
+| `src/components/icons/`                       | `Icon` and the meaning-to-glyph map; vendored Phosphor geometry and licence                                                                        |
+| `src/app/`                                    | Shell: `App` (split view), `WindowToolbar`, `Breadcrumb`, `WindowControls`, `windowChrome`                                                         |
+| `src/components/Gallery.tsx`                  | Non-routed gallery in the workbench layout; dev URL `/src/components/gallery.html`                                                                 |
 
-The old shell tokens (`--color-background`, `--color-surface`, `--font-size-title`, ...) are kept
-as aliases of the new tokens until the shell is restyled (T2.7).
+The shell uses the design tokens directly; the old alias tokens are gone. `main.tsx` applies the
+platform layer (`data-platform`) before the first render.
 
 ### React Aria Components
 
@@ -236,8 +331,21 @@ component names.
 
 ## Verification status
 
+The Windows comparison used CEF, dark appearance and 125 % scaling. It covered the projects list, breadcrumb, caption buttons and More menu. The header, rows, Show more action and footer followed the Swift layout.
+
+**TODO, open:**
+
+- The CEF window painted nothing on this machine (a Chrome-style browser that never attached its
+  page; with the Alloy style, a page that never painted). The comparison used two
+  local, uncommitted changes: the Alloy runtime style and `--disable-gpu`. That needs its own
+  investigation and a decision.
+- Not captured in the real app: light appearance (checked only in Chromium on the development
+  page), narrow widths, hover and focus states, the search row, maximize and snap behaviour;
+  macOS and Linux entirely. Windows Snap layouts on the maximize button are not available with
+  drawn caption buttons.
+
 Tokens and components are covered by Vitest component tests (keyboard selection, popover,
-splitter, notice roles, theme switching). The visual comparison against the screenshots is a
+splitter and pane collapse, notice roles, theme switching, shortcut spelling). The visual comparison against the screenshots is a
 manual check on the gallery (`/src/components/gallery.html` in development, or the same page in the
 packaged app); see the T2.6 status in `.specs/SPEC-008-tauri-desktop/tasks.md` for what has been
 verified on which OS.
