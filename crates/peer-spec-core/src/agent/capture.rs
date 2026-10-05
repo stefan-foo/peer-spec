@@ -696,7 +696,7 @@ pub(super) fn build(
     })?;
     repository.verify()?;
     let root = files::open_root(Path::new(&input.source_path), Some(&input.source_identity))?;
-    let inventory = files::inventory_with_cancellation(&root, cancellation)?;
+    let inventory = files::inventory_with_cancellation(&root, cancellation)?.files;
     let total_bytes = inventory
         .iter()
         .try_fold(0_u64, |total, entry| {
@@ -758,7 +758,7 @@ pub(super) fn build(
     // A second complete observation rejects a mixed capture rather than attributing a partial base.
     files::open_root(Path::new(&input.source_path), Some(&input.source_identity))?;
     let mut verified_sources = Vec::new();
-    for entry in files::inventory_with_cancellation(&root, cancellation)? {
+    for entry in files::inventory_with_cancellation(&root, cancellation)?.files {
         checkpoint()?;
         let bytes = files::read_verified_file_with_cancellation(
             &root,

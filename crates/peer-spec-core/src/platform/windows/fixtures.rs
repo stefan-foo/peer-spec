@@ -100,3 +100,29 @@ pub(crate) fn reap_child_group(_pid: u32) {}
 pub(crate) fn alternate_spelling(path: &Path) -> std::path::PathBuf {
     std::path::PathBuf::from(path.to_str().unwrap().to_uppercase())
 }
+
+/// A file that cannot be opened while this value lives: another program holds it with no
+/// sharing, so every open fails with a sharing violation.
+pub(crate) struct UnreadableEntry(#[allow(dead_code)] std::fs::File);
+
+/// Makes the existing file `path` unreadable until the returned value is dropped.
+pub(crate) fn make_unreadable(path: &Path) -> UnreadableEntry {
+    use std::os::windows::fs::OpenOptionsExt;
+    UnreadableEntry(
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .unwrap(),
+    )
+}
+
+/// Windows names cannot contain a backslash; tests that need one are ignored on Windows.
+pub(crate) fn create_file_with_backslash(_dir: &Path, _contents: &str) -> String {
+    unreachable!("a backslash cannot be part of a Windows file name")
+}
+
+/// These fixtures cannot create a file whose name is not Unicode on Windows; returns `false`.
+pub(crate) fn create_non_unicode_file(_dir: &Path, _contents: &str) -> bool {
+    false
+}

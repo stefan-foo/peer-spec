@@ -309,7 +309,9 @@ pub(crate) fn render_with_cancellation(
     let path = SpecPath::parse(relative)?;
     let relative = path.as_str();
     let kind = require_text_document(relative)?;
-    let inventory = files::inventory_with_cancellation(root, cancellation)?;
+    // Skipped entries only matter to `list_documents`; links and images resolve against what
+    // the walk could read.
+    let inventory = files::inventory_with_cancellation(root, cancellation)?.files;
     if !inventory.iter().any(|f| f.relative == path) {
         return Err(WorkbenchError::Unavailable(
             "This document is outside the current inventory.".into(),

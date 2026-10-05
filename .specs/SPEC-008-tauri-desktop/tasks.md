@@ -439,7 +439,13 @@
 
 ### T1.13 Inventory robustness
 
-- [ ] Implemented
+- [x] Implemented
+- Status 2026-10-05: implemented on Windows.
+  - **Done:** the inventory walk (`files::inventory_with_cancellation`) and candidate inspection skip an unreadable entry, a name that is not Unicode (Linux Latin-1, Windows unpaired surrogates) and a name that is no `SpecPath` (the T1.4 backslash regression) with a per-entry warning; limits and cancellation still fail the walk. Discovery adds the warnings to the project's existing `warnings` strings. `Workbench::document_inventory_with_cancellation` returns the new `DocumentInventory { entries, warnings }`; `list_documents` is unchanged.
+  - **Membership:** `files::inventory_entry` walks only the named path; asset and anchor reads use it. Whole-inventory limits no longer apply to those single-path checks.
+  - **Compatibility:** additive Rust DTO only; no FFI, wire, schema or persisted change. Warnings are not yet exposed through the FFI or the interface commands (open).
+  - **Tests (Windows):** unreadable entry (exclusive handle) leaves the other documents readable; single-path membership. Written but not run here: backslash name (unix), Latin-1 name (SCN-157, Linux only).
+  - **Open:** Linux and macOS runs; surfacing `DocumentInventory` warnings in the interface.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
