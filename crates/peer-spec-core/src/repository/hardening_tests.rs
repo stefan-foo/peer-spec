@@ -326,7 +326,11 @@ fn hostile_repository_programs_never_run_while_global_drivers_do() {
     plain(&hostile.repo, &["remote", "add", "web", &web]);
     let app = Workbench::new(hostile.base.join("state").to_str().unwrap()).unwrap();
     let project = app
-        .add_project(hostile.repo.to_str().unwrap(), "Hostile")
+        .add_project(
+            hostile.repo.to_str().unwrap(),
+            "Hostile",
+            crate::ProjectTrust::Trusted,
+        )
         .unwrap()
         .project_id;
 
@@ -480,7 +484,11 @@ fn hostile_worktree_creation_and_removal_run_no_repository_program() {
     hostile.build();
     let app = Workbench::new(hostile.base.join("state").to_str().unwrap()).unwrap();
     let project = app
-        .add_project(hostile.repo.to_str().unwrap(), "Hostile")
+        .add_project(
+            hostile.repo.to_str().unwrap(),
+            "Hostile",
+            crate::ProjectTrust::Trusted,
+        )
         .unwrap()
         .project_id;
     let snapshot = app

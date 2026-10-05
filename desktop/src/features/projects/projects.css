@@ -320,6 +320,14 @@
   min-height: 24px;
 }
 
+/* A project the user does not trust (D39): a short caption beside its name. */
+.tree-trust-badge {
+  flex: 0 0 auto;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
 .tree-link {
   padding-left: calc(14px + var(--space-2-5));
   font-size: var(--font-size-callout);

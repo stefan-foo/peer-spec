@@ -1042,7 +1042,7 @@ final class WorkbenchViewModel: ObservableObject {
         defer { addProjectOperationID = nil }
         do {
             let result = try await workbench.perform(operationID: operationID) { id in
-                try await workbench.addProject(operationId: id, path: draft.path, label: draft.label)
+                try await workbench.addProject(operationId: id, path: draft.path, label: draft.label, trust: .trusted) // T1.27: ask (D39)
             }
             invalidateCatalogRequests()
             await reloadCatalog()

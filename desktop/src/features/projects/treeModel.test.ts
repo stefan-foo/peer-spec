@@ -30,6 +30,7 @@ function project(id: string, count: number, warnings: string[] = []): ProjectRow
     specifications: Array.from({ length: count }, (_, index) => specification(`${id}-s${String(index)}`, id)),
     warnings,
     catalog_generation: 1,
+    trust: "Trusted",
   };
 }
 

@@ -1,21 +1,22 @@
 //! Project registration and discovery: add, refresh, rename and remove (close) projects. The core
 //! owns discovery, lifecycle generations and the pending-work checks.
 
-use peer_spec_core::{AddProjectResult, CatalogSnapshot, Lane, WorkbenchFailure};
+use peer_spec_core::{AddProjectResult, CatalogSnapshot, Lane, ProjectTrust, WorkbenchFailure};
 use tauri::State;
 
 use super::{run_operation, submit, workbench};
 use crate::state::LaunchedWorkbench;
 
-/// Registers the folder at `path` (absolute) under `label` and discovers its specifications.
-/// Long and cancellable under `operation_id`; a cancelled scan may still have registered the
-/// project, so the interface rereads the catalog after any outcome.
+/// Registers the folder at `path` (absolute) under `label` with the user's trust answer (D39)
+/// and discovers its specifications. Long and cancellable under `operation_id`; a cancelled scan
+/// may still have registered the project, so the interface rereads the catalog after any outcome.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn add_project(
     launched: State<'_, LaunchedWorkbench>,
     operation_id: String,
     path: String,
     label: String,
+    trust: ProjectTrust,
 ) -> Result<AddProjectResult, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     let job_workbench = workbench.clone();
@@ -24,9 +25,24 @@ pub async fn add_project(
         Lane::External,
         operation_id,
         move |cancellation| {
-            job_workbench.add_project_with_cancellation(&path, &label, &cancellation)
+            job_workbench.add_project_with_cancellation(&path, &label, trust, &cancellation)
         },
     )
+    .await
+}
+
+/// Trusts a project or withdraws trust (D39). The core then admits or refuses agents and
+/// network Git for it; work already running continues.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_project_trust(
+    launched: State<'_, LaunchedWorkbench>,
+    project_id: String,
+    trust: ProjectTrust,
+) -> Result<CatalogSnapshot, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.set_project_trust(&project_id, trust)
+    })
     .await
 }
 

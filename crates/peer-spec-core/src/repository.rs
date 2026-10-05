@@ -135,7 +135,9 @@ impl Workbench {
     /// Explicitly fetches each configured remote without checking out or changing source.
     /// Authentication uses Git's normal credential helpers, askpass and SSH configuration (D33);
     /// interactive terminal prompts are disabled. Every remote is attempted and the first failure
-    /// is returned, except that an interrupted fetch stops at once.
+    /// is returned, except that an interrupted fetch stops at once. An untrusted project refuses
+    /// it with `ProjectNotTrusted` before any Git process starts (D39), as do switch and worktree
+    /// creation.
     ///
     /// Fetch has no fixed time limit (R-10): it runs until Git finishes or `cancellation` stops
     /// it, gracefully first. Git's progress is published as `OperationProgressed` notices for
@@ -147,6 +149,7 @@ impl Workbench {
         operation: &OperationId,
         cancellation: &Cancellation,
     ) -> Result<RepositorySnapshot, WorkbenchError> {
+        projects::require_trusted_project(&*self.core.reads()?, project_id)?;
         let snapshot = self
             .repository_snapshot(project_id, cancellation)?
             .ok_or_else(non_git)?;
@@ -210,7 +213,11 @@ impl Workbench {
         cancellation: &Cancellation,
     ) -> Result<CatalogSnapshot, WorkbenchError> {
         let row = project(&self.core.catalog(), project_id)?;
-        let identity = storage::project_identity(&*self.core.reads()?, project_id)?;
+        let identity = {
+            let reads = self.core.reads()?;
+            projects::require_trusted_project(&reads, project_id)?;
+            storage::project_identity(&reads, project_id)?
+        };
         files::open_root(Path::new(&row.path), Some(&identity))?;
         let git = self.git()?;
         let snapshot =
@@ -379,7 +386,11 @@ impl Workbench {
         cancellation: &Cancellation,
     ) -> Result<AddProjectResult, WorkbenchError> {
         let source = project(&self.core.catalog(), project_id)?;
-        let identity = storage::project_identity(&*self.core.reads()?, project_id)?;
+        let identity = {
+            let reads = self.core.reads()?;
+            projects::require_trusted_project(&reads, project_id)?;
+            storage::project_identity(&reads, project_id)?
+        };
         files::open_root(Path::new(&source.path), Some(&identity))?;
         let git = self.git()?;
         let snapshot = require_snapshot(
@@ -551,6 +562,7 @@ impl Workbench {
                 &canonical,
                 &identity,
                 &format!("{} · {suffix}", source.label),
+                source.trust,
             )?;
             if !existing {
                 transaction.execute(
