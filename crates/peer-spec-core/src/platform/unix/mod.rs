@@ -19,4 +19,6 @@ pub(crate) use fs::{
     set_modified_time, symlink, sync_directory, sync_directory_path,
 };
 pub(crate) use metadata::{file_index, link_count, modified_time, status_changed_time};
-pub(crate) use process::{ProcessTree, exit_signal, unblock_child_exit_signal};
+pub(crate) use process::{
+    ProcessTree, exit_signal, git_install_locations, unblock_child_exit_signal,
+};
