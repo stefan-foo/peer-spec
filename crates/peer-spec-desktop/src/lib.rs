@@ -18,6 +18,8 @@
 #![allow(clippy::result_large_err)]
 
 mod app_windows;
+#[cfg(test)]
+mod bindings;
 mod commands;
 mod launch;
 mod state;
@@ -41,12 +43,35 @@ pub const INTERFACE_NAME: &str = "Peer Spec Desktop";
 /// Panics when Tauri cannot start its runtime, event loop or main window; there is no interface
 /// to report that in.
 pub fn run() {
+    use tauri::Manager as _;
+
     let launched = state::LaunchedWorkbench::open(std::env::args_os().skip(1));
     let runtime = web_engine::runtime(launched.data_directory());
     tauri::Builder::default()
         .runtime(runtime)
         .manage(launched)
-        .invoke_handler(tauri::generate_handler![commands::app::app_info])
+        .manage(commands::changes::ChangeFeeds::default())
+        .invoke_handler(tauri::generate_handler![
+            commands::app::app_info,
+            commands::catalog::catalog_view,
+            commands::preferences::presentation_preferences,
+            commands::preferences::save_presentation_preferences,
+            commands::projects::add_project,
+            commands::projects::refresh_project,
+            commands::projects::rename_project,
+            commands::projects::remove_project,
+            commands::folders::choose_project_folder,
+            commands::operations::cancel_operation,
+            commands::changes::latest_change_sequence,
+            commands::changes::follow_changes,
+        ])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                window
+                    .state::<commands::changes::ChangeFeeds>()
+                    .stop(window.label());
+            }
+        })
         .setup(|app| Ok(app_windows::create_main(app)?))
         .run(tauri::generate_context!())
         .expect("the Tauri application starts");

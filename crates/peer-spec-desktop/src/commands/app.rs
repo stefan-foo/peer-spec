@@ -9,7 +9,7 @@ use crate::state::LaunchedWorkbench;
 use crate::web_engine::{self, WebEngineInfo};
 
 /// What the interface shows about the running application.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
 pub struct AppInfo {
     /// The application version from the package manifest.
     pub version: String,
