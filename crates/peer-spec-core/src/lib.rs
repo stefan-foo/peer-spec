@@ -4,6 +4,7 @@ pub mod agent;
 pub mod anchors;
 mod cancellation;
 mod catalog;
+mod catalog_view;
 mod change_feed;
 pub mod conversations;
 mod creation;
@@ -23,8 +24,13 @@ pub mod review;
 pub mod source_diff;
 mod storage;
 pub mod storage_maintenance;
+mod watch;
 mod workbench_state;
 pub use cancellation::Cancellation;
+pub use catalog_view::{
+    CatalogPresentation, CatalogSort, CatalogVisibility, ProjectSort, RepositoryMembership,
+    SpecificationSort,
+};
 pub use change_feed::{ChangeKind, ChangeNotice, LONGEST_WAIT, OperationOutcome, SUBSCRIBER_QUEUE};
 pub use domain::*;
 pub use execution::{Executor, ExecutorConfig, Lane, LaneLimits};
@@ -32,6 +38,7 @@ pub use instrumentation::HistogramSnapshot;
 pub use operations::OperationId;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+pub use watch::{OpenDocument, WatchOwner, WatchRoot, WatchRoots};
 pub(crate) use workbench_state::{CoreState, WriterSection};
 
 /// Interface name recorded by [`Workbench::new`], the explicit-directory entry used by core tests
@@ -164,17 +171,7 @@ impl Workbench {
     /// The published snapshot itself is never modified by reading: activity is read through the
     /// read pool into the returned copy (REQ-050.8).
     pub fn list_catalog(&self) -> Result<CatalogSnapshot, WorkbenchError> {
-        let mut catalog = (*self.core.catalog()).clone();
-        let activity = storage::specification_activity(&*self.core.reads()?)?;
-        for row in catalog
-            .projects
-            .iter_mut()
-            .flat_map(|p| &mut p.specifications)
-            .chain(&mut catalog.standalone_specs)
-        {
-            row.last_activity_at = activity.get(&row.id).cloned();
-        }
-        Ok(catalog)
+        Ok(self.catalog_with_activity()?.1)
     }
     /// Searches cached project and specification names and paths without reading source files.
     /// A matching project retains all children; a matching specification retains its parent.
@@ -362,9 +359,8 @@ impl Workbench {
         relative_path: &str,
         cancellation: &Cancellation,
     ) -> Result<String, WorkbenchError> {
-        cancellation.check()?;
-        let root = self.specification_root(specification_id)?;
-        reader::revision_with_cancellation(&root, relative_path, cancellation)
+        self.core
+            .document_revision(specification_id, relative_path, cancellation)
     }
     /// Captures immutable evidence only if saved bytes still match the displayed
     /// revision, retaining its source object for later relocation.
@@ -526,12 +522,33 @@ impl Workbench {
     pub fn read_captured_asset(&self, resource_id: &str) -> Result<AssetData, WorkbenchError> {
         storage::captured_asset(self.core.reads()?, self.core.directory(), resource_id)
     }
+    fn specification_root(&self, specification_id: &str) -> Result<std::fs::File, WorkbenchError> {
+        self.core.specification_root(specification_id)
+    }
+}
+impl CoreState {
     /// Opens a registered specification's root with its recorded identity. The row comes from the
     /// published catalog and the identity from the read pool; no lock is held while opening.
-    fn specification_root(&self, specification_id: &str) -> Result<std::fs::File, WorkbenchError> {
-        let row = specification(&self.core.catalog(), specification_id)?;
-        let expected = storage::spec_identity(&*self.core.reads()?, specification_id)?;
+    pub(crate) fn specification_root(
+        &self,
+        specification_id: &str,
+    ) -> Result<std::fs::File, WorkbenchError> {
+        let row = specification(&self.catalog(), specification_id)?;
+        let expected = storage::spec_identity(&*self.reads()?, specification_id)?;
         files::open_root(Path::new(&row.path), Some(&expected))
+    }
+
+    /// The revision [`Workbench::document_revision`] reports, without a [`Workbench`] handle, so
+    /// the core watch set can check open documents from a lane worker.
+    pub(crate) fn document_revision(
+        &self,
+        specification_id: &str,
+        relative_path: &str,
+        cancellation: &Cancellation,
+    ) -> Result<String, WorkbenchError> {
+        cancellation.check()?;
+        let root = self.specification_root(specification_id)?;
+        reader::revision_with_cancellation(&root, relative_path, cancellation)
     }
 }
 fn project(catalog: &CatalogSnapshot, id: &str) -> Result<ProjectRow, WorkbenchError> {
