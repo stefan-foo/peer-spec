@@ -17,6 +17,7 @@ fn paths<'a>(ranked: &[&'a AgentSkill]) -> Vec<&'a str> {
     ranked.iter().map(|skill| skill.path.as_str()).collect()
 }
 
+#[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
 #[test]
 fn encoded_mentions_round_trip_exact_paths_and_ranges() {
     let digest = "a".repeat(64);
@@ -44,6 +45,7 @@ fn encoded_mentions_round_trip_exact_paths_and_ranges() {
     }
 }
 
+#[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
 #[test]
 fn only_active_markdown_links_decode_and_damaged_selections_are_errors() {
     let digest = "b".repeat(64);

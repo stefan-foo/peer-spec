@@ -1,7 +1,6 @@
 //! Exercise real JSONL routing with deterministic child processes, including ordering races.
 use super::*;
 use crate::review::test_support::ProposalFixture;
-use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
 fn wait_for(mut condition: impl FnMut() -> bool) {
@@ -15,11 +14,13 @@ fn wait_for(mut condition: impl FnMut() -> bool) {
     }
 }
 
+#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn streamed_answer_stays_provisional_until_completion_and_start_ack() {
     streamed_answer_case(false);
 }
 
+#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn stopping_a_stream_retains_its_preview_without_publishing() {
     streamed_answer_case(true);
@@ -88,7 +89,7 @@ for line in sys.stdin:
 "#,
     )
     .unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    crate::platform::fixtures::make_executable(&executable);
     let cancellation = Cancellation::new();
     let mut transport = Transport::spawn(
         &executable,
@@ -188,6 +189,7 @@ for line in sys.stdin:
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn steering_and_overlapping_async_dialogs_survive_terminal_before_ack() {
     steering_terminal_case(true, false);
@@ -272,7 +274,7 @@ for line in sys.stdin:
         assert r['result']['answers']['choice']['answers']==['Brief']
         event('serverRequest/resolved',{'requestId':r['id']})
 "#.replace("ACKNOWLEDGE", if acknowledge { "True" } else { "False" }).replace("ASYNC_TERMINAL", if async_terminal { "True" } else { "False" })).unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    crate::platform::fixtures::make_executable(&executable);
     let cancellation = Cancellation::new();
     let mut transport = Transport::spawn(
         &executable,

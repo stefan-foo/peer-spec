@@ -308,6 +308,7 @@ fn scheduling_mode_switch_preserves_waiting_jobs_and_blocks_only_new_editing_inp
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn scheduling_pending_mode_preserves_parallel_review_through_restart_and_acceptance() {
     let fixture = ProposalFixture::new();
@@ -537,6 +538,7 @@ fn scheduling_dependencies_reject_inverted_order_and_specifications_are_independ
     );
     assert!(app.editing_activity(&spec.id).unwrap().jobs.is_empty());
 }
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn scheduling_dispatch_captures_predecessor_saved_source_and_waits_for_full_review() {
     let fixture = ProposalFixture::new();
@@ -700,6 +702,7 @@ fn scheduling_waiting_receipts_survive_cleanup_and_read_only_restarts() {
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn scheduling_clean_merge_preserves_current_changes_and_identical_results_make_no_revision() {
     for identical in [false, true] {
@@ -760,7 +763,7 @@ fn scheduling_clean_merge_preserves_current_changes_and_identical_results_make_n
 #[test]
 fn automatic_application_reports_a_filesystem_fault_apart_from_an_edit_conflict() {
     use crate::journal::{Phase, StepKind, faults};
-    use std::os::unix::fs::PermissionsExt;
+    use crate::platform::{self, AccessMode};
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let proposal = fixture.propose(&app);
@@ -772,7 +775,7 @@ fn automatic_application_reports_a_filesystem_fault_apart_from_an_edit_conflict(
         StepKind::StagingIntent,
         Phase::AfterRecord,
         1,
-        move || std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap(),
+        move || platform::set_access_mode(&locked, AccessMode::OWNER_READ_EXECUTE).unwrap(),
     );
     let outcome = crate::review::apply_agent_proposal_with_policy(
         &app.core,
@@ -780,7 +783,7 @@ fn automatic_application_reports_a_filesystem_fault_apart_from_an_edit_conflict(
         None,
         ConflictPolicy::CleanMerge,
     );
-    std::fs::set_permissions(&specification, std::fs::Permissions::from_mode(0o700)).unwrap();
+    platform::set_access_mode(&specification, AccessMode::OWNER_ONLY_DIRECTORY).unwrap();
     assert!(fault.fired());
     assert!(
         matches!(
@@ -974,6 +977,7 @@ fn scheduling_reconciliation_is_one_fresh_attempt_and_rejects_scope_expansion() 
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn scheduling_partial_review_and_rejection_retain_saved_subset_and_block_dependents() {
     let fixture = ProposalFixture::new();
@@ -1097,6 +1101,7 @@ fn scheduling_final_source_admission_refuses_cancellation_and_obsolete_generatio
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn scheduling_run_now_retains_frozen_input_and_replays_while_another_edit_is_active() {
     let fixture = ProposalFixture::new();
@@ -1185,6 +1190,7 @@ fn scheduling_run_now_retains_frozen_input_and_replays_while_another_edit_is_act
     action_tests::await_terminal(&app, &first.run_id);
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn scheduling_run_now_refuses_ineligible_or_unavailable_admission_without_changing_queue() {
     for refusal in [
@@ -1326,6 +1332,7 @@ fn scheduling_run_now_refuses_ineligible_or_unavailable_admission_without_changi
     }
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn scheduling_run_now_parallel_review_does_not_block_independent_queue_and_retains_dependencies() {
     let fixture = ProposalFixture::new();
@@ -1648,6 +1655,7 @@ fn scheduling_session_update_preserves_order_history_dependencies_and_latest_aut
     }
 }
 
+#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_frozen_authority() {
     for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
@@ -1976,6 +1984,7 @@ fn scheduling_session_legacy_dependencies_combine_only_without_inversion_or_lost
     }
 }
 
+#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn scheduling_session_run_now_keeps_updated_admission_and_refreshes_only_authorized_context() {
     let fixture = ProposalFixture::new();
@@ -2028,6 +2037,7 @@ fn scheduling_session_run_now_keeps_updated_admission_and_refreshes_only_authori
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn scheduling_session_legacy_admissions_keep_frozen_scope_until_explicit_update() {
     for update in [false, true] {
@@ -2369,6 +2379,7 @@ fn run_changed(run_id: &str) -> impl Fn(&ChangeKind) -> bool + '_ {
 
 /// REQ-050.10, SCN-246: a dispatcher waiting for its running head is woken by the commit that
 /// settles that run and starts the next job, without a fixed-interval re-check.
+#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn scheduling_dispatcher_starts_the_next_job_when_the_running_one_settles() {
     let fixture = ProposalFixture::new();
@@ -2429,6 +2440,7 @@ fn scheduling_dispatcher_starts_the_next_job_when_the_running_one_settles() {
 
 /// Failure-path obligation (T2.5): a dispatcher waiting for provider capacity is woken when a turn
 /// of another specification ends and releases its reservation.
+#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn scheduling_dispatcher_wakes_when_another_specification_releases_capacity() {
     let fixture = ProposalFixture::new();

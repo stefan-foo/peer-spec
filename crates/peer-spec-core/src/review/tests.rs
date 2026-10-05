@@ -4,6 +4,7 @@ use super::*;
 
 use super::test_support::ProposalFixture as Fixture;
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn accepted_atomic_replacement_preserves_unedited_discussion_after_restart() {
     use crate::anchors::{AnchorResolution, Utf16Range};
@@ -52,6 +53,7 @@ fn accepted_atomic_replacement_preserves_unedited_discussion_after_restart() {
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn coherent_acceptance_preserves_exact_bytes_origin_history_and_idempotency() {
     let fixture = Fixture::new();
@@ -165,6 +167,7 @@ fn rejection_and_revised_versions_never_rewrite_earlier_evidence_or_source() {
     ));
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn unrelated_new_files_and_same_bytes_atomic_saves_allow_acceptance() {
     for replace_identity in [false, true] {
@@ -252,6 +255,7 @@ fn unsupported_paths_overlap_and_wrong_capture_are_rejected_before_publication()
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn failed_prepare_commit_does_not_change_source_and_all_after_restart_finalizes_once() {
     let fixture = Fixture::new();
@@ -313,6 +317,7 @@ fn failed_prepare_commit_does_not_change_source_and_all_after_restart_finalizes_
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn external_edit_between_file_exchanges_keeps_partial_result_reserved_across_restart() {
     let fixture = Fixture::new();
@@ -364,6 +369,7 @@ fn external_edit_between_file_exchanges_keeps_partial_result_reserved_across_res
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn edit_racing_the_atomic_exchange_is_preserved_in_displaced_file_and_never_accepted() {
     let fixture = Fixture::new();
