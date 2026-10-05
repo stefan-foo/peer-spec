@@ -6,7 +6,7 @@
 
 use super::settings::write_personal_settings;
 use crate::domain::{DataDirectoryHolder, StoreRefusal, WorkbenchError};
-use crate::platform::{self, AccessMode, FileCreation, FilesystemKind};
+use crate::platform::{self, AccessMode, FileCreation, FilesystemKind, HeldDirectoryRename};
 use std::ffi::{OsStr, OsString};
 use std::fs::{DirBuilder, File, TryLockError};
 use std::path::{Path, PathBuf};
@@ -23,15 +23,39 @@ pub(crate) const HOLDER_FILE: &str = "workbench.holder";
 /// Known cloud-provider synchronization roots, relative to the home directory (design §2.1).
 const CLOUD_PROVIDER_ROOTS: [&str; 2] = ["Library/CloudStorage", "Library/Mobile Documents"];
 
+/// Suffix of the sibling lock `<dir>.start-fresh.lock` that guards a data directory whose own
+/// lock must be closed before it can be renamed ([`HeldDirectoryRename::AfterClosingHandles`],
+/// Windows; SPEC-008 design §4.6, DR-13).
+const START_FRESH_LOCK_SUFFIX: &str = ".start-fresh.lock";
+
 /// A data directory this process holds exclusively.
 ///
-/// Ownership: the open lock file carries an exclusive `flock`; dropping this value closes it and
+/// Ownership: the open lock file carries an exclusive lock; dropping this value closes it and
 /// releases the directory. `Store` keeps it for the store's whole lifetime, so the database is never
 /// open without the lock. Locks are per open file, so a second acquisition in the same process is
 /// refused exactly like one from another process.
+///
+/// Where a directory cannot be renamed while its lock file is open (Windows), every opener first
+/// acquires the sibling `<dir>.start-fresh.lock`, then the directory's own lock, then releases
+/// the sibling. Start fresh keeps the sibling until the replacement directory is held, so no
+/// opener can take either directory while the archived one is unlocked.
 pub(crate) struct DataDirectory {
     path: PathBuf,
-    _lock: File,
+    lock: File,
+    /// The sibling start-fresh lock, held only by an acquisition for Start fresh on an OS that
+    /// renames a directory only after closing its handles.
+    start_fresh_lock: Option<File>,
+}
+
+/// Why a data directory is acquired, which decides how the sibling start-fresh lock is used.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Acquisition {
+    /// An ordinary open: the sibling lock is held only until the directory's lock is.
+    Open,
+    /// Start fresh: the sibling lock stays held for [`DataDirectory::archive`].
+    StartFresh,
+    /// The replacement created by Start fresh, whose caller already holds the sibling lock.
+    Replacement,
 }
 
 impl DataDirectory {
@@ -48,41 +72,45 @@ impl DataDirectory {
         interface: &str,
         home: Option<&Path>,
     ) -> Result<Self, WorkbenchError> {
+        Self::acquire_as(path, interface, home, Acquisition::Open)
+    }
+
+    /// [`Self::acquire`] for Start fresh: the directory can then be [archived](Self::archive).
+    pub(crate) fn acquire_for_start_fresh(
+        path: &Path,
+        interface: &str,
+    ) -> Result<Self, WorkbenchError> {
+        Self::acquire_as(
+            path,
+            interface,
+            std::env::home_dir().as_deref(),
+            Acquisition::StartFresh,
+        )
+    }
+
+    fn acquire_as(
+        path: &Path,
+        interface: &str,
+        home: Option<&Path>,
+        acquisition: Acquisition,
+    ) -> Result<Self, WorkbenchError> {
         require_absolute(path)?;
         refuse_location(path, home)?;
-        create_owner_only(path)?;
-        let lock = platform::create_file(
-            &path.join(LOCK_FILE),
-            FileCreation::Lease,
-            AccessMode::OWNER_READ_WRITE,
-        )
-        .map_err(|error| not_writable(path, &error))?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => {
-                return Err(WorkbenchError::StoreRefused(StoreRefusal::InUse {
-                    path: display(path),
-                    holder: read_holder(path),
-                }));
-            }
-            Err(TryLockError::Error(error)) => return Err(not_writable(path, &error)),
-        }
-        let holder = DataDirectoryHolder {
-            interface: interface.into(),
-            process_id: std::process::id(),
-            started_at: utc_timestamp(SystemTime::now())?,
+        let sibling = match (platform::HELD_DIRECTORY_RENAME, acquisition) {
+            (HeldDirectoryRename::WhileOpen, _) | (_, Acquisition::Replacement) => None,
+            (HeldDirectoryRename::AfterClosingHandles, _) => Some(acquire_start_fresh_lock(path)?),
         };
-        write_personal_settings(path, HOLDER_FILE, &serde_json::to_vec_pretty(&holder)?).map_err(
-            |error| {
-                WorkbenchError::StoreRefused(StoreRefusal::NotWritable {
-                    path: display(path),
-                    reason: error.to_string(),
-                })
-            },
-        )?;
+        create_owner_only(path)?;
+        let lock = lock_directory(path, interface)?;
+        let start_fresh_lock = match acquisition {
+            Acquisition::StartFresh => sibling,
+            // An ordinary opener releases the sibling once the directory's own lock is held.
+            Acquisition::Open | Acquisition::Replacement => None,
+        };
         Ok(Self {
             path: path.to_owned(),
-            _lock: lock,
+            lock,
+            start_fresh_lock,
         })
     }
 
@@ -92,11 +120,17 @@ impl DataDirectory {
     }
 
     /// Renames this held directory, without replacing anything, to
-    /// `<name>-archived-<UTC yyyymmdd-hhmmss>` beside it and returns the archive path.
+    /// `<name>-archived-<UTC yyyymmdd-hhmmss>` beside it. The returned value keeps other openers
+    /// out until [`ArchivedDataDirectory::acquire_replacement`] holds a new directory at the
+    /// original path.
     ///
-    /// The lock stays held through the rename because the open lock file moves with the directory.
-    /// A failed rename leaves the directory untouched and reports why. Nothing is deleted.
-    pub(crate) fn archive(&self, now: SystemTime) -> Result<PathBuf, WorkbenchError> {
+    /// Where a held directory can be renamed ([`HeldDirectoryRename::WhileOpen`]), the lock stays
+    /// held through the rename because the open lock file moves with the directory. Otherwise the
+    /// directory must have been acquired with [`Self::acquire_for_start_fresh`]: its own lock is
+    /// closed and the sibling start-fresh lock keeps it guarded through the rename; a transient
+    /// handle (a scanner or indexer) is retried by the platform rename. A failed rename leaves the
+    /// directory untouched and reports why. Nothing is deleted.
+    pub(crate) fn archive(self, now: SystemTime) -> Result<ArchivedDataDirectory, WorkbenchError> {
         let (Some(parent), Some(name)) = (self.path.parent(), self.path.file_name()) else {
             return Err(WorkbenchError::InvalidInput(format!(
                 "The data directory {} has no parent directory to archive it in.",
@@ -106,16 +140,21 @@ impl DataDirectory {
         let archived_name = archive_name(name, now)?;
         let archived = parent.join(&archived_name);
         let parent_directory = platform::open_directory_following(parent)?;
-        if name.as_encoded_bytes().contains(&0) {
-            return Err(WorkbenchError::InvalidInput(
-                "The data directory name contains a NUL byte.".into(),
-            ));
-        }
-        if archived_name.as_encoded_bytes().contains(&0) {
-            return Err(WorkbenchError::InvalidInput(
-                "The archive name contains a NUL byte.".into(),
-            ));
-        }
+        let guard = match platform::HELD_DIRECTORY_RENAME {
+            HeldDirectoryRename::WhileOpen => self.lock,
+            HeldDirectoryRename::AfterClosingHandles => {
+                let Some(sibling) = self.start_fresh_lock else {
+                    return Err(WorkbenchError::Conflict(format!(
+                        "The data directory {} was not opened for Start fresh.",
+                        display(&self.path)
+                    )));
+                };
+                // The directory cannot be renamed while its lock file is open; the sibling lock
+                // keeps every opener out instead.
+                drop(self.lock);
+                sibling
+            }
+        };
         // Both names are single components resolved against the same open parent directory,
         // which outlives the call; the rename refuses to replace an existing entry.
         if let Err(error) =
@@ -128,8 +167,110 @@ impl DataDirectory {
             )));
         }
         platform::sync_directory(&parent_directory)?;
-        Ok(archived)
+        Ok(ArchivedDataDirectory {
+            original: self.path,
+            archived,
+            _guard: guard,
+        })
     }
+}
+
+/// A data directory that Start fresh has just archived. Until it is dropped, no other opener can
+/// take the original path or the archive: it holds the archive's moved lock file (Unix) or the
+/// sibling start-fresh lock (Windows).
+pub(crate) struct ArchivedDataDirectory {
+    original: PathBuf,
+    archived: PathBuf,
+    _guard: File,
+}
+
+impl ArchivedDataDirectory {
+    /// Where the earlier directory now is.
+    pub(crate) fn path(&self) -> &Path {
+        &self.archived
+    }
+
+    /// Creates, locks and records the new directory at the original path. Drop `self` only after
+    /// this returns, so the gap between the archive and its replacement stays guarded.
+    pub(crate) fn acquire_replacement(
+        &self,
+        interface: &str,
+    ) -> Result<DataDirectory, WorkbenchError> {
+        DataDirectory::acquire_as(
+            &self.original,
+            interface,
+            std::env::home_dir().as_deref(),
+            Acquisition::Replacement,
+        )
+    }
+}
+
+/// Takes the sibling start-fresh lock of `path` without waiting. A busy sibling means a Start
+/// fresh or another opener is between its locks, which is refused like a held directory.
+fn acquire_start_fresh_lock(path: &Path) -> Result<File, WorkbenchError> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(WorkbenchError::InvalidInput(format!(
+            "The data directory {} has no parent directory.",
+            display(path)
+        )));
+    };
+    // Missing ancestors are created as `create_owner_only` would create them for the directory.
+    platform::create_directory_with(
+        DirBuilder::new().recursive(true),
+        AccessMode::OWNER_ONLY_DIRECTORY,
+    )
+    .create(parent)
+    .map_err(|error| not_writable(path, &error))?;
+    let mut sibling = name.to_owned();
+    sibling.push(START_FRESH_LOCK_SUFFIX);
+    let lock = platform::create_file(
+        &parent.join(sibling),
+        FileCreation::Lease,
+        AccessMode::OWNER_READ_WRITE,
+    )
+    .map_err(|error| not_writable(path, &error))?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(TryLockError::WouldBlock) => Err(WorkbenchError::StoreRefused(StoreRefusal::InUse {
+            path: display(path),
+            holder: read_holder(path),
+        })),
+        Err(TryLockError::Error(error)) => Err(not_writable(path, &error)),
+    }
+}
+
+/// Takes the directory's own lock without waiting and records this process as its holder.
+fn lock_directory(path: &Path, interface: &str) -> Result<File, WorkbenchError> {
+    let lock = platform::create_file(
+        &path.join(LOCK_FILE),
+        FileCreation::Lease,
+        AccessMode::OWNER_READ_WRITE,
+    )
+    .map_err(|error| not_writable(path, &error))?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => {
+            return Err(WorkbenchError::StoreRefused(StoreRefusal::InUse {
+                path: display(path),
+                holder: read_holder(path),
+            }));
+        }
+        Err(TryLockError::Error(error)) => return Err(not_writable(path, &error)),
+    }
+    let holder = DataDirectoryHolder {
+        interface: interface.into(),
+        process_id: std::process::id(),
+        started_at: utc_timestamp(SystemTime::now())?,
+    };
+    write_personal_settings(path, HOLDER_FILE, &serde_json::to_vec_pretty(&holder)?).map_err(
+        |error| {
+            WorkbenchError::StoreRefused(StoreRefusal::NotWritable {
+                path: display(path),
+                reason: error.to_string(),
+            })
+        },
+    )?;
+    Ok(lock)
 }
 
 /// Resolves the data directory in REQ-051.1 order: the explicit `--data-directory` value, then the
@@ -236,7 +377,8 @@ fn require_absolute(path: &Path) -> Result<(), WorkbenchError> {
 }
 
 /// Refuses cloud roots and network filesystems before anything is created, judging a missing
-/// directory by its nearest existing ancestor.
+/// directory by its nearest existing ancestor. Cloud roots are the home-relative provider folders
+/// and whatever the platform recognizes as cloud-synchronized (`platform::is_cloud_synced`).
 fn refuse_location(path: &Path, home: Option<&Path>) -> Result<(), WorkbenchError> {
     let mut existing = path;
     loop {
@@ -255,20 +397,23 @@ fn refuse_location(path: &Path, home: Option<&Path>) -> Result<(), WorkbenchErro
     let remainder = path.strip_prefix(existing).map_err(|_| {
         WorkbenchError::InvalidInput(format!("Invalid data directory {}.", display(path)))
     })?;
-    let canonical = std::fs::canonicalize(existing)
-        .map_err(|error| not_writable(path, &error))?
-        .join(remainder);
+    let canonical_existing =
+        std::fs::canonicalize(existing).map_err(|error| not_writable(path, &error))?;
+    let canonical = canonical_existing.join(remainder);
+    let cloud_root = WorkbenchError::StoreRefused(StoreRefusal::CloudProviderRoot {
+        path: display(path),
+    });
     // Without a known home directory there is no known cloud root to compare against.
     if let Some(home) = home {
         // A home that does not exist cannot be canonicalized; its spelling is then the root.
         let home = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_owned());
         if is_in_cloud_provider_root(&canonical, &home) {
-            return Err(WorkbenchError::StoreRefused(
-                StoreRefusal::CloudProviderRoot {
-                    path: display(path),
-                },
-            ));
+            return Err(cloud_root);
         }
+    }
+    // The OS's own signals: OneDrive roots and cloud-provider attributes on Windows.
+    if platform::is_cloud_synced(&canonical_existing).map_err(|error| not_writable(path, &error))? {
+        return Err(cloud_root);
     }
     if platform::filesystem_kind(existing).map_err(|error| not_writable(path, &error))?
         != FilesystemKind::Local

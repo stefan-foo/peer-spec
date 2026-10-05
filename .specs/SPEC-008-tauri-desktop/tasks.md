@@ -365,7 +365,27 @@
 
 ### T1.10 Windows application steps
 
-- [ ] Implemented
+- [x] Implemented
+- Status 2026-10-05 (merge `d5ffe23` of `261df8f` and `424a597`):
+  - **Applying a proposal on Windows (design §4.5):**
+    - The target moves to `.peer-spec/<op>/original-N` (`OriginalMoveIntent`, then `OriginalMoved`).
+    - The stage is then installed (`InstallIntent`, then `Installed`).
+    - Both renames refuse to replace, and the installed file takes its folder's access.
+  - **Recovery:**
+    - It classifies the moved-aside state as partially applied and offers Complete, Revert and Abandon.
+    - Revert uses one `RevertIntent`/`Reverted` pair around two renames; a crash between them returns to the moved-aside state, which recovery covers.
+  - **Conflicts:**
+    - A sharing violation at step 4a settles as `Conflict` with nothing changed.
+    - A target recreated before step 4b keeps both files and raises a blocker (SCN-222).
+  - **macOS:** keeps the `RENAME_SWAP` exchange.
+  - **Persisted format:** four new step kinds and an optional `original_name` in the step JSON, both additive. The store stays at schema 11 until the D18 upgrade (T1.21) registers them. No older Windows build exists to misread them.
+  - **Tests:** crash injection runs at every row; editor handles with and without delete sharing, a recreated target and folder access are covered. The T1.10 test gates are gone.
+  - **Results:** the core library on Windows passes 433 tests with 0 failing (after the T1.19 merge). The macOS type-check is clean.
+  - **Open:**
+    - schema-12 registration (T1.21);
+    - P4 evidence (T1.11);
+    - the macOS test run (`./scripts/test-core.sh -p peer-spec-core review storage journal`);
+    - `review::presentation::tests::a_person_message_after_the_suggestion_collapses_it_in_the_presentation` fails on every OS, because a reply declines the suggestion (`conversations.rs:1177`). It is re-gated; check it on macOS.
 - [ ] Verified on Windows
 - Objective: the Windows path of the journaled protocol (step 4 of SPEC-007 design §4.1) has two steps:
   - **4a.** `OriginalMoveIntent`, then move the target to `.peer-spec/<op>/original-N` without replacing, then `OriginalMoved{identity}`.
@@ -414,7 +434,16 @@
 
 ### T1.14 Data directory on Windows and Linux
 
-- [ ] Implemented
+- [x] Implemented
+- Status 2026-10-05 (`d5ffe23`), Windows part:
+  - **Location:** the default data directory is `%USERPROFILE%\.peerspec`. It is refused under `%OneDrive%`, `%OneDriveCommercial%` and `%OneDriveConsumer%`, and below any ancestor with cloud attributes (checked from attributes only, so nothing is downloaded).
+  - **Start fresh:** it takes the sibling lock `<dir>.start-fresh.lock`, which every opener takes before the inner lock. It closes the inner lock for the archive rename, and a failed rename leaves the original in place.
+  - **Tests:** the Start fresh integration tests run on Windows.
+  - **Accepted (D32 trust):** for a moment after the archive rename, an explicit open of the archive's own path is not guarded.
+  - **Not done:** Linux.
+  - **Follow-ups:**
+    - The `agent_runs` integration fixture keeps its data directory inside the repository, so it fails when the repository is under OneDrive. Move it to temp.
+    - The Windows demo data directory moved to `%LOCALAPPDATA%\peerspec-demo-data` (`6ab2b83`).
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - Objective:
@@ -489,7 +518,24 @@
 
 ### T1.19 Git hardening
 
-- [ ] Implemented
+- [x] Implemented
+- Status 2026-10-05 (merge `efb6909` of `09c0f8e` and `b33a41b`):
+  - `repository/policy.rs` applies the P7 `a069db3` flag list.
+  - **Git resolution:** Git is found on `PATH` (absolute entries only), then in the Git for Windows install locations (`platform::git_install_locations`). A version below 2.36 is refused with `Unavailable`, naming the minimum. Only success is cached, so installing Git needs no restart.
+  - **Environment:** commands run with an environment allowlist. All ambient `GIT_*` variables are dropped, except that commands the user starts keep `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_SSH_VARIANT`, `GIT_ASKPASS`, `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE` and `GIT_HTTP_PROXY_AUTHMETHOD` (D33). The hooks folder is an empty app-owned `<data dir>/empty-git-hooks`.
+  - **Drivers:** only drivers in local or worktree scope are reset. Names containing `=` go through `GIT_CONFIG_KEY_n`.
+  - **Inspection:** `--no-optional-locks`, every transport refused, and `GCM_INTERACTIVE=never`.
+  - **Fetch:** one run per remote with a pinned `--upload-pack`. A remote whose name starts with `-` is refused.
+  - **Tests:** policy unit tests, plus a hostile fixture with unguarded controls. In it no repository program runs, the global driver still runs, and inspection makes no connection.
+  - **Windows results (Git 2.42.0.windows.2):** repository tests 19 passed and 15 ignored. Thirteen are re-gated on T1.4/T1.5: `\\?\` paths reach Git, and relative paths use native separators. The core library run gives 372 passed, 1 failed (the known change_feed test) and 112 ignored.
+  - **Verification:** the macOS-target type-check is clean, with no new clippy lints.
+  - **Open:**
+    - the Git 2.36 run;
+    - `%PROGRAMDATA%\Git\config`;
+    - Linux and macOS runs (`./scripts/test-core.sh -p peer-spec-core repository::`);
+    - whether a too-old Git needs its own error code rather than `Unavailable`, which would be an FFI contract change (SCN-227).
+  - **Still to do:** the Git part of T1.20 (progress, cancellation and lock detection), which needs a new `ChangeKind` variant.
+  - **Integration test:** `tests/references.rs` `citations_reject_ambiguity_missing_lines_escapes_and_symlinks` aborts on Windows. Its fixture's `Drop` runs `remove_dir_all` while the workbench still holds files (os error 32); probably pre-existing.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -766,7 +812,17 @@
 
 ### T2.6 Design system
 
-- [ ] Implemented
+- [x] Implemented
+- Status 2026-10-05 (`5d49038`, D36):
+  - **Reference:** `desktop/DESIGN.md`, built from the Swift app and its screenshots. It covers layout metrics, the type scale, light and dark colours, control styles, focus and motion.
+  - **Theme:** `src/theme` holds the tokens (`light-dark()`), a per-OS platform layer (font stack and focus ring) and reduced motion.
+  - **Components (`src/components`):** `Button`, `IconButton`, `PopUpButton`, `SegmentedControl`, `InfoButton` with its popover, `SelectableList`/`ListRow`, `SplitView`, `Toolbar`, `InlineNotice` and `Separator`, plus a development-only gallery.
+  - **Deviation from the task text:** the components are built on native elements following the WAI-ARIA patterns rather than on React Aria Components. React Aria has no split view and would add a large dependency tree; it can be reconsidered for menus and dialogs in later screens.
+  - **Dependencies:** `happy-dom` (MIT, build-only) for DOM tests. 55 frontend tests pass.
+  - **Open:**
+    - the shell still uses the scaffold layout; restyling it waits for the projects slice merge;
+    - per-OS visual checks in the real app;
+    - window-inactive states, text scaling and forced colours.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS

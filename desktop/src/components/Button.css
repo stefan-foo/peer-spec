@@ -1,0 +1,102 @@
+/* Buttons: macOS bordered rounded button, accent-filled prominent button, borderless icon button. */
+.ps-button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--size-control-height);
+  margin: 0;
+  padding: 0 var(--space-3-5);
+  font: inherit;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-tight);
+  color: var(--color-text);
+  white-space: nowrap;
+  background: var(--color-control);
+  border: 0.5px solid var(--color-control-border);
+  border-radius: var(--radius-medium);
+  box-shadow: var(--shadow-control);
+  cursor: default;
+  user-select: none;
+  transition: background-color var(--motion-duration-short) var(--motion-easing-standard);
+}
+
+.ps-button[data-size="small"] {
+  min-height: var(--size-control-height-small);
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-callout);
+}
+
+.ps-button[data-icon-only="true"] {
+  min-width: var(--size-control-height);
+  padding: 0 var(--space-2);
+}
+
+.ps-button[data-icon-only="true"][data-size="small"] {
+  min-width: var(--size-control-height-small);
+  padding: 0 var(--space-2);
+}
+
+.ps-button:hover:not(:disabled) {
+  background: var(--color-control-hover);
+}
+
+.ps-button:active:not(:disabled) {
+  background: var(--color-control-pressed);
+}
+
+.ps-button:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+.ps-button:disabled {
+  color: var(--color-text-disabled);
+  box-shadow: none;
+}
+
+.ps-button[data-variant="prominent"] {
+  color: var(--color-accent-text);
+  background: var(--color-accent);
+  border-color: transparent;
+}
+
+.ps-button[data-variant="prominent"]:hover:not(:disabled) {
+  background: var(--color-accent);
+  filter: brightness(1.08);
+}
+
+.ps-button[data-variant="prominent"]:active:not(:disabled) {
+  background: var(--color-accent);
+  filter: brightness(0.92);
+}
+
+.ps-button[data-variant="prominent"]:disabled {
+  color: var(--color-text-disabled);
+  background: var(--color-control);
+}
+
+.ps-button[data-variant="borderless"] {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.ps-button[data-variant="borderless"]:hover:not(:disabled) {
+  background: var(--color-borderless-hover);
+}
+
+.ps-button[data-variant="borderless"]:active:not(:disabled) {
+  background: var(--color-control-pressed);
+}
+
+@media (forced-colors: active) {
+  .ps-button {
+    border: 1px solid ButtonText;
+  }
+
+  .ps-button:disabled {
+    border-color: GrayText;
+  }
+}

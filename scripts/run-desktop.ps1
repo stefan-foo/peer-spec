@@ -9,7 +9,8 @@
     and starts the executable. Needs no administrator rights and changes no system settings.
 
 .PARAMETER DataDirectory
-    Absolute or relative data directory for the app. Default: .build\demo-data under the repository
+    Absolute or relative data directory for the app. Default: %LOCALAPPDATA%\peerspec-demo-data
+    (outside the repository, because the core refuses data directories under OneDrive)
     (disposable state, like the macOS run command in AGENTS.md).
 
 .PARAMETER SkipFrontend
@@ -157,7 +158,7 @@ if ($BuildOnly) { return }
 
 # --- Launch ----------------------------------------------------------------------------------
 
-if (-not $DataDirectory) { $DataDirectory = Join-Path $Repo '.build\demo-data' }
+if (-not $DataDirectory) { $DataDirectory = Join-Path $env:LOCALAPPDATA 'peerspec-demo-data' }
 $DataDirectory = [System.IO.Path]::GetFullPath($DataDirectory, (Get-Location).Path)
 New-Item -ItemType Directory -Force -Path $DataDirectory | Out-Null
 Step "Launching with data directory $DataDirectory"

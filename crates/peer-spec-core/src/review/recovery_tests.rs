@@ -2,7 +2,8 @@
 //! confirmed resolve actions (REQ-049, REQ-072.3; SCN-158, SCN-159, SCN-161, SCN-209).
 //! Crashes are injected panics at process-global journal fault points; restart drops the
 //! workbench (releasing its data directory) and opens it again.
-use super::{test_support::ProposalFixture as Fixture, *};
+use super::test_support::{ProposalFixture as Fixture, installed_completion, replacement_intent};
+use super::*;
 use crate::journal::{Phase, StepKind, faults};
 use crate::{RecoveryAction, RecoveryBlocker, RecoveryBlockerKind, RecoveryScope};
 
@@ -18,15 +19,22 @@ enum Expected {
     NotAdmitted,
     /// No file changed: settled `Failed`, staging removed, reservation released.
     Failed,
-    /// One of two files installed: blocked with Complete, Revert and Abandon.
-    Partial,
+    /// Some file changed but not both were installed: blocked with Complete, Revert and Abandon;
+    /// the files hold these contents (`None`: the name is empty because its original was moved
+    /// aside).
+    Partial {
+        readme: Option<&'static str>,
+        rules: Option<&'static str>,
+    },
     /// Both files installed: settled `Applied`.
     Applied,
 }
 
-/// Every journaled step of the two-file fixture (README.md, then rules.yaml), before and after
-/// its row. A completion's `BeforeRecord` point is after its filesystem step.
-const CRASH_POINTS: [(StepKind, Phase, u32, Expected); 24] = [
+/// One crash point: the step, its phase, its occurrence and the classification it must produce.
+type CrashPoint = (StepKind, Phase, u32, Expected);
+
+/// The steps before any file is replaced, shared by every platform.
+const PREPARATION_CRASH_POINTS: [CrashPoint; 12] = [
     (
         StepKind::Reserved,
         Phase::BeforeRecord,
@@ -74,6 +82,10 @@ const CRASH_POINTS: [(StepKind, Phase, u32, Expected); 24] = [
     ),
     (StepKind::Staged, Phase::BeforeRecord, 2, Expected::Failed),
     (StepKind::Staged, Phase::AfterRecord, 2, Expected::Failed),
+];
+
+/// The exchange path's replacement steps (SPEC-007 step 4).
+const EXCHANGE_CRASH_POINTS: [CrashPoint; 7] = [
     (
         StepKind::SwapIntent,
         Phase::BeforeRecord,
@@ -86,16 +98,88 @@ const CRASH_POINTS: [(StepKind, Phase, u32, Expected); 24] = [
         1,
         Expected::Failed,
     ),
-    (StepKind::Swapped, Phase::BeforeRecord, 1, Expected::Partial),
-    (StepKind::Swapped, Phase::AfterRecord, 1, Expected::Partial),
-    (
-        StepKind::SwapIntent,
-        Phase::AfterRecord,
-        2,
-        Expected::Partial,
-    ),
+    (StepKind::Swapped, Phase::BeforeRecord, 1, FIRST_INSTALLED),
+    (StepKind::Swapped, Phase::AfterRecord, 1, FIRST_INSTALLED),
+    (StepKind::SwapIntent, Phase::AfterRecord, 2, FIRST_INSTALLED),
     (StepKind::Swapped, Phase::BeforeRecord, 2, Expected::Applied),
     (StepKind::Swapped, Phase::AfterRecord, 2, Expected::Applied),
+];
+
+/// The move-aside path's replacement steps (SPEC-008 design §4.5, steps 4a and 4b), including
+/// the crashes between moving an original aside and installing its stage (SCN-221).
+const MOVE_ASIDE_CRASH_POINTS: [CrashPoint; 13] = [
+    (
+        StepKind::OriginalMoveIntent,
+        Phase::BeforeRecord,
+        1,
+        Expected::Failed,
+    ),
+    (
+        StepKind::OriginalMoveIntent,
+        Phase::AfterRecord,
+        1,
+        Expected::Failed,
+    ),
+    (
+        StepKind::OriginalMoved,
+        Phase::BeforeRecord,
+        1,
+        FIRST_MOVED_ASIDE,
+    ),
+    (
+        StepKind::OriginalMoved,
+        Phase::AfterRecord,
+        1,
+        FIRST_MOVED_ASIDE,
+    ),
+    (
+        StepKind::InstallIntent,
+        Phase::BeforeRecord,
+        1,
+        FIRST_MOVED_ASIDE,
+    ),
+    (
+        StepKind::InstallIntent,
+        Phase::AfterRecord,
+        1,
+        FIRST_MOVED_ASIDE,
+    ),
+    (StepKind::Installed, Phase::BeforeRecord, 1, FIRST_INSTALLED),
+    (StepKind::Installed, Phase::AfterRecord, 1, FIRST_INSTALLED),
+    (
+        StepKind::OriginalMoveIntent,
+        Phase::AfterRecord,
+        2,
+        FIRST_INSTALLED,
+    ),
+    (
+        StepKind::OriginalMoved,
+        Phase::BeforeRecord,
+        2,
+        SECOND_MOVED_ASIDE,
+    ),
+    (
+        StepKind::InstallIntent,
+        Phase::AfterRecord,
+        2,
+        SECOND_MOVED_ASIDE,
+    ),
+    (
+        StepKind::Installed,
+        Phase::BeforeRecord,
+        2,
+        Expected::Applied,
+    ),
+    (
+        StepKind::Installed,
+        Phase::AfterRecord,
+        2,
+        Expected::Applied,
+    ),
+];
+
+/// The steps after every file is installed, shared by every platform.
+const SETTLEMENT_CRASH_POINTS: [CrashPoint; 5] = [
     (
         StepKind::Verified,
         Phase::BeforeRecord,
@@ -117,6 +201,46 @@ const CRASH_POINTS: [(StepKind, Phase, u32, Expected); 24] = [
     (StepKind::Settled, Phase::BeforeRecord, 1, Expected::Applied),
     (StepKind::Settled, Phase::AfterRecord, 1, Expected::Applied),
 ];
+
+/// README.md installed, rules.yaml unchanged.
+const FIRST_INSTALLED: Expected = Expected::Partial {
+    readme: Some(REVISED_README),
+    rules: Some(ORIGINAL_RULES),
+};
+/// README.md moved aside and not installed (its name is empty), rules.yaml unchanged.
+const FIRST_MOVED_ASIDE: Expected = Expected::Partial {
+    readme: None,
+    rules: Some(ORIGINAL_RULES),
+};
+/// README.md installed, rules.yaml moved aside and not installed.
+const SECOND_MOVED_ASIDE: Expected = Expected::Partial {
+    readme: Some(REVISED_README),
+    rules: None,
+};
+
+/// Every journaled step of the two-file fixture (README.md, then rules.yaml) on this platform,
+/// before and after its row. A completion's `BeforeRecord` point is after its filesystem step.
+fn crash_points() -> Vec<CrashPoint> {
+    let replacement: &[CrashPoint] = match crate::platform::SOURCE_REPLACEMENT {
+        crate::platform::SourceReplacement::Exchange => &EXCHANGE_CRASH_POINTS,
+        crate::platform::SourceReplacement::MoveAsideThenInstall => &MOVE_ASIDE_CRASH_POINTS,
+    };
+    [
+        &PREPARATION_CRASH_POINTS[..],
+        replacement,
+        &SETTLEMENT_CRASH_POINTS[..],
+    ]
+    .concat()
+}
+
+/// The content of a specification file, or `None` when its name is empty.
+fn read_optional(fixture: &Fixture, path: &str) -> Option<String> {
+    match std::fs::read_to_string(fixture.root.join("spec").join(path)) {
+        Ok(content) => Some(content),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => panic!("{path}: {error}"),
+    }
+}
 
 fn read(fixture: &Fixture, path: &str) -> String {
     std::fs::read_to_string(fixture.root.join("spec").join(path)).unwrap()
@@ -183,10 +307,9 @@ fn assert_staging_removed(fixture: &Fixture) {
     );
 }
 
-#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn a_crash_at_every_journaled_step_is_classified_after_restart() {
-    for (kind, phase, occurrence, expected) in CRASH_POINTS {
+    for (kind, phase, occurrence, expected) in crash_points() {
         let fixture = Fixture::new();
         let (app, proposal) = crash_and_restart(&fixture, kind, phase, occurrence);
         let point = format!("{kind:?} {phase:?} {occurrence}");
@@ -227,7 +350,7 @@ fn a_crash_at_every_journaled_step_is_classified_after_restart() {
                     "{point}"
                 );
             }
-            Expected::Partial => {
+            Expected::Partial { readme, rules } => {
                 // REQ-049.2, SCN-159: reserved with all three actions; files as found.
                 assert_eq!(
                     summary.operation_status,
@@ -252,8 +375,16 @@ fn a_crash_at_every_journaled_step_is_classified_after_restart() {
                     ],
                     "{point}"
                 );
-                assert_eq!(read(&fixture, "README.md"), REVISED_README, "{point}");
-                assert_eq!(read(&fixture, "rules.yaml"), ORIGINAL_RULES, "{point}");
+                assert_eq!(
+                    read_optional(&fixture, "README.md").as_deref(),
+                    readme,
+                    "{point}"
+                );
+                assert_eq!(
+                    read_optional(&fixture, "rules.yaml").as_deref(),
+                    rules,
+                    "{point}"
+                );
             }
             Expected::Applied => {
                 assert_eq!(summary.status, ProposalStatus::Accepted, "{point}");
@@ -266,11 +397,11 @@ fn a_crash_at_every_journaled_step_is_classified_after_restart() {
     }
 }
 
-#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn complete_installs_the_remaining_file_and_settles_applied() {
     let fixture = Fixture::new();
-    let (app, proposal) = crash_and_restart(&fixture, StepKind::Swapped, Phase::AfterRecord, 1);
+    let (app, proposal) =
+        crash_and_restart(&fixture, installed_completion(), Phase::AfterRecord, 1);
     let operation = blocked_operation(&app);
     app.resolve_source_operation(&operation, SourceRecoveryAction::Complete)
         .unwrap();
@@ -286,21 +417,24 @@ fn complete_installs_the_remaining_file_and_settles_applied() {
         0
     );
     assert_staging_removed(&fixture);
-    // Each exchange of the action was journaled before it happened.
+    // Each replacement of the action was journaled before it happened.
     assert_eq!(
         count(
             &fixture,
-            "SELECT count(*) FROM operation_steps WHERE kind='SwapIntent' AND relative_path='rules.yaml'"
+            &format!(
+                "SELECT count(*) FROM operation_steps WHERE kind='{}' AND relative_path='rules.yaml'",
+                replacement_intent().name()
+            )
         ),
         1
     );
 }
 
-#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn revert_swaps_installed_files_back_and_settles_reverted() {
     let fixture = Fixture::new();
-    let (app, proposal) = crash_and_restart(&fixture, StepKind::Swapped, Phase::AfterRecord, 1);
+    let (app, proposal) =
+        crash_and_restart(&fixture, installed_completion(), Phase::AfterRecord, 1);
     let operation = blocked_operation(&app);
     app.resolve_source_operation(&operation, SourceRecoveryAction::Revert)
         .unwrap();
@@ -332,11 +466,11 @@ fn revert_swaps_installed_files_back_and_settles_reverted() {
     assert_eq!(read(&fixture, "rules.yaml"), REVISED_RULES);
 }
 
-#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn abandon_keeps_every_file_and_releases_the_specification() {
     let fixture = Fixture::new();
-    let (app, proposal) = crash_and_restart(&fixture, StepKind::Swapped, Phase::AfterRecord, 1);
+    let (app, proposal) =
+        crash_and_restart(&fixture, installed_completion(), Phase::AfterRecord, 1);
     let operation = blocked_operation(&app);
     app.resolve_source_operation(&operation, SourceRecoveryAction::Abandon)
         .unwrap();
@@ -367,11 +501,10 @@ fn abandon_keeps_every_file_and_releases_the_specification() {
     ));
 }
 
-#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn changed_files_refuse_complete_and_revert_and_keep_the_blocker() {
     let fixture = Fixture::new();
-    let (app, _) = crash_and_restart(&fixture, StepKind::Swapped, Phase::AfterRecord, 1);
+    let (app, _) = crash_and_restart(&fixture, installed_completion(), Phase::AfterRecord, 1);
     let operation = blocked_operation(&app);
     std::fs::write(fixture.root.join("spec/rules.yaml"), "edited: elsewhere\n").unwrap();
     assert!(matches!(
@@ -403,7 +536,6 @@ fn changed_files_refuse_complete_and_revert_and_keep_the_blocker() {
     );
 }
 
-#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn unobservable_staging_offers_abandon_only() {
     let fixture = Fixture::new();
@@ -411,7 +543,7 @@ fn unobservable_staging_offers_abandon_only() {
     let proposal = fixture.propose(&app);
     let crash = faults::arm(
         app.data_directory(),
-        StepKind::Swapped,
+        installed_completion(),
         Phase::AfterRecord,
         1,
     );
@@ -453,11 +585,11 @@ fn unobservable_staging_offers_abandon_only() {
     assert_eq!(read(&fixture, "README.md"), REVISED_README);
 }
 
-#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn an_unreadable_proposal_record_opens_with_a_blocker() {
     let fixture = Fixture::new();
-    let (app, proposal) = crash_and_restart(&fixture, StepKind::Swapped, Phase::AfterRecord, 1);
+    let (app, proposal) =
+        crash_and_restart(&fixture, installed_completion(), Phase::AfterRecord, 1);
     drop(app);
     fixture
         .database()
@@ -481,7 +613,6 @@ fn an_unreadable_proposal_record_opens_with_a_blocker() {
     );
 }
 
-#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn a_target_changed_during_application_settles_failed_and_releases_at_once() {
     let fixture = Fixture::new();
@@ -583,5 +714,284 @@ fn a_retention_failure_is_appended_to_the_primary_preview_error() {
             .summary
             .status,
         ProposalStatus::Conflicted
+    );
+}
+
+/// Whether this platform replaces files by moving the original aside, then installing.
+fn moves_aside() -> bool {
+    crate::platform::SOURCE_REPLACEMENT == crate::platform::SourceReplacement::MoveAsideThenInstall
+}
+
+/// The original slots of the single operation's private staging directory, by name.
+fn original_slots(fixture: &Fixture) -> Vec<(String, String)> {
+    let mut slots = Vec::new();
+    for operation in std::fs::read_dir(fixture.root.join("spec/.peer-spec")).unwrap() {
+        for entry in std::fs::read_dir(operation.unwrap().path()).unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("original-") {
+                slots.push((name, std::fs::read_to_string(entry.path()).unwrap()));
+            }
+        }
+    }
+    slots.sort();
+    slots
+}
+
+#[test]
+fn complete_after_a_crash_between_move_and_install_installs_both_files() {
+    if !moves_aside() {
+        return;
+    }
+    let fixture = Fixture::new();
+    // SCN-221: README.md is in its original slot and its name is empty.
+    let (app, proposal) =
+        crash_and_restart(&fixture, StepKind::InstallIntent, Phase::AfterRecord, 1);
+    assert_eq!(read_optional(&fixture, "README.md"), None);
+    assert_eq!(
+        original_slots(&fixture),
+        [("original-0".to_owned(), ORIGINAL_README.to_owned())]
+    );
+    let operation = blocked_operation(&app);
+    assert_eq!(
+        source_blockers(&app)[0].actions,
+        [
+            RecoveryAction::Complete,
+            RecoveryAction::Revert,
+            RecoveryAction::Abandon
+        ]
+    );
+    app.resolve_source_operation(&operation, SourceRecoveryAction::Complete)
+        .unwrap();
+    assert_eq!(read(&fixture, "README.md"), REVISED_README);
+    assert_eq!(read(&fixture, "rules.yaml"), REVISED_RULES);
+    assert_eq!(
+        app.read_proposal(&proposal.summary.proposal_id)
+            .unwrap()
+            .summary
+            .status,
+        ProposalStatus::Accepted
+    );
+    assert_staging_removed(&fixture);
+    // README.md was not moved twice: its one move and both installs are journaled.
+    assert_eq!(
+        count(
+            &fixture,
+            "SELECT count(*) FROM operation_steps WHERE kind='OriginalMoveIntent'"
+        ),
+        2
+    );
+    assert_eq!(
+        count(
+            &fixture,
+            "SELECT count(*) FROM operation_steps WHERE kind='Installed'"
+        ),
+        2
+    );
+}
+
+#[test]
+fn revert_after_a_crash_between_move_and_install_moves_the_original_back() {
+    if !moves_aside() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let (app, proposal) =
+        crash_and_restart(&fixture, StepKind::OriginalMoved, Phase::AfterRecord, 1);
+    let operation = blocked_operation(&app);
+    app.resolve_source_operation(&operation, SourceRecoveryAction::Revert)
+        .unwrap();
+    assert_eq!(read(&fixture, "README.md"), ORIGINAL_README);
+    assert_eq!(read(&fixture, "rules.yaml"), ORIGINAL_RULES);
+    assert_eq!(
+        app.read_proposal(&proposal.summary.proposal_id)
+            .unwrap()
+            .summary
+            .operation_status,
+        Some(SourceOperationStatus::Reverted)
+    );
+    assert_staging_removed(&fixture);
+}
+
+#[test]
+fn revert_of_an_installed_file_restores_the_original_identity() {
+    if !moves_aside() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let original = crate::platform::file_index(
+        &std::fs::File::open(fixture.root.join("spec/README.md")).unwrap(),
+    )
+    .unwrap();
+    let (app, _) = crash_and_restart(&fixture, StepKind::Installed, Phase::AfterRecord, 1);
+    let operation = blocked_operation(&app);
+    app.resolve_source_operation(&operation, SourceRecoveryAction::Revert)
+        .unwrap();
+    assert_eq!(read(&fixture, "README.md"), ORIGINAL_README);
+    // The original file itself is back, not a copy of its bytes.
+    assert_eq!(
+        crate::platform::file_index(
+            &std::fs::File::open(fixture.root.join("spec/README.md")).unwrap()
+        )
+        .unwrap(),
+        original
+    );
+    assert_staging_removed(&fixture);
+}
+
+#[test]
+fn abandon_after_a_crash_between_move_and_install_keeps_the_original_in_its_slot() {
+    if !moves_aside() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let (app, _) = crash_and_restart(&fixture, StepKind::InstallIntent, Phase::AfterRecord, 1);
+    let operation = blocked_operation(&app);
+    app.resolve_source_operation(&operation, SourceRecoveryAction::Abandon)
+        .unwrap();
+    assert_eq!(read_optional(&fixture, "README.md"), None);
+    assert_eq!(
+        original_slots(&fixture),
+        [("original-0".to_owned(), ORIGINAL_README.to_owned())]
+    );
+    assert_eq!(
+        count(&fixture, "SELECT count(*) FROM source_reservations"),
+        0
+    );
+}
+
+#[test]
+fn a_target_recreated_before_install_keeps_both_files_and_blocks() {
+    if !moves_aside() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let proposal = fixture.propose(&app);
+    let path = fixture.root.join("spec/README.md");
+    // SCN-222: an editor saves README.md again after its original moved aside.
+    let recreated = faults::arm_action(
+        app.data_directory(),
+        StepKind::InstallIntent,
+        Phase::AfterRecord,
+        1,
+        move || std::fs::write(path, "Saved again by an editor\n").unwrap(),
+    );
+    let error = fixture.accept(&app, &proposal).unwrap_err();
+    assert!(recreated.fired());
+    assert!(
+        matches!(error, WorkbenchError::RecoveryRequired(_)),
+        "{error}"
+    );
+    assert_eq!(read(&fixture, "README.md"), "Saved again by an editor\n");
+    assert_eq!(read(&fixture, "rules.yaml"), ORIGINAL_RULES);
+    assert_eq!(
+        original_slots(&fixture),
+        [("original-0".to_owned(), ORIGINAL_README.to_owned())]
+    );
+    let operation = blocked_operation(&app);
+    // Neither Complete nor Revert may replace the editor's file.
+    for action in [SourceRecoveryAction::Complete, SourceRecoveryAction::Revert] {
+        assert!(matches!(
+            app.resolve_source_operation(&operation, action),
+            Err(WorkbenchError::Conflict(_))
+        ));
+        assert_eq!(read(&fixture, "README.md"), "Saved again by an editor\n");
+    }
+    app.resolve_source_operation(&operation, SourceRecoveryAction::Abandon)
+        .unwrap();
+    assert_eq!(
+        count(&fixture, "SELECT count(*) FROM source_reservations"),
+        0
+    );
+}
+
+#[test]
+fn an_editor_holding_the_target_without_delete_sharing_settles_a_conflict_before_any_change() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let proposal = fixture.propose(&app);
+    let held = crate::platform::fixtures::hold_without_delete_sharing(
+        &fixture.root.join("spec/README.md"),
+    );
+    let result = fixture.accept(&app, &proposal);
+    drop(held);
+    if !moves_aside() {
+        // An exchange is not blocked by an open file.
+        assert_eq!(result.unwrap().summary.status, ProposalStatus::Accepted);
+        return;
+    }
+    let error = result.unwrap_err();
+    assert!(matches!(error, WorkbenchError::Conflict(_)), "{error}");
+    assert!(error.to_string().contains("No file was changed"), "{error}");
+    assert_eq!(
+        app.read_proposal(&proposal.summary.proposal_id)
+            .unwrap()
+            .summary
+            .operation_status,
+        Some(SourceOperationStatus::Failed)
+    );
+    assert_eq!(
+        count(&fixture, "SELECT count(*) FROM source_reservations"),
+        0
+    );
+    assert_staging_removed(&fixture);
+    assert_eq!(read(&fixture, "README.md"), ORIGINAL_README);
+    assert_eq!(read(&fixture, "rules.yaml"), ORIGINAL_RULES);
+}
+
+#[test]
+fn an_editor_holding_the_target_with_delete_sharing_does_not_block_application() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let proposal = fixture.propose(&app);
+    let held =
+        crate::platform::fixtures::hold_with_delete_sharing(&fixture.root.join("spec/README.md"));
+    let accepted = fixture.accept(&app, &proposal).unwrap();
+    drop(held);
+    assert_eq!(accepted.summary.status, ProposalStatus::Accepted);
+    assert_eq!(read(&fixture, "README.md"), REVISED_README);
+    assert_eq!(read(&fixture, "rules.yaml"), REVISED_RULES);
+    assert_staging_removed(&fixture);
+}
+
+#[test]
+fn an_installed_file_keeps_the_access_of_its_folder() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("spec/README.md");
+    let before = crate::platform::fixtures::access_mode(&path);
+    let app = fixture.app();
+    let proposal = fixture.propose(&app);
+    fixture.accept(&app, &proposal).unwrap();
+    assert_eq!(read(&fixture, "README.md"), REVISED_README);
+    // The stage was written in the owner-only staging folder; the installed file must not keep
+    // that access.
+    assert_eq!(crate::platform::fixtures::access_mode(&path), before);
+    assert_eq!(
+        crate::platform::fixtures::access_mode(&fixture.root.join("spec/rules.yaml")),
+        before
+    );
+}
+
+#[test]
+fn completing_after_a_crash_before_the_access_step_restores_the_folder_access() {
+    if !moves_aside() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let path = fixture.root.join("spec/README.md");
+    let before = crate::platform::fixtures::access_mode(&path);
+    // The crash follows the install of both files, before the second access step is recorded.
+    let (app, proposal) = crash_and_restart(&fixture, StepKind::Installed, Phase::BeforeRecord, 2);
+    assert_eq!(
+        app.read_proposal(&proposal.summary.proposal_id)
+            .unwrap()
+            .summary
+            .status,
+        ProposalStatus::Accepted
+    );
+    assert_eq!(
+        crate::platform::fixtures::access_mode(&fixture.root.join("spec/rules.yaml")),
+        before
     );
 }

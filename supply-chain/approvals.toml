@@ -307,6 +307,17 @@ reason = "proc-macro-error is unmaintained (no vulnerability); appears only in c
 approval = "user, D34, 2026-10-05"
 
 [[dependency]]
+name = "happy-dom"
+ecosystem = "npm"
+version = "20.14.5"
+class = "build-only"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "capricorn86/happy-dom; DOM implementation for Vitest, released 2026; installed with its small dependency set (ws, entities, whatwg-mimetype, buffer-image-size and type packages), all passing the gate"
+purpose = "DOM environment for the Vitest component tests of the shared controls in desktop/src/components (T2.6): keyboard selection, popover and theme switching"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
 name = "specta"
 ecosystem = "cargo"
 version = "2.0.0-rc.25"

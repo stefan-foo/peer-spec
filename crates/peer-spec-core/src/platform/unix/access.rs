@@ -1,5 +1,6 @@
 //! Unix permission bits behind [`AccessMode`].
 use crate::platform::{AccessMode, FileCreation};
+use std::ffi::OsStr;
 use std::fs::{DirBuilder, File, Metadata, OpenOptions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -53,4 +54,10 @@ pub(crate) fn set_access_mode(path: &Path, mode: AccessMode) -> io::Result<()> {
 /// Replaces the access of an open file.
 pub(crate) fn set_file_access_mode(file: &File, mode: AccessMode) -> io::Result<()> {
     file.set_permissions(std::fs::Permissions::from_mode(mode.0))
+}
+
+/// Makes a file just moved into `_parent` take the access `_parent` passes on. Unix permission
+/// bits are not inherited from directories and move with the file, so nothing changes.
+pub(crate) fn inherit_access(_parent: &File, _name: &OsStr) -> io::Result<()> {
+    Ok(())
 }
