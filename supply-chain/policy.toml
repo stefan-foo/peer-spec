@@ -58,6 +58,20 @@ names = ["elkjs"]
 license = "EPL-2.0"
 replaceable-by = "Mermaid can be bundled without ELK layout."
 
+# Packages whose metadata declares no licence but whose files contain one. Each entry records the
+# licence found, the files it was read from, and is pinned to one version, so an update is checked
+# again. The clarified licence must still be allowed for the package's class. A package with no
+# licence at all grants no rights and fails the gate; the user decides on it.
+# For Cargo crates use `[[licenses.clarify]]` in deny.toml, which cargo-deny verifies by file hash.
+#
+# [[license-clarification]]
+# ecosystem = "npm"
+# name = "example"
+# version = "1.2.3"
+# license = "MIT"
+# license-files = ["LICENSE"]
+# evidence = "LICENSE is the MIT text; package.json has no license field."
+
 [sources]
 cargo-registries = ["https://github.com/rust-lang/crates.io-index"]
 npm-registries = ["https://registry.npmjs.org/"]

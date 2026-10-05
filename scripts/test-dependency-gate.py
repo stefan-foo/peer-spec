@@ -114,6 +114,53 @@ class NpmLockfileTests(unittest.TestCase):
         self.assertTrue(any('b@1.0.0: no licence recorded' in error for error in errors), errors)
 
 
+class LicenceClarificationTests(unittest.TestCase):
+    """A package without licence metadata passes only with a recorded clarification."""
+
+    def lock_with_unlabelled_package(self, directory):
+        lock = {'lockfileVersion': 3, 'packages': {'': {'name': 'desktop'}, 'node_modules/tiny': npm_package('tiny', None)}}
+        del lock['packages']['node_modules/tiny']['license']
+        path = Path(directory) / 'package-lock.json'
+        path.write_text(json.dumps(lock), encoding='utf-8')
+        return path
+
+    def policy_with(self, directory, version, licence, files):
+        clarification = '\n'.join([
+            '',
+            '[[license-clarification]]',
+            'ecosystem = "npm"',
+            'name = "tiny"',
+            f'version = "{version}"',
+            f'license = "{licence}"',
+            f'license-files = {json.dumps(files)}',
+            'evidence = "licence text in the package files"',
+            '',
+        ])
+        path = Path(directory) / 'policy.toml'
+        path.write_text(gate.POLICY_PATH.read_text(encoding='utf-8') + clarification, encoding='utf-8')
+        return gate.Policy.load(path)
+
+    def check(self, policy_factory):
+        with tempfile.TemporaryDirectory() as directory:
+            return gate.check_npm(self.lock_with_unlabelled_package(directory), policy_factory(directory))
+
+    def test_missing_licence_without_clarification_fails(self):
+        errors = self.check(lambda directory: gate.Policy.load())
+        self.assertTrue(any('tiny@1.0.0: no licence recorded' in error for error in errors), errors)
+
+    def test_clarified_permissive_licence_passes(self):
+        errors = self.check(lambda directory: self.policy_with(directory, '1.0.0', 'MIT', ['LICENSE']))
+        self.assertEqual(errors, [])
+
+    def test_clarification_for_another_version_does_not_apply(self):
+        errors = self.check(lambda directory: self.policy_with(directory, '0.9.0', 'MIT', ['LICENSE']))
+        self.assertTrue(any('no licence recorded' in error for error in errors), errors)
+
+    def test_clarified_gpl_still_fails(self):
+        errors = self.check(lambda directory: self.policy_with(directory, '1.0.0', 'GPL-3.0-only', ['COPYING']))
+        self.assertTrue(any('GPL-3.0-only' in error for error in errors), errors)
+
+
 class BundleTests(unittest.TestCase):
     def test_bundled_system_runtime_fails_and_clean_bundle_passes(self):
         policy = gate.Policy.load()

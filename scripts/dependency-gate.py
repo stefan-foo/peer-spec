@@ -37,6 +37,9 @@ class Policy:
     exceptions: dict[tuple[str, str], str]  # (ecosystem, name) -> licence
     npm_registries: tuple[str, ...]
     runtime_patterns: dict[str, tuple[str, ...]]  # runtime name -> bundled file patterns
+    # (ecosystem, name, version) -> licence read from the package's own files when its metadata
+    # has none. A package with no licence at all grants no rights and is never clarified.
+    clarifications: dict[tuple[str, str, str], str]
 
     @staticmethod
     def load(path: Path = POLICY_PATH) -> "Policy":
@@ -55,6 +58,11 @@ class Policy:
             runtime_patterns={
                 runtime["name"]: tuple(runtime["bundled-file-patterns"])
                 for runtime in data.get("system-runtime", [])
+            },
+            clarifications={
+                (entry["ecosystem"], entry["name"], entry["version"]): entry["license"]
+                for entry in data.get("license-clarification", [])
+                if entry.get("license-files")
             },
         )
 
@@ -192,7 +200,12 @@ def check_npm(lockfile: Path, policy: Policy) -> list[str]:
             errors.append(f"{label}: missing sha512 integrity")
         licence = package.get("license")
         if not isinstance(licence, str) or not licence.strip():
-            errors.append(f"{label}: no licence recorded in the lockfile")
+            licence = policy.clarifications.get(("npm", name, version))
+        if not licence:
+            errors.append(
+                f"{label}: no licence recorded in the lockfile; if the package ships a licence file, "
+                "add a [[license-clarification]] to supply-chain/policy.toml"
+            )
             continue
         build_only = bool(package.get("dev"))
         allowed = policy.shipped | (policy.build_only_extra if build_only else frozenset())
