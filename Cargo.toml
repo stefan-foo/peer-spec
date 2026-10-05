@@ -18,11 +18,20 @@ rust-version = "1.98.0"
 cef-dll-sys = { version = "=152.3.0", default-features = false }
 libc = "=0.2.189"
 pulldown-cmark = "=0.13.4"
+# Native folder dialog for the desktop host. On Linux it uses the XDG desktop portal only, so the
+# host links no GTK 3 (D29).
+rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }
 rusqlite = { version = "=0.40.2", features = ["bundled"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.151"
 sha2 = "=0.11.0"
 similar = { version = "=3.2.0", default-features = false, features = ["std", "text"] }
+# TypeScript types for the desktop interface (D27, D28). tauri-specta is not used: no release
+# supports Tauri 3 (tauri-specta 2.0.0-rc.25 requires tauri ^2), so the host exports types with
+# specta and specta-typescript and the interface's command wrappers are written by hand.
+specta = { version = "=2.0.0-rc.25", features = ["derive"] }
+specta-serde = "=0.0.12"
+specta-typescript = "=0.0.12"
 # Tauri 3 is alpha (D29): pinned exactly, upgraded deliberately.
 tauri = "=3.0.0-alpha.4"
 tauri-build = "=3.0.0-alpha.3"

@@ -762,7 +762,24 @@
 
 ### T2.2 Command layer and generated bindings
 
-- [ ] Implemented
+- [x] Implemented
+- Status 2026-10-05 (merge `cab4c1d` of `25923d9`, `23acf8e` and `4ca20d0`): implemented on Windows.
+  - **Commands:**
+    - `catalog_view`, `presentation_preferences` and `save_presentation_preferences`;
+    - `add_project` and `refresh_project`, both cancellable through an operation id;
+    - `rename_project`, `remove_project` and `rename_specification`;
+    - `choose_project_folder`, a native dialog through `rfd`; Linux uses the XDG portal only;
+    - `cancel_operation`, `latest_change_sequence` and `follow_changes`.
+
+    They take snake_case arguments, return `WorkbenchFailure`, await the core lanes, and add no second `NotAdmitted` retry.
+  - **Command list:** `src/commands/names.rs` feeds both the AppManifest and the capability, and a test checks that the capability grants exactly those commands.
+  - **Deviation from D27:** no tauri-specta release supports Tauri 3 (2.0.0-rc.25 requires Tauri 2). Instead:
+    - the optional core feature `specta` adds `specta::Type` derives without changing the serde format;
+    - `specta-typescript` generates `desktop/src/generated/bindings.ts`, checked by a drift test (regenerate with `PEER_SPEC_UPDATE_DESKTOP_BINDINGS=1 cargo test -p peer-spec-desktop bindings`);
+    - the wrappers in `desktop/src/ipc` are hand-written;
+    - revisit when tauri-specta supports Tauri 3.
+  - **Verification on Windows:** host fmt, clippy and 15 host tests pass.
+  - **Not run:** Linux and macOS.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -772,7 +789,15 @@
 
 ### T2.3 Change feed and entity cache
 
-- [ ] Implemented
+- [x] Implemented
+- Status 2026-10-05 (`cab4c1d`): implemented on Windows.
+  - Each window runs a `follow_changes` loop over a Tauri `Channel`; it is replaced on reload and ended when the window is destroyed.
+  - `latest_change_sequence` is read before snapshots load.
+  - A versioned entity cache (`src/app/entityCache.ts`) is keyed by core id. `Resync` marks everything stale.
+  - Vitest covers cache invalidation. The feed was checked by hand: a new specification appeared after Refresh without an explicit reload.
+  - **Open:**
+    - the core-driven integration test;
+    - automatic disk events, until T1.16 adds the core file-event source.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -849,6 +874,24 @@
 ### T2.8 Projects and catalog
 
 - [ ] Implemented
+- Status 2026-10-05 (`cab4c1d`): partial, following `desktop/design/swift-reference/projects.md` (D36).
+  - **Built:**
+    - add project, through the native dialog or a typed path, with a cancellable scan;
+    - the tree in core order, with five specifications and then Show more/less;
+    - sort groups, search, the specification archive, warnings and unavailable rows;
+    - rename project and specification, close project and refresh;
+    - row actions through `⋯`, right click and Shift+F10;
+    - a roving-tabindex tree for the keyboard, accessible names, and the shortcuts Ctrl+Shift+O, Ctrl+Alt+F and Ctrl+R.
+  - **Checked by hand in the running app on Windows.**
+  - **Not built:**
+    - drag ordering;
+    - specification locations, creation and repair;
+    - repository badges and the branch footer;
+    - recovery badges;
+    - tauri-driver end-to-end tests;
+    - Linux and macOS.
+  - **Visible on Windows until T1.4/T1.5:** paths show the `\\?\` prefix and `.specs\` separators.
+  - **Styling:** minimal; the native-size refinement pass follows.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
