@@ -4,6 +4,7 @@ import { SplitView } from "../../components";
 import { DiscussionList } from "./DiscussionList";
 import { useDiscussions } from "./DiscussionsContext";
 import { DiscussionThread } from "./DiscussionThread";
+import { UnpostedDiscussion } from "./UnpostedDiscussion";
 
 import "./discussions.css";
 
@@ -20,7 +21,11 @@ export function DiscussionsPanel({
 }: {
   onOpenDocument: (specificationId: string, path: string) => void;
 }) {
-  const { specificationId, panelOpen, setPanelOpen, selectedId } = useDiscussions();
+  const { specificationId, panelOpen, setPanelOpen, selectedId, selectedDraftId, drafts } = useDiscussions();
+  // An unposted discussion (a composer without a message yet) takes the thread's place.
+  const unposted = drafts.drafts.find(
+    (draft) => draft.id === selectedDraftId && draft.conversation_id === null,
+  );
   const panel = useRef<HTMLElement>(null);
   // Nothing is read before the pane is first shown; after that it stays mounted, hidden.
   const [opened, setOpened] = useState(panelOpen);
@@ -56,15 +61,18 @@ export function DiscussionsPanel({
               id: "discussion-thread",
               label: "Discussion",
               minSize: 300,
-              content: (
-                <DiscussionThread
-                  conversationId={selectedId}
-                  presentation="pane"
-                  shown={panelOpen}
-                  scope={panel}
-                  onOpenDocument={onOpenDocument}
-                />
-              ),
+              content:
+                unposted !== undefined ? (
+                  <UnpostedDiscussion key={unposted.id} draft={unposted} />
+                ) : (
+                  <DiscussionThread
+                    conversationId={selectedId}
+                    presentation="pane"
+                    shown={panelOpen}
+                    scope={panel}
+                    onOpenDocument={onOpenDocument}
+                  />
+                ),
             },
           ]}
         />

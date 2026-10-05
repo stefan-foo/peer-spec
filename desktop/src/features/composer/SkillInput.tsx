@@ -1,0 +1,377 @@
+import {
+  type ClipboardEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+
+import type { AgentSkill } from "../../generated/bindings";
+import { describeFailure } from "../../ipc/host";
+import { locateSkillMentions } from "../../ipc/composer";
+import type { ComposerSession } from "./composerSession";
+import { composerHeight } from "./composerHeight";
+import { ImeGuard } from "./imeGuard";
+import {
+  type Projection,
+  editProjection,
+  insertionForSkill,
+  insertionOf,
+  mentionAt,
+  replaceRange,
+  sourceOfRange,
+} from "./mentionProjection";
+import { SkillPopup } from "./SkillPopup";
+import { type PopupFrame, listHeight, placePopup } from "./skillPopupLayout";
+import { useSkillCompletion } from "./useSkillCompletion";
+
+/** Characters that a pasted selection carries a skill mention in (the core's marker). */
+const mentionMarker = "#peer-skill=";
+
+interface Segment {
+  text: string;
+  /** Where the segment starts in the displayed text. */
+  start: number;
+  mention: { path: string } | null;
+}
+
+/** The displayed text cut into plain text and mentions, for the highlight layer. */
+function segmentsOf(projection: Projection): Segment[] {
+  const segments: Segment[] = [];
+  let cursor = 0;
+  for (const mention of projection.mentions) {
+    if (mention.start > cursor) {
+      segments.push({ text: projection.text.slice(cursor, mention.start), start: cursor, mention: null });
+    }
+    segments.push({
+      text: projection.text.slice(mention.start, mention.end),
+      start: mention.start,
+      mention: { path: mention.path },
+    });
+    cursor = mention.end;
+  }
+  if (cursor < projection.text.length) {
+    segments.push({ text: projection.text.slice(cursor), start: cursor, mention: null });
+  }
+  return segments;
+}
+
+/** The highlight layer's content: the text with a marker where the token starts and a mark on each mention. */
+function layerParts(
+  projection: Projection,
+  tokenStart: number,
+  anchor: (node: HTMLSpanElement | null) => void,
+): ReactNode[] {
+  const parts = segmentsOf(projection).flatMap((segment, index): ReactNode[] => {
+    if (segment.mention !== null) {
+      return [
+        <mark key={`mention-${String(index)}`} title={segment.mention.path}>
+          {segment.text}
+        </mark>,
+      ];
+    }
+    const within = tokenStart - segment.start;
+    if (tokenStart >= 0 && within >= 0 && within < segment.text.length) {
+      return [
+        segment.text.slice(0, within),
+        <span key={`anchor-${String(index)}`} ref={anchor} />,
+        segment.text.slice(within),
+      ];
+    }
+    return [segment.text];
+  });
+  // A token at the very end of the text has its marker after the last segment.
+  if (tokenStart >= 0 && tokenStart === projection.text.length)
+    parts.push(<span key="anchor-end" ref={anchor} />);
+  return parts;
+}
+
+/**
+ * The composer's text input (`conversations-review.md` §6.1, §7): a plain-text area that grows from
+ * two to fifteen lines and then scrolls, Enter sends and Shift+Enter adds a line (never while an
+ * input method is composing), `$` offers the skills, and a selected skill is a compact name that
+ * serializes to the core's canonical mention. Mentions are highlighted by a layer behind the text,
+ * so the input stays one native text field (selection, spelling, IME and accessibility are the
+ * browser's); copy and paste carry the canonical Markdown.
+ */
+export function SkillInput({
+  session,
+  projection,
+  disabled,
+  label,
+  placeholder,
+  specificationId,
+  focusRequest,
+  onSend,
+  onFailure,
+}: {
+  session: ComposerSession;
+  projection: Projection;
+  disabled: boolean;
+  label: string;
+  /** What the empty input suggests for the mode of the next message. */
+  placeholder: string;
+  specificationId: string;
+  /** Increases to ask for the focus. */
+  focusRequest: number;
+  /** Enter was pressed outside a composition and the suggestions. */
+  onSend: () => void;
+  onFailure: (message: string) => void;
+}) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  const layer = useRef<HTMLDivElement>(null);
+  const [anchor, setAnchor] = useState<HTMLSpanElement | null>(null);
+  const [ime] = useState(() => new ImeGuard());
+  const completion = useSkillCompletion(specificationId);
+  const popupId = useId();
+  const [frame, setFrame] = useState<PopupFrame | null>(null);
+  // Where the caret goes after the text was changed by something other than typing.
+  const pendingCaret = useRef<number | null>(null);
+  const open = completion.token !== null;
+
+  const follow = useCallback(
+    (text: string) => {
+      const element = field.current;
+      if (element === null) return;
+      const caret = element.selectionStart;
+      const covered =
+        element.selectionStart !== element.selectionEnd ||
+        mentionAt(session.getSnapshot().projection, caret - 1) !== undefined;
+      completion.track(text, caret, ime.isComposing || covered);
+    },
+    [completion, ime, session],
+  );
+
+  // Grows the field with its text; the highlight layer follows its scrolling.
+  useLayoutEffect(() => {
+    const element = field.current;
+    if (element === null) return;
+    const resize = () => {
+      const style = getComputedStyle(element);
+      const lineHeight = Number.parseFloat(style.lineHeight);
+      const padding = Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
+      element.style.height = "auto";
+      const content = element.scrollHeight - padding;
+      element.style.height = `${String(composerHeight(content, Number.isFinite(lineHeight) ? lineHeight : 17, padding, open))}px`;
+      // The text area's scroll bar narrows its text, so the highlight layer is narrowed alike.
+      element.parentElement?.style.setProperty(
+        "--composer-scrollbar",
+        `${String(element.offsetWidth - element.clientWidth)}px`,
+      );
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, [projection.text, open]);
+
+  useLayoutEffect(() => {
+    const element = field.current;
+    if (element !== null && pendingCaret.current !== null) {
+      element.setSelectionRange(pendingCaret.current, pendingCaret.current);
+      pendingCaret.current = null;
+    }
+  });
+
+  useEffect(() => {
+    if (focusRequest > 0) field.current?.focus();
+  }, [focusRequest]);
+
+  // The suggestions follow the caret, the field and the window.
+  const rowsShown = completion.matches.length;
+  const hasDiagnostic = completion.diagnostic !== null;
+  const token = completion.token;
+  const measure = useCallback(() => {
+    const element = field.current;
+    if (element === null || token === null) {
+      setFrame(null);
+      return;
+    }
+    const box = element.getBoundingClientRect();
+    const caretX = anchor?.getBoundingClientRect().left ?? box.left;
+    setFrame(
+      placePopup(
+        { left: box.left, top: box.top, width: box.width, height: box.height },
+        caretX,
+        { width: window.innerWidth, height: window.innerHeight },
+        listHeight(rowsShown, hasDiagnostic),
+      ),
+    );
+  }, [token, rowsShown, hasDiagnostic, anchor]);
+  useLayoutEffect(() => {
+    measure();
+    if (token === null) return;
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [measure, token]);
+
+  const apply = (next: Projection, caret: number) => {
+    pendingCaret.current = caret;
+    session.setProjection(next);
+  };
+
+  const choose = (skill: AgentSkill | undefined) => {
+    if (skill === undefined || completion.token === null) return;
+    const { start, end } = completion.token;
+    const insertion = insertionForSkill(skill);
+    apply(
+      replaceRange(session.getSnapshot().projection, start, end, insertion),
+      start + insertion.text.length,
+    );
+    completion.track("", 0, true);
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    const owned = ime.owns(event.nativeEvent);
+    if (open && !owned) {
+      switch (event.key) {
+        case "Escape":
+          event.preventDefault();
+          completion.dismiss();
+          return;
+        case "ArrowDown":
+          event.preventDefault();
+          completion.move(1);
+          return;
+        case "ArrowUp":
+          event.preventDefault();
+          completion.move(-1);
+          return;
+        case "Enter":
+        case "Tab":
+          // Shift passes through. While the catalog is pending the key is still consumed, so a slow
+          // discovery cannot send the draft.
+          if (event.shiftKey) break;
+          event.preventDefault();
+          choose(completion.matches[completion.selectedIndex]);
+          return;
+      }
+    }
+    if (event.key === "Escape" && owned) {
+      // Cancelling a composition must not close the pane or card around the composer.
+      event.preventDefault();
+      return;
+    }
+    if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      if (!owned) onSend();
+    }
+  };
+
+  const handleCopy = (event: ClipboardEvent<HTMLTextAreaElement>, cut: boolean) => {
+    const element = field.current;
+    if (element === null || element.selectionStart === element.selectionEnd) return;
+    const start = element.selectionStart;
+    const end = element.selectionEnd;
+    const current = session.getSnapshot().projection;
+    event.preventDefault();
+    event.clipboardData.setData("text/plain", sourceOfRange(current, start, end));
+    if (cut && !disabled) {
+      apply(replaceRange(current, start, end, { text: "", mentions: [] }), start);
+    }
+  };
+
+  const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const text = event.clipboardData.getData("text/plain");
+    const element = field.current;
+    if (element === null || disabled) return;
+    if (!text.includes(mentionMarker)) {
+      // Plain text pastes as the browser does; the edit is picked up by the change event.
+      return;
+    }
+    event.preventDefault();
+    const start = element.selectionStart;
+    const end = element.selectionEnd;
+    locateSkillMentions(text).then(
+      (located) => {
+        const insertion = insertionOf(text, located);
+        apply(
+          replaceRange(session.getSnapshot().projection, start, end, insertion),
+          start + insertion.text.length,
+        );
+      },
+      (error: unknown) => {
+        onFailure(`The pasted skill selection could not be read: ${describeFailure(error)}`);
+      },
+    );
+  };
+
+  const parts = layerParts(projection, token === null ? -1 : token.start, setAnchor);
+
+  return (
+    <div className="composer-field">
+      <div ref={layer} className="composer-highlight" aria-hidden="true">
+        <div className="composer-highlight-text">{parts}</div>
+      </div>
+      <textarea
+        ref={field}
+        className="composer-input"
+        aria-label={label}
+        placeholder={placeholder}
+        aria-autocomplete="list"
+        aria-controls={frame === null ? undefined : popupId}
+        aria-activedescendant={frame === null ? undefined : `${popupId}-${String(completion.selectedIndex)}`}
+        spellCheck
+        disabled={disabled}
+        value={projection.text}
+        onChange={(event) => {
+          const text = event.target.value;
+          session.setProjection(editProjection(session.getSnapshot().projection, text));
+          follow(text);
+        }}
+        onSelect={() => {
+          follow(session.getSnapshot().projection.text);
+        }}
+        onScroll={(event) => {
+          layer.current?.style.setProperty(
+            "--composer-scroll",
+            `${String(-event.currentTarget.scrollTop)}px`,
+          );
+        }}
+        onKeyDown={handleKeyDown}
+        onCompositionStart={() => {
+          ime.start();
+        }}
+        onCompositionEnd={(event) => {
+          ime.end(event.timeStamp);
+          follow(event.currentTarget.value);
+        }}
+        onCopy={(event) => {
+          handleCopy(event, false);
+        }}
+        onCut={(event) => {
+          handleCopy(event, true);
+        }}
+        onPaste={handlePaste}
+        onBlur={() => {
+          // The suggestions belong to the text with the focus; leaving closes them, as the native popup does.
+          completion.track("", 0, true);
+        }}
+      />
+      {frame !== null && (
+        <SkillPopup
+          id={popupId}
+          frame={frame}
+          skills={completion.matches}
+          selectedIndex={completion.selectedIndex}
+          loading={completion.loading}
+          diagnostic={completion.diagnostic}
+          onChoose={(index) => {
+            choose(completion.matches[index]);
+          }}
+          onHover={completion.select}
+        />
+      )}
+    </div>
+  );
+}

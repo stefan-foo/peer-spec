@@ -24,6 +24,7 @@ use crate::state::LaunchedWorkbench;
 pub(crate) mod app;
 pub(crate) mod catalog;
 pub(crate) mod changes;
+pub(crate) mod composer;
 pub(crate) mod content;
 pub(crate) mod discussions;
 pub(crate) mod documents;

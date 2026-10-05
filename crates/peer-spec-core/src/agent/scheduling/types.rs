@@ -2,6 +2,7 @@
 use super::*;
 /// Per-specification execution policy; changes activate after existing editing work settles.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum EditingMode {
     #[default]
     ParallelSessions,
