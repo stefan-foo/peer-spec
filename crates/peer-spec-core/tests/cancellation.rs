@@ -48,7 +48,7 @@ fn active_scan_cancellation_preserves_the_last_published_catalog() {
 
     assert!(matches!(
         workbench.refresh_project_with_cancellation(&added.project_id, &cancellation),
-        Err(WorkbenchError::Unavailable(_))
+        Err(WorkbenchError::Cancelled(_))
     ));
     let catalog = workbench.list_catalog().unwrap();
     assert_eq!(catalog.projects[0].specifications.len(), 1);

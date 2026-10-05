@@ -1,6 +1,6 @@
 //! Typed native provider commands. Discovery and submission are explicit; snapshots are run-bound.
-use crate::{Workbench, WorkbenchError, dispatch};
-use peer_spec_core::{Cancellation, agent as core};
+use crate::{Workbench, WorkbenchError, run};
+use peer_spec_core::{Lane, agent as core};
 
 /// Explicit answer and suggested-change actions never authorize canonical source writes.
 #[derive(uniffi::Enum)]
@@ -328,29 +328,28 @@ impl Workbench {
     /// Restores the personal selection without model discovery or provider startup.
     pub async fn agent_configuration(&self) -> Result<Option<AgentConfiguration>, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.agent_configuration()?)
-        })?
-        .await?
-        .map(Into::into))
+        Ok(run(Lane::Interactive, move |_| inner.agent_configuration())
+            .await?
+            .map(Into::into))
     }
 
-    pub async fn discover_agent(&self) -> Result<AgentSetup, WorkbenchError> {
+    pub async fn discover_agent(&self, operation_id: String) -> Result<AgentSetup, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(
-            dispatch(Cancellation::new(), move |_| Ok(inner.discover_agent()?))?
-                .await?
-                .into(),
-        )
+        Ok(self
+            .run_operation(Lane::External, operation_id, move |cancellation| {
+                inner.discover_agent_with_cancellation(&cancellation)
+            })
+            .await?
+            .into())
     }
     pub async fn configure_agent(
         &self,
         configuration: AgentConfiguration,
     ) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
-            Ok(inner.configure_agent(configuration.into())?)
-        })?
+        run(Lane::External, move |_| {
+            inner.configure_agent(configuration.into())
+        })
         .await
     }
     /// Admits an explicit action against the displayed posted discussion revision.
@@ -364,53 +363,49 @@ impl Workbench {
         refinement_proposal_id: Option<String>,
     ) -> Result<AgentRun, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.begin_agent_action(
+        Ok(run(Lane::Mutation, move |_| {
+            inner.begin_agent_action(
                 &conversation_id,
                 &run_id,
                 expected_message_version,
                 &trigger_message_id,
                 intent.into(),
                 refinement_proposal_id.as_deref(),
-            )?)
-        })?
+            )
+        })
         .await?
         .into())
     }
     /// Reading retained action attribution never starts an agent.
     pub async fn agent_action(&self, run_id: String) -> Result<AgentAction, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.agent_action(&run_id)?)
-        })?
-        .await?
-        .into())
+        Ok(run(Lane::Interactive, move |_| inner.agent_action(&run_id))
+            .await?
+            .into())
     }
     /// Waits for current admission publication before returning an optional run; errors are not absence.
     pub async fn find_agent_run(&self, run_id: String) -> Result<Option<AgentRun>, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.find_agent_run(&run_id)?)
-        })?
-        .await?
-        .map(Into::into))
+        Ok(
+            run(Lane::Interactive, move |_| inner.find_agent_run(&run_id))
+                .await?
+                .map(Into::into),
+        )
     }
     pub async fn agent_run(&self, run_id: String) -> Result<AgentRun, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(
-            dispatch(Cancellation::new(), move |_| Ok(inner.agent_run(&run_id)?))?
-                .await?
-                .into(),
-        )
+        Ok(run(Lane::Interactive, move |_| inner.agent_run(&run_id))
+            .await?
+            .into())
     }
     pub async fn list_agent_runs(
         &self,
         conversation_id: String,
     ) -> Result<Vec<AgentRun>, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.list_agent_runs(&conversation_id)?)
-        })?
+        Ok(run(Lane::Interactive, move |_| {
+            inner.list_agent_runs(&conversation_id)
+        })
         .await?
         .into_iter()
         .map(Into::into)
@@ -418,26 +413,24 @@ impl Workbench {
     }
     pub async fn stop_agent(&self, run_id: String) -> Result<AgentRun, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(
-            dispatch(Cancellation::new(), move |_| Ok(inner.stop_agent(&run_id)?))?
-                .await?
-                .into(),
-        )
+        Ok(run(Lane::Control, move |_| inner.stop_agent(&run_id))
+            .await?
+            .into())
     }
     /// Reads active personal/worker reservations without changing provider lifecycle state.
     pub async fn has_active_agents(&self) -> Result<bool, WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| Ok(inner.has_active_agents()?))?.await
+        run(Lane::Interactive, move |_| inner.has_active_agents()).await
     }
     pub async fn stop_all_agents(&self) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| Ok(inner.stop_all_agents()?))?.await
+        run(Lane::Control, move |_| inner.stop_all_agents()).await
     }
     pub async fn reset_agent_context(&self, conversation_id: String) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
-            Ok(inner.reset_agent_context(&conversation_id)?)
-        })?
+        run(Lane::Mutation, move |_| {
+            inner.reset_agent_context(&conversation_id)
+        })
         .await
     }
     pub async fn answer_agent_questions(
@@ -447,9 +440,9 @@ impl Workbench {
         expected_draft_revision: i64,
     ) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
-            Ok(inner.answer_agent_questions(&run_id, &request_id, expected_draft_revision)?)
-        })?
+        run(Lane::Mutation, move |_| {
+            inner.answer_agent_questions(&run_id, &request_id, expected_draft_revision)
+        })
         .await
     }
 
@@ -459,9 +452,9 @@ impl Workbench {
         request_id: String,
     ) -> Result<AgentQuestionDraft, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.read_agent_question_draft(&run_id, &request_id)?)
-        })?
+        Ok(run(Lane::Interactive, move |_| {
+            inner.read_agent_question_draft(&run_id, &request_id)
+        })
         .await?
         .into())
     }
@@ -474,14 +467,14 @@ impl Workbench {
         answers: Vec<AgentAnswer>,
     ) -> Result<AgentQuestionDraft, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.save_agent_question_draft(
+        Ok(run(Lane::Mutation, move |_| {
+            inner.save_agent_question_draft(
                 &run_id,
                 &request_id,
                 expected_revision,
                 answers.into_iter().map(Into::into).collect(),
-            )?)
-        })?
+            )
+        })
         .await?
         .into())
     }
@@ -540,9 +533,9 @@ impl Workbench {
         expected_message_version: i64,
     ) -> Result<AgentSteering, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.steer_agent(&run_id, &request_id, &message_id, expected_message_version)?)
-        })?
+        Ok(run(Lane::Mutation, move |_| {
+            inner.steer_agent(&run_id, &request_id, &message_id, expected_message_version)
+        })
         .await?
         .into())
     }
@@ -551,9 +544,9 @@ impl Workbench {
         request_id: String,
     ) -> Result<Option<AgentSteering>, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.agent_steering(&request_id)?)
-        })?
+        Ok(run(Lane::Interactive, move |_| {
+            inner.agent_steering(&request_id)
+        })
         .await?
         .map(Into::into))
     }
@@ -563,9 +556,9 @@ impl Workbench {
         run_id: String,
     ) -> Result<Vec<AgentQuestionDraft>, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.list_agent_question_drafts(&run_id)?)
-        })?
+        Ok(run(Lane::Interactive, move |_| {
+            inner.list_agent_question_drafts(&run_id)
+        })
         .await?
         .into_iter()
         .map(Into::into)

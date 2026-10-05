@@ -1,7 +1,8 @@
 //! Typed local repository snapshots and explicit worktree/branch commands.
-//! The bounded Rust dispatcher owns cancellation; Swift never starts Git processes.
-use super::{AddProjectResult, CatalogSnapshot, Workbench, WorkbenchError, dispatch};
-use peer_spec_core::repository as core;
+//! Core lanes and operations own execution and cancellation; Swift never starts Git processes.
+//! A branch switch or worktree deletion cancels the scans under its checkout root in the core.
+use super::{AddProjectResult, CatalogSnapshot, Workbench, WorkbenchError, run};
+use peer_spec_core::{Lane, repository as core};
 
 /// Current checkout and registered worktrees for the enclosing repository of one project.
 #[derive(uniffi::Record)]
@@ -78,15 +79,16 @@ impl Workbench {
         path: String,
     ) -> Result<RepositorySnapshot, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(self.cancellation(None)?, move |c| {
-            Ok(inner.preview_repository_worktree_deletion(&project_id, &path, &c)?)
-        })?
+        Ok(run(Lane::External, move |c| {
+            inner.preview_repository_worktree_deletion(&project_id, &path, &c)
+        })
         .await?
         .into())
     }
     /// Removes a confirmed clean linked worktree while retaining its branch and application history.
     pub async fn delete_repository_worktree(
         &self,
+        operation_id: String,
         project_id: String,
         expected_generation: u64,
         expected_revision: String,
@@ -94,18 +96,19 @@ impl Workbench {
         expected_worktree_revision: String,
     ) -> Result<CatalogSnapshot, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(self.cancellation(None)?, move |c| {
-            Ok(inner.delete_repository_worktree(
-                &project_id,
-                expected_generation,
-                &expected_revision,
-                &path,
-                &expected_worktree_revision,
-                &c,
-            )?)
-        })?
-        .await?
-        .into())
+        Ok(self
+            .run_operation(Lane::External, operation_id, move |c| {
+                inner.delete_repository_worktree(
+                    &project_id,
+                    expected_generation,
+                    &expected_revision,
+                    &path,
+                    &expected_worktree_revision,
+                    &c,
+                )
+            })
+            .await?
+            .into())
     }
     /// Returns None for non-Git projects; never opens, scans or creates another worktree.
     pub async fn repository_snapshot(
@@ -113,53 +116,57 @@ impl Workbench {
         project_id: String,
     ) -> Result<Option<RepositorySnapshot>, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(self.cancellation(None)?, move |c| {
-            Ok(inner.repository_snapshot(&project_id, &c)?)
-        })?
+        Ok(run(Lane::External, move |c| {
+            inner.repository_snapshot(&project_id, &c)
+        })
         .await?
         .map(Into::into))
     }
     /// Executes one generation/revision-checked branch switch after native draft flushing.
     pub async fn switch_repository_branch(
         &self,
+        operation_id: String,
         project_id: String,
         expected_generation: u64,
         expected_revision: String,
         reference: String,
         new_branch: Option<String>,
     ) -> Result<CatalogSnapshot, WorkbenchError> {
-        self.cancel_scan(&project_id)?;
         let inner = self.inner.clone();
-        Ok(dispatch(self.cancellation(None)?, move |c| {
-            Ok(inner.switch_repository_branch(
-                &project_id,
-                expected_generation,
-                &expected_revision,
-                &reference,
-                new_branch.as_deref(),
-                &c,
-            )?)
-        })?
-        .await?
-        .into())
+        Ok(self
+            .run_operation(Lane::External, operation_id, move |c| {
+                inner.switch_repository_branch(
+                    &project_id,
+                    expected_generation,
+                    &expected_revision,
+                    &reference,
+                    new_branch.as_deref(),
+                    &c,
+                )
+            })
+            .await?
+            .into())
     }
     /// Explicitly registers/discovers a Git-listed worktree, retaining its independent history.
     pub async fn open_repository_worktree(
         &self,
+        operation_id: String,
         project_id: String,
         path: String,
     ) -> Result<AddProjectResult, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(self.cancellation(None)?, move |c| {
-            Ok(inner.open_repository_worktree(&project_id, &path, &c)?)
-        })?
-        .await?
-        .into())
+        Ok(self
+            .run_operation(Lane::External, operation_id, move |c| {
+                inner.open_repository_worktree(&project_id, &path, &c)
+            })
+            .await?
+            .into())
     }
     /// Creates a worktree in an automatically allocated folder when destination is absent.
     /// Explicit destinations must not exist; detached copies remain explicit.
     pub async fn create_repository_worktree(
         &self,
+        operation_id: String,
         project_id: String,
         expected_generation: u64,
         expected_revision: String,
@@ -171,22 +178,23 @@ impl Workbench {
         detached: bool,
     ) -> Result<AddProjectResult, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(self.cancellation(None)?, move |c| {
-            Ok(inner.create_repository_worktree(
-                &project_id,
-                expected_generation,
-                &expected_revision,
-                &reference,
-                &expected_branch_head,
-                relative_paths,
-                destination.as_deref(),
-                new_branch.as_deref(),
-                detached,
-                &c,
-            )?)
-        })?
-        .await?
-        .into())
+        Ok(self
+            .run_operation(Lane::External, operation_id, move |c| {
+                inner.create_repository_worktree(
+                    &project_id,
+                    expected_generation,
+                    &expected_revision,
+                    &reference,
+                    &expected_branch_head,
+                    relative_paths,
+                    destination.as_deref(),
+                    new_branch.as_deref(),
+                    detached,
+                    &c,
+                )
+            })
+            .await?
+            .into())
     }
 }
 
@@ -203,9 +211,9 @@ impl Workbench {
         &self,
     ) -> Result<Vec<ProjectSpecificationSelection>, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(self.cancellation(None)?, move |_| {
-            Ok(inner.project_specification_selections()?)
-        })?
+        Ok(run(Lane::Interactive, move |_| {
+            inner.project_specification_selections()
+        })
         .await?
         .into_iter()
         .map(|s| ProjectSpecificationSelection {
@@ -220,9 +228,9 @@ impl Workbench {
         relative_paths: Option<Vec<String>>,
     ) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(self.cancellation(None)?, move |_| {
-            Ok(inner.save_project_specification_selection(&project_id, relative_paths)?)
-        })?
+        run(Lane::Mutation, move |_| {
+            inner.save_project_specification_selection(&project_id, relative_paths)
+        })
         .await
     }
 }
@@ -242,9 +250,9 @@ impl Workbench {
         reference: String,
     ) -> Result<RepositoryBranchPreview, WorkbenchError> {
         let inner = self.inner.clone();
-        let p = dispatch(self.cancellation(None)?, move |c| {
-            Ok(inner.repository_branch_preview(&project_id, &reference, &c)?)
-        })?
+        let p = run(Lane::External, move |c| {
+            inner.repository_branch_preview(&project_id, &reference, &c)
+        })
         .await?;
         Ok(RepositoryBranchPreview {
             reference: p.reference,
@@ -259,13 +267,15 @@ impl Workbench {
     /// Fetch is an explicit user command; snapshot/view loading never starts network access.
     pub async fn fetch_repository_branches(
         &self,
+        operation_id: String,
         project_id: String,
     ) -> Result<RepositorySnapshot, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(self.cancellation(None)?, move |c| {
-            Ok(inner.fetch_repository_branches(&project_id, &c)?)
-        })?
-        .await?
-        .into())
+        Ok(self
+            .run_operation(Lane::External, operation_id, move |c| {
+                inner.fetch_repository_branches(&project_id, &c)
+            })
+            .await?
+            .into())
     }
 }

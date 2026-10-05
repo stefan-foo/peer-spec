@@ -52,7 +52,7 @@ pub struct AgentModel {
     pub default_reasoning_effort: String,
 }
 /// Explicit setup result; absence or verification failure never starts a turn.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct AgentSetup {
     pub executable_path: String,
     pub available: bool,
@@ -125,7 +125,7 @@ pub enum AgentAnswerDelivery {
 }
 
 /// Versioned local input for one immutable question request; submission is a separate operation.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct AgentQuestionDraft {
     pub run_id: String,
     pub request: AgentQuestionRequest,
@@ -183,7 +183,7 @@ pub enum AgentSteeringStatus {
 }
 
 /// Exact posted comment and delivery status for an explicit, idempotent steering request.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct AgentSteering {
     pub request_id: String,
     pub run_id: String,

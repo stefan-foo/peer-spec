@@ -12,7 +12,7 @@ struct QueueTask {
 }
 impl SchedulingRuntime {
     pub(crate) fn stop_and_join(&self) -> Result<(), WorkbenchError> {
-        let mut tasks = self.tasks.lock().map_err(|_| stale())?;
+        let mut tasks = crate::execution::recover_lock(&self.tasks);
         for task in tasks.values() {
             task.cancellation.cancel();
         }
@@ -25,20 +25,25 @@ impl SchedulingRuntime {
     }
 }
 impl Drop for SchedulingRuntime {
+    /// Cancels and joins every dispatcher, also after a panic poisoned the task map: dispatchers
+    /// write to the store, so none is ever detached.
     fn drop(&mut self) {
-        if let Ok(tasks) = self.tasks.get_mut() {
-            for task in tasks.values() {
-                task.cancellation.cancel();
-            }
-            for (_, task) in tasks.drain() {
-                let _ = task.thread.join();
-            }
+        let tasks = self
+            .tasks
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for task in tasks.values() {
+            task.cancellation.cancel();
+        }
+        for (_, task) in tasks.drain() {
+            let _ = task.thread.join();
         }
     }
 }
 impl Workbench {
     pub(super) fn wake_editing_queue(&self, id: &str) -> Result<(), WorkbenchError> {
-        let mut tasks = self.scheduling.tasks.lock().map_err(|_| stale())?;
+        // Entries are revalidated below (finished threads are dropped), so a poisoned map is usable.
+        let mut tasks = crate::execution::recover_lock(&self.scheduling.tasks);
         tasks.retain(|_, task| !task.thread.is_finished());
         if tasks.contains_key(id) {
             return Ok(());
@@ -268,7 +273,7 @@ impl Workbench {
                 // Capacity may change after the short claim transaction. An unstarted admission remains retryable.
                 if persistence::load(&state.store.connection, &job.job_id)?
                     .is_some_and(|r| r.status == AgentRunStatus::Queued)
-                    && matches!(&error, WorkbenchError::Unavailable(message) if message.starts_with("Four agent"))
+                    && matches!(error, WorkbenchError::AgentCapacity(_))
                 {
                     state.store.connection.execute(
                         "UPDATE editing_jobs SET state='Queued',version=version+1 WHERE id=?1",

@@ -291,3 +291,59 @@ fn checkout_reservation_refuses_admission_and_is_released_on_panic() {
         .unwrap()
         .release(&mut app.writer().unwrap());
 }
+
+/// A panic inside a writer section that left a transaction open poisons the writer; the next
+/// section rolls that transaction back and continues on the same connection (design §3.2).
+#[test]
+fn a_writer_poisoned_with_an_open_transaction_rolls_back_and_continues() {
+    let projects = Projects::new();
+    let app = projects.app();
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let state = app.writer().unwrap();
+        state
+            .store
+            .connection
+            .execute_batch(
+                "BEGIN IMMEDIATE; CREATE TABLE poison_probe(x INTEGER); INSERT INTO poison_probe VALUES(1);",
+            )
+            .unwrap();
+        panic!("fault injected inside a writer section");
+    }));
+    assert!(unwound.is_err());
+    assert!(app.core.writer.is_poisoned());
+    let state = app.writer().unwrap();
+    assert!(!app.core.writer.is_poisoned());
+    assert!(state.store.connection.is_autocommit());
+    let probes: i64 = state
+        .store
+        .connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name='poison_probe'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(probes, 0, "the interrupted transaction did not commit");
+    drop(state);
+    projects.write("project/specs/First/README.md", b"# First\n");
+    app.add_project(&projects.path("project"), "Project")
+        .unwrap();
+}
+
+/// Every writer section is recorded in the hold-time histogram (REQ-072.4).
+#[test]
+fn writer_sections_are_recorded_in_the_hold_time_histogram() {
+    let projects = Projects::new();
+    let app = projects.app();
+    app.reset_writer_hold_times();
+    drop(app.writer().unwrap());
+    assert_eq!(app.writer_hold_times().count, 1);
+    projects.write("project/specs/First/README.md", b"# First\n");
+    app.add_project(&projects.path("project"), "Project")
+        .unwrap();
+    let holds = app.writer_hold_times();
+    assert!(holds.count > 1);
+    assert_eq!(holds.bucket_counts.iter().sum::<u64>(), holds.count);
+    app.reset_writer_hold_times();
+    assert_eq!(app.writer_hold_times().count, 0);
+}

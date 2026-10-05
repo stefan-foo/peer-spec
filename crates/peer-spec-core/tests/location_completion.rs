@@ -103,7 +103,7 @@ fn location_completion_rejects_escape_links_missing_parents_and_replaced_project
         fixture
             .app
             .complete_project_location(&fixture.project_id, "", &cancellation),
-        Err(WorkbenchError::Unavailable(_))
+        Err(WorkbenchError::Cancelled(_))
     ));
     std::fs::rename(fixture.root.join("project"), fixture.root.join("original")).unwrap();
     std::fs::create_dir(fixture.root.join("project")).unwrap();

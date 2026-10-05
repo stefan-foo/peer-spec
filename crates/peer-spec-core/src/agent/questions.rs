@@ -393,9 +393,7 @@ impl Workbench {
         let run = persistence::load(&state.store.connection, run_id)?
             .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
         validate_answers(&state.store.connection, &run, request_id, &answers)?;
-        let active = self.agents.active.lock().map_err(|_| {
-            WorkbenchError::Unavailable("Agent lifecycle state is unavailable.".into())
-        })?;
+        let active = crate::execution::recover_lock(&self.agents.active);
         let worker = if run.status.is_active() {
             Some(
                 active

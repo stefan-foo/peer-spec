@@ -7,7 +7,7 @@ pub const MAX_PROPOSAL_DIFF_BYTES: usize = crate::files::TEXT_LIMIT as usize;
 const PROPOSAL_DIFF_BUDGET: Duration = Duration::from_millis(250);
 
 /// Semantic state of one line emitted by a proposal comparison.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum ProposalDiffRowKind {
     Context,
     Removed,
@@ -15,7 +15,7 @@ pub enum ProposalDiffRowKind {
 }
 
 /// Exact terminator retained separately from a proposal row's source text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum ProposalDiffLineEnding {
     Lf,
     Crlf,
@@ -23,7 +23,7 @@ pub enum ProposalDiffLineEnding {
 }
 
 /// One exact source line with its position on each applicable side of the comparison.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ProposalDiffRow {
     pub kind: ProposalDiffRowKind,
     pub before_line_number: Option<u64>,
@@ -33,7 +33,7 @@ pub struct ProposalDiffRow {
 }
 
 /// A bounded proposal comparison or an explicit reason exact source views must be used.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ProposalDiffOutput {
     pub rows: Option<Vec<ProposalDiffRow>>,
     pub diagnostic: Option<String>,

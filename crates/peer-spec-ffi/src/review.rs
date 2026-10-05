@@ -1,6 +1,6 @@
 //! Native review values expose immutable exact source; only explicit decisions invoke file authority.
-use crate::{Workbench, WorkbenchError, dispatch};
-use peer_spec_core::{Cancellation, review as core};
+use crate::{Workbench, WorkbenchError, run};
+use peer_spec_core::{Lane, review as core};
 
 /// A proposal decision is independent of conversation resolution and source recovery.
 #[derive(uniffi::Enum)]
@@ -153,9 +153,9 @@ impl Workbench {
         after_ordinal: i64,
     ) -> Result<Vec<ProposalSummary>, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.list_proposals(&conversation_id, after_ordinal)?)
-        })?
+        Ok(run(Lane::Interactive, move |_| {
+            inner.list_proposals(&conversation_id, after_ordinal)
+        })
         .await?
         .into_iter()
         .map(Into::into)
@@ -167,9 +167,9 @@ impl Workbench {
         conversation_id: String,
     ) -> Result<Option<ProposalSummary>, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.latest_proposal(&conversation_id)?)
-        })?
+        Ok(run(Lane::Interactive, move |_| {
+            inner.latest_proposal(&conversation_id)
+        })
         .await?
         .map(Into::into))
     }
@@ -179,9 +179,9 @@ impl Workbench {
         run_id: String,
     ) -> Result<Option<ProposalSummary>, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.agent_run_proposal(&run_id)?)
-        })?
+        Ok(run(Lane::Interactive, move |_| {
+            inner.agent_run_proposal(&run_id)
+        })
         .await?
         .map(Into::into))
     }
@@ -191,9 +191,9 @@ impl Workbench {
         proposal_id: String,
     ) -> Result<ProposalDetail, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.preview_proposal(&proposal_id)?)
-        })?
+        Ok(run(Lane::Interactive, move |_| {
+            inner.preview_proposal(&proposal_id)
+        })
         .await?
         .into())
     }
@@ -207,14 +207,14 @@ impl Workbench {
         acceptance_digest: String,
     ) -> Result<ProposalDetail, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.accept_reviewed_proposal(
+        Ok(run(Lane::Mutation, move |_| {
+            inner.accept_reviewed_proposal(
                 &proposal_id,
                 &group_digest,
                 &expected_base_revision,
                 &acceptance_digest,
-            )?)
-        })?
+            )
+        })
         .await?
         .into())
     }
@@ -229,16 +229,16 @@ impl Workbench {
         block_id: String,
     ) -> Result<ProposalDetail, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.accept_proposal_block(
+        Ok(run(Lane::Mutation, move |_| {
+            inner.accept_proposal_block(
                 &proposal_id,
                 &group_digest,
                 &expected_base_revision,
                 &acceptance_digest,
                 &relative_path,
                 &block_id,
-            )?)
-        })?
+            )
+        })
         .await?
         .into())
     }
@@ -250,9 +250,9 @@ impl Workbench {
         expected_base_revision: String,
     ) -> Result<ProposalDetail, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.reject_proposal(&proposal_id, &group_digest, &expected_base_revision)?)
-        })?
+        Ok(run(Lane::Mutation, move |_| {
+            inner.reject_proposal(&proposal_id, &group_digest, &expected_base_revision)
+        })
         .await?
         .into())
     }
@@ -353,8 +353,8 @@ pub async fn proposal_diff(
     before_source: String,
     after_source: String,
 ) -> Result<ProposalDiffOutput, WorkbenchError> {
-    dispatch(Cancellation::new(), move |_| {
+    run(Lane::Interactive, move |_| {
         Ok(peer_spec_core::source_diff::proposal_diff(&before_source, &after_source).into())
-    })?
+    })
     .await
 }

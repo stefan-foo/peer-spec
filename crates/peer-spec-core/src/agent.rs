@@ -22,6 +22,7 @@ pub(crate) mod steering;
 mod text_edits;
 mod transport;
 mod types;
+use crate::execution::recover_lock;
 use crate::{Cancellation, Workbench, WorkbenchError};
 pub(crate) use ownership::RunLease;
 pub(crate) use persistence::recover;
@@ -30,7 +31,14 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, mpsc};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 pub use types::*;
+
+/// Provider turns that may run at once, across personal and specification-worker sessions.
+const AGENT_CAPACITY: i64 = 4;
+/// How long [`AgentRuntime`]'s drop waits for cancelled workers before it reports that it is
+/// still waiting; see its `Drop`.
+const SHUTDOWN_REPORT_AFTER: Duration = Duration::from_secs(5);
 
 pub(crate) fn install_schema(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
     connection.execute_batch(persistence::SCHEMA)?;
@@ -41,6 +49,9 @@ pub(crate) fn install_schema(connection: &rusqlite::Connection) -> Result<(), Wo
 }
 
 /// Owns bounded live processes independently of presentation. Drop cancels and joins every worker.
+///
+/// The `active` map is recovered after a panic poisoned it: its entries are revalidated on use
+/// (finished workers are removed before capacity checks).
 #[derive(Default)]
 pub(crate) struct AgentRuntime {
     active: Mutex<HashMap<String, ActiveRun>>,
@@ -55,14 +66,38 @@ struct ActiveRun {
     worker: JoinHandle<Result<(), WorkbenchError>>,
 }
 impl Drop for AgentRuntime {
+    /// Cancels every live worker and joins it, also after a panic poisoned the map.
+    ///
+    /// Every run worker can still write to the store until it exits, so none is ever detached.
+    /// The join is bounded only in what it reports: workers are given [`SHUTDOWN_REPORT_AFTER`]
+    /// to observe cancellation, after which the drop reports how many are still stopping and
+    /// keeps waiting for them. A worker that ignored cancellation forever would therefore keep
+    /// the core alive rather than leave a writer running against a closed store.
     fn drop(&mut self) {
-        if let Ok(active) = self.active.get_mut() {
-            for run in active.values() {
-                run.cancellation.cancel();
-            }
-            for (_, run) in active.drain() {
-                let _ = run.worker.join();
-            }
+        let active = self
+            .active
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for run in active.values() {
+            run.cancellation.cancel();
+        }
+        let started = Instant::now();
+        while active.values().any(|run| !run.worker.is_finished())
+            && started.elapsed() < SHUTDOWN_REPORT_AFTER
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let stopping = active
+            .values()
+            .filter(|run| !run.worker.is_finished())
+            .count();
+        if stopping > 0 {
+            eprintln!(
+                "Peer Spec: waiting for {stopping} provider worker(s) to stop before closing local data."
+            );
+        }
+        for (_, run) in active.drain() {
+            let _ = run.worker.join();
         }
     }
 }
@@ -74,6 +109,16 @@ impl Workbench {
 
     /// Explicit setup discovers supported models without starting a model turn.
     pub fn discover_agent(&self) -> Result<AgentSetup, WorkbenchError> {
+        self.discover_agent_with_cancellation(&Cancellation::new())
+    }
+
+    /// [`Self::discover_agent`] with caller-owned cancellation. A cancelled discovery returns
+    /// [`WorkbenchError::Cancelled`] instead of an unavailable setup.
+    pub fn discover_agent_with_cancellation(
+        &self,
+        cancellation: &Cancellation,
+    ) -> Result<AgentSetup, WorkbenchError> {
+        cancellation.check()?;
         let _temporary_files = self.temporary_files_lease()?;
         let (mut configuration, directory) = {
             let state = self.writer()?;
@@ -96,9 +141,12 @@ impl Workbench {
             &executable,
             &directory,
             &directory,
-            &Cancellation::new(),
+            cancellation,
             configuration.as_ref().is_some_and(|c| c.debug_diagnostics),
         );
+        if cancellation.is_cancelled() {
+            return Err(Cancellation::cancelled());
+        }
         let (available, diagnostic, models) = match discovery {
             Ok(result) => (true, None, result.models),
             Err(error) => (false, Some(error.to_string()), Vec::new()),
@@ -287,10 +335,8 @@ impl Workbench {
             transaction.query_row("SELECT COUNT(*) FROM agent_reservations", [], |row| {
                 row.get(0)
             })?;
-        if count >= 4 {
-            return Err(transport::unavailable(
-                "Four agent conversations are already active. Finish or stop a turn first.",
-            ));
+        if count >= AGENT_CAPACITY {
+            return Err(capacity_reached());
         }
         let busy: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1 AND editing_worker=?2)",
@@ -302,21 +348,15 @@ impl Workbench {
                 "This discussion already has an active agent turn.".into(),
             ));
         }
-        let mut active = self
-            .agents
-            .active
-            .lock()
-            .map_err(|_| transport::unavailable("Agent lifecycle state is unavailable."))?;
+        let mut active = recover_lock(&self.agents.active);
         active.retain(|_, run| !run.worker.is_finished());
         if active.values().any(|run| {
             run.conversation_id == conversation_id && run.editing_worker == editing_worker
         }) {
             return Err(WorkbenchError::Conflict("This discussion already has an active agent turn. Stop or finish it before another Ask.".into()));
         }
-        if active.len() >= 4 {
-            return Err(WorkbenchError::Unavailable(
-                "Four agent conversations are already active. Finish or stop a turn first.".into(),
-            ));
+        if active.len() as i64 >= AGENT_CAPACITY {
+            return Err(capacity_reached());
         }
         let configuration = match &queued {
             Some(input) => input.configuration.clone(),
@@ -426,21 +466,17 @@ impl Workbench {
                 return Ok(run);
             }
         };
-        self.agents
-            .active
-            .lock()
-            .map_err(|_| transport::unavailable("Agent lifecycle state is unavailable."))?
-            .insert(
-                run_id.into(),
-                ActiveRun {
-                    conversation_id: conversation_id.into(),
-                    specification_id: conversation.specification_id,
-                    editing_worker,
-                    cancellation,
-                    commands,
-                    worker,
-                },
-            );
+        recover_lock(&self.agents.active).insert(
+            run_id.into(),
+            ActiveRun {
+                conversation_id: conversation_id.into(),
+                specification_id: conversation.specification_id,
+                editing_worker,
+                cancellation,
+                commands,
+                worker,
+            },
+        );
         Ok(run)
     }
     /// Reads optional admission state after any current admission writer finishes. Absence is valid;
@@ -480,13 +516,7 @@ impl Workbench {
                 [run_id],
             )?;
         }
-        let active = {
-            self.agents
-                .active
-                .lock()
-                .map_err(|_| transport::unavailable("Agent lifecycle state is unavailable."))?
-                .remove(run_id)
-        };
+        let active = recover_lock(&self.agents.active).remove(run_id);
         if let Some(active) = active {
             active.cancellation.cancel();
             active.worker.join().map_err(|_| {
@@ -520,15 +550,10 @@ impl Workbench {
                 .execute("UPDATE agent_reservations SET cancel_requested=1", [])?;
             state.store.connection.execute("UPDATE editing_specs SET paused=1,reason='Queue paused during shutdown',revision=revision+1 WHERE EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=editing_specs.specification_id AND j.state IN('Queued','Running','WaitingForReview','RecoveryRequired','NeedsResubmission'))",[])?;
         }
-        let active = {
-            self.agents
-                .active
-                .lock()
-                .map_err(|_| transport::unavailable("Agent lifecycle state is unavailable."))?
-                .drain()
-                .map(|(_, run)| run)
-                .collect::<Vec<_>>()
-        };
+        let active = recover_lock(&self.agents.active)
+            .drain()
+            .map(|(_, run)| run)
+            .collect::<Vec<_>>();
         for run in &active {
             run.cancellation.cancel();
         }
@@ -591,11 +616,7 @@ impl Workbench {
                 ));
             }
         }
-        let active = self
-            .agents
-            .active
-            .lock()
-            .map_err(|_| transport::unavailable("Agent lifecycle state is unavailable."))?;
+        let active = recover_lock(&self.agents.active);
         if active
             .values()
             .any(|r| specification_ids.contains(&r.specification_id) && !r.worker.is_finished())
@@ -606,6 +627,13 @@ impl Workbench {
         }
         Ok(())
     }
+}
+
+/// The typed refusal when every provider turn is in use; queue dispatchers retry it by variant.
+fn capacity_reached() -> WorkbenchError {
+    WorkbenchError::AgentCapacity(
+        "Four agent conversations are already active. Finish or stop a turn first.".into(),
+    )
 }
 
 /// Owns the OS lease from durable admission through preparation and the provider's terminal result.
