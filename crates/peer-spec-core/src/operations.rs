@@ -25,7 +25,7 @@
 //! Dependencies: execution lanes and the workbench's shared state; nothing depends on this module
 //! except the commands that register here.
 use crate::execution::{self, Lane, recover_lock};
-use crate::{Cancellation, Workbench, WorkbenchError};
+use crate::{Cancellation, ChangeKind, OperationOutcome, Workbench, WorkbenchError};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -256,6 +256,10 @@ impl Workbench {
     /// retry budget of [`execution::submit`]. `job` receives the operation's token and must
     /// check it between steps and before committing. Fails with
     /// [`WorkbenchError::Conflict`] when `operation` is already running.
+    ///
+    /// When the command settles (after its registration was removed), an `OperationSettled`
+    /// notice with its outcome is published, so another interface observing the operation learns
+    /// the result without polling. A refused registration publishes nothing.
     pub async fn run_operation<T, F>(
         &self,
         lane: Lane,
@@ -266,9 +270,23 @@ impl Workbench {
         T: Send + 'static,
         F: FnOnce(Cancellation) -> Result<T, WorkbenchError> + Send + 'static,
     {
+        let operation_id = operation.as_str().to_owned();
         let registration = self.core.operations().register(operation, lane)?;
         let result = execution::submit(lane, registration.cancellation().clone(), job).await;
         drop(registration);
+        let outcome = match &result {
+            Ok(_) => OperationOutcome::Succeeded,
+            Err(WorkbenchError::Cancelled(_)) => OperationOutcome::Cancelled,
+            Err(error) => OperationOutcome::Failed {
+                code: error.code().to_owned(),
+            },
+        };
+        // No commit belongs to the settlement itself; the command's own commits were published
+        // by their writer sections before this point.
+        self.core.changes().publish(ChangeKind::OperationSettled {
+            operation_id,
+            outcome,
+        });
         result
     }
 

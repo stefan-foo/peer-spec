@@ -29,6 +29,7 @@ impl Workbench {
             if changed != 1 {
                 return Err(stale());
             }
+            publish_editing(&state, id)?;
         }
         self.editing_activity(id)
     }
@@ -43,7 +44,8 @@ impl Workbench {
         };
         self.editing_activity(&spec)
     }
-    /// Cheap read-only queue freshness; stable polling never reconstructs history or writes state.
+    /// Cheap read-only queue freshness: the revision `EditingChanged` notices carry. It never
+    /// reconstructs history, writes state, or starts or wakes a dispatcher.
     pub fn editing_queue_revision(&self, id: &str) -> Result<i64, WorkbenchError> {
         Ok(self.writer()?.store.connection.query_row(
             "SELECT revision FROM editing_specs WHERE specification_id=?1",
@@ -69,6 +71,7 @@ impl Workbench {
             if changed != 1 {
                 return Err(stale());
             }
+            publish_editing(&state, id)?;
         }
         self.editing_activity(id)
     }
@@ -91,6 +94,7 @@ impl Workbench {
             }
             settle_mode_transition(&state.store, id)?;
             transaction.commit()?;
+            publish_editing(&state, id)?;
         }
         self.editing_activity(id)
     }
@@ -292,6 +296,10 @@ impl Workbench {
                 [id],
             )?;
             tx.commit()?;
+            for (old, _, _) in &waiting {
+                persistence::publish_run(&state, old)?;
+            }
+            persistence::publish_run(&state, run_id)?;
             run
         };
         self.wake_editing_queue(&saved.specification_id)?;
@@ -352,7 +360,9 @@ impl Workbench {
                 return Err(stale());
             }
             tx.commit()?;
+            publish_editing(&state, id)?;
         }
+        self.clear_editing_dispatch_failure(id);
         self.wake_editing_queue(id)?;
         self.editing_activity(id)
     }
@@ -362,7 +372,7 @@ impl Workbench {
         if n != 1 {
             return Err(stale());
         }
-        Ok(())
+        publish_editing(&state, id)
     }
     /// Moves only waiting jobs and refuses prerequisite order violations under the same writer transaction.
     pub fn reorder_editing_queue(
@@ -418,6 +428,7 @@ impl Workbench {
                 )?;
             }
             tx.commit()?;
+            publish_editing(&state, id)?;
         }
         self.editing_activity(id)
     }
@@ -497,6 +508,8 @@ impl Workbench {
             }
             persistence::save(&tx, &old)?;
             tx.commit()?;
+            persistence::publish_run(&state, id)?;
+            persistence::publish_run(&state, new_id)?;
             spec
         };
         self.editing_activity(&spec)
@@ -519,6 +532,6 @@ impl Workbench {
         )?;
         tx.commit()?;
         settle_mode_transition(&state.store, &run.specification_id)?;
-        Ok(())
+        persistence::publish_run(&state, id)
     }
 }

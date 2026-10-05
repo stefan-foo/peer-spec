@@ -98,6 +98,9 @@ impl Workbench {
         if let Some(transient) = state.transient_drafts.get_mut(draft_id) {
             transient.draft.composer_preferences = preferences;
         }
+        if let Some(conversation_id) = &draft.conversation_id {
+            super::publish_changed(&state, conversation_id)?;
+        }
         Ok(())
     }
 }

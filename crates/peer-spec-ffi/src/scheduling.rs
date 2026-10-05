@@ -216,6 +216,11 @@ impl From<core::EditingActivity> for EditingActivity {
 }
 #[uniffi::export]
 impl Workbench {
+    /// Why the specification's queue dispatcher stopped without recording a pause, if it did since
+    /// the queue was last resumed; a `RecoveryChanged` notice announces it. Reads memory only.
+    pub fn editing_dispatch_failure(&self, specification_id: String) -> Option<String> {
+        self.inner.editing_dispatch_failure(&specification_id)
+    }
     pub async fn editing_options(&self) -> Result<EditingOptions, WorkbenchError> {
         let inner = self.inner.clone();
         Ok(run(Lane::Interactive, move |_| inner.editing_options())

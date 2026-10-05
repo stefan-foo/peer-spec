@@ -143,6 +143,27 @@ pub(crate) fn generation(state: &WriterSection<'_>, id: &str) -> Result<i64, Wor
     )?;
     Ok(current)
 }
+/// Publishes `EditingChanged` with the specification's committed `editing_specs.revision` after
+/// a commit that may have changed its mode, options, queue, job state or pause reason. When the
+/// revision advanced, the specification's queue dispatcher is woken, since the change can make
+/// its head eligible. Never starts a dispatcher. Call inside the committing writer section.
+pub(crate) fn publish_editing(state: &WriterSection<'_>, id: &str) -> Result<(), WorkbenchError> {
+    let revision = state.store.connection.query_row(
+        "SELECT revision FROM editing_specs WHERE specification_id=?1",
+        [id],
+        |r| r.get(0),
+    );
+    let published = state.publish(ChangeKind::committed(revision, |revision| {
+        ChangeKind::EditingChanged {
+            specification_id: id.to_owned(),
+            revision,
+        }
+    }))?;
+    if published {
+        state.queue_wakeups().raise(id);
+    }
+    Ok(())
+}
 /// Claims an explicit one-job bypass inside the caller's provider-admission transaction.
 /// The immutable admission is unchanged; the durable execution mode and event record the choice.
 pub(crate) fn claim_parallel_dispatch(

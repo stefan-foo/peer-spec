@@ -31,7 +31,7 @@ pub(super) fn drive_turn(
         session.flush_preview(state, run)?;
         session.deliver_queued_answers(state, run, commands)?;
         session.expire_pending_acknowledgements(state, run)?;
-        session.reject_unsubmitted_steering_after_terminal(state)?;
+        session.reject_unsubmitted_steering_after_terminal(state, run)?;
         if let Some(completed) = session.finish_if_settled(state, run)? {
             return Ok(completed);
         }
@@ -267,6 +267,7 @@ impl TurnSession {
                                 &request_id,
                                 AgentAnswerDelivery::Posted,
                             )?;
+                            persistence::publish_run(&state_guard, &run.run_id)?;
                             continue;
                         }
                         let text = questions::formatted_answers(
@@ -369,6 +370,7 @@ impl TurnSession {
                     "Codex did not acknowledge steering within 30 seconds. This request will not be resent.",
                 ),
             )?;
+            persistence::publish_run(&guard, &run.run_id)?;
             self.steering = SteeringState::Idle;
         }
         let expired: Vec<u64> = self
@@ -388,6 +390,7 @@ impl TurnSession {
                     &request,
                     AgentAnswerDelivery::Uncertain,
                 )?;
+                persistence::publish_run(&guard, &run.run_id)?;
             }
         }
         Ok(())
@@ -396,6 +399,7 @@ impl TurnSession {
     fn reject_unsubmitted_steering_after_terminal(
         &mut self,
         state: &Arc<CoreState>,
+        run: &AgentRun,
     ) -> Result<(), WorkbenchError> {
         if !self.terminal_received || !matches!(&self.steering, SteeringState::Preparing(_)) {
             return Ok(());
@@ -415,7 +419,8 @@ impl TurnSession {
             &request_id,
             AgentSteeringStatus::Rejected,
             Some("The turn ended before the selected skills were prepared. No steering was sent."),
-        )
+        )?;
+        persistence::publish_run(&guard, &run.run_id)
     }
 
     fn finish_if_settled(
@@ -436,7 +441,7 @@ impl TurnSession {
         questions::finish(&guard.store.connection, &run.run_id)?;
         run.question_request = None;
         run.status = AgentRunStatus::Running;
-        persistence::save(&guard.store.connection, run)?;
+        persistence::save_published(&guard, run)?;
         drop(guard);
         let completed = self.output.finish()?;
         self.transport.terminate();
@@ -460,7 +465,11 @@ impl TurnSession {
             let guard = state
                 .writer()
                 .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-            steering::claim(&guard.store.connection, &run.run_id)?
+            let delivery = steering::claim(&guard.store.connection, &run.run_id)?;
+            if delivery.is_some() {
+                persistence::publish_run(&guard, &run.run_id)?;
+            }
+            delivery
         };
         if let Some(delivery) = delivery {
             if delivery.thread_id != self.thread_id
@@ -518,6 +527,7 @@ impl TurnSession {
                     AgentSteeringStatus::Rejected,
                     Some(&error.to_string()),
                 )?;
+                persistence::publish_run(&guard, &run.run_id)?;
             }
         }
         Ok(())
@@ -540,7 +550,7 @@ impl TurnSession {
         questions::finish(&guard.store.connection, &run.run_id)?;
         run.question_request = None;
         run.status = AgentRunStatus::Running;
-        persistence::save(&guard.store.connection, run)?;
+        persistence::save_published(&guard, run)?;
         drop(guard);
         let completed = self.output.finish()?;
         self.transport.terminate();
@@ -576,6 +586,7 @@ impl TurnSession {
             }
             questions::mark_answer_delivery(&transaction, &run.run_id, &request, delivery)?;
             transaction.commit()?;
+            persistence::publish_run(&guard, &run.run_id)?;
             return Ok(true);
         }
         if matches!(&self.steering, SteeringState::AwaitingReceipt { rpc, .. } if frame.id == Some(json!(rpc)))
@@ -606,6 +617,7 @@ impl TurnSession {
                 .writer()
                 .map_err(|_| unavailable("Workbench storage is unavailable."))?;
             steering::complete(&guard.store.connection, &request_id, status, detail)?;
+            persistence::publish_run(&guard, &run.run_id)?;
             return Ok(true);
         }
         if frame.id != Some(json!(self.start_id)) {
@@ -672,6 +684,7 @@ impl TurnSession {
                         &run.conversation_id,
                         name,
                     )?;
+                    crate::conversations::publish_changed(&guard, &run.conversation_id)?;
                 }
             }
             return Ok(());
@@ -722,7 +735,7 @@ impl TurnSession {
                 )?;
             }
             self.refresh_question_status(run);
-            persistence::save(&guard.store.connection, run)?;
+            persistence::save_published(&guard, run)?;
         }
         Ok(())
     }
@@ -803,7 +816,7 @@ impl TurnSession {
         questions::record(&transaction, run)?;
         persistence::save(&transaction, run)?;
         transaction.commit()?;
-        Ok(())
+        persistence::publish_run(&state, &run.run_id)
     }
 
     fn handle_notification(
@@ -930,7 +943,7 @@ impl TurnSession {
             questions::record(&transaction, run)?;
             persistence::save(&transaction, run)?;
             transaction.commit()?;
-            return Ok(());
+            return persistence::publish_run(&guard, &run.run_id);
         }
         self.output.completed(item)?;
         run.provisional_text = self.output.provisional();

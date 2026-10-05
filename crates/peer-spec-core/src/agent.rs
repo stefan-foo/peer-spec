@@ -270,7 +270,7 @@ impl Workbench {
             ))
         };
         let state = self.writer()?;
-        persistence::recover(&state.store)?;
+        persistence::recover_published(&state)?;
         let transaction = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
@@ -431,6 +431,7 @@ impl Workbench {
         // The committed reservation now fences capacity and the discussion; the worker thread is
         // started without the writer or the lifecycle lock (lock order: writer, then active).
         drop(active);
+        persistence::publish_run(&state, run_id)?;
         drop(state);
         let storage_directory = self.core.directory().to_path_buf();
         let cancellation = Cancellation::new();
@@ -463,6 +464,7 @@ impl Workbench {
                 let state = self.writer()?;
                 persistence::save(&state.store.connection, &run)?;
                 scheduling::settle_mode_transition(&state.store, &run.specification_id)?;
+                persistence::publish_run(&state, run_id)?;
                 return Ok(run);
             }
         };
@@ -510,7 +512,7 @@ impl Workbench {
     pub fn stop_agent(&self, run_id: &str) -> Result<AgentRun, WorkbenchError> {
         {
             let state = self.writer()?;
-            persistence::recover(&state.store)?;
+            persistence::recover_published(&state)?;
             state.store.connection.execute(
                 "UPDATE agent_reservations SET cancel_requested=1 WHERE run_id=?1",
                 [run_id],
@@ -543,12 +545,20 @@ impl Workbench {
         self.scheduling.stop_and_join()?;
         {
             let state = self.writer()?;
-            persistence::recover(&state.store)?;
+            persistence::recover_published(&state)?;
             state
                 .store
                 .connection
                 .execute("UPDATE agent_reservations SET cancel_requested=1", [])?;
-            state.store.connection.execute("UPDATE editing_specs SET paused=1,reason='Queue paused during shutdown',revision=revision+1 WHERE EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=editing_specs.specification_id AND j.state IN('Queued','Running','WaitingForReview','RecoveryRequired','NeedsResubmission'))",[])?;
+            let paused = state
+                .store
+                .connection
+                .prepare("UPDATE editing_specs SET paused=1,reason='Queue paused during shutdown',revision=revision+1 WHERE EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=editing_specs.specification_id AND j.state IN('Queued','Running','WaitingForReview','RecoveryRequired','NeedsResubmission')) RETURNING specification_id")?
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            for specification_id in paused {
+                scheduling::publish_editing(&state, &specification_id)?;
+            }
         }
         let active = recover_lock(&self.agents.active)
             .drain()
@@ -688,6 +698,7 @@ fn prepare_run(
         };
         persistence::save(&transaction, &ready)?;
         transaction.commit()?;
+        persistence::publish_run(&state, &ready.run_id)?;
         Ok((ready, capture))
     })();
     match prepared {
@@ -740,6 +751,7 @@ fn prepare_run(
             persistence::save(&transaction, &run)?;
             transaction.commit()?;
             scheduling::settle_mode_transition(&state.store, &run.specification_id)?;
+            persistence::publish_run(&state, &run.run_id)?;
         }
     }
     drop(lease);

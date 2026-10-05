@@ -12,7 +12,11 @@
 //!   across file-system work;
 //! - the [`CatalogView`] publishes immutable catalog snapshots that readers clone without waiting;
 //! - the [`ObjectStore`] (content-addressed files) is shared without any of these locks;
-//! - the [`OperationRegistry`] maps running operations and scans to their cancellation tokens.
+//! - the [`OperationRegistry`] maps running operations and scans to their cancellation tokens;
+//! - the [`ChangeFeed`] numbers change notices, which writer sections append after their commit
+//!   ([`WriterSection::publish`]);
+//! - the [`QueueWakeups`] hold each running queue dispatcher's wake signal, raised by the commits
+//!   that can make its head eligible.
 //!
 //! Poisoned locks (a panic while one was held; lanes contain such panics, design §3.2): the writer
 //! rolls back any open transaction and continues with the same connection, and the in-memory
@@ -23,13 +27,16 @@
 //! `Workbench::writer_hold_times`.
 //!
 //! Lock order: writer, then the catalog write lock (taken only inside
-//! [`WriterSection::publish_catalog`]). No path holds a read connection or the catalog lock while
-//! waiting for the writer, and agent lifecycle state (`AgentRuntime::active`) is only taken after
-//! the writer, never before it.
+//! [`WriterSection::publish_catalog`]), then the change feed. No path holds a read connection, the
+//! catalog lock or the feed lock while waiting for the writer, and agent lifecycle state
+//! (`AgentRuntime::active`) is only taken after the writer, never before it. The queue wake-up
+//! registry is a leaf: it is taken last and never held while taking another lock.
 //!
 //! Slow commands follow prepare → commit: inputs are gathered through the read pool or the
 //! published catalog, slow work runs with no lock, and a short `BEGIN IMMEDIATE` transaction on the
 //! writer revalidates generations, revisions and identities before it commits.
+use crate::agent::scheduling::QueueWakeups;
+use crate::change_feed::{ChangeFeed, ChangeKind};
 use crate::instrumentation::{Histogram, HistogramSnapshot};
 use crate::operations::OperationRegistry;
 use crate::{CatalogSnapshot, Workbench, WorkbenchError, conversations, creation, storage};
@@ -54,6 +61,8 @@ pub(crate) struct CoreState {
     catalog: CatalogView,
     objects: Arc<storage::ObjectStore>,
     operations: OperationRegistry,
+    changes: ChangeFeed,
+    queue_wakeups: QueueWakeups,
     writer_hold: Histogram,
     directory: PathBuf,
 }
@@ -156,6 +165,8 @@ impl CoreState {
             }),
             objects,
             operations: OperationRegistry::new(),
+            changes: ChangeFeed::new(),
+            queue_wakeups: QueueWakeups::default(),
             writer_hold: Histogram::new(),
             directory,
         })
@@ -197,6 +208,17 @@ impl CoreState {
         &self.operations
     }
 
+    /// The change feed. Committed changes are published through [`WriterSection::publish`];
+    /// only notices that belong to no commit are appended here directly.
+    pub(crate) fn changes(&self) -> &ChangeFeed {
+        &self.changes
+    }
+
+    /// The wake signals of this workbench's running queue dispatchers.
+    pub(crate) fn queue_wakeups(&self) -> &QueueWakeups {
+        &self.queue_wakeups
+    }
+
     /// Borrows a read-only connection for one query.
     pub(crate) fn reads(&self) -> Result<ReadConnection<'_>, WorkbenchError> {
         self.reads.connection()
@@ -207,8 +229,8 @@ impl CoreState {
         self.catalog.current().snapshot
     }
 
-    /// The current published catalog with its publication generation. The change feed (T2.4)
-    /// reports this generation; until then only tests read it.
+    /// The current published catalog with its publication generation, which `CatalogChanged`
+    /// notices carry.
     #[cfg(test)]
     pub(crate) fn published_catalog(&self) -> PublishedCatalog {
         self.catalog.current()
@@ -259,8 +281,8 @@ impl<'a> WriterSection<'a> {
     ///
     /// Call after a transaction that changed catalog rows has committed and before the section is
     /// released. Per-project warnings of the previous snapshot are kept for every project that is
-    /// still open, as the former `reload` did. Returns the new publication generation; this is the
-    /// one place where a later change feed attaches its `CatalogChanged` notice.
+    /// still open, as the former `reload` did. Returns the new publication generation, which the
+    /// `CatalogChanged` notice appended here carries.
     pub(crate) fn publish_catalog(&mut self) -> Result<u64, WorkbenchError> {
         self.publish_catalog_with(|_| {})
     }
@@ -284,11 +306,7 @@ impl<'a> WriterSection<'a> {
         &mut self,
         adjust: impl FnOnce(&mut CatalogSnapshot),
     ) -> Result<u64, WorkbenchError> {
-        if !self.guard.store.connection.is_autocommit() {
-            return Err(WorkbenchError::RecoveryRequired(
-                "A catalog snapshot cannot be published before its transaction commits.".into(),
-            ));
-        }
+        self.require_committed("A catalog snapshot")?;
         let previous = self.core.catalog();
         let mut catalog = self.guard.store.catalog()?;
         for row in &mut catalog.projects {
@@ -297,7 +315,38 @@ impl<'a> WriterSection<'a> {
             }
         }
         adjust(&mut catalog);
-        Ok(self.core.catalog.replace(catalog))
+        let generation = self.core.catalog.replace(catalog);
+        self.core
+            .changes
+            .publish(ChangeKind::CatalogChanged { generation });
+        Ok(generation)
+    }
+
+    /// Appends a change notice for state this section committed (design §3.4).
+    ///
+    /// Call after the transaction committed and before the section is released, with the version
+    /// read from committed rows; notice order then follows commit order. Refuses with
+    /// [`WorkbenchError::RecoveryRequired`] while a transaction is open, so a change that may
+    /// still roll back is never announced. Returns whether a notice was appended (a versioned
+    /// notice whose version was already published is skipped).
+    pub(crate) fn publish(&self, kind: ChangeKind) -> Result<bool, WorkbenchError> {
+        self.require_committed("A change notice")?;
+        Ok(self.core.changes.publish(kind))
+    }
+
+    /// The wake signals of running queue dispatchers, raised by commits that can make a queue's
+    /// head eligible.
+    pub(crate) fn queue_wakeups(&self) -> &'a QueueWakeups {
+        &self.core.queue_wakeups
+    }
+
+    fn require_committed(&self, what: &str) -> Result<(), WorkbenchError> {
+        if !self.guard.store.connection.is_autocommit() {
+            return Err(WorkbenchError::RecoveryRequired(format!(
+                "{what} cannot be published before its transaction commits."
+            )));
+        }
+        Ok(())
     }
 
     /// Reserves `root` for a Git checkout command and releases the writer. Call after the
