@@ -28,7 +28,7 @@ This is C1 plus the macOS boxes of the increment-1 tasks. Fix regressions under 
    - Known suspects: `change_feed::tests::versioned_notices_skip_versions_already_published` (failed once on Windows, later passed), `review::presentation::tests::a_person_message_after_the_suggestion_collapses_it_in_the_presentation` (re-gated; fails on every OS).
 3. Native suites (need step 1):
    - `./scripts/test-native-projects.sh`, `test-native-project-ordering.sh`, `test-native-storage.sh`
-   - `test-native-reader.sh`, `test-native-reader-rail.sh`, `test-native-transcript.sh`, `test-diagram-zoom.sh` — `renderer/protocol.json` gained entries (T2.4, T2.9) and `build-app.sh` now also copies the unused `renderer/hosts/tauri.*`.
+   - `test-native-reader.sh`, `test-native-reader-rail.sh`, `test-native-transcript.sh`, `test-diagram-zoom.sh` — `renderer/protocol.json` gained entries (T2.4, T2.9) and `build-app.sh` now also copies the unused `renderer/hosts/tauri.*`. T2.5 changed the shared renderer: `index.html` no longer loads Mermaid (the renderer adds `vendor/mermaid.js` on the first diagram, so check that a diagram renders under the `file:` CSP and that `RendererCallbackDriver`'s `mermaid.render` patches still apply), `%%{initialize}%%` and front-matter `config` are rejected like `%%{init}%%`, unscoped rules are dropped from diagram `<style>`, and the content sanitizer keeps only `data-ps-source` and the protocol's reference attributes.
    - `test-native-repositories.sh`, `test-native-errors.sh` — Git changes (T1.19, T1.20).
    - `test-native-proposals.sh`, `test-native-conversations.sh`, `test-native-external-files.sh`
 4. The macOS CI workflow on the branch (after the user pushes).
