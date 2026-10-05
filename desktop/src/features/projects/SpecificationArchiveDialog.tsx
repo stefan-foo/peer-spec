@@ -1,6 +1,5 @@
-import { Button, Icon } from "../../components";
+import { Button, Icon, ModalDialog } from "../../components";
 import type { SpecificationRow } from "../../generated/bindings";
-import { ModalDialog } from "./ModalDialog";
 
 interface SpecificationArchiveDialogProps {
   /** The core's archive (`CatalogPresentation.archived`): specifications no longer at their folders. */

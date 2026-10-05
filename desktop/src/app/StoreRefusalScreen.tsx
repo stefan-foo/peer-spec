@@ -1,7 +1,6 @@
 import { useState } from "react";
 
-import { Button, Icon, InlineNotice } from "../components";
-import { ModalDialog } from "../features/projects/ModalDialog";
+import { Button, Icon, InlineNotice, ModalDialog } from "../components";
 import type { WorkbenchFailure } from "../generated/bindings";
 import { describeFailure } from "../ipc/host";
 import { quitApplication, retryOpen, startFresh } from "../ipc/startup";
@@ -11,7 +10,6 @@ import { refusalView } from "./refusalView";
 import { windowChromeFor } from "./windowChrome";
 import { currentPlatform } from "../theme/platform";
 
-import "../features/projects/projects.css";
 import "./WindowToolbar.css";
 import "./startup.css";
 

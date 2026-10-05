@@ -2,23 +2,24 @@ import { useEffect, useState } from "react";
 
 import {
   Button,
-  IconButton,
   Icon,
+  IconButton,
   InfoButton,
   InlineNotice,
+  ModalDialog,
   SegmentedControl,
   SelectableList,
 } from "../../components";
 import type { ProjectRow, RepositoryBranchPreview } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import { repositoryBranchPreview } from "../../ipc/repositories";
-import { ModalDialog } from "../projects/ModalDialog";
 import {
   type RepositoryEntry,
   checkoutName,
   filterBranches,
   filterWorktrees,
   isLinkedWorktree,
+  isMainWorktree,
   shortCommit,
   worktreeName,
 } from "./repositoryModel";
@@ -159,7 +160,7 @@ export function RepositoryDialog({ project, entry, onRefresh, onClose }: Reposit
                 emptyContent={query === "" ? "No worktrees" : "No matching worktrees"}
                 renderItem={(tree) => (
                   <div className="repository-row">
-                    <WorktreeIcon linked={tree.path !== snapshot.worktrees[0]?.path} size={13} />
+                    <WorktreeIcon linked={!isMainWorktree(snapshot, tree.path)} size={13} />
                     <span className="repository-row-stack">
                       <span className="repository-row-title">{worktreeName(tree)}</span>
                       <span className="repository-caption repository-path" title={tree.path}>

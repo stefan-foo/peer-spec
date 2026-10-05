@@ -30,7 +30,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  width: min(420px, calc(100vw - 2 * var(--space-6)));
+  --modal-width: 420px;
 }
 
 .repository-dialog .modal-dialog-title {

@@ -1,10 +1,9 @@
 import { useEffect, useId, useState } from "react";
 
-import { Button, Icon, InlineNotice, PopUpButton } from "../../components";
+import { Button, Icon, InlineNotice, ModalDialog, PopUpButton } from "../../components";
 import type { CreationPlan, ProjectRow, SpecificationRow } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import { createSpecification, previewCreation } from "../../ipc/projects";
-import { ModalDialog } from "./ModalDialog";
 
 /** How long typing pauses before the core plans the destination. */
 const PREVIEW_DELAY_MS = 150;

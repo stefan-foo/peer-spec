@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 
-import { Icon, IconButton, type IconName, SelectableList } from "../../components";
+import { Icon, IconButton, type IconName, SelectableList, useModalDialog } from "../../components";
 import type { HostState } from "../../ipc/appInfo";
 import type { AppearanceModel } from "../../theme/useAppearance";
 import { AboutSettings } from "./AboutSettings";
@@ -31,23 +31,14 @@ export function SettingsDialog({ appearance, host, onClose }: SettingsDialogProp
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [section, setSection] = useState<SectionId>("appearance");
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog !== null && !dialog.open) {
-      dialog.showModal();
-    }
-    return () => {
-      dialog?.close();
-    };
-  }, []);
+  useModalDialog(dialogRef);
 
   const current = sections.find((candidate) => candidate.id === section) ?? sections[0];
 
   return (
     <dialog
       ref={dialogRef}
-      className="settings-dialog"
+      className="modal-sheet settings-dialog"
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();

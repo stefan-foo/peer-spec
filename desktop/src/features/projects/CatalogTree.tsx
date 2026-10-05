@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 
-import { Icon, type IconName, type MenuAction, MenuButton } from "../../components";
+import { formatBytes, Icon, type IconName, type MenuAction, MenuButton } from "../../components";
 import type { DocumentKind, ProjectRow, SpecificationRow } from "../../generated/bindings";
 import { type ProjectBounds, changesOrder, dropGap, gapPosition } from "./projectReorder";
 import { type CatalogSelection, type TreeNode, visibleRows } from "./treeModel";
@@ -83,21 +83,6 @@ const documentIcons: Readonly<Record<DocumentKind, IconName>> = {
   Unsupported: "unsupported",
   SourceText: "sourceText",
 };
-
-/** A file size for the document tooltip. */
-function formatSize(bytes: number): string {
-  if (bytes < 1024) {
-    return `${String(bytes)} bytes`;
-  }
-  const units = ["KB", "MB", "GB"];
-  let value = bytes / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit] ?? "GB"}`;
-}
 
 /**
  * The project tree (tree view pattern), following the native source-list outline: one tab stop,
@@ -467,7 +452,7 @@ export function CatalogTree({
             <div
               className={rowClass("document")}
               data-two-line={twoLine}
-              title={`${document.relative_path} · ${formatSize(document.size)}`}
+              title={`${document.relative_path} · ${formatBytes(document.size)}`}
               onClick={select}
             >
               <span className="tree-disclosure" aria-hidden="true" />
