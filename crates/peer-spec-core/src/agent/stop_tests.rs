@@ -80,32 +80,23 @@ fn assert_stop_observed(
     );
 }
 
-#[test]
-fn durable_stop_is_observed_during_every_setup_phase_within_one_second() {
-    let fixture = ProposalFixture::new();
+/// The provider folder of `fixture`, with its scratch folder.
+fn provider_folder(fixture: &ProposalFixture) -> (PathBuf, PathBuf) {
     let directory = fixture.root.join("providers");
     std::fs::create_dir_all(directory.join("scratch")).unwrap();
     let directory = crate::platform::canonicalize(&directory).unwrap();
     let scratch = directory.join("scratch");
+    (directory, scratch)
+}
+
+#[test]
+fn durable_stop_is_observed_during_every_transport_setup_phase_within_one_second() {
+    let fixture = ProposalFixture::new();
+    let (directory, scratch) = provider_folder(&fixture);
 
     let initialize = stalled_provider(&directory, "initialize");
     assert_stop_observed(&fixture, "process start and initialize", |stop| {
         Transport::spawn(&initialize, &directory, &scratch, &[], stop, false).map(drop)
-    });
-
-    let discovery = stalled_provider(&directory, "model/list");
-    assert_stop_observed(&fixture, "discovery", |stop| {
-        policy::discover(&discovery, &directory, &scratch, None, stop, false).map(drop)
-    });
-
-    let schema = stalled_provider(&directory, "schema");
-    assert_stop_observed(&fixture, "prompt protocol", |stop| {
-        prompt_protocol::verify(&schema, &scratch, stop)
-    });
-
-    let runtime = stalled_provider(&directory, "command/exec");
-    assert_stop_observed(&fixture, "runtime proof", |stop| {
-        policy::verify_runtime(&runtime, &scratch, &configuration(&runtime), stop)
     });
 
     let integrations = stalled_provider(&directory, "config/read");
@@ -121,6 +112,28 @@ fn durable_stop_is_observed_during_every_setup_phase_within_one_second() {
         transport
             .request("thread/start", serde_json::json!({}))
             .map(drop)
+    });
+}
+
+#[cfg_attr(not(unix), ignore = "provider profile is macOS-only (T1.23)")]
+#[test]
+fn durable_stop_is_observed_during_every_provider_check_within_one_second() {
+    let fixture = ProposalFixture::new();
+    let (directory, scratch) = provider_folder(&fixture);
+
+    let discovery = stalled_provider(&directory, "model/list");
+    assert_stop_observed(&fixture, "discovery", |stop| {
+        policy::discover(&discovery, &directory, &scratch, None, stop, false).map(drop)
+    });
+
+    let schema = stalled_provider(&directory, "schema");
+    assert_stop_observed(&fixture, "prompt protocol", |stop| {
+        prompt_protocol::verify(&schema, &scratch, stop)
+    });
+
+    let runtime = stalled_provider(&directory, "command/exec");
+    assert_stop_observed(&fixture, "runtime proof", |stop| {
+        policy::verify_runtime(&runtime, &scratch, &configuration(&runtime), stop)
     });
 }
 

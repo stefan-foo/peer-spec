@@ -31,10 +31,12 @@
 //!
 //! Steps: `{"respond": <result>}`, `{"error": <error>}`, `{"emit": <frame>}`, `{"sleep_ms": n}`,
 //! `{"wait_file": "<path>"}`, `{"touch": "<path>"}`, `{"write": {"path": ..., "contents": ...}}`,
-//! `{"read": true}` (consume one line, recorded in `requests`, which becomes the frame of the
-//! following steps), `{"exit": code}`,
-//! `{"hold_stdout": seconds}` (start a descendant that inherits stdout and stderr and sleeps) and
-//! `{"stall": true}` (sleep forever; in `start`, the fake never reads stdin). On Unix,
+//! `{"read": true}` (consume one line, recorded in `requests`; with `{"read": "frame"}` the line
+//! becomes the frame of the following steps), `{"exit": code}`,
+//! `{"hold_stdout": {"seconds": n, "pid_file": "<path>"}}` (start a descendant that inherits
+//! stdout and stderr and sleeps; its PID is written to `pid_file` when given) and
+//! `{"stall": true}` (sleep forever; in `start`, before any `read`, the fake never reads stdin).
+//! Once the fake reads stdin, `sleep_ms`, `wait_file` and `stall` exit when stdin closes. On Unix,
 //! `{"respond_signal_mask": true}` answers with whether SIGCHLD and SIGUSR1 are blocked.
 //!
 //! Templates: in `respond`, `error`, `emit`, `write` and `touch`, a string that is exactly
@@ -46,6 +48,9 @@ use std::fs::OpenOptions;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 fn main() {
@@ -63,7 +68,7 @@ fn main() {
         log: path_of(&script, "log"),
         requests: path_of(&script, "requests"),
         stdout: std::io::stdout(),
-        stdin: std::io::stdin().lock(),
+        input: Input::default(),
     };
     server.append_log(&format!("spawn {}", arguments.join(" ")));
     if arguments
@@ -73,12 +78,7 @@ fn main() {
         std::process::exit(server.generate_schema(&script["schema"], &arguments));
     }
     server.run_steps(&script["start"], &Value::Null);
-    loop {
-        let mut line = String::new();
-        match server.stdin.read_line(&mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
+    while let Some(line) = server.input.next_line() {
         server.record(&line);
         let Ok(frame) = serde_json::from_str::<Value>(&line) else {
             fail("received a line that is not JSON");
@@ -150,7 +150,44 @@ struct Server {
     log: Option<PathBuf>,
     requests: Option<PathBuf>,
     stdout: std::io::Stdout,
-    stdin: std::io::StdinLock<'static>,
+    input: Input,
+}
+
+/// Stdin, read on its own thread from the script's first read on. Idle steps (`sleep_ms`,
+/// `wait_file`, `stall`) exit once stdin closes, as Codex does when its client closes the pipe.
+/// Before the first read nothing reads stdin, so `start: [{"stall": true}]` never drains it.
+#[derive(Default)]
+struct Input {
+    lines: Option<Receiver<String>>,
+    closed: Arc<AtomicBool>,
+}
+
+impl Input {
+    /// The next line with its newline, or `None` once stdin closed.
+    fn next_line(&mut self) -> Option<String> {
+        let closed = self.closed.clone();
+        let lines = self.lines.get_or_insert_with(|| {
+            let (sender, lines) = mpsc::channel();
+            std::thread::spawn(move || {
+                let mut stdin = std::io::stdin().lock();
+                loop {
+                    let mut line = String::new();
+                    match stdin.read_line(&mut line) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) if sender.send(line).is_err() => break,
+                        Ok(_) => {}
+                    }
+                }
+                closed.store(true, Ordering::Release);
+            });
+            lines
+        });
+        lines.recv().ok()
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
 }
 
 impl Server {
@@ -206,8 +243,8 @@ impl Server {
         }
     }
 
-    /// Runs one step against `frame`; a `read` step makes the line it reads the frame of the
-    /// steps after it.
+    /// Runs one step against `frame`; a `{"read": "frame"}` step makes the line it reads the
+    /// frame of the steps after it.
     fn run_step(&mut self, step: &Value, frame: &mut Value) {
         let Some((action, argument)) = step.as_object().and_then(|object| object.iter().next())
         else {
@@ -223,11 +260,11 @@ impl Server {
                 self.emit(&response);
             }
             "emit" => self.emit(&expand(argument, frame)),
-            "sleep_ms" => std::thread::sleep(Duration::from_millis(argument.as_u64().unwrap_or(0))),
+            "sleep_ms" => self.idle(Some(Duration::from_millis(argument.as_u64().unwrap_or(0)))),
             "wait_file" => {
                 let path = text_of(&expand(argument, frame));
                 while !Path::new(&path).exists() {
-                    std::thread::sleep(Duration::from_millis(10));
+                    self.idle(Some(Duration::from_millis(10)));
                 }
             }
             "touch" => {
@@ -243,23 +280,32 @@ impl Server {
                 .unwrap_or_else(|_| fail("cannot write a file"));
             }
             "read" => {
-                let mut line = String::new();
-                if matches!(self.stdin.read_line(&mut line), Ok(0) | Err(_)) {
+                let Some(line) = self.input.next_line() else {
                     fail("stdin closed before an expected line");
-                }
+                };
                 self.record(&line);
-                *frame = serde_json::from_str(&line).unwrap_or(Value::Null);
+                if argument == "frame" {
+                    *frame = serde_json::from_str(&line).unwrap_or(Value::Null);
+                }
             }
             "exit" => std::process::exit(argument.as_i64().unwrap_or(0) as i32),
             "hold_stdout" => {
+                let argument = expand(argument, frame);
                 let executable =
                     std::env::current_exe().unwrap_or_else(|_| fail("no executable path"));
                 // The descendant inherits stdout and stderr, so they stay open after this exits.
-                Command::new(executable)
-                    .args(["sleep", &argument.as_u64().unwrap_or(60).to_string()])
+                let descendant = Command::new(executable)
+                    .args([
+                        "sleep",
+                        &argument["seconds"].as_u64().unwrap_or(60).to_string(),
+                    ])
                     .stdin(Stdio::null())
                     .spawn()
                     .unwrap_or_else(|_| fail("cannot start the descendant"));
+                if let Some(path) = argument["pid_file"].as_str() {
+                    std::fs::write(path, descendant.id().to_string())
+                        .unwrap_or_else(|_| fail("cannot write the descendant's PID"));
+                }
             }
             "respond_signal_mask" => {
                 let (child_exit_blocked, user_signal_blocked) = blocked_signals();
@@ -269,9 +315,7 @@ impl Server {
                 }});
                 self.emit(&response);
             }
-            "stall" => loop {
-                std::thread::sleep(Duration::from_secs(60));
-            },
+            "stall" => self.idle(None),
             _ => fail(&format!("unknown step {action}")),
         }
     }
@@ -294,6 +338,19 @@ fn blocked_signals() -> (bool, bool) {
 #[cfg(not(unix))]
 fn blocked_signals() -> (bool, bool) {
     fail("signal masks exist only on Unix")
+}
+
+impl Server {
+    /// Sleeps for `duration` (forever with `None`), exiting once stdin has closed.
+    fn idle(&self, duration: Option<Duration>) {
+        let start = std::time::Instant::now();
+        while duration.is_none_or(|duration| start.elapsed() < duration) {
+            if self.input.is_closed() {
+                std::process::exit(0);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 fn append(path: &Path, text: &str) {
