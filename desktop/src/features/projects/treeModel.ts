@@ -1,10 +1,16 @@
-import type { CatalogPresentation, ProjectRow, SpecificationRow } from "../../generated/bindings";
+import type {
+  CatalogPresentation,
+  DocumentEntry,
+  ProjectRow,
+  SpecificationRow,
+} from "../../generated/bindings";
 
 /**
  * The sidebar tree as presentation rows, in the order the core returned (`catalog_view`). This
  * adds only presentation: which rows are expanded and the compact list of the native sidebar
  * (`CatalogTreeView.swift`), which shows five specifications per project with Show more, keeps the
- * selected one visible, and shows all while searching.
+ * selected one visible, and shows all while searching. The documents of the selected specification
+ * (or of the selected document's specification) are its children, in the core's inventory order.
  */
 
 /** Specifications shown per project before Show more. */
@@ -14,6 +20,7 @@ export type TreeRow =
   | { kind: "project"; project: ProjectRow }
   | { kind: "section"; title: string }
   | { kind: "specification"; specification: SpecificationRow }
+  | { kind: "document"; specificationId: string; document: DocumentEntry }
   | { kind: "show_more"; projectId: string }
   | { kind: "show_less"; projectId: string }
   | { kind: "notice"; message: string };
@@ -26,26 +33,71 @@ export interface TreeNode {
 }
 
 /** The selected catalog entry. */
-export type CatalogSelection = { kind: "project"; id: string } | { kind: "specification"; id: string };
+export type CatalogSelection =
+  | { kind: "project"; id: string }
+  | { kind: "specification"; id: string }
+  // A document of a specification, by its specification-relative path.
+  | { kind: "document"; specificationId: string; path: string };
+
+/** The documents of one specification, as the sidebar knows them. */
+export interface DocumentListing {
+  specificationId: string;
+  documents:
+    { kind: "loading" } | { kind: "loaded"; entries: DocumentEntry[] } | { kind: "failed"; message: string };
+}
+
+/** The specification whose documents the tree shows: the selected one, or the selected document's. */
+export function activeSpecificationId(selection: CatalogSelection | null): string | null {
+  if (selection === null || selection.kind === "project") {
+    return null;
+  }
+  return selection.kind === "specification" ? selection.id : selection.specificationId;
+}
 
 export interface TreeOptions {
   searching: boolean;
   /** Projects whose complete specification list is shown. */
   expandedLists: ReadonlySet<string>;
   selection: CatalogSelection | null;
+  /** The active specification's documents, when listed. */
+  documents: DocumentListing | null;
 }
 
-function specificationNode(specification: SpecificationRow): TreeNode {
+function documentChildren(specificationId: string, listing: DocumentListing | null): TreeNode[] {
+  if (listing?.specificationId !== specificationId) {
+    return [];
+  }
+  const notice = (message: string): TreeNode[] => [
+    { id: `notice:documents:${specificationId}`, row: { kind: "notice", message }, children: [] },
+  ];
+  switch (listing.documents.kind) {
+    case "loading":
+      return notice("Loading files…");
+    case "failed":
+      return notice(listing.documents.message);
+    case "loaded":
+      return listing.documents.entries.length === 0
+        ? notice("No supported files")
+        : listing.documents.entries.map((document) => ({
+            id: `document:${specificationId}:${document.relative_path}`,
+            row: { kind: "document", specificationId, document },
+            children: [],
+          }));
+  }
+}
+
+function specificationNode(specification: SpecificationRow, options: TreeOptions): TreeNode {
+  const active = activeSpecificationId(options.selection) === specification.id;
   return {
     id: `specification:${specification.id}`,
     row: { kind: "specification", specification },
-    children: [],
+    children: active ? documentChildren(specification.id, options.documents) : [],
   };
 }
 
 /** Builds the tree for `presentation`. */
 export function catalogTree(presentation: CatalogPresentation, options: TreeOptions): TreeNode[] {
-  const selectedSpecification = options.selection?.kind === "specification" ? options.selection.id : null;
+  const selectedSpecification = activeSpecificationId(options.selection);
   const nodes: TreeNode[] = presentation.projects.map((project) => {
     const complete = options.searching || options.expandedLists.has(project.id);
     const shown = complete
@@ -54,7 +106,7 @@ export function catalogTree(presentation: CatalogPresentation, options: TreeOpti
           (specification, index) =>
             index < COMPACT_SPECIFICATION_COUNT || specification.id === selectedSpecification,
         );
-    const children = shown.map(specificationNode);
+    const children = shown.map((specification) => specificationNode(specification, options));
     if (!options.searching && project.specifications.length > COMPACT_SPECIFICATION_COUNT) {
       children.push(
         complete
@@ -79,7 +131,9 @@ export function catalogTree(presentation: CatalogPresentation, options: TreeOpti
     nodes.push({
       id: "section:opened",
       row: { kind: "section", title: "Opened specifications" },
-      children: presentation.standalone_specs.map(specificationNode),
+      children: presentation.standalone_specs.map((specification) =>
+        specificationNode(specification, options),
+      ),
     });
   }
   return nodes;

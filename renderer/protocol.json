@@ -2,8 +2,389 @@
   "diagnostics": {
     "rejectedMessageFunction": "peerSpecReportRejectedMessage"
   },
+  "frame": {
+    "toHost": {
+      "message": {
+        "fields": {
+          "name": {
+            "limit": "maximumIdentifierBytes",
+            "type": "string"
+          },
+          "payload": {
+            "type": "json"
+          }
+        },
+        "purpose": "A renderer-to-host message (`messages`) and its payload."
+      },
+      "ready": {
+        "fields": {
+          "bridge": {
+            "items": "string",
+            "limit": "maximumIdentifierBytes",
+            "type": "array"
+          }
+        },
+        "purpose": "The frame's scripts loaded. bridge names every Tauri bridge global the frame can see; it must be empty (SPEC-008 D37)."
+      },
+      "result": {
+        "fields": {
+          "error": {
+            "limit": "maximumDiagnosticBytes",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "limit": "maximumPlacementSequence",
+            "type": "integer"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "value": {
+            "nullable": true,
+            "type": "json"
+          }
+        },
+        "purpose": "The outcome of the host call with the same id: the function's return value, or its error."
+      },
+      "violation": {
+        "fields": {
+          "blockedURI": {
+            "limit": "maximumDiagnosticBytes",
+            "type": "string"
+          },
+          "directive": {
+            "limit": "maximumDiagnosticBytes",
+            "type": "string"
+          }
+        },
+        "purpose": "The frame's content security policy blocked a load or script (SCN-236)."
+      }
+    },
+    "toRenderer": {
+      "call": {
+        "fields": {
+          "arguments": {
+            "type": "json"
+          },
+          "id": {
+            "limit": "maximumPlacementSequence",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "purpose": "Calls a host message (`hostMessages`) with its arguments by name; the frame answers with a result of the same id."
+      }
+    },
+    "versionKey": "peerSpecProtocol"
+  },
+  "hostMessages": {
+    "clearDiscussionFind": {
+      "arguments": [],
+      "function": "peerSpecClearDiscussionFind",
+      "purpose": "Removes the find highlight from a discussion transcript."
+    },
+    "discussionTexts": {
+      "arguments": [
+        {
+          "items": "string",
+          "name": "markup",
+          "type": "array"
+        }
+      ],
+      "function": "peerSpecDiscussionTexts",
+      "purpose": "The searchable text of each discussion message's markup, in order."
+    },
+    "focusDiscussion": {
+      "arguments": [
+        {
+          "limit": "maximumIdentifierBytes",
+          "name": "markerID",
+          "nullable": true,
+          "type": "string"
+        },
+        {
+          "name": "generationID",
+          "type": "string"
+        },
+        {
+          "name": "reveal",
+          "type": "boolean"
+        },
+        {
+          "name": "reserveScrollSpace",
+          "type": "boolean"
+        }
+      ],
+      "function": "peerSpecFocusDiscussion",
+      "purpose": "Focuses a discussion marker (null clears it), optionally revealing its block."
+    },
+    "highlightDiscussionFind": {
+      "arguments": [
+        {
+          "limit": "maximumTextOffset",
+          "name": "start",
+          "type": "integer"
+        },
+        {
+          "limit": "maximumTextOffset",
+          "name": "length",
+          "type": "integer"
+        }
+      ],
+      "function": "peerSpecHighlightDiscussionFind",
+      "purpose": "Highlights a find match in a discussion transcript and returns its rectangle."
+    },
+    "render": {
+      "arguments": [
+        {
+          "name": "markup",
+          "type": "string"
+        },
+        {
+          "name": "generationID",
+          "type": "string"
+        },
+        {
+          "name": "discussionMarkers",
+          "type": "map",
+          "values": "integer"
+        },
+        {
+          "name": "preservePosition",
+          "type": "boolean"
+        },
+        {
+          "name": "savedPosition",
+          "nullable": true,
+          "record": "scrollPoint",
+          "type": "record"
+        }
+      ],
+      "function": "peerSpecRender",
+      "purpose": "Renders core document markup for a new generation, with its discussion markers by span."
+    },
+    "reportRejectedMessage": {
+      "arguments": [
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "reason",
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecReportRejectedMessage",
+      "purpose": "Writes a message rejection by the host to the renderer console (S-10)."
+    },
+    "resetDiagram": {
+      "arguments": [
+        {
+          "limit": "maximumIdentifierBytes",
+          "name": "diagramID",
+          "type": "string"
+        },
+        {
+          "name": "generationID",
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecResetDiagram",
+      "purpose": "Returns a diagram to its fitted size."
+    },
+    "revealAnchor": {
+      "arguments": [
+        {
+          "name": "anchor",
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecRevealAnchor",
+      "purpose": "Scrolls a heading anchor into view."
+    },
+    "revealDiscussionCard": {
+      "arguments": [
+        {
+          "limit": "maximumIdentifierBytes",
+          "name": "markerID",
+          "type": "string"
+        },
+        {
+          "name": "generationID",
+          "type": "string"
+        },
+        {
+          "limit": "maximumGeometryMagnitude",
+          "name": "height",
+          "type": "number"
+        },
+        {
+          "limit": "maximumGeometryMagnitude",
+          "name": "viewportHeight",
+          "type": "number"
+        }
+      ],
+      "function": "peerSpecRevealDiscussionCard",
+      "purpose": "Scrolls so that an overlay discussion card of the given height fits below its block."
+    },
+    "revealInlineSlot": {
+      "arguments": [
+        {
+          "limit": "maximumIdentifierBytes",
+          "name": "slotID",
+          "type": "string"
+        },
+        {
+          "name": "generationID",
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecRevealInlineSlot",
+      "purpose": "Scrolls a host-owned inline slot into view."
+    },
+    "scrollOverview": {
+      "arguments": [
+        {
+          "name": "value",
+          "type": "fraction"
+        },
+        {
+          "name": "generationID",
+          "type": "string"
+        },
+        {
+          "name": "requestID",
+          "nullable": true,
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecScrollOverview",
+      "purpose": "Scrolls to a fraction of the document for the overview scroller."
+    },
+    "setDiscussionCreationEnabled": {
+      "arguments": [
+        {
+          "name": "enabled",
+          "type": "boolean"
+        },
+        {
+          "name": "generationID",
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecSetDiscussionCreationEnabled",
+      "purpose": "Shows or hides the controls that start a discussion on a selection."
+    },
+    "setDiscussionMarkers": {
+      "arguments": [
+        {
+          "name": "markers",
+          "type": "map",
+          "values": "integer"
+        },
+        {
+          "name": "generationID",
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecSetDiscussionMarkers",
+      "purpose": "Replaces the discussion markers by span without rendering again."
+    },
+    "setFocusedDiscussion": {
+      "arguments": [
+        {
+          "limit": "maximumIdentifierBytes",
+          "name": "markerID",
+          "nullable": true,
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecSetFocusedDiscussion",
+      "purpose": "Marks a discussion marker as focused without scrolling; null clears it."
+    },
+    "setInlineSlots": {
+      "arguments": [
+        {
+          "items": "inlineSlot",
+          "limit": "maximumInlineSlots",
+          "name": "slots",
+          "type": "array"
+        },
+        {
+          "name": "generationID",
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecSetInlineSlots",
+      "purpose": "Lays out host-owned inline slots after source spans."
+    },
+    "setOverviewScrolling": {
+      "arguments": [
+        {
+          "name": "enabled",
+          "type": "boolean"
+        },
+        {
+          "name": "endSpans",
+          "type": "map",
+          "values": "integer"
+        }
+      ],
+      "function": "peerSpecSetOverviewScrolling",
+      "purpose": "Turns overview scroll reports on or off, with each marker's last span."
+    },
+    "startDiscussionOnFocusedBlock": {
+      "arguments": [
+        {
+          "limit": "maximumIdentifierBytes",
+          "name": "markerID",
+          "type": "string"
+        },
+        {
+          "name": "generationID",
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecStartDiscussionOnFocusedBlock",
+      "purpose": "Starts a discussion on the focused marker's block, as its control would."
+    },
+    "zoomDiagram": {
+      "arguments": [
+        {
+          "limit": "maximumIdentifierBytes",
+          "name": "diagramID",
+          "type": "string"
+        },
+        {
+          "name": "factor",
+          "type": "number"
+        },
+        {
+          "limit": "maximumGeometryMagnitude",
+          "name": "anchorX",
+          "type": "number"
+        },
+        {
+          "limit": "maximumGeometryMagnitude",
+          "name": "anchorY",
+          "type": "number"
+        },
+        {
+          "name": "generationID",
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecZoomDiagram",
+      "purpose": "Zooms a diagram by a factor around an anchor point in its viewport."
+    }
+  },
   "limits": {
     "maximumAnchorSlugScalars": 4096,
+    "maximumDiagnosticBytes": 4096,
+    "maximumDiagnosticCharacters": 1024,
     "maximumDiagramCharacters": 100000,
     "maximumDiagramScale": 8,
     "maximumDiagramViewports": 128,
@@ -287,6 +668,24 @@
         "type": "number"
       }
     },
+    "inlineSlot": {
+      "height": {
+        "limit": "maximumInlineSlotHeight",
+        "type": "number"
+      },
+      "id": {
+        "limit": "maximumIdentifierBytes",
+        "type": "string"
+      },
+      "markup": {
+        "nullable": true,
+        "type": "string"
+      },
+      "spanIndex": {
+        "limit": "maximumSpanIndex",
+        "type": "integer"
+      }
+    },
     "inlineSlotRectangle": {
       "height": {
         "limit": "maximumGeometryMagnitude",
@@ -315,6 +714,16 @@
       },
       "start": {
         "type": "fraction"
+      }
+    },
+    "scrollPoint": {
+      "x": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "y": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
       }
     },
     "selection": {

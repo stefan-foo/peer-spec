@@ -3,14 +3,15 @@
 //! A thin Tauri 3 host that links `peer-spec-core` in process and exposes it to the desktop
 //! interface (`desktop/`) through commands. The core owns domain rules, persistence and agent
 //! orchestration; this crate opens the workbench for this interface ([`state`]), forwards commands
-//! to it ([`commands`]), manages windows ([`app_windows`]) and selects the web engine per target
-//! ([`web_engine`]: CEF on Windows and Linux, system WebKit on macOS). Dependency direction:
-//! desktop -> core, never the reverse.
+//! to it ([`commands`]), manages windows ([`app_windows`]), serves the sandboxed content surface
+//! ([`content`]) and selects the web engine per target ([`web_engine`]: CEF on Windows and Linux,
+//! system WebKit on macOS). Dependency direction: desktop -> core, never the reverse.
 //!
 //! Security boundaries live in configuration: `capabilities/main.json` grants application commands
 //! to the main and discussion windows only, `capabilities/window-chrome-*.json` grant the main
 //! window the few window commands of its drawn title bar, and `tauri.conf.json` restricts application windows to
-//! packaged assets. Builds with the `tauri/custom-protocol` feature load the packaged interface;
+//! packaged assets and enables Tauri's Isolation pattern (`isolation/`), so that only the main frame
+//! of an application window can produce an IPC message the host accepts. Builds with the `tauri/custom-protocol` feature load the packaged interface;
 //! without it (Tauri's development mode, whatever the Cargo profile) the window loads the
 //! development server named by `devUrl`, and `build.rs` refuses such a release build.
 
@@ -22,6 +23,7 @@ mod app_windows;
 #[cfg(test)]
 mod bindings;
 mod commands;
+mod content;
 mod instance;
 mod launch;
 // The drawn title bar replaces a window menu bar on Windows; the interface offers the same commands.
@@ -95,7 +97,12 @@ pub fn run() {
             commands::startup::retry_open,
             commands::startup::start_fresh,
             commands::startup::quit_application,
+            commands::documents::list_documents,
+            commands::documents::read_document,
+            commands::content::check_frame_message,
         ])
+        .register_uri_scheme_protocol(content::RENDERER_SCHEME, content::serve_renderer)
+        .register_asynchronous_uri_scheme_protocol(content::ASSET_SCHEME, content::serve_asset)
         .on_window_event(|window, event| {
             window_state::on_window_event(window, event);
             if let tauri::WindowEvent::Destroyed = event {

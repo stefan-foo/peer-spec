@@ -8,8 +8,8 @@ import {
   useState,
 } from "react";
 
-import { Icon, type MenuAction, MenuButton } from "../../components";
-import type { ProjectRow, SpecificationRow } from "../../generated/bindings";
+import { Icon, type IconName, type MenuAction, MenuButton } from "../../components";
+import type { DocumentKind, ProjectRow, SpecificationRow } from "../../generated/bindings";
 import { type CatalogSelection, type TreeNode, visibleRows } from "./treeModel";
 
 interface CatalogTreeProps {
@@ -33,14 +33,49 @@ function selectionOf(node: TreeNode): CatalogSelection | null {
       return { kind: "project", id: node.row.project.id };
     case "specification":
       return { kind: "specification", id: node.row.specification.id };
+    case "document":
+      return {
+        kind: "document",
+        specificationId: node.row.specificationId,
+        path: node.row.document.relative_path,
+      };
     default:
       return null;
   }
 }
 
+function selectionKey(selection: CatalogSelection): string {
+  return selection.kind === "document"
+    ? `document:${selection.specificationId}:${selection.path}`
+    : `${selection.kind}:${selection.id}`;
+}
+
 function isSelected(node: TreeNode, selection: CatalogSelection | null): boolean {
   const own = selectionOf(node);
-  return own !== null && selection !== null && own.kind === selection.kind && own.id === selection.id;
+  return own !== null && selection !== null && selectionKey(own) === selectionKey(selection);
+}
+
+/** Document icons by kind, as the native document rows (secondary colour). */
+const documentIcons: Readonly<Record<DocumentKind, IconName>> = {
+  Markdown: "document",
+  Image: "image",
+  Unsupported: "unsupported",
+  SourceText: "sourceText",
+};
+
+/** A file size for the document tooltip. */
+function formatSize(bytes: number): string {
+  if (bytes < 1024) {
+    return `${String(bytes)} bytes`;
+  }
+  const units = ["KB", "MB", "GB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit] ?? "GB"}`;
 }
 
 /**
@@ -296,6 +331,29 @@ export function CatalogTree({
               {menu(node, specification.title, specificationActions(specification))}
             </div>
             {children}
+          </li>
+        );
+      }
+      case "document": {
+        const { document } = node.row;
+        const twoLine = document.title !== document.relative_path;
+        return (
+          <li key={node.id} {...common} aria-label={document.title}>
+            <div
+              className={rowClass("document")}
+              data-two-line={twoLine}
+              title={`${document.relative_path} · ${formatSize(document.size)}`}
+              onClick={select}
+            >
+              <span className="tree-disclosure" aria-hidden="true" />
+              <span className="tree-icon" aria-hidden="true">
+                <Icon name={documentIcons[document.kind]} size={14} />
+              </span>
+              <span className="tree-label-stack">
+                <span className="tree-label">{document.title}</span>
+                {twoLine && <span className="tree-secondary">{document.relative_path}</span>}
+              </span>
+            </div>
           </li>
         );
       }
