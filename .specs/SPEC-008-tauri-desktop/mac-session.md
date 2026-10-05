@@ -46,6 +46,13 @@ Already adapted on Windows, uncompiled (check first):
 - **Trust (T1.21):** the app and test drivers pass `.trusted` to `add_project` at sites marked `// T1.27: ask (D39)`. Replace them with the real prompt below.
 - **Schema 12:** the native app opens and upgrades a schema-11 store (existing projects become trusted). Older builds then refuse the store. Check: `./scripts/test-core.sh -p peer-spec-core storage project_trust`.
 
+- **Codex resolution (T1.25, only type-checked on macOS):** run `./scripts/test-core.sh -p peer-spec-core agent::executable policy provider_cache skills composer`. Confirm on the Mac:
+  - the new order `CODEX_INSTALL_DIR`, `~/.local/bin` (assumed standalone-installer default), the Codex then ChatGPT app bundles, `PATH`, Homebrew (previously `PATH` came first);
+  - `verify_binary` refuses a file without the execute bit, and the new not-found text with install guidance reads well in Swift Settings;
+  - `codex features list` exists in the Mac Codex build (the "update Codex: it cannot load your configuration" diagnosis depends on it);
+  - the macOS-only containment check moved from `verify_binary` to `verify_runtime`: Mac turns, discovery and skills listing still run;
+  - the npm layout is not searched on macOS; decide whether it should be (needs a proven layout in `platform/macos/programs.rs`).
+
 Ready now:
 - Replace FSEvents (`App/FileEventStream.swift`) with the core source: call `Workbench::start_file_events()` after open (needs an FFI method), stop calling `note_file_events`, delete the FSEvents watch set. The desktop host does the same in `crates/peer-spec-desktop/src/state.rs`.
 - Git progress and cancel: show `OperationProgressed` for fetch and switch (no progress for worktree creation), and make fetch/switch/worktree creation cancellable; they no longer stop after 30 s. Cancelled commands report leftover lock files in the error text (D38: no startup lock scan).
