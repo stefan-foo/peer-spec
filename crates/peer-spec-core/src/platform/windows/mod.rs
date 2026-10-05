@@ -33,5 +33,7 @@ pub(crate) use fs::{
 };
 pub(crate) use identity::object_identity;
 pub(crate) use metadata::{file_index, link_count, modified_time, status_changed_time};
-pub(crate) use process::{ProcessTree, exit_signal, unblock_child_exit_signal};
+pub(crate) use process::{
+    ProcessTree, exit_signal, git_install_locations, unblock_child_exit_signal,
+};
 pub(crate) use volume::filesystem_kind;
