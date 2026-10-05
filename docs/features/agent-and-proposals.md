@@ -44,7 +44,9 @@ Discussion composers include a small native **Refine** button for rewriting an u
 
 ## Diagram repair
 
-Hovering or keyboard-focusing a failed Mermaid diagram in a specification document reveals a Fix diagram control in the upper-right corner. Configure its independent model and reasoning in Settings → Diagram repair. Clicking sends the rendering error and verified diagram location to Codex in an inline Agent discussion; any proposed source correction still requires review and acceptance.
+Hovering or keyboard-focusing a failed Mermaid diagram in a specification document reveals a Fix diagram control in the upper-right corner. Configure its independent model and reasoning in Settings → Diagram repair. Clicking sends the rendering error and verified diagram location to Codex in an inline Agent discussion; any proposed source correction still requires review and acceptance. If no repair model is set, an alert asks you to choose one in Settings. A model that is set but unusable (no longer offered, or without the chosen reasoning effort) is not checked in advance: the request goes through the same admission as any other send, is refused with the reason shown in the diagram discussion, and keeps the discussion open.
+
+Run `./scripts/test-core.sh -p peer-spec-core composer` for the core's send rules.
 
 ## Auto-approve agent changes
 
@@ -104,6 +106,10 @@ There is one **Agent mode** selector for the open specification. Activity uses n
 
 Quit and Restart ask the core what is in flight before they do anything. When Codex turns or editing jobs are running or queued, or a Git operation, a source change, a message being sent, a prompt refinement or an unsaved draft exists, a warning lists each kind of work. **Keep working** changes nothing. **Stop sessions and quit** (or **Quit anyway** when no Codex session is involved) stops the running turns, saves drafts, pauses queues instead of cancelling them, waits a few seconds for the stopped turns to settle, closes the data folder so a relaunch can open it at once, and then quits. Paused queues stay paused after the next launch until you press **Resume** in Activity. Stopping a session returns at once; its final state arrives as a normal run update. Run `scripts/test-native-conversations.sh --quit-lifecycle-only` after building for the warning, cancel, confirm, idle, unreadable-status and close checks.
 
+## Blocked decisions
+
+When a suggestion cannot be decided, its disabled Accept, Accept all, Reject and Refresh controls explain why in their tooltips: it was already accepted or rejected, a source change for it is still being applied, a source change needs recovery first, or no current preview exists (refresh the suggestion). The core decides what the displayed evidence permits and still revalidates every decision, so a stale control is refused rather than applied. Accepted and rejected suggestions are collapsed history; they are opened and read only when you expand them, and the reader places only outstanding suggestions. Run `./scripts/test-core.sh -p peer-spec-core presentation` for the rules and `scripts/test-native-proposals.sh` for the controls after building.
+
 ## Sending from the composer
 
 Send posts the draft and acts on it in one core command, so a message is never posted without its action. Retrying a send reuses the same identity, and the core returns the original receipt instead of posting twice. If the outcome of a send is unknown, Peer Spec asks the core whether it recorded the message before offering another send; "nothing was posted" keeps your draft and lets you send again. If the draft changed elsewhere, the current text is sent once under a new identity. The receipt decides what you see:
@@ -113,7 +119,9 @@ Send posts the draft and acts on it in one core command, so a message is never p
 - With a running turn selected, the message steers it and the composer shows the delivery state. When that turn has ended, the message is not posted, your draft is kept and the reason is shown; steering never starts another turn.
 - While a mode change is pending, a first editing request is refused and the draft is kept; Ask stays available.
 
-The model and effort are the chat's own choice; the core adds the Settings defaults and, for Single worker jobs, the specification's worker override when it dispatches the job, so an unavailable worker model fails that job rather than disabling Send. The composer's **Continue conversation** button, which asks Codex about an already posted comment, still sends that comment's own action. Run `scripts/test-native-conversations.sh --agent-send-only` and `scripts/test-native-proposals.sh --sequential-run-now-only` after building.
+A new chat shows the same notices before its first post. The core answers for the unposted chat from its draft, so the **Submit work** label, the queue help ("Queue this chat for the specification's worker") and the pending-mode and provider notices appear as soon as the composer opens, not after the first message. Models discovered in Settings count: when the provider is usable but no model list is known yet, the composer does not hold Send back and the model is checked when you send. Reading the answer never starts Codex.
+
+The model and effort are the chat's own choice; the core adds the Settings defaults and, for Single worker jobs, the specification's worker override when it dispatches the job, so an unavailable worker model fails that job rather than disabling Send. The composer's **Continue conversation** button, which asks Codex about an already posted comment, still sends that comment's own action. Run `./scripts/test-core.sh -p peer-spec-core composer` for the core's rules, including a new chat's answer and Settings-only discovery, and Run `scripts/test-native-conversations.sh --agent-send-only` and `scripts/test-native-proposals.sh --sequential-run-now-only` after building.
 
 ## Recovery blockers
 

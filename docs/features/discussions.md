@@ -16,7 +16,7 @@ Discussions → Resolve all resolves the current specification's Global or Inlin
 
 ## Discussions pane
 
-Discussions slide in and out from the right within the main content area, with a compact selectable list on the left and the full discussion on the right. Escape or the Discussions toolbar button returns to the reader; there is no close button. The toolbar places Discussions beside Notifications on the left, with Open in and Read/Source on the right. New global discussion stays above the list in either scope. Transitions respect Reduce Motion. Inline discussions have an explicit Show in document action. Open in window remains a secondary menu action.
+Discussions slide in and out from the right within the main content area, with a compact selectable list on the left and the full discussion on the right. Escape or the Discussions toolbar button returns to the reader; there is no close button. The toolbar places Discussions beside Notifications on the left, with Open in and Read/Source on the right. New global discussion stays above the list in either scope. Transitions respect Reduce Motion. Inline discussions have an explicit Show in document action. Open in window remains a secondary menu action. The core decides the list's order (newest activity first, new unposted composers above), the status filter and which discussions are unread, so every view of a specification agrees. The list shows a page at a time; **More discussions** loads the next page without moving the selection, and posting keeps the newest page visible. Run `./scripts/test-core.sh -p peer-spec-core --test discussion_rules` for the rules and `scripts/test-native-conversations.sh --discussion-ordering-only` after building for ordering and paging.
 
 ## Inline anchor relocation
 
