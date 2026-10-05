@@ -1,6 +1,6 @@
 # Main window: observed reference (screenshot from the user, 2026-10-05)
 
-Source: a light-mode capture of the native macOS app. The user calls this the target look (D36). It shows real chrome, so where it differs from the code-derived estimates in `app-shell.md`, `projects.md`, `reader.md` and `conversations-review.md`, follow the screenshot. Pixel values below are estimates from the image (about 1332 px wide), not measured.
+Source: a light-mode capture of the native macOS app. It is the starting point and the quality bar (D36), not a fixed design: the user wants it improved wherever there is room, for example clearer hierarchy, better use of space, or smoother flows. It shows real chrome, so where it differs from the code-derived estimates in `app-shell.md`, `projects.md`, `reader.md` and `conversations-review.md`, the screenshot is the better record of what exists today. Record each deliberate improvement in `desktop/DESIGN.md` with its reason. Pixel values below are estimates from the image (about 1332 px wide), not measured.
 
 ## Overall
 
