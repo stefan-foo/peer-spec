@@ -259,7 +259,14 @@
 
 ### T1.4 Canonical specification paths
 
-- [ ] Implemented
+- [x] Implemented
+- Status 2026-10-05 (`6be34e3`, merged in `e02d2e9`):
+  - **The type:** `SpecPath` (`spec_path.rs`) replaces the separate canonicalizers. A backslash in a name is refused on every OS, and `files` is the only OS boundary.
+  - **Matching:** nested-specification checks compare path components. Link and image matching follows `platform::name_case` of the specification root; an exact match always wins.
+  - **Formats:** no DTO or schema change (D28 intact). Canonical macOS values are unchanged. Non-canonical spellings such as `a//b` and a trailing `/` are normalized; a root stored that way gets its specifications' `relative_path` rewritten on the next scan.
+  - **macOS behaviour change, follow up in T1.13:** a file name containing a backslash now fails the inventory with an error naming the entry, where it used to work. Discovery and branch preview skip such a folder.
+  - **Windows results:** core library 459 passed, 0 failed, 57 ignored; all integration targets pass. The macOS type-check is clean.
+  - **Open:** macOS tests (`./scripts/test-core.sh -p peer-spec-core spec_path reader repository catalog creation watch references`) and Linux. Per-folder case rules and inventory collision detection (SCN-218) remain with T1.8.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -274,7 +281,16 @@
 
 ### T1.5 Path normalization at OS, Git and provider boundaries
 
-- [ ] Implemented
+- [x] Implemented
+- Status 2026-10-05 (`6be34e3`, merged in `e02d2e9`):
+  - **Normalization:** `platform::canonicalize` strips `\?\` and `\?\UNC\` except where the plain spelling is not equivalent. It is used at every canonicalize site. `platform::reported_path` reads Git's printed paths.
+  - **Git:** worktrees are matched by canonical location and identity (SCN-229 test). The `ls-tree` pathspec uses `/` with `--literal-pathspecs`.
+  - **Provider paths:** cwd, `runtimeWorkspaceRoots` and permission-profile paths are built from canonical paths.
+  - **Test fixtures:** `tests/agent_runs.rs` keeps its data directory in `%TEMP%`. The `tests/references.rs` workbench now drops before cleanup and never panics in `Drop`.
+  - **Open:**
+    - Codex accepting the normalized permission paths, which needs the P2 host;
+    - the meaning of the `/` read root on Windows (T1.23);
+    - citing Windows drive paths, which the citation grammar refuses (gated).
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
