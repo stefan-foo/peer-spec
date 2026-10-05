@@ -2,7 +2,6 @@
 //! are unchanged, and discovery uses the turn's integration switches. A disposable JSONL provider
 //! records every process start and request; no model service is contacted.
 use super::*;
-use std::os::unix::fs::PermissionsExt;
 
 const PROVIDER: &str = r#"#!/usr/bin/python3
 import json, os, sys
@@ -63,7 +62,7 @@ impl Fixture {
         let script = PROVIDER.replace("LOG", &serde_json::to_string(&self.log).unwrap())
             + &format!("# {marker}\n");
         std::fs::write(&self.executable, script).unwrap();
-        std::fs::set_permissions(&self.executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        crate::platform::fixtures::make_executable(&self.executable);
     }
     fn configuration(&self) -> AgentConfiguration {
         AgentConfiguration {
@@ -97,6 +96,7 @@ impl Drop for Fixture {
     }
 }
 
+#[cfg_attr(not(unix), ignore = "provider profile is macOS-only (T1.23)")]
 #[test]
 fn discovery_runs_once_for_consecutive_turns_with_the_turn_integration_switches() {
     let fixture = Fixture::new();
@@ -163,6 +163,7 @@ fn discovery_runs_once_for_consecutive_turns_with_the_turn_integration_switches(
     assert_eq!(fixture.calls("request model/list").len(), 3);
 }
 
+#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn compatibility_checks_run_once_while_executable_and_configuration_are_unchanged() {
     let fixture = Fixture::new();

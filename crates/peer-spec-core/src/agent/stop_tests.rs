@@ -4,7 +4,6 @@
 use super::*;
 use crate::agent::{AgentConfiguration, policy, prompt_protocol, transport::Transport};
 use crate::review::test_support::ProposalFixture;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// A provider that answers every request except `stall`, which it never answers. `schema` stalls
@@ -30,7 +29,7 @@ for line in sys.stdin:
 "#
     .replace("STALL", &serde_json::to_string(stall).unwrap());
     std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    crate::platform::fixtures::make_executable(&path);
     path
 }
 
@@ -86,6 +85,7 @@ fn assert_stop_observed(
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn durable_stop_is_observed_during_every_setup_phase_within_one_second() {
     let fixture = ProposalFixture::new();
