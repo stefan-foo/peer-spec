@@ -27,6 +27,12 @@
   user-select: none;
 }
 
+.ps-list-divider {
+  height: 1px;
+  margin: var(--space-2) var(--space-3-5);
+  background: var(--color-separator);
+}
+
 .ps-list-row:hover:not([data-selected="true"]) {
   background: var(--color-borderless-hover);
 }
@@ -83,6 +89,11 @@
 }
 
 @media (forced-colors: active) {
+  .ps-list-divider {
+    background: GrayText;
+    forced-color-adjust: none;
+  }
+
   .ps-list-row[data-selected="true"],
   .ps-list:focus .ps-list-row[data-selected="true"] {
     color: HighlightText;
