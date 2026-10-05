@@ -265,6 +265,35 @@ fn the_environment_is_an_allowlist_with_fixed_prompt_pager_and_locale() {
 }
 
 #[test]
+fn authentication_variables_reach_user_commands_but_not_inspection() {
+    let ambient = [
+        ("GIT_SSH_COMMAND", "ssh -i key"),
+        ("GIT_SSH", "plink"),
+        ("GIT_SSH_VARIANT", "plink"),
+        ("GIT_ASKPASS", "askpass"),
+        ("SSH_ASKPASS", "ssh-askpass"),
+        ("SSH_ASKPASS_REQUIRE", "force"),
+        ("GIT_HTTP_PROXY_AUTHMETHOD", "basic"),
+        ("GIT_DIR", "/elsewhere"),
+    ];
+    let user = environment(&Invocation::default(), GitAccess::UserCommand, &ambient);
+    for (name, value) in &ambient[..7] {
+        assert!(
+            user.contains(&((*name).to_owned(), (*value).to_owned())),
+            "{name}"
+        );
+    }
+    assert!(!user.iter().any(|(name, _)| name == "GIT_DIR"));
+    let inspection = environment(&Invocation::default(), GitAccess::Inspection, &ambient);
+    assert!(
+        inspection
+            .iter()
+            .all(|(name, _)| !ambient.iter().any(|(ambient, _)| name == ambient)),
+        "{inspection:?}"
+    );
+}
+
+#[test]
 fn fetch_names_one_remote_and_pins_upload_pack() {
     assert_eq!(
         fetch_arguments("origin").unwrap(),
