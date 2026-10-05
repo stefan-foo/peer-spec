@@ -189,6 +189,15 @@ export type DocumentEntry = {
 	size: number,
 };
 
+/**
+ *  The documents of a specification and a warning naming each entry that was skipped.
+ *  Additive: the desktop interface reads it (`document_inventory`); the FFI does not carry it yet.
+ */
+export type DocumentInventory = {
+	entries: DocumentEntry[],
+	warnings: string[],
+};
+
 /**  Supported presentation kinds; unsupported files remain explicit inventory entries. */
 export type DocumentKind = "Markdown" | "Image" | "Unsupported" | "SourceText";
 

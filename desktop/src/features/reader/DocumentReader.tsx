@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { entityKeys } from "../../app/entityCache";
+import { useWorkbenchData } from "../../app/workbenchData";
 import { InlineNotice } from "../../components";
 import type { DocumentEntry, DocumentSnapshot, SpecificationRow } from "../../generated/bindings";
 import { describeImage, listDocuments, readDocument } from "../../ipc/documents";
@@ -15,6 +17,18 @@ type Opened =
   | { kind: "text"; snapshot: DocumentSnapshot }
   | { kind: "image"; markup: string }
   | { kind: "failed"; message: string };
+
+/** Whether two readings of one document show the same thing. */
+function sameReading(shown: Opened, read: Opened): boolean {
+  switch (shown.kind) {
+    case "text":
+      return read.kind === "text" && read.snapshot.revision === shown.snapshot.revision;
+    case "image":
+      return read.kind === "image" && read.markup === shown.markup;
+    case "failed":
+      return read.kind === "failed" && read.message === shown.message;
+  }
+}
 
 /**
  * The reader of one document (SPEC-008 T2.4, T2.9): the document selected in the sidebar, in the
@@ -43,14 +57,34 @@ export function DocumentReader({
   const revealSerial = useRef(0);
   const [readTarget, setReadTarget] = useState<FindTarget | null>(null);
   const [sourceTarget, setSourceTarget] = useState<FindTarget | null>(null);
+  const { cache } = useWorkbenchData();
+  // The document is read again when it may have changed: a `DocumentChanged` notice for it, a scan
+  // after a change on disk (`CatalogChanged`), missed notices (`Resync`) or a manual refresh.
+  const [reloads, setReloads] = useState(0);
+  useEffect(() => {
+    const reload = () => {
+      setReloads((count) => count + 1);
+    };
+    const unsubscribeCatalog = cache.subscribe(entityKeys.catalog, reload);
+    const unsubscribeDocument = cache.subscribe(entityKeys.document(specification.id, path), reload);
+    return () => {
+      unsubscribeCatalog();
+      unsubscribeDocument();
+    };
+  }, [cache, specification.id, path]);
 
   useEffect(() => {
     if (document.kind === "Unsupported") {
       return;
     }
     let current = true;
+    // An unchanged reading keeps the shown one, so the view is not rendered again; a changed one
+    // of the same document keeps its reading position (`ContentSurface`, `SourceView`).
     const settle = (result: Opened) => {
-      if (current) setOpened({ path, result });
+      if (!current) return;
+      setOpened((shown) =>
+        shown?.path === path && sameReading(shown.result, result) ? shown : { path, result },
+      );
     };
     const failed = (error: unknown) => {
       settle({ kind: "failed", message: describeFailure(error) });
@@ -63,14 +97,17 @@ export function DocumentReader({
         });
       }, failed);
     } else {
+      const token = cache.requestToken();
       readDocument(specification.id, path).then((snapshot) => {
+        // Cached by revision so that a `DocumentChanged` notice for another revision reaches it.
+        cache.store(entityKeys.document(specification.id, path), snapshot, snapshot.revision, token);
         settle({ kind: "text", snapshot });
       }, failed);
     }
     return () => {
       current = false;
     };
-  }, [specification.id, path, document.kind, document.title]);
+  }, [cache, specification.id, path, document.kind, document.title, reloads]);
 
   // A link to a document: confirm the path against the core's inventory, then open it and, for a
   // heading link, scroll to the heading once it is shown.
