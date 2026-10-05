@@ -1,6 +1,6 @@
 //! Application windows and their labels. Capabilities (`capabilities/main.json`) grant commands
 //! by label, so every application window is created here with a label they name: the main window
-//! and detached discussion windows (`discussion-<id>`, T2.7). The content frame
+//! and detached discussion windows (`discussion-<id>`, T3.1). The content frame
 //! ([`crate::content`]) is not a window and is never named.
 //!
 //! Application windows show the packaged interface only: navigation away from the application
@@ -11,12 +11,18 @@
 //! (`capabilities/window-chrome-windows.json` grants exactly the window commands they need); on
 //! macOS the title bar is transparent over the interface and the traffic lights stay native
 //! (`window-chrome-macos.json`); Linux keeps the desktop environment's decorations. The interface
-//! mirrors this choice in `desktop/src/app/windowChrome.ts`.
+//! mirrors this choice in `desktop/src/app/windowChrome.ts`. A detached discussion window keeps the
+//! system title bar on every OS, like the native app's discussion window: it shows the discussion's
+//! title, has no toolbar to draw and needs no window command beyond closing itself and setting its
+//! title (`capabilities/window-discussion.json`).
+//!
+//! The main window is the application window: when it is destroyed the application exits, and
+//! with it every detached discussion window ([`exit_with_main_window`]).
 
 use tauri::webview::NewWindowResponse;
 use tauri::{
     App, AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, Url, WebviewUrl,
-    WebviewWindowBuilder,
+    WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
 use crate::state::LaunchedWorkbench;
@@ -25,12 +31,24 @@ use crate::window_state::{self, Area, WindowStateTracker};
 /// Label of the main window.
 pub(crate) const MAIN: &str = "main";
 
+/// Label prefix of detached discussion windows; `capabilities/main.json` names `discussion-*`.
+const DISCUSSION_PREFIX: &str = "discussion-";
+
+/// The query parameter of a detached discussion window's address that carries the discussion's id.
+/// The interface reads it at startup (`desktop/src/app/windowRoute.ts`); change both together.
+const DISCUSSION_QUERY: &str = "discussion";
+
+/// The size a detached discussion window opens at, as in the native app (680x700 points).
+const DISCUSSION_SIZE: (f64, f64) = (680.0, 700.0);
+
+/// The smallest a detached discussion window can be: room for the thread's header actions and a
+/// few lines of transcript.
+const DISCUSSION_MINIMUM_SIZE: (f64, f64) = (420.0, 320.0);
+
 /// Creates the main window showing the packaged interface, at the geometry the data directory
 /// remembers ([`window_state`]).
 pub(crate) fn create_main(app: &App) -> tauri::Result<()> {
-    let development_server = tauri::is_dev()
-        .then(|| app.config().build.dev_url.clone())
-        .flatten();
+    let development_server = development_server(app);
     let saved = app
         .state::<LaunchedWorkbench>()
         .opened_data_directory()
@@ -74,12 +92,23 @@ pub(crate) fn create_main(app: &App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The development server that replaces the packaged interface in development builds.
+fn development_server<M: Manager<R>, R: Runtime>(manager: &M) -> Option<Url> {
+    tauri::is_dev()
+        .then(|| manager.config().build.dev_url.clone())
+        .flatten()
+}
+
 /// Brings the main window to the front, restoring it when it is minimized. A second launch for the
 /// same data directory ends in this call (D25).
 pub(crate) fn focus_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window(MAIN) else {
         return Ok(());
     };
+    bring_forward(&window)
+}
+
+fn bring_forward<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
     if window.is_minimized()? {
         window.unminimize()?;
     }
@@ -90,7 +119,60 @@ pub(crate) fn focus_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 /// Whether `label` names an application window (the main window or a detached discussion window,
 /// `discussion-<id>`): the windows that show the content surface and may load its protocols.
 pub(crate) fn is_application_window(label: &str) -> bool {
-    label == MAIN || label.starts_with("discussion-")
+    label == MAIN || label.starts_with(DISCUSSION_PREFIX)
+}
+
+/// The label of the detached window of discussion `conversation_id`. Conversation ids are UUIDs,
+/// which a label may contain, so one discussion has one label and so one window.
+fn discussion_label(conversation_id: &str) -> String {
+    format!("{DISCUSSION_PREFIX}{conversation_id}")
+}
+
+/// Opens the detached window of a discussion, or brings its window forward when it is already
+/// open. The window loads the same packaged interface as the main window; the interface reads the
+/// discussion's id from the address ([`DISCUSSION_QUERY`]) and shows that discussion's page.
+/// `title` is the window's title until the interface sets the discussion's current one.
+pub(crate) fn open_discussion<R: Runtime>(
+    app: &AppHandle<R>,
+    conversation_id: &str,
+    title: &str,
+) -> tauri::Result<()> {
+    let label = discussion_label(conversation_id);
+    if let Some(window) = app.get_webview_window(&label) {
+        return bring_forward(&window);
+    }
+    let development_server = development_server(app);
+    let address = format!("index.html?{DISCUSSION_QUERY}={conversation_id}");
+    let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(address.into()))
+        .title(if title.trim().is_empty() {
+            "Untitled discussion"
+        } else {
+            title
+        })
+        .inner_size(DISCUSSION_SIZE.0, DISCUSSION_SIZE.1)
+        .min_inner_size(DISCUSSION_MINIMUM_SIZE.0, DISCUSSION_MINIMUM_SIZE.1)
+        .center()
+        .on_navigation(move |url| is_application_origin(url, development_server.as_ref()))
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        // As for the main window: the content frame must receive no script but its own.
+        .disable_drag_drop_handler()
+        .build();
+    match built {
+        Ok(_) => Ok(()),
+        // A second request for the same discussion can arrive while the first window is created.
+        Err(error) => match app.get_webview_window(&label) {
+            Some(window) => bring_forward(&window),
+            None => Err(error),
+        },
+    }
+}
+
+/// Ends the application when its main window is destroyed, so that no detached discussion window
+/// keeps the process running without it.
+pub(crate) fn exit_with_main_window<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
+    if window.label() == MAIN && matches!(event, WindowEvent::Destroyed) {
+        window.app_handle().exit(0);
+    }
 }
 
 /// Windows: no system title bar; the interface draws the toolbar and caption buttons, and the
@@ -139,7 +221,8 @@ mod tests {
         Url::parse(text).expect("test URL is valid")
     }
 
-    /// The permissions a capability file grants and the windows it names.
+    /// The permissions a capability file grants, the windows it names and the platforms it is
+    /// limited to (none when it applies to every platform).
     fn capability(json: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
         let capability: serde_json::Value =
             serde_json::from_str(json).expect("the capability is JSON");
@@ -151,11 +234,12 @@ mod tests {
                 .map(|value| value.as_str().expect("a string").to_owned())
                 .collect()
         };
-        (
-            strings("permissions"),
-            strings("windows"),
-            strings("platforms"),
-        )
+        let platforms = if capability["platforms"].is_null() {
+            Vec::new()
+        } else {
+            strings("platforms")
+        };
+        (strings("permissions"), strings("windows"), platforms)
     }
 
     /// The drawn title bar gets exactly the window commands it uses, on its own platform and for
@@ -189,6 +273,32 @@ mod tests {
         );
         assert_eq!(macos_windows, [MAIN]);
         assert_eq!(macos_platforms, ["macOS"]);
+    }
+
+    /// A detached discussion window has the system title bar, so it gets only the two window
+    /// commands it uses itself (set its title, close itself), and the menu events the main window
+    /// listens to; its labels are exactly those the application capability names.
+    #[test]
+    fn discussion_windows_get_only_their_own_window_commands() {
+        let (permissions, windows, platforms) =
+            capability(include_str!("../capabilities/window-discussion.json"));
+        assert_eq!(
+            permissions,
+            ["core:window:allow-set-title", "core:window:allow-close"]
+        );
+        assert_eq!(windows, ["discussion-*"]);
+        assert!(platforms.is_empty());
+
+        let (_, application_windows, _) = capability(include_str!("../capabilities/main.json"));
+        assert_eq!(application_windows, [MAIN, "discussion-*"]);
+        let (_, listening_windows, _) =
+            capability(include_str!("../capabilities/app-commands.json"));
+        assert_eq!(listening_windows, [MAIN, "discussion-*"]);
+
+        let label = discussion_label("0b9e9f0e-2a39-4f43-8d52-3f1d4f7f2c11");
+        assert_eq!(label, "discussion-0b9e9f0e-2a39-4f43-8d52-3f1d4f7f2c11");
+        assert!(is_application_window(&label));
+        assert!(!is_application_window("discussionless"));
     }
 
     #[test]

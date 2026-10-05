@@ -53,6 +53,7 @@
     "allow-correct-message",
     "allow-export-discussion",
     "allow-preview-discussion-deletion",
-    "allow-delete-discussion"
+    "allow-delete-discussion",
+    "allow-open-discussion-window"
   ]
 }
