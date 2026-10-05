@@ -13,7 +13,7 @@ use serde::Serialize;
 compile_error!("peer-spec-desktop supports Windows, Linux and macOS only");
 
 /// The web engine this build runs, for About and diagnostics (D31).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
 pub struct WebEngineInfo {
     /// `Chromium (CEF)`, or `WebKit` on macOS.
     pub name: String,
@@ -52,12 +52,27 @@ pub(crate) fn cef_cache_directory(data_directory: &Path) -> PathBuf {
     data_directory.join("webview").join("cef")
 }
 
-/// Runtime attributes for Windows and Linux: CEF with its profile under `data_directory`. When
+/// Chromium switches that keep browser extensions out of the application: no installed,
+/// external (machine- or policy-registered, for example a PDF reader's Chrome extension) or
+/// component extension with a background page loads, so no extension code runs beside the
+/// interface or reads its pages.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+const NO_BROWSER_EXTENSIONS: &[&str] = &[
+    "--disable-extensions",
+    "--disable-component-extensions-with-background-pages",
+];
+
+/// Runtime attributes for Windows and Linux: CEF with its profile under `data_directory`, and no
+/// browser extensions ([`NO_BROWSER_EXTENSIONS`]). When
 /// the data directory is unknown (the workbench was refused without an explicit directory), CEF
 /// keeps its own default profile location.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) fn runtime(data_directory: Option<&Path>) -> tauri_runtime_cef::Cef {
-    let cef = tauri_runtime_cef::Cef::default();
+    let cef = tauri_runtime_cef::Cef::default().command_line_args(
+        NO_BROWSER_EXTENSIONS
+            .iter()
+            .map(|switch| (*switch, None::<&str>)),
+    );
     match data_directory {
         Some(directory) => cef.root_cache_path(cef_cache_directory(directory)),
         None => cef,

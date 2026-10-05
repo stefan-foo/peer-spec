@@ -1,0 +1,335 @@
+import { type FocusEvent, type KeyboardEvent, type MouseEvent, useMemo, useRef, useState } from "react";
+
+import type { ProjectRow, SpecificationRow } from "../../generated/bindings";
+import { ActionMenu, type MenuAction } from "./ActionMenu";
+import {
+  DisclosureIcon,
+  DocumentIcon,
+  EllipsisIcon,
+  FolderIcon,
+  InfoIcon,
+  UnavailableDocumentIcon,
+} from "./icons";
+import { type CatalogSelection, type TreeNode, visibleRows } from "./treeModel";
+
+interface CatalogTreeProps {
+  nodes: readonly TreeNode[];
+  selection: CatalogSelection | null;
+  onSelect: (selection: CatalogSelection) => void;
+  /** Whether a project or specification row is expanded; sections are always expanded. */
+  isExpanded: (node: TreeNode) => boolean;
+  /** Expands or collapses a row; ignored for rows that cannot collapse (sections, searching). */
+  onExpandedChange: (node: TreeNode, expanded: boolean) => void;
+  onShowAll: (projectId: string, all: boolean) => void;
+  projectActions: (project: ProjectRow) => MenuAction[];
+  specificationActions: (specification: SpecificationRow) => MenuAction[];
+  /** Projects with a refresh or close in progress. */
+  busyProjects: ReadonlySet<string>;
+}
+
+function selectionOf(node: TreeNode): CatalogSelection | null {
+  switch (node.row.kind) {
+    case "project":
+      return { kind: "project", id: node.row.project.id };
+    case "specification":
+      return { kind: "specification", id: node.row.specification.id };
+    default:
+      return null;
+  }
+}
+
+function isSelected(node: TreeNode, selection: CatalogSelection | null): boolean {
+  const own = selectionOf(node);
+  return own !== null && selection !== null && own.kind === selection.kind && own.id === selection.id;
+}
+
+/**
+ * The project tree (tree view pattern), following the native source-list outline: one tab stop,
+ * Up and Down move between visible rows, Right and Left expand, collapse or move to the parent,
+ * Return or Space selects, and the context-menu key, Shift+F10 or a right click open a row's
+ * actions. Rows render only what the core returned.
+ */
+export function CatalogTree({
+  nodes,
+  selection,
+  onSelect,
+  isExpanded,
+  onExpandedChange,
+  onShowAll,
+  projectActions,
+  specificationActions,
+  busyProjects,
+}: CatalogTreeProps) {
+  const rows = useMemo(() => visibleRows(nodes, isExpanded), [nodes, isExpanded]);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const rowRefs = useRef(new Map<string, HTMLElement>());
+
+  // The tab stop: the focused row while it is visible, else the selected row, else the first.
+  const tabStop =
+    rows.find((row) => row.node.id === focusedId)?.node.id ??
+    rows.find((row) => isSelected(row.node, selection))?.node.id ??
+    rows[0]?.node.id;
+
+  const focusRow = (id: string | undefined) => {
+    if (id !== undefined) {
+      setFocusedId(id);
+      rowRefs.current.get(id)?.focus();
+    }
+  };
+
+  const hasMenu = (node: TreeNode) => node.row.kind === "project" || node.row.kind === "specification";
+  const canExpand = (node: TreeNode) => node.children.length > 0 || node.row.kind === "project";
+
+  const activate = (node: TreeNode) => {
+    switch (node.row.kind) {
+      case "show_more":
+        onShowAll(node.row.projectId, true);
+        return;
+      case "show_less":
+        onShowAll(node.row.projectId, false);
+        return;
+      default: {
+        const own = selectionOf(node);
+        if (own !== null) {
+          onSelect(own);
+        }
+      }
+    }
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    const index = rows.findIndex((row) => row.node.id === (focusedId ?? tabStop));
+    const current = rows[index];
+    if (current === undefined) {
+      return;
+    }
+    const expanded = canExpand(current.node) && isExpanded(current.node);
+    switch (event.key) {
+      case "ArrowDown":
+        focusRow(rows[index + 1]?.node.id);
+        break;
+      case "ArrowUp":
+        focusRow(rows[index - 1]?.node.id);
+        break;
+      case "Home":
+        focusRow(rows[0]?.node.id);
+        break;
+      case "End":
+        focusRow(rows.at(-1)?.node.id);
+        break;
+      case "ArrowRight":
+        if (canExpand(current.node) && !expanded) {
+          onExpandedChange(current.node, true);
+        } else if (expanded) {
+          focusRow(current.node.children[0]?.id);
+        }
+        break;
+      case "ArrowLeft":
+        if (expanded) {
+          onExpandedChange(current.node, false);
+        } else {
+          focusRow(current.parentId ?? undefined);
+        }
+        break;
+      case "Enter":
+      case " ":
+        activate(current.node);
+        break;
+      case "ContextMenu":
+      case "F10":
+        if (event.key === "F10" && !event.shiftKey) {
+          return;
+        }
+        if (hasMenu(current.node)) {
+          setMenuFor(current.node.id);
+        }
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+  };
+
+  const openMenu = (node: TreeNode) => (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    focusRow(node.id);
+    setMenuFor(node.id);
+  };
+
+  const menu = (node: TreeNode, label: string, actions: MenuAction[]) => (
+    <ActionMenu
+      label={`Actions for ${label}`}
+      icon={<EllipsisIcon />}
+      actions={actions}
+      open={menuFor === node.id}
+      onOpenChange={(open) => {
+        setMenuFor(open ? node.id : null);
+      }}
+      excludeFromTabOrder
+    />
+  );
+
+  const renderNode = (node: TreeNode, level: number) => {
+    const expandable = canExpand(node);
+    const expanded = expandable && isExpanded(node);
+    const selected = isSelected(node, selection);
+    const common = {
+      role: "treeitem",
+      "aria-level": level,
+      "aria-expanded": expandable ? expanded : undefined,
+      "aria-selected": selectionOf(node) === null ? undefined : selected,
+      tabIndex: node.id === tabStop ? 0 : -1,
+      ref: (element: HTMLLIElement | null) => {
+        if (element === null) {
+          rowRefs.current.delete(node.id);
+        } else {
+          rowRefs.current.set(node.id, element);
+        }
+      },
+      onFocus: (event: FocusEvent) => {
+        if (event.target === event.currentTarget) {
+          setFocusedId(node.id);
+        }
+      },
+    } as const;
+    const disclosure = expandable ? (
+      <span
+        className="tree-disclosure"
+        aria-hidden="true"
+        onClick={(event) => {
+          event.stopPropagation();
+          onExpandedChange(node, !expanded);
+        }}
+      >
+        <DisclosureIcon expanded={expanded} />
+      </span>
+    ) : (
+      <span className="tree-disclosure" aria-hidden="true" />
+    );
+    const children =
+      expanded && node.children.length > 0 ? (
+        <ul role="group">{node.children.map((child) => renderNode(child, level + 1))}</ul>
+      ) : null;
+    const rowClass = (kind: string) =>
+      ["tree-row", `tree-row-${kind}`, selected ? "tree-row-selected" : ""].join(" ");
+    const select = () => {
+      focusRow(node.id);
+      activate(node);
+    };
+
+    switch (node.row.kind) {
+      case "project": {
+        const project = node.row.project;
+        const busy = busyProjects.has(project.id);
+        return (
+          <li
+            key={node.id}
+            {...common}
+            aria-label={project.label}
+            aria-busy={busy}
+            onContextMenu={openMenu(node)}
+          >
+            <div
+              className={rowClass("project")}
+              onClick={select}
+              onDoubleClick={() => {
+                onExpandedChange(node, !expanded);
+              }}
+            >
+              {disclosure}
+              <span className="tree-icon" aria-hidden="true">
+                <FolderIcon />
+              </span>
+              <span className="tree-label">{project.label}</span>
+              {busy && (
+                <span className="tree-progress" role="status" aria-label={`Working on ${project.label}`}>
+                  <span className="tree-spinner" aria-hidden="true" />
+                </span>
+              )}
+              {menu(node, project.label, projectActions(project))}
+            </div>
+            {children}
+          </li>
+        );
+      }
+      case "section":
+        return (
+          <li key={node.id} {...common} aria-label={node.row.title}>
+            <div className={rowClass("section")}>
+              <span className="tree-label">{node.row.title}</span>
+            </div>
+            {children}
+          </li>
+        );
+      case "specification": {
+        const specification = node.row.specification;
+        const name = specification.available ? specification.title : `${specification.title}, unavailable`;
+        return (
+          <li key={node.id} {...common} aria-label={name} onContextMenu={openMenu(node)}>
+            <div
+              className={rowClass("specification")}
+              data-available={specification.available}
+              data-two-line={specification.relative_path !== ""}
+              title={specification.available ? specification.path : `Unavailable: ${specification.path}`}
+              onClick={select}
+            >
+              {disclosure}
+              <span className="tree-icon" aria-hidden="true">
+                {specification.available ? <DocumentIcon /> : <UnavailableDocumentIcon />}
+              </span>
+              <span className="tree-label-stack">
+                <span className="tree-label">{specification.title}</span>
+                {specification.relative_path !== "" && (
+                  <span className="tree-secondary">{specification.relative_path}</span>
+                )}
+              </span>
+              {menu(node, specification.title, specificationActions(specification))}
+            </div>
+            {children}
+          </li>
+        );
+      }
+      case "show_more":
+      case "show_less": {
+        const label = node.row.kind === "show_more" ? "Show more" : "Show less";
+        return (
+          <li key={node.id} {...common} aria-label={label}>
+            <div className={rowClass("more")} onClick={select}>
+              <span className="tree-disclosure" aria-hidden="true" />
+              <span className="tree-link">{label}</span>
+            </div>
+          </li>
+        );
+      }
+      case "notice":
+        return (
+          <li key={node.id} {...common} aria-label={node.row.message}>
+            <div className={rowClass("notice")} title={node.row.message}>
+              <span className="tree-disclosure" aria-hidden="true" />
+              <span className="tree-icon" aria-hidden="true">
+                <InfoIcon />
+              </span>
+              <span className="tree-label">{node.row.message}</span>
+            </div>
+          </li>
+        );
+    }
+  };
+
+  return (
+    <ul
+      className="catalog-tree"
+      role="tree"
+      aria-label="Projects and specifications"
+      onKeyDown={onKeyDown}
+      onContextMenu={(event) => {
+        // The browser's own context menu has nothing for these rows.
+        event.preventDefault();
+      }}
+    >
+      {nodes.map((node) => renderNode(node, 1))}
+    </ul>
+  );
+}
