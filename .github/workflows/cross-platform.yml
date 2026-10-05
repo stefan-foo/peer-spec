@@ -71,7 +71,14 @@ jobs:
 
       # T1.3: hashes, option-list consistency with scripts/compile-sqlite.sh, digest vectors.
       - name: Reviewed SQLite tool self-tests
-        run: cargo test --locked --manifest-path tools/sqlite-build/Cargo.toml
+        run: |
+          cargo clippy --locked --all-targets --manifest-path tools/sqlite-build/Cargo.toml -- -D warnings
+          cargo test --locked --manifest-path tools/sqlite-build/Cargo.toml
+
+      # Blocking: the real gcc build path, not only verification. Windows MSVC builds in the core
+      # job, which stays non-blocking until T1.28.
+      - name: Reviewed SQLite build (Linux)
+        run: cargo run --release --locked --manifest-path tools/sqlite-build/Cargo.toml -- build --out "$RUNNER_TEMP/sqlite"
 
       # REQ-059.3: lockfile-only install with install scripts disabled, then registry signatures.
       - name: npm dependency gate
