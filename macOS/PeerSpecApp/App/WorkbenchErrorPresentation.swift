@@ -37,6 +37,7 @@ struct WorkbenchErrorPresentation: Equatable {
         case steeringTargetEnded = "steering_target_ended"
         case closed
         case projectNotTrusted = "project_not_trusted"
+        case providerSetupRequired = "provider_setup_required"
     }
 
     /// The core's code, or `native` for a failure that did not come from the core.
@@ -120,6 +121,8 @@ struct WorkbenchErrorPresentation: Equatable {
                         detail: message)
         case .projectNotTrusted:
             return make(.warning, summary: message)
+        case .providerSetupRequired:
+            return make(.warning, summary: message)
         }
     }
 
@@ -135,7 +138,8 @@ struct WorkbenchErrorPresentation: Equatable {
             return true
         case .invalidInput, .unavailable, .conflict, .limit, .notFound, .storeRefused, .notAdmitted,
              .gitNetwork, .gitAuthentication, .gitConflict, .gitInterrupted, .gitFailed,
-             .modeChangePending, .agentCapacity, .steeringTargetEnded, .closed, .cancelled, .projectNotTrusted:
+             .modeChangePending, .agentCapacity, .steeringTargetEnded, .closed, .cancelled, .projectNotTrusted,
+             .providerSetupRequired:
             return false
         }
     }
@@ -149,7 +153,7 @@ struct WorkbenchErrorPresentation: Equatable {
              let .NotAdmitted(code, message), let .Cancelled(code, message), let .OutcomeUnknown(code, message),
              let .ModeChangePending(code, message), let .AgentCapacity(code, message),
              let .SteeringTargetEnded(code, message), let .Closed(code, message),
-             let .ProjectNotTrusted(code, message):
+             let .ProjectNotTrusted(code, message), let .ProviderSetupRequired(code, message):
             return (code, message)
         case let .StoreRefused(_, code, message), let .GitFailed(_, code, message):
             return (code, message)

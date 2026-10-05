@@ -14,3 +14,16 @@ pub(crate) fn canonicalize(path: &Path) -> io::Result<PathBuf> {
 pub(crate) fn reported_path(text: &str) -> PathBuf {
     PathBuf::from(text)
 }
+
+/// The user's folders the containment policy names (SPEC-008 T1.23): the home directory from
+/// `HOME`. Unix keeps credentials under the home directory, so it names no application-data
+/// folders. A relative `HOME` is unknown.
+pub(crate) fn user_folders() -> crate::platform::UserFolders {
+    crate::platform::UserFolders {
+        home: std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute()),
+        roaming_app_data: None,
+        local_app_data: None,
+    }
+}

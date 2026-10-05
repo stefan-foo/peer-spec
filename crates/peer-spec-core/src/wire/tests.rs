@@ -230,6 +230,11 @@ fn errors_carry_code_message_and_typed_refusal() {
         WorkbenchFailure::from(&error),
         json!({"code": "project_not_trusted", "message": error.to_string(), "store_refusal": null}),
     );
+    let error = WorkbenchError::ProviderSetupRequired("Set up the sandbox.".into());
+    pinned(
+        WorkbenchFailure::from(&error),
+        json!({"code": "provider_setup_required", "message": error.to_string(), "store_refusal": null}),
+    );
     let refusal = StoreRefusal::InUse {
         path: "/data".into(),
         holder: None,

@@ -38,6 +38,10 @@ fn every_error_variant_has_its_stable_code() {
             WorkbenchError::ProjectNotTrusted(text()),
             "project_not_trusted",
         ),
+        (
+            WorkbenchError::ProviderSetupRequired(text()),
+            "provider_setup_required",
+        ),
     ];
     for (error, code) in cases {
         assert_eq!(error.code(), code, "{error:?}");
