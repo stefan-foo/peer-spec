@@ -43,10 +43,11 @@ export interface ReaderControls {
   /** Opens the reader's find bar, or focuses it when it is open. */
   openFind: () => void;
   /**
-   * Lets another view (the discussion transcript) take find, Find next and Find previous first:
-   * `handler` returns whether it handled the request. Pass `null` to remove it.
+   * Lets another view (a discussion transcript) take find, Find next and Find previous first:
+   * `handler` returns whether it handled the request. Several views may register; the first that
+   * handles it wins. Call the returned function to remove the handler.
    */
-  setFindOverride: (handler: FindOverride | null) => void;
+  addFindOverride: (handler: FindOverride) => () => void;
   closeFind: () => void;
   /** Where each document view was scrolled to, for this window's lifetime. */
   positions: ReadingPositions;
@@ -116,21 +117,28 @@ export function ReaderControlsProvider({
   // A document with text, rendered or as source, can be searched; an image or a file that cannot be
   // previewed has none.
   const canFind = document?.kind === "Markdown" || document?.kind === "SourceText";
-  const findOverride = useRef<FindOverride | null>(null);
-  const setFindOverride = useCallback((handler: FindOverride | null) => {
-    findOverride.current = handler;
+  const findOverrides = useRef(new Set<FindOverride>());
+  const addFindOverride = useCallback((handler: FindOverride) => {
+    findOverrides.current.add(handler);
+    return () => {
+      findOverrides.current.delete(handler);
+    };
   }, []);
+  const overridden = useCallback(
+    (request: Parameters<FindOverride>[0]) => [...findOverrides.current].some((handler) => handler(request)),
+    [],
+  );
   const openFind = useCallback(() => {
-    if (findOverride.current?.("open") === true) return;
+    if (overridden("open")) return;
     if (canFind) setFind((current) => ({ ...current, open: true, focusRequest: current.focusRequest + 1 }));
-  }, [canFind]);
+  }, [canFind, overridden]);
   const closeFind = useCallback(() => {
     setFind((current) => ({ ...current, open: false }));
   }, []);
   // Find next and previous (Ctrl+G, Ctrl+Shift+G): step an open find bar, or open it.
   const stepFind = useCallback(
     (direction: "next" | "previous") => {
-      if (findOverride.current?.(direction) === true) return;
+      if (overridden(direction)) return;
       if (!canFind) return;
       setFind((current) =>
         current.open
@@ -138,7 +146,7 @@ export function ReaderControlsProvider({
           : { ...current, open: true, focusRequest: current.focusRequest + 1 },
       );
     },
-    [canFind],
+    [canFind, overridden],
   );
   const findNext = useCallback(() => {
     stepFind("next");
@@ -175,7 +183,7 @@ export function ReaderControlsProvider({
       zoomActual,
       find,
       openFind,
-      setFindOverride,
+      addFindOverride,
       closeFind,
       positions,
     }),
@@ -191,7 +199,7 @@ export function ReaderControlsProvider({
       zoomActual,
       find,
       openFind,
-      setFindOverride,
+      addFindOverride,
       closeFind,
       positions,
     ],

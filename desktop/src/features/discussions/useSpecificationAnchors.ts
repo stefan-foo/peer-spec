@@ -10,11 +10,14 @@ import { describeFailure } from "../../ipc/host";
 const anchorReadsInFlight = 6;
 
 const none: ReadonlyMap<string, DiscussionAnchor> = new Map();
+const noSummaries: ReadonlyMap<string, DiscussionSummary> = new Map();
 
 /** The inline discussions of one specification and where the core finds each in current source. */
 export interface SpecificationAnchors {
   /** The posted inline discussions, by id, with their original evidence and current attachment. */
   anchors: ReadonlyMap<string, DiscussionAnchor>;
+  /** The same discussions as listed (title, resolved, unread), for the tabs of a block's discussions. */
+  summaries: ReadonlyMap<string, DiscussionSummary>;
   /** Why some or all anchors could not be read. */
   failure: string | null;
   /** Reads the anchors again, for example after a reattachment. */
@@ -43,6 +46,7 @@ export function useSpecificationAnchors(specificationId: string | null): Specifi
   const [loaded, setLoaded] = useState<{
     specificationId: string;
     anchors: ReadonlyMap<string, DiscussionAnchor>;
+    summaries: ReadonlyMap<string, DiscussionSummary>;
     failure: string | null;
   } | null>(null);
   const [reloads, setReloads] = useState(0);
@@ -85,18 +89,24 @@ export function useSpecificationAnchors(specificationId: string | null): Specifi
           }
         });
       }
-      return { anchors, failure };
+      const summaries = new Map(discussions.map((item) => [item.id, item]));
+      return { anchors, summaries, failure };
     };
     read().then(
-      ({ anchors, failure }) => {
+      ({ anchors, summaries, failure }) => {
         if (!current) return;
-        setLoaded({ specificationId, anchors, failure });
+        setLoaded({ specificationId, anchors, summaries, failure });
         const paths = [...new Set([...anchors.values()].map((anchor) => anchor.original.relative_path))];
         setWatched(paths.sort().join("\u0000"));
       },
       (error: unknown) => {
         if (current) {
-          setLoaded({ specificationId, anchors: none, failure: describeFailure(error) });
+          setLoaded({
+            specificationId,
+            anchors: none,
+            summaries: noSummaries,
+            failure: describeFailure(error),
+          });
         }
       },
     );
@@ -108,8 +118,8 @@ export function useSpecificationAnchors(specificationId: string | null): Specifi
   return useMemo(
     () =>
       loaded?.specificationId === specificationId
-        ? { anchors: loaded.anchors, failure: loaded.failure, reload }
-        : { anchors: none, failure: null, reload },
+        ? { anchors: loaded.anchors, summaries: loaded.summaries, failure: loaded.failure, reload }
+        : { anchors: none, summaries: noSummaries, failure: null, reload },
     [loaded, specificationId, reload],
   );
 }
