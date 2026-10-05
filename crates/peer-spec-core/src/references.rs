@@ -1,7 +1,7 @@
 //! Message file citations are inert until clicked. Resolution stays inside the originating repository.
 use crate::{
     Cancellation, DocumentKind, Workbench, WorkbenchError, agent::repository::RepositoryContext,
-    files,
+    files, renderer_protocol::MAXIMUM_REFERENCE_PATH_BYTES,
 };
 use std::path::{Component, Path, PathBuf};
 
@@ -25,7 +25,7 @@ pub enum ReferenceTarget {
 pub(crate) fn parse(value: &str) -> Option<(&str, u32)> {
     let (path, location) = value.split_once("#L").or_else(|| value.split_once(':'))?;
     if path.is_empty()
-        || path.len() > 4096
+        || path.len() > MAXIMUM_REFERENCE_PATH_BYTES as usize
         || path.contains([':', '#', '\\'])
         || path.chars().any(char::is_control)
         || Path::new(path).extension().is_none()

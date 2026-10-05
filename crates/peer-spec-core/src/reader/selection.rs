@@ -1,10 +1,12 @@
 //! Maps renderer endpoints to exact saved source; transformed text is never located by guessing.
+use crate::renderer_protocol::MAXIMUM_SPAN_INDEX;
 use crate::{Workbench, anchors, domain::*};
 use pulldown_cmark::Event;
 use std::ops::Range;
 
 pub(super) fn require_capacity(length: usize) -> Result<(), WorkbenchError> {
-    if length >= 65_536 {
+    // Span indexes are reported by the renderer within the protocol's 16-bit limit.
+    if length > MAXIMUM_SPAN_INDEX as usize {
         return Err(WorkbenchError::Limit(
             "The document exceeds the 65,536 source-map location limit.".into(),
         ));

@@ -203,7 +203,7 @@ fn revision_checks_and_reads_store_nothing() {
         let asset = app.read_asset(&spec.id, "images/diagram.png").unwrap();
         assert_eq!(asset.bytes, b"raster fixture");
         assert!(document.html.contains(&format!(
-            "peerspec-asset://{}/images/diagram.png?revision={}",
+            "data-ps-asset=\"images/diagram.png\" data-ps-asset-spec=\"{}\" data-ps-asset-revision=\"{}\"",
             spec.id, asset.revision
         )));
         assert_eq!(
