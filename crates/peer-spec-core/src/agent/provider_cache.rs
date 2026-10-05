@@ -98,7 +98,7 @@ struct DiscoveryKey {
 struct FileStat {
     path: PathBuf,
     device: u64,
-    inode: u64,
+    inode: u128,
     size: u64,
     modified_ns: i128,
     changed_ns: i128,
@@ -309,15 +309,21 @@ impl ProviderCache {
 
 /// Follows symbolic links: the identity is that of the file the provider process executes.
 fn file_stat(path: &Path) -> Result<FileStat, WorkbenchError> {
-    let metadata = std::fs::metadata(path)?;
-    let index = platform::file_index(&metadata);
+    // A FIFO or device in place of the executable must not block the check.
+    let file = platform::open_guarded(
+        std::fs::OpenOptions::new().read(true),
+        path,
+        platform::OpenGuard::NonBlocking,
+    )?;
+    let metadata = file.metadata()?;
+    let index = platform::file_index(&file)?;
     Ok(FileStat {
         path: path.to_owned(),
         device: index.device,
-        inode: index.inode,
+        inode: index.file,
         size: metadata.len(),
         modified_ns: platform::modified_time(&metadata).as_nanoseconds(),
-        changed_ns: platform::status_changed_time(&metadata).as_nanoseconds(),
+        changed_ns: platform::status_changed_time(&file)?.as_nanoseconds(),
     })
 }
 

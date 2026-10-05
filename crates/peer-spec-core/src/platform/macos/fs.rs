@@ -1,5 +1,6 @@
 //! Darwin file operations: `renameatx_np` exchange and no-replace renames, and `errno` access.
-use std::ffi::CStr;
+use crate::platform::unix::c_name;
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
 use std::os::fd::AsRawFd;
@@ -17,9 +18,9 @@ pub(in crate::platform) fn clear_errno() {
 /// (`RENAME_EXCL`). Both names are single components relative to held directories.
 pub(crate) fn rename_no_replace(
     from_parent: &File,
-    from: &CStr,
+    from: &OsStr,
     to_parent: &File,
-    to: &CStr,
+    to: &OsStr,
 ) -> io::Result<()> {
     rename(from_parent, from, to_parent, to, libc::RENAME_EXCL)
 }
@@ -28,9 +29,9 @@ pub(crate) fn rename_no_replace(
 /// takes the other's file, including under an external race.
 pub(crate) fn exchange(
     first_parent: &File,
-    first: &CStr,
+    first: &OsStr,
     second_parent: &File,
-    second: &CStr,
+    second: &OsStr,
 ) -> io::Result<()> {
     rename(
         first_parent,
@@ -43,11 +44,13 @@ pub(crate) fn exchange(
 
 fn rename(
     from_parent: &File,
-    from: &CStr,
+    from: &OsStr,
     to_parent: &File,
-    to: &CStr,
+    to: &OsStr,
     flags: libc::c_uint,
 ) -> io::Result<()> {
+    let from = c_name(from)?;
+    let to = c_name(to)?;
     // SAFETY: both single-component names are NUL-terminated and relative to held, open
     // directory descriptors that outlive the call.
     let result = unsafe {

@@ -3,11 +3,11 @@ use super::{
     AgentAction, AgentActionIntent, AgentCaptureState, AgentConfiguration,
     repository::RepositoryContext, review_comments,
 };
-use crate::platform::{self, AccessMode};
+use crate::platform::{self, AccessMode, FileCreation};
 use crate::{Cancellation, WorkbenchError, WriterSection, files};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -854,12 +854,11 @@ pub(super) fn build(
     let bytes = serde_json::to_vec_pretty(&manifest)?;
     write_captured(&directory.join("context.json"), &bytes)?;
     sync_directories(&run_root, checkpoint)?;
-    std::fs::File::open(
+    platform::sync_directory_path(
         run_root
             .parent()
             .ok_or_else(|| WorkbenchError::InvalidInput("Run path has no parent.".into()))?,
-    )?
-    .sync_all()?;
+    )?;
     checkpoint()?;
     Ok(Capture {
         directory,
@@ -996,7 +995,7 @@ fn sync_directories(
             sync_directories(&entry.path(), checkpoint)?;
         }
     }
-    std::fs::File::open(path)?.sync_all()?;
+    platform::sync_directory_path(path)?;
     Ok(())
 }
 /// The exclusive lease owner may discard only its unpublished application-owned capture subtree.
@@ -1059,11 +1058,7 @@ pub(super) fn prepare(
     }
 }
 pub(super) fn write_captured(path: &Path, bytes: &[u8]) -> Result<(), WorkbenchError> {
-    let mut file = platform::create_with(
-        OpenOptions::new().write(true).create_new(true),
-        AccessMode::OWNER_READ,
-    )
-    .open(path)?;
+    let mut file = platform::create_file(path, FileCreation::New, AccessMode::OWNER_READ)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     Ok(())

@@ -86,6 +86,7 @@ mod tests {
     use crate::review::test_support::ProposalFixture;
     use std::time::{Duration, Instant};
 
+    #[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
     #[test]
     fn stalled_skill_discovery_runs_off_loop_and_cancels_on_drop() {
         let fixture = ProposalFixture::new();
@@ -100,7 +101,7 @@ mod tests {
             ),
         )
         .unwrap();
-        crate::platform::fixtures::set_mode(&executable, 0o700).unwrap();
+        crate::platform::fixtures::make_executable(&executable);
         let configuration = AgentConfiguration {
             executable_path: executable.to_string_lossy().into_owned(),
             model: "fixture".into(),

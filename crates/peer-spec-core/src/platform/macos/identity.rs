@@ -1,5 +1,5 @@
 //! Durable object identities from `fgetattrlist`: the volume UUID and persistent 64-bit object ID.
-use crate::platform::{IdentityUnavailable, VolumeObjectId};
+use crate::platform::{IdentityUnavailable, ObjectIdentity};
 use std::fs::File;
 use std::io;
 use std::os::fd::AsRawFd;
@@ -45,8 +45,9 @@ fn request(commonattr: u32, volattr: u32) -> libc::attrlist {
 
 /// Reads the volume UUID and persistent 64-bit object ID of an open file through its held
 /// descriptor rather than mount-local device numbers. A volume that does not advertise
-/// persistent 64-bit object IDs is [`IdentityUnavailable::Unsupported`].
-pub(crate) fn object_identity(file: &File) -> Result<VolumeObjectId, IdentityUnavailable> {
+/// persistent 64-bit object IDs is [`IdentityUnavailable::Unsupported`]. This is the `macos-v1`
+/// identity source.
+pub(crate) fn object_identity(file: &File) -> Result<ObjectIdentity, IdentityUnavailable> {
     let mut object = ObjectAttributes {
         length: 0,
         returned: empty_attributes(),
@@ -100,7 +101,7 @@ pub(crate) fn object_identity(file: &File) -> Result<VolumeObjectId, IdentityUna
 fn validated(
     object: &ObjectAttributes,
     volume: &VolumeAttributes,
-) -> Result<VolumeObjectId, IdentityUnavailable> {
+) -> Result<ObjectIdentity, IdentityUnavailable> {
     let required = libc::VOL_CAP_FMT_PERSISTENTOBJECTIDS | libc::VOL_CAP_FMT_64BIT_OBJECT_IDS;
     let format = libc::VOL_CAPABILITIES_FORMAT;
     if object.length as usize != std::mem::size_of::<ObjectAttributes>()
@@ -113,9 +114,11 @@ fn validated(
         || object.file_id == 0
         || volume.uuid == [0; 16]
     {
-        return Err(IdentityUnavailable::Unsupported);
+        return Err(IdentityUnavailable::Unsupported(
+            "This filesystem did not return a valid volume UUID and persistent 64-bit object identity.",
+        ));
     }
-    Ok(VolumeObjectId {
+    Ok(ObjectIdentity::Macos {
         volume: volume.uuid,
         file_id: object.file_id,
     })
@@ -149,7 +152,7 @@ mod tests {
         volume.capabilities.capabilities[0] = capabilities;
         assert_eq!(
             validated(&object, &volume).unwrap(),
-            VolumeObjectId {
+            ObjectIdentity::Macos {
                 volume: [1; 16],
                 file_id: 17
             }
