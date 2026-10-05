@@ -16,6 +16,12 @@ similar.workspace = true
 unicode-casefold.workspace = true
 unicode-normalization.workspace = true
 uuid.workspace = true
+# TypeScript type derives on interface DTOs for the desktop host (SPEC-008 C4, D27). Off by
+# default, so the native app's build and the serde format are unchanged.
+specta = { workspace = true, optional = true }
+
+[features]
+specta = ["dep:specta"]
 
 # OS bindings are used only inside `src/platform/` (ADR-006).
 [target.'cfg(unix)'.dependencies]
