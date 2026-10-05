@@ -1,10 +1,9 @@
 import { useId, useState } from "react";
 
-import { Button, InfoButton, InlineNotice, SegmentedControl } from "../../components";
+import { Button, InfoButton, InlineNotice, ModalDialog, SegmentedControl } from "../../components";
 import type { AddProjectResult, ProjectTrust } from "../../generated/bindings";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { addProject, cancelOperation, chooseProjectFolder, newOperationId } from "../../ipc/projects";
-import { ModalDialog } from "./ModalDialog";
 
 const trustSegments = [
   { value: "Trusted", label: "Trust" },

@@ -1,8 +1,7 @@
 import { useState } from "react";
 
-import { Button, InlineNotice } from "../../components";
+import { Button, InlineNotice, ModalDialog } from "../../components";
 import { describeFailure } from "../../ipc/host";
-import { ModalDialog } from "./ModalDialog";
 
 interface RenameDialogProps {
   /** "Rename project" or "Rename specification". */

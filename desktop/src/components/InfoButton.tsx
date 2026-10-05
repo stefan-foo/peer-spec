@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 
-import { useAnchoredOverlay } from "./anchoredOverlay";
+import { useAnchoredOverlay, useDismissOnOutsidePress } from "./anchoredOverlay";
 import { Icon } from "./icons/Icon";
 
 import "./InfoButton.css";
@@ -37,7 +37,6 @@ export function InfoButton({ title, details }: InfoButtonProps): ReactElement {
   const [open, setOpen] = useState(false);
   const pinned = useRef(false);
   const closeTimer = useRef<number | undefined>(undefined);
-  const wrapperRef = useRef<HTMLSpanElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLSpanElement>(null);
   const popoverId = useId();
@@ -56,19 +55,7 @@ export function InfoButton({ title, details }: InfoButtonProps): ReactElement {
 
   useEffect(() => cancelClose, [cancelClose]);
 
-  // Close on a pointer press outside the button and popover.
-  useEffect(() => {
-    if (!open) return;
-    const handler = (event: PointerEvent): void => {
-      if (event.target instanceof Node && wrapperRef.current?.contains(event.target) === true) return;
-      close();
-    };
-    document.addEventListener("pointerdown", handler);
-    return () => {
-      document.removeEventListener("pointerdown", handler);
-    };
-  }, [open, close]);
-
+  useDismissOnOutsidePress(open, popoverRef, buttonRef, close);
   useAnchoredOverlay(open, popoverRef, buttonRef, "center", popoverGap);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLSpanElement>): void => {
@@ -85,7 +72,6 @@ export function InfoButton({ title, details }: InfoButtonProps): ReactElement {
 
   return (
     <span
-      ref={wrapperRef}
       className="ps-info"
       onPointerEnter={() => {
         cancelClose();

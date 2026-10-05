@@ -1,6 +1,6 @@
-import { type KeyboardEvent, type ReactNode, Fragment, useEffect, useId, useRef } from "react";
+import { type KeyboardEvent, type ReactNode, Fragment, useCallback, useEffect, useId, useRef } from "react";
 
-import { useAnchoredOverlay } from "./anchoredOverlay";
+import { useAnchoredOverlay, useDismissOnOutsidePress } from "./anchoredOverlay";
 import { type ButtonVariant, type ControlSize, IconButton } from "./Button";
 import { Icon } from "./icons/Icon";
 
@@ -64,23 +64,16 @@ export function MenuButton({
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLUListElement>(null);
   useAnchoredOverlay(open, menuRef, buttonRef, align, menuGap);
+  const dismiss = useCallback(() => {
+    onOpenChange(false);
+  }, [onOpenChange]);
+  useDismissOnOutsidePress(open, menuRef, buttonRef, dismiss);
 
   useEffect(() => {
-    if (!open) {
-      return;
+    if (open) {
+      menuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
     }
-    menuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
-    const closeOutside = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (!menuRef.current?.contains(target) && !buttonRef.current?.contains(target)) {
-        onOpenChange(false);
-      }
-    };
-    document.addEventListener("pointerdown", closeOutside);
-    return () => {
-      document.removeEventListener("pointerdown", closeOutside);
-    };
-  }, [open, onOpenChange]);
+  }, [open]);
 
   const close = () => {
     onOpenChange(false);

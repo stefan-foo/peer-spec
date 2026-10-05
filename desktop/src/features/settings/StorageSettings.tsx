@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { Button, InfoButton, InlineNotice } from "../../components";
+import { Button, formatBytes, InfoButton, InlineNotice, ModalDialog } from "../../components";
 import type { StorageCategory, StorageUsage } from "../../generated/bindings";
 import { describeFailure, failureCode, hasHost } from "../../ipc/host";
 import { cancelOperation, newOperationId } from "../../ipc/projects";
 import { clearTemporaryStorage, storageUsage } from "../../ipc/storage";
-import { ModalDialog } from "../projects/ModalDialog";
-import { formatBytes } from "./formatBytes";
 
 const categoryTitles: Readonly<Record<StorageCategory, string>> = {
   AgentRuns: "Agent run files",
