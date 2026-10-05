@@ -1,10 +1,12 @@
 # Independent review: SPEC-004 (Tauri desktop) and SPEC-006 (Claude Code provider)
 
+> **Renumbered 2026-10-05.** This review predates the renumbering: "SPEC-004" here is now SPEC-008-tauri-desktop and "SPEC-006" is SPEC-010-claude-code-provider. The text is kept as recorded.
+
 | | |
 |---|---|
 | Date | 2026-10-04 |
 | Reviewer | Fable 5.1 (read-only analysis) |
-| Subjects | `.specs/SPEC-004-tauri-desktop/`, `.specs/SPEC-006-claude-code-provider/` |
+| Subjects | `.specs/SPEC-008-tauri-desktop/`, `.specs/SPEC-010-claude-code-provider/` |
 | Baseline | Code directories are identical between commit `8f4b50b` and the working tree, so every cited line applies. |
 | Validation | Read-only review. No builds, tests or app runs. Code facts were checked by reading the cited lines. Documentation facts come from code.claude.com, learn.chatgpt.com, v2.tauri.app and docs.rs as fetched on the review date. |
 
@@ -425,4 +427,4 @@ Two code claims remain **unverified** on the review host:
 
 ## 7. Disposition
 
-Each item above was dispositioned on 2026-10-04: see [SPEC-004 analysis, "Independent review disposition"](SPEC-004-tauri-desktop/analysis.md#independent-review-disposition-2026-10-04). The core foundations moved to the new [SPEC-007](SPEC-007-core-foundations/requirements.md), sequenced before SPEC-004.
+Each item above was dispositioned on 2026-10-04: see [SPEC-004 analysis, "Independent review disposition"](SPEC-008-tauri-desktop/analysis.md#independent-review-disposition-2026-10-04). The core foundations moved to the new [SPEC-007](SPEC-007-core-foundations/requirements.md), sequenced before SPEC-004.

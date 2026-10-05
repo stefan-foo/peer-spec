@@ -22,14 +22,14 @@ The user selected **local macOS → live macOS LAN → portable/offline collabor
 | REQ-014 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Bound resource use |
 | REQ-015 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Local provider Stop in v1; host Stop/sharing lifecycle in v2. |
 | REQ-016 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Keep reading and collaboration concise |
-| REQ-017 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Native macOS/settings in v1; Windows and Linux conventions in [SPEC-004](.specs/SPEC-004-tauri-desktop/requirements.md) (REQ-057), transferred from v3 on 2026-10-04. |
+| REQ-017 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Native macOS/settings in v1; Windows and Linux conventions in [SPEC-008](.specs/SPEC-008-tauri-desktop/requirements.md) (REQ-057), transferred from v3 on 2026-10-04. |
 | REQ-018 | [SPEC-002](.specs/SPEC-002-live-macos-collaboration/requirements.md) | Discover and invite deliberately |
 | REQ-019 | [SPEC-002](.specs/SPEC-002-live-macos-collaboration/requirements.md) | Authenticate members and authorize every shared action |
 | REQ-020 | [SPEC-002](.specs/SPEC-002-live-macos-collaboration/requirements.md) | Synchronize one coherent review history |
 | REQ-021 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Local provider in v1; personal-provider isolation and shared answers in v2. |
 | REQ-022 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Keep repository grounding local and evidence inspectable |
 | REQ-023 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Limit exposure and handle hostile content |
-| REQ-024 | [SPEC-003](.specs/SPEC-003-portable-offline-collaboration/requirements.md) | Native macOS pilot now REQ-038 in v1. Windows delivery transferred to [SPEC-004](.specs/SPEC-004-tauri-desktop/requirements.md) (REQ-045–062) on 2026-10-04; SPEC-003 retains REQ-027 and the external review bridge. |
+| REQ-024 | [SPEC-003](.specs/SPEC-003-portable-offline-collaboration/requirements.md) | Native macOS pilot now REQ-038 in v1. Windows delivery transferred to [SPEC-008](.specs/SPEC-008-tauri-desktop/requirements.md) (REQ-045–062) on 2026-10-04; SPEC-003 retains REQ-027 and the external review bridge. |
 | REQ-025 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Local captured review round in v1; shared round/outbox concurrency in v2. |
 | REQ-026 | [SPEC-001](.specs/SPEC-001-local-macos-workbench/requirements.md) | Local history/restore in v1; shared actor/permission/replication effects in v2. |
 | REQ-027 | [SPEC-003](.specs/SPEC-003-portable-offline-collaboration/requirements.md) | Continue private work and reconcile with the returning host |
@@ -61,16 +61,16 @@ The [updated Phase 2 plan](.specs/SPEC-002-live-macos-collaboration/design.md) p
 
 ## Cross-platform desktop extension — 2026-10-04
 
-The user selected a Tauri 2 desktop application for Windows, Linux and macOS on the shared Rust core. LAN collaboration moves to a planned SPEC-005 (cross-platform revision of SPEC-002); a second agent provider (Claude Code) is a planned SPEC-006. The former `.specs/electron-windows-linux/plan.md` was deleted at the user's request and is recoverable from commit `8f4b50b`.
+The user selected a Tauri 2 desktop application for Windows, Linux and macOS on the shared Rust core. LAN collaboration moves to a planned SPEC-009 (cross-platform revision of SPEC-002); a second agent provider (Claude Code) is a planned SPEC-010. These were numbered SPEC-004 (Tauri), SPEC-005 (LAN) and SPEC-006 (Claude Code) until 2026-10-05, when they were renumbered because upstream uses those IDs for editing coordination, macOS interface alignment and session context. Requirement and scenario IDs are unchanged; implemented specifications such as SPEC-007 keep the old numbers. The former Electron plan was retired at the user's request: `.specs/electron-windows-linux/plan.md` was deleted on 2026-10-04 (recoverable from commit `8f4b50b`) and the rest of that folder on 2026-10-05 (recoverable from commit `078dc87`).
 
 | IDs | Owner | Purpose |
 |---|---|---|
-| REQ-045, 046, 048, 053, 055–062, 073; SCN-153, 155–157, 166–169, 171–175, 179–182, 185, 217–238, 250–252 | [SPEC-004 requirements](.specs/SPEC-004-tauri-desktop/requirements.md) | Tauri app on three platforms, parity evidence, portable source safety, per-provider agent containment with an enforcement matrix, safe Git and content, desktop conventions, team-pilot distribution, dependency gate, CI, native-app maintenance, SPEC-007 guarantees on Windows and Linux, and SPEC-005/006 readiness. |
-| REQ-047, 049–052, 054, 071, 072; SCN-154, 158–165, 170, 176–178, 183, 184, 198–216, 245–249 | [SPEC-007 requirements](.specs/SPEC-007-core-foundations/requirements.md) | Core foundations moved from SPEC-004 with their IDs after the [independent review](.specs/REVIEW-SPEC-004-SPEC-006.md): single-owner domain rules, recoverable operations, responsive core and change feed, exclusive data directory with a fresh baseline store, bounded storage, reliable turns, shared renderer and parity baseline, macOS verification. Sequenced before SPEC-004. |
-| REQ-024 (Windows portion) | [SPEC-004 requirements](.specs/SPEC-004-tauri-desktop/requirements.md) | Windows delivery, together with Linux and macOS-Tauri delivery. |
-| REQ-063–070; SCN-186–197, 239–244, 253–257 | [SPEC-006 requirements](.specs/SPEC-006-claude-code-provider/requirements.md) | Claude Code as an optional second provider: user's own installation and sign-in, provider-agnostic model selection with a curated allowlist, per-tool-class containment, workflow parity, privacy, version compatibility, invocation contract and fake-provider tests. |
+| REQ-045, 046, 048, 053, 055–062, 073; SCN-153, 155–157, 166–169, 171–175, 179–182, 185, 217–238, 250–252, 258 | [SPEC-008 requirements](.specs/SPEC-008-tauri-desktop/requirements.md) | Tauri app on three platforms, parity evidence, portable source safety, per-provider agent containment with an enforcement matrix, safe Git and content, desktop conventions, team-pilot distribution, dependency gate, CI, native-app maintenance, SPEC-007 guarantees on Windows and Linux, and SPEC-009/010 readiness. |
+| REQ-047, 049–052, 054, 071, 072; SCN-154, 158–165, 170, 176–178, 183, 184, 198–216, 245–249 | [SPEC-007 requirements](.specs/SPEC-007-core-foundations/requirements.md) | Core foundations moved from SPEC-008 with their IDs after the [independent review](.specs/REVIEW-SPEC-004-SPEC-010.md): single-owner domain rules, recoverable operations, responsive core and change feed, exclusive data directory with a fresh baseline store, bounded storage, reliable turns, shared renderer and parity baseline, macOS verification. Sequenced before SPEC-008. |
+| REQ-024 (Windows portion) | [SPEC-008 requirements](.specs/SPEC-008-tauri-desktop/requirements.md) | Windows delivery, together with Linux and macOS-Tauri delivery. |
+| REQ-063–070; SCN-186–197, 239–244, 253–257 | [SPEC-010 requirements](.specs/SPEC-010-claude-code-provider/requirements.md) | Claude Code as an optional second provider: user's own installation and sign-in, provider-agnostic model selection with a curated allowlist, per-tool-class containment, workflow parity, privacy, version compatibility, invocation contract and fake-provider tests. |
 
-The cross-specification [parity ledger](.specs/PARITY-LEDGER.md) is created by SPEC-007 and extended by SPEC-004 and SPEC-006.
+The cross-specification [parity ledger](.specs/PARITY-LEDGER.md) is created by SPEC-007 and extended by SPEC-008 and SPEC-010.
 
 ## Scenario ownership
 

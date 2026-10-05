@@ -1,8 +1,8 @@
-# SPEC-006 — Claude Code agent provider
+# SPEC-010 — Claude Code agent provider
 
-Status: **Requirements established with the user in the 2026-10-04 planning interview and revised the same day after the [independent review](../REVIEW-SPEC-004-SPEC-006.md); awaiting requirements approval. Design and tasks not started. No implementation is authorized.** Depends on [SPEC-007](../SPEC-007-core-foundations/requirements.md) (turn lifecycle, change feed, parity ledger) and [SPEC-004](../SPEC-004-tauri-desktop/requirements.md) (provider seam REQ-062, containment policy and enforcement matrix REQ-053, process ownership).
+Status: **Requirements established with the user in the 2026-10-04 planning interview and revised the same day after the [independent review](../REVIEW-SPEC-004-SPEC-006.md); awaiting requirements approval. Design and tasks not started. No implementation is authorized.** Depends on [SPEC-007](../SPEC-007-core-foundations/requirements.md) (turn lifecycle, change feed, parity ledger) and [SPEC-008](../SPEC-008-tauri-desktop/requirements.md) (provider seam REQ-062, containment policy and enforcement matrix REQ-053, process ownership).
 
-**Revised 2026-10-05 for upstream editing coordination.** Upstream commits `ec906b1`–`a8f2823` added editing modes, durable queues, a Single worker with compaction, and reconciliation turns, all implemented for Codex ([SPEC-004-agent-editing-coordination](../SPEC-004-agent-editing-coordination/requirements.md)). Upstream also proposed Codex-first context-usage and limits reporting ([SPEC-006-session-context-provider-usage](../SPEC-006-session-context-provider-usage/requirements.md)), which uses this specification's number for another topic (SPEC-007 Q1). REQ-065.6, REQ-067.8–11 and REQ-068.4 add what Claude Code needs for those workflows. In this document "SPEC-004" means the local Tauri specification.
+**Revised 2026-10-05 for upstream editing coordination.** Upstream commits `ec906b1`–`a8f2823` added editing modes, durable queues, a Single worker with compaction, and reconciliation turns, all implemented for Codex ([SPEC-004-agent-editing-coordination](../SPEC-004-agent-editing-coordination/requirements.md)). Upstream also proposed Codex-first context-usage and limits reporting ([SPEC-012-session-context-provider-usage](../SPEC-012-session-context-provider-usage/requirements.md)), which used this specification's former number for another topic, so this specification was renumbered from SPEC-006 to SPEC-010 on 2026-10-05 (SPEC-007 Q1). REQ-065.6, REQ-067.8–11 and REQ-068.4 add what Claude Code needs for those workflows. "SPEC-008" is the local Tauri specification (formerly SPEC-004).
 
 ## Outcome and scope
 
@@ -14,7 +14,7 @@ Teams can use Anthropic's Claude Code as an agent provider in Peer Spec alongsid
 |---|---|
 | E1 | Sign-in uses the user's own Claude Code installation and Anthropic's own sign-in (subscription or API key). Peer Spec only launches the unmodified binary. It never offers a Claude login, collects, stores or relays credentials, or removes, disables or restricts an authentication method. Anthropic documents that products running Claude Code require acceptance of its Commercial Terms (see [analysis](analysis.md)). |
 | E2 | The Rust core drives Claude Code's headless CLI with newline-delimited JSON input and output. No Node or Python runtime is added. The binary is neither bundled nor modified. |
-| E3 | The SPEC-004 containment policy (D5, or D5b if selected) applies unchanged. Enforcement follows the per-provider matrix of SPEC-004 REQ-053.8. For Claude Code, shell commands are OS-enforced by its sandbox on macOS and Linux and unavailable on Windows; file tools are provider-enforced on every OS; web tools and integrations are removed unless enabled. Claude Code runs are therefore labeled provider-enforced at best. (Revised after the review: the earlier "OS-enforced on macOS and Linux" was false for file tools.) |
+| E3 | The SPEC-008 containment policy (D5, or D5b if selected) applies unchanged. Enforcement follows the per-provider matrix of SPEC-008 REQ-053.8. For Claude Code, shell commands are OS-enforced by its sandbox on macOS and Linux and unavailable on Windows; file tools are provider-enforced on every OS; web tools and integrations are removed unless enabled. Claude Code runs are therefore labeled provider-enforced at best. (Revised after the review: the earlier "OS-enforced on macOS and Linux" was false for file tools.) |
 | E4 | Workflow parity with Codex in the first delivery: Ask, Agent proposals, streaming, steering, clarifying questions, `$` skills, model and effort choice, continuing context and prompt refinement. Mechanisms may differ: steering is interrupt-then-queue (E7), clarifying questions use end-and-resume (E8), and models come from a curated list (E9). |
 | E5 | Settings enables providers and selects which of their models appear. One model selector lists visible models without showing providers; each model carries its provider internally. |
 | E6 | Runs started by Peer Spec disable Claude Code telemetry and error reporting. The documented side effects (no feature-flag evaluation, so an explicit permission mode is always passed; the Monitor tool is unavailable) are accepted. |
@@ -48,7 +48,7 @@ Teams can use Anthropic's Claude Code as an agent provider in Peer Spec alongsid
 
 1. THE app SHALL not show a Claude sign-in screen, request a Claude password, token or API key, or read, copy, store or transmit Claude credentials.
 2. WHEN Claude Code is not signed in, THE app SHALL tell the user to sign in through Claude Code itself and SHALL not start a turn.
-3. Public release of the Claude Code provider SHALL require Peer Spec's acceptance of Anthropic's Commercial Terms for this use, confirmed in writing, and the legal review of SPEC-004 REQ-059.6.
+3. Public release of the Claude Code provider SHALL require Peer Spec's acceptance of Anthropic's Commercial Terms for this use, confirmed in writing, and the legal review of SPEC-008 REQ-059.6.
 4. Product text and branding SHALL describe Claude Code as a supported third-party provider. It MAY state in plain text that Peer Spec runs Claude Code, and SHALL not use Anthropic names or logos in product or feature names.
 5. Peer Spec SHALL pass Claude Code's authentication through unchanged. It SHALL never pass `--bare`, remove, override or set authentication or configuration-location environment variables (for example `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CONFIG_DIR`), or force a login method. A version whose headless mode becomes bare by default SHALL be detected by the compatibility check and refused until Peer Spec supports a non-bare invocation for it.
 
@@ -63,13 +63,13 @@ Teams can use Anthropic's Claude Code as an agent provider in Peer Spec alongsid
 
 ### REQ-066: Apply the containment policy to Claude Code
 
-1. Each Claude Code run SHALL be configured per invocation so that the SPEC-004 policy holds: denied credential locations unreadable, writes only to the run's scratch, no network for agent commands, and MCP servers, plugins, hooks, web search and web fetch off unless explicitly enabled.
+1. Each Claude Code run SHALL be configured per invocation so that the SPEC-008 policy holds: denied credential locations unreadable, writes only to the run's scratch, no network for agent commands, and MCP servers, plugins, hooks, web search and web fetch off unless explicitly enabled.
 2. The Claude Code enforcement matrix SHALL be:
    - **Shell commands:** OS-enforced by Claude Code's sandbox on macOS and Linux. On Windows they run unsandboxed and deny rules cover only recognised commands, so the shell tool SHALL be unavailable.
    - **File tools:** provider-enforced on every OS through Claude Code permission rules.
    - **Web tools:** removed from the tool list unless enabled.
    - **Integrations:** disabled and verified at session start.
-   The shared probe SHALL verify each property per tool class before turns (SPEC-004 REQ-053.1), and each run SHALL show its matrix and weakest label.
+   The shared probe SHALL verify each property per tool class before turns (SPEC-008 REQ-053.1), and each run SHALL show its matrix and weakest label.
 3. User, project and managed Claude Code settings, hooks, MCP configuration, plugins and settings `env` blocks SHALL not widen the policy or redirect provider traffic for a Peer Spec run. Peer Spec SHALL check the session-start (`system/init`) report of MCP servers, plugins, hooks, tools, model and permission mode. It SHALL refuse the turn when anything outside the invocation contract is present, including settings imposed by an organisation's managed configuration. Project memory (`CLAUDE.md`) and project skills MAY be loaded by Claude Code only if the analysis proof shows this is possible without project hooks, MCP servers or `env`. Otherwise Peer Spec SHALL supply the project's `CLAUDE.md` and the explicitly chosen skill as context itself.
 4. A Claude Code version whose configuration cannot be verified SHALL be refused with the failed property.
 5. Every invocation SHALL follow the versioned invocation contract and SHALL pass an explicit permission mode. The fake provider SHALL check the contract in tests.
@@ -77,7 +77,7 @@ Teams can use Anthropic's Claude Code as an agent provider in Peer Spec alongsid
 ### REQ-067: Provide the same agent workflows
 
 1. Ask turns SHALL be read-only for canonical source. Agent turns SHALL run with the run's scratch directory as Claude Code's working directory, with edit permission only inside scratch and every other write denied. Proposed file content SHALL be collected from scratch through the same checked proposal and review path as Codex. Claude Code SHALL not write canonical specification files.
-2. Answers SHALL stream progressively. Stop SHALL end the turn and its process tree within the SPEC-004 bounds.
+2. Answers SHALL stream progressively. Stop SHALL end the turn and its process tree within the SPEC-008 bounds.
 3. WHEN the installed version advertises interrupt support, steering SHALL interrupt the current turn and send the steering input as the next turn in the same session, and the transcript SHALL show the interruption. Otherwise steering input SHALL be queued for the next turn with a visible notice. Peer Spec SHALL not present Claude Code steering as in-turn steering (E7).
 4. Clarifying questions SHALL appear in Peer Spec's question forms through end-and-resume: the turn ends with its questions in a structured result, and the answers start the next turn in the same session (E8). Claude Code's own question tool SHALL be unavailable in Peer Spec runs unless the control-protocol proof passes and the installed version advertises the capability. A denied question tool SHALL never be presented as an answered question.
 5. `$` skills SHALL list the skills Peer Spec discovers for the project and personal scope and activate the chosen skill explicitly; REQ-066.3 governs how the skill reaches Claude Code.
@@ -93,7 +93,7 @@ Teams can use Anthropic's Claude Code as an agent provider in Peer Spec alongsid
 1. Runs started by Peer Spec SHALL set Claude Code's documented telemetry and error-reporting opt-outs. They SHALL not set options that change the user's update behavior. The documented side effects of the opt-outs are accepted (E6) and covered by REQ-066.5.
 2. THE app SHALL tell users that Claude Code keeps its own session transcripts (under `~/.claude/projects/`, retained for 30 days by default), that Peer Spec keeps Claude Code's session persistence enabled because resuming a discussion depends on it, and that model-training use is an Anthropic account setting.
 3. Peer Spec diagnostics SHALL not include Claude Code transcripts or credentials.
-4. WHEN context-usage or limits reporting (SPEC-006-session-context-provider-usage) is implemented, Claude Code values SHALL come only from what Claude Code reports in the run's streamed messages. Values it does not report SHALL be shown as unavailable for Claude Code. Peer Spec SHALL not estimate them, SHALL not start a separate Claude Code process to read limits, and SHALL not call account-management commands.
+4. WHEN context-usage or limits reporting (SPEC-012-session-context-provider-usage) is implemented, Claude Code values SHALL come only from what Claude Code reports in the run's streamed messages. Values it does not report SHALL be shown as unavailable for Claude Code. Peer Spec SHALL not estimate them, SHALL not start a separate Claude Code process to read limits, and SHALL not call account-management commands.
 
 ### REQ-069: Verify compatibility per Claude Code version
 

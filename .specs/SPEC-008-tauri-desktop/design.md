@@ -1,14 +1,33 @@
-# Design — SPEC-004 Tauri desktop app
+# Design — SPEC-008 Tauri desktop app
 
-Status: **Proposed for review, 2026-10-04; revised the same day after the [independent review](../REVIEW-SPEC-004-SPEC-006.md).** Inputs: [requirements](requirements.md) (decisions D1–D13 and defaults G1–G3), [analysis](analysis.md), [SPEC-007](../SPEC-007-core-foundations/design.md) and the project [engineering rules](../../AGENTS.md). Architecture decisions: [ADR-001](adrs/001-tauri-shell-in-process-core.md), [ADR-003](adrs/003-portable-source-application.md), [ADR-004](adrs/004-uniform-agent-containment.md), [ADR-005](adrs/005-dependency-gate.md), [ADR-006](adrs/006-central-platform-module.md) (proposed 2026-10-05); ADR-002 moved to [SPEC-007 ADR-001](../SPEC-007-core-foundations/adrs/001-core-execution-lanes-and-change-feed.md). No implementation is authorized by this design.
+Status: **Approved for implementation by the user on 2026-10-05** with the resolutions in §0. Proposed 2026-10-04 and revised the same day after the [independent review](../REVIEW-SPEC-004-SPEC-006.md). Inputs: [requirements](requirements.md) (decisions D1–D13 and defaults G1–G3), [analysis](analysis.md), [SPEC-007](../SPEC-007-core-foundations/design.md) and the project [engineering rules](../../AGENTS.md). Architecture decisions: [ADR-001](adrs/001-tauri-shell-in-process-core.md), [ADR-003](adrs/003-portable-source-application.md), [ADR-004](adrs/004-uniform-agent-containment.md), [ADR-005](adrs/005-dependency-gate.md), [ADR-006](adrs/006-central-platform-module.md) (proposed 2026-10-05); ADR-002 moved to [SPEC-007 ADR-001](../SPEC-007-core-foundations/adrs/001-core-execution-lanes-and-change-feed.md). Implementation follows the approved [tasks](tasks.md).
 
-**Revised 2026-10-05** for the upstream editing-coordination commits (`ec906b1`–`a8f2823`): lease porting (§4.6), provider-neutral editing types (§5.6), the Activity interface (§7.2), native work outside maintenance (§8), parity rows (§10) and the schema number (§12). Upstream specifications are cited by folder name because their IDs clash with this one (SPEC-007 Q1).
+**Revised 2026-10-05** for the upstream editing-coordination commits (`ec906b1`–`a8f2823`): lease porting (§4.6), provider-neutral editing types (§5.6), the Activity interface (§7.2), native work outside maintenance (§8), parity rows (§10) and the schema number (§12). Upstream specifications are cited by folder name. This specification was renumbered from SPEC-004 to SPEC-008 on 2026-10-05 (SPEC-007 Q1; see the requirements header).
 
-**Proposed revision 2026-10-05 ([ADR-006](adrs/006-central-platform-module.md)):** platform code moves into one internal `platform` module of the core instead of submodules of `files/`, `agent/` and `repository/` (§2, §11 increment 1). This awaits approval with the rest of this design.
+**Proposed revision 2026-10-05 ([ADR-006](adrs/006-central-platform-module.md)):** platform code moves into one internal `platform` module of the core instead of submodules of `files/`, `agent/` and `repository/` (§2, §11 increment 1). Approved with the rest of this design on 2026-10-05.
+
+## 0. Approved resolutions (2026-10-05)
+
+The user approved this design together with the [design review](design-review.md)'s resolution directions and the decisions D15–D27 in the [requirements](requirements.md#decisions-recorded-with-the-user--2026-10-05-design-approval). The resolution of each `DR-nn` finding is binding where a later section is less specific; the sections below were updated for the decisions that change them.
+
+| Area | Resolution | Source |
+|---|---|---|
+| Sequencing | Increment 0: proofs and gates without portable-core code (P1 Linux, then macOS in an early Mac session; P2, P5, P7, P8; tool-class inventory; gate; CI skeleton). Increment 1 starts with the ADR-006 extraction; P3, P4 and P6 are acceptance proofs of its submodules; the SQLite build step is in increment 1. | D17, DR-08 |
+| Schema | One transactional upgrade 11 → 12 (§12). | D18, DR-03 |
+| Policy | Versioned policy; existing contexts resume under their recorded version. Integrations keep today's switches and defaults. Credential catalog plus environment allowlist. Mechanisms follow the installed Codex per OS. | D14, D19–D21, DR-04–DR-07 |
+| Provider seam | Closed `ProviderKind` enum with a test-only fake variant; Codex code under `agent/providers/codex/`. | D22, DR-09 |
+| Linux packaging | `.deb` only; download-link update notices. | D23, DR-10 |
+| Content surface | Sandboxed iframe plus Tauri's Isolation pattern and host-side message validation, proven by P5 per engine; separate webview where P5 fails. `style-src 'unsafe-inline'`. Both renderer message directions versioned in `protocol.json`; one asset URL grammar. | D24, DR-17, DR-36 |
+| File events | Core-owned `notify` source on all three OSes. | D25, DR-16 |
+| UI state | Reading positions per session; WebView data and window state under the data directory; single instance keyed by data directory. | D25, DR-20, DR-22 |
+| Git | In-memory reservations plus startup lock detection; confirmation naming any non-neutralisable program before a network operation; progress through a new `ChangeKind` variant. | D26, DR-18 |
+| Cloud files | Own reads never open non-local data; race accepted; Git and agents documented with a project warning. | D26, DR-24 |
+| Bindings | tauri-specta, pinned, `specta` derives behind an optional core feature. | D27, DR-34 |
+| Other findings | DR-11–DR-15, DR-19, DR-21, DR-23, DR-25–DR-33, DR-35, DR-37, DR-38 as written in the review and traced in the tasks. | Review |
 
 ## 1. Overview
 
-SPEC-004 starts after [SPEC-007](../SPEC-007-core-foundations/requirements.md) is complete. By then the core has its service layer, change feed, typed errors, baseline store, journaled operations, the editing scheduling with its Activity state computed in Rust, the domain rules moved from Swift, the shared `renderer/` and the parity ledger baseline. SPEC-004 has two parts that land in order:
+SPEC-008 starts after [SPEC-007](../SPEC-007-core-foundations/requirements.md) is complete. By then the core has its service layer, change feed, typed errors, baseline store, journaled operations, the editing scheduling with its Activity state computed in Rust, the domain rules moved from Swift, the shared `renderer/` and the parity ledger baseline. SPEC-008 has two parts that land in order:
 
 1. **Portable core**: per-platform file identity, file access, durable writes, the Windows application steps, process ownership, Git hardening and agent containment with an enforcement matrix, proven on Windows 11, Ubuntu 24.04 and macOS 14. SPEC-007's guarantees are delivered on Windows and Linux (REQ-073).
 2. **Tauri application**: a thin host crate, a React/TypeScript interface, the shared renderer in a contained surface, packaging, signing and updates for a team pilot.
@@ -126,8 +145,8 @@ Windows has no atomic exchange. The SPEC-007 journaled steps ([SPEC-007 design �
 | Cloud-root refusal | Under `%OneDrive%`, `%OneDriveCommercial%` or `%OneDriveConsumer%`, or an ancestor carrying cloud-provider attributes | None detectable; documented |
 | Owner-only | Protected DACL granting the user only | `0700` / `0600` |
 | Start fresh | The archive rename needs the lock handle closed first. The app takes a sibling `<dir>.start-fresh.lock`, closes the inner lock, renames, creates the new directory and its lock, then releases the sibling. Any process opening `<dir>` checks the sibling lock first. | Same as macOS (rename while holding the lock) |
-| Watch events | `notify` (through the dependency gate) feeding the core watch set | Same |
-| Second launch | Tauri single-instance plugin focuses the existing window (SCN-238) | Same |
+| Watch events | Core-owned `notify` source feeding the core watch set, on every OS including macOS (D25) | Same |
+| Second launch | One instance per data directory: a second launch for the same directory focuses the existing window (SCN-238); a different directory starts normally (D25, DR-22) | Same |
 | Run and queue leases (REQ-073.6) | `RunLease` today uses `flock(LOCK_EX \| LOCK_NB)` on a file opened with `O_NOFOLLOW \| O_CLOEXEC`, mode `0600` (`agent/ownership.rs`). Windows: `LockFileEx(LOCKFILE_EXCLUSIVE_LOCK \| LOCKFILE_FAIL_IMMEDIATELY)` on a handle opened without following reparse points and not inherited by provider processes; the OS releases it when the process exits. | `flock` as on macOS, with `O_NOFOLLOW \| O_CLOEXEC` |
 
 Leases are used by run recovery, queue dispatch and activation, storage cleanup and source admission. The handle must never be inherited by a provider child, or a stopped app would leave a lease held by an orphan. SCN-251 covers a kill during `Applying` on each OS.
@@ -143,7 +162,9 @@ One policy version applies on every OS:
 | Reads | Everything the user can read **except** the deny list: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.kube`, `~/.docker/config.json`, `~/.netrc`, `~/.git-credentials`, Git credential stores, browser profile directories, OS credential stores (Keychain files, Windows Credential Manager/DPAPI folders, Secret Service), `~/.codex/auth.json`, `~/.claude/.credentials.json` and other provider authentication files, and `~/.peerspec` except the current run's capture. **Fallback D5b:** if proof P1 fails, reads are limited to the repository, specification, skill roots and user-added folders, with the deny list still applied inside them. |
 | Writes | Only the run's scratch directory. |
 | Network | None for agent commands. Model traffic is the provider's own. |
-| Integrations | MCP servers, plugins/apps and web search off by default; per-setting opt-in; recorded on each run and shown in its details. Discovery uses the same settings (F-03). |
+| Integrations | MCP servers and plugins/apps keep today's Settings switches and per-turn overrides (existing values kept, new installs on); web search follows the user's Codex configuration (D19). Recorded on each run and shown in its details; enabled integrations that run outside the command sandbox are labelled not sandboxed. Every provider spawn uses the same settings (F-03, DR-07). |
+| Environment | Agent commands receive an explicit environment allowlist; credential variables are removed (D21, DR-06). |
+| Version | The policy is versioned. A context resumes under the version it recorded and shows when a newer version is available; new contexts use the current version (D20). |
 
 ### 5.2 Enforcement matrix and labels (D5 second revision)
 
@@ -155,16 +176,17 @@ Each property is checked per **tool class**, because a provider can enforce one 
 | Provider-enforced | Only the provider's own permission checks enforce it. Linked to the documented residual risk. |
 | Unavailable | Neither applies. The tool class is removed from the run, or the turn is refused if the provider cannot run without it (REQ-053.4). |
 
-The expected matrix for Codex, to be confirmed by the probe:
+Under D14 the mechanism is whatever the installed Codex provides: on Linux bubblewrap with seccomp (not Landlock), set up by whoever installs Codex (on stock Ubuntu 24.04 an AppArmor profile may be needed); on Windows the elevated or unelevated mode Codex was set up with; on macOS Seatbelt. P1 and P2 record the per-OS result in the policy version. The expected matrix for Codex, to be confirmed by the probe:
 
 | Property (Codex shell commands) | macOS | Linux | Windows |
 |---|---|---|---|
-| Deny-list reads (or D5b scope) | OS (Seatbelt), P1 | OS (Landlock), P1 | OS if the `[windows] sandbox` mode passes P2; otherwise unavailable |
+| Deny-list reads (or D5b scope) | OS (Seatbelt), P1 | OS (bubblewrap), P1 | Elevated: OS deny carve-outs if P2 passes; unelevated: per P2; otherwise unavailable |
 | Writes only to scratch | OS | OS | OS if P2 passes |
-| No network | OS | OS (seccomp) | OS if P2 passes |
-| Integrations off | Provider (configuration) | Provider | Provider |
+| No network | OS | OS (seccomp) | Elevated: OS if P2 passes; unelevated: environment controls only (provider-enforced) |
+| Integrations as configured | Provider (configuration); enabled MCP and web search not sandboxed | Same | Same |
+| `apply_patch`, `view_image` | Sandboxed helper unless the profile grants full-disk access, then provider-enforced (T0.9) | Same | Same |
 
-Codex runs every agent action through shell commands, so on Windows "unavailable" for the shell class means Codex cannot run there. Under D5 that returns the Windows release decision to the user. SPEC-006 defines Claude Code's matrix (file tools are provider-enforced on every OS).
+Codex runs every agent action through shell commands, so on Windows "unavailable" for the shell class means Codex cannot run there. Under D5 that returns the Windows release decision to the user. SPEC-010 defines Claude Code's matrix (file tools are provider-enforced on every OS).
 
 Each run stores its matrix with the probe results. The run, its details and Settings show the matrix, and the run header shows the weakest label (REQ-053.8, SCN-185).
 
@@ -178,13 +200,13 @@ The Perl probe is replaced by `peer-spec-probe`, a small Rust helper shipped wit
 4. An outbound connection fails.
 5. Disabled integrations are absent from the provider's reported tool list.
 
-File-tool checks for providers that have file tools (SPEC-006) use the provider's own tools against the same fixtures. Results are cached per provider executable identity (path, size, modification time, content hash), configuration digest and policy version; any change reruns the probe.
+File-tool checks for providers that have file tools (SPEC-010) use the provider's own tools against the same fixtures. Results are cached per provider executable identity (path, size, modification time, content hash), configuration digest and policy version; any change reruns the probe.
 
 ### 5.4 Increment-0 containment proofs, in order
 
 | # | Proof | Pass | Fail |
 |---|---|---|---|
-| P1 | Codex deny-within-broad-read on macOS and Linux with `permissions.<name>.filesystem.<glob> = "deny"`, including temporary-directory reads (SPEC-001 ADR-003 recorded a leak) | D5 policy | D5b scoped reads, applied for every provider on every OS without returning to the user |
+| P1 | Codex deny-within-broad-read on macOS and Linux with `permissions.<name>.filesystem.<glob> = "deny"`, including temporary-directory reads (SPEC-001 ADR-003 recorded a leak) | D5 policy on that OS | D5b scoped reads with a named platform read set on that OS (D14) |
 | P2 | Codex `[windows] sandbox` modes (`unelevated` first, because the installer is per-user without administrator rights; then `elevated`) against the selected policy | Windows shell class OS-enforced | Windows release decision returns to the user |
 
 P1 is the first exit gate of increment 0 (REV-2). No other containment work starts until it settles the policy.
@@ -203,7 +225,7 @@ Reader threads are joined with a deadline and detached afterwards; the run settl
 
 ### 5.6 Provider seam (REQ-062)
 
-Codex-specific code stays under `core/agent/providers/codex/` (transport, policy translation, protocol, discovery, matrix expectations). Runs, answers, questions, steering, proposals, policy and enforcement matrices are provider-neutral types. Model choices are `ModelRef { provider, model_id }` values shown in one provider-agnostic selector. SPEC-006 introduces the provider interface when Claude Code is implemented; SPEC-004 does not add an abstract provider framework. SCN-235 uses a test-only second fake provider to prove the types are neutral.
+Codex-specific code stays under `core/agent/providers/codex/` (transport, policy translation, protocol, discovery, matrix expectations). Runs, answers, questions, steering, proposals, policy and enforcement matrices are provider-neutral types. Model choices are `ModelRef { provider, model_id }` values shown in one provider-agnostic selector. SPEC-010 introduces the provider interface when Claude Code is implemented; SPEC-008 does not add an abstract provider framework. SCN-235 uses a test-only second fake provider to prove the types are neutral.
 
 Upstream editing coordination added Codex-specific mechanisms that sit behind the same seam:
 
@@ -233,7 +255,9 @@ All Git work uses the Git CLI, resolved per OS (`git.exe` from Git for Windows, 
 
 **Time and cancel.** Inspection keeps a short limit. Network and checkout operations have no fixed short limit, stream `--progress` to an operation notice and are cancelled by the user. Cancellation stops gracefully, then forcefully, signalling only an unreaped group or job. Afterwards the core checks for `index.lock` and ref locks and reports them with guidance (R-10).
 
-**Locking.** Mutations write a durable reservation for affected projects, release every core lock, run Git, then reconcile in a short transaction.
+**Locking.** Mutations take the in-memory checkout reservation for affected projects (delivered by SPEC-007), release every core lock, run Git, then reconcile in a short transaction. At startup, leftover `index.lock` and ref locks are detected and reported (D26).
+
+**Non-neutralisable programs.** If P7 finds a repository-configured program that cannot be neutralised for a network operation, that operation asks for an explicit confirmation naming the program (D26). Progress reaches interfaces through a new `ChangeKind` variant, a recorded change-feed and FFI contract change (DR-18).
 
 **Paths.** Git paths pass through the shared normalization (verbatim prefix removed, identity compared), and pathspecs are built with `/` and `--literal-pathspecs` (SCN-229).
 
@@ -241,7 +265,7 @@ All Git work uses the Git CLI, resolved per OS (`git.exe` from Git for Windows, 
 
 ### 7.1 Host crate
 
-`peer-spec-desktop` contains: application setup; one `#[tauri::command]` wrapper per core operation submitting to core lanes; the change-feed channel; the renderer and asset protocols (serving retained asset bytes by resource ID, never JSON-encoded); window management for main and detached discussion windows; and capabilities. Only the main and discussion windows hold application-command capabilities; content iframes hold none. Plugins: dialog, opener (restricted to the core's external-open decisions), clipboard, single-instance, window-state, updater.
+`peer-spec-desktop` contains: application setup; one `#[tauri::command]` wrapper per core operation submitting to core lanes; the change-feed channel; the renderer and asset protocols (serving retained asset bytes by resource ID, never JSON-encoded); window management for main and detached discussion windows; and capabilities. Only the main and discussion windows hold application-command capabilities. Because Tauri scopes capabilities to windows and webviews, not frames, the app enables Tauri's Isolation pattern and the host validates every IPC message; P5 proves per engine that the content frame cannot invoke commands, and where it can, content moves to a separate webview without IPC (D24, DR-36). Plugins: dialog, opener (restricted to the core's external-open decisions), clipboard, single-instance, window-state, updater.
 
 ### 7.2 Interface architecture
 
@@ -258,7 +282,7 @@ All Git work uses the Git CLI, resolved per OS (`git.exe` from Git for Windows, 
 The shared renderer runs in an iframe with `sandbox="allow-scripts"` (no `allow-same-origin`, so the frame has an opaque origin). The iframe document is loaded from the renderer protocol, not `srcdoc`, and the protocol response carries the CSP header. Because `'self'` behaves differently for opaque-origin frames across engines, the policy names explicit origins:
 
 ```text
-default-src 'none'; script-src <renderer-origin>; style-src <renderer-origin>;
+default-src 'none'; script-src <renderer-origin>; style-src <renderer-origin> 'unsafe-inline';
 font-src <renderer-origin>; img-src <asset-origin>; connect-src 'none';
 frame-src 'none'; form-action 'none'; base-uri 'none'
 ```
@@ -270,11 +294,11 @@ frame-src 'none'; form-action 'none'; base-uri 'none'
 
 **Proof P5 (increment 0)** checks, per engine: scripts, styles and fonts load from the explicit origin inside the opaque-origin frame; inline script, remote fonts and remote images are blocked and reported (SCN-236); `postMessage` to the host works and the frame cannot reach Tauri commands; IME composition and screen-reader access on WebKitGTK. A failure on WebKitGTK that cannot be fixed triggers the D1 Electron fallback review.
 
-Renderer changes in SPEC-004: the host shim maps scheme-neutral references to the origins above; Mermaid loads only when a diagram is present; front-matter `config` is rejected like `%%{init}%%`; `<style>` elements in diagram SVG are removed or scoped (S-05, now Low); DOMPurify uses an attribute allowlist and forbids renderer-owned attributes in content (S-06, defence in depth). The outer React layer positions discussion cards, proposal controls and diagram controls from iframe geometry messages; overlays are ordinary DOM. Transcripts render all messages of a conversation in one content surface (no per-message web view).
+Renderer changes in SPEC-008: the host shim maps scheme-neutral references to the origins above; Mermaid loads only when a diagram is present; front-matter `config` is rejected like `%%{init}%%`; `<style>` elements in diagram SVG are removed or scoped (S-05, now Low); DOMPurify uses an attribute allowlist and forbids renderer-owned attributes in content (S-06, defence in depth). The outer React layer positions discussion cards, proposal controls and diagram controls from iframe geometry messages; overlays are ordinary DOM. Transcripts render all messages of a conversation in one content surface (no per-message web view).
 
 ### 7.4 External opening and citations
 
-The core's `resolve_reference` returns `OpenInEditor{path, line}`, `RevealOnly{path}` or `Unavailable`. Executable and launcher types (`.command`, `.terminal`, `.app`, `.fileloc`, `.webloc`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.js`, `.hta`, `.url`, `.lnk`, `.exe`, `.msi`, `.sh`, `.desktop`, `.AppImage`, …) are always `RevealOnly`. Editors are launched by known command forms (`code --goto path:line`, `idea --line N path`, a configured custom command with an argument array) without a shell; otherwise the file is revealed (S-02).
+The core's `resolve_reference` returns `OpenInEditor{path, line}`, `RevealOnly{path}` or `Unavailable`. Executable and launcher types (`.command`, `.terminal`, `.app`, `.fileloc`, `.webloc`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.js`, `.hta`, `.url`, `.lnk`, `.exe`, `.msi`, `.sh`, `.desktop`, `.AppImage`, …) are always `RevealOnly`. Editors open through their registered URL schemes (`vscode://file/...`, `idea://...`), as the native app does, or through native executables resolved without a shell (a configured custom command with an argument array); `.cmd` shims are never launched; otherwise the file is revealed (S-02, DR-25).
 
 ### 7.5 Accessibility and input
 
@@ -287,7 +311,7 @@ Every action has a keyboard path. Focus is visible, and ARIA roles come from Rea
 - Mac session A (during increment 1): containment matrix display, enforcement labels and the external-open policy in the native app; macOS proofs P1 and P6.
 - Mac session B (before the pilot): signing, notarization and installed-app checks for the macOS Tauri build; macOS parity-ledger evidence for the Tauri build; native-app regression suite.
 - Native-only findings tracked in the analysis (A-09, C-12, C-13, T-05, P-11) are scheduled into these sessions when time allows.
-- Upstream native feature work does not follow D3 at present: editing coordination shipped on 2026-10-03/04, and SPEC-005-macos-interface-alignment and SPEC-006-session-context-provider-usage are proposed. Each feature that lands before the parity baseline becomes baseline rows. Each later one is added under REQ-046.5 with its own Tauri evidence. SPEC-006-session-context-provider-usage needs a schema change, which must follow the baseline rule of SPEC-007 §2.3 if it lands after the baseline. The user decides whether D3 still holds (Q4).
+- **Decided 2026-10-05 (D16):** no new native features before SPEC-008 is delivered; SPEC-011 and SPEC-012 follow SPEC-008 and land in both apps. The core-owned file-event source (D25) replaces FSEvents in a Mac session. History: upstream native feature work did not follow D3: editing coordination shipped on 2026-10-03/04, and SPEC-011-macos-interface-alignment and SPEC-012-session-context-provider-usage are proposed. Each feature that lands before the parity baseline becomes baseline rows. Each later one is added under REQ-046.5 with its own Tauri evidence. SPEC-012-session-context-provider-usage needs a schema change, which must follow the baseline rule of SPEC-007 §2.3 if it lands after the baseline. The user decides whether D3 still holds (Q4).
 
 ## 9. Build, release and supply chain (REQ-058, REQ-059, REQ-060)
 
@@ -317,9 +341,9 @@ Components are classified before the licence check:
 |---|---|---|---|
 | Windows 11 x64 | NSIS per-user installer | Authenticode via Azure Trusted Signing or an OV certificate (user procures) | Tauri updater |
 | macOS 14+ arm64 | `.app` in `.dmg` | Developer ID + notarization (user procures Apple Developer Program) | Tauri updater |
-| Ubuntu 24.04 x64 | `.deb` (primary; declares WebKitGTK/GTK dependencies), AppImage (secondary; needs `libfuse2t64`) | GPG-signed checksums | AppImage through the updater; `.deb` users notified with a download link |
+| Ubuntu 24.04 x64 | `.deb` only; declares WebKitGTK/GTK dependencies (D23) | GPG-signed checksums | In-app notification with a download link |
 
-The Tauri updater verifies each update artifact's signature against the public key embedded in the app before installing; signature checking cannot be disabled. The update manifest itself is not signed, so it is fetched over HTTPS only from the pinned release origin (GitHub Releases for the pilot). Its integrity rests on TLS and on the artifact signature. The updater private key is stored outside the repository. Users can see and postpone updates and can disable update checks (SCN-232). Uninstall and update keep `~/.peerspec`. Release notices are available with the installed app. No telemetry; the diagnostics export is generated locally with redaction tests.
+The Tauri updater verifies each update artifact's signature against the public key embedded in the app before installing; signature checking cannot be disabled. The update manifest itself is not signed, so it is fetched over HTTPS only from the pinned release origin (GitHub Releases for the pilot), with `requireSignedVersion` enabled and downgrades refused (DR-37). An update installs only after the quit flow (DR-21). Its integrity rests on TLS and on the artifact signature. The updater private key is stored outside the repository. Users can see and postpone updates and can disable update checks (SCN-232). Uninstall and update keep `~/.peerspec`. Release notices are available with the installed app. No telemetry; the diagnostics export is generated locally with redaction tests.
 
 Settings and the documentation disclose network traffic the app does not control: model and tool traffic by the agent provider, and the system web engine's own traffic (REQ-058.5, SCN-233).
 
@@ -340,16 +364,16 @@ Tests use `tools/fake-codex` instead of shebang scripts. Git tests isolate `HOME
 
 ## 10. Parity ledger (REQ-046)
 
-The ledger and its baseline are defined in [SPEC-007 design §8](../SPEC-007-core-foundations/design.md#8-parity-ledger-req-0714-rev-8). SPEC-004 adds three evidence columns (Tauri macOS, Tauri Windows, Tauri Linux), filled by the increment that delivers the behavior: reading in increment 2, discussions, agents and editing coordination (modes, queue, Activity, worker context) in increment 3, review, conflict policies, reconciliation and recovery in increment 4. Evidence is an automated end-to-end test name, or a manual check record (date, build, target, observer) for behavior CI cannot reproduce. An empty disposition blocks the team pilot (REQ-046.2).
+The ledger and its baseline are defined in [SPEC-007 design §8](../SPEC-007-core-foundations/design.md#8-parity-ledger-req-0714-rev-8). SPEC-008 adds three evidence columns (Tauri macOS, Tauri Windows, Tauri Linux), filled by the increment that delivers the behavior: reading in increment 2, discussions, agents and editing coordination (modes, queue, Activity, worker context) in increment 3, review, conflict policies, reconciliation and recovery in increment 4. Evidence is an automated end-to-end test name, or a manual check record (date, build, target, observer) for behavior CI cannot reproduce. An empty disposition blocks the team pilot (REQ-046.2).
 
 ## 11. Delivery increments
 
-Prerequisite: SPEC-007 complete, including the shared renderer and the parity baseline (REV-8). Tasks are written after this design is approved.
+Prerequisites (D17): SPEC-007 exit item C1 passes before increment-1 code merges, and the parity baseline C3 exists before increments 2–4 (REV-8). The [tasks](tasks.md) were approved with this design on 2026-10-05 and follow the review's order (DR-08).
 
 | Increment | Outcome | Exit evidence |
 |---|---|---|
-| 0. Proofs and gates | In order: P1 deny-within-read (first gate, selects D5 or D5b); P2 Codex Windows sandbox; P3 Linux identity matrix; P4 Windows application steps with crash injection, POSIX renames and sharing violations; P5 renderer CSP, sandbox, IME and accessibility per engine; P6 cloud placeholders without hydration (Windows OneDrive, macOS File Provider); P7 Git neutralisation; P8 executable resolution. Also the dependency gate with component classes, the CI skeleton on three OSes and `.gitattributes`. | Each proof passes, applies its pre-agreed fallback, or returns a named decision to the user. |
-| 1. Portable core | Existing macOS calls moved behind `platform/` with no behavior change (ADR-006), then platform modules for files, durability, Windows application steps, processes, run and queue leases, Git and provider policy; enforcement matrix and probe; REQ-073 guarantees | Core tests and proofs on all three OSes; Mac session A |
+| 0. Proofs and gates (D17) | P1 deny-within-read (Linux, then macOS in an early Mac session; selects the per-OS policy); P2 Codex Windows sandbox; P5 renderer CSP, isolation, IME and accessibility per engine; P7 Git neutralisation; P8 executable resolution; Codex tool-class inventory; Linux `.deb` contents. Also the dependency gate with component classes, the CI skeleton on three OSes and `.gitattributes`. | Each proof passes, applies its pre-agreed fallback, or returns a named decision to the user. |
+| 1. Portable core | Existing macOS calls moved behind `platform/` with no behavior change (ADR-006), then the reviewed SQLite build per target, platform modules for files, durability, Windows application steps, processes, run and queue leases, the file-event source, Git and provider policy; P3, P4 and P6 as acceptance proofs; schema 12; provider seam; enforcement matrix and probe; REQ-073 guarantees | Core tests and proofs on all three OSes; Mac session A |
 | 2. Tauri read workbench | Catalog, reader, source, find, zoom, repository inspection, external opening, settings | Ledger reading entries on three OSes |
 | 3. Discussions and agents | Conversations, composers, questions, steering, refinement, skills, notifications, matrix display | Ledger agent entries on three OSes |
 | 4. Review and recovery | Proposal review/accept/reject, recovery blockers and resolve actions, repository mutations | Ledger review and recovery entries |
@@ -359,13 +383,13 @@ Tauri work (increments 2–4) can start on macOS and Linux before Windows file s
 
 ## 12. Compatibility, migration and rollout
 
-- Local state: the baseline store and Start fresh come from SPEC-007; SPEC-004 adds no schema change. Any schema change found necessary here needs a transactional upgrade from the baseline (AGENTS.md).
+- Local state: the baseline store and Start fresh come from SPEC-007. SPEC-008 adds **one transactional upgrade from schema 11 to 12** that preserves data (D18): run enforcement matrices and integration records, the policy version per agent context, provider-carrying model and context references, the Windows journal step kinds and any persisted probe cache. Older builds cannot open schema 12. Both macOS apps that write schema 12 are released together; a skewed native build is refused, never corrupted. `settings.toml` parsing tolerates the old format.
 - `macos-v1` identities and SPEC-007 journals remain valid; `windows-v1`, `linux-v1` and the Windows journal rows are additive.
-- The containment policy change also applies to the native app: agents lose access to denied credential locations (or to everything outside the scope under D5b), and integrations become opt-in. Existing users see their integration settings reset to off with a visible notice, and runs show their enforcement matrix.
+- The containment policy change also applies to the native app: new agent contexts lose access to denied credential locations (or to everything outside the scope under D5b) and receive the environment allowlist. Integration settings are unchanged (D19). Existing contexts keep resuming under their recorded policy version with a notice (D20). The native app shows the matrix after Mac session A, which lands together with the policy change.
 - The README statement that agents read any file the account can read changes to the selected policy.
 - AGENTS.md gains a Tauri section (one design with OS conventions, React Aria controls, content isolation rules, validation commands) while keeping the native-UI rules for the native app.
 - SPEC-002 is not edited here; the planned LAN specification will supersede its transport and platform decisions.
-- The baseline store is schema 11 (SPEC-007 §2.3), because upstream builds already wrote schemas 9 and 10.
+- The baseline store is schema 11 (SPEC-007 §2.3), because upstream builds already wrote schemas 9 and 10; SPEC-008 upgrades it to 12.
 
 ## 13. Risks
 

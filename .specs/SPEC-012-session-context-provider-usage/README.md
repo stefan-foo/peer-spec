@@ -2,7 +2,7 @@
 
 Status: **Requirements and design proposal awaiting review, 2026-10-04. Planning only.**
 
-The requested outcome is to inspect an agent session's context, compact it explicitly, and see usage limits for providers such as Codex. SPEC-006 is the next unused ID in this repository's numbered series.
+The requested outcome is to inspect an agent session's context, compact it explicitly, and see usage limits for providers such as Codex. Originally numbered SPEC-006; renumbered SPEC-012 on 2026-10-05 by the user so that it is delivered after SPEC-008 (Tauri desktop). When implemented, it lands in both the native app and the Tauri app.
 
 - [Requirements](requirements.md): proposed scope and observable acceptance criteria.
 - [Design proposal](design-proposals.md): recommended interaction, core ownership, lifecycle, alternatives and verification obligations.
