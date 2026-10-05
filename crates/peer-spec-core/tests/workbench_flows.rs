@@ -13,11 +13,13 @@ impl Fixture {
         let root = std::env::temp_dir().join(format!("peer-spec-flow-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
         Self {
-            root: std::fs::canonicalize(root).unwrap(),
+            root: canonical(root),
         }
     }
+    /// The native path of a `/`-separated fixture path, as the core reports paths.
     fn path(&self, name: &str) -> PathBuf {
-        self.root.join(name)
+        name.split('/')
+            .fold(self.root.clone(), |path, name| path.join(name))
     }
     fn write(&self, name: &str, bytes: &[u8]) {
         let path = self.path(name);
@@ -35,6 +37,16 @@ impl Drop for Fixture {
 }
 fn text(path: &Path) -> &str {
     path.to_str().unwrap()
+}
+
+/// The canonical spelling the core reports for an existing fixture folder: `realpath`, without
+/// the Windows verbatim prefix (temporary fixture folders always have an ordinary spelling).
+fn canonical(path: impl AsRef<Path>) -> PathBuf {
+    let path = std::fs::canonicalize(path).unwrap();
+    match path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
+        Some(ordinary) => PathBuf::from(ordinary),
+        None => path,
+    }
 }
 
 #[test]
@@ -179,7 +191,6 @@ fn renders_collision_safe_heading_aliases_and_rewrites_authored_fragments_once()
     );
 }
 
-#[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
 #[test]
 fn renders_images_and_document_links_as_scheme_neutral_references() {
     let fixture = Fixture::new();
@@ -663,7 +674,6 @@ fn standalone_removal_and_recreation_reconcile_only_registered_paths() {
     );
 }
 
-#[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
 #[test]
 fn specification_folder_names_refresh_until_explicitly_renamed() {
     let fixture = Fixture::new();

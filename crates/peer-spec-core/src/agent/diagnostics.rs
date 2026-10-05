@@ -153,13 +153,11 @@ mod tests {
             .join(format!("startup-probe-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(root.join("capture")).unwrap();
         std::fs::create_dir(root.join("scratch")).unwrap();
-        let root = root.canonicalize().unwrap();
+        let root = crate::platform::canonicalize(&root).unwrap();
         let cwd = std::env::var_os("PEER_SPEC_PROBE_CWD")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| {
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .canonicalize()
+                crate::platform::canonicalize(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
                     .unwrap()
             });
         let repository = std::env::var_os("PEER_SPEC_PROBE_REPOSITORY")

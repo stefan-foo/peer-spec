@@ -1,12 +1,9 @@
 //! Durable per-project sidebar selections. Relative paths select presentation only; verified
 //! folder identities still own discussions and source authority, including after a branch merge.
+use crate::spec_path::SpecPath;
 use crate::{Workbench, WorkbenchError, project, storage};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeMap,
-    io::Read,
-    path::{Component, Path},
-};
+use std::{collections::BTreeMap, io::Read, path::Path};
 
 const FILENAME: &str = "project-specifications.json";
 const FILE_LIMIT: u64 = 1024 * 1024;
@@ -104,15 +101,7 @@ pub(super) fn validate(id: &str, paths: &[String]) -> Result<(), WorkbenchError>
     }
     let mut unique = std::collections::HashSet::new();
     for path in paths {
-        if path.is_empty()
-            || path.len() > 4096
-            || Path::new(path).is_absolute()
-            || path.contains('\0')
-            || Path::new(path)
-                .components()
-                .any(|p| !matches!(p, Component::Normal(_)))
-            || !unique.insert(path)
-        {
+        if path.len() > 4096 || SpecPath::parse(path).is_err() || !unique.insert(path) {
             return Err(WorkbenchError::InvalidInput(
                 "Select unique project-relative specification paths.".into(),
             ));

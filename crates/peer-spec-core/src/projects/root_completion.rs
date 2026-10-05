@@ -1,13 +1,16 @@
 //! Explicit location completion inspects one directory through the project's verified file authority.
 use crate::platform::OpenRefusal;
+use crate::spec_path::SpecPath;
 use crate::{Cancellation, Workbench, WorkbenchError, files, project};
-use std::path::{Component, Path};
+use std::path::Path;
 
 impl Workbench {
     /// Returns sorted project-relative directory matches, with a trailing slash for further completion.
     /// Empty input lists the project root. Only the typed parent is enumerated, with existing entry
     /// limits and cancellation; links, excluded folders and files are never suggested. This neither
     /// saves discovery roots nor creates folders. Invalid paths, stale identities and I/O errors fail.
+    /// Folders are separated by `/` on every OS; a backslash is refused like any other invalid
+    /// specification path (SPEC-008 REQ-048.3).
     pub fn complete_project_location(
         &self,
         project_id: &str,
@@ -18,25 +21,32 @@ impl Workbench {
         let (parent, fragment) = prefix
             .rsplit_once('/')
             .map_or(("", prefix), |(p, f)| (&prefix[..p.len() + 1], f));
-        if prefix.starts_with('/') || prefix.contains('\0') || fragment == ".." {
+        if prefix.starts_with('/') || prefix.contains(['\0', '\\']) || fragment == ".." {
             return Err(WorkbenchError::InvalidInput(
-                "Complete a relative location inside the project.".into(),
+                "Complete a relative location inside the project, separating folders with /."
+                    .into(),
             ));
         }
-        if !parent.is_empty() {
-            let path = files::relative_path(parent)?;
-            if path.components().any(|component| {
-                matches!(component, Component::Normal(name) if name.to_str().is_some_and(files::skipped))
-            }) {
-                return Err(WorkbenchError::InvalidInput(
-                    "This folder is excluded from specification discovery.".into(),
-                ));
-            }
+        let parent_path = if parent.is_empty() {
+            None
+        } else {
+            Some(SpecPath::parse(parent)?)
+        };
+        if parent_path
+            .as_ref()
+            .is_some_and(|path| path.names().any(files::skipped))
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "This folder is excluded from specification discovery.".into(),
+            ));
         }
         let observed = project(&self.core.catalog(), project_id)?;
         let expected = crate::storage::project_identity(&*self.core.reads()?, project_id)?;
         let root = files::open_root(Path::new(&observed.path), Some(&expected))?;
-        let directory = files::open_relative(&root, Path::new(parent), true)?;
+        let directory = match &parent_path {
+            None => root.try_clone()?,
+            Some(path) => files::open_relative(&root, path, true)?,
+        };
         let mut matches = Vec::new();
         for name in files::names_with_cancellation(&directory, cancellation)? {
             cancellation.check()?;

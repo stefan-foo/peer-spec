@@ -26,7 +26,7 @@ impl Projects {
             std::env::temp_dir().join(format!("peer-spec-change-feed-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         Self {
-            root: root.canonicalize().unwrap(),
+            root: crate::platform::canonicalize(&root).unwrap(),
         }
     }
     fn write(&self, relative: &str, bytes: &[u8]) {

@@ -2,6 +2,7 @@
 use super::*;
 use crate::agent::{AgentRun, AgentRunStatus};
 use crate::anchors::Utf16Range;
+use crate::spec_path::SpecPath;
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -65,7 +66,7 @@ impl ProposalFixture {
         for name in ["README.md", "rules.yaml"] {
             let file = files::read_verified_file_with_cancellation(
                 &descriptor,
-                &files::relative_path(name).unwrap(),
+                &SpecPath::name(name).unwrap(),
                 files::TEXT_LIMIT,
                 &Cancellation::new(),
             )

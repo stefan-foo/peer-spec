@@ -4,6 +4,7 @@
 //! Every scan registers its supersession key (`operations::ScanKind`) for as long as it runs.
 mod root_completion;
 use crate::operations::ScanKind;
+use crate::spec_path::SpecPath;
 use crate::{
     AddProjectResult, Cancellation, CatalogSnapshot, CoreState, Workbench, WorkbenchError, catalog,
     creation, files, project, storage, storage::Store,
@@ -228,19 +229,17 @@ impl Workbench {
         let mut existing_identities = Vec::new();
         for relative in &roots {
             cancellation.check()?;
+            let relative = SpecPath::parse(relative)?;
             // Existing roots must be reachable without following a link. Missing roots stay uncreated.
             let mut current = root.try_clone()?;
-            for component in Path::new(relative).components() {
-                let name = component.as_os_str().to_str().ok_or_else(|| {
-                    WorkbenchError::InvalidEncoding("Invalid folder name.".into())
-                })?;
+            for name in relative.names() {
                 match files::open_child(&current, name, true) {
                     Ok(child) => current = child,
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
                     Err(error) => return Err(error.into()),
                 }
             }
-            if let Ok(directory) = files::open_relative(&root, Path::new(relative), true) {
+            if let Ok(directory) = files::open_relative(&root, &relative, true) {
                 let identity = files::identity(&directory)?;
                 if existing_identities.contains(&identity) {
                     return Err(WorkbenchError::InvalidInput(
@@ -263,10 +262,14 @@ impl Workbench {
                     project_id
                 ],
             )?;
+            let root_paths = roots
+                .iter()
+                .map(|root| SpecPath::parse(root))
+                .collect::<Result<Vec<_>, _>>()?;
             for specification in &project.specifications {
-                if !roots
+                if !root_paths
                     .iter()
-                    .any(|r| Path::new(&specification.relative_path).parent() == Some(Path::new(r)))
+                    .any(|root| catalog::directly_under(&specification.relative_path, root))
                 {
                     state.store.connection.execute(
                         "UPDATE specifications SET project_id=NULL WHERE id=?",

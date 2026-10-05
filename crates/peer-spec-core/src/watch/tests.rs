@@ -183,7 +183,7 @@ fn affected(owners: &[ResolvedOwner], path: &str) -> Vec<WatchOwner> {
 
 /// An event affects an owner when it equals a source, lies under one or contains one; a sibling
 /// whose name merely starts with the source's name does not.
-#[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
+#[cfg_attr(not(unix), ignore = "POSIX-absolute string fixtures (T1.18)")]
 #[test]
 fn events_match_sources_by_path_components() {
     let catalog = CatalogSnapshot {
@@ -231,7 +231,7 @@ fn events_match_sources_by_path_components() {
     );
 }
 
-#[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
+#[cfg_attr(not(unix), ignore = "POSIX-absolute string fixtures (T1.18)")]
 #[test]
 fn the_fence_changes_with_the_watched_sources_only() {
     let fence_of = |catalog: &CatalogSnapshot, id: &str| {
@@ -257,7 +257,7 @@ fn the_fence_changes_with_the_watched_sources_only() {
     assert_eq!(fence_of(&CatalogSnapshot::default(), "p"), None);
 }
 
-#[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
+#[cfg_attr(not(unix), ignore = "POSIX-absolute string fixtures (T1.18)")]
 #[test]
 fn relative_or_unsupported_event_paths_are_not_absolute() {
     assert_eq!(normalized("relative/path"), None);
@@ -363,7 +363,7 @@ impl Fixture {
         let root = std::env::temp_dir().join(format!("peer-spec-watch-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let fixture = Self {
-            root: root.canonicalize().unwrap(),
+            root: crate::platform::canonicalize(&root).unwrap(),
         };
         fixture.write("project/specs/First/README.md", b"# First\n");
         fixture.write("solo/Spec/README.md", b"# Solo\n");
@@ -376,8 +376,14 @@ impl Fixture {
         std::fs::write(path, bytes).unwrap();
     }
 
+    /// The native path of a `/`-separated fixture path, as the core reports paths.
     fn path(&self, relative: &str) -> String {
-        self.root.join(relative).to_str().unwrap().to_owned()
+        relative
+            .split('/')
+            .fold(self.root.clone(), |path, name| path.join(name))
+            .to_str()
+            .unwrap()
+            .to_owned()
     }
 
     fn app(&self) -> Workbench {

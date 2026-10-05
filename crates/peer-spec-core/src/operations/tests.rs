@@ -21,7 +21,7 @@ impl Project {
         std::fs::create_dir_all(root.join("project/specs/First")).unwrap();
         std::fs::write(root.join("project/specs/First/README.md"), "# First\n").unwrap();
         Self {
-            root: root.canonicalize().unwrap(),
+            root: crate::platform::canonicalize(&root).unwrap(),
         }
     }
     fn app(&self) -> Workbench {

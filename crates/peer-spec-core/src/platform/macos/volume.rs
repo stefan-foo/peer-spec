@@ -1,8 +1,30 @@
-//! Volume facts from `statfs`: whether a filesystem is local to this computer.
-use crate::platform::FilesystemKind;
+//! Volume facts: whether a filesystem is local to this computer (`statfs`) and how a directory
+//! compares names (`fpathconf`).
+use crate::platform::{FilesystemKind, NameCase};
 use std::ffi::CString;
+use std::fs::File;
 use std::io;
+use std::os::fd::AsRawFd;
 use std::path::Path;
+
+/// How the open directory compares names (`_PC_CASE_SENSITIVE`): APFS and HFS+ volumes are
+/// case-insensitive unless formatted case-sensitive. A filesystem that does not answer the
+/// query (`EINVAL`, or no value) is treated as case-sensitive, so only exact names match.
+pub(crate) fn name_case(directory: &File) -> io::Result<NameCase> {
+    super::clear_errno();
+    // SAFETY: `directory` owns a live descriptor for the duration of the call.
+    match unsafe { libc::fpathconf(directory.as_raw_fd(), libc::_PC_CASE_SENSITIVE) } {
+        -1 => {
+            let error = io::Error::last_os_error();
+            match error.raw_os_error() {
+                Some(0 | libc::EINVAL) => Ok(NameCase::Sensitive),
+                _ => Err(error),
+            }
+        }
+        0 => Ok(NameCase::Insensitive),
+        _ => Ok(NameCase::Sensitive),
+    }
+}
 
 /// Whether the filesystem holding `path` is local to this computer (`statfs` `MNT_LOCAL`).
 pub(crate) fn filesystem_kind(path: &Path) -> io::Result<FilesystemKind> {

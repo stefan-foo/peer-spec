@@ -1,14 +1,15 @@
 //! Saved Markdown presentation. Source bytes remain authoritative; HTML never grants file authority.
 use crate::heading_anchor::{self, HeadingAnchor};
+use crate::platform::NameCase;
 use crate::renderer_protocol::{
     ASSET_ATTRIBUTE, ASSET_REVISION_ATTRIBUTE, ASSET_SPECIFICATION_ATTRIBUTE, CITATION_ATTRIBUTE,
     CITATION_LINE_ATTRIBUTE, DOCUMENT_ATTRIBUTE, DOCUMENT_FRAGMENT_ATTRIBUTE,
 };
+use crate::spec_path::SpecPath;
 use crate::{Cancellation, domain::*, files};
 use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, TagEnd, html};
 use std::collections::HashSet;
 use std::fs::File;
-use std::path::{Component, Path, PathBuf};
 
 mod selection;
 
@@ -159,7 +160,9 @@ fn fragment_anchor(fragment: &str) -> Result<String, WorkbenchError> {
     Ok(HeadingAnchor::for_title(&decode(fragment)?).to_string())
 }
 
-fn resolve(document: &str, destination: &str) -> Result<PathBuf, WorkbenchError> {
+/// The specification path a relative link or image destination in `document` names. Schemes,
+/// absolute destinations, backslashes and escapes from the specification are refused.
+fn resolve(document: &SpecPath, destination: &str) -> Result<SpecPath, WorkbenchError> {
     if destination.contains(':') || destination.starts_with('/') || destination.contains('\\') {
         return Err(WorkbenchError::InvalidInput(
             "Only specification-relative resources are supported.".into(),
@@ -170,29 +173,28 @@ fn resolve(document: &str, destination: &str) -> Result<PathBuf, WorkbenchError>
     if decoded.contains('\0') || decoded.contains('\\') {
         return Err(WorkbenchError::InvalidInput("Invalid resource URL.".into()));
     }
-    let mut result = Path::new(document)
-        .parent()
-        .unwrap_or_else(|| Path::new(""))
-        .to_path_buf();
-    for component in Path::new(&decoded).components() {
-        match component {
-            Component::Normal(name) => result.push(name),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !result.pop() {
-                    return Err(WorkbenchError::InvalidInput(
-                        "The resource escapes this specification.".into(),
-                    ));
-                }
-            }
-            _ => {
-                return Err(WorkbenchError::InvalidInput(
-                    "The resource is outside this specification.".into(),
-                ));
-            }
-        }
+    SpecPath::resolve(document.parent().as_ref(), &decoded)
+}
+
+/// The inventory entry a resolved destination names. An exact entry always matches. When the
+/// specification folder compares names case-insensitively, a destination spelled with other
+/// letter case matches the one entry whose names fold to the same text; entries that collide
+/// under folding (possible only in case-sensitive subfolders) match only exactly.
+fn inventory_entry<'a>(
+    inventory: &'a [files::InventoryFile],
+    target: &SpecPath,
+    case: NameCase,
+) -> Option<&'a SpecPath> {
+    if let Some(entry) = inventory.iter().find(|entry| &entry.relative == target) {
+        return Some(&entry.relative);
     }
-    files::relative_path(&files::path_string(&result)?)
+    let mut matches = inventory
+        .iter()
+        .filter(|entry| entry.relative.same_entry(target, case));
+    match (matches.next(), matches.next()) {
+        (Some(entry), None) => Some(&entry.relative),
+        _ => None,
+    }
 }
 /// The live-asset reference placed in rendered HTML for a specification image (REQ-052.1,
 /// REQ-071.2): the attributes `data-ps-asset="<specification-relative path>"`,
@@ -283,12 +285,9 @@ pub(crate) fn revision_with_cancellation(
     cancellation: &Cancellation,
 ) -> Result<String, WorkbenchError> {
     cancellation.check()?;
-    let path = files::relative_path(relative)?;
+    let path = SpecPath::parse(relative)?;
     require_text_document(relative)?;
-    if path
-        .components()
-        .any(|c| matches!(c, Component::Normal(name) if name.to_str().is_none_or(files::skipped)))
-    {
+    if path.names().any(files::skipped) {
         return Err(WorkbenchError::Unavailable(
             "This document is outside the current inventory.".into(),
         ));
@@ -307,10 +306,11 @@ pub(crate) fn render_with_cancellation(
     cancellation: &Cancellation,
 ) -> Result<DocumentSnapshot, WorkbenchError> {
     cancellation.check()?;
-    let path = files::relative_path(relative)?;
+    let path = SpecPath::parse(relative)?;
+    let relative = path.as_str();
     let kind = require_text_document(relative)?;
     let inventory = files::inventory_with_cancellation(root, cancellation)?;
-    if !inventory.iter().any(|f| f.relative == relative) {
+    if !inventory.iter().any(|f| f.relative == path) {
         return Err(WorkbenchError::Unavailable(
             "This document is outside the current inventory.".into(),
         ));
@@ -355,6 +355,7 @@ pub(crate) fn render_with_cancellation(
     let mut source_spans: Vec<SourceSpan> = Vec::new();
     let mut code_span: Option<usize> = None;
     let mut image: Option<PendingImage> = None;
+    let case = files::name_case(root)?;
     // A UTF-8 BOM is encoding metadata, not Markdown text. Keep offsets in the original saved bytes.
     let parsed_source = source.strip_prefix('\u{feff}').unwrap_or(&source);
     let source_offset = source.len() - parsed_source.len();
@@ -487,26 +488,25 @@ pub(crate) fn render_with_cancellation(
             Event::Start(Tag::Image {
                 dest_url, title, ..
             }) => {
-                let asset = (|| {
-                    let target = resolve(relative, &dest_url)?;
-                    let target_text = files::path_string(&target)?;
-                    if !inventory.iter().any(|f| f.relative == target_text) {
-                        return Err(WorkbenchError::Unavailable(
+                let asset = (|| -> Result<String, WorkbenchError> {
+                    let target = resolve(&path, &dest_url)?;
+                    let target = inventory_entry(&inventory, &target, case).ok_or_else(|| {
+                        WorkbenchError::Unavailable(
                             "Image is outside the approved inventory.".into(),
-                        ));
-                    }
-                    files::mime(&target_text).ok_or_else(|| {
+                        )
+                    })?;
+                    files::mime(target.as_str()).ok_or_else(|| {
                         WorkbenchError::InvalidInput("This image format is not supported.".into())
                     })?;
                     let bytes = files::read_verified_with_cancellation(
                         root,
-                        &target,
+                        target,
                         files::ASSET_LIMIT,
                         cancellation,
                     )?;
                     Ok(asset_attributes(
                         spec_id,
-                        &target_text,
+                        target.as_str(),
                         &files::digest(&bytes),
                     ))
                 })();
@@ -543,10 +543,9 @@ pub(crate) fn render_with_cancellation(
                         format!("#{}", encode(&fragment_anchor(fragment)?))
                     })
                 } else {
-                    match resolve(relative, &dest_url) {
+                    match resolve(&path, &dest_url) {
                         Ok(target) => {
-                            let target = files::path_string(&target)?;
-                            if inventory.iter().any(|f| f.relative == target) {
+                            if let Some(target) = inventory_entry(&inventory, &target, case) {
                                 let fragment = dest_url
                                     .split_once('#')
                                     .and_then(|(_, fragment)| {
@@ -555,7 +554,7 @@ pub(crate) fn render_with_cancellation(
                                     .map(fragment_anchor)
                                     .transpose()?;
                                 LinkTarget::Document {
-                                    path: target,
+                                    path: target.to_string(),
                                     fragment,
                                 }
                             } else {
@@ -608,7 +607,81 @@ pub(crate) fn render_with_cancellation(
 
 #[cfg(test)]
 mod tests {
-    use super::render_message;
+    use super::{inventory_entry, render_message, render_with_cancellation};
+    use crate::platform::NameCase;
+    use crate::spec_path::SpecPath;
+    use crate::{Cancellation, files};
+
+    /// SCN-175 and the one path rule: links and images resolve to `/`-separated inventory paths
+    /// on every OS, a backslash never separates, and letter case follows the folder's rule.
+    #[test]
+    fn links_and_images_follow_one_path_rule_and_the_folder_case_rule() {
+        let root = std::env::temp_dir().join(format!("peer-reader-paths-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("docs").join("guide")).unwrap();
+        std::fs::create_dir_all(root.join("images")).unwrap();
+        std::fs::write(
+            root.join("docs").join("guide").join("README.md"),
+            "[Exact](../../other.md) [Case](../../OTHER.MD) [Escaped](..%5C..%5Cother.md) \
+             [Out](../../../other.md) ![Image](../../images/./a.png)\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("other.md"), "# Other\n").unwrap();
+        std::fs::write(root.join("images").join("a.png"), "raster").unwrap();
+        let directory = files::open_root(&root, None).unwrap();
+        let case = files::name_case(&directory).unwrap();
+        let html = render_with_cancellation(
+            &directory,
+            "spec",
+            "docs/guide/README.md",
+            &Cancellation::new(),
+        )
+        .unwrap()
+        .html;
+        let expected_links = match case {
+            NameCase::Insensitive => 2,
+            NameCase::Sensitive => 1,
+        };
+        assert_eq!(
+            html.matches("data-ps-doc=\"other.md\"").count(),
+            expected_links,
+            "{html}"
+        );
+        assert_eq!(
+            html.matches("data-ps-doc=").count(),
+            expected_links,
+            "{html}"
+        );
+        assert!(html.contains("data-ps-asset=\"images/a.png\""), "{html}");
+        drop(directory);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Entries that differ only in letter case collide in a case-insensitive comparison, so a
+    /// differently cased destination matches neither; an exact spelling still matches.
+    #[test]
+    fn colliding_entries_match_only_exactly() {
+        let file =
+            std::env::temp_dir().join(format!("peer-reader-collision-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&file, "x").unwrap();
+        let metadata = std::fs::metadata(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        let inventory =
+            ["Readme.md", "README.md", "notes/Other.md"].map(|path| files::InventoryFile {
+                relative: SpecPath::parse(path).unwrap(),
+                metadata: metadata.clone(),
+            });
+        let target = |path: &str| SpecPath::parse(path).unwrap();
+        let found = |path: &str, case| {
+            inventory_entry(&inventory, &target(path), case).map(SpecPath::as_str)
+        };
+        assert_eq!(found("README.md", NameCase::Insensitive), Some("README.md"));
+        assert_eq!(found("readme.md", NameCase::Insensitive), None);
+        assert_eq!(
+            found("NOTES/other.MD", NameCase::Insensitive),
+            Some("notes/Other.md")
+        );
+        assert_eq!(found("NOTES/other.MD", NameCase::Sensitive), None);
+    }
 
     #[test]
     fn message_citations_are_scheme_neutral_references() {

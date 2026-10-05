@@ -4,10 +4,10 @@
 //! never reads the filesystem and never treats a UI/provider buffer as saved
 //! source authority. An anchor keeps its original evidence; a later attachment
 //! is a separate value and can be absent when correspondence is uncertain.
+use crate::spec_path::SpecPath;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
-use std::path::{Component, Path};
 use std::str;
 mod edited;
 mod relocation;
@@ -536,19 +536,11 @@ fn complete_mermaid_range(text: &str, start: usize, end: usize) -> bool {
     })
 }
 
+/// The canonical specification path of an anchor's locator (SPEC-008 REQ-048.3).
 fn validate_relative_locator(value: &str) -> Result<String, AnchorError> {
-    if value.is_empty() || value.contains('\0') || value.contains('\\') {
-        return Err(AnchorError::InvalidRelativeLocator);
-    }
-    let path = Path::new(value);
-    if path.is_absolute()
-        || path
-            .components()
-            .any(|component| !matches!(component, Component::Normal(_)))
-    {
-        return Err(AnchorError::InvalidRelativeLocator);
-    }
-    Ok(value.to_owned())
+    SpecPath::parse(value)
+        .map(SpecPath::into_string)
+        .map_err(|_| AnchorError::InvalidRelativeLocator)
 }
 
 fn checked_nonempty_range(text: &str, range: Utf8Range) -> Result<(usize, usize), AnchorError> {

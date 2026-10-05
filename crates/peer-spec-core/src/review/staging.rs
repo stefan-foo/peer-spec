@@ -5,6 +5,7 @@
 use super::{source_changes::Journal, types::*};
 use crate::journal::{Observation, StepKind, Steps};
 use crate::platform::{self, AccessMode};
+use crate::spec_path::SpecPath;
 use crate::{Cancellation, WorkbenchError, files};
 use std::fs::File;
 
@@ -321,7 +322,7 @@ fn owned_original(
 ) -> Result<bool, WorkbenchError> {
     let current = files::read_verified_file_with_cancellation(
         directory,
-        &files::relative_path(name)?,
+        &SpecPath::name(name)?,
         files::ASSET_LIMIT,
         &Cancellation::new(),
     )?;
@@ -359,7 +360,7 @@ fn owned_stage(
     };
     let current = files::read_verified_file_with_cancellation(
         directory,
-        &files::relative_path(name)?,
+        &SpecPath::name(name)?,
         files::ASSET_LIMIT,
         &Cancellation::new(),
     )?;

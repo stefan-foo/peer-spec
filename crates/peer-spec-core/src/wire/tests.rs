@@ -168,7 +168,7 @@ fn reference_targets_have_a_pinned_shape() {
     );
 }
 
-#[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
+#[cfg_attr(not(unix), ignore = "POSIX-absolute string fixtures (T1.18)")]
 #[test]
 fn located_skill_mentions_carry_byte_and_utf16_offsets() {
     let digest = "a".repeat(64);

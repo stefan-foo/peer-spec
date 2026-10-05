@@ -33,7 +33,7 @@ fn refusal(result: Result<impl Sized, WorkbenchError>) -> StoreRefusal {
     }
 }
 
-#[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
+#[cfg_attr(not(unix), ignore = "POSIX-absolute string fixtures (T1.18)")]
 #[test]
 fn resolution_prefers_explicit_then_environment_then_home() {
     let home = Path::new("/Users/example");

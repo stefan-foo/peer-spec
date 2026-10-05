@@ -1,5 +1,5 @@
 //! Stable-read metadata from open handles: hard-link count, timestamps and the volume file index.
-use crate::platform::{FileIndex, PathStat, Timestamp};
+use crate::platform::{FileIndex, NameCase, PathStat, Timestamp};
 use std::fs::{File, Metadata, OpenOptions};
 use std::io;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
@@ -22,11 +22,15 @@ pub(crate) fn path_stat(path: &Path) -> io::Result<PathStat> {
     })
 }
 use std::os::windows::io::AsRawHandle;
-use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_TAG_INFO, FILE_BASIC_INFO, FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS,
-    FILE_STANDARD_INFO, FileAttributeTagInfo, FileBasicInfo, FileIdInfo, FileStandardInfo,
-    GetFileInformationByHandleEx,
+use windows_sys::Win32::Foundation::{
+    ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED,
 };
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_TAG_INFO, FILE_BASIC_INFO, FILE_CASE_SENSITIVE_INFO, FILE_ID_INFO,
+    FILE_INFO_BY_HANDLE_CLASS, FILE_STANDARD_INFO, FileAttributeTagInfo, FileBasicInfo,
+    FileCaseSensitiveInfo, FileIdInfo, FileStandardInfo, GetFileInformationByHandleEx,
+};
+use windows_sys::Win32::System::SystemServices::FILE_CS_FLAG_CASE_SENSITIVE_DIR;
 
 /// Seconds between 1601-01-01 (the Windows `FILETIME` epoch) and 1970-01-01.
 const EPOCH_DIFFERENCE_SECONDS: i64 = 11_644_473_600;
@@ -48,6 +52,7 @@ mod sealed {
     impl Sealed for super::FILE_BASIC_INFO {}
     impl Sealed for super::FILE_ID_INFO {}
     impl Sealed for super::FILE_ATTRIBUTE_TAG_INFO {}
+    impl Sealed for super::FILE_CASE_SENSITIVE_INFO {}
 }
 
 impl FileInformation for FILE_STANDARD_INFO {
@@ -61,6 +66,9 @@ impl FileInformation for FILE_ID_INFO {
 }
 impl FileInformation for FILE_ATTRIBUTE_TAG_INFO {
     const CLASS: FILE_INFO_BY_HANDLE_CLASS = FileAttributeTagInfo;
+}
+impl FileInformation for FILE_CASE_SENSITIVE_INFO {
+    const CLASS: FILE_INFO_BY_HANDLE_CLASS = FileCaseSensitiveInfo;
 }
 
 /// Reads the information class of `T` from an open handle. The call fails rather than
@@ -110,6 +118,30 @@ pub(crate) fn file_index(file: &File) -> io::Result<FileIndex> {
     })
 }
 
+/// How the open directory compares names. NTFS directories are case-insensitive unless the
+/// per-directory flag `FILE_CS_FLAG_CASE_SENSITIVE_DIR` is set. A filesystem without per-directory
+/// case sensitivity (FAT, exFAT, older NTFS drivers) rejects the query as unsupported, and its
+/// names compare case-insensitively under Win32.
+pub(crate) fn name_case(directory: &File) -> io::Result<NameCase> {
+    match query::<FILE_CASE_SENSITIVE_INFO>(directory) {
+        Ok(info) if info.Flags & FILE_CS_FLAG_CASE_SENSITIVE_DIR != 0 => Ok(NameCase::Sensitive),
+        Ok(_) => Ok(NameCase::Insensitive),
+        Err(error)
+            if error.raw_os_error().is_some_and(|code| {
+                [
+                    ERROR_INVALID_FUNCTION,
+                    ERROR_INVALID_PARAMETER,
+                    ERROR_NOT_SUPPORTED,
+                ]
+                .contains(&(code as u32))
+            }) =>
+        {
+            Ok(NameCase::Insensitive)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// A `FILETIME` value (100 ns units since 1601) as a Unix-epoch timestamp.
 fn filetime(value: i64) -> Timestamp {
     let seconds = value.div_euclid(10_000_000) - EPOCH_DIFFERENCE_SECONDS;
@@ -123,6 +155,14 @@ fn filetime(value: i64) -> Timestamp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An ordinary NTFS folder (the temporary folder) compares names case-insensitively; the
+    /// query answers from a directory handle opened the way the core opens folders.
+    #[test]
+    fn an_ordinary_folder_compares_names_case_insensitively() {
+        let directory = crate::platform::open_directory(&std::env::temp_dir()).unwrap();
+        assert_eq!(name_case(&directory).unwrap(), NameCase::Insensitive);
+    }
 
     #[test]
     fn filetimes_convert_to_unix_timestamps_exactly() {

@@ -462,7 +462,6 @@ fn hostile_repository_programs_never_run_while_global_drivers_do() {
 }
 
 /// Worktree creation and removal under the policy run no repository program.
-#[cfg_attr(not(unix), ignore = "verbatim Windows paths reach Git (T1.5)")]
 #[test]
 fn hostile_worktree_creation_and_removal_run_no_repository_program() {
     if !isolated("hostile_worktree_creation_and_removal_run_no_repository_program") {

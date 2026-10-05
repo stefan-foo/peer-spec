@@ -46,9 +46,10 @@
 //! Dependencies: execution (timer and lanes), operations (scan keys), the shared core state.
 use crate::execution::{self, Executor, Lane, recover_lock};
 use crate::operations::ScanKind;
+use crate::spec_path::SpecPath;
 use crate::{
     Cancellation, CatalogSnapshot, ChangeKind, CoreState, OperationOutcome, ProjectRow,
-    SpecificationRow, Workbench, WorkbenchError, files,
+    SpecificationRow, Workbench, WorkbenchError, files, platform,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -607,8 +608,8 @@ fn resolve_owners(catalog: &CatalogSnapshot) -> Vec<ResolvedOwner> {
         let sources = project
             .roots
             .iter()
-            .filter_map(|root| files::relative_path(root).ok())
-            .map(|relative| base.join(relative))
+            .filter_map(|root| SpecPath::parse(root).ok())
+            .map(|relative| files::os_path(&base, &relative))
             .collect();
         owners.push(ResolvedOwner::new(
             WatchOwner::Project {
@@ -697,7 +698,7 @@ fn project_watch_paths(project: &ProjectRow) -> BTreeSet<PathBuf> {
     project
         .roots
         .iter()
-        .filter_map(|root| files::relative_path(root).ok())
+        .filter_map(|root| SpecPath::parse(root).ok())
         .filter_map(|relative| nearest_existing_directory(&base, &relative))
         .collect()
 }
@@ -705,10 +706,10 @@ fn project_watch_paths(project: &ProjectRow) -> BTreeSet<PathBuf> {
 /// Walks `relative` below `base` and returns the deepest directory that exists, so a root that is
 /// created later is noticed through its parent. A component that is a file, a link or reached
 /// through a link ends the walk without a result.
-fn nearest_existing_directory(base: &Path, relative: &Path) -> Option<PathBuf> {
+fn nearest_existing_directory(base: &Path, relative: &SpecPath) -> Option<PathBuf> {
     let mut current = base.to_path_buf();
-    for component in relative.components() {
-        let candidate = current.join(component);
+    for name in relative.names() {
+        let candidate = current.join(name);
         match std::fs::symlink_metadata(&candidate) {
             Ok(metadata) if metadata.is_dir() && is_canonical(&candidate) => current = candidate,
             Ok(_) => return None,
@@ -736,8 +737,9 @@ fn is_plain_directory(path: &Path) -> bool {
         && is_canonical(path)
 }
 
+/// Whether `path` is already the platform's one canonical spelling (no link, no verbatim prefix).
 fn is_canonical(path: &Path) -> bool {
-    std::fs::canonicalize(path).is_ok_and(|resolved| resolved == path)
+    platform::canonicalize(path).is_ok_and(|resolved| resolved == path)
 }
 
 // ---------------------------------------------------------------------------------------------
