@@ -1,19 +1,23 @@
 import type { SelectedEntry } from "../projects/ProjectSidebar";
 import type { HostState } from "../../ipc/appInfo";
-import { SpecificationReader } from "./SpecificationReader";
+import { DocumentReader } from "./DocumentReader";
 
 import "./reader.css";
 
 /**
- * Reader area. An available specification opens in the minimal reader, whose documents render in
+ * Reader area. A document selected in the sidebar opens in the minimal reader, which renders it in
  * the sandboxed content surface (T2.4); the full reader is T2.9. Otherwise it names the selected
  * project or specification and reports whether the host and its workbench are available.
  */
 export function ReaderPlaceholder({ host, selected }: { host: HostState; selected: SelectedEntry | null }) {
-  if (host.kind === "ready" && selected?.kind === "specification" && selected.specification.available) {
+  if (host.kind === "ready" && selected?.kind === "specification" && selected.document !== undefined) {
     return (
       <main className="reader reader-document" aria-label="Reader">
-        <SpecificationReader key={selected.specification.id} specification={selected.specification} />
+        <DocumentReader
+          key={selected.specification.id}
+          specification={selected.specification}
+          document={selected.document}
+        />
       </main>
     );
   }
@@ -38,6 +42,7 @@ export function ReaderPlaceholder({ host, selected }: { host: HostState; selecte
           {!selected.specification.available && (
             <p className="reader-selection-detail">The folder is not available at its recorded location.</p>
           )}
+          {selected.specification.available && <p className="empty-state">Select a document to read it</p>}
         </section>
       )}
       <p className="host-status" role="status">

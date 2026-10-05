@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useWorkbenchData } from "../../app/workbenchData";
 import { Button, Icon, IconButton, InlineNotice, type MenuAction, MenuButton } from "../../components";
-import type { AddProjectResult, ProjectRow, SpecificationRow } from "../../generated/bindings";
+import type { AddProjectResult, DocumentEntry, ProjectRow, SpecificationRow } from "../../generated/bindings";
+import { listDocuments } from "../../ipc/documents";
 import { describeFailure, failureCode } from "../../ipc/host";
 import {
   newOperationId,
@@ -16,7 +17,13 @@ import { CatalogTree } from "./CatalogTree";
 import { catalogSortFrom, projectSortOptions, specificationSortOptions } from "./catalogSort";
 import { RenameDialog } from "./RenameDialog";
 import { SpecificationArchiveDialog } from "./SpecificationArchiveDialog";
-import { type CatalogSelection, type TreeNode, catalogTree } from "./treeModel";
+import {
+  type CatalogSelection,
+  type DocumentListing,
+  type TreeNode,
+  activeSpecificationId,
+  catalogTree,
+} from "./treeModel";
 import { currentPlatform, shortcutLabel } from "../../theme/platform";
 import { useCatalog } from "./useCatalog";
 
@@ -25,8 +32,14 @@ import "./projects.css";
 /** What the reader area and the title bar show for the current selection. */
 export type SelectedEntry =
   | { kind: "project"; project: ProjectRow }
-  // `project` is the specification's project, or `null` for an opened (standalone) specification.
-  | { kind: "specification"; specification: SpecificationRow; project: ProjectRow | null };
+  // `project` is the specification's project, or `null` for an opened (standalone) specification;
+  // `document` is the selected document of the specification, when one is selected.
+  | {
+      kind: "specification";
+      specification: SpecificationRow;
+      project: ProjectRow | null;
+      document?: DocumentEntry;
+    };
 
 const addProjectShortcut = shortcutLabel({ key: "o", shift: true }, currentPlatform);
 const searchShortcut = shortcutLabel({ key: "f", alt: true }, currentPlatform);
@@ -83,9 +96,49 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
 
   const searching = query.trim() !== "";
   const presentation = catalog.presentation;
+  // The documents of the active specification, from the core's inventory (list_documents).
+  const activeSpecification = activeSpecificationId(selection);
+  const [listing, setListing] = useState<DocumentListing | null>(null);
+  useEffect(() => {
+    if (activeSpecification === null) {
+      return;
+    }
+    let current = true;
+    listDocuments(activeSpecification).then(
+      (entries) => {
+        if (current)
+          setListing({ specificationId: activeSpecification, documents: { kind: "loaded", entries } });
+      },
+      (error: unknown) => {
+        if (current) {
+          setListing({
+            specificationId: activeSpecification,
+            documents: { kind: "failed", message: describeFailure(error) },
+          });
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [activeSpecification]);
+  // A listing of another specification is stale: the active one is still loading.
+  const documents = useMemo<DocumentListing | null>(
+    () =>
+      activeSpecification === null
+        ? null
+        : listing?.specificationId === activeSpecification
+          ? listing
+          : { specificationId: activeSpecification, documents: { kind: "loading" } },
+    [activeSpecification, listing],
+  );
+
   const nodes = useMemo(
-    () => (presentation === null ? [] : catalogTree(presentation, { searching, expandedLists, selection })),
-    [presentation, searching, expandedLists, selection],
+    () =>
+      presentation === null
+        ? []
+        : catalogTree(presentation, { searching, expandedLists, selection, documents }),
+    [presentation, searching, expandedLists, selection, documents],
   );
   const sort = catalog.preferences === null ? undefined : catalogSortFrom(catalog.preferences);
 
@@ -98,18 +151,25 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
         const project = presentation.projects.find((candidate) => candidate.id === target.id);
         return project === undefined ? null : { kind: "project", project };
       }
+      const specificationId = target.kind === "document" ? target.specificationId : target.id;
       const specification = [
         ...presentation.projects.flatMap((project) => project.specifications),
         ...presentation.standalone_specs,
         ...presentation.archived,
-      ].find((candidate) => candidate.id === target.id);
+      ].find((candidate) => candidate.id === specificationId);
       if (specification === undefined) {
         return null;
       }
       const project = presentation.projects.find((candidate) => candidate.id === specification.project_id);
-      return { kind: "specification", specification, project: project ?? null };
+      const document =
+        target.kind === "document" && documents?.documents.kind === "loaded"
+          ? documents.documents.entries.find((entry) => entry.relative_path === target.path)
+          : undefined;
+      return document === undefined
+        ? { kind: "specification", specification, project: project ?? null }
+        : { kind: "specification", specification, project: project ?? null, document };
     },
-    [presentation],
+    [presentation, documents],
   );
 
   useEffect(() => {
@@ -124,7 +184,9 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
     return presentation.projects.find((project) =>
       selection.kind === "project"
         ? project.id === selection.id
-        : project.specifications.some((specification) => specification.id === selection.id),
+        : project.specifications.some(
+            (specification) => specification.id === activeSpecificationId(selection),
+          ),
     );
   }, [presentation, selection]);
 
@@ -380,7 +442,13 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
       <CatalogTree
         nodes={nodes}
         selection={selection}
-        onSelect={onSelectionChange}
+        onSelect={(target) => {
+          // Selecting a specification shows its documents under it, as in the native sidebar.
+          if (target.kind === "specification") {
+            setExpanded((current) => toggled(current, `specification:${target.id}`, true));
+          }
+          onSelectionChange(target);
+        }}
         isExpanded={isExpanded}
         onExpandedChange={(node, isNowExpanded) => {
           if (node.row.kind === "section" || (node.row.kind === "project" && searching)) {
