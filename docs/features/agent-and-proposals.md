@@ -100,4 +100,27 @@ If a queued request blocks later work, Activity identifies the blocking status a
 
 ## Agent mode selector and quit warning
 
-There is one **Agent mode** selector for the open specification. Activity uses native play/pause controls, and the toolbar icon has no persistent selected bezel. Quit warns before stopping working sessions; **Keep working** leaves them running, while **Stop sessions and quit** uses checked shutdown and saves drafts. See [Activity dropdown validation](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/activity-dropdown.md).
+There is one **Agent mode** selector for the open specification. Activity uses native play/pause controls, and the toolbar icon has no persistent selected bezel. See [Activity dropdown validation](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/activity-dropdown.md).
+
+Quit and Restart ask the core what is in flight before they do anything. When Codex turns or editing jobs are running or queued, or a Git operation, a source change, a message being sent, a prompt refinement or an unsaved draft exists, a warning lists each kind of work. **Keep working** changes nothing. **Stop sessions and quit** (or **Quit anyway** when no Codex session is involved) stops the running turns, saves drafts, pauses queues instead of cancelling them, waits a few seconds for the stopped turns to settle, closes the data folder so a relaunch can open it at once, and then quits. Paused queues stay paused after the next launch until you press **Resume** in Activity. Stopping a session returns at once; its final state arrives as a normal run update. Run `scripts/test-native-conversations.sh --quit-lifecycle-only` after building for the warning, cancel, confirm, idle, unreadable-status and close checks.
+
+## Sending from the composer
+
+Send posts the draft and acts on it in one core command, so a message is never posted without its action. Retrying a send reuses the same identity, and the core returns the original receipt instead of posting twice. If the outcome of a send is unknown, Peer Spec asks the core whether it recorded the message before offering another send; "nothing was posted" keeps your draft and lets you send again. If the draft changed elsewhere, the current text is sent once under a new identity. The receipt decides what you see:
+
+- **Ask** or **Agent** in Parallel sessions starts a Codex turn.
+- **Agent** in Sequential sessions or Single worker shows **Queued · Queue position N**; a later send for the same chat replaces its waiting request at the same position.
+- With a running turn selected, the message steers it and the composer shows the delivery state. When that turn has ended, the message is not posted, your draft is kept and the reason is shown; steering never starts another turn.
+- While a mode change is pending, a first editing request is refused and the draft is kept; Ask stays available.
+
+The model and effort are the chat's own choice; the core adds the Settings defaults and, for Single worker jobs, the specification's worker override when it dispatches the job, so an unavailable worker model fails that job rather than disabling Send. The composer's **Continue conversation** button, which asks Codex about an already posted comment, still sends that comment's own action. Run `scripts/test-native-conversations.sh --agent-send-only` and `scripts/test-native-proposals.sh --sequential-run-now-only` after building.
+
+## Recovery blockers
+
+If a source change or a specification creation is interrupted and the core cannot settle it by itself, Peer Spec shows a persistent notice instead of failing silently. It never blocks the window.
+
+- **Source change partly applied** appears at the top of the specification's reader with **Complete** (install the remaining files), **Revert** (swap the installed files back to their original content) and **Abandon (keep files)** (release the specification and touch no file, which can leave old and new content mixed). When Peer Spec cannot observe which files were installed, only **Abandon (keep files)** is offered.
+- **Specification creation failed** appears in the project's overview, in the Add Specification sheet and as a caution symbol on the project row, with **Discard**, which removes the creation's private staging folder when it holds only the generated README and keeps any other file as found.
+- **A Codex run could not be recovered** appears in the discussion's composer and **The editing queue could not be restored** on the specification. Neither offers an action: Peer Spec tries again at the next launch, and the queue stays paused until you resume it in Activity (**Show activity** opens it).
+
+Every action asks for confirmation and explains what it does to the files. A refused action keeps its notice and shows the core's reason. Notices update from the core's recovery and catalog changes and disappear when the core settles the operation. Run `scripts/test-native-proposals.sh` for the wording and action checks and `scripts/test-native-projects.sh` for the project surfaces after building. The interruptions themselves are covered by the core's recovery tests (`./scripts/test-core.sh -p peer-spec-core recovery`); a mounted check of an interrupted operation on screen is not automated.

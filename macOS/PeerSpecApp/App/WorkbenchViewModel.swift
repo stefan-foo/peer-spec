@@ -339,6 +339,9 @@ final class WorkbenchViewModel: ObservableObject {
         return documents.first { $0.relativePath == selectedDocumentPath }
     }
 
+    /// The recovery blockers of the open workbench; nil while no workbench is open.
+    var recoveryBlockers: RecoveryBlockers? { conversations?.agentSettings.recovery }
+
     /// Resolves the current native inline presentation from the retained workspace identity.
     var focusedDiscussion: ConversationSession? {
         guard let focusedDiscussionID else { return nil }
@@ -368,11 +371,12 @@ final class WorkbenchViewModel: ObservableObject {
         freshStartArchive = nil
     }
 
-    /// Drops the workbench and the workspaces that retain it so the data directory's exclusive lock is released
-    /// once no caller keeps a workspace or session of its own. Native validation uses it to reopen one directory
-    /// in a new model, which simulates a restart; the app itself quits instead and does not call it.
-    /// It does not stop agents or flush drafts.
-    func closeWorkbench() {
+    /// Stops observing, drops the workspaces that retain the workbench and closes it, so the data directory's
+    /// exclusive lock is released when this returns, even while another reference to the workbench exists. The
+    /// quit and restart flow ends here after agents have stopped and drafts are saved; native validation uses it
+    /// to reopen one directory in a new model, which simulates a restart. It does not stop agents or flush drafts.
+    /// The model no longer has a workbench afterwards, even when closing fails.
+    func closeWorkbench() async throws {
         searchTask?.cancel()
         documentListTask?.cancel()
         documentTask?.cancel()
@@ -380,10 +384,13 @@ final class WorkbenchViewModel: ObservableObject {
         activityRefreshTask?.cancel()
         catalogRefresh.cancel()
         refreshTasks.values.forEach { $0.cancel() }
+        // Stop the observer first: closing resolves its pending wait with `Closed`, which it would show.
         changes?.stop()
         changes = nil
         conversations = nil
+        let closing = workbench
         workbench = nil
+        try await closing?.close()
     }
 
     /// Starts the change-feed observer for a newly opened workbench and registers the model's own reactions:
@@ -499,6 +506,9 @@ final class WorkbenchViewModel: ObservableObject {
                 if session.saved.scope == .inline { await openInlineDiscussion(session) }
                 else { isChatVisible = true }
                 NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue == "workbench" }?.makeKeyAndOrderFront(nil)
+            }
+            conversations?.agentSettings.recovery.failureDidOccur = { [weak self] error in
+                self?.alert = WorkbenchAlert(title: "Recovery state could not be read", error: error)
             }
             conversations?.activityDidChange = { [weak self] in
                 guard let self else { return }

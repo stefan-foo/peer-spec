@@ -72,14 +72,12 @@ final class ConversationSession: ObservableObject, Identifiable {
     var reasoningEffort: String { currentModelSelection.reasoningEffort }
     var selectedModel: AgentModel? { agentSettings.setup?.models.first { $0.id == modelID } }
     var supportedEfforts: [String] { selectedModel?.reasoningEfforts ?? [] }
-    private var currentModelSelection: InlineChatDefaults { providerSelection(forWorker: isWorkerSubmission) }
-
-    /// An explicit discussion choice wins; worker overrides are considered only for worker submission.
-    private func providerSelection(forWorker: Bool) -> InlineChatDefaults {
-        let options = forWorker ? editingActivity.snapshot?.options : nil
-        return InlineChatDefaults(
-            model: modelSelection?.model ?? options?.workerModel ?? agentSettings.modelID,
-            reasoningEffort: modelSelection?.reasoningEffort ?? options?.workerReasoning ?? agentSettings.reasoningEffort
+    /// What the composer shows and validates: the discussion's own choice, else the Settings defaults. The core
+    /// applies the same precedence, and the specification's worker override, when it admits or dispatches a turn.
+    private var currentModelSelection: InlineChatDefaults {
+        InlineChatDefaults(
+            model: modelSelection?.model ?? agentSettings.modelID,
+            reasoningEffort: modelSelection?.reasoningEffort ?? agentSettings.reasoningEffort
         )
     }
     private var composerPreferences: ComposerPreferences {
@@ -133,22 +131,19 @@ final class ConversationSession: ObservableObject, Identifiable {
     private var reattachmentTask: Task<Bool, Never>?
     private var resolutionTask: Task<Void, Never>?
     @Published private(set) var isResolving = false
-    private var pendingSubmission: (id: String, revision: Int64)?
+    /// The composer submission in progress: its behavior frozen at the click, and its core identity once the
+    /// first call is made. Retained after an uncertain failure so a retry reuses the same identity.
+    private var frozenSubmission: FrozenSubmission?
+    /// A posted comment's explicit action (Continue conversation) that the core has not yet acknowledged.
     private var pendingAgentAction: PendingAgentAction?
-    private var pendingComposerMode: ComposerMode?
-    private var pendingComposerIntent: AgentActionIntent?
-    private var pendingComposerUsesWorker = false
-    private var pendingComposerModel: InlineChatDefaults?
-    private var pendingComposerReceipt: Submission?
-    private var pendingComposerRefinementID: String?
-    private var pendingComposerRunID: String?
+    /// True once the pending action has been sent to the core, so a retry must not re-run the pre-send save.
     private var hasEnteredCoreAdmission = false
     @Published private var actionableComment: ActionableComment?
+    /// Delivery evidence for the turn the last submission steered; the request identity is the submission's.
     @Published private(set) var steering: AgentSteering?
     @Published private(set) var steeringComment: Message?
     @Published private(set) var steeringFailure: String?
     @Published private(set) var steeringRequestID: String?
-    private var steeringTask: Task<Void, Never>?
     private var steeringRunID: String?
     private lazy var steeringRefresh = CoalescedRefresh { [weak self] in await self?.refreshSteering() }
     private lazy var conversationRefresh = CoalescedRefresh { [weak self] in await self?.reconcileConversation() }
@@ -211,7 +206,9 @@ final class ConversationSession: ObservableObject, Identifiable {
         var messageID: String { message.id }
     }
 
-    /// An immutable action-admission request retained until the core acknowledges its run identity.
+    /// An immutable action-admission request retained until the core acknowledges its run identity. It acts on an
+    /// already posted comment, so it has no draft to submit; the core resolves the provider choice from the
+    /// discussion's saved composer model, else the Settings defaults.
     private struct PendingAgentAction {
         let runID: String
         let conversationID: String
@@ -219,13 +216,41 @@ final class ConversationSession: ObservableObject, Identifiable {
         let triggerMessageID: String
         let intent: AgentActionIntent
         let refinementProposalID: String?
-        let model: InlineChatDefaults
+    }
+
+    /// The behavior of one composer submission, captured when Send is chosen so a later change to the picker,
+    /// the active run or the editing mode cannot alter a submission that may already have reached the core.
+    private struct FrozenSubmission {
+        /// What the core keys a retry on: the submission identity, the saved draft revision it submits and the
+        /// digest of the exact submitted content. Nil until the first call to the core.
+        struct Identity {
+            let id: String
+            let draftRevision: Int64
+            let contentDigest: String
+        }
+        let mode: ComposerMode
+        let usesWorker: Bool
+        /// The live turn this submission steers; nil starts or queues a turn instead.
+        let targetRunID: String?
+        /// The discussion's explicit model and effort; nil leaves the core to apply its defaults.
+        let choice: InlineChatDefaults?
+        let refinementID: String?
+        var identity: Identity?
+
+        var submitMode: SubmitMode {
+            if targetRunID != nil { return .steer(allowNewTurn: false) }
+            switch mode {
+            case .note: return .post
+            case .discuss: return .ask
+            case .proposeChanges: return .agent
+            }
+        }
     }
 
     var hasUnsavedInput: Bool {
         title != saved.title || body != saved.body || composerPreferences != savedComposerPreferences
     }
-    var hasPendingAgentAction: Bool { pendingAgentAction != nil || pendingComposerReceipt != nil }
+    var hasPendingAgentAction: Bool { pendingAgentAction != nil }
     var canRetirePendingAgentAction: Bool {
         pendingAgentAction != nil && mayDiscardPendingAgentAction && !isAdmittingAgentAction
     }
@@ -239,16 +264,16 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
     var usesSingleWorker: Bool { editingActivity.snapshot?.effectiveMode == .singleWorker }
     private var queuesEditingSession: Bool {
-        (pendingComposerMode ?? composerMode) == .proposeChanges
+        (frozenSubmission?.mode ?? composerMode) == .proposeChanges
             && editingActivity.snapshot.map { $0.effectiveMode != .parallelSessions } == true
     }
     private var blocksNewEditingSubmission: Bool {
         editingActivity.snapshot?.modeChangePending == true
             && editingActivity.queuedJob(conversationID: saved.conversationId) == nil
     }
-    var hasPendingMessageSubmission: Bool { pendingSubmission != nil }
+    var hasPendingMessageSubmission: Bool { frozenSubmission?.identity != nil }
     var isWorkerSubmission: Bool {
-        pendingComposerMode != nil ? pendingComposerUsesWorker : usesSingleWorker && composerMode == .proposeChanges
+        frozenSubmission?.usesWorker ?? (usesSingleWorker && composerMode == .proposeChanges)
     }
     var composerModeLabel: String { composerModeLabel(for: composerMode) }
     func composerModeLabel(for mode: ComposerMode) -> String {
@@ -260,10 +285,6 @@ final class ConversationSession: ObservableObject, Identifiable {
     var hasComposerActiveRun: Bool {
         agent.hasActiveRun && !queuesEditingSession
             && !(composerMode == .proposeChanges && editingActivity.snapshot?.selectedMode == .singleWorker)
-    }
-    var canSteerAgent: Bool {
-        selectedComment != nil && !isClosing && steeringTask == nil
-            && steeringRequestID == nil && agent.activeRun?.status == .running
     }
 
     /// Selection is local presentation state; choosing or posting a comment never invokes Codex.
@@ -288,52 +309,25 @@ final class ConversationSession: ObservableObject, Identifiable {
             && (!agent.hasActiveRun || queuesEditingSession) && !agent.isStarting
     }
 
-    func canSteerAgent(with message: Message) -> Bool {
-        canAct(on: message) && steeringTask == nil && steeringRequestID == nil
-            && agent.activeRun?.status == .running
-    }
-
-    func steerAgent() {
-        guard let message = selectedComment else { return }
-        steerAgent(message: message)
-    }
-
-    /// Sends the clicked row's exact version to the observed live turn, before any suspension.
-    func steerAgent(message: Message) {
-        guard canSteerAgent(with: message), let run = agent.activeRun else { return }
-        deliverSteering(message: message, runID: run.runId)
-    }
-
-    /// Delivers to the turn observed at Send, even if that turn ends while the comment is saved.
-    /// The receipt then follows `SteeringChanged` notices for that run until it is delivered or rejected.
-    private func deliverSteering(message: Message, runID: String) {
-        let requestID = UUID().uuidString
-        steeringRequestID = requestID
+    /// Follows the delivery of the comment a submission steered into a live turn. The request identity is the
+    /// submission's, and `SteeringChanged` notices for the run drive each re-read; nothing polls.
+    private func followSteering(of receipt: SubmitReceipt, runID: String, comment: Message?) {
+        steeringRequestID = receipt.submissionId
         steeringRunID = runID
-        steeringComment = message
+        steeringComment = comment
         steeringFailure = nil
         steering = nil
-        steeringTask = Task {
-            defer { steeringTask = nil }
-            do {
-                steering = try await workbench.steerAgent(runId: runID, requestId: requestID,
-                    messageId: message.id, expectedMessageVersion: message.version)
-                // Notices for this run were ignored while the request was being admitted.
-                steeringRefresh.request()
-            } catch {
-                steeringFailure = "Steering delivery was not confirmed: \(WorkbenchErrorPresentation.describe(error))"
-            }
-        }
+        steeringRefresh.request()
     }
 
     /// Checks the retained request without sending the comment again or starting a new turn.
     func reconcileSteering() {
-        guard steeringRequestID != nil, steeringTask == nil, !isClosing else { return }
+        guard steeringRequestID != nil, !isClosing else { return }
         steeringRefresh.request()
     }
 
     private func steeringNoticeArrived(_ runID: String) {
-        guard runID == steeringRunID, steeringTask == nil, !isClosing else { return }
+        guard runID == steeringRunID, !isClosing else { return }
         steeringRefresh.request()
     }
 
@@ -408,8 +402,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     var canResumeAgentAction: Bool {
         guard showsResumeAction, let target = actionableComment,
               conversation?.id == target.conversationID,
-              pendingComposerReceipt == nil, pendingComposerMode == nil,
-              steeringTask == nil, steeringRequestID == nil else { return false }
+              frozenSubmission == nil, steeringRequestID == nil else { return false }
         if composerMode == .proposeChanges, blocksNewEditingSubmission {
             return false
         }
@@ -419,18 +412,18 @@ final class ConversationSession: ObservableObject, Identifiable {
             && agentSettings.canAsk(selection: currentModelSelection)
     }
     var canSubmitComposerMessage: Bool {
-        canSubmitComposerMessage(mode: pendingComposerMode ?? composerMode, selection: currentModelSelection)
+        canSubmitComposerMessage(mode: frozenSubmission?.mode ?? composerMode, selection: currentModelSelection)
     }
     private func canSubmitComposerMessage(mode: ComposerMode, selection: InlineChatDefaults) -> Bool {
-        guard canSend, pendingComposerReceipt == nil else { return false }
-        if pendingSubmission != nil { return !isAdmittingAgentAction && !agent.isStarting }
+        guard canSend else { return false }
+        if frozenSubmission?.identity != nil { return !isAdmittingAgentAction && !agent.isStarting }
         if mode == .note { return true }
         if mode == .proposeChanges && editingActivity.snapshot == nil { return false }
         if mode == .proposeChanges,
            blocksNewEditingSubmission { return false }
         guard pendingAgentAction == nil, !isAdmittingAgentAction, !agent.isStarting,
-              steeringTask == nil, steeringRequestID == nil else { return false }
-        if pendingComposerRunID != nil { return true }
+              steeringRequestID == nil else { return false }
+        if frozenSubmission?.targetRunID != nil { return true }
         if hasComposerActiveRun { return agent.activeRun?.status == .running }
         return agentSettings.canAsk(selection: selection)
     }
@@ -587,7 +580,6 @@ final class ConversationSession: ObservableObject, Identifiable {
         isClosing = true
         await draftRefinement.finishClosing()
         cancelSkillValidation()
-        steeringTask?.cancel()
         agent.beginClosingQuestions()
         review.beginClosing()
         await review.prepareToClose()
@@ -599,7 +591,7 @@ final class ConversationSession: ObservableObject, Identifiable {
         await persistInput()
         let questionsSaved = await agent.flushQuestionDrafts()
         await agentActionTask?.value
-        return questionsSaved && !hasUnsavedInput && pendingSubmission == nil && !hasPendingAgentAction
+        return questionsSaved && !hasUnsavedInput && frozenSubmission?.identity == nil && !hasPendingAgentAction
             && (editingMessage == nil || editingMessage?.body == correctionText)
     }
 
@@ -611,7 +603,7 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
     }
 
-    func beginClosing() { isClosing = true; draftRefinement.cancel(); cancelSkillValidation(); steeringTask?.cancel(); agent.beginClosingQuestions(); review.beginClosing() }
+    func beginClosing() { isClosing = true; draftRefinement.cancel(); cancelSkillValidation(); agent.beginClosingQuestions(); review.beginClosing() }
     func cancelClose() {
         guard !isDeleted else { return }
         isClosing = false
@@ -693,29 +685,32 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
     }
 
-    /// Submission keeps its retry identity after an uncertain error and leaves
-    /// visible input unchanged until Rust confirms the committed captured version.
+    /// Posts the draft as a Comment. The submission keeps its retry identity after an uncertain failure and
+    /// leaves visible input unchanged until the core confirms the committed draft revision.
     func postComment() {
-        guard canSend, pendingComposerMode == nil || pendingComposerMode == .note else { return }
-        pendingComposerUsesWorker = false
-        pendingComposerMode = .note
-        postComposerMessage(mode: .note)
+        guard canSend, frozenSubmission == nil || frozenSubmission?.mode == .note else { return }
+        if frozenSubmission == nil { frozenSubmission = freezeSubmission(mode: .note) }
+        postComposerMessage()
     }
 
-    /// Freezes the selected behavior before saving or configuring a provider. An uncertain
-    /// submission retains that behavior and its receipt, even if the picker changes later.
+    /// Freezes the selected behavior, steering target and model choice before anything is saved. An uncertain
+    /// submission retains them and its identity, even if the picker or the active run changes later.
     func submitComposerMessage() {
         guard canSubmitComposerMessage else { return }
-        let mode = pendingComposerMode ?? composerMode
-        if pendingComposerMode == nil {
-            pendingComposerUsesWorker = usesSingleWorker && mode == .proposeChanges
-            pendingComposerMode = mode
-            pendingComposerIntent = composerIntent
-            pendingComposerModel = currentModelSelection
-            pendingComposerRunID = mode == .note || queuesEditingSession ? nil : agent.activeRun?.runId
-            pendingComposerRefinementID = pendingComposerIntent == .requestEdit ? refinementProposal?.proposalId : nil
-        }
-        postComposerMessage(mode: mode)
+        if frozenSubmission == nil { frozenSubmission = freezeSubmission(mode: composerMode) }
+        postComposerMessage()
+    }
+
+    private func freezeSubmission(mode: ComposerMode) -> FrozenSubmission {
+        let target = mode == .note || queuesEditingSession ? nil : agent.activeRun?.runId
+        return FrozenSubmission(
+            mode: mode,
+            usesWorker: usesSingleWorker && mode == .proposeChanges,
+            targetRunID: target,
+            choice: mode == .note ? nil : modelSelection,
+            refinementID: mode == .proposeChanges && target == nil ? refinementProposal?.proposalId : nil,
+            identity: nil
+        )
     }
 
     /// An empty Ask or Agent composer acts on the selected posted comment without adding a message.
@@ -746,7 +741,7 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
     }
 
-    private func postComposerMessage(mode: ComposerMode) {
+    private func postComposerMessage() {
         draftRefinement.cancel()
         isPosting = true
         submissionTask = Task {
@@ -754,16 +749,9 @@ final class ConversationSession: ObservableObject, Identifiable {
                 isPosting = false
                 submissionTask = nil
                 skillValidationOperationID = nil
-                // Before submission there is no retained message identity to retry. A failed save
+                // Before the first call to the core there is no identity to retry. A failed save or skill check
                 // must not freeze an invisible Agent choice when the user next chooses Ask.
-                if pendingSubmission == nil, pendingComposerReceipt == nil, pendingAgentAction == nil {
-                    pendingComposerMode = nil
-                    pendingComposerIntent = nil
-                    pendingComposerModel = nil
-                    pendingComposerRunID = nil
-                    pendingComposerRefinementID = nil
-                    pendingComposerUsesWorker = false
-                }
+                if frozenSubmission?.identity == nil { frozenSubmission = nil }
                 scheduleSave()
             }
             await saveTask?.value
@@ -780,79 +768,147 @@ final class ConversationSession: ObservableObject, Identifiable {
                     }
                 } catch {
                     failure = "Skill selection could not be validated: \(WorkbenchErrorPresentation.describe(error)). Your draft is retained; select the skill again."
-                    pendingComposerMode = nil
-                    pendingComposerIntent = nil
-                    pendingComposerModel = nil
-                    pendingComposerRunID = nil
-                    pendingComposerRefinementID = nil
                     return
                 }
             }
             guard !isClosing else { return }
             await persistInput()
             guard !hasUnsavedInput else { return }
-            guard let receipt = await submitHumanMessage() else { return }
-            if mode == .note {
-                pendingComposerMode = nil
-                pendingComposerIntent = nil
-                pendingComposerModel = nil
-                pendingComposerRefinementID = nil
-                await captureActionableComment(from: receipt)
-            } else {
-                pendingComposerReceipt = receipt
-                await admitPostedComposerMessage(mode: mode, receipt: receipt)
+            await submitFrozen()
+        }
+    }
+
+    /// Sends the frozen submission to the core in one `submitAndAct` call and presents what it did.
+    /// A draft that changed since this text was prepared is re-read and submitted once more under a new identity.
+    private func submitFrozen() async {
+        for attempt in 0..<2 {
+            guard var frozen = frozenSubmission else { return }
+            let identity = frozen.identity ?? FrozenSubmission.Identity(
+                id: UUID().uuidString,
+                draftRevision: saved.revision,
+                contentDigest: SubmissionDigest.hex(body: saved.body, mode: frozen.submitMode, targetRun: frozen.targetRunID)
+            )
+            frozen.identity = identity
+            frozenSubmission = frozen
+            let request = SubmitRequest(
+                draftId: id,
+                draftRevision: identity.draftRevision,
+                submissionId: identity.id,
+                contentDigest: identity.contentDigest,
+                mode: frozen.submitMode,
+                targetRun: frozen.targetRunID,
+                choice: frozen.choice.map { AgentChoice(model: $0.model, reasoningEffort: $0.reasoningEffort, integrations: nil) },
+                refinementId: frozen.refinementID
+            )
+            do {
+                let receipt = try await workbench.submitAndAct(request: request)
+                await adopt(receipt, frozen: frozen)
+                return
+            } catch {
+                let resubmit = await handleSubmissionFailure(error, frozen: frozen, identity: identity)
+                guard resubmit, attempt == 0 else { return }
             }
         }
     }
 
-    /// Uses the committed receipt rather than a selected or latest transcript row.
-    /// A failed state read retains the receipt so retry cannot create another comment.
-    private func admitPostedComposerMessage(mode: ComposerMode, receipt: Submission) async {
-        do {
-            if let runID = pendingComposerRunID {
-                guard let message = try await submittedMessage(receipt) else {
-                    failure = "Comment was saved, but its steering message is unavailable. Retry the retained action."
-                    return
+    /// Shows why a submission did not complete and decides what the composer keeps. Returns true when the draft
+    /// changed since the submitted revision and its current text should be submitted again.
+    private func handleSubmissionFailure(_ error: Error, frozen: FrozenSubmission,
+                                         identity: FrozenSubmission.Identity) async -> Bool {
+        let reason = WorkbenchErrorPresentation.describe(error)
+        if WorkbenchErrorPresentation.mayHaveTakenEffect(error) {
+            // The outcome is unknown: ask the core what it recorded before anything is sent again. No receipt
+            // means nothing was posted. The identity stays, so a retry can only replay what was recorded.
+            do {
+                guard let receipt = try await workbench.submissionReceipt(submissionId: identity.id) else {
+                    failure = "Message not confirmed: \(reason) Nothing was posted. Your draft is kept; send again to retry."
+                    return false
                 }
-                pendingComposerReceipt = nil
-                pendingComposerMode = nil
-                pendingComposerIntent = nil
-                pendingComposerModel = nil
-                pendingComposerRefinementID = nil
-                pendingComposerRunID = nil
-                deliverSteering(message: message, runID: runID)
-                return
+                guard receipt.draftId == id, receipt.draftRevision == identity.draftRevision else {
+                    failure = "Message not confirmed: the recorded receipt belongs to another draft. Your draft is kept."
+                    return false
+                }
+                await adopt(receipt, frozen: frozen)
+            } catch {
+                failure = "Message not confirmed: \(reason) Its outcome could not be checked: \(WorkbenchErrorPresentation.describe(error)) Your draft is kept; send again to check it."
             }
-            guard let model = pendingComposerModel else {
-                failure = "Comment was saved, but its captured model choice is unavailable."
-                return
-            }
-            let current = try await workbench.readConversation(conversationId: receipt.conversationId)
-            let request = PendingAgentAction(
-                runID: UUID().uuidString,
-                conversationID: receipt.conversationId,
-                expectedMessageVersion: current.messageVersion,
-                triggerMessageID: receipt.messageId,
-                intent: pendingComposerIntent ?? (mode == .discuss ? .answer : .requestEdit),
-                refinementProposalID: pendingComposerRefinementID,
-                model: model
-            )
-            pendingAgentAction = request
-            pendingComposerReceipt = nil
-            pendingComposerMode = nil
-            pendingComposerIntent = nil
-            pendingComposerModel = nil
-            pendingComposerRefinementID = nil
-            mayDiscardPendingAgentAction = false
-            hasEnteredCoreAdmission = false
-            admitAgentAction(request)
-        } catch {
-            failure = "Comment was saved, but its agent action could not be prepared: \(WorkbenchErrorPresentation.describe(error)). Retry the retained action."
+            return false
         }
+        // A typed refusal rolled everything back: nothing was posted and no identity needs retrying.
+        if let workbenchError = error as? WorkbenchError, case .Conflict = workbenchError {
+            do {
+                let current = try await workbench.readDraft(draftId: id)
+                if current.revision != identity.draftRevision {
+                    frozenSubmission?.identity = nil
+                    saved = current
+                    title = current.title
+                    body = current.body
+                    failure = nil
+                    return !current.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                }
+            } catch {
+                failure = "Message not sent: \(reason) The draft could not be re-read: \(WorkbenchErrorPresentation.describe(error)) Your draft is kept."
+                frozenSubmission = nil
+                return false
+            }
+        }
+        frozenSubmission = nil
+        if WorkbenchErrorPresentation.present(error).code == WorkbenchErrorPresentation.Code.steeringTargetEnded.rawValue {
+            failure = reason
+        } else {
+            failure = "Message not sent: \(reason) Your draft is kept."
+        }
+        return false
+    }
+
+    /// Presents a committed submission: the cleared draft, the posted message and what the core did with it.
+    private func adopt(_ receipt: SubmitReceipt, frozen: FrozenSubmission) async {
+        do {
+            let current = try await workbench.readDraft(draftId: id)
+            saved = current
+            title = current.title
+            body = current.body
+        } catch {
+            // The submission is committed. Its identity stays, so the next Send replays this receipt.
+            failure = "Message sent, but the draft could not be refreshed: \(WorkbenchErrorPresentation.describe(error)) Send again to refresh it."
+            return
+        }
+        frozenSubmission = nil
+        failure = nil
+        switch receipt.action {
+        case .none:
+            await loadMessages(after: 0)
+            await captureActionableComment(from: receipt)
+        case let .turnStarted(runId), let .startedNewTurn(runId, _):
+            // The composer never allows a new turn for a steering message, so `startedNewTurn` is shown as the
+            // started turn it is.
+            clearRefinement(frozen.refinementID)
+            await agent.adopt(runID: runId)
+            await loadMessages(after: 0)
+        case let .steered(runId):
+            await loadMessages(after: 0)
+            let comment: Message?
+            do {
+                comment = try await submittedMessage(receipt)
+            } catch {
+                comment = nil
+                failure = "Comment was sent, but it could not be shown beside its steering status: \(WorkbenchErrorPresentation.describe(error))"
+            }
+            followSteering(of: receipt, runID: runId, comment: comment)
+        case .queued, .replacedQueued:
+            // The queued receipt is the editing activity's job for this chat: its position and Run now control.
+            clearRefinement(frozen.refinementID)
+            await loadMessages(after: 0)
+            await editingActivity.refresh()
+        }
+    }
+
+    private func clearRefinement(_ proposalID: String?) {
+        if let proposalID, refinementProposal?.proposalId == proposalID { refinementProposal = nil }
     }
 
     /// Locates the receipt's exact message without assuming it is still the newest or on the visible page.
-    private func submittedMessage(_ receipt: Submission) async throws -> Message? {
+    private func submittedMessage(_ receipt: SubmitReceipt) async throws -> Message? {
         var after: Int64 = 0
         while true {
             let page = try await workbench.listMessages(conversationId: receipt.conversationId, after: after)
@@ -864,15 +920,6 @@ final class ConversationSession: ObservableObject, Identifiable {
 
     /// Retries only the retained action identity. It cannot create another human message or recapture its target.
     func retryAgentAction() {
-        if let receipt = pendingComposerReceipt, let mode = pendingComposerMode {
-            guard !isPosting, !isClosing else { return }
-            isPosting = true
-            submissionTask = Task {
-                defer { isPosting = false; submissionTask = nil }
-                await admitPostedComposerMessage(mode: mode, receipt: receipt)
-            }
-            return
-        }
         guard let request = pendingAgentAction, !isAdmittingAgentAction, !agent.isStarting, !isClosing else { return }
         admitAgentAction(request)
     }
@@ -888,6 +935,8 @@ final class ConversationSession: ObservableObject, Identifiable {
         agent.clearFailure()
     }
 
+    /// Continues the conversation from the selected posted comment with an empty composer: there is no draft to
+    /// submit, so the explicit action goes to the core by its own retained run identity.
     private func requestAgentAction(intent: AgentActionIntent, target: ActionableComment) {
         guard canResumeAgentAction,
               actionableComment?.messageID == target.messageID,
@@ -909,8 +958,7 @@ final class ConversationSession: ObservableObject, Identifiable {
             expectedMessageVersion: displayedConversation.messageVersion,
             triggerMessageID: target.messageID,
             intent: intent,
-            refinementProposalID: refinementProposalID,
-            model: currentModelSelection
+            refinementProposalID: refinementProposalID
         )
         pendingAgentAction = request
         mayDiscardPendingAgentAction = false
@@ -927,17 +975,11 @@ final class ConversationSession: ObservableObject, Identifiable {
                 agentActionTask = nil
             }
             if !hasEnteredCoreAdmission {
+                // The core resolves the provider choice from the saved composer model, so it must be saved first.
                 await saveTask?.value
                 await persistInput()
                 guard !hasUnsavedInput else {
                     mayDiscardPendingAgentAction = true
-                    return
-                }
-                guard await agentSettings.configure(selection: request.model) else {
-                    if pendingAgentAction?.runID == request.runID {
-                        mayDiscardPendingAgentAction = true
-                    }
-                    failure = agentSettings.failure ?? "Codex setup was not confirmed. Retry the retained action after fixing it."
                     return
                 }
             }
@@ -961,10 +1003,7 @@ final class ConversationSession: ObservableObject, Identifiable {
                 pendingAgentAction = nil
                 mayDiscardPendingAgentAction = false
                 hasEnteredCoreAdmission = false
-                if let refinementProposalID = request.refinementProposalID,
-                   refinementProposal?.proposalId == refinementProposalID {
-                    refinementProposal = nil
-                }
+                clearRefinement(request.refinementProposalID)
                 failure = nil
             case let .refused(message):
                 mayDiscardPendingAgentAction = true
@@ -1145,31 +1184,10 @@ final class ConversationSession: ObservableObject, Identifiable {
         applyConversation(updated)
     }
 
-    private func submitHumanMessage() async -> Submission? {
-        let request = pendingSubmission ?? (UUID().uuidString, saved.revision)
-        pendingSubmission = request
-        do {
-            let receipt = try await workbench.submitMessage(
-                draftId: id, draftRevision: request.revision, submissionId: request.id
-            )
-            let current = try await workbench.readDraft(draftId: id)
-            saved = current
-            title = current.title
-            body = current.body
-            pendingSubmission = nil
-            failure = nil
-            await loadMessages(after: 0)
-            return receipt
-        } catch {
-            failure = "Message not confirmed: \(WorkbenchErrorPresentation.describe(error))"
-            return nil
-        }
-    }
-
     /// Makes one acknowledged human message eligible for an explicit later action. The receipt remains the
     /// trigger authority even if the retained transcript page does not contain this newest message yet.
     /// The later action captures the displayed conversation version at its click.
-    private func captureActionableComment(from receipt: Submission) async {
+    private func captureActionableComment(from receipt: SubmitReceipt) async {
         guard let displayedConversation = conversation,
               displayedConversation.id == receipt.conversationId else {
             failure = "Comment was saved, but its displayed discussion state is unavailable for an agent action."

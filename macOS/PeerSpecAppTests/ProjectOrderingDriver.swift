@@ -87,15 +87,11 @@ struct ProjectOrderingDriver {
         try await wait("manual order restored") { !model.isSavingPreferences }
         require(coordinator.outlineView(outline, acceptDrop: drag, item: nil, childIndex: 1), "final saved move")
         try await wait("final order") { !model.isSavingPreferences && model.visibleCatalog?.projects.map(\.id) == [ids[0], ids[2], ids[1]] }
-        // The core admits one workbench per data directory, so the first model releases it before the restart;
-        // retry briefly while SwiftUI drops its last references to that workbench.
-        model.closeWorkbench()
+        // The core admits one workbench per data directory. Closing releases it at once, even while the window
+        // still references the workbench, so the restart opens it on the first attempt.
+        try await model.closeWorkbench()
         let restarted = WorkbenchViewModel(arguments: ["ProjectOrderingDriver", "--data-directory", state.path])
-        for _ in 0..<100 {
-            await restarted.start()
-            guard case .inUse? = restarted.storeRefusal else { break }
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        await restarted.start()
         require(restarted.workbench != nil, "restart must open the data directory: \(String(describing: restarted.storeRefusal))")
         require(restarted.projectSort == .manual && restarted.visibleCatalog?.projects.map(\.id) == [ids[0], ids[2], ids[1]],
                 "manual order survives restart")

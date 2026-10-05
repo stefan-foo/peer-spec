@@ -99,11 +99,13 @@ struct IdentityRemountDriver {
             title: "Remount discussion",
             body: "Confirm the source survives a volume remount."
         )
-        let submission = try await workbench.submitMessage(
+        let submission = try await workbench.submitAndAct(request: SubmitRequest(
             draftId: savedDraft.id,
             draftRevision: savedDraft.revision,
-            submissionId: UUID().uuidString
-        )
+            submissionId: UUID().uuidString,
+            contentDigest: "fixture",
+            mode: .post, targetRun: nil, choice: nil, refinementId: nil
+        ))
         let messages = try await workbench.listMessages(
             conversationId: submission.conversationId,
             after: 0
