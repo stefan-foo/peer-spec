@@ -23,6 +23,7 @@ pub const MESSAGE_PAGE_SIZE: usize = 50;
 
 /// One conversation with the derived state its interface needs, read in one consistent snapshot.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ConversationSnapshot {
     pub conversation: Conversation,
     /// The message a person may still correct, when there is one.
@@ -37,6 +38,7 @@ pub struct ConversationSnapshot {
 /// One transcript page. `after` is the cursor that produced it: the ordinal of the message
 /// before the page, or 0 for the first page. The next page starts after the last message.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct MessagePage {
     pub after: i64,
     pub messages: Vec<Message>,

@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 
 /// Exact local discussion scope and retained evidence, protected by an opaque optimistic token.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DiscussionDeletionPreview {
     pub conversation_id: String,
     pub specification_id: String,
