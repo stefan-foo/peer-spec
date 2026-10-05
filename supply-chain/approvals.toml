@@ -1,0 +1,19 @@
+# Dependency approval record (SPEC-008 ADR-005, REQ-059.1, decision D27).
+#
+# Every dependency added from SPEC-008 on is listed here before it is installed: what it is, its
+# class (supply-chain/policy.toml), its exact version and licence, and why it passes the gate.
+# Dependencies licensed MIT, Apache-2.0, BSD-2/3-Clause, ISC or Zlib that pass the gate and are
+# actively maintained have the user's standing approval (D27, 2026-10-05); any other licence needs
+# the user's explicit approval, recorded in `approval`.
+# Crates locked before SPEC-008 are recorded in vendor/rust-license-inventory.tsv.
+
+[[dependency]]
+name = "cargo-deny"
+ecosystem = "cargo-tool"
+version = "0.20.2"
+class = "build-only"
+license = "MIT OR Apache-2.0"
+source = "crates.io, installed with `cargo install --locked`"
+maintenance = "EmbarkStudios; widely used licence and advisory gate for Rust; released 2026"
+purpose = "Rust licence, source, duplicate and RustSec advisory checks (T0.2)"
+approval = "D27 standing approval, 2026-10-05"
