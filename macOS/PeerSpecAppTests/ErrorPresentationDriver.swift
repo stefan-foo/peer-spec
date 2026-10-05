@@ -47,6 +47,22 @@ struct ErrorPresentationDriver {
         check(WorkbenchErrorPresentation.present(WorkbenchError.StoreRefused(
             refusal: .needsFreshStart(path: "/data"), code: "store_refused", message: "start fresh")).summary == "start fresh",
               "store_refused shows the core message")
+        let ended = WorkbenchErrorPresentation.present(
+            WorkbenchError.SteeringTargetEnded(code: "steering_target_ended", message: "the turn ended"))
+        check(ended.severity == .warning && ended.summary.contains("draft is kept") && ended.detail == "the turn ended",
+              "steering_target_ended names the typed reason and keeps the core message as detail")
+        let closed = WorkbenchErrorPresentation.present(WorkbenchError.Closed(code: "closed", message: "workbench closed"))
+        check(closed.severity == .error && closed.summary.contains("closed") && closed.detail == "workbench closed",
+              "closed explains that the data folder was released")
+        check(WorkbenchErrorPresentation.mayHaveTakenEffect(WorkbenchError.OutcomeUnknown(code: "outcome_unknown", message: "?"))
+              && WorkbenchErrorPresentation.mayHaveTakenEffect(WorkbenchError.Io(code: "io", message: "disk"))
+              && WorkbenchErrorPresentation.mayHaveTakenEffect(CancellationError())
+              && !WorkbenchErrorPresentation.mayHaveTakenEffect(
+                  WorkbenchError.ModeChangePending(code: "mode_change_pending", message: "pending"))
+              && !WorkbenchErrorPresentation.mayHaveTakenEffect(
+                  WorkbenchError.SteeringTargetEnded(code: "steering_target_ended", message: "ended"))
+              && !WorkbenchErrorPresentation.mayHaveTakenEffect(WorkbenchError.Conflict(code: "conflict", message: "changed")),
+              "only uncertain failures send the caller to the receipt before a retry")
         let unknown = WorkbenchErrorPresentation.present(WorkbenchError.Unavailable(code: "future_code", message: "from a newer core"))
         check(unknown.severity == .error && unknown.text == "from a newer core", "an unknown code shows the core message as an error")
     }

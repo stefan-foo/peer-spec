@@ -28,8 +28,8 @@ struct StorageSettingsDriver {
         let draft = try await workbench.startChatDraft(specificationId: spec.id, draftId: UUID().uuidString)
         let saved = try await workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision,
                                                    title: "Retained discussion", body: "Keep this discussion")
-        let receipt = try await workbench.submitMessage(draftId: saved.id, draftRevision: saved.revision,
-                                                         submissionId: UUID().uuidString)
+        let receipt = try await workbench.submitAndAct(request: SubmitRequest(draftId: saved.id, draftRevision: saved.revision,
+            submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, targetRun: nil, choice: nil, refinementId: nil))
         // Match the reported large run inventory through the real async bridge and settings view.
         let orphans = (0..<600).map { _ in
             state.appendingPathComponent("agent-runs/\(UUID().uuidString)/scratch")

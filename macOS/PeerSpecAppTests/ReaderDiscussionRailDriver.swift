@@ -588,16 +588,12 @@ struct ReaderDiscussionRailDriver {
 
     /// Checks the empty list inside the complete reader with the production window and toolbar.
     /// Quits and relaunches the application model on one data directory. The core admits one workbench per
-    /// directory, so the old model releases its workbench first; retry briefly while SwiftUI drops its last references.
+    /// directory, so the old model closes its workbench first, which releases the directory at once.
     @MainActor private static func relaunch(_ old: WorkbenchViewModel, name: String, state: URL, specificationID: String,
                                             present: (WorkbenchViewModel) -> Void) async throws -> WorkbenchViewModel {
-        old.closeWorkbench()
+        try await old.closeWorkbench()
         let model = WorkbenchViewModel(arguments: [name, "--data-directory", state.path])
-        for _ in 0..<100 {
-            await model.start()
-            guard case .inUse? = model.storeRefusal else { break }
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        await model.start()
         require(model.workbench != nil, "relaunched model must open the data directory: \(String(describing: model.storeRefusal))")
         present(model)
         model.select(.specification(specificationID))

@@ -46,7 +46,8 @@ final class EditingActivityPresentation: ObservableObject {
     var sourceDidChange: @MainActor (String, Set<String>) -> Void = { _, _ in }
     @Published private(set) var questions: [String: [AgentQuestionSession]] = [:]
     @Published private(set) var updateReceipts: [String: AgentSteering] = [:]
-    @Published private(set) var pendingUpdates: [String: AgentSteering] = [:]
+    /// Updates whose submission outcome is unknown, by job; each is checked against the core before it is resent.
+    @Published private(set) var pendingUpdates: [String: SubmitRequest] = [:]
     private var reviews: [String: ProposalReviewSession] = [:]
 
 
@@ -187,30 +188,47 @@ final class EditingActivityPresentation: ObservableObject {
             } catch { failure = WorkbenchErrorPresentation.describe(error) }
         }
     }
-    /// Posts one explicit attributed update, then reconciles the same delivery identity without retransmission.
+    /// Posts one explicit attributed update and steers the job's live turn in one core submission. The submission
+    /// identity is also the steering request identity. An attempt whose outcome is unknown is retained, and the
+    /// next check asks the core what it recorded before anything is sent again, so an update is never posted or
+    /// delivered twice.
     func sendUpdate(_ job: EditingJob, text: String) {
         guard job.run.status == .running, pendingUpdates[job.jobId] == nil, updateReceipts[job.jobId]?.status != .uncertain else { return }
         command { _ in
             let draft = try await self.workbench.startReplyDraft(conversationId: job.conversationId, draftId: UUID().uuidString)
             let saved = try await self.workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision, title: draft.title, body: text)
-            let receipt = try await self.workbench.submitMessage(draftId: saved.id, draftRevision: saved.revision, submissionId: UUID().uuidString)
-            let versions = try await self.workbench.messageHistory(messageId: receipt.messageId, afterVersion: -1)
-            guard let message = versions.first, message.id == receipt.messageId else { throw WorkbenchError.recoveryRequired("Posted update has no retained message version.") }
-            let pending = AgentSteering(requestId: UUID().uuidString, runId: job.run.runId, messageId: message.id, messageVersion: message.version, status: .queued, detail: nil)
-            self.pendingUpdates[job.jobId] = pending
-            try await self.deliverUpdate(jobID: job.jobId, pending: pending)
+            // Steering never starts another turn: an ended job refuses with its typed reason and keeps nothing posted.
+            let mode = SubmitMode.steer(allowNewTurn: false)
+            let request = SubmitRequest(
+                draftId: saved.id, draftRevision: saved.revision, submissionId: UUID().uuidString,
+                contentDigest: SubmissionDigest.hex(body: saved.body, mode: mode, targetRun: job.run.runId),
+                mode: mode, targetRun: job.run.runId, choice: nil, refinementId: nil)
+            try await self.submitUpdate(request, jobID: job.jobId)
             return try await self.workbench.editingActivity(specificationId: self.specificationID)
         }
     }
-    private func deliverUpdate(jobID: String, pending: AgentSteering) async throws {
-        updateReceipts[jobID] = try await workbench.steerAgent(runId: pending.runId, requestId: pending.requestId, messageId: pending.messageId, expectedMessageVersion: pending.messageVersion)
+    private func submitUpdate(_ request: SubmitRequest, jobID: String) async throws {
+        let receipt: SubmitReceipt
+        do {
+            receipt = try await workbench.submitAndAct(request: request)
+        } catch {
+            if WorkbenchErrorPresentation.mayHaveTakenEffect(error) { pendingUpdates[jobID] = request }
+            else { pendingUpdates.removeValue(forKey: jobID) }
+            throw error
+        }
         pendingUpdates.removeValue(forKey: jobID)
+        updateReceipts[jobID] = try await workbench.agentSteering(requestId: receipt.submissionId)
     }
     func checkUpdate(_ job: EditingJob) {
         command { _ in
-            if let pending = self.pendingUpdates[job.jobId] {
-                if let receipt = try await self.workbench.agentSteering(requestId: pending.requestId) { self.updateReceipts[job.jobId] = receipt; self.pendingUpdates.removeValue(forKey: job.jobId) }
-                else { try await self.deliverUpdate(jobID: job.jobId, pending: pending) }
+            if let request = self.pendingUpdates[job.jobId] {
+                if let receipt = try await self.workbench.submissionReceipt(submissionId: request.submissionId) {
+                    self.pendingUpdates.removeValue(forKey: job.jobId)
+                    self.updateReceipts[job.jobId] = try await self.workbench.agentSteering(requestId: receipt.submissionId)
+                } else {
+                    // The core recorded nothing, so sending the same identity again cannot duplicate the update.
+                    try await self.submitUpdate(request, jobID: job.jobId)
+                }
             } else if let receipt = self.updateReceipts[job.jobId] { self.updateReceipts[job.jobId] = try await self.workbench.agentSteering(requestId: receipt.requestId) }
             return try await self.workbench.editingActivity(specificationId: self.specificationID)
         }

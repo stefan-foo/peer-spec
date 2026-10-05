@@ -240,11 +240,12 @@
 
 ### T3.6 Native adoption of increment 3
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: recovery blockers with Complete, Revert, Abandon and Discard confirmations in the specification and discussion views.
 - Affected areas: `Features/Review`, `Features/Projects`.
 - Tests: `test-native-proposals.sh`, `test-native-projects.sh`.
+- Implementation note: blockers are read through `recovery_blockers` on `RecoveryChanged`, `CatalogChanged` and resync and shown as persistent notices on the specification reader, the project overview, the Add Specification sheet, the project and specification rows (caution symbol) and the discussion composer, with a confirmation per action; wording and action checks are in `ProposalReviewDriver.checkRecoveryBlockerPresentation`. Written on a Windows host: not compiled and not run, and no mounted check of an interrupted operation exists.
 - Depends on: T3.2–T3.4.
 
 ## Increment 4 — Turn reliability
@@ -309,11 +310,12 @@
 
 ### T4.7 Native adoption of increment 4
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: the composer uses `submit_and_act` and `submission_receipt` (queued and replaced receipts, `ModeChangePending`); the quit flow uses `prepare_shutdown`; local Swift in-flight flags are removed.
 - Affected areas: `Features/Conversations`, `Features/Agent`, `App/PeerSpecLifecycle.swift`.
 - Tests: `test-native-conversations.sh --agent-send-only`, `--quit-lifecycle-only`, `test-native-proposals.sh --sequential-run-now-only`.
+- Implementation note: the composer sends one `submit_and_act` per draft (digest from `SubmissionDigest`), checks `submission_receipt` after an uncertain failure, and presents each receipt; Quit and Restart use `prepare_shutdown`, `stop_all_agents`, a bounded wait on run notices and `close()`. `begin_agent_action` and `find_agent_run` remain for the Continue conversation action on an already posted comment (no draft to submit), and `agent_steering` remains for the delivery status of a steering submission. Written on a Windows host: not compiled and not run.
 - Depends on: T4.1–T4.6.
 
 ## Increment 5 — Domain rules

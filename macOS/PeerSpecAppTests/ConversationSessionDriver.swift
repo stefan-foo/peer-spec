@@ -611,19 +611,23 @@ struct ConversationSessionDriver {
             + "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES('\(runID)','\(conversation.id)','\(spec.id)','fixture-owner');")
         var warnings = 0
         var didFinish = false
+        var closes = 0
         let lifecycle = PeerSpecLifecycle(scheduleRelaunch: { _, _ in fatalError("Quit cannot relaunch") },
-                                         finishTermination: { didFinish = true }, confirmStopAgents: { restarting in
+                                         finishTermination: { didFinish = true }, confirmStopAgents: { warning, restarting in
             guard !restarting else { fatalError("Quit warning unexpectedly became restart") }
+            guard warning.stopsAgents, warning.lines.contains(where: { $0.contains("Codex turn") }) else {
+                fatalError("The warning must list the running turn from the core's shutdown preparation: \(warning.lines)")
+            }
             warnings += 1
             return false
-        })
+        }, closeWorkbench: { _ in fatalError("A cancelled quit must not close the workbench") })
         lifecycle.model = model
         for worker in [0, 1] {
             try runSQLite(database: database, statement: "UPDATE agent_reservations SET editing_worker=\(worker) WHERE run_id='\(runID)';")
             let previousWarnings = warnings
             guard lifecycle.applicationShouldTerminate(NSApp) == .terminateCancel else { fatalError("Busy quit must await confirmation") }
             try await waitUntil { warnings == previousWarnings + 1 }
-            guard !didFinish, !session.isClosing, try await workbench.hasActiveAgents(),
+            guard !didFinish, !session.isClosing, try await requiresAgentStop(workbench),
                   try await workbench.agentRun(runId: runID).status == .preparing else {
                 fatalError("Cancelling quit must leave personal and worker reservations and draft editing untouched")
             }
@@ -635,24 +639,27 @@ struct ConversationSessionDriver {
         RunLoop.main.add(timer, forMode: .common)
         defer { timer.invalidate() }
         let nativeWarning = PeerSpecLifecycle(scheduleRelaunch: { _, _ in fatalError("Cancelled quit cannot relaunch") },
-                                             finishTermination: { didFinish = true })
+                                             finishTermination: { didFinish = true },
+                                             closeWorkbench: { _ in fatalError("A cancelled quit must not close the workbench") })
         nativeWarning.model = model
         guard nativeWarning.applicationShouldTerminate(NSApp) == .terminateCancel else { fatalError("The actual warning must hold quit") }
         try await waitUntil { dismissal.clickedKeepWorking || dismissal.failure != nil }
         guard dismissal.clickedKeepWorking, dismissal.failure == nil, !didFinish, !session.isClosing,
-              try await workbench.hasActiveAgents() else {
+              try await requiresAgentStop(workbench) else {
             fatalError(dismissal.failure ?? "Keep working in the actual warning must preserve the active reservation")
         }
         session.body = "Draft remains editable after cancelled quit"
+        // The rest of this fixture keeps using the workbench, so the confirmed quits record the close instead of
+        // performing it; the final check below runs the real close.
         let confirmed = PeerSpecLifecycle(scheduleRelaunch: { _, _ in fatalError("Quit cannot relaunch") },
-                                         finishTermination: { didFinish = true }, confirmStopAgents: { _ in
+                                         finishTermination: { didFinish = true }, confirmStopAgents: { _, _ in
             warnings += 1
             return true
-        })
+        }, closeWorkbench: { _ in closes += 1 })
         confirmed.model = model
         guard confirmed.applicationShouldTerminate(NSApp) == .terminateCancel else { fatalError("Confirmed quit must wait for the shutdown gate") }
         try await waitUntil { didFinish }
-        guard warnings == 3, !(try await workbench.hasActiveAgents()),
+        guard warnings == 3, closes == 1, !(try await requiresAgentStop(workbench)),
               try await workbench.agentRun(runId: runID).status == .interrupted,
               try await workbench.readDraft(draftId: id).body == session.body,
               confirmed.applicationShouldTerminate(NSApp) == .terminateNow else {
@@ -661,7 +668,8 @@ struct ConversationSessionDriver {
         workspace.cancelClose()
         didFinish = false
         let idle = PeerSpecLifecycle(scheduleRelaunch: { _, _ in }, finishTermination: { didFinish = true },
-                                    confirmStopAgents: { _ in fatalError("Idle quit must not warn") })
+                                    confirmStopAgents: { _, _ in fatalError("Idle quit must not warn") },
+                                    closeWorkbench: { _ in closes += 1 })
         idle.model = model
         guard idle.applicationShouldTerminate(NSApp) == .terminateCancel else { fatalError("Idle quit must flush drafts") }
         try await waitUntil { didFinish }
@@ -669,13 +677,37 @@ struct ConversationSessionDriver {
         didFinish = false
         try runSQLite(database: database, statement: "ALTER TABLE agent_reservations RENAME TO unavailable_reservations;")
         let unreadable = PeerSpecLifecycle(scheduleRelaunch: { _, _ in }, finishTermination: { didFinish = true },
-                                          confirmStopAgents: { _ in fatalError("An unavailable status requires an error before confirmation") })
+                                          confirmStopAgents: { _, _ in fatalError("An unavailable status requires an error before confirmation") },
+                                          closeWorkbench: { _ in fatalError("An unreadable status must not close the workbench") })
         unreadable.model = model
         guard unreadable.applicationShouldTerminate(NSApp) == .terminateCancel else { fatalError("Unreadable active status must hold quit") }
         try await waitUntil { model.alert?.title == "Unable to check active sessions" }
         guard !didFinish, !session.isClosing else { fatalError("A status read failure must preserve the open discussion") }
         try runSQLite(database: database, statement: "ALTER TABLE unavailable_reservations RENAME TO agent_reservations;")
-        print("NATIVE_QUIT_ACTIVE_WARNING=PASS ACTUAL_WARNING_KEEP_WORKING=PASS CANCEL_RETAINS_WORK=PASS CONFIRM_FLUSHES_DRAFT=PASS IDLE_NO_WARNING=PASS READ_FAILURE_STAYS_OPEN=PASS")
+        guard closes == 2 else { fatalError("Each completed quit must close the workbench exactly once") }
+        // The real close: it releases the data directory at once, even while this fixture still references the
+        // workbench, so a second workbench opens it on the first attempt, and the closed one refuses every call.
+        workspace.cancelClose()
+        didFinish = false
+        let closing = PeerSpecLifecycle(scheduleRelaunch: { _, _ in }, finishTermination: { didFinish = true },
+                                       confirmStopAgents: { _, _ in fatalError("Idle quit must not warn") })
+        closing.model = model
+        guard closing.applicationShouldTerminate(NSApp) == .terminateCancel else { fatalError("Idle quit must flush drafts") }
+        try await waitUntil { didFinish }
+        guard model.workbench == nil else { fatalError("A completed quit must drop the closed workbench") }
+        do {
+            _ = try await workbench.agentRun(runId: runID)
+            fatalError("A closed workbench must refuse later calls")
+        } catch let error as WorkbenchError {
+            guard case .Closed = error else { fatalError("A closed workbench must report Closed, not \(error)") }
+        }
+        _ = try await Workbench(dataDirectory: state.path, interface: "ConversationSessionDriver reopen")
+        print("NATIVE_QUIT_ACTIVE_WARNING=PASS ACTUAL_WARNING_KEEP_WORKING=PASS CANCEL_RETAINS_WORK=PASS CONFIRM_FLUSHES_DRAFT=PASS IDLE_NO_WARNING=PASS READ_FAILURE_STAYS_OPEN=PASS CLOSE_RELEASES_DIRECTORY=PASS")
+    }
+
+    /// True while a provider turn or editing job would be stopped by quitting, as the core reports it.
+    private static func requiresAgentStop(_ workbench: Workbench) async throws -> Bool {
+        try await workbench.prepareShutdown().requiresAgentStop
     }
 
     /// Checks the real send control with provider metadata only; mode changes never launch a turn.
@@ -741,7 +773,8 @@ struct ConversationSessionDriver {
             NSApp.activate(ignoringOtherApps: true)
             for composerMode in [ComposerMode.discuss, .proposeChanges] {
                 session.composerMode = composerMode
-                let available = mode != .singleWorker || composerMode != .proposeChanges
+                // The composer validates only the chat's own model; the core applies the worker override at dispatch.
+                let available = true
                 guard session.canSubmitComposerMessage == available,
                       session.composerModeLabel == (mode == .singleWorker && composerMode == .proposeChanges ? "Submit work" : composerMode.label) else {
                     fatalError("The mode menu must name direct worker submission and validate the model used by that action")
@@ -756,12 +789,11 @@ struct ConversationSessionDriver {
                 }
             }
             if mode == .singleWorker {
-                guard !session.canSubmitComposerMessage, session.isWorkerSubmission else {
-                    fatalError("An unavailable worker model must disable direct Submit work")
-                }
-                session.activateComposerAction()
-                guard !session.isPosting, session.saved.conversationId == nil, session.body == "Discuss this specification" else {
-                    fatalError("Invalid-model submission must preserve the unposted draft")
+                // The unavailable worker override saved above is the core's to resolve and validate when it
+                // dispatches the job, so it must not change what the composer offers.
+                guard session.canSubmitComposerMessage, session.isWorkerSubmission,
+                      session.modelID == providerModel.id else {
+                    fatalError("Submit work must follow the chat's own valid model, not the worker override")
                 }
                 session.selectModel(providerModel.id)
                 session.selectReasoningEffort(providerModel.defaultReasoningEffort)
@@ -963,7 +995,7 @@ struct ConversationSessionDriver {
         for index in 1...51 {
             draft = try await workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision,
                 title: "Paged inline Send", body: "Posted context \(index)")
-            _ = try await workbench.submitMessage(draftId: draft.id, draftRevision: draft.revision, submissionId: UUID().uuidString)
+            _ = try await workbench.submitAndAct(request: SubmitRequest(draftId: draft.id, draftRevision: draft.revision, submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, targetRun: nil, choice: nil, refinementId: nil))
             draft = try await workbench.readDraft(draftId: draft.id)
         }
         let paged = ConversationSession(workbench: workbench, draft: draft, agentSettings: settings)
@@ -1046,7 +1078,7 @@ struct ConversationSessionDriver {
             print("NATIVE_AGENT_SEND_UI_FIXTURE=\(metadata.path)")
         }
         print("NATIVE_PAGED_INLINE_ASK_SEND=PASS RETAINED_OFF_PAGE_CORRECTION=PASS VISIBLE_SEND_BLOCK_REASON=PASS PENDING_MODE_ASK_SEND=PASS")
-        print("NATIVE_AGENT_SEND_MODES=PASS ONE_STEP_WORKER_SUBMIT=PASS WORKER_MODEL_VALIDATION=PASS NO_IMPLICIT_DELEGATION=PASS PENDING_EDIT_BLOCK=PASS PERSONAL_ASK_PRESERVED=PASS")
+        print("NATIVE_AGENT_SEND_MODES=PASS ONE_STEP_WORKER_SUBMIT=PASS WORKER_OVERRIDE_RESOLVED_BY_CORE=PASS NO_IMPLICIT_DELEGATION=PASS PENDING_EDIT_BLOCK=PASS PERSONAL_ASK_PRESERVED=PASS")
     }
 
     /// Queued inputs share one chat position in both ordered modes; Ask and save failures retain independent intent.
@@ -1274,7 +1306,7 @@ struct ConversationSessionDriver {
             let draft = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
             let saved = try await workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision,
                 title: "Discussion \(index)", body: "Created in position \(index).")
-            _ = try await workbench.submitMessage(draftId: saved.id, draftRevision: saved.revision, submissionId: UUID().uuidString)
+            _ = try await workbench.submitAndAct(request: SubmitRequest(draftId: saved.id, draftRevision: saved.revision, submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, targetRun: nil, choice: nil, refinementId: nil))
             created.append(draft.id)
         }
         let workspace = ConversationWorkspace(workbench: workbench, changes: changes)
@@ -1375,7 +1407,7 @@ struct ConversationSessionDriver {
             }
             let saved = try await workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision,
                 title: "\(inline ? "Inline" : "Global") discussion \(index + 1)", body: "Posted review comment \(index + 1)")
-            let receipt = try await workbench.submitMessage(draftId: saved.id, draftRevision: saved.revision, submissionId: UUID().uuidString)
+            let receipt = try await workbench.submitAndAct(request: SubmitRequest(draftId: saved.id, draftRevision: saved.revision, submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, targetRun: nil, choice: nil, refinementId: nil))
             let conversation = try await workbench.readConversation(conversationId: receipt.conversationId)
             if inline { inlines.append(conversation) } else { globals.append(conversation) }
         }
@@ -1431,7 +1463,7 @@ struct ConversationSessionDriver {
         let oldReceipt = try await workbench.readConversation(conversationId: globals[51].id)
         let replyDraft = try await workbench.startReplyDraft(conversationId: oldReceipt.id, draftId: UUID().uuidString)
         let reply = try await workbench.saveDraft(draftId: replyDraft.id, expectedRevision: replyDraft.revision, title: replyDraft.title, body: "New concern")
-        _ = try await workbench.submitMessage(draftId: reply.id, draftRevision: reply.revision, submissionId: UUID().uuidString)
+        _ = try await workbench.submitAndAct(request: SubmitRequest(draftId: reply.id, draftRevision: reply.revision, submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, targetRun: nil, choice: nil, refinementId: nil))
         await session.loadMessages(after: 0)
         session.applyResolutionReceipt(oldReceipt)
         guard session.conversation?.resolved == false else { fatalError("late bulk receipts must preserve newer reopened state") }
@@ -1634,7 +1666,7 @@ struct ConversationSessionDriver {
         var pagedDraft = try await workbench.startReplyDraft(
             conversationId: globalConversation.id, draftId: UUID().uuidString
         )
-        var newestPagedReceipt: Submission?
+        var newestPagedReceipt: SubmitReceipt?
         for ordinal in 1...51 {
             pagedDraft = try await workbench.saveDraft(
                 draftId: pagedDraft.id,
@@ -1642,11 +1674,13 @@ struct ConversationSessionDriver {
                 title: pagedDraft.title,
                 body: "Paged human comment \(ordinal)"
             )
-            newestPagedReceipt = try await workbench.submitMessage(
+            newestPagedReceipt = try await workbench.submitAndAct(request: SubmitRequest(
                 draftId: pagedDraft.id,
                 draftRevision: pagedDraft.revision,
-                submissionId: UUID().uuidString
-            )
+                submissionId: UUID().uuidString,
+                contentDigest: "fixture",
+                mode: .post, targetRun: nil, choice: nil, refinementId: nil
+            ))
             pagedDraft = try await workbench.readDraft(draftId: pagedDraft.id)
         }
         guard let newestPagedReceipt,
@@ -1710,13 +1744,12 @@ struct ConversationSessionDriver {
         await session.loadMessages(after: newestHuman.ordinal - 1)
         guard session.messages.last?.id == newestHuman.id,
               session.editableMessage == nil,
-              !session.canStartAgentAction(for: newestHuman),
-              !session.canSteerAgent(with: newestHuman) else {
+              !session.canStartAgentAction(for: newestHuman) else {
             fatalError("agent admission must remove the message edit action")
         }
         session.body = "Comment while a persisted Preparing run is visible"
         try await waitUntil { !session.isSaving }
-        guard session.agent.hasActiveRun, session.canSend, !session.canSteerAgent else {
+        guard session.agent.hasActiveRun, session.canSend else {
             fatalError("a retained Preparing run must not disable native comment posting")
         }
         session.postComment()
@@ -1794,9 +1827,10 @@ struct ConversationSessionDriver {
             draftId: deletionDraft.id, expectedRevision: deletionDraft.revision,
             title: "Delete shared discussion", body: "Persisted discussion message"
         )
-        let deletionReceipt = try await reopened.submitMessage(
-            draftId: deletionDraft.id, draftRevision: deletionDraft.revision, submissionId: UUID().uuidString
-        )
+        let deletionReceipt = try await reopened.submitAndAct(request: SubmitRequest(
+            draftId: deletionDraft.id, draftRevision: deletionDraft.revision, submissionId: UUID().uuidString,
+            contentDigest: "fixture", mode: .post, targetRun: nil, choice: nil, refinementId: nil
+        ))
         var deletionSibling = try await reopened.startReplyDraft(
             conversationId: deletionReceipt.conversationId, draftId: UUID().uuidString
         )

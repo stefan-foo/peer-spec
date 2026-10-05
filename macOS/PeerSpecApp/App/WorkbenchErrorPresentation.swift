@@ -34,6 +34,8 @@ struct WorkbenchErrorPresentation: Equatable {
         case gitFailed = "git_failed"
         case modeChangePending = "mode_change_pending"
         case agentCapacity = "agent_capacity"
+        case steeringTargetEnded = "steering_target_ended"
+        case closed
     }
 
     /// The core's code, or `native` for a failure that did not come from the core.
@@ -107,6 +109,31 @@ struct WorkbenchErrorPresentation: Equatable {
                         detail: message)
         case .agentCapacity:
             return make(.information, summary: "Every Codex session is in use. Try again when one finishes.", detail: message)
+        case .steeringTargetEnded:
+            return make(.warning,
+                        summary: "The Codex turn ended before this message could steer it. Nothing was sent and your draft is kept.",
+                        detail: message)
+        case .closed:
+            return make(.error,
+                        summary: "Peer Spec has closed its data folder. Restart Peer Spec to continue.",
+                        detail: message)
+        }
+    }
+
+    /// True when the failed call may still have taken effect, so the caller must ask the core what happened
+    /// before it sends the same command again. Typed refusals (invalid input, conflict, limit, busy, pending
+    /// mode, ended steering target, closed, a cancellation checkpoint) are rolled back by the core and are not
+    /// uncertain. A storage or I/O failure, an uncertain outcome, an unknown code and any failure that did not
+    /// come from the core are uncertain.
+    static func mayHaveTakenEffect(_ error: Error) -> Bool {
+        guard error is WorkbenchError, let known = Code(rawValue: present(error).code) else { return true }
+        switch known {
+        case .outcomeUnknown, .storage, .io, .invalidEncoding, .recoveryRequired:
+            return true
+        case .invalidInput, .unavailable, .conflict, .limit, .notFound, .storeRefused, .notAdmitted,
+             .gitNetwork, .gitAuthentication, .gitConflict, .gitInterrupted, .gitFailed,
+             .modeChangePending, .agentCapacity, .steeringTargetEnded, .closed, .cancelled:
+            return false
         }
     }
 
@@ -117,7 +144,8 @@ struct WorkbenchErrorPresentation: Equatable {
              let .Limit(code, message), let .Storage(code, message), let .Io(code, message),
              let .InvalidEncoding(code, message), let .RecoveryRequired(code, message), let .NotFound(code, message),
              let .NotAdmitted(code, message), let .Cancelled(code, message), let .OutcomeUnknown(code, message),
-             let .ModeChangePending(code, message), let .AgentCapacity(code, message):
+             let .ModeChangePending(code, message), let .AgentCapacity(code, message),
+             let .SteeringTargetEnded(code, message), let .Closed(code, message):
             return (code, message)
         case let .StoreRefused(_, code, message), let .GitFailed(_, code, message):
             return (code, message)

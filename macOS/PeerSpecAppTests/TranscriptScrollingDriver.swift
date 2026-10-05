@@ -43,8 +43,8 @@ struct TranscriptScrollingDriver {
                 .joined(separator: "\n\n")
             draft = try await workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision,
                 title: "Scroll fixture", body: "## Message \(index)\n\n\(paragraphs)\n\n```swift\nlet message = \(index)\n```")
-            let receipt = try await workbench.submitMessage(draftId: draft.id, draftRevision: draft.revision,
-                submissionId: UUID().uuidString)
+            let receipt = try await workbench.submitAndAct(request: SubmitRequest(draftId: draft.id, draftRevision: draft.revision,
+                submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, targetRun: nil, choice: nil, refinementId: nil))
             if index < 10 {
                 draft = try await workbench.startReplyDraft(conversationId: receipt.conversationId, draftId: UUID().uuidString)
             }

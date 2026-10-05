@@ -73,6 +73,9 @@ private struct ProjectOverview: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
             }
+            if let recovery = model.recoveryBlockers {
+                ProjectRecoverySection(recovery: recovery, projectID: project.id)
+            }
             if !project.warnings.isEmpty {
                 Section("Needs attention") {
                     ForEach(Array(project.warnings.enumerated()), id: \.offset) { _, warning in
@@ -181,16 +184,24 @@ struct ReaderDetail: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if model.documentChangedOnDisk {
-                HStack {
-                    Text("This document has changed on disk.")
-                    Spacer()
-                    Button("Reload", action: model.reloadOpenDocument)
+            VStack(spacing: 0) {
+                if let recovery = model.recoveryBlockers, let specification = model.selectedSpecification {
+                    RecoveryBlockerList(
+                        recovery: recovery, scope: .specification(specification.id),
+                        showActivity: { model.conversations?.agentSettings.editingActivity(for: specification.id).show() },
+                        usesBarBackground: true)
                 }
-                .font(.callout)
-                .padding(8)
-                .background(.bar)
-                .accessibilityIdentifier("document-changed-on-disk")
+                if model.documentChangedOnDisk {
+                    HStack {
+                        Text("This document has changed on disk.")
+                        Spacer()
+                        Button("Reload", action: model.reloadOpenDocument)
+                    }
+                    .font(.callout)
+                    .padding(8)
+                    .background(.bar)
+                    .accessibilityIdentifier("document-changed-on-disk")
+                }
             }
         }
         .overlay(alignment: .top) {

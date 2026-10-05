@@ -14,6 +14,9 @@ struct CatalogTreeRow: View {
                 HStack(spacing: 6) {
                     Label(project.label, systemImage: "folder").lineLimit(1)
                     Spacer(minLength: 4)
+                    if let recovery = model.recoveryBlockers {
+                        RecoveryBlockerBadge(recovery: recovery, scope: .project(project.id))
+                    }
                     ProjectWorktreeBadge(workspace: model.repositories, projectID: project.id)
                     if model.removingProjectIDs.contains(project.id) {
                         ProgressView().controlSize(.small).accessibilityLabel("Closing \(project.label)")
@@ -25,6 +28,9 @@ struct CatalogTreeRow: View {
                 HStack(spacing: 6) {
                     SpecificationLabel(specification: specification)
                     Spacer(minLength: 4)
+                    if let recovery = model.recoveryBlockers {
+                        RecoveryBlockerBadge(recovery: recovery, scope: .specification(specification.id))
+                    }
                     Menu {
                         Button("Rename…") { model.showRenameSpecification(specification) }
                     } label: {

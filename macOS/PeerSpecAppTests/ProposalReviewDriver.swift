@@ -13,6 +13,61 @@ struct ProposalReviewDriver {
         withExtendedLifetime(delegate) { application.run() }
     }
 
+    /// Recovery blockers explain only the actions the core offers, and every confirmation says what happens on disk.
+    /// The values are built directly, so no interrupted operation or provider is needed.
+    static func checkRecoveryBlockerPresentation() {
+        func check(_ condition: Bool, _ name: String) {
+            guard condition else { fatalError("Recovery blocker presentation: \(name)") }
+        }
+        let partial = RecoveryBlocker(
+            scope: .specification(specificationId: "spec-1"),
+            kind: .sourceOperation(operationId: "op-1", proposalId: "proposal-1", recovery: .partiallyApplied),
+            diagnostic: "2 of 3 files were installed.", actions: [.complete, .revert, .abandon])
+        check(partial.placement == .specification("spec-1") && partial.operationID == "op-1" && partial.identity == "op-1",
+              "a source operation belongs to its specification and resolves by its operation")
+        check(partial.message.hasPrefix("2 of 3 files were installed.") && partial.title == "Source change partly applied",
+              "the core's diagnostic leads the message")
+        check(partial.actions.map(\.label) == ["Complete", "Revert", "Abandon (keep files)"],
+              "the three source actions use the specified names")
+        check(partial.confirmation(for: .complete).contains("remaining files")
+              && partial.confirmation(for: .revert).contains("original content")
+              && partial.confirmation(for: .abandon).contains("without touching any file"),
+              "each source confirmation names its effect on the files")
+        check(RecoveryAction.revert.isDestructive && RecoveryAction.discard.isDestructive
+              && !RecoveryAction.complete.isDestructive && !RecoveryAction.abandon.isDestructive,
+              "only the actions that change files use the destructive role")
+        let unobservable = RecoveryBlocker(
+            scope: .specification(specificationId: "spec-1"),
+            kind: .sourceOperation(operationId: "op-2", proposalId: nil, recovery: .unobservable),
+            diagnostic: "The source operation record is missing.", actions: [.abandon])
+        check(unobservable.title == "Source change needs a decision" && unobservable.actions == [.abandon],
+              "an unobservable operation offers Abandon only")
+        let creation = RecoveryBlocker(
+            scope: .project(projectId: "project-1"),
+            kind: .creation(operationId: "op-3", destination: "specs/new"),
+            diagnostic: "The publish step failed.", actions: [.discard])
+        check(creation.placement == .project("project-1") && creation.operationID == "op-3"
+              && creation.confirmation(for: .discard).contains("only the generated README.md")
+              && creation.confirmation(for: .discard).contains("specs/new"),
+              "a failed creation is a project blocker whose Discard says what it removes")
+        let unreadableCreation = RecoveryBlocker(
+            scope: .project(projectId: "project-1"), kind: .creation(operationId: "op-4", destination: ""),
+            diagnostic: "", actions: [.discard])
+        check(unreadableCreation.confirmation(for: .discard).contains("every file exactly as found"),
+              "an unreadable creation record keeps every file")
+        let run = RecoveryBlocker(
+            scope: .discussion(conversationId: "chat-1"), kind: .agentRun(runId: "run-1"),
+            diagnostic: "The run lease could not be released.", actions: [])
+        let queue = RecoveryBlocker(
+            scope: .specification(specificationId: "spec-1"), kind: .queueActivation,
+            diagnostic: "Queue activation failed.", actions: [])
+        check(run.placement == .discussion("chat-1") && run.operationID == nil && run.pointsToActivity
+              && queue.operationID == nil && queue.pointsToActivity && queue.identity == "queue-spec-1"
+              && run.identity != queue.identity && run.actions.isEmpty && queue.actions.isEmpty,
+              "agent-run and queue blockers offer no action and point to Activity")
+        print("NATIVE_RECOVERY_BLOCKER_PRESENTATION=PASS")
+    }
+
     static func runChecks() async throws {
         // SwiftUI creates its Accessibility nodes only when a client requests the enhanced UI.
         NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
@@ -36,6 +91,7 @@ struct ProposalReviewDriver {
             try await checkAutomaticEdits(root: URL(fileURLWithPath: CommandLine.arguments[2]))
             return
         }
+        checkRecoveryBlockerPresentation()
         guard CommandLine.arguments.count == 5 else { fatalError("Pass two proposal fixtures, one paged history fixture and one completion fixture") }
         for (index, argument) in CommandLine.arguments.dropFirst().prefix(2).enumerated() {
             let root = URL(fileURLWithPath: argument)
