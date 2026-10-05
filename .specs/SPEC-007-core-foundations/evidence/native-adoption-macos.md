@@ -74,6 +74,10 @@ After native validation, each of the ten failed core tests was rerun individuall
 
 These failures cannot collectively be dismissed as stale tests. The passing native flows establish the exercised application behavior, not every provider, admission and queue invariant. No semantic core change was made during this diagnostic follow-up.
 
+## Completed failure investigation
+
+The subsequent source/specification investigation and temporary diagnostic probes explain all ten failures as stale expectations, invalid fixtures or incorrect measurements, without changing production code. See [core test failure investigation](core-test-failure-investigation.md) for classifications, stronger admission checks and stop-observation measurements. The earlier sections record the original failures and first recheck; they are superseded by this investigation for root-cause classification. Original tests were restored and still require corrections; the full workspace is not claimed passing.
+
 ## Scope limits
 
 This is native API adoption, not completion of all SPEC-007 requirements. Budget measurements, the parity ledger, CI and real-provider/model turns are outside this verification. Specification task boxes remain unchanged until their complete obligations are demonstrated.
