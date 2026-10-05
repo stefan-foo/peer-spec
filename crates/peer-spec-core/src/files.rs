@@ -4,6 +4,8 @@
 //! [`SpecPath`] becomes operating-system names only here, and operating-system relative paths
 //! become [`SpecPath`]s only here.
 pub(crate) mod identity;
+#[cfg(test)]
+mod inventory_tests;
 use crate::platform::{self, NameCase, OpenRefusal};
 use crate::spec_path::SpecPath;
 use crate::{cancellation::Cancellation, domain::*};
@@ -143,31 +145,73 @@ pub(crate) fn open_relative(
     }
     Ok(current)
 }
-pub(crate) fn names_with_cancellation(
+/// The entries of one directory, split by whether their names are Unicode.
+pub(crate) struct DirectoryListing {
+    /// Sorted Unicode names, without `.` and `..`.
+    pub names: Vec<String>,
+    /// Lossy spellings of names that are not Unicode (a Latin-1 name on Linux, an unpaired
+    /// surrogate on Windows). Such entries cannot be addressed by a [`SpecPath`].
+    pub undecodable: Vec<String>,
+}
+
+/// Lists a directory, reporting names that are not Unicode instead of failing on them.
+pub(crate) fn listing_with_cancellation(
     directory: &File,
     cancellation: &Cancellation,
-) -> Result<Vec<String>, WorkbenchError> {
+) -> Result<DirectoryListing, WorkbenchError> {
     let mut entries = platform::read_directory(directory)?;
-    let mut result = Vec::new();
+    let mut listing = DirectoryListing {
+        names: Vec::new(),
+        undecodable: Vec::new(),
+    };
     loop {
         cancellation.check()?;
         let Some(name) = entries.next_name()? else {
             break;
         };
-        let name = name.into_string().map_err(|_| {
-            WorkbenchError::InvalidEncoding("A directory entry is not Unicode.".into())
-        })?;
-        if name != "." && name != ".." {
-            result.push(name)
+        match name.into_string() {
+            Ok(name) => {
+                if name != "." && name != ".." {
+                    listing.names.push(name)
+                }
+            }
+            Err(name) => listing
+                .undecodable
+                .push(name.to_string_lossy().into_owned()),
         }
-        if result.len() > 10_000 {
+        if listing.names.len() + listing.undecodable.len() > 10_000 {
             return Err(WorkbenchError::Limit(
                 "A directory contains more than 10,000 entries. Choose a narrower root.".into(),
             ));
         }
     }
-    result.sort();
-    Ok(result)
+    listing.names.sort();
+    Ok(listing)
+}
+/// The Unicode names of a directory; any other name is an error. Callers that can skip such
+/// entries use [`listing_with_cancellation`].
+pub(crate) fn names_with_cancellation(
+    directory: &File,
+    cancellation: &Cancellation,
+) -> Result<Vec<String>, WorkbenchError> {
+    let listing = listing_with_cancellation(directory, cancellation)?;
+    if !listing.undecodable.is_empty() {
+        return Err(WorkbenchError::InvalidEncoding(
+            "A directory entry is not Unicode.".into(),
+        ));
+    }
+    Ok(listing.names)
+}
+/// The warning for a skipped entry whose name is not Unicode; `location` is its folder text.
+pub(crate) fn undecodable_warning(location: Option<&str>, lossy_name: &str) -> String {
+    let label = entry_label(location, lossy_name);
+    format!("{label}: the entry name is not valid Unicode, so the entry was skipped.")
+}
+fn entry_label(location: Option<&str>, name: &str) -> String {
+    match location {
+        Some(location) => format!("{location}/{name}"),
+        None => name.to_owned(),
+    }
 }
 pub(crate) fn skipped(name: &str) -> bool {
     matches!(
@@ -213,11 +257,20 @@ pub(crate) fn mime(path: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+/// The bounded specification inventory and the entries that were skipped, each with a warning
+/// naming it (REQ-048.6, REQ-048.7). Limits and cancellation still fail the whole walk.
+pub(crate) struct Inventory {
+    pub files: Vec<InventoryFile>,
+    pub warnings: Vec<String>,
+}
 pub(crate) fn inventory_with_cancellation(
     root: &File,
     cancellation: &Cancellation,
-) -> Result<Vec<InventoryFile>, WorkbenchError> {
-    let mut files = Vec::new();
+) -> Result<Inventory, WorkbenchError> {
+    let mut inventory = Inventory {
+        files: Vec::new(),
+        warnings: Vec::new(),
+    };
     let mut entries = 0;
     let mut bytes = 0;
     walk(
@@ -226,11 +279,11 @@ pub(crate) fn inventory_with_cancellation(
         0,
         &mut entries,
         &mut bytes,
-        &mut files,
+        &mut inventory,
         cancellation,
     )?;
-    files.sort_by(|a, b| a.relative.cmp(&b.relative));
-    Ok(files)
+    inventory.files.sort_by(|a, b| a.relative.cmp(&b.relative));
+    Ok(inventory)
 }
 fn walk(
     dir: &File,
@@ -238,7 +291,7 @@ fn walk(
     depth: usize,
     entries: &mut usize,
     bytes: &mut u64,
-    output: &mut Vec<InventoryFile>,
+    output: &mut Inventory,
     cancellation: &Cancellation,
 ) -> Result<(), WorkbenchError> {
     if depth > 20 {
@@ -246,7 +299,28 @@ fn walk(
             "The specification exceeds 20 directory levels.".into(),
         ));
     }
-    for name in names_with_cancellation(dir, cancellation)? {
+    let location = prefix.map(SpecPath::as_str);
+    let listing = match listing_with_cancellation(dir, cancellation) {
+        Ok(listing) => listing,
+        // The root must be readable; an unreadable folder below it is one skipped entry.
+        Err(error)
+            if location.is_some()
+                && !matches!(
+                    error,
+                    WorkbenchError::Limit(_) | WorkbenchError::Cancelled(_)
+                ) =>
+        {
+            output
+                .warnings
+                .push(format!("{}: {error}", location.unwrap_or_default()));
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
+    for name in &listing.undecodable {
+        output.warnings.push(undecodable_warning(location, name));
+    }
+    for name in listing.names {
         cancellation.check()?;
         *entries += 1;
         if *entries > 10_000 {
@@ -257,21 +331,39 @@ fn walk(
         if skipped(&name) {
             continue;
         }
-        let child = match open_child(dir, &name, false) {
-            Ok(f) => f,
-            Err(e) if platform::open_refusal(&e) == Some(OpenRefusal::Link) => continue,
-            Err(e) => return Err(source_error(e)),
-        };
-        let metadata = child.metadata()?;
         let relative = match prefix {
             None => SpecPath::name(&name),
             Some(prefix) => prefix.join(&name),
-        }
-        .map_err(|_| {
-            WorkbenchError::InvalidInput(format!(
-                "The entry {name:?} has a name that cannot be a specification path on every platform."
-            ))
-        })?;
+        };
+        let Ok(relative) = relative else {
+            output.warnings.push(format!(
+                "{}: the entry name cannot be a specification path on every platform, so the entry was skipped.",
+                entry_label(location, &name)
+            ));
+            continue;
+        };
+        let child = match open_child(dir, &name, false) {
+            Ok(f) => f,
+            Err(e)
+                if matches!(
+                    platform::open_refusal(&e),
+                    Some(OpenRefusal::Link | OpenRefusal::NotFound)
+                ) =>
+            {
+                continue;
+            }
+            Err(e) => {
+                output.warnings.push(format!("{relative}: {e}"));
+                continue;
+            }
+        };
+        let metadata = match child.metadata() {
+            Ok(metadata) => metadata,
+            Err(e) => {
+                output.warnings.push(format!("{relative}: {e}"));
+                continue;
+            }
+        };
         if metadata.is_dir() {
             walk(
                 &child,
@@ -286,20 +378,64 @@ fn walk(
             *bytes = bytes
                 .checked_add(metadata.len())
                 .ok_or_else(|| WorkbenchError::Limit("Inventory size overflow.".into()))?;
-            if output.len() >= INVENTORY_LIMIT || *bytes > INVENTORY_BYTES {
+            if output.files.len() >= INVENTORY_LIMIT || *bytes > INVENTORY_BYTES {
                 return Err(WorkbenchError::Limit(
                     "The specification exceeds 2,000 files or 200 MiB.".into(),
                 ));
             }
-            output.push(InventoryFile { relative, metadata });
+            output.files.push(InventoryFile { relative, metadata });
         }
     }
     Ok(())
+}
+/// The inventory entry named by `relative`, found by walking only that path: every folder on
+/// the way is listed for the exact name, and nothing else is visited. `None` when the path is
+/// excluded, a link, missing, or not a regular file. Whole-inventory limits do not apply.
+pub(crate) fn inventory_entry(
+    root: &File,
+    relative: &SpecPath,
+    cancellation: &Cancellation,
+) -> Result<Option<InventoryFile>, WorkbenchError> {
+    // A file lies at most 21 names deep, as in the full walk.
+    let depth = relative.depth();
+    if depth > 21 || relative.names().any(skipped) {
+        return Ok(None);
+    }
+    let mut current = root.try_clone()?;
+    for (index, name) in relative.names().enumerate() {
+        cancellation.check()?;
+        if !listing_with_cancellation(&current, cancellation)?
+            .names
+            .iter()
+            .any(|entry| entry == name)
+        {
+            return Ok(None);
+        }
+        current = match open_child(&current, name, index + 1 < depth) {
+            Ok(file) => file,
+            Err(e)
+                if matches!(
+                    platform::open_refusal(&e),
+                    Some(OpenRefusal::Link | OpenRefusal::NotFound | OpenRefusal::NotADirectory)
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(e) => return Err(source_error(e)),
+        };
+    }
+    let metadata = current.metadata()?;
+    Ok(metadata.is_file().then(|| InventoryFile {
+        relative: relative.clone(),
+        metadata,
+    }))
 }
 /// Metadata gathered by the existing bounded discovery walk; no source bytes are loaded.
 pub(crate) struct CandidateMetadata {
     pub has_markdown: bool,
     pub modified_at: i64,
+    /// Entries that were skipped, named relative to the inspected folder.
+    pub warnings: Vec<String>,
 }
 pub(crate) fn inspect_candidate_with_cancellation(
     dir: &File,
@@ -315,8 +451,13 @@ pub(crate) fn inspect_candidate_with_cancellation(
     let mut result = CandidateMetadata {
         has_markdown: false,
         modified_at: platform::modified_time(&dir.metadata()?).seconds,
+        warnings: Vec::new(),
     };
-    for name in names_with_cancellation(dir, cancellation)? {
+    let listing = listing_with_cancellation(dir, cancellation)?;
+    for name in &listing.undecodable {
+        result.warnings.push(undecodable_warning(None, name));
+    }
+    for name in listing.names {
         cancellation.check()?;
         *examined += 1;
         if *examined > 10_000 {
@@ -337,14 +478,26 @@ pub(crate) fn inspect_candidate_with_cancellation(
             {
                 continue;
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => {
+                result.warnings.push(format!("{name}: {e}"));
+                continue;
+            }
         };
-        let metadata = child.metadata()?;
+        let metadata = match child.metadata() {
+            Ok(metadata) => metadata,
+            Err(e) => {
+                result.warnings.push(format!("{name}: {e}"));
+                continue;
+            }
+        };
         if metadata.is_dir() {
             let child =
                 inspect_candidate_with_cancellation(&child, depth + 1, examined, cancellation)?;
             result.has_markdown |= child.has_markdown;
             result.modified_at = result.modified_at.max(child.modified_at);
+            result
+                .warnings
+                .extend(child.warnings.into_iter().map(|w| format!("{name}/{w}")));
         } else if metadata.is_file() {
             result.modified_at = result
                 .modified_at

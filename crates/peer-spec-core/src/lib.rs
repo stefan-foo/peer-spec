@@ -360,17 +360,34 @@ impl Workbench {
         specification_id: &str,
         cancellation: &Cancellation,
     ) -> Result<Vec<DocumentEntry>, WorkbenchError> {
+        Ok(self
+            .document_inventory_with_cancellation(specification_id, cancellation)?
+            .entries)
+    }
+    /// The documents of a specification together with a warning for every entry that could not
+    /// be inventoried (unreadable, not Unicode, or a name that is no specification path). Such an
+    /// entry never fails the inventory; the other documents stay readable (REQ-048.6).
+    pub fn document_inventory_with_cancellation(
+        &self,
+        specification_id: &str,
+        cancellation: &Cancellation,
+    ) -> Result<DocumentInventory, WorkbenchError> {
         cancellation.check()?;
         let root = self.specification_root(specification_id)?;
-        Ok(files::inventory_with_cancellation(&root, cancellation)?
-            .into_iter()
-            .map(|file| DocumentEntry {
-                title: file.relative.file_name().into(),
-                kind: files::kind(file.relative.as_str()),
-                size: file.metadata.len(),
-                relative_path: file.relative.into_string(),
-            })
-            .collect())
+        let inventory = files::inventory_with_cancellation(&root, cancellation)?;
+        Ok(DocumentInventory {
+            entries: inventory
+                .files
+                .into_iter()
+                .map(|file| DocumentEntry {
+                    title: file.relative.file_name().into(),
+                    kind: files::kind(file.relative.as_str()),
+                    size: file.metadata.len(),
+                    relative_path: file.relative.into_string(),
+                })
+                .collect(),
+            warnings: inventory.warnings,
+        })
     }
     pub fn read_document(
         &self,
@@ -505,10 +522,7 @@ impl Workbench {
         let root = self.specification_root(specification_id)?;
         let path = spec_path::SpecPath::parse(relative_path)?;
         let relative_path = path.as_str();
-        if !files::inventory_with_cancellation(&root, cancellation)?
-            .iter()
-            .any(|entry| entry.relative == path)
-        {
+        if files::inventory_entry(&root, &path, cancellation)?.is_none() {
             return Err(WorkbenchError::Unavailable(
                 "The anchor source is outside this specification inventory.".into(),
             ));
@@ -553,10 +567,7 @@ impl Workbench {
         cancellation.check()?;
         let root = self.specification_root(specification_id)?;
         let path = spec_path::SpecPath::parse(relative_path)?;
-        if !files::inventory_with_cancellation(&root, cancellation)?
-            .iter()
-            .any(|entry| entry.relative == path)
-        {
+        if files::inventory_entry(&root, &path, cancellation)?.is_none() {
             return Err(WorkbenchError::Unavailable(
                 "The asset is outside this specification inventory.".into(),
             ));

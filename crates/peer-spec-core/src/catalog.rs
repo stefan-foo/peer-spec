@@ -214,8 +214,13 @@ pub(crate) fn observe_project(
         let mut specifications = Vec::new();
         let mut examined = 0;
         let mut complete = true;
-        let names = match files::names_with_cancellation(&directory, cancellation) {
-            Ok(names) => names,
+        let names = match files::listing_with_cancellation(&directory, cancellation) {
+            Ok(listing) => {
+                for name in &listing.undecodable {
+                    warnings.push(files::undecodable_warning(Some(relative_root), name));
+                }
+                listing.names
+            }
             Err(error) => {
                 warnings.push(format!("{relative_root}: {error}"));
                 roots.push(RootScan {
@@ -273,6 +278,12 @@ pub(crate) fn observe_project(
                 }
                 Ok(metadata) => metadata,
             };
+            warnings.extend(
+                metadata
+                    .warnings
+                    .iter()
+                    .map(|warning| format!("{relative_root}/{name}/{warning}")),
+            );
             let relative = match path.join(&name) {
                 Ok(relative) => relative,
                 Err(error) => {
