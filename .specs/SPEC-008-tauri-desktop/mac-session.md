@@ -84,6 +84,7 @@ Never built on macOS. Code exists but is untested:
 - Single instance through the plugin's macOS path; window-state restore; the data-directory key (`/var` vs `/private/var`, see the review fixes).
 - The renderer and asset custom protocols, CSP and Isolation pattern on WKWebView (T2.4); the reader (T2.9): Source view, find, zoom, links, images, diagram zoom.
 - Shortcut handling: `desktop/src/app/appCommands.ts` de-duplicates a keydown and the native menu accelerator within 120 ms; check that no command runs twice (review finding 7, deferred to a Mac).
+- Detached discussion windows (T3.1): they use the system title bar (no Overlay style, no drag region); check that `index.html?discussion=<id>` survives on the `tauri://` origin and the content frame loads in the second window. `menu.rs` now sends menu actions to the focused application window (compiled on Windows only with its `cfg` removed once); check Cmd+F/Cmd+G in a discussion window. Closing the main window currently quits the app on macOS too (`exit_with_main_window`), against the macOS convention; settle this with the T3.5 quit flow.
 - Build: no macOS script exists yet; `scripts/run-desktop.ps1` is Windows-only. Add a macOS run script as part of this work.
 
 ## 6. Later (increment 5)
