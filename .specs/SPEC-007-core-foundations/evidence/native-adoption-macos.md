@@ -61,6 +61,19 @@ Local logs are retained under `.build/native-adoption-validation/`; they are ign
 
 These results do not establish whether each failure is a stale fixture, timing issue or core defect. No assertions were weakened and no core behavior was changed to make this run pass. Later workspace targets did not run because cargo stopped on the core library failures. The full core workspace is **not verified** by this session.
 
+## Focused failure recheck
+
+After native validation, each of the ten failed core tests was rerun individually with `scripts/test-core.sh -p peer-spec-core --lib <test-name> -- --exact --test-threads=1`, using the cached build and with no native compilation running. All ten reproduced. Individual logs are retained in `.build/native-adoption-validation/peer-spec-recheck-*.log`.
+
+- The change-feed test has an incorrect count: two accepted run notices, one steering notice and two recovery notices total five, while it asserts four.
+- The legacy-admission failure compares serialized JSON strings whose parsed values are equal; the mismatch is serialization rather than a changed captured scope at that failing assertion.
+- Three other admission comparisons have actual differences: the stored manifest includes later conversation messages and a newer message version. Tests require the original admission bytes to remain unchanged even though the dispatched capture may refresh authorized context. Whether persistence or the test contract should change needs core review.
+- Both dispatcher failures reproduce with their synthetic running-job/capacity fixtures. Their fixture synchronization and reservation assumptions still need review before declaring them core defects or stale tests.
+- Provider completion still exposes the shorter provisional preview at the assertion; the stop-latency check again observes cancellation after 2.631 s against a one-second bound. Compilation contention does not explain the repeat.
+- Proposal rejection remains blocked as `AlreadyDecided` after the follow-up comment, while that test expects decisions to remain available. The proposal lifecycle needs review.
+
+These failures cannot collectively be dismissed as stale tests. The passing native flows establish the exercised application behavior, not every provider, admission and queue invariant. No semantic core change was made during this diagnostic follow-up.
+
 ## Scope limits
 
 This is native API adoption, not completion of all SPEC-007 requirements. Budget measurements, the parity ledger, CI and real-provider/model turns are outside this verification. Specification task boxes remain unchanged until their complete obligations are demonstrated.
