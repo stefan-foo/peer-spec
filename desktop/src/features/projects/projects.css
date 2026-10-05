@@ -380,7 +380,8 @@
 /* Dialogs: the native sheets (padding 20, title2 bold, Cancel then the prominent action) */
 
 .modal-dialog {
-  width: min(440px, calc(100vw - 2 * var(--space-6)));
+  /* Narrower than the Swift sheets (DESIGN.md improvement 10). */
+  width: min(360px, calc(100vw - 2 * var(--space-6)));
   padding: 20px;
   color: var(--color-text);
   background: var(--color-window);
@@ -393,7 +394,7 @@
 }
 
 .add-project-dialog {
-  width: min(520px, calc(100vw - 2 * var(--space-6)));
+  width: min(400px, calc(100vw - 2 * var(--space-6)));
 }
 
 .archive-dialog {
