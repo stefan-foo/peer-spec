@@ -887,6 +887,7 @@
   - **Windows:** the system title bar is removed; caption buttons and drag regions are drawn. Platform-scoped `core:window` capabilities are kept minimal and pinned by a test.
   - **macOS:** an overlay title bar (unverified). **Linux:** system decorations.
   - **BLOCKER found 2026-10-05:** on this Windows machine the CEF window paints nothing, also at the commit before this work. With the default Chrome runtime style, the browser-info request times out and a mojo Widget is rejected. With the Alloy style alone, the DOM builds but nothing paints. It paints only with `RuntimeStyle::Alloy` plus `--disable-gpu`, both applied locally and not committed. A GPU or driver problem is suspected. Earlier runs on the same day painted normally (`b4315c2`, projects slice), so check what changed: the CEF extension switches, the GPU state, or the window chrome.
+  - **Blocker cleared 2026-10-05 (later session):** at `9cb058c`, with the default Chrome runtime style, GPU enabled and no local changes, `pwsh scripts/run-desktop.ps1` painted the full window (title bar, sidebar, project landing) on the same machine and profile. No code change was involved, so the cause was transient machine or GPU state. If it recurs, capture `chrome://gpu`-equivalent logs before changing the runtime style.
   - **Not done:** menus, detached windows, single instance, window state, refusal screens and Windows Snap layouts.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
