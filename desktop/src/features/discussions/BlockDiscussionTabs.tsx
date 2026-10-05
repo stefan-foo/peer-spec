@@ -1,0 +1,128 @@
+import { useEffect, useRef, useState } from "react";
+
+import { Icon, IconButton } from "../../components";
+import { displayTitle } from "./discussionModel";
+
+/** One discussion on the block, as its tab shows it. */
+export interface BlockTab {
+  id: string;
+  title: string;
+  unread: boolean;
+}
+
+/** How far of the strip's width an arrow scrolls it. */
+const arrowStep = 0.8;
+
+/**
+ * The tabs of the discussions on one block, above the card's thread (`conversations-review.md`
+ * §3): a strip that scrolls sideways with arrows when the tabs do not fit, and a button for a new
+ * discussion on the block. A tab is a pill with the title (one line, cut with an ellipsis) and a
+ * dot while unread; the selected one is accent filled. New discussion is present and disabled until
+ * the composer exists.
+ */
+export function BlockDiscussionTabs({
+  tabs,
+  selectedId,
+  onSelect,
+}: {
+  tabs: ReadonlyArray<BlockTab>;
+  selectedId: string;
+  onSelect: (id: string) => void;
+}) {
+  const strip = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState({ before: false, after: false, scrolls: false });
+
+  // Which arrows are needed and enabled follows the strip's size, scroll offset and the tabs.
+  useEffect(() => {
+    const element = strip.current;
+    if (element === null) return;
+    const measure = () => {
+      const scrolls = element.scrollWidth > element.clientWidth + 1;
+      setOverflow({
+        scrolls,
+        before: element.scrollLeft > 1,
+        after: element.scrollLeft + element.clientWidth < element.scrollWidth - 1,
+      });
+    };
+    measure();
+    element.addEventListener("scroll", measure, { passive: true });
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => {
+      element.removeEventListener("scroll", measure);
+      observer.disconnect();
+    };
+  }, [tabs]);
+
+  // The selected tab stays in view; the strip is moved by hand because the card's ancestors clip.
+  useEffect(() => {
+    const element = strip.current;
+    const selected = element?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (element === null || selected === null || selected === undefined) return;
+    if (selected.offsetLeft < element.scrollLeft) {
+      element.scrollLeft = selected.offsetLeft;
+    } else if (selected.offsetLeft + selected.offsetWidth > element.scrollLeft + element.clientWidth) {
+      element.scrollLeft = selected.offsetLeft + selected.offsetWidth - element.clientWidth;
+    }
+  }, [selectedId, tabs]);
+
+  const scrollBy = (direction: -1 | 1) => {
+    const element = strip.current;
+    element?.scrollBy({ left: direction * element.clientWidth * arrowStep });
+  };
+
+  return (
+    <div className="block-tabs">
+      {overflow.scrolls && (
+        <IconButton
+          variant="borderless"
+          size="small"
+          label="Scroll tabs left"
+          icon={<Icon name="disclosure" size={12} />}
+          disabled={!overflow.before}
+          data-direction="before"
+          onClick={() => {
+            scrollBy(-1);
+          }}
+        />
+      )}
+      <div ref={strip} className="block-tabs-strip" role="group" aria-label="Discussions on this block">
+        {tabs.map((tab, index) => (
+          <button
+            key={tab.id}
+            type="button"
+            className="block-tab"
+            aria-current={tab.id === selectedId ? "true" : undefined}
+            aria-label={`${displayTitle(tab.title)}, discussion ${String(index + 1)} of ${String(tabs.length)}${tab.unread ? ", unread" : ""}`}
+            title={displayTitle(tab.title)}
+            onClick={() => {
+              onSelect(tab.id);
+            }}
+          >
+            <span className="block-tab-title">{displayTitle(tab.title)}</span>
+            {tab.unread && <span className="block-tab-unread" aria-hidden="true" />}
+          </button>
+        ))}
+      </div>
+      {overflow.scrolls && (
+        <IconButton
+          variant="borderless"
+          size="small"
+          label="Scroll tabs right"
+          icon={<Icon name="disclosure" size={12} />}
+          disabled={!overflow.after}
+          onClick={() => {
+            scrollBy(1);
+          }}
+        />
+      )}
+      <IconButton
+        size="small"
+        label="New discussion on this block"
+        icon={<Icon name="add" size={12} />}
+        disabled
+        title="New discussion on this block (needs the composer, which is not available yet)"
+      />
+    </div>
+  );
+}

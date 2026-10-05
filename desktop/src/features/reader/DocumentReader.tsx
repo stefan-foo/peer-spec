@@ -14,6 +14,7 @@ import { describeImage, listDocuments, readDocument } from "../../ipc/documents"
 import { describeFailure } from "../../ipc/host";
 import { useDiscussions } from "../discussions/DiscussionsContext";
 import { discussionMarkers } from "../discussions/discussionModel";
+import { InlineDiscussionCard } from "../discussions/InlineDiscussionCard";
 import {
   type AnchorReveal,
   type ContentDiscussions,
@@ -167,11 +168,16 @@ export function DocumentReader({
   const {
     anchors,
     reattach,
-    openDiscussion,
+    inline,
+    openInline,
+    closeInline,
     cancelReattach,
-    selectedId,
     reveal: revealRequest,
   } = discussions;
+  // The card belongs to the document it was opened in.
+  useEffect(() => {
+    if (inline !== null && inline.path !== path) closeInline();
+  }, [inline, path, closeInline]);
   const [reattachFailure, setReattachFailure] = useState<string | null>(null);
   const shownRevision = result?.kind === "text" ? result.snapshot.revision : null;
   const shownSpans = result?.kind === "text" ? result.snapshot.source_spans : null;
@@ -211,29 +217,44 @@ export function DocumentReader({
     },
     [reattaching, shownRevision, specification.id, path, cancelReattach, reload],
   );
+  // The open card's discussion, when this document has its block.
+  const cardId =
+    inline !== null && inline.path === path && inline.conversationId in markers
+      ? inline.conversationId
+      : null;
   const surfaceDiscussions = useMemo<ContentDiscussions>(
     () => ({
       markers,
-      focused: selectedId !== null && selectedId in markers ? selectedId : null,
+      focused: cardId,
       reveal:
         revealRequest === null
           ? null
           : { id: revealRequest.conversationId, path: revealRequest.path, serial: revealRequest.serial },
       onRevealed: discussions.revealed,
+      // The marker of the open card's block closes it, as its label says; any other opens its card.
       onMarker: (ids) => {
         const first = ids[0];
-        if (first !== undefined) openDiscussion(first, "Inline");
+        if (first === undefined) return;
+        if (cardId !== null && ids.includes(cardId)) closeInline();
+        else openInline(first, path);
       },
       onStart: reattaching === null ? null : startReattachment,
+      card:
+        cardId === null ? null : (
+          <InlineDiscussionCard conversationId={cardId} path={path} onOpenDocument={onOpenDocument} />
+        ),
     }),
     [
       markers,
-      selectedId,
+      cardId,
+      path,
       revealRequest,
       discussions.revealed,
-      openDiscussion,
+      openInline,
+      closeInline,
       reattaching,
       startReattachment,
+      onOpenDocument,
     ],
   );
 
