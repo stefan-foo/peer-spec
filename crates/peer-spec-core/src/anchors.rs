@@ -223,9 +223,40 @@ impl SourceAnchor {
         Ok(serde_json::to_string(self)?)
     }
 
-    /// Stored anchor fields are checked against retained original bytes before use.
-    pub(crate) fn decode(encoded: &str, source: &[u8]) -> Result<Self, crate::WorkbenchError> {
+    /// `digest-v2` of the anchor's evidence, stored beside its encoding (`evidence_digest`,
+    /// `digest_version` = 2): path, original revision, range, kind, selected source, context and
+    /// original file identity. Independent of the serde encoding (REQ-049.5).
+    pub(crate) fn evidence_digest(&self) -> String {
+        let mut encoder = crate::digest::DigestEncoder::new("source-anchor");
+        encoder
+            .text(&self.relative_path)
+            .text(&self.original_revision)
+            .number(self.range.start)
+            .number(self.range.end)
+            .text(match self.kind {
+                AnchorKind::Passage => "Passage",
+                AnchorKind::WholeDiagram => "WholeDiagram",
+            })
+            .text(&self.selected_source)
+            .text(&self.context.before)
+            .text(&self.context.after)
+            .text(&self.original_file_identity);
+        encoder.finish()
+    }
+
+    /// Stored anchor fields are checked against their stored `evidence_digest` and then against
+    /// retained original bytes before use.
+    pub(crate) fn decode(
+        encoded: &str,
+        evidence_digest: &str,
+        source: &[u8],
+    ) -> Result<Self, crate::WorkbenchError> {
         let anchor: Self = serde_json::from_str(encoded)?;
+        if anchor.evidence_digest() != evidence_digest {
+            return Err(crate::WorkbenchError::RecoveryRequired(
+                "Stored discussion evidence failed its digest check.".into(),
+            ));
+        }
         let snapshot = SourceSnapshot::verified(
             &anchor.relative_path,
             &anchor.original_revision,

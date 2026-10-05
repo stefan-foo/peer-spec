@@ -7,15 +7,18 @@ mod catalog;
 mod change_feed;
 pub mod conversations;
 mod creation;
+mod digest;
 pub mod discussions;
 pub mod domain;
 pub mod execution;
 mod files;
 mod instrumentation;
+mod journal;
 mod operations;
 pub mod preferences;
 mod projects;
 mod reader;
+mod recovery;
 pub mod references;
 pub mod renderer_protocol;
 pub mod repository;
@@ -30,6 +33,7 @@ pub use domain::*;
 pub use execution::{Executor, ExecutorConfig, Lane, LaneLimits};
 pub use instrumentation::HistogramSnapshot;
 pub use operations::OperationId;
+pub use recovery::{RecoveryAction, RecoveryBlocker, RecoveryBlockerKind, RecoveryScope};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 pub(crate) use workbench_state::{CoreState, WriterSection};
@@ -131,14 +135,47 @@ impl Workbench {
         &self.data_directory
     }
 
+    /// Recovers interrupted work, then shares the store (design §4.3). Agent runs, source
+    /// operations, editing-queue activations and creation journals are recovered in that order,
+    /// each record independently: a record that cannot be recovered becomes a recovery blocker
+    /// for its specification, project or discussion ([`Workbench::recovery_blockers`]) and never
+    /// prevents opening. Only a store that cannot be read at all refuses to open.
     fn from_store(store: storage::Store) -> Result<Self, WorkbenchError> {
-        review::recover(&store)?;
-        agent::scheduling::activate(&store)?;
+        let runs = agent::recover(&store)?.failures;
+        let operations = review::recover(&store)?
+            .into_iter()
+            .map(|unrecorded| {
+                (
+                    unrecorded.specification_id,
+                    unrecorded.operation_id,
+                    unrecorded.diagnostic,
+                )
+            })
+            .collect();
+        let activations = agent::scheduling::activate(&store)?;
+        let mut session = recovery::RegistryState {
+            operations,
+            creations: Vec::new(),
+            runs,
+            activations,
+        };
         let initial = store.retained_catalog()?;
         let mut warnings = Vec::new();
         for project in &initial.projects {
-            if let Err(error) = creation::recover(&store, project) {
-                warnings.push((project.id.clone(), error.to_string()));
+            match creation::recover(&store, project) {
+                Ok(unrecorded) => {
+                    session
+                        .creations
+                        .extend(unrecorded.into_iter().map(|creation| {
+                            (
+                                creation.project_id,
+                                creation.operation_id,
+                                creation.diagnostic,
+                            )
+                        }))
+                }
+                // The project's creations could not even be listed.
+                Err(error) => warnings.push((project.id.clone(), error.to_string())),
             }
         }
         let mut catalog = store.catalog()?;
@@ -149,7 +186,11 @@ impl Workbench {
         }
         let data_directory = store.directory.clone();
         Ok(Self {
-            core: Arc::new(CoreState::new(store, catalog)?),
+            core: Arc::new(CoreState::new(
+                store,
+                catalog,
+                recovery::RecoveryRegistry::new(session),
+            )?),
             agents: Arc::new(agent::AgentRuntime::default()),
             scheduling: agent::scheduling::SchedulingRuntime::default(),
             data_directory,
@@ -433,7 +474,8 @@ impl Workbench {
         files::identity::RecordedIdentity::require_stable(anchor.original_file_identity())?;
         let source =
             discussions::retained_source(self.core.directory(), anchor.original_revision())?;
-        let checked = anchors::SourceAnchor::decode(&anchor.encode()?, &source)?;
+        let checked =
+            anchors::SourceAnchor::decode(&anchor.encode()?, &anchor.evidence_digest(), &source)?;
         Ok(checked.resolve_current(&snapshot, Some(&source)))
     }
     fn source_snapshot_with_cancellation(
@@ -521,10 +563,6 @@ impl Workbench {
             bytes,
             mime_type: mime.into(),
         })
-    }
-    /// Reads an image that was deliberately captured as evidence.
-    pub fn read_captured_asset(&self, resource_id: &str) -> Result<AssetData, WorkbenchError> {
-        storage::captured_asset(self.core.reads()?, self.core.directory(), resource_id)
     }
     /// Opens a registered specification's root with its recorded identity. The row comes from the
     /// published catalog and the identity from the read pool; no lock is held while opening.

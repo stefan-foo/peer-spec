@@ -3,6 +3,7 @@ use super::{
     AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus, capture::FrozenInput,
     ownership::RunLease,
 };
+use crate::recovery::RunRecoveryFailure;
 use crate::{ChangeKind, WorkbenchError, WriterSection, storage::Store};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
@@ -292,47 +293,110 @@ pub(crate) fn publish_run(state: &WriterSection<'_>, run_id: &str) -> Result<(),
     }
     Ok(())
 }
+/// What one pass of run recovery did.
+pub(crate) struct RunRecovery {
+    /// Runs marked `Interrupted`, for the caller to publish after their commits.
+    pub interrupted: Vec<String>,
+    /// Runs whose recovery failed; each stays as stored and becomes a blocker for its discussion.
+    pub failures: Vec<RunRecoveryFailure>,
+}
+
 /// Recovery never interrupts a live lease owner or starts a provider. Unowned activity is retained
-/// as Interrupted; only incomplete application-owned capture files may be discarded. Returns the
-/// runs it interrupted, for the caller to publish after the commit.
-pub(crate) fn recover(store: &Store) -> Result<Vec<String>, WorkbenchError> {
+/// as Interrupted; only incomplete application-owned capture files may be discarded.
+///
+/// Each run is recovered in its own immediate transaction while its lease is held (design §4.3):
+/// an unreadable snapshot, a lease or capture-discard failure, or a failed save leaves that run as
+/// stored and is reported in [`RunRecovery::failures`]; other runs are unaffected. Only a failure
+/// to list the runs is an error.
+pub(crate) fn recover(store: &Store) -> Result<RunRecovery, WorkbenchError> {
+    let candidates = {
+        // An unreadable snapshot is listed too, so that it becomes a blocker instead of
+        // failing the query.
+        let mut query = store.connection.prepare(
+            "SELECT r.id,r.conversation_id,c.specification_id,r.snapshot FROM agent_runs r
+             LEFT JOIN conversations c ON c.id=r.conversation_id
+             WHERE NOT json_valid(r.snapshot)
+                OR json_extract(r.snapshot,'$.status') IN ('Preparing','Running','WaitingForAnswers','Applying')
+             ORDER BY r.ordinal",
+        )?;
+        query
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let mut recovery = RunRecovery {
+        interrupted: Vec::new(),
+        failures: Vec::new(),
+    };
+    for (run_id, conversation_id, specification_id, snapshot) in candidates {
+        match recover_run(store, &snapshot) {
+            Ok(true) => recovery.interrupted.push(run_id),
+            Ok(false) => {}
+            Err(error) => recovery.failures.push(RunRecoveryFailure {
+                run_id,
+                conversation_id,
+                specification_id,
+                diagnostic: format!(
+                    "This agent run could not be recovered: {error}. It is left as stored and recovery is retried when Peer Spec restarts."
+                ),
+            }),
+        }
+    }
+    Ok(recovery)
+}
+
+/// Recovers one run; returns whether it was marked `Interrupted`.
+fn recover_run(store: &Store, snapshot: &str) -> Result<bool, WorkbenchError> {
+    let mut run: AgentRun = serde_json::from_str(snapshot).map_err(|error| {
+        WorkbenchError::RecoveryRequired(format!("its stored record is unreadable ({error})"))
+    })?;
+    if !run.status.is_active() {
+        return Ok(false);
+    }
+    let Some(_lease) = RunLease::acquire(&store.directory, &run.run_id)? else {
+        return Ok(false);
+    };
     let transaction = rusqlite::Transaction::new_unchecked(
         &store.connection,
         rusqlite::TransactionBehavior::Immediate,
     )?;
-    let snapshots = {
-        let mut query = transaction.prepare("SELECT snapshot FROM agent_runs WHERE json_extract(snapshot,'$.status') IN ('Preparing','Running','WaitingForAnswers','Applying') ORDER BY ordinal")?;
-        query
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    let mut leases = Vec::new();
-    let mut interrupted = Vec::new();
-    for snapshot in snapshots {
-        let mut run: AgentRun = serde_json::from_str(&snapshot)?;
-        if !run.status.is_active() {
-            continue;
-        }
-        let Some(lease) = RunLease::acquire(&store.directory, &run.run_id)? else {
-            continue;
-        };
-        if run.capture == AgentCaptureState::Pending {
-            super::capture::discard_pending(&store.directory, &run.run_id)?;
-        }
-        run.status = AgentRunStatus::Interrupted;
-        run.question_request = None;
-        run.error=Some("The run owner stopped before a confirmed outcome. Its admitted input is retained; a retry returns this outcome without recapturing or restarting.".into());
-        save(&transaction, &run)?;
-        leases.push(lease);
-        interrupted.push(run.run_id);
+    if run.capture == AgentCaptureState::Pending {
+        super::capture::discard_pending(&store.directory, &run.run_id)?;
     }
+    run.status = AgentRunStatus::Interrupted;
+    run.question_request = None;
+    run.error=Some("The run owner stopped before a confirmed outcome. Its admitted input is retained; a retry returns this outcome without recapturing or restarting.".into());
+    save(&transaction, &run)?;
     transaction.commit()?;
-    Ok(interrupted)
+    Ok(true)
 }
+
 /// [`recover`] on the section's writer, publishing every run it interrupted after its commit.
+/// A run whose recovery fails becomes a blocker for its discussion (with `RecoveryChanged` for
+/// its specification) instead of failing the caller.
 pub(super) fn recover_published(state: &WriterSection<'_>) -> Result<(), WorkbenchError> {
-    for run_id in recover(&state.store)? {
+    let recovery = recover(&state.store)?;
+    for run_id in recovery.interrupted {
+        state.recovery().run_recovered(&run_id);
         publish_run(state, &run_id)?;
+    }
+    for failure in recovery.failures {
+        let specification_id = failure.specification_id.clone();
+        if !state.recovery().run_failed(failure) {
+            continue;
+        }
+        match specification_id {
+            Some(specification_id) => {
+                state.publish(ChangeKind::RecoveryChanged { specification_id })?
+            }
+            None => state.publish(ChangeKind::Resync)?,
+        };
     }
     Ok(())
 }

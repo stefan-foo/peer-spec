@@ -18,7 +18,7 @@ pub(crate) use types::RefinementEvidence;
 use types::*;
 pub use types::{
     ProposalBlock, ProposalCurrentFile, ProposalDetail, ProposalFile, ProposalStatus,
-    ProposalSummary, ProposedEdit, SourceOperationStatus,
+    ProposalSummary, ProposedEdit, SourceOperationStatus, SourceRecoveryAction, SourceRecoveryKind,
 };
 pub(crate) const SCHEMA: &str = persistence::SCHEMA;
 
@@ -274,14 +274,16 @@ impl Workbench {
         self.proposal_detail(proposal_id)
     }
 
-    /// Reconciles source by observation. All-after finalizes exactly once; mixed or external states
-    /// remain reserved. Completed operations retry removal of verified redundant private stages.
+    /// Observes this specification's blocked source operations again (an operation in flight is
+    /// left alone): one that turns out fully installed settles `Applied`, one that changed nothing
+    /// settles `Failed`, others keep their blocker. Settled operations retry removal of verified
+    /// redundant private stages whose earlier removal failed.
     pub fn recover_source_review(
         &self,
         specification_id: &str,
     ) -> Result<Vec<ProposalSummary>, WorkbenchError> {
         let state = self.writer()?;
-        source_changes::recover(&state.store, Some(specification_id))?;
+        source_changes::recover_specification(&state.store, specification_id)?;
         crate::agent::scheduling::settle_mode_transition(&state.store, specification_id)?;
         state.publish(crate::ChangeKind::RecoveryChanged {
             specification_id: specification_id.to_owned(),
@@ -578,7 +580,7 @@ pub(crate) fn publish_prepared(
             run_id: run_id.clone(),
             rationale,
             group_digest: String::new(),
-            base_revision: files::digest(&serde_json::to_vec(&sources)?),
+            base_revision: base_revision(&sources),
             affected_paths: replacements
                 .iter()
                 .map(|edit| edit.relative_path.clone())
@@ -595,7 +597,7 @@ pub(crate) fn publish_prepared(
         inventory: sources,
         replacements,
     };
-    proposal.summary.group_digest = group_digest(&proposal)?;
+    proposal.summary.group_digest = group_digest(&proposal);
     let existing: bool = store.connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM proposals WHERE id=?1)",
         [&proposal_id],
@@ -610,7 +612,7 @@ pub(crate) fn publish_prepared(
         }
         return Ok(proposal_id);
     }
-    store.connection.execute("INSERT INTO proposals(id,conversation_id,specification_id,run_id,predecessor_id,evidence,status) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![proposal_id,proposal.summary.conversation_id,proposal.summary.specification_id,run_id,proposal.summary.predecessor_id,serde_json::to_string(&proposal)?,serde_json::to_string(&ProposalStatus::Pending)?])?;
+    store.connection.execute("INSERT INTO proposals(id,conversation_id,specification_id,run_id,predecessor_id,evidence,status,digest_version) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![proposal_id,proposal.summary.conversation_id,proposal.summary.specification_id,run_id,proposal.summary.predecessor_id,serde_json::to_string(&proposal)?,serde_json::to_string(&ProposalStatus::Pending)?,crate::digest::DIGEST_VERSION])?;
     // The new row must load and verify before the transaction commits.
     persistence::load(&store.connection, &proposal_id)?;
     if let Some(transaction) = transaction {
@@ -619,18 +621,49 @@ pub(crate) fn publish_prepared(
     Ok(proposal_id)
 }
 
-fn group_digest(proposal: &Proposal) -> Result<String, WorkbenchError> {
-    Ok(files::digest(&serde_json::to_vec(&(
-        &proposal.summary.proposal_id,
-        &proposal.summary.predecessor_id,
-        &proposal.summary.run_id,
-        &proposal.summary.conversation_id,
-        &proposal.summary.specification_id,
-        &proposal.summary.rationale,
-        &proposal.root_identity,
-        &proposal.inventory,
-        &proposal.replacements,
-    ))?))
+/// `digest-v2` of an immutable proposal group: identity, origin, rationale, root identity, the
+/// captured inventory and the replacements, in that order.
+fn group_digest(proposal: &Proposal) -> String {
+    let mut encoder = crate::digest::DigestEncoder::new("proposal-group");
+    encoder
+        .text(&proposal.summary.proposal_id)
+        .optional_text(proposal.summary.predecessor_id.as_deref())
+        .text(&proposal.summary.run_id)
+        .text(&proposal.summary.conversation_id)
+        .text(&proposal.summary.specification_id)
+        .text(&proposal.summary.rationale)
+        .text(&proposal.root_identity);
+    encode_inventory(&mut encoder, &proposal.inventory);
+    encode_replacements(&mut encoder, &proposal.replacements);
+    encoder.finish()
+}
+
+/// `digest-v2` of a captured source inventory: the proposal's base revision.
+fn base_revision(inventory: &[SourceEntry]) -> String {
+    let mut encoder = crate::digest::DigestEncoder::new("base-revision");
+    encode_inventory(&mut encoder, inventory);
+    encoder.finish()
+}
+
+/// Appends inventory entries as (relative path, digest, identity, size).
+fn encode_inventory(encoder: &mut crate::digest::DigestEncoder, inventory: &[SourceEntry]) {
+    encoder.list(inventory, |encoder, entry| {
+        encoder
+            .text(&entry.relative_path)
+            .text(&entry.digest)
+            .text(&entry.identity)
+            .number(entry.size as u64);
+    });
+}
+
+/// Appends replacements as (relative path, before digest, after digest).
+fn encode_replacements(encoder: &mut crate::digest::DigestEncoder, replacements: &[Replacement]) {
+    encoder.list(replacements, |encoder, replacement| {
+        encoder
+            .text(&replacement.relative_path)
+            .text(&replacement.before_digest)
+            .text(&replacement.after_digest);
+    });
 }
 fn checked_proposal(
     connection: &rusqlite::Connection,
@@ -647,15 +680,28 @@ fn checked_proposal(
     Ok(proposal)
 }
 
-/// Applies only the current verified candidate under the original request's captured conflict authority.
-/// Returns whether the complete proposal was already satisfied without a source operation.
-/// Runs without the writer; each database step is a short section.
+/// The outcome of automatically applying an agent's proposal.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AutomaticApplication {
+    /// The proposal was applied through a source operation.
+    Applied,
+    /// The complete proposal was already satisfied; no source operation ran.
+    AlreadySatisfied,
+    /// An affected file was edited by the user, so the proposal waits for review instead. The
+    /// string explains why; the proposal is `Conflicted` and no file was changed.
+    LeftForReview(String),
+}
+
+/// Applies only the current verified candidate under the original request's captured conflict
+/// authority. An expected user edit of an affected file (a changed target under the current
+/// conflict policy, or an application that stopped before any file changed) leaves the proposal
+/// for review instead of failing. Runs without the writer; each database step is a short section.
 pub(crate) fn apply_agent_proposal_with_policy(
     core: &CoreState,
     proposal_id: &str,
     run_id: Option<&str>,
     policy: crate::agent::scheduling::ConflictPolicy,
-) -> Result<bool, WorkbenchError> {
+) -> Result<AutomaticApplication, WorkbenchError> {
     apply_agent_candidate(core, proposal_id, run_id, policy, true)
 }
 
@@ -666,7 +712,7 @@ fn apply_agent_candidate(
     run_id: Option<&str>,
     policy: crate::agent::scheduling::ConflictPolicy,
     may_retry: bool,
-) -> Result<bool, WorkbenchError> {
+) -> Result<AutomaticApplication, WorkbenchError> {
     let (proposal, previous) = {
         let reads = core.reads()?;
         if let Some(run_id) = run_id {
@@ -678,7 +724,7 @@ fn apply_agent_candidate(
         )
     };
     if proposal.summary.status == ProposalStatus::Accepted {
-        return Ok(false);
+        return Ok(AutomaticApplication::Applied);
     }
     if !matches!(
         proposal.summary.status,
@@ -692,13 +738,29 @@ fn apply_agent_candidate(
     let row = crate::specification(&core.catalog(), &proposal.summary.specification_id)?;
     require_no_reservation(&*core.reads()?, &row.id)?;
     let prepared = preview::prepare(previous, core.objects(), &proposal, &row.path);
-    if policy == crate::agent::scheduling::ConflictPolicy::CurrentBehavior
-        && (prepared.is_err() || prepared.as_ref().is_ok_and(|p| !p.changed_paths.is_empty()))
-    {
-        source_changes::record_conflict(core, &proposal, &row.path)?;
-        return Err(WorkbenchError::Conflict("An affected file changed. Refresh and review the relocated suggestion before accepting.".into()));
-    }
-    let mut prepared = prepared?;
+    let mut prepared = match (prepared, policy) {
+        // An edit of an affected file is expected under the current policy: the proposal waits
+        // for review (REQ-049, design §4.2) and the preview's own error stays primary (F-10).
+        (Err(error), crate::agent::scheduling::ConflictPolicy::CurrentBehavior) => {
+            let error = conflict_with_evidence(core, &proposal, &row.path, error);
+            return Ok(AutomaticApplication::LeftForReview(error.to_string()));
+        }
+        (Ok(preview), crate::agent::scheduling::ConflictPolicy::CurrentBehavior)
+            if !preview.changed_paths.is_empty() =>
+        {
+            let error = conflict_with_evidence(
+                core,
+                &proposal,
+                &row.path,
+                WorkbenchError::Conflict(format!(
+                    "An affected file changed: {}. Review the relocated suggestion.",
+                    preview.changed_paths.join(", ")
+                )),
+            );
+            return Ok(AutomaticApplication::LeftForReview(error.to_string()));
+        }
+        (prepared, _) => prepared?,
+    };
     prepared.automatic_run_id = run_id.map(str::to_owned);
     if prepared
         .proposal
@@ -745,11 +807,15 @@ fn apply_agent_candidate(
         }
         persistence::set_status(&state.store, proposal_id, ProposalStatus::Accepted)?;
         tx.commit()?;
-        return Ok(true);
+        return Ok(AutomaticApplication::AlreadySatisfied);
     }
     prepared.select(core.objects(), None)?;
     match source_changes::apply(core, &prepared, &row.path) {
-        Ok(()) => Ok(false),
+        Ok(source_changes::Application::Applied) => Ok(AutomaticApplication::Applied),
+        // Settled `Failed`: nothing changed and the reservation is released.
+        Ok(source_changes::Application::Failed(error)) => {
+            Ok(AutomaticApplication::LeftForReview(error.to_string()))
+        }
         Err(error) => {
             let retry = may_retry
                 && policy != crate::agent::scheduling::ConflictPolicy::CurrentBehavior
@@ -808,19 +874,47 @@ fn accept_review(
     let row = crate::specification(&core.catalog(), &specification_id)?;
     require_no_reservation(&*core.reads()?, &specification_id)?;
     let prepared = preview::prepare(previous, core.objects(), &proposal, &row.path);
-    if acceptance_digest.is_none()
-        && (prepared.is_err() || prepared.as_ref().is_ok_and(|p| !p.changed_paths.is_empty()))
-    {
-        source_changes::record_conflict(core, &proposal, &row.path)?;
-        return Err(WorkbenchError::Conflict("An affected file changed. Refresh and review the relocated suggestion before accepting.".into()));
-    }
-    let mut prepared = prepared?;
+    // Without a reviewed preview, the preview's own error is the primary error (F-10) and a
+    // changed target is reported as such. Retention failures are appended, never substituted.
+    let mut prepared = match (prepared, acceptance_digest) {
+        (Err(error), None) => {
+            return Err(conflict_with_evidence(core, &proposal, &row.path, error));
+        }
+        (Err(error), Some(_)) => return Err(error),
+        (Ok(preview), None) if !preview.changed_paths.is_empty() => {
+            return Err(conflict_with_evidence(
+                core,
+                &proposal,
+                &row.path,
+                WorkbenchError::Conflict("An affected file changed. Refresh and review the relocated suggestion before accepting.".into()),
+            ));
+        }
+        (Ok(preview), _) => preview,
+    };
     if acceptance_digest.is_some_and(|digest| digest != prepared.digest) {
         return Err(WorkbenchError::Conflict("An affected file changed after this preview. Refresh and review the updated suggestion.".into()));
     }
     prepared.select(core.objects(), block)?;
-    source_changes::apply(core, &prepared, &row.path)?;
-    Ok(specification_id)
+    match source_changes::apply(core, &prepared, &row.path)? {
+        source_changes::Application::Applied => Ok(specification_id),
+        source_changes::Application::Failed(error) => Err(error),
+    }
+}
+
+/// Records the proposal as conflicted with the affected files' current bytes and returns
+/// `primary`, with any failure to record appended to it (REQ-049.6).
+fn conflict_with_evidence(
+    core: &CoreState,
+    proposal: &Proposal,
+    root_path: &str,
+    primary: WorkbenchError,
+) -> WorkbenchError {
+    match source_changes::record_conflict(core, proposal, root_path) {
+        Ok(()) => primary,
+        Err(error) => {
+            primary.with_diagnostic(&format!("Conflict evidence was not retained: {error}."))
+        }
+    }
 }
 
 /// After the commit of a proposal decision or source recovery: publishes the specification's
@@ -850,12 +944,115 @@ pub(crate) fn require_no_reservation(
     Ok(())
 }
 
-pub(crate) fn recover(store: &Store) -> Result<(), WorkbenchError> {
-    source_changes::recover(store, None)
+/// Startup recovery of every source operation, each independently (design §4.3). Returns the
+/// reservations for which even a blocker could not be recorded.
+pub(crate) fn recover(store: &Store) -> Result<Vec<UnrecordedOperation>, WorkbenchError> {
+    source_changes::recover_at_startup(store)
+}
+
+pub(crate) use source_changes::UnrecordedOperation;
+
+impl Workbench {
+    /// Resolves a source operation that needs recovery with a user-confirmed action (REQ-049.2):
+    /// Complete installs the remaining files, Revert swaps installed files back, Abandon releases
+    /// the specification and keeps every file as found. Each action journals its steps before
+    /// acting. Publishes `RecoveryChanged` and `DocumentChanged` notices after its commits.
+    ///
+    /// Errors: `Conflict` when the operation no longer needs a decision or a file changed in a way
+    /// that refuses the action (the blocker stays, with the reason); `InvalidInput` when the
+    /// action is not offered for this operation.
+    pub fn resolve_source_operation(
+        &self,
+        operation_id: &str,
+        action: SourceRecoveryAction,
+    ) -> Result<(), WorkbenchError> {
+        uuid::Uuid::parse_str(operation_id).map_err(|_| {
+            WorkbenchError::InvalidInput("Invalid source operation identity.".into())
+        })?;
+        let interrupted = self.core.recovery().unrecorded_operation(operation_id);
+        let specification_id =
+            source_changes::resolve(&self.core, operation_id, action, interrupted)?;
+        self.core.recovery().operation_resolved(operation_id);
+        let state = self.writer()?;
+        crate::agent::scheduling::settle_mode_transition(&state.store, &specification_id)?;
+        publish_decision(&state, &specification_id)
+    }
+}
+
+/// One source reservation that needs a decision, for the recovery blocker list.
+pub(crate) struct SourceBlocker {
+    pub specification_id: String,
+    pub operation_id: String,
+    pub proposal_id: Option<String>,
+    pub kind: SourceRecoveryKind,
+    pub diagnostic: String,
+}
+
+/// Every reserved operation that needs a decision: blocked operations, unreadable records and
+/// operations listed in `unrecorded` (startup could not record their blocker). Operations in
+/// flight are not listed.
+pub(crate) fn source_blockers(
+    connection: &rusqlite::Connection,
+    unrecorded: &[(String, String, String)],
+) -> Result<Vec<SourceBlocker>, WorkbenchError> {
+    let mut query = connection.prepare(
+        "SELECT r.specification_id,r.operation_id,o.proposal_id,o.journal FROM source_reservations r
+         LEFT JOIN source_operations o ON o.id=r.operation_id ORDER BY r.rowid",
+    )?;
+    let rows = query
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut blockers = Vec::new();
+    for (specification_id, operation_id, proposal_id, journal) in rows {
+        let unrecorded = unrecorded
+            .iter()
+            .find(|(_, id, _)| id == &operation_id)
+            .map(|(_, _, diagnostic)| diagnostic.clone());
+        let parsed = journal
+            .as_deref()
+            .map(serde_json::from_str::<SourceOperation>);
+        let (kind, diagnostic) = match (parsed, unrecorded) {
+            (_, Some(diagnostic)) => (SourceRecoveryKind::Unobservable, diagnostic),
+            (Some(Ok(operation)), None) => match (operation.status, operation.recovery) {
+                (SourceOperationStatus::RecoveryRequired, Some(kind)) => (
+                    kind,
+                    operation
+                        .diagnostic
+                        .unwrap_or_else(|| "This source operation needs a decision.".into()),
+                ),
+                _ => continue,
+            },
+            (Some(Err(error)), None) => (
+                SourceRecoveryKind::Unobservable,
+                format!("The source operation record is unreadable: {error}."),
+            ),
+            (None, None) => (
+                SourceRecoveryKind::Unobservable,
+                "The source operation record is missing.".into(),
+            ),
+        };
+        blockers.push(SourceBlocker {
+            specification_id,
+            operation_id,
+            proposal_id,
+            kind,
+            diagnostic,
+        });
+    }
+    Ok(blockers)
 }
 
 #[cfg(test)]
 mod concurrent_tests;
+#[cfg(test)]
+mod recovery_tests;
 #[cfg(test)]
 mod staging_tests;
 #[cfg(test)]

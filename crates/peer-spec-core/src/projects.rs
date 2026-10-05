@@ -304,7 +304,7 @@ impl Workbench {
             crate::review::require_no_reservation(&state.store.connection, specification_id)?;
         }
         require_generation(&state.store, project_id, expected_generation)?;
-        creation::require_no_pending(&state.store, project_id)?;
+        creation::require_no_creation_in_progress(&state.store, project_id)?;
         let path: String = transaction.query_row(
             "SELECT path FROM projects WHERE id=?1",
             [project_id],

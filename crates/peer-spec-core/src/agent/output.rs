@@ -111,6 +111,48 @@ pub(super) fn schema() -> Value {
 }
 
 impl CompletedOutput {
+    /// `digest-v2` of the decoded result, stored as the run's result receipt: answer, then the
+    /// optional proposal (rationale, predecessor, edits), then the optional reconciliation
+    /// decision. Each edit encodes its path, expected revision and its optional full text,
+    /// replacements and staged file, so an exact replay reproduces the same receipt.
+    fn receipt_digest(&self) -> String {
+        let mut encoder = crate::digest::DigestEncoder::new("agent-result");
+        encoder.text(&self.answer);
+        match &self.proposal {
+            None => {
+                encoder.optional_text(None);
+            }
+            Some(proposal) => {
+                encoder
+                    .text(&proposal.rationale)
+                    .optional_text(proposal.predecessor_id.as_deref())
+                    .list(&proposal.edits, |encoder, edit| {
+                        encoder
+                            .text(&edit.relative_path)
+                            .text(&edit.expected_revision)
+                            .optional_text(edit.after_source.as_deref())
+                            .optional_list(edit.replacements.as_deref(), |encoder, replacement| {
+                                replacement.encode(encoder)
+                            });
+                        match &edit.staged_file {
+                            Some(staged) => staged.encode(encoder),
+                            None => {
+                                encoder.optional_text(None);
+                            }
+                        }
+                    });
+            }
+        }
+        encoder.optional_text(self.reconciliation_decision.as_ref().map(
+            |decision| match decision {
+                ReconciliationDecision::Compatible => "Compatible",
+                ReconciliationDecision::NeedsClarification => "NeedsClarification",
+                ReconciliationDecision::InsufficientEvidence => "InsufficientEvidence",
+            },
+        ));
+        encoder.finish()
+    }
+
     pub(super) fn parse(text: &str) -> Result<Self, WorkbenchError> {
         if text.len() > FINAL_LIMIT {
             return Err(unavailable(
@@ -401,7 +443,7 @@ pub(super) fn commit(
     run: &AgentRun,
     output: &CompletedOutput,
 ) -> Result<(), WorkbenchError> {
-    let digest = files::digest(&serde_json::to_vec(output)?);
+    let digest = output.receipt_digest();
     let prepared = output
         .proposal
         .as_ref()
@@ -519,7 +561,15 @@ pub(super) fn commit(
                 Some(&run.run_id),
                 identity.conflict_policy,
             ) {
-                Ok(satisfied) => receipt = Some((proposal_id, satisfied)),
+                Ok(crate::review::AutomaticApplication::Applied) => {
+                    receipt = Some((proposal_id, false))
+                }
+                Ok(crate::review::AutomaticApplication::AlreadySatisfied) => {
+                    receipt = Some((proposal_id, true))
+                }
+                // An expected user edit: the run completed and its proposal waits for review
+                // (Conflicted) with its diagnostic; no integration receipt is written.
+                Ok(crate::review::AutomaticApplication::LeftForReview(_)) => {}
                 Err(error) => {
                     completed.status = AgentRunStatus::Failed;
                     completed.error = Some(format!(
@@ -664,7 +714,7 @@ mod tests {
     }
 
     #[test]
-    fn automatic_edits_refuse_changed_targets_and_retain_visible_failure() {
+    fn automatic_edits_leave_changed_targets_pending_review_without_failing_the_run() {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         let run = automatic_run(&fixture, &app, true);
@@ -672,15 +722,11 @@ mod tests {
         std::fs::write(fixture.root.join("spec/README.md"), human_source).unwrap();
         let output = proposed(&fixture);
         commit(&app.core, &run, &output).unwrap();
-        let failed = app.agent_run(&run.run_id).unwrap();
-        assert_eq!(failed.status, AgentRunStatus::Failed);
-        assert!(
-            failed
-                .error
-                .unwrap()
-                .contains("could not be applied automatically")
-        );
-        assert_eq!(failed.provisional_text, output.answer);
+        // An expected user edit leaves the proposal for review; the run itself completed.
+        let completed = app.agent_run(&run.run_id).unwrap();
+        assert_eq!(completed.status, AgentRunStatus::Completed);
+        assert!(completed.error.is_none());
+        assert_eq!(completed.provisional_text, output.answer);
         assert_eq!(
             app.agent_run_proposal(&run.run_id).unwrap().unwrap().status,
             crate::review::ProposalStatus::Conflicted
@@ -693,10 +739,15 @@ mod tests {
             std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
             "enabled: false\n"
         );
+        // An exact replay returns the retained receipt and never reapplies source.
         commit(&app.core, &run, &output).unwrap();
         assert_eq!(
             app.agent_run(&run.run_id).unwrap().status,
-            AgentRunStatus::Failed
+            AgentRunStatus::Completed
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
+            human_source
         );
     }
 

@@ -727,7 +727,10 @@ fn scheduling_clean_merge_preserves_current_changes_and_identical_results_make_n
             ConflictPolicy::CleanMerge,
         )
         .unwrap();
-        assert_eq!(satisfied, identical);
+        assert_eq!(
+            satisfied == crate::review::AutomaticApplication::AlreadySatisfied,
+            identical
+        );
         assert_eq!(
             std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
             if identical {

@@ -113,12 +113,11 @@ pub(super) fn prepare_checked(
         )
         .into());
     }
-    let digest = files::digest(&serde_json::to_vec(&(
+    let digest = acceptance_digest(
         &proposal.summary.group_digest,
-        previous.as_ref().map(|op| &op.id),
-        &application.inventory,
-        &application.replacements,
-    ))?);
+        previous.as_ref().map(|op| op.id.as_str()),
+        &application,
+    );
     Ok(PreparedPreview {
         proposal: application,
         digest,
@@ -128,6 +127,16 @@ pub(super) fn prepare_checked(
         remaining: Vec::new(),
         automatic_run_id: None,
     })
+}
+
+/// `digest-v2` binding a reviewed preview: the group digest, the previous operation, and the
+/// affected files' current entries and recalculated replacements.
+fn acceptance_digest(group_digest: &str, previous: Option<&str>, application: &Proposal) -> String {
+    let mut encoder = crate::digest::DigestEncoder::new("acceptance-preview");
+    encoder.text(group_digest).optional_text(previous);
+    super::encode_inventory(&mut encoder, &application.inventory);
+    super::encode_replacements(&mut encoder, &application.replacements);
+    encoder.finish()
 }
 
 impl PreparedPreview {
