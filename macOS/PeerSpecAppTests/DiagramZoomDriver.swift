@@ -16,7 +16,7 @@ struct DiagramZoomDriver {
             RunLoop.current.run(until: Date().addingTimeInterval(0.02))
         }
         guard probe.finished, probe.failure == nil else {
-            fatalError(probe.failure ?? "diagram zoom driver timed out")
+            fatalError(probe.failure ?? "diagram zoom driver timed out at \(probe.stage)")
         }
         print("DIAGRAM_ZOOM_WEBKIT=PASS")
     }
@@ -29,12 +29,13 @@ struct DiagramZoomDriver {
 }
 
 @MainActor
-private final class DiagramZoomProbe: NSObject, WKNavigationDelegate {
+private final class DiagramZoomProbe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     private let rendererURL: URL
     private var webView: WKWebView?
     private var window: NSWindow?
     var failure: String?
     var finished = false
+    private(set) var stage = "renderer navigation"
 
     init(rendererURL: URL) { self.rendererURL = rendererURL }
 
@@ -43,6 +44,7 @@ private final class DiagramZoomProbe: NSObject, WKNavigationDelegate {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         installRendererHost(on: configuration, rendererURL: rendererURL)
+        configuration.userContentController.add(self, name: "diagramProbeStage")
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: configuration)
         view.navigationDelegate = self
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -55,14 +57,21 @@ private final class DiagramZoomProbe: NSObject, WKNavigationDelegate {
         view.loadFileURL(rendererURL, allowingReadAccessTo: rendererURL.deletingLastPathComponent())
     }
 
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if let stage = message.body as? String { self.stage = stage }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor [weak self, weak webView] in
             guard let self, let webView else { return }
             do {
                 let result = try await webView.callAsyncJavaScript(
                     """
+                    const reportStage = stage => window.webkit.messageHandlers.diagramProbeStage.postMessage(stage);
+                    reportStage("diagram rendering");
                     const markup = `<p data-ps-source="0">Before diagram</p><pre><code class="language-mermaid">flowchart TD\nA--&gt;B</code></pre><p data-ps-source="1">Between diagrams</p><pre><code class="language-mermaid">flowchart LR\nC--&gt;D</code></pre><p data-ps-source="2">After diagram</p>`;
                     await window.peerSpecRender(markup, "diagram-generation-1", {});
+                    reportStage("viewport discovery");
                     const waitForDiagrams = async () => {
                       for (let i = 0; i < 100; i += 1) {
                         if (document.querySelectorAll('.diagram-viewport').length >= 2) return true;
@@ -72,6 +81,7 @@ private final class DiagramZoomProbe: NSObject, WKNavigationDelegate {
                     };
                     if (!await waitForDiagrams()) return { ok: false, error: "two diagram viewports were not rendered" };
                     const viewports = Array.from(document.querySelectorAll('.diagram-viewport'));
+                    reportStage("first animation frame");
                     await new Promise(resolve => requestAnimationFrame(resolve));
                     const idOf = viewport => viewport.dataset.peerSpecDiagramId || viewport.id || viewport.closest('.mermaid-diagram')?.dataset.peerSpecDiagramId;
                     const first = viewports[0], second = viewports[1];
@@ -91,6 +101,7 @@ private final class DiagramZoomProbe: NSObject, WKNavigationDelegate {
                       window.peerSpecZoomDiagram(firstID, 2, 0.5, 0.5, "stale") === false
                     ].every(Boolean);
                     const center = { x: outerRect.left + outerRect.width / 2, y: outerRect.top + outerRect.height / 2 };
+                    reportStage("center zoom");
                     const centerZoomAccepted = window.peerSpecZoomDiagram(firstID, 2, 0.5, 0.5, "diagram-generation-1") === true;
                     await new Promise(resolve => requestAnimationFrame(resolve));
                     const centerRect = first.getBoundingClientRect(), zoomedCanvas = canvas.getBoundingClientRect();

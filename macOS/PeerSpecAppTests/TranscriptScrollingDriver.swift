@@ -145,13 +145,22 @@ struct TranscriptScrollingDriver {
             session.composerMode = .discuss
         }
         workspace.selectDiscussion(specificationID: specificationID, draftID: id)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 680),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        // Start with the empty discussion visible; this fixture tests its first submission.
+        // Reader-to-discussion transitions are exercised by NavigationControlsChecks.
+        model.isChatVisible = true
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
+                              styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        window.contentView = NSHostingView(rootView: WorkbenchView(model: model))
-        window.orderFront(nil)
-        model.isChatVisible = true
+        window.toolbarStyle = .unified
+        window.titleVisibility = .hidden
+        let hosting = NSHostingController(rootView: WorkbenchView(model: model).frame(minWidth: 900, minHeight: 600))
+        window.contentMinSize = NSSize(width: 900, height: 600)
+        window.contentViewController = hosting
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        try await Task.sleep(for: .milliseconds(300))
+        window.setContentSize(NSSize(width: 900, height: 700))
         try await Task.sleep(for: .milliseconds(300))
         if let content = window.contentView,
            let editor = descendants(of: NSTextView.self, in: content).first(where: { $0.isEditable }) {
