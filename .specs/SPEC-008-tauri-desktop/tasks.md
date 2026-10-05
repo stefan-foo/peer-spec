@@ -65,7 +65,8 @@
 
 ### T0.1 Line endings
 
-- [ ] Implemented
+- [x] Implemented
+- Status 2026-10-05: `.gitattributes` committed (`e36e119`); renormalization changed no index content (the index was already LF). On this host a fresh `core.autocrlf=true` clone (with `core.longpaths=true`, which the evidence screenshot paths need) has LF in every text file, including `Cargo.lock`, `renderer/protocol.json` and `scripts/*.sh`, and `scripts/prepare-rust-licenses.py` passes (120 packages). Not yet run: the renderer protocol drift test, a core test that needs the core to build on Windows (T1.28) or a Mac session. Windows verification stays open until then.
 - [ ] Verified on Windows
 - Objective: `.gitattributes` gains `* text=auto eol=lf` and explicit binary types, and keeps `vendor/** -text -whitespace linguist-vendored`. Renormalize in one commit that contains no other change.
 - Traceability: REQ-060.2; SCN-181; B-01.
@@ -74,8 +75,9 @@
 
 ### T0.2 Dependency gate
 
-- [ ] Implemented
-- [ ] Verified on Windows
+- [x] Implemented
+- [x] Verified on Windows
+- Status 2026-10-05: `supply-chain/policy.toml` (classes, allowlists, weak-copyleft exceptions, system runtimes), `deny.toml` (kept equal to the policy by `scripts/dependency-gate.py consistency`), `supply-chain/approvals.toml` (approval record), and `scripts/dependency-gate.py` with `cargo`, `npm` and `bundle` checks. The workspace crates are marked `publish = false`. On this host `python scripts/test-dependency-gate.py` passes 18 tests (a GPL crate and an LGPL crate fail `cargo deny`; GPL, LGPL and build-only licences in shipped npm packages fail; range versions, foreign registries and missing integrity fail; WebKitGTK is a system runtime and bundling it or WebView2 fails), and the gate passes for both Cargo workspaces (advisories, bans, licences, sources). The npm lockfile policy (`npm ci --ignore-scripts`, `npm audit signatures`) is applied when `desktop/` exists (T0.10). Linux runs in the CI gate job (T0.3); macOS needs a Mac session or a macOS CI run.
 - [ ] Verified on Linux
 - [ ] Verified on macOS
 - Objective: a component classification (shipped, system runtime, build-only); `deny.toml` with the ADR-005 licence allowlist, banned sources, advisories and duplicates; an npm policy (lockfile-only `npm ci --ignore-scripts`, `npm audit signatures`, licence check from the lockfile, exact versions); and an approval record outside `vendor/`. The gate tooling passes the gate itself.
@@ -85,7 +87,8 @@
 
 ### T0.3 CI skeleton and toolchain targets
 
-- [ ] Implemented
+- [x] Implemented
+- Status 2026-10-05: `.github/workflows/cross-platform.yml` (gate job on `ubuntu-24.04`; clippy for the three targets; core tests on `windows-2025` and `ubuntu-24.04`) and `rust-toolchain.toml` with the Windows and Linux targets. Clippy and the core-test jobs are non-blocking: the code at `078dc87` has 11 clippy lints under `-D warnings` (fixed in T1.1, which touches those files and is verified in a Mac session), and the core does not build on Windows or Linux until increment 1. `cargo fmt --check` failed on `agent/scheduling/dispatch.rs` at `078dc87`, which would also fail `build-app.sh`; rustfmt was applied. Not verified: the workflow has not run, because nothing is pushed; it runs after the user pushes the branch.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
