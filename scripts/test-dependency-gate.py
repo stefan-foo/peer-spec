@@ -48,8 +48,9 @@ class LicenceExpressionTests(unittest.TestCase):
         self.assertTrue(gate.spdx_satisfied('Apache-2.0 WITH LLVM-exception', self.allowed | {'Apache-2.0 WITH LLVM-exception'}))
 
     def test_malformed_expression_is_an_error(self):
-        with self.assertRaises(ValueError):
-            gate.spdx_satisfied('(MIT OR', self.allowed)
+        for expression in ('(MIT OR', 'MIT OR AND', 'AND', 'MIT or GPL-3.0-only', ')'):
+            with self.subTest(expression=expression), self.assertRaises(ValueError):
+                gate.spdx_satisfied(expression, self.allowed)
 
 
 class PolicyTests(unittest.TestCase):
@@ -62,6 +63,31 @@ class PolicyTests(unittest.TestCase):
             deny.write_text(gate.DENY_PATH.read_text(encoding='utf-8').replace('    "Zlib",\n', '    "Zlib",\n    "LGPL-2.1",\n'), encoding='utf-8')
             errors = gate.check_consistency(gate.Policy.load(), deny)
         self.assertTrue(any('LGPL-2.1' in error for error in errors), errors)
+
+    def consistency_with(self, deny_edit=lambda text: text, policy_edit=lambda text: text, approvals_text=''):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            deny, policy, approvals = root / 'deny.toml', root / 'policy.toml', root / 'approvals.toml'
+            deny.write_text(deny_edit(gate.DENY_PATH.read_text(encoding='utf-8')), encoding='utf-8')
+            policy.write_text(policy_edit(gate.POLICY_PATH.read_text(encoding='utf-8')), encoding='utf-8')
+            approvals.write_text(approvals_text, encoding='utf-8')
+            return gate.check_consistency(gate.Policy.load(policy, approvals), deny)
+
+    def test_policy_cannot_admit_a_rejected_licence(self):
+        errors = self.consistency_with(policy_edit=lambda text: text.replace('    "Python-2.0",\n', '    "Python-2.0",\n    "GPL-3.0-only",\n'))
+        self.assertTrue(any('rejected licence GPL-3.0-only' in error for error in errors), errors)
+
+    def test_registry_drift_is_reported(self):
+        errors = self.consistency_with(deny_edit=lambda text: text.replace('allow-registry = ["https://github.com/rust-lang/crates.io-index"]',
+                                                                           'allow-registry = ["https://example.invalid/index"]'))
+        self.assertTrue(any('allow-registry' in error for error in errors), errors)
+
+    def test_ignored_advisory_needs_an_approval_record(self):
+        ignore = lambda text: text.replace('ignore = []', 'ignore = ["RUSTSEC-2099-0001"]')
+        errors = self.consistency_with(deny_edit=ignore)
+        self.assertTrue(any('advisory RUSTSEC-2099-0001' in error for error in errors), errors)
+        recorded = '[[deny-exception]]\nid = "advisory RUSTSEC-2099-0001"\nreason = "not reachable"\napproval = "user"\n'
+        self.assertEqual(self.consistency_with(deny_edit=ignore, approvals_text=recorded), [])
 
     def test_webkitgtk_is_a_system_runtime_not_a_shipped_component(self):
         policy = gate.Policy.load()
@@ -105,13 +131,38 @@ class NpmLockfileTests(unittest.TestCase):
         errors = self.check({'evil': npm_package('evil', 'MIT', resolved='git+https://example.invalid/evil.git')})
         self.assertTrue(any('outside the allowed registries' in error for error in errors), errors)
 
+    def test_lockfile_without_packages_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'package-lock.json'
+            path.write_text(json.dumps({'lockfileVersion': 3}), encoding='utf-8')
+            errors = gate.check_npm(path, gate.Policy.load())
+        self.assertTrue(errors and 'no `packages` map' in errors[0], errors)
+
+    def test_alias_is_checked_under_its_real_name(self):
+        package = npm_package('real-gpl', 'GPL-3.0-only')
+        package['name'] = 'real-gpl'
+        errors = self.check({'innocent-alias': package})
+        self.assertTrue(any(error.startswith('real-gpl@1.0.0') for error in errors), errors)
+
+    def test_multiple_integrity_hashes_with_sha512_pass(self):
+        errors = self.check({'a': npm_package('a', 'MIT', integrity='sha1-AAAA sha512-BBBB')})
+        self.assertEqual(errors, [])
+
+    def test_non_spdx_licence_fields_need_a_clarification(self):
+        see = npm_package('see', 'SEE LICENSE IN LICENSE.md')
+        unlicensed = npm_package('closed', 'UNLICENSED')
+        legacy = npm_package('legacy', 'MIT')
+        legacy['license'] = {'type': 'MIT'}
+        errors = self.check({'see': see, 'closed': unlicensed, 'legacy': legacy})
+        self.assertEqual(sum('no SPDX licence recorded' in error for error in errors), 3, errors)
+
     def test_missing_integrity_or_licence_fails(self):
         errors = self.check({
             'a': npm_package('a', 'MIT', integrity=''),
             'b': npm_package('b', ''),
         })
         self.assertTrue(any('a@1.0.0: missing sha512 integrity' in error for error in errors), errors)
-        self.assertTrue(any('b@1.0.0: no licence recorded' in error for error in errors), errors)
+        self.assertTrue(any('b@1.0.0: no SPDX licence recorded' in error for error in errors), errors)
 
 
 class LicenceClarificationTests(unittest.TestCase):
@@ -146,7 +197,7 @@ class LicenceClarificationTests(unittest.TestCase):
 
     def test_missing_licence_without_clarification_fails(self):
         errors = self.check(lambda directory: gate.Policy.load())
-        self.assertTrue(any('tiny@1.0.0: no licence recorded' in error for error in errors), errors)
+        self.assertTrue(any('tiny@1.0.0: no SPDX licence recorded' in error for error in errors), errors)
 
     def test_clarified_permissive_licence_passes(self):
         errors = self.check(lambda directory: self.policy_with(directory, '1.0.0', 'MIT', ['LICENSE']))
@@ -154,7 +205,7 @@ class LicenceClarificationTests(unittest.TestCase):
 
     def test_clarification_for_another_version_does_not_apply(self):
         errors = self.check(lambda directory: self.policy_with(directory, '0.9.0', 'MIT', ['LICENSE']))
-        self.assertTrue(any('no licence recorded' in error for error in errors), errors)
+        self.assertTrue(any('no SPDX licence recorded' in error for error in errors), errors)
 
     def test_clarified_gpl_still_fails(self):
         errors = self.check(lambda directory: self.policy_with(directory, '1.0.0', 'GPL-3.0-only', ['COPYING']))
@@ -175,6 +226,30 @@ class BundleTests(unittest.TestCase):
         self.assertEqual(len(errors), 2, errors)
         self.assertTrue(any('WebKitGTK' in error for error in errors))
         self.assertTrue(any('WebView2' in error for error in errors))
+
+    def test_case_variants_and_archive_members_are_inspected(self):
+        import io
+        import tarfile
+        import zipfile
+
+        policy = gate.Policy.load()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with zipfile.ZipFile(root / 'setup.zip', 'w') as archive:
+                archive.writestr('runtime/MSEdgeWebView2.exe', b'')
+            # A minimal .deb: an ar archive whose data.tar holds the WebKitGTK library.
+            payload = io.BytesIO()
+            with tarfile.open(fileobj=payload, mode='w') as data:
+                info = tarfile.TarInfo('./usr/lib/libwebkit2gtk-4.1.so.0')
+                data.addfile(info, io.BytesIO(b''))
+            body = payload.getvalue()
+            header = f'{"data.tar/":<16}{0:<12}{0:<6}{0:<6}{100644:<8}{len(body):<10}`\n'.encode('ascii')
+            (root / 'peer-spec.deb').write_bytes(b'!<arch>\n' + header + body + (b'\n' if len(body) % 2 else b''))
+            (root / 'Peer Spec.AppImage').write_bytes(b'')
+            errors = gate.check_bundle(root, policy)
+        self.assertTrue(any('setup.zip!runtime/MSEdgeWebView2.exe' in error for error in errors), errors)
+        self.assertTrue(any('peer-spec.deb!data.tar/./usr/lib/libwebkit2gtk-4.1.so.0' in error for error in errors), errors)
+        self.assertTrue(any('AppImage' in error for error in errors), errors)
 
 
 def cargo_deny_available():

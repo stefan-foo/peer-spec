@@ -31,13 +31,18 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           cargo --version
 
-      - name: Cache cargo-deny and the Cargo registry
+      - name: Cache cargo-deny
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/bin/cargo-deny
-            ~/.cargo/registry
-          key: gate-${{ env.CARGO_DENY_VERSION }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'tools/uniffi-cli/Cargo.lock') }}
+          path: ~/.cargo/bin/cargo-deny
+          key: cargo-deny-${{ env.CARGO_DENY_VERSION }}-${{ hashFiles('rust-toolchain.toml') }}
+
+      - name: Cache the Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/registry
+          key: gate-registry-${{ hashFiles('Cargo.lock', 'tools/uniffi-cli/Cargo.lock') }}
+          restore-keys: gate-registry-
 
       - name: Install cargo-deny
         run: |
@@ -58,9 +63,13 @@ jobs:
           python scripts/dependency-gate.py cargo
           python scripts/dependency-gate.py cargo --manifest-path tools/uniffi-cli/Cargo.toml
 
+      # REQ-059.3: lockfile-only install with install scripts disabled, then registry signatures.
       - name: npm dependency gate
         if: hashFiles('desktop/package-lock.json') != ''
-        run: python scripts/dependency-gate.py npm desktop/package-lock.json
+        run: |
+          python scripts/dependency-gate.py npm desktop/package-lock.json
+          npm ci --ignore-scripts --prefix desktop
+          npm audit signatures --prefix desktop
 
       - name: Rust notices match Cargo.lock
         run: python scripts/prepare-rust-licenses.py

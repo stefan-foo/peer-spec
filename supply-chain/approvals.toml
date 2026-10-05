@@ -17,3 +17,12 @@ source = "crates.io, installed with `cargo install --locked`"
 maintenance = "EmbarkStudios; widely used licence and advisory gate for Rust; released 2026"
 purpose = "Rust licence, source, duplicate and RustSec advisory checks (T0.2)"
 approval = "D27 standing approval, 2026-10-05"
+
+# Escape hatches in deny.toml (an ignored advisory, a licence clarification, a skipped duplicate)
+# each need a record here; `scripts/dependency-gate.py consistency` fails otherwise. The id is
+# "advisory <RUSTSEC id>", "clarify <crate>", "skip <crate>" or "skip-tree <crate>".
+#
+# [[deny-exception]]
+# id = "advisory RUSTSEC-0000-0000"
+# reason = "Why it does not apply, and until when."
+# approval = "D27 standing approval, <date>" or "user, <date>"
