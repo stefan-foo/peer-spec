@@ -388,7 +388,7 @@ Tauri work (increments 2–4) can start on macOS and Linux before Windows file s
 - The containment policy change also applies to the native app: new agent contexts lose access to denied credential locations (or to everything outside the scope under D5b) and receive the environment allowlist. Integration settings are unchanged (D19). Existing contexts keep resuming under their recorded policy version with a notice (D20). The native app shows the matrix after Mac session A, which lands together with the policy change.
 - The README statement that agents read any file the account can read changes to the selected policy.
 - AGENTS.md gains a Tauri section (one design with OS conventions, React Aria controls, content isolation rules, validation commands) while keeping the native-UI rules for the native app.
-- SPEC-002 is not edited here; the planned LAN specification will supersede its transport and platform decisions.
+- The former SPEC-002 is not edited here; [SPEC-009](../SPEC-009-lan-collaboration/design.md), which absorbed it, supersedes its transport and platform decisions.
 - The baseline store is schema 11 (SPEC-007 §2.3), because upstream builds already wrote schemas 9 and 10; SPEC-008 upgrades it to 12.
 
 ## 13. Risks

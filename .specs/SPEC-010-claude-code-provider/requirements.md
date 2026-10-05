@@ -2,7 +2,7 @@
 
 Status: **Requirements established with the user in the 2026-10-04 planning interview and revised the same day after the [independent review](../REVIEW-SPEC-004-SPEC-006.md); awaiting requirements approval. Design and tasks not started. No implementation is authorized.** Depends on [SPEC-007](../SPEC-007-core-foundations/requirements.md) (turn lifecycle, change feed, parity ledger) and [SPEC-008](../SPEC-008-tauri-desktop/requirements.md) (provider seam REQ-062, containment policy and enforcement matrix REQ-053, process ownership).
 
-**Revised 2026-10-05 for upstream editing coordination.** Upstream commits `ec906b1`–`a8f2823` added editing modes, durable queues, a Single worker with compaction, and reconciliation turns, all implemented for Codex ([SPEC-004-agent-editing-coordination](../SPEC-004-agent-editing-coordination/requirements.md)). Upstream also proposed Codex-first context-usage and limits reporting ([SPEC-012-session-context-provider-usage](../SPEC-012-session-context-provider-usage/requirements.md)), which used this specification's former number for another topic, so this specification was renumbered from SPEC-006 to SPEC-010 on 2026-10-05 (SPEC-007 Q1). REQ-065.6, REQ-067.8–11 and REQ-068.4 add what Claude Code needs for those workflows. "SPEC-008" is the local Tauri specification (formerly SPEC-004).
+**Revised 2026-10-05 for upstream editing coordination.** Upstream commits `ec906b1`–`a8f2823` added editing modes, durable queues, a Single worker with compaction, and reconciliation turns, all implemented for Codex ([SPEC-002-agent-editing-coordination](../SPEC-002-agent-editing-coordination/requirements.md)). Upstream also proposed Codex-first context-usage and limits reporting ([SPEC-012-session-context-provider-usage](../SPEC-012-session-context-provider-usage/requirements.md)), which used this specification's former number for another topic, so this specification was renumbered from SPEC-006 to SPEC-010 on 2026-10-05 (SPEC-007 Q1). REQ-065.6, REQ-067.8–11 and REQ-068.4 add what Claude Code needs for those workflows. "SPEC-008" is the local Tauri specification (formerly SPEC-004).
 
 ## Outcome and scope
 
@@ -33,7 +33,7 @@ Teams can use Anthropic's Claude Code as an agent provider in Peer Spec alongsid
 | Visible model | A model enabled in Settings for the selector. |
 | Invocation contract | The versioned set of flags, settings, tool list, permission rules, sandbox settings, working directory and environment Peer Spec uses for each Claude Code run, and the `system/init` values it expects back. |
 | Resolved binary | The executable file reached after following the launcher symlink or link of the installed `claude` command. |
-| Editing queue | The durable per-specification queue of editing jobs from SPEC-004-agent-editing-coordination. Not the same as Claude Code's own queue of streamed input (E7). |
+| Editing queue | The durable per-specification queue of editing jobs from SPEC-002-agent-editing-coordination. Not the same as Claude Code's own queue of streamed input (E7). |
 | Worker context | The specification-owned provider context that Single worker mode reuses across jobs. |
 
 ## Requirements

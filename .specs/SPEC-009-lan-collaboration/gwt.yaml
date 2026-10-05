@@ -2,16 +2,17 @@
 ---
 schema: openspec-gwt/v1
 capability: collaboration/durable-session-copies
-purpose: Preserve shared authority, verified replicas, retry and optional-capability
-  lifecycle boundaries for the Phase 2 plan. Human meaning review is pending;
-  requirements.md is authoritative.
+purpose: Preserve shared authority, verified replicas, retry, optional-capability
+  lifecycle, cross-app and offline-contribution boundaries for SPEC-009 (merged from
+  the former SPEC-002 and SPEC-003 manifests on 2026-10-05). Human meaning review is
+  pending; requirements.md is authoritative.
 owners:
 - Peer Spec contributors
 scope:
   paths:
-  - ".specs/SPEC-002-live-macos-collaboration/requirements.md"
-  - ".specs/SPEC-002-live-macos-collaboration/design.md"
-  - ".specs/SPEC-002-live-macos-collaboration/protocol.md"
+  - ".specs/SPEC-009-lan-collaboration/requirements.md"
+  - ".specs/SPEC-009-lan-collaboration/design.md"
+  - ".specs/SPEC-009-lan-collaboration/protocol.md"
   keywords:
   - lan collaboration
   - shared cursor
@@ -22,9 +23,14 @@ scope:
   - private conversation publication
   - authority restore fence
   - historical receipt recovery
+  - offline reconciliation
+  - external review capture
+  - native and tauri interoperability
 assumptions:
 - id: ASM-001
   statement: One host owns shared source; leaving it does not elect a new authority.
+- id: ASM-002
+  statement: A verified shared base exists before private work can be reconciled.
 requirements:
 - id: REQ-013
   title: Preserve each role's complete local copy
@@ -289,6 +295,27 @@ requirements:
     - The result remains tied to its original capture and requires refreshed local
       publication review; the newer reply stays visible/open and no stale resolution
       or acceptance occurs
+    native_tests: []
+  - id: SCN-074
+    title: A lost staging response does not duplicate or publish a result
+    kind: counterexample
+    given:
+    - A scoped external Codex capture for spec A already has a staged result
+    when:
+    - The external skill retries the identical submission after losing its response
+    then:
+    - The same private result is returned without duplicate storage, a shared reply,
+      a source write or resolution
+    native_tests: []
+  - id: SCN-076
+    title: A capture token cannot read another specification
+    kind: counterexample
+    given:
+    - A valid external capture token belongs only to spec A
+    when:
+    - Its holder requests a file from spec B
+    then:
+    - The request returns no B content or metadata and does not broaden the capture
     native_tests: []
 - id: REQ-033
   title: Run and review host global iterations
@@ -704,6 +731,124 @@ requirements:
     - "Its owner submits Make public"
     then:
     - "The entire publication is refused with its local history and drafts preserved; no shortened or partially public conversation is substituted"
+    native_tests: []
+- id: REQ-027
+  title: Reconcile private local revisions with one shared authority
+  statement: Private work SHALL survive host absence and reconcile against a retained
+    base and current host revision; shared acceptance SHALL remain explicit and acknowledge
+    only the submitted snapshot.
+  invariants:
+  - id: INV-009
+    statement: Receiving shared source never overwrites a private local head or uncaptured
+      project edits.
+  - id: INV-010
+    statement: Applying locally and reconnecting never authorize shared source acceptance.
+  scenarios:
+  - id: SCN-059
+    title: Private revisions survive restart while the host is absent
+    kind: example
+    given:
+    - The last shared revision is R and the host is offline
+    when:
+    - Bozidar applies two reviewed changes in Work locally and restarts
+    then:
+    - His local revisions and times remain available, shared R is unchanged and no
+      successor host exists
+    native_tests: []
+  - id: SCN-060
+    title: Compatible changes still require reviewed shared acceptance
+    kind: example
+    given:
+    - Local work L and returned host revision H descend from R with compatible edits
+    when:
+    - The Contributor reconciles L with H
+    then:
+    - The preview contains both sets of edits; publication produces a proposal against
+      H and source changes only after explicit shared acceptance
+    native_tests: []
+  - id: SCN-061
+    title: A later local clock cannot win an overlapping edit
+    kind: counterexample
+    given:
+    - Local L and host H make different edits to the same base passage
+    when:
+    - The Contributor reconnects with a later device timestamp than the host
+    then:
+    - Both changes and base R remain visible as a conflict; the later timestamp grants
+      no overwrite authority and acceptance remains blocked until resolution/review
+    native_tests: []
+  - id: SCN-062
+    title: Shared catch-up preserves uncaptured project edits
+    kind: counterexample
+    given:
+    - A project folder contains uncaptured edits while its app has local revisions
+    when:
+    - A newer shared revision downloads after reconnect
+    then:
+    - The shared app copy updates independently, project writes remain paused and
+      neither the uncaptured files nor private revisions are overwritten
+    native_tests: []
+  - id: SCN-064
+    title: An acknowledgement cannot consume newer local work
+    kind: counterexample
+    given:
+    - Local snapshot L was submitted and the Contributor has since created L2
+    when:
+    - The acknowledgement confirms acceptance of exactly L
+    then:
+    - Only L is marked integrated; L2 remains private work and project synchronization
+      is checked separately
+    native_tests: []
+  - id: SCN-065
+    title: A changed local head invalidates an unfrozen submission
+    kind: counterexample
+    given:
+    - A reviewed reconciliation targets host H and local L
+    when:
+    - The local head advances to L2 before Publish proposal freezes the reviewed submission
+    then:
+    - The stale local publication is rejected with L2 and the preview retained; a
+      refreshed comparison requires fresh consent
+    native_tests: []
+- id: REQ-074
+  title: Collaborate across both desktop apps
+  statement: The native macOS app and the Tauri app SHALL host and join the same
+    sessions through one core-owned protocol, preserving bytes and refusing paths a
+    participant cannot represent.
+  invariants:
+  - id: INV-029
+    statement: Which app a participant uses never changes authorization, ordering or
+      verified bytes.
+  scenarios:
+  - id: SCN-259
+    title: "A mixed session shares one ordered history"
+    kind: example
+    given:
+    - "Alice hosts specification A in the native macOS app; Bob joins from the Tauri app on Windows and Carol from the Tauri app on Linux"
+    when:
+    - "Bob posts a comment and Carol publishes a reviewed proposal"
+    then:
+    - "All three see the same ordered history and verified revision; the host accepts Carol's proposal through the same checked path as for any guest"
+    native_tests: []
+  - id: SCN-261
+    title: "A case-only path collision is reported, not overwritten"
+    kind: counterexample
+    given:
+    - "A shared revision on a Linux host contains two files whose names differ only by case"
+    when:
+    - "A guest on a case-insensitive file system syncs it or enables Keep in project"
+    then:
+    - "The app copy keeps both files by session file ID; the project copy reports the collision and writes neither file over the other"
+    native_tests: []
+  - id: SCN-262
+    title: "The other app on the same Mac does not adopt an identity silently"
+    kind: counterexample
+    given:
+    - "Alice enrolled as a guest from the native macOS app and later opens the same data directory in the macOS Tauri app"
+    when:
+    - "She resumes the retained session"
+    then:
+    - "The Tauri app uses the existing identity only if it can read it from the credential store; otherwise it requires re-enrollment without copying keys or silently creating a second member"
     native_tests: []
 references:
   code: []
