@@ -1,4 +1,4 @@
-//! Owns a provider process group and bounded pipe readers from spawn through teardown.
+//! Owns a provider process tree and bounded pipe readers from spawn through teardown.
 //! JSON-RPC correlation and diagnostics remain in the parent transport.
 use super::{Frame, unavailable};
 use crate::WorkbenchError;
@@ -6,7 +6,7 @@ use crate::platform;
 use serde::Serialize;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{
     Arc,
@@ -19,10 +19,10 @@ use std::time::{Duration, Instant};
 const FRAME_LIMIT: u64 = 32 * 1024 * 1024;
 
 /// Owns the child immediately after spawn, including partially initialized pipe readers.
-/// Drop closes stdin, terminates the exclusive process group and joins both readers.
+/// Drop closes stdin, terminates the exclusive process tree and joins both readers.
 /// Explicit termination is idempotent and never signals a previously reaped process twice.
 pub(super) struct ProviderProcess {
-    pub(super) child: Child,
+    pub(super) tree: platform::ProcessTree,
     input: Option<ChildStdin>,
     pub(super) receiver: Receiver<Result<Frame, String>>,
     reader: Option<JoinHandle<()>>,
@@ -48,21 +48,20 @@ impl ProviderProcess {
             // Provider diagnostics may contain private source or transcript bytes.
             // Product failures come from the bounded protocol, never an inherited log stream.
             .stderr(Stdio::piped());
-        platform::own_process_group(&mut command);
         for (key, value) in overrides {
             command.arg("-c").arg(format!("{key}={value}"));
         }
         // Dispatch workers block SIGCHLD, and Rust workers inherit their caller's mask.
         // Codex needs child-exit delivery during thread setup. Change only the child mask.
         platform::unblock_child_exit_signal(&mut command);
-        Self::from_child(command.spawn()?)
+        Self::from_tree(platform::ProcessTree::spawn(&mut command)?)
     }
 
     /// Takes ownership before inspecting pipes or starting readers, so setup errors reap the child.
-    fn from_child(child: Child) -> Result<Self, WorkbenchError> {
+    fn from_tree(tree: platform::ProcessTree) -> Result<Self, WorkbenchError> {
         let (sender, receiver) = mpsc::sync_channel(64);
         let mut process = Self {
-            child,
+            tree,
             input: None,
             receiver,
             reader: None,
@@ -72,18 +71,21 @@ impl ProviderProcess {
         };
         process.input = Some(
             process
-                .child
+                .tree
+                .child_mut()
                 .stdin
                 .take()
                 .ok_or_else(|| unavailable("Provider stdin unavailable."))?,
         );
         let output = process
-            .child
+            .tree
+            .child_mut()
             .stdout
             .take()
             .ok_or_else(|| unavailable("Provider stdout unavailable."))?;
         let mut stderr = process
-            .child
+            .tree
+            .child_mut()
             .stderr
             .take()
             .ok_or_else(|| unavailable("Provider stderr unavailable."))?;
@@ -149,18 +151,18 @@ impl ProviderProcess {
         }
         self.input.take();
         // A partially initialized owner can still hold stdin in Child itself.
-        self.child.stdin.take();
+        self.tree.child_mut().stdin.take();
         let deadline = Instant::now() + Duration::from_secs(2);
         while Instant::now() < deadline {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
+            if matches!(self.tree.child_mut().try_wait(), Ok(Some(_))) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        // The spawn created an exclusive group with the child's PID. No process ID supplied by
-        // provider output or user text is accepted here.
-        platform::kill_process_group(&self.child);
-        let _ = self.child.wait();
+        // Only the tree this spawn created is terminated. No process ID supplied by provider
+        // output or user text is accepted here.
+        self.tree.kill();
+        let _ = self.tree.child_mut().wait();
         // Drain the bounded reader queue while it observes EOF so a full queue cannot deadlock join.
         while self
             .reader
@@ -191,7 +193,7 @@ mod tests {
     use crate::platform::fixtures;
 
     /// Ensures a failed assertion still reaps only the child created by this test.
-    struct TestChild(i32);
+    struct TestChild(u32);
     impl Drop for TestChild {
         fn drop(&mut self) {
             fixtures::reap_child_group(self.0);
@@ -201,8 +203,7 @@ mod tests {
     #[test]
     fn pipe_setup_failure_terminates_and_reaps_the_owned_child() {
         for missing in ["stdin", "stdout", "stderr"] {
-            let mut command = Command::new("/bin/sleep");
-            platform::own_process_group(command.arg("60"));
+            let mut command = fixtures::sleep_command(60);
             command.stdin(if missing == "stdin" {
                 Stdio::null()
             } else {
@@ -218,10 +219,10 @@ mod tests {
             } else {
                 Stdio::piped()
             });
-            let child = command.spawn().unwrap();
-            let owned = TestChild(child.id() as i32);
+            let tree = platform::ProcessTree::spawn(&mut command).unwrap();
+            let owned = TestChild(tree.child().id());
 
-            let error = ProviderProcess::from_child(child).err().unwrap();
+            let error = ProviderProcess::from_tree(tree).err().unwrap();
 
             assert!(error.to_string().contains(missing), "{error}");
             assert!(fixtures::process_is_gone(owned.0));
@@ -232,10 +233,10 @@ mod tests {
 
     #[test]
     fn termination_drains_a_full_reader_queue_and_is_idempotent() {
-        let mut command = Command::new("/bin/sleep");
-        command.arg("60").stdin(Stdio::piped());
-        let mut child = platform::own_process_group(&mut command).spawn().unwrap();
-        let owned = TestChild(child.id() as i32);
+        let mut command = fixtures::sleep_command(60);
+        command.stdin(Stdio::piped());
+        let mut tree = platform::ProcessTree::spawn(&mut command).unwrap();
+        let owned = TestChild(tree.child().id());
         let (sender, receiver) = mpsc::sync_channel(1);
         sender.send(Err("queued frame".into())).unwrap();
         assert!(matches!(
@@ -247,8 +248,8 @@ mod tests {
             sender.send(Err("next frame".into())).unwrap();
         });
         let mut process = ProviderProcess {
-            input: child.stdin.take(),
-            child,
+            input: tree.child_mut().stdin.take(),
+            tree,
             receiver,
             reader: Some(reader),
             stderr_reader: None,
@@ -258,7 +259,7 @@ mod tests {
         let (finished, completion) = mpsc::sync_channel(1);
         let worker = std::thread::spawn(move || {
             process.terminate();
-            assert!(process.child.try_wait().unwrap().is_some());
+            assert!(process.tree.child_mut().try_wait().unwrap().is_some());
             assert!(process.reader.is_none());
             assert!(process.stderr_reader.is_none());
             process.terminate();

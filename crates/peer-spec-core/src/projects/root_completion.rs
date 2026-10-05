@@ -1,4 +1,5 @@
 //! Explicit location completion inspects one directory through the project's verified file authority.
+use crate::platform::OpenRefusal;
 use crate::{Cancellation, Workbench, WorkbenchError, files, project};
 use std::path::{Component, Path};
 
@@ -44,7 +45,13 @@ impl Workbench {
             }
             match files::open_child(&directory, &name, true) {
                 Ok(_) => matches.push(format!("{parent}{name}/")),
-                Err(error) if crate::platform::open_refusal(&error).is_some() => {}
+                Err(error)
+                    if matches!(
+                        crate::platform::open_refusal(&error),
+                        Some(
+                            OpenRefusal::Link | OpenRefusal::NotFound | OpenRefusal::NotADirectory
+                        )
+                    ) => {}
                 Err(error) => return Err(error.into()),
             }
         }

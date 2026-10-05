@@ -52,10 +52,10 @@ fn verify_contract(
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let mut child = platform::own_process_group(&mut command).spawn()?;
+        let mut tree = platform::ProcessTree::spawn(&mut command)?;
         let deadline = Instant::now() + Duration::from_secs(30);
         let status = loop {
-            match child.try_wait() {
+            match tree.child_mut().try_wait() {
                 Ok(Some(status)) => break Ok(status),
                 Ok(None) => {}
                 Err(error) => break Err(error.into()),
@@ -69,10 +69,10 @@ fn verify_contract(
             std::thread::sleep(Duration::from_millis(20));
         };
         if status.is_err() {
-            // The owned child and any wrapper descendants are in a separate group whose ID is
-            // the live child's PID. No parent process is targeted.
-            platform::kill_process_group(&child);
-            let _ = child.wait();
+            // The owned child and any wrapper descendants are in the tree this spawn created.
+            // No parent process is targeted.
+            tree.kill();
+            let _ = tree.child_mut().wait();
         }
         if !status?.success() {
             return Err(unavailable(

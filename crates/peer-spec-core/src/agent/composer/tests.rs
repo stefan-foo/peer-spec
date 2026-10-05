@@ -282,6 +282,7 @@ fn set_composer_preferences(fixture: &ProposalFixture, json: &str) {
         .unwrap();
 }
 
+#[cfg_attr(not(unix), ignore = "provider profile is macOS-only (T1.23)")]
 #[test]
 fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only() {
     let fixture = ProposalFixture::new();

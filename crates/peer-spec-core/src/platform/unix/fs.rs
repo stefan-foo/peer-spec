@@ -1,13 +1,20 @@
 //! Descriptor-relative entries of held directories: opens that refuse links, exclusive
-//! creation, removal, directory streams, open guards and symbolic links.
+//! creation, removal, directory streams, guarded opens, durability and symbolic links.
 use crate::platform::{AccessMode, OpenGuard, OpenRefusal};
-use std::ffi::{CStr, CString, OsString};
+use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+use std::time::SystemTime;
+
+/// A single-component name as the NUL-terminated string the `*at` calls take.
+pub(in crate::platform) fn c_name(name: &OsStr) -> io::Result<CString> {
+    CString::new(name.as_encoded_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Invalid file name"))
+}
 
 /// Opens a directory for reading without following a final symbolic link.
 pub(crate) fn open_directory(path: &Path) -> io::Result<File> {
@@ -15,6 +22,12 @@ pub(crate) fn open_directory(path: &Path) -> io::Result<File> {
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(path)
+}
+
+/// Opens the directory at `path` for reading, following links in every component. Used only for
+/// a parent the caller named itself, such as the data directory's parent.
+pub(crate) fn open_directory_following(path: &Path) -> io::Result<File> {
+    File::open(path)
 }
 
 /// Opens one named child of a held directory, read-only, without following a link and without
@@ -39,7 +52,8 @@ pub(crate) fn open_child(parent: &File, name: &str, directory: bool) -> io::Resu
 
 /// Removes one named entry of a held directory: a file, or an empty directory when `directory`.
 /// Never recursive; a non-empty directory or a changed entry type fails.
-pub(crate) fn remove_child(parent: &File, name: &CStr, directory: bool) -> io::Result<()> {
+pub(crate) fn remove_child(parent: &File, name: &OsStr, directory: bool) -> io::Result<()> {
+    let name = c_name(name)?;
     // SAFETY: the held parent descriptor anchors this single NUL-terminated name; unlinkat with
     // AT_REMOVEDIR removes only an empty directory.
     if unsafe {
@@ -58,9 +72,10 @@ pub(crate) fn remove_child(parent: &File, name: &CStr, directory: bool) -> io::R
 /// Creates one named directory in a held directory. Fails on any existing entry.
 pub(crate) fn create_child_directory(
     parent: &File,
-    name: &CStr,
+    name: &OsStr,
     mode: AccessMode,
 ) -> io::Result<()> {
+    let name = c_name(name)?;
     // SAFETY: the held parent descriptor anchors this single child; mkdirat fails on any collision.
     if unsafe { libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), mode.0 as libc::mode_t) } != 0 {
         return Err(io::Error::last_os_error());
@@ -72,9 +87,10 @@ pub(crate) fn create_child_directory(
 /// Refuses any existing entry, including a link.
 pub(crate) fn create_new_child_file(
     parent: &File,
-    name: &CStr,
+    name: &OsStr,
     mode: AccessMode,
 ) -> io::Result<File> {
+    let name = c_name(name)?;
     // SAFETY: the held parent descriptor and NUL-terminated name remain live. O_EXCL refuses
     // collisions; a successful descriptor has exactly one File owner.
     let fd = unsafe {
@@ -106,17 +122,20 @@ impl Drop for DirectoryEntries {
 
 /// Lists a held directory from its start, through a duplicate descriptor.
 pub(crate) fn read_directory(directory: &File) -> io::Result<DirectoryEntries> {
-    // SAFETY: fdopendir takes ownership only on success. The stream guard closes that duplicate.
+    // SAFETY: dup only duplicates the live descriptor `directory` owns; the duplicate is owned
+    // here until fdopendir takes it.
     let fd = unsafe { libc::dup(directory.as_raw_fd()) };
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: `fd` is a live descriptor owned here.
+    // SAFETY: `fd` is a live descriptor owned here; fdopendir takes ownership only on success.
     let pointer = unsafe { libc::fdopendir(fd) };
     if pointer.is_null() {
+        // Captured before close, which may overwrite errno.
+        let error = io::Error::last_os_error();
         // SAFETY: fdopendir failed, so `fd` is still owned here and closed once.
         unsafe { libc::close(fd) };
-        return Err(io::Error::last_os_error());
+        return Err(error);
     }
     let stream = DirectoryEntries(pointer);
     // SAFETY: the stream is live.
@@ -155,13 +174,35 @@ pub(crate) fn open_refusal(error: &io::Error) -> Option<OpenRefusal> {
     }
 }
 
-/// Applies `guard` to an open. It replaces any earlier guard on the same options.
-pub(crate) fn guard_open(options: &mut OpenOptions, guard: OpenGuard) -> &mut OpenOptions {
-    options.custom_flags(match guard {
-        OpenGuard::NoFollow => libc::O_NOFOLLOW | libc::O_CLOEXEC,
-        OpenGuard::NoFollowNonBlocking => libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
-        OpenGuard::NonBlocking => libc::O_NONBLOCK,
-    })
+/// Opens `path` with `options` under `guard`, which replaces any earlier custom flags on the
+/// options. A refused link fails with [`OpenRefusal::Link`] (`ELOOP`).
+pub(crate) fn open_guarded(
+    options: &mut OpenOptions,
+    path: &Path,
+    guard: OpenGuard,
+) -> io::Result<File> {
+    options
+        .custom_flags(match guard {
+            OpenGuard::NoFollowNonBlocking => libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            OpenGuard::NonBlocking => libc::O_NONBLOCK,
+        })
+        .open(path)
+}
+
+/// Makes a held directory's entries durable (`fsync` on the directory; `F_FULLFSYNC` on Apple).
+pub(crate) fn sync_directory(directory: &File) -> io::Result<()> {
+    directory.sync_all()
+}
+
+/// Opens the directory at `path` and makes its entries durable, as [`sync_directory`].
+pub(crate) fn sync_directory_path(path: &Path) -> io::Result<()> {
+    File::open(path)?.sync_all()
+}
+
+/// Sets the modification time of the file at `path`, following links. Needs ownership, not
+/// write access, so a read-only file works too.
+pub(crate) fn set_modified_time(path: &Path, time: SystemTime) -> io::Result<()> {
+    File::open(path)?.set_modified(time)
 }
 
 /// Creates a symbolic link at `link` that points to `target`.

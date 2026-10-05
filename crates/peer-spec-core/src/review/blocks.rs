@@ -99,6 +99,7 @@ mod tests {
         )
     }
 
+    #[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
     #[test]
     fn accepts_only_selected_block_then_remaining_files_across_restart() {
         let fixture = ProposalFixture::new();
@@ -166,6 +167,7 @@ mod tests {
         );
     }
 
+    #[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
     #[test]
     fn rejects_remaining_changes_without_reversing_accepted_blocks() {
         let fixture = ProposalFixture::new();
@@ -199,6 +201,7 @@ mod tests {
         );
     }
 
+    #[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
     #[test]
     fn partial_decision_requires_exact_preview_and_valid_block() {
         let fixture = ProposalFixture::new();
@@ -230,6 +233,7 @@ mod tests {
         );
     }
 
+    #[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
     #[test]
     fn partial_application_recovers_remaining_work_after_finalization_failure() {
         let fixture = ProposalFixture::new();

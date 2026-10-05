@@ -56,7 +56,7 @@ fn reopening_a_moved_project_repairs_locators_without_transferring_identity() {
     let project_id = first.project_id;
     let specification_id = first.catalog.projects[0].specifications[0].id.clone();
 
-    std::os::unix::fs::symlink(&original_project, &alias).unwrap();
+    symlink(&original_project, &alias);
     let through_alias = app.add_project(text(&alias), "Alias label").unwrap();
     let aliased_project = through_alias
         .catalog
@@ -128,4 +128,17 @@ fn reopening_a_moved_project_repairs_locators_without_transferring_identity() {
         std::fs::read(original_project.join("specs/Replacement/README.md")).unwrap(),
         replacement_source
     );
+}
+
+/// Creates a symbolic link at `link` to `target` (a directory link on Windows when the target
+/// is a directory; Windows needs Developer Mode or the symbolic-link privilege).
+fn symlink(target: impl AsRef<std::path::Path>, link: impl AsRef<std::path::Path>) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    if target.as_ref().is_dir() {
+        std::os::windows::fs::symlink_dir(target, link).unwrap();
+    } else {
+        std::os::windows::fs::symlink_file(target, link).unwrap();
+    }
 }

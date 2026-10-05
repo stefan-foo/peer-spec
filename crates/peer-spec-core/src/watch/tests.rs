@@ -183,6 +183,7 @@ fn affected(owners: &[ResolvedOwner], path: &str) -> Vec<WatchOwner> {
 
 /// An event affects an owner when it equals a source, lies under one or contains one; a sibling
 /// whose name merely starts with the source's name does not.
+#[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
 #[test]
 fn events_match_sources_by_path_components() {
     let catalog = CatalogSnapshot {
@@ -230,6 +231,7 @@ fn events_match_sources_by_path_components() {
     );
 }
 
+#[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
 #[test]
 fn the_fence_changes_with_the_watched_sources_only() {
     let fence_of = |catalog: &CatalogSnapshot, id: &str| {
@@ -255,6 +257,7 @@ fn the_fence_changes_with_the_watched_sources_only() {
     assert_eq!(fence_of(&CatalogSnapshot::default(), "p"), None);
 }
 
+#[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
 #[test]
 fn relative_or_unsupported_event_paths_are_not_absolute() {
     assert_eq!(normalized("relative/path"), None);

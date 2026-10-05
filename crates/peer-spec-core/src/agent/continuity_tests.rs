@@ -1,7 +1,6 @@
 //! Exercises production setup against disposable JSONL processes; model output is not simulated as live acceptance.
 use super::*;
 use crate::review::test_support::ProposalFixture;
-use std::os::unix::fs::PermissionsExt;
 
 /// Each spawn is a distinct process; the script records RPCs and echoes the requested execution boundary.
 struct Provider {
@@ -45,7 +44,7 @@ for line in sys.stdin:
     print(json.dumps({'id':request['id'], 'result':result}), flush=True)
 "#.replace("MODE", &serde_json::to_string(mode).unwrap()).replace("LOG", &serde_json::to_string(&log).unwrap());
         std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        crate::platform::fixtures::make_executable(&path);
         Self { path, log }
     }
     fn spawn(&self, capture: &Capture) -> Transport {
@@ -135,6 +134,7 @@ fn establish(
     )
 }
 
+#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn persistent_thread_resumes_after_reopen_with_only_new_content_and_immutable_audit() {
     let fixture = ProposalFixture::new();
@@ -180,6 +180,7 @@ fn persistent_thread_resumes_after_reopen_with_only_new_content_and_immutable_au
     assert_eq!(calls.matches("thread/resume").count(), 1);
 }
 
+#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn persistent_context_resumes_after_run_working_files_are_cleared() {
     let fixture = ProposalFixture::new();
@@ -210,6 +211,7 @@ fn persistent_context_resumes_after_run_working_files_are_cleared() {
     assert_eq!(app.list_messages(&run.conversation_id, 0).unwrap().len(), 2);
 }
 
+#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn provider_name_replaces_only_the_initial_fallback_title() {
     let fixture = ProposalFixture::new();
@@ -275,6 +277,7 @@ fn provider_name_replaces_only_the_initial_fallback_title() {
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn rejected_resume_and_changed_thread_boundary_never_fall_back_to_start() {
     for mode in ["reject", "wrong-id", "write", "wrong-cwd"] {
@@ -337,6 +340,7 @@ fn unverified_provider_ids_and_uncertain_starts_require_a_new_context() {
     assert!(continuity::load(db, &run).is_err());
 }
 
+#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not() {
     let fixture = ProposalFixture::new();
@@ -442,6 +446,7 @@ fn stopped_during_thread_setup(
 
 /// SCN-170 (C-09): a stop during `thread/start` or `thread/resume` clears the continuity fence,
 /// so the next turn in the discussion continues its context instead of requiring a new one.
+#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn stop_during_thread_setup_lets_the_next_turn_continue_the_context() {
     let fixture = ProposalFixture::new();

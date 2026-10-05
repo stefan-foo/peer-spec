@@ -39,6 +39,7 @@ fn assert_clean(fixture: &Fixture) {
     assert_eq!(settled, 1);
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn accepted_stages_are_private_and_reclaimed_without_removing_history_or_unowned_files() {
     let fixture = Fixture::new();
@@ -88,6 +89,7 @@ fn accepted_stages_are_private_and_reclaimed_without_removing_history_or_unowned
     assert_clean(&fixture);
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn changed_staging_is_retained_and_cleanup_retries_without_touching_newer_source() {
     let fixture = Fixture::new();
@@ -162,6 +164,7 @@ fn changed_staging_is_retained_and_cleanup_retries_without_touching_newer_source
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn cleanup_resumes_after_its_settled_receipt_fails() {
     let fixture = Fixture::new();
@@ -264,6 +267,7 @@ fn interrupted_preparation_reclaims_verified_unused_stages_after_restart() {
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn replaced_staging_identity_symlinks_and_unknown_contents_are_never_deleted() {
     for replacement in ["identity", "symlink", "extra"] {

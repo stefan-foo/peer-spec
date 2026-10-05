@@ -31,7 +31,8 @@ class BoundaryTests(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
 
     def run_check(self, allowlist=None):
-        return boundary.check(self.core, allowlist or {})
+        violations, used, _gates = boundary.check(self.core, allowlist or {})
+        return violations, used
 
     def assertFlagged(self, source: str, relative: str = "src/lib.rs") -> None:
         self.write(relative, source)
@@ -42,6 +43,22 @@ class BoundaryTests(unittest.TestCase):
         self.write(relative, source)
         violations, _ = self.run_check()
         self.assertEqual([], violations, f"unexpected violation for:\n{source}")
+
+    def test_unix_only_test_gate_above_test_is_counted_not_flagged(self) -> None:
+        self.write(
+            "src/lib.rs",
+            '#[cfg_attr(not(unix), ignore = "needs the fake provider (T1.18)")]\n'
+            "#[test]\nfn a() {}\n"
+            "#[cfg(unix)] // Unix-only: Windows has no signal masks.\n#[test]\nfn b() {}\n",
+        )
+        violations, _used, gates = boundary.check(self.core, {})
+        self.assertEqual([], violations)
+        self.assertEqual(2, gates)
+
+    def test_gate_without_reason_or_not_above_test_is_flagged(self) -> None:
+        self.assertFlagged('#[cfg_attr(not(unix), ignore = "short")]\n#[test]\nfn a() {}\n')
+        self.assertFlagged("#[cfg(unix)]\n#[test]\nfn a() {}\n")
+        self.assertFlagged('#[cfg_attr(not(unix), ignore = "a reason long enough")]\nfn a() {}\n')
 
     def test_grouped_multi_line_import(self) -> None:
         self.assertFlagged(

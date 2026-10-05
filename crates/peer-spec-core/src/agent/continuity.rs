@@ -279,11 +279,11 @@ fn instruction_digests<'a>(
         }
         // A replaced instruction source must not block setup by becoming a FIFO or device.
         use crate::platform::{self, OpenGuard};
-        let file = platform::guard_open(
+        let file = platform::open_guarded(
             std::fs::OpenOptions::new().read(true),
+            Path::new(path),
             OpenGuard::NonBlocking,
-        )
-        .open(path)?;
+        )?;
         if !file.metadata()?.is_file() || result.contains_key(path) {
             return Err(refused());
         }

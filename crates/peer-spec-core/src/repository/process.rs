@@ -5,21 +5,20 @@ use crate::{Cancellation, GitFailureKind, WorkbenchError, platform};
 use std::{
     io::Read,
     path::Path,
-    process::{Child, Command, ExitStatus, Stdio},
+    process::{Command, ExitStatus, Stdio},
     time::{Duration, Instant},
 };
 
 const OUTPUT_LIMIT: u64 = 4 * 1024 * 1024;
 const TIME_LIMIT: Duration = Duration::from_secs(30);
 
-/// Owns the process group until output is collected. Drop terminates surviving children and reaps Git.
-struct GitChild(Child);
+/// Owns Git's process tree until output is collected. Drop terminates surviving children and reaps Git.
+struct GitChild(platform::ProcessTree);
 impl Drop for GitChild {
     fn drop(&mut self) {
-        // Command creates a new process group with this child's PID; only that group is
-        // signalled. wait reaps our direct child.
-        platform::kill_process_group(&self.0);
-        let _ = self.0.wait();
+        // Only the tree this spawn created is terminated; wait reaps our direct child.
+        self.0.kill();
+        let _ = self.0.child_mut().wait();
     }
 }
 
@@ -174,7 +173,6 @@ fn execute(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    platform::own_process_group(&mut command);
     // Ambient Git overrides must not redirect a command away from the verified repository.
     for (key, _) in std::env::vars_os() {
         if key.as_encoded_bytes().starts_with(b"GIT_") {
@@ -187,17 +185,18 @@ fn execute(
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("LC_ALL", "C");
     let mut child = GitChild(
-        command
-            .spawn()
+        platform::ProcessTree::spawn(&mut command)
             .map_err(|e| WorkbenchError::Unavailable(format!("Could not start local Git. {e}")))?,
     );
     let stdout = child
         .0
+        .child_mut()
         .stdout
         .take()
         .ok_or_else(|| WorkbenchError::Unavailable("Git stdout is unavailable.".into()))?;
     let stderr = child
         .0
+        .child_mut()
         .stderr
         .take()
         .ok_or_else(|| WorkbenchError::Unavailable("Git stderr is unavailable.".into()))?;
@@ -232,7 +231,7 @@ fn execute(
                 }
             });
         }
-        if let Some(status) = child.0.try_wait()? {
+        if let Some(status) = child.0.child_mut().try_wait()? {
             break status;
         }
         std::thread::sleep(Duration::from_millis(10));
