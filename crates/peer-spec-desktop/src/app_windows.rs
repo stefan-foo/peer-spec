@@ -5,6 +5,13 @@
 //!
 //! Application windows show the packaged interface only: navigation away from the application
 //! origin is cancelled and pop-up windows are denied, because CEF otherwise allows both.
+//!
+//! Window chrome (D36, `desktop/DESIGN.md`): the interface draws one unified title-bar toolbar.
+//! On Windows the window has no system decorations and the interface draws the caption buttons
+//! (`capabilities/window-chrome-windows.json` grants exactly the window commands they need); on
+//! macOS the title bar is transparent over the interface and the traffic lights stay native
+//! (`window-chrome-macos.json`); Linux keeps the desktop environment's decorations. The interface
+//! mirrors this choice in `desktop/src/app/windowChrome.ts`.
 
 use tauri::webview::NewWindowResponse;
 use tauri::{App, Url, WebviewUrl, WebviewWindowBuilder};
@@ -17,14 +24,41 @@ pub(crate) fn create_main(app: &App) -> tauri::Result<()> {
     let development_server = tauri::is_dev()
         .then(|| app.config().build.dev_url.clone())
         .flatten();
-    WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
+    let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("Peer Spec")
         .inner_size(1200.0, 800.0)
         .min_inner_size(720.0, 480.0)
         .on_navigation(move |url| is_application_origin(url, development_server.as_ref()))
-        .on_new_window(|_, _| NewWindowResponse::Deny)
-        .build()?;
+        .on_new_window(|_, _| NewWindowResponse::Deny);
+    with_application_chrome(builder).build()?;
     Ok(())
+}
+
+/// Windows: no system title bar; the interface draws the toolbar and caption buttons, and the
+/// shadow keeps the system border, rounded corners and resize edges of Windows 11.
+#[cfg(target_os = "windows")]
+fn with_application_chrome<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
+    builder: WebviewWindowBuilder<'a, R, M>,
+) -> WebviewWindowBuilder<'a, R, M> {
+    builder.decorations(false).shadow(true)
+}
+
+/// macOS: a transparent title bar over the interface's toolbar, with the native traffic lights.
+#[cfg(target_os = "macos")]
+fn with_application_chrome<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
+    builder: WebviewWindowBuilder<'a, R, M>,
+) -> WebviewWindowBuilder<'a, R, M> {
+    builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+}
+
+/// Linux: the desktop environment's own decorations.
+#[cfg(target_os = "linux")]
+fn with_application_chrome<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
+    builder: WebviewWindowBuilder<'a, R, M>,
+) -> WebviewWindowBuilder<'a, R, M> {
+    builder
 }
 
 /// Whether `url` is served by the application: Tauri's packaged-asset origin (`tauri://localhost`,
@@ -44,6 +78,58 @@ mod tests {
 
     fn url(text: &str) -> Url {
         Url::parse(text).expect("test URL is valid")
+    }
+
+    /// The permissions a capability file grants and the windows it names.
+    fn capability(json: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
+        let capability: serde_json::Value =
+            serde_json::from_str(json).expect("the capability is JSON");
+        let strings = |key: &str| -> Vec<String> {
+            capability[key]
+                .as_array()
+                .unwrap_or_else(|| panic!("the capability lists {key}"))
+                .iter()
+                .map(|value| value.as_str().expect("a string").to_owned())
+                .collect()
+        };
+        (
+            strings("permissions"),
+            strings("windows"),
+            strings("platforms"),
+        )
+    }
+
+    /// The drawn title bar gets exactly the window commands it uses, on its own platform and for
+    /// the main window only; every other window command stays denied.
+    #[test]
+    fn window_chrome_capabilities_grant_only_the_title_bar_commands() {
+        let (windows_permissions, windows_windows, windows_platforms) =
+            capability(include_str!("../capabilities/window-chrome-windows.json"));
+        assert_eq!(
+            windows_permissions,
+            [
+                "core:window:allow-start-dragging",
+                "core:window:allow-internal-toggle-maximize",
+                "core:window:allow-minimize",
+                "core:window:allow-toggle-maximize",
+                "core:window:allow-is-maximized",
+                "core:window:allow-close",
+            ]
+        );
+        assert_eq!(windows_windows, [MAIN]);
+        assert_eq!(windows_platforms, ["windows"]);
+
+        let (macos_permissions, macos_windows, macos_platforms) =
+            capability(include_str!("../capabilities/window-chrome-macos.json"));
+        assert_eq!(
+            macos_permissions,
+            [
+                "core:window:allow-start-dragging",
+                "core:window:allow-internal-toggle-maximize",
+            ]
+        );
+        assert_eq!(macos_windows, [MAIN]);
+        assert_eq!(macos_platforms, ["macOS"]);
     }
 
     #[test]

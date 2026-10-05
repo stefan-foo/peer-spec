@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "window-chrome-macos",
+  "description": "Drag regions of the toolbar the interface draws under the transparent macOS title bar (app_windows.rs, D36); the traffic lights stay native. Window commands only.",
+  "platforms": ["macOS"],
+  "windows": ["main"],
+  "local": true,
+  "permissions": ["core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize"]
+}

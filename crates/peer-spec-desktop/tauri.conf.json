@@ -38,7 +38,9 @@
         "form-action": "'none'"
       },
       "capabilities": [
-        "application"
+        "application",
+        "window-chrome-windows",
+        "window-chrome-macos"
       ]
     }
   },
