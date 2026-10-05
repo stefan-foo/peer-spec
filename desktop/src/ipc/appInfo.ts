@@ -10,6 +10,14 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 export interface AppInfo {
   version: string;
   interface: string;
+  web_engine: WebEngineInfo;
+}
+
+/** The web engine and its pinned version (D31); `version` is null for the system WebKit. */
+export interface WebEngineInfo {
+  name: string;
+  version: string | null;
+  cef_version: string | null;
 }
 
 /** `peer_spec_core::WorkbenchFailure`: presentation is selected by `code`. */

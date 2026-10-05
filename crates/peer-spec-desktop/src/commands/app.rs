@@ -6,6 +6,7 @@ use tauri::State;
 
 use crate::INTERFACE_NAME;
 use crate::state::LaunchedWorkbench;
+use crate::web_engine::{self, WebEngineInfo};
 
 /// What the interface shows about the running application.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -14,6 +15,8 @@ pub struct AppInfo {
     pub version: String,
     /// [`INTERFACE_NAME`], as recorded in the data-directory holder.
     pub interface: String,
+    /// The web engine and its pinned version, for About and diagnostics (D31).
+    pub web_engine: WebEngineInfo,
 }
 
 /// Returns the application version and interface name once the workbench is open, or the
@@ -24,5 +27,6 @@ pub async fn app_info(launched: State<'_, LaunchedWorkbench>) -> Result<AppInfo,
     Ok(AppInfo {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         interface: INTERFACE_NAME.to_owned(),
+        web_engine: web_engine::info(),
     })
 }

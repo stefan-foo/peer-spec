@@ -15,12 +15,27 @@ fn main() {
     )
     .expect("the Tauri build configuration is valid");
 
+    refuse_development_release();
+
     let target_os = env::var("CARGO_CFG_TARGET_OS").expect("Cargo sets CARGO_CFG_TARGET_OS");
     if (target_os == "windows" || target_os == "linux")
         && let Err(refusal) = check_cef_distribution()
     {
         panic!("{refusal}");
     }
+}
+
+/// Tauri decides "development" by the `tauri/custom-protocol` feature, not by the Cargo profile
+/// (its build script reports `dev = !custom-protocol` as `DEP_TAURI_DEV`). Without the feature the
+/// window loads `devUrl` under `devCsp`, so a release build must carry it.
+fn refuse_development_release() {
+    println!("cargo::rerun-if-env-changed=DEP_TAURI_DEV");
+    let release = env::var("PROFILE").is_ok_and(|profile| profile == "release");
+    let development = env::var("DEP_TAURI_DEV").is_ok_and(|dev| dev == "true");
+    assert!(
+        !(release && development),
+        "a release build must enable the `tauri/custom-protocol` feature (for example          `cargo build --release --features tauri/custom-protocol`); without it the application          loads the development server and the development CSP"
+    );
 }
 
 /// The record of the pinned CEF binary distribution (D29).
@@ -45,6 +60,15 @@ fn check_cef_distribution() -> Result<(), String> {
     println!("cargo::rerun-if-env-changed=CEF_PATH");
 
     let record = read_json(&record_path)?;
+    // The pinned versions the About screen and diagnostics show (D31).
+    println!(
+        "cargo::rustc-env=PEERSPEC_CEF_VERSION={}",
+        text(&record, "cef_version", &record_path)?
+    );
+    println!(
+        "cargo::rustc-env=PEERSPEC_CHROMIUM_VERSION={}",
+        text(&record, "chromium_version", &record_path)?
+    );
     let target = env::var("TARGET").map_err(|e| e.to_string())?;
     let archive = &record["archives"][&target];
     let directory = text(archive, "directory", &record_path)?;
@@ -138,8 +162,14 @@ fn list_files(root: &Path, directory: &Path, files: &mut Vec<(String, u64)>) -> 
         let entry =
             entry.map_err(|error| format!("cannot list {}: {error}", directory.display()))?;
         let path = entry.path();
-        let metadata = fs::metadata(&path)
+        let metadata = fs::symlink_metadata(&path)
             .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        if metadata.is_symlink() {
+            return Err(format!(
+                "{} is a symbolic link; a prepared CEF directory holds none. {PREPARE_HINT}",
+                path.display()
+            ));
+        }
         if metadata.is_dir() {
             list_files(root, &path, files)?;
         } else {
