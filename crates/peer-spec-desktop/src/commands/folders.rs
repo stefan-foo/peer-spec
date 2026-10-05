@@ -20,13 +20,15 @@ pub struct ChosenFolder {
 }
 
 /// Shows the native folder dialog, attached to the calling window, and returns the chosen folder,
-/// or `None` when the user cancelled. Reads nothing in the folder.
+/// or `None` when the user cancelled. `title` names the dialog (default: choosing a project
+/// folder). Reads nothing in the folder.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn choose_project_folder<R: Runtime>(
     window: WebviewWindow<R>,
+    title: Option<String>,
 ) -> Result<Option<ChosenFolder>, WorkbenchFailure> {
     let chosen = rfd::AsyncFileDialog::new()
-        .set_title("Choose a project folder")
+        .set_title(title.as_deref().unwrap_or("Choose a project folder"))
         .set_parent(&window)
         .pick_folder()
         .await;

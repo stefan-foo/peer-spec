@@ -129,6 +129,7 @@ pub struct OutlineEntry {
 
 /// A creation preview names every new directory before the explicit create command.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CreationPlan {
     pub plan_id: String,
     pub destination: String,

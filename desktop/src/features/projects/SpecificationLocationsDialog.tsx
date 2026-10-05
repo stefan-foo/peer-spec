@@ -1,0 +1,283 @@
+import { useId, useRef, useState } from "react";
+
+import { Button, Icon, IconButton, InfoButton, InlineNotice } from "../../components";
+import type { ProjectRow } from "../../generated/bindings";
+import { describeFailure, failureCode } from "../../ipc/host";
+import {
+  cancelOperation,
+  completeProjectLocation,
+  newOperationId,
+  setProjectRoots,
+} from "../../ipc/projects";
+import { completionFor } from "./locationCompletion";
+import { ModalDialog } from "./ModalDialog";
+
+interface SpecificationLocationsDialogProps {
+  project: ProjectRow;
+  onSaved: () => void;
+  /** Called after a cancelled save too: the core may have saved the locations before it stopped. */
+  onCatalogMayHaveChanged: () => void;
+  onClose: () => void;
+}
+
+interface LocationFieldProps {
+  projectId: string;
+  value: string;
+  label: string;
+  disabled: boolean;
+  autoFocus: boolean;
+  onChange: (value: string) => void;
+  onFailure: (message: string | null) => void;
+}
+
+/**
+ * A project-relative folder field. Tab asks the core to complete the typed folder: one match
+ * completes it, several complete their shared prefix and then open as choices (arrows and Return
+ * choose, Escape dismisses). Shift+Tab moves back as usual.
+ */
+function LocationField({
+  projectId,
+  value,
+  label,
+  disabled,
+  autoFocus,
+  onChange,
+  onFailure,
+}: LocationFieldProps) {
+  const listId = useId();
+  const [choices, setChoices] = useState<readonly string[]>([]);
+  const [highlighted, setHighlighted] = useState(0);
+
+  const choose = (choice: string) => {
+    setChoices([]);
+    onChange(choice);
+  };
+
+  const complete = () => {
+    onFailure(null);
+    completeProjectLocation(projectId, value).then(
+      (candidates) => {
+        const outcome = completionFor(value, candidates);
+        if (outcome.kind === "complete") {
+          onChange(outcome.value);
+        } else if (outcome.kind === "choose") {
+          setChoices(outcome.choices);
+          setHighlighted(0);
+        }
+      },
+      (error: unknown) => {
+        onFailure(describeFailure(error));
+      },
+    );
+  };
+
+  return (
+    <span className="location-field">
+      <input
+        type="text"
+        value={value}
+        aria-label={label}
+        placeholder="Relative location"
+        spellCheck={false}
+        disabled={disabled}
+        autoFocus={autoFocus}
+        role="combobox"
+        aria-expanded={choices.length > 0}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        onChange={(event) => {
+          setChoices([]);
+          onChange(event.target.value);
+        }}
+        onBlur={() => {
+          setChoices([]);
+        }}
+        onKeyDown={(event) => {
+          const open = choices.length > 0;
+          if (event.key === "Tab" && !event.shiftKey && value.trim() !== "") {
+            event.preventDefault();
+            if (open) {
+              const choice = choices[highlighted];
+              if (choice !== undefined) {
+                choose(choice);
+              }
+            } else {
+              complete();
+            }
+          } else if (open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+            event.preventDefault();
+            const step = event.key === "ArrowDown" ? 1 : -1;
+            setHighlighted((highlighted + step + choices.length) % choices.length);
+          } else if (open && event.key === "Enter") {
+            // Choosing must not submit the dialog.
+            event.preventDefault();
+            event.stopPropagation();
+            const choice = choices[highlighted];
+            if (choice !== undefined) {
+              choose(choice);
+            }
+          } else if (open && event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            setChoices([]);
+          }
+        }}
+      />
+      {choices.length > 0 && (
+        <ul id={listId} role="listbox" className="location-choices" aria-label="Matching folders">
+          {choices.map((choice, index) => (
+            <li
+              key={choice}
+              role="option"
+              aria-selected={index === highlighted}
+              data-highlighted={index === highlighted}
+              onMouseDown={(event) => {
+                // Keep focus in the field so its blur does not close the list first.
+                event.preventDefault();
+                choose(choice);
+              }}
+            >
+              {choice}
+            </li>
+          ))}
+        </ul>
+      )}
+    </span>
+  );
+}
+
+/**
+ * Specification locations (the native sheet): the project-relative folders the core searches for
+ * specifications. Save hands the whole list to the core, which validates it, saves it and scans
+ * the locations; an empty list turns automatic discovery off. While saving, Cancel stops the
+ * scan and keeps the draft.
+ */
+export function SpecificationLocationsDialog({
+  project,
+  onSaved,
+  onCatalogMayHaveChanged,
+  onClose,
+}: SpecificationLocationsDialogProps) {
+  // Rows keep a key of their own so editing or removing one never moves another's field state.
+  const nextKey = useRef(project.roots.length);
+  const [rows, setRows] = useState(() => project.roots.map((value, key) => ({ key, value })));
+  const [failure, setFailure] = useState<string | null>(null);
+  const [operationId, setOperationId] = useState<string | null>(null);
+  const saving = operationId !== null;
+  const valid = rows.every((row) => row.value.trim() !== "");
+
+  const save = async () => {
+    if (!valid || saving) {
+      return;
+    }
+    const id = newOperationId();
+    setOperationId(id);
+    setFailure(null);
+    try {
+      await setProjectRoots(
+        id,
+        project.id,
+        rows.map((row) => row.value),
+      );
+      onSaved();
+    } catch (error: unknown) {
+      onCatalogMayHaveChanged();
+      if (failureCode(error) !== "cancelled") {
+        setFailure(describeFailure(error));
+      }
+    } finally {
+      setOperationId(null);
+    }
+  };
+
+  const cancel = () => {
+    if (operationId === null) {
+      onClose();
+      return;
+    }
+    cancelOperation(operationId).catch((error: unknown) => {
+      setFailure(`The scan could not be cancelled: ${describeFailure(error)}`);
+    });
+  };
+
+  return (
+    <ModalDialog
+      title="Specification locations"
+      onCancel={cancel}
+      busy={saving}
+      className="add-project-dialog"
+    >
+      <form
+        className="dialog-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
+        <div className="dialog-subtitle">
+          <span className="dialog-subtitle-text">{project.label}</span>
+          <InfoButton
+            title="About specification locations"
+            details="Peer Spec searches these folders, relative to the project folder, for specifications. Press Tab to complete a folder name, then Tab again to continue into it. With several matches, use the arrow keys and Return to choose, or Escape to dismiss. Existing catalog entries remain visible if a scan fails. Without any location, automatic discovery is off."
+          />
+        </div>
+        <ul className="location-list" aria-label="Specification locations">
+          {rows.map((row, index) => (
+            <li key={row.key} className="location-row">
+              <LocationField
+                projectId={project.id}
+                value={row.value}
+                label={`Location ${String(index + 1)}`}
+                disabled={saving}
+                autoFocus={row.value === ""}
+                onChange={(value) => {
+                  setRows((current) =>
+                    current.map((existing) => (existing.key === row.key ? { ...existing, value } : existing)),
+                  );
+                }}
+                onFailure={setFailure}
+              />
+              <IconButton
+                variant="bordered"
+                size="small"
+                label={row.value === "" ? "Remove location" : `Remove ${row.value}`}
+                icon={<Icon name="remove" size={12} />}
+                disabled={saving}
+                onClick={() => {
+                  setRows((current) => current.filter((existing) => existing.key !== row.key));
+                }}
+              />
+            </li>
+          ))}
+          {rows.length === 0 && (
+            <li className="location-empty">Automatic discovery is off. Add a location to turn it on.</li>
+          )}
+        </ul>
+        <div>
+          <Button
+            size="small"
+            disabled={saving}
+            onClick={() => {
+              const key = nextKey.current++;
+              setRows((current) => [...current, { key, value: "" }]);
+            }}
+          >
+            <Icon name="add" size={12} /> Add location
+          </Button>
+        </div>
+        {failure !== null && <InlineNotice>{failure}</InlineNotice>}
+        <div className="dialog-actions">
+          {saving && (
+            <span className="dialog-status" role="status">
+              Scanning locations…
+            </span>
+          )}
+          <Button onClick={cancel}>Cancel</Button>
+          <Button variant="prominent" disabled={saving || !valid} onClick={() => void save()}>
+            Save
+          </Button>
+        </div>
+      </form>
+    </ModalDialog>
+  );
+}
