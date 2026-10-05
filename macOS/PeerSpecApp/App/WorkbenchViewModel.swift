@@ -589,6 +589,8 @@ final class WorkbenchViewModel: ObservableObject {
             await reloadCatalog()
             await refreshRegisteredProjects()
             await refreshStandaloneSpecifications()
+            try Task.checkCancellation()
+            try await startedWorkbench.startEditingQueues()
         } catch let error where Self.isCancellation(error) {
             return
         } catch {

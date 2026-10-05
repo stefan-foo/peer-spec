@@ -197,3 +197,7 @@ Scenarios marked *moved* were defined in SPEC-004 and keep their IDs. Text revis
 ## Findings disposition
 
 The [design](design.md) lists, per increment, the analysis findings and review items it closes.
+
+### Authorized native integration clarification — 2026-10-06
+
+SPEC-004's originating-session and startup Activity behavior, included in the user's local branch and explicitly authorized for integration, supersedes SCN-248's retained startup pause. Retained eligible queues start only after explicit application setup; existing error and ownership holds remain. F2 and SCN-247 continue to refuse schemas below the common baseline (11) unmodified. Baseline schema 11 upgrades transactionally to 12 to add the nullable session Stop/Continue deadline; rollback preserves its version and existing records on failure. Schema 12 opens directly; versions above 12 refuse unmodified. See the integration decisions in design.md and the focused migration and scheduling tests.

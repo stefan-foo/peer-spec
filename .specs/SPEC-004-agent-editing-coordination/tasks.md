@@ -10,7 +10,7 @@
 ## Task 1: Durable per-specification ordering and source settlement
 
 - [x] Complete
-- Objective: independent specification queues retain submitted intent, capture fresh source only at eligible dispatch and survive restart paused.
+- Objective: independent specification queues retain submitted intent, capture fresh source only at eligible dispatch and resume eligible retained work automatically on launch.
 - Affected areas: `crates/peer-spec-core/src/agent/scheduling/{types,state,commands,dispatch}.rs`, `agent.rs`, `storage.rs`, `lib.rs`, `conversations/deletion.rs` — admission, schema 10, mode generations, ownership, source settlement and lifecycle.
 - Implementation: persist selected/effective modes, frozen input and bounded enqueue receipts; enforce four shared provider slots, fair eligible heads, OS leases, same-spec prerequisites and expected versions; preserve original instructions on revision; hold review/partial/recovery states and explicitly pause/resume failures; preserve existing admissions/source journals during migration.
 - Traceability: Requirements 1–3, 8; Design Decisions 1 and Data, State, and Lifecycle 1–5, 8.
@@ -90,3 +90,26 @@ Direct Single worker Send replaces preparation/review/send controls. Selected-mo
 - [x] Run focused/core/FFI/native checks, regenerate the matched release app and inspect actual affected UI.
 
 Traceability: Requirements 1–5 and 9 plus the session queue acceptance; Design Waiting session context and observation. Evidence and compatibility details are recorded in [revisions.md](revisions.md) and the [session queue and Send report](evidence/reports/session-queue-send.md), including unverified visual states and optional provider/performance checks.
+
+## Authorized originating-session controls — 2026-10-05
+
+- [x] Guard Sequential same-chat Ask admission; selection retains the job, Ask shows a pre-send notice and Agent hides it. Confirm dequeue on Ask Send, retain drafts on Cancel and reject dispatch races.
+- [x] Route the originating composer Stop to its queue-owned run and persist a five-second Continue window; skip only confirmed cancellation and preserve prerequisites, source settlement and error holds.
+- [x] Continue through a new immutable admission at the retained queue position; expose matched native controls and regenerate FFI.
+- [x] Complete focused queue/native checks and inspect the rebuilt app; record actual evidence and limitations in [session controls evidence](evidence/reports/session-controls.md).
+
+Traceability: Session mode exclusion and Stop acceptance; Design Originating session controls.
+
+## Authorized cancellation advancement — 2026-10-05
+
+- [x] Wake later work on waiting cancellation and release confirmed ordinary cancellation without a failure pause; retain history and unmet prerequisites.
+- [x] Repair cancellation-only legacy automatic pauses after ownership/source checks; preserve error holds and other blockers.
+- [x] Remove cancellation from native blocking warnings; retain failure/rejection decisions.
+- [x] Run 44 scheduling checks, focused native Activity checks, rebuild/sign and inspect actual affected UI. Evidence: [session controls report](evidence/reports/session-controls.md).
+
+## Authorized active Activity startup — 2026-10-05
+
+- [x] Clear legacy manual/startup/shutdown pause state on launch and activate eligible retained submissions after application setup; preserve error holds, ownership, review, source recovery and uncertain-delivery fences.
+- [x] Remove manual Pause from the native/core/FFI contract; retain explicit error recovery and regenerate matched bindings. Keep native observation alive through queue/provider admission.
+- [x] Cover both ordered startup modes, legacy compatibility, errors, interrupted work, expired Stop intent and shutdown; adapt native fixtures to explicit intervention holds.
+- [x] Complete scheduling/FFI and focused native startup/composer checks, build/sign and inspect rendered Activity. Evidence: [startup activity report](evidence/reports/startup-activity.md).

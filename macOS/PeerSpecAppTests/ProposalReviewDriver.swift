@@ -79,6 +79,10 @@ struct ProposalReviewDriver {
             try await checkEditingCoordination(root: URL(fileURLWithPath: CommandLine.arguments[2]))
             return
         }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--activity-startup-only" {
+            try await checkActivityStartup(root: URL(fileURLWithPath: CommandLine.arguments[2]))
+            return
+        }
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--activity-inline-only" {
             try await checkActivityInlineChanges(root: URL(fileURLWithPath: CommandLine.arguments[2]))
             return
@@ -287,6 +291,77 @@ struct ProposalReviewDriver {
         try await waitUntil { !configuration.isVisible }
     }
 
+    /// Exercises production startup against legacy paused work with an intentionally missing provider.
+    /// The mounted production workbench verifies active and intervention states without a model turn.
+    private static func checkActivityStartup(root: URL) async throws {
+        let database = root.appendingPathComponent("state/workbench.sqlite")
+        try sql(database, "UPDATE editing_specs SET paused=1,reason='Queue paused after restart';")
+        let model = WorkbenchViewModel(arguments: ["activity-startup", "--data-directory", root.appendingPathComponent("state").path])
+        await model.start()
+        guard model.catalogFailure == nil, let workbench = model.workbench, let workspace = model.conversations else { fatalError("Startup failed before activating retained work") }
+        await model.openSpecification(path: root.appendingPathComponent("spec").path)
+        model.selectDocument(path: "README.md")
+        guard let spec = model.selectedSpecification else { fatalError("Missing startup specification") }
+        let activity = workspace.agentSettings.editingActivity(for: spec.id)
+        try await waitUntil { model.documentSnapshot != nil && !model.isLoadingDocument }
+        for _ in 0..<100 {
+            await activity.refresh()
+            if activity.snapshot?.paused == true && activity.snapshot?.jobs.first?.state == .failed { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard let held = activity.snapshot, held.paused, held.jobs.first?.state == .failed,
+              held.jobs.last?.state == .queued, held.reason != "Queue paused after restart" else {
+            fatalError("Startup did not dispatch legacy work and retain its provider error")
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.toolbar = NSToolbar(identifier: "editing-workbench")
+        window.toolbarStyle = .unified
+        window.titleVisibility = .hidden
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView = NSHostingView(rootView: WorkbenchView(model: model).frame(minWidth: 900, minHeight: 600))
+        window.makeKeyAndOrderFront(nil)
+        defer { NSApp.windows.forEach { $0.close() } }
+        try await waitUntil { nativeButton(window, identifier: "agent-activity") != nil }
+        let blocked = try await openActivityPopover(window, activity: activity)
+        guard let resume = element(blocked, identifier: "toggle-editing-queue"), label(resume) == "Resume",
+              element(blocked, identifier: "skip-blocked-requests") != nil,
+              !labels(blocked).contains("Pause") else { fatalError("Error Activity lacks intervention controls or exposes Pause") }
+        try snapshot(window, name: "activity-startup-error-workbench")
+        try snapshotPopover(blocked, name: "activity-startup-error-light")
+        activity.resume(continueAfterFailure: true)
+        try await waitUntil { !activity.isSaving && activity.snapshot?.paused == true && activity.snapshot?.jobs.last?.state == .failed }
+        activity.resume(continueAfterFailure: true)
+        try await waitUntil { !activity.isSaving && activity.snapshot?.paused == false && activity.snapshot?.jobs.allSatisfy({ $0.state == .skipped }) == true }
+        guard element(blocked, identifier: "toggle-editing-queue") == nil,
+              !labels(blocked).contains("Pause") else { fatalError("Recovered worker Activity exposes manual Pause") }
+        try snapshotPopover(blocked, name: "activity-startup-worker-active-light")
+        try await closeActivityPopover(activity)
+        await model.openSpecification(path: root.appendingPathComponent("another-spec").path)
+        guard let other = model.selectedSpecification else { fatalError("Missing idle specification") }
+        let idle = workspace.agentSettings.editingActivity(for: other.id)
+        await idle.refresh()
+        idle.selectMode(.sequentialSessions)
+        try await waitUntil { !idle.isSaving && idle.snapshot?.effectiveMode == .sequentialSessions }
+        guard idle.snapshot?.paused == false else { fatalError("Idle Activity restored paused") }
+        window.setContentSize(NSSize(width: 900, height: 600))
+        window.appearance = NSAppearance(named: .darkAqua)
+        let active = try await openActivityPopover(window, activity: idle)
+        guard element(active, identifier: "toggle-editing-queue") == nil,
+              nativeButton(active, identifier: "configure-activity-settings") != nil,
+              labels(active).contains("Agent sessions run in sequence"),
+              !labels(active).contains("Pause") else {
+            try snapshotPopover(active, name: "activity-startup-active-failure")
+            fatalError("Active Activity exposes Pause or loses adjacent settings: \(labels(active))")
+        }
+        try snapshot(window, name: "activity-startup-active-workbench-narrow")
+        try snapshotPopover(active, name: "activity-startup-active-dark-narrow")
+        try await closeActivityPopover(idle)
+        guard try String(contentsOf: root.appendingPathComponent("spec/README.md"), encoding: .utf8) == "# Original\r\nCafé 🚀\r\n" else { fatalError("Startup error changed source") }
+        try await workbench.stopAllAgents()
+        print("NATIVE_ACTIVITY_STARTUP=PASS LEGACY_QUEUE_DISPATCH=PASS ERROR_HOLD=PASS NO_MANUAL_PAUSE=PASS SOURCE_UNCHANGED=PASS")
+    }
+
     private static func checkEditingCoordination(root: URL) async throws {
         let database = root.appendingPathComponent("state/workbench.sqlite")
         try sql(database, "DELETE FROM agent_settings;")
@@ -303,7 +378,7 @@ struct ProposalReviewDriver {
         await session.loadMessages(after: 0)
         let activity = workspace.agentSettings.editingActivity(for: spec.id)
         await activity.refresh()
-        guard activity.snapshot?.effectiveMode == .singleWorker, activity.snapshot?.paused == true, activity.snapshot?.jobs.count == 2 else { fatalError("Queue did not restore paused") }
+        guard activity.snapshot?.effectiveMode == .singleWorker, activity.snapshot?.paused == true, activity.snapshot?.jobs.count == 2 else { fatalError("Startup lost the retained intervention hold") }
         session.composerMode = .proposeChanges
         session.body = "Explicit native worker request"
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -569,10 +644,21 @@ struct ProposalReviewDriver {
             activity.remove(queued)
             try await waitUntil { !activity.isSaving && activity.snapshot?.jobs.first(where: { $0.jobId == queued.jobId })?.state == .cancelled }
         }
-        guard let blockedView = activity.snapshot, blockedView.paused,
-              !blockedView.jobs.contains(where: { $0.run.status.isActive }) else { fatalError("Cancelling queued requests dispatched work") }
-        let blockers = blockedView.jobs.filter { $0.mode != .parallelSessions && [.failed, .rejected, .cancelled, .needsClarification].contains($0.state) }
-        guard let firstBlocker = blockers.first else { fatalError("Missing cancelled queue blocker") }
+        guard let cancelledView = activity.snapshot, cancelledView.paused,
+              !cancelledView.jobs.contains(where: { $0.run.status.isActive }) else { fatalError("Cancelling queued requests must preserve an intervention hold") }
+        inspector = try await openActivityPopover(window, activity: activity)
+        guard element(inspector, identifier: "show-blocked-request") == nil,
+              element(inspector, identifier: "skip-blocked-requests") == nil,
+              !labels(inspector).contains("A cancelled request blocks the queue") else { fatalError("Cancelled requests must not present a blocking queue warning") }
+        try snapshotPopover(inspector, name: "editing-activity-cancelled-history")
+        try await closeActivityPopover(activity)
+        // Failure still requires an explicit decision; it is distinct from user cancellation.
+        guard let failed = cancelledView.jobs.first(where: { $0.state == .cancelled }) else { fatalError("Missing retained cancellation history") }
+        try sql(database, "BEGIN; UPDATE agent_runs SET snapshot=json_set(snapshot,'$.status','Failed') WHERE id='\(failed.jobId)'; UPDATE editing_jobs SET state='Failed',version=version+1 WHERE id='\(failed.jobId)'; UPDATE editing_specs SET reason='Predecessor needs attention: Failed',revision=revision+1 WHERE specification_id='\(spec.id)'; COMMIT;")
+        await activity.refresh()
+        guard let blockedView = activity.snapshot else { fatalError("Missing failed queue snapshot") }
+        let blockers = blockedView.jobs.filter { $0.mode != .parallelSessions && [.failed, .rejected, .needsClarification].contains($0.state) }
+        guard let firstBlocker = blockers.first else { fatalError("Missing failed queue blocker") }
         inspector = try await openActivityPopover(window, activity: activity)
         try await waitUntil { element(inspector, identifier: "show-blocked-request") != nil && element(inspector, identifier: "skip-blocked-requests") != nil }
         guard !labels(inspector).contains("An earlier request needs attention"),
@@ -1014,18 +1100,18 @@ struct ProposalReviewDriver {
         }
         reviewWindow.close()
         try await closeActivityPopover(activity)
-        activity.pause()
-        try await waitUntil { !activity.isSaving && activity.snapshot?.paused == true }
+        guard activity.snapshot?.paused == false else { fatalError("Settled independent history paused Activity") }
         guard activity.snapshot?.jobs.count == 1,
               activity.snapshot?.jobs.first?.mode == .parallelSessions,
               activity.snapshot?.jobs.first?.state == .rejected else { fatalError("Missing independent-session rejected history") }
         window.makeKeyAndOrderFront(nil)
         let pausedInspector = try await openActivityPopover(window, activity: activity)
+        guard element(pausedInspector, identifier: "toggle-editing-queue") == nil else { fatalError("Active Activity exposes a manual Pause control") }
         guard element(pausedInspector, identifier: "show-blocked-request") == nil,
               element(pausedInspector, identifier: "skip-blocked-requests") == nil,
               !labels(pausedInspector).contains("An earlier request needs attention"),
               !labels(pausedInspector).contains("Continue independent work") else { fatalError("Independent-session history is presented as a queue blocker") }
-        try snapshotPopover(pausedInspector, name: "editing-activity-paused-parallel-history")
+        try snapshotPopover(pausedInspector, name: "editing-activity-active-parallel-history")
         try await closeActivityPopover(activity)
         print("NATIVE_ACTIVITY_INLINE_DIFF=PASS EXPLICIT_NAVIGATION=PASS NO_IMPLICIT_SOURCE_DECISION=PASS NO_PROVIDER_RUN=PASS REVIEW_REFRESHES_PENDING_MODE=PASS PARALLEL_HISTORY_IS_NOT_QUEUE_BLOCKER=PASS")
     }

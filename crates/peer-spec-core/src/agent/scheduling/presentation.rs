@@ -14,7 +14,7 @@ use std::collections::HashSet;
 
 /// The SQL form of [`EditingJobState::holds_queue_until_skipped`]; the two lists change together.
 pub(super) const HOLDS_QUEUE_UNTIL_SKIPPED: &str =
-    "state IN('Failed','Rejected','Cancelled','NeedsClarification')";
+    "state IN('Failed','Rejected','NeedsClarification')";
 
 /// The jobs a person may start now, outside the queue (Run now), and the claim that starts one.
 ///
@@ -43,7 +43,7 @@ impl EditingJobState {
     pub fn holds_queue_until_skipped(self) -> bool {
         matches!(
             self,
-            Self::Failed | Self::Rejected | Self::Cancelled | Self::NeedsClarification
+            Self::Failed | Self::Rejected | Self::NeedsClarification
         )
     }
 }
@@ -51,7 +51,7 @@ impl EditingJobState {
 /// Why a paused ordered queue does not continue, in the order the dispatcher checks it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum QueueBlockerKind {
-    /// Jobs ended Failed, Rejected, Cancelled or NeedsClarification. Skipping them
+    /// Jobs ended Failed, Rejected or NeedsClarification. Skipping them
     /// (`resume_editing_queue` with `continue_after_failure`) resumes the queue; requests that
     /// require a skipped result stay held.
     NeedsAttention,

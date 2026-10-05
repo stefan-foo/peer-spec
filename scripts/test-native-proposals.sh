@@ -62,7 +62,7 @@ if test "${1:-}" = "--settings-feedback-only"; then
   fixture_root=$(mktemp -d "$build_root/settings-feedback.XXXXXX")
   trap 'rm -rf "$fixture_root"' EXIT
   "$driver" --settings-feedback-only "$fixture_root"
-elif test "${1:-}" = "--editing-coordination-only"; then
+elif test "${1:-}" = "--editing-coordination-only" || test "${1:-}" = "--activity-startup-only"; then
   fixture_root=$(mktemp -d "$build_root/editing-fixtures.XXXXXX")
   trap 'rm -rf "$fixture_root"' EXIT
   log="$fixture_root/seed.log"
@@ -70,7 +70,7 @@ elif test "${1:-}" = "--editing-coordination-only"; then
     -- --exact --ignored --nocapture >"$log"
   fixture=$(sed -n 's/.*NATIVE_EDITING_FIXTURE=//p' "$log")
   test -d "$fixture" || { cat "$log" >&2; exit 1; }
-  "$driver" --editing-coordination-only "$fixture"
+  "$driver" "$1" "$fixture"
 elif test "${1:-}" = "--activity-inline-only"; then
   fixture_root=$(mktemp -d "$build_root/activity-preview-fixtures.XXXXXX")
   trap 'rm -rf "$fixture_root"' EXIT

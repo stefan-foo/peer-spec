@@ -47,3 +47,5 @@ open -n ".build/Peer Spec.app" --args --data-directory "$PWD/.build/demo-data"
 ## Planning records
 
 [Traceability](TRACEABILITY.md) maps all former requirements/scenarios to the delivery specifications and identifies intentional scope changes. [Validation](VALIDATION.md) records the planning checks and remaining execution prerequisites. Old framework/plugin material was removed from the active project after a verified recovery copy outside it; no sibling project or installed skill was modified.
+
+Originating-session controls preserve scheduled work when switching to Ask; sending in Ask requires an explicit removal confirmation for Sequential sessions. Single worker Ask stays independent. Stop targets the chat's queue-owned run and offers Continue after cancellation is confirmed, within the five-second window. Application setup explicitly starts retained eligible queues; errors and uncertain work remain held for review. Opening storage alone never starts a provider. Existing common-baseline stores upgrade transactionally from schema 11 to 12 for the Stop/Continue deadline; pre-baseline stores still require Start fresh.

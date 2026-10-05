@@ -75,6 +75,23 @@ final class EditingActivityPresentation: ObservableObject {
             .sorted { $0.1 < $1.1 }.map { $0.0 }
     }
 
+    /// Originating sessions share queue state, including a stop grace period, across all presentations.
+    func sessionJob(conversationID: String?) -> EditingJob? {
+        guard let conversationID else { return nil }
+        return snapshot?.jobs.first {
+            $0.conversationId == conversationID && $0.mode != .parallelSessions
+                && ($0.run.status.isActive || $0.resumeAvailable || [.queued, .running, .waitingForReview, .needsResubmission, .recoveryRequired, .needsClarification].contains($0.state))
+        }
+    }
+
+    func stopSession(_ job: EditingJob) {
+        command { _ in try await self.workbench.stopEditingSession(jobId: job.jobId, version: job.version) }
+    }
+
+    func resumeSession(_ job: EditingJob) {
+        command { _ in try await self.workbench.resumeEditingSession(jobId: job.jobId, version: job.version, newRunId: UUID().uuidString) }
+    }
+
     /// Mounted composers and session rows share one read-only specification observation lifetime.
     func beginObservingQueue(_ observer: UUID) {
         queueObservers.insert(observer)
@@ -308,7 +325,6 @@ final class EditingActivityPresentation: ObservableObject {
             return updated
         }
     }
-    func pause() { command { view in try await self.workbench.pauseEditingQueue(specificationId: self.specificationID, revision: view.revision) } }
     func resume(continueAfterFailure: Bool = false) { command { view in try await self.workbench.resumeEditingQueue(specificationId: self.specificationID, revision: view.revision, continueAfterFailure: continueAfterFailure) } }
     /// Calls `didSave` only after Rust acknowledges these options and the displayed snapshot is updated.
     func saveOptions(_ options: EditingOptions?, didSave: @escaping @MainActor () -> Void = {}) {
@@ -700,13 +716,13 @@ struct EditingActivityView: View {
             }
             Spacer(minLength: 8)
             HStack(spacing: 8) {
-                if view.effectiveMode != .parallelSessions {
-                    Button { view.paused ? activity.resume() : activity.pause() } label: {
-                        Label(view.paused ? "Resume" : "Pause", systemImage: view.paused ? "play.fill" : "pause.fill")
+                if view.effectiveMode != .parallelSessions, view.paused {
+                    Button { activity.resume() } label: {
+                        Label("Resume", systemImage: "play.fill")
                             .labelStyle(.iconOnly)
                     }
                     .buttonStyle(.borderless)
-                    .help(view.paused ? "Resume queued work" : "Pause after the current request")
+                    .help("Retry queued work after resolving the error")
                     .accessibilityIdentifier("toggle-editing-queue")
                     .disabled(activity.isSaving)
                 }

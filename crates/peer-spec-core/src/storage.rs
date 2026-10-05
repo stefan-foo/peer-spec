@@ -26,7 +26,9 @@ use std::time::Duration;
 
 /// The baseline schema (ADR-002). Builds before the baseline wrote 0–10; a store with any lower
 /// version is refused, never migrated.
-const SCHEMA_VERSION: i64 = 11;
+const BASELINE_SCHEMA_VERSION: i64 = 11;
+/// Session Stop/Continue adds a nullable deadline to valid baseline stores.
+const SCHEMA_VERSION: i64 = 12;
 /// Object store layout: `objects/<first two hex digits>/<digest>`.
 const OBJECT_LAYOUT: u32 = 1;
 const DATABASE_FILE: &str = "workbench.sqlite";
@@ -115,7 +117,7 @@ pub(crate) fn inspect(directory: &Path) -> Result<StoreGeneration, WorkbenchErro
     if version > SCHEMA_VERSION {
         return Ok(StoreGeneration::Newer);
     }
-    if version < SCHEMA_VERSION {
+    if version < BASELINE_SCHEMA_VERSION {
         let defined: i64 =
             inspection.query_row("SELECT COUNT(*) FROM sqlite_schema", [], |r| r.get(0))?;
         // An uninitialized database is what an interrupted baseline creation leaves behind; among
@@ -201,6 +203,35 @@ fn is_creation_entry(name: &str) -> bool {
             | "workbench.sqlite-shm"
             | "workbench.sqlite-journal"
     ) || (name.starts_with(".workbench.holder.") && name.ends_with(".tmp"))
+}
+
+/// Upgrades only the valid common-core baseline, retaining submitted work and source history.
+/// Schema and version commit together; a failed upgrade rolls back without advancing the version.
+fn upgrade_baseline(connection: &Connection) -> Result<(), WorkbenchError> {
+    let transaction = connection.unchecked_transaction()?;
+    let version: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == BASELINE_SCHEMA_VERSION {
+        let deadline_present: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('editing_jobs') WHERE name='session_stop_until')", [], |row| row.get(0),
+        )?;
+        if !deadline_present {
+            transaction
+                .execute_batch("ALTER TABLE editing_jobs ADD COLUMN session_stop_until REAL;")?;
+        }
+        let check: String = transaction.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+        if check != "ok" {
+            return Err(WorkbenchError::RecoveryRequired(format!(
+                "Baseline upgrade failed its integrity check: {check}"
+            )));
+        }
+        transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    } else if version != SCHEMA_VERSION {
+        return Err(WorkbenchError::RecoveryRequired(
+            "The baseline schema changed during upgrade.".into(),
+        ));
+    }
+    transaction.commit()?;
+    Ok(())
 }
 
 /// Creates every baseline table, trigger and index in one immediate transaction, then requires
@@ -290,6 +321,8 @@ impl Store {
         connection.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT)?;
         if generation == StoreGeneration::Empty {
             create_baseline(&connection)?;
+        } else {
+            upgrade_baseline(&connection)?;
         }
         if matches!(
             generation,
