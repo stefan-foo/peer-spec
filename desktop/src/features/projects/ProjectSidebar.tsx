@@ -14,6 +14,9 @@ import {
   renameProject,
   renameSpecification,
 } from "../../ipc/projects";
+import { RepositoryDialog } from "../repositories/RepositoryDialog";
+import { RepositoryFooter, WorktreeBadge } from "../repositories/RepositoryFooter";
+import { useRepositories } from "../repositories/useRepositories";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { CatalogTree } from "./CatalogTree";
 import { catalogSortFrom, projectSortOptions, specificationSortOptions } from "./catalogSort";
@@ -58,6 +61,7 @@ type OpenDialog =
   | { kind: "rename_project"; project: ProjectRow }
   | { kind: "rename_specification"; specification: SpecificationRow }
   | { kind: "archive" }
+  | { kind: "repository"; projectId: string }
   | null;
 
 function toggled(set: ReadonlySet<string>, id: string, member: boolean): ReadonlySet<string> {
@@ -202,6 +206,14 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
           ),
     );
   }, [presentation, selection]);
+
+  const repositories = useRepositories(selectedProject?.id);
+  const selectedRepository =
+    selectedProject === undefined ? undefined : repositories.entries.get(selectedProject.id);
+  const repositoryProject =
+    dialog?.kind === "repository"
+      ? presentation?.projects.find((project) => project.id === dialog.projectId)
+      : undefined;
 
   const setBusy = (projectId: string, busy: boolean) => {
     setBusyProjects((current) => toggled(current, projectId, busy));
@@ -466,6 +478,10 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
         projectActions={projectActions}
         specificationActions={specificationActions}
         busyProjects={busyProjects}
+        projectBadge={(project) => {
+          const entry = repositories.entries.get(project.id);
+          return entry === undefined ? null : <WorktreeBadge entry={entry} />;
+        }}
       />
     );
   }
@@ -564,20 +580,14 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
         <InlineNotice severity="warning">Changes on disk are no longer followed: {feed.message}</InlineNotice>
       )}
       <div className="sidebar-content">{content}</div>
-      {selectedProject !== undefined && (
-        <div className="sidebar-footer">
-          {/* The repository control (branch, local changes, Git browser) arrives with the Git work. */}
-          <button
-            type="button"
-            className="sidebar-footer-button"
-            title={`Git branches and worktrees · ${selectedProject.label} (not available in this version yet)`}
-            disabled
-          >
-            <Icon name="branch" size={14} />
-            <span className="sidebar-footer-label">Branches and worktrees</span>
-            <Icon name="disclosure" size={9} />
-          </button>
-        </div>
+      {selectedProject !== undefined && selectedRepository !== undefined && (
+        <RepositoryFooter
+          project={selectedProject}
+          entry={selectedRepository}
+          onOpen={() => {
+            setDialog({ kind: "repository", projectId: selectedProject.id });
+          }}
+        />
       )}
       {dialog?.kind === "add" && (
         <AddProjectDialog
@@ -610,6 +620,24 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
           onRenamed={() => {
             setDialog(null);
             catalog.reload();
+          }}
+          onClose={() => {
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.kind === "repository" && repositoryProject !== undefined && (
+        <RepositoryDialog
+          project={repositoryProject}
+          entry={
+            repositories.entries.get(repositoryProject.id) ?? {
+              snapshot: undefined,
+              loading: false,
+              failure: null,
+            }
+          }
+          onRefresh={() => {
+            repositories.refresh(repositoryProject.id);
           }}
           onClose={() => {
             setDialog(null);

@@ -328,6 +328,53 @@ export type ProjectSort =
 /**  The saved manual order; projects missing from it follow in catalog order. */
 "Manual";
 
+/**  One exact local or remote ref. A checked-out local branch names the worktree already owning it. */
+export type RepositoryBranch = {
+	reference: string,
+	name: string,
+	remote: boolean,
+	worktree_path: string | null,
+};
+
+/**
+ *  Committed specifications on one branch, previewed before worktree creation. The commit binds
+ *  the selected relative paths so a moving remote/local ref cannot change the requested checkout.
+ */
+export type RepositoryBranchPreview = {
+	reference: string,
+	head: string,
+	relative_paths: string[],
+};
+
+/**
+ *  A fresh Git view of one registered project's enclosing worktree. Revision binds mutations to
+ *  its exact root identity, shared repository identity, HEAD and attached branch; absence means non-Git.
+ */
+export type RepositorySnapshot = {
+	root: string,
+	common_directory: string,
+	project_relative_path: string,
+	revision: string,
+	branch: string | null,
+	head: string | null,
+	has_changes: boolean,
+	branches: RepositoryBranch[],
+	worktrees: RepositoryWorktree[],
+};
+
+/**
+ *  Git's registered worktree, including missing/prunable entries and detached HEADs.
+ *  Bare entries cannot be opened as source projects. A locked entry remains readable.
+ */
+export type RepositoryWorktree = {
+	path: string,
+	branch: string | null,
+	head: string | null,
+	bare: boolean,
+	locked: boolean,
+	prunable: boolean,
+};
+
 /**  App-generated source map; its index is valid only for this exact document revision. */
 export type SourceSpan = {
 	start_utf8: number,
