@@ -302,6 +302,10 @@ Each is a deliberate departure, with its reason:
    system title bar above a second toolbar.
 9. **Appearance in the toolbar's More menu** until Settings exist (T2.7), instead of a pop-up in
    the toolbar.
+10. **Narrower dialogs** (projects.md §8, user feedback 2026-10-05). The Swift sheet widths (440 and
+    520 pt) read as too wide on Windows at 125–150 % scaling, where a two-field form stretches
+    across half the window. Small form dialogs are 360 px, Add project is 400 px; list dialogs
+    such as the archive keep their room.
 
 ## Implementation map
 
