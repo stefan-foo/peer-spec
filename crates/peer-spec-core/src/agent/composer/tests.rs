@@ -196,11 +196,12 @@ fn provider_reasons_follow_the_native_order() {
         reason(
             Provider::Configured {
                 configuration: configuration(),
-                readiness: Readiness::NotDiscovered
+                readiness: Readiness::Undiscovered
             },
             None
         ),
-        Some(SendUnavailableReason::ModelsNotDiscovered)
+        None,
+        "without a cached discovery the admission decides"
     );
     assert_eq!(reason(discovered(), None), None);
     assert_eq!(reason(discovered(), saved("saved-model", "low")), None);
@@ -319,7 +320,8 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
         })
     );
 
-    // A usable executable without a cached discovery asks for discovery and starts nothing.
+    // A usable executable without a cached discovery gives no provider-model reason and starts
+    // nothing: the admission validates against a discovery it runs itself.
     let executable = fixture.root.join("fake-codex");
     std::fs::write(&executable, b"#!/bin/sh\nexit 1\n").unwrap();
     fixture
@@ -330,19 +332,24 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
         )
         .unwrap();
     let state = app.composer_state(conversation).unwrap();
+    assert_eq!(state.send_unavailable, None);
     assert_eq!(
-        state.send_unavailable,
-        Some(SendUnavailableReason::ModelsNotDiscovered)
+        state.selection,
+        Some(ComposerSelection {
+            model: "fixture".into(),
+            reasoning_effort: "high".into()
+        })
     );
 
-    // A cached discovery decides the model and the effort.
+    // A discovery cached from Settings (the agent-setup directory, not the specification's
+    // working directory) decides the model and the effort.
     let configuration = app.agent_configuration().unwrap().unwrap();
-    let working_directory = app.working_directory(&fixture.specification_id).unwrap();
+    let settings_directory = app.core.directory().join("agent-setup");
     app.core
         .provider_cache()
         .record_discovery(
             &configuration,
-            &working_directory,
+            &settings_directory,
             &[model("fixture", &["high"]), model("other", &["low"])],
         )
         .unwrap();
@@ -388,4 +395,61 @@ fn composer_state_names_the_worker_action_and_queues_agent_submissions() {
     assert!(state.next_submission_queued);
     assert_eq!(state.waiting_job_id, None);
     assert!(app.composer_state("missing").is_err());
+}
+
+#[test]
+fn composer_state_for_an_unposted_chat_applies_the_same_rules_before_the_first_post() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let draft_id = uuid::Uuid::new_v4().to_string();
+    app.start_chat_draft(&fixture.specification_id, &draft_id)
+        .unwrap();
+
+    // A new chat is a comment until another mode is chosen.
+    let state = app.composer_state_for_draft(&draft_id).unwrap();
+    assert_eq!(state.mode, Comment);
+    assert_eq!(state.send_unavailable, None);
+    assert_eq!(state.waiting_job_id, None);
+
+    let activity = app.editing_activity(&fixture.specification_id).unwrap();
+    app.select_editing_mode(&fixture.specification_id, SingleWorker, activity.revision)
+        .unwrap();
+    app.save_composer_preferences(
+        &draft_id,
+        ComposerPreferences {
+            mode: Agent,
+            model: None,
+            automatically_apply_edits: None,
+        },
+    )
+    .unwrap();
+    let state = app.composer_state_for_draft(&draft_id).unwrap();
+    assert_eq!(state.mode, Agent);
+    assert_eq!(state.editing_action, EditingAction::SubmitWork);
+    assert!(state.next_submission_queued);
+    assert_eq!(state.waiting_job_id, None);
+    // The provider notice is available before the first post.
+    assert_eq!(
+        state.send_unavailable,
+        Some(SendUnavailableReason::ProviderNotConfigured)
+    );
+
+    assert!(
+        app.composer_state_for_draft(&uuid::Uuid::new_v4().to_string())
+            .is_err()
+    );
+}
+
+#[test]
+fn a_reply_draft_answers_as_its_discussion() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    set_composer_preferences(&fixture, r#"{"mode":"ask","model":null}"#);
+    let draft_id = uuid::Uuid::new_v4().to_string();
+    app.start_reply_draft(&fixture.conversation_id, &draft_id)
+        .unwrap();
+    assert_eq!(
+        app.composer_state_for_draft(&draft_id).unwrap(),
+        app.composer_state(&fixture.conversation_id).unwrap()
+    );
 }

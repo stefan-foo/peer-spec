@@ -3,12 +3,12 @@
 //!
 //! Three results are cached, each only after it succeeded:
 //!
-//! - the advertised model list (`model/list` discovery), keyed by the executable identity and the
-//!   configuration digest including the working directory;
+//! - the advertised model list (`model/list` discovery), keyed by the executable identity, the
+//!   configuration digest and the working directory the discovery ran in;
 //! - the prompt-protocol contract checks (`generate-json-schema`), keyed by the executable identity
 //!   and the contract variant;
 //! - the runtime containment proof (`command/exec` sandbox probe), keyed by the executable identity
-//!   and the configuration digest without the working directory.
+//!   and the configuration digest.
 //!
 //! **Executable identity** is the configured path, size, modification time and a SHA-256 digest of
 //! the file's contents. The digest is computed once per file-system identity (device, inode, size,
@@ -18,10 +18,13 @@
 //! **Configuration digest** covers what changes the provider's advertised capabilities: the
 //! integration switches (MCP servers, plugins, skills; F-03), the skill read roots granted to
 //! turns, the bytes of Codex's user configuration file (`$CODEX_HOME/config.toml`, else
-//! `~/.codex/config.toml`) and, for discovery, the working directory (so project-level Codex
-//! configuration is distinguished by location; edits to a project configuration file are not
-//! detected). Model and reasoning effort are not part of any key: they are validated against the
-//! cached model list for every turn.
+//! `~/.codex/config.toml`). A discovery additionally records its working directory, so
+//! project-level Codex configuration is distinguished by location (edits to a project
+//! configuration file are not detected). The working directory is not part of the digest:
+//! [`ProviderCache::known_models`] answers whether anything is known for the executable and
+//! configuration, which is what the composer needs (it has no turn and counts Settings
+//! discovery). Model and reasoning effort are not part of any key: they are validated against
+//! the cached model list for every turn.
 //!
 //! Continuity: integration settings are still read on every turn's own transport
 //! (`config/read`, see `opening`), so the effective-settings digest that a continuity boundary
@@ -57,7 +60,7 @@ pub(crate) struct ProviderCache {
 #[derive(Default)]
 struct CacheState {
     contents: HashMap<FileStat, String>,
-    discoveries: HashMap<(ExecutableIdentity, String), Vec<AgentModel>>,
+    discoveries: HashMap<DiscoveryKey, Vec<AgentModel>>,
     protocols: HashSet<(ExecutableIdentity, ProtocolContract)>,
     runtimes: HashSet<(ExecutableIdentity, String)>,
 }
@@ -80,6 +83,14 @@ struct ExecutableIdentity {
     size: u64,
     modified_ns: i128,
     content: String,
+}
+
+/// One cached discovery: the executable, the configuration digest and where the discovery ran.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct DiscoveryKey {
+    executable: ExecutableIdentity,
+    configuration: String,
+    cwd: PathBuf,
 }
 
 /// File-system identity used to memoize the content digest.
@@ -106,10 +117,11 @@ impl ProviderCache {
     ) -> Result<Vec<AgentModel>, WorkbenchError> {
         let executable = Path::new(&configuration.executable_path);
         policy::verify_binary(executable)?;
-        let key = (
-            self.executable_identity(executable)?,
-            configuration_digest(configuration, Some(cwd))?,
-        );
+        let key = DiscoveryKey {
+            executable: self.executable_identity(executable)?,
+            configuration: configuration_digest(configuration)?,
+            cwd: cwd.to_owned(),
+        };
         if let Some(models) = self.lock().discoveries.get(&key) {
             return Ok(models.clone());
         }
@@ -137,19 +149,51 @@ impl ProviderCache {
         configuration: &AgentConfiguration,
         cwd: &Path,
     ) -> Option<Vec<AgentModel>> {
-        let executable = Path::new(&configuration.executable_path);
-        let stat = file_stat(executable).ok()?;
+        let (executable, configuration) = self.cached_identity(configuration)?;
+        let key = DiscoveryKey {
+            executable,
+            configuration,
+            cwd: cwd.to_owned(),
+        };
+        self.lock().discoveries.get(&key).cloned()
+    }
+
+    /// The cached model list for the current executable and configuration from whichever working
+    /// directory it was discovered in (a turn's or Settings'), without hashing the executable,
+    /// reading more than its metadata and the Codex configuration file, or starting a process.
+    /// `None` when nothing is cached. When several working directories were discovered, the one
+    /// that sorts first answers, so the result is stable.
+    pub(super) fn known_models(
+        &self,
+        configuration: &AgentConfiguration,
+    ) -> Option<Vec<AgentModel>> {
+        let (executable, configuration) = self.cached_identity(configuration)?;
+        let state = self.lock();
+        state
+            .discoveries
+            .iter()
+            .filter(|(key, _)| key.executable == executable && key.configuration == configuration)
+            .min_by(|(left, _), (right, _)| left.cwd.cmp(&right.cwd))
+            .map(|(_, models)| models.clone())
+    }
+
+    /// The executable identity (from an already memoized digest only) and the configuration
+    /// digest, for the lookups that must not hash the executable or start a process.
+    fn cached_identity(
+        &self,
+        configuration: &AgentConfiguration,
+    ) -> Option<(ExecutableIdentity, String)> {
+        let stat = file_stat(Path::new(&configuration.executable_path)).ok()?;
         let content = self.lock().contents.get(&stat).cloned()?;
-        let key = (
+        Some((
             ExecutableIdentity {
                 path: stat.path,
                 size: stat.size,
                 modified_ns: stat.modified_ns,
                 content,
             },
-            configuration_digest(configuration, Some(cwd)).ok()?,
-        );
-        self.lock().discoveries.get(&key).cloned()
+            configuration_digest(configuration).ok()?,
+        ))
     }
 
     /// Verifies the prompt-protocol `contract` of the configured executable unless that check
@@ -193,7 +237,7 @@ impl ProviderCache {
         policy::verify_binary(executable)?;
         let key = (
             self.executable_identity(executable)?,
-            configuration_digest(configuration, None)?,
+            configuration_digest(configuration)?,
         );
         if self.lock().runtimes.contains(&key) {
             return Ok(());
@@ -215,10 +259,11 @@ impl ProviderCache {
         cwd: &Path,
         models: &[AgentModel],
     ) -> Result<(), WorkbenchError> {
-        let key = (
-            self.executable_identity(Path::new(&configuration.executable_path))?,
-            configuration_digest(configuration, Some(cwd))?,
-        );
+        let key = DiscoveryKey {
+            executable: self.executable_identity(Path::new(&configuration.executable_path))?,
+            configuration: configuration_digest(configuration)?,
+            cwd: cwd.to_owned(),
+        };
         let mut state = self.lock();
         if state.discoveries.len() >= ENTRY_LIMIT {
             state.discoveries.clear();
@@ -295,11 +340,8 @@ fn content_digest(path: &Path) -> Result<String, WorkbenchError> {
         .collect())
 }
 
-/// See the module documentation. `cwd` is part of the discovery key only.
-fn configuration_digest(
-    configuration: &AgentConfiguration,
-    cwd: Option<&Path>,
-) -> Result<String, WorkbenchError> {
+/// See the module documentation.
+fn configuration_digest(configuration: &AgentConfiguration) -> Result<String, WorkbenchError> {
     let value = serde_json::json!({
         "integrations": policy::integration_overrides(configuration),
         "skill_roots": if configuration.skills_enabled {
@@ -308,7 +350,6 @@ fn configuration_digest(
             Vec::new()
         },
         "codex_configuration": codex_configuration_digest()?,
-        "cwd": cwd,
     });
     Ok(crate::files::digest(&serde_json::to_vec(&value)?))
 }

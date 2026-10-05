@@ -1093,13 +1093,11 @@ struct ConversationSessionDriver {
               paged.pageAfter == latest.ordinal - 1 else {
             fatalError("Off-page selection must refresh its exact corrected version without changing the displayed page")
         }
-        // The core names why a send is unavailable; the composer words each typed reason, and a model list the core
-        // has not cached for the folder is advice only.
-        guard SendUnavailableReason.modelNotAdvertised(model: "unavailable-saved-model").blockingMessage?
-                .contains("saved model is unavailable") == true,
+        // The core names why a send is unavailable; the composer words each typed reason.
+        guard SendUnavailableReason.modelNotAdvertised(model: "unavailable-saved-model").blockingMessage
+                .contains("saved model is unavailable"),
               SendUnavailableReason.effortUnsupported(model: providerModel.id, effort: "unsupported-reasoning")
-                .blockingMessage?.contains("supported reasoning") == true,
-              SendUnavailableReason.modelsNotDiscovered.blockingMessage == nil else {
+                .blockingMessage.contains("supported reasoning") else {
             fatalError("Every typed send-unavailable reason must be worded for the composer")
         }
         try runSQLite(database: root.appendingPathComponent("state/workbench.sqlite").path,
@@ -2119,7 +2117,8 @@ struct ConversationSessionDriver {
         let suggestion = ProposalSummary(ordinal: 1, proposalId: UUID().uuidString, predecessorId: nil,
             conversationId: notificationConversation.id, specificationId: modelSpecification.id,
             runId: notificationRun.runId, rationale: "Fixture", groupDigest: "fixture", baseRevision: "fixture",
-            affectedPaths: ["README.md"], status: .pending, operationStatus: nil, diagnostic: nil, afterMessageId: nil)
+            affectedPaths: ["README.md"], status: .pending, operationStatus: nil, diagnostic: nil, afterMessageId: nil,
+            placementMessageId: notificationRun.runId, isOutstanding: true)
         let editOutcome = AgentActionOutcome(action: AgentAction(intent: .requestEdit,
             triggerMessageId: "fixture", triggerMessageVersion: notificationConversation.messageVersion), proposal: suggestion)
         modelConversations.recordCompletion(notificationRun, outcome: editOutcome, session: blockDraft)

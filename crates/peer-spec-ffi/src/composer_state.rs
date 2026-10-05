@@ -37,8 +37,6 @@ pub enum SendUnavailableReason {
     ProviderNotConfigured,
     /// The configured executable cannot be used.
     ProviderUnavailable { detail: String },
-    /// No model discovery is cached for the configured executable; run discovery.
-    ModelsNotDiscovered,
     /// The selection names no model.
     ModelMissing,
     /// The selected model is not among the advertised models.
@@ -55,7 +53,6 @@ impl From<core::SendUnavailableReason> for SendUnavailableReason {
         match value {
             Core::ProviderNotConfigured => Self::ProviderNotConfigured,
             Core::ProviderUnavailable { detail } => Self::ProviderUnavailable { detail },
-            Core::ModelsNotDiscovered => Self::ModelsNotDiscovered,
             Core::ModelMissing => Self::ModelMissing,
             Core::ModelNotAdvertised { model } => Self::ModelNotAdvertised { model },
             Core::EffortUnsupported { model, effort } => Self::EffortUnsupported { model, effort },
@@ -113,6 +110,21 @@ impl Workbench {
         let inner = self.inner.clone();
         Ok(run(Lane::Interactive, move |_| {
             inner.composer_state(&conversation_id)
+        })
+        .await?
+        .into())
+    }
+
+    /// Reads the composer of an unposted chat from its draft: the same rules as `composer_state`
+    /// for the draft's saved composer mode and its specification, so the label, queue and
+    /// provider notices are known before the first post. Never starts a provider process.
+    pub async fn composer_state_for_draft(
+        &self,
+        draft_id: String,
+    ) -> Result<ComposerState, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(run(Lane::Interactive, move |_| {
+            inner.composer_state_for_draft(&draft_id)
         })
         .await?
         .into())

@@ -227,15 +227,14 @@ final class ProposalReviewSession: ObservableObject {
         }
     }
 
-    /// Groups loaded versions under the message they follow: the committed answer, else the last message at
-    /// publication, else the run. It must agree with `ProposalTranscriptPlacement.afterMessageId`, which the core
-    /// answers per proposal; grouping needs the key for every loaded version before any presentation is read.
+    /// Groups loaded versions under the message they follow, by the core's `placementMessageId` (the same value as
+    /// `ProposalTranscriptPlacement.afterMessageId`), which every list row carries without a presentation read.
     func suggestions(after messageID: String) -> [ProposalSummary] {
         var all = proposals
         if let latestProposal, !all.contains(where: { $0.proposalId == latestProposal.proposalId }) {
             all.append(latestProposal)
         }
-        return all.filter { ($0.afterMessageId ?? $0.runId) == messageID }
+        return all.filter { $0.placementMessageId == messageID }
     }
 
     func beginClosing() { isClosing = true }

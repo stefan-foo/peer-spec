@@ -2,21 +2,25 @@ import SwiftUI
 
 /// A suggestion stays at its publication point. Continuing the discussion or deciding collapses it.
 /// The core's presentation decides when it starts collapsed and which decisions it offers; the row reads it once
-/// when shown and again when the review session reports that the core may answer differently.
+/// when shown and again when the review session reports that the core may answer differently. A decided suggestion
+/// is always collapsed and is read only when the person expands it, so a long history costs no presentation reads.
 struct InlineProposalSuggestion: View {
     @ObservedObject var session: ConversationSession
     @ObservedObject var review: ProposalReviewSession
     let proposal: ProposalSummary
     @State private var loaded: ProposalPresentation?
     @State private var failure: String?
-    /// The reader's own choice; nil follows the core's `startsCollapsed`.
+    /// The reader's own choice; nil follows the core's `startsCollapsed`, which is always true for a decided
+    /// suggestion, so a decided one needs no read to start collapsed.
     @State private var userExpansion: Bool?
 
     private var displayed: ProposalPresentation? {
         if let updated = review.presentation, updated.detail.summary.proposalId == proposal.proposalId { return updated }
         return loaded
     }
-    private var isExpanded: Bool { userExpansion ?? !(displayed?.transcript.startsCollapsed ?? false) }
+    private var isExpanded: Bool {
+        userExpansion ?? displayed.map { !$0.transcript.startsCollapsed } ?? proposal.isOutstanding
+    }
     private var title: String { proposal.status == .accepted ? "Applied changes" : "Suggestion" }
     private var offersDecisions: Bool {
         displayed?.transcript.offersInlineDecisions == true && !review.isDeciding && !review.isClosing
@@ -82,7 +86,9 @@ struct InlineProposalSuggestion: View {
             // Deciding or continuing the discussion collapses the suggestion; the reader may expand it again.
             if collapsed == true { userExpansion = nil }
         }
-        .task(id: "\(proposal.proposalId)/\(proposal.status)/\(String(describing: proposal.operationStatus))/\(review.presentationRevision)") {
+        .task(id: "\(proposal.proposalId)/\(proposal.status)/\(String(describing: proposal.operationStatus))/\(review.presentationRevision)/\(isExpanded)") {
+            // Only an outstanding suggestion, or a decided one the person opened, needs the core's presentation.
+            guard proposal.isOutstanding || isExpanded else { return }
             // A decided version is retained evidence; it needs no second read unless its recorded state changed.
             if let current = loaded, current.isDecided, current.detail.summary.status == proposal.status,
                current.detail.summary.operationStatus == proposal.operationStatus { return }

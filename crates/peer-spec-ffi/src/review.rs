@@ -60,9 +60,17 @@ pub struct ProposalSummary {
     pub operation_status: Option<SourceOperationStatus>,
     pub diagnostic: Option<String>,
     pub after_message_id: Option<String>,
+    /// The message the suggestion follows in its discussion (the core's placement rule: the answer,
+    /// else the last message at publication, else the run), for grouping without a presentation read.
+    pub placement_message_id: String,
+    /// The proposal is pending or conflicted, so decisions may be possible; a decided proposal needs
+    /// no presentation read to be shown.
+    pub is_outstanding: bool,
 }
 impl From<core::ProposalSummary> for ProposalSummary {
     fn from(v: core::ProposalSummary) -> Self {
+        let placement_message_id = core::presentation::placement_message_id(&v).to_owned();
+        let is_outstanding = core::presentation::is_outstanding(v.status);
         Self {
             ordinal: v.ordinal,
             proposal_id: v.proposal_id,
@@ -78,6 +86,8 @@ impl From<core::ProposalSummary> for ProposalSummary {
             operation_status: v.operation_status.map(Into::into),
             diagnostic: v.diagnostic,
             after_message_id: v.after_message_id,
+            placement_message_id,
+            is_outstanding,
         }
     }
 }
