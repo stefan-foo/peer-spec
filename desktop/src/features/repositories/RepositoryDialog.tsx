@@ -60,7 +60,14 @@ export function RepositoryDialog({ project, entry, onRefresh, onClose }: Reposit
     snapshot === undefined || snapshot === null ? [] : filterBranches(snapshot.branches, query);
   const worktrees =
     snapshot === undefined || snapshot === null ? [] : filterWorktrees(snapshot.worktrees, query);
-  const selectedBranch = branches.find((branch) => branch.reference === selectedReference);
+  // The current branch and worktree are selected until the user picks another, as in the native sheet.
+  const currentReference =
+    snapshot === undefined || snapshot === null
+      ? undefined
+      : snapshot.branches.find((branch) => !branch.remote && branch.name === snapshot.branch)?.reference;
+  const shownReference = selectedReference ?? currentReference;
+  const shownWorktree = selectedWorktree ?? snapshot?.root;
+  const selectedBranch = branches.find((branch) => branch.reference === shownReference);
 
   const busy = entry.loading;
   return (
@@ -129,7 +136,7 @@ export function RepositoryDialog({ project, entry, onRefresh, onClose }: Reposit
                 label="Branches"
                 items={branches}
                 getId={(branch) => branch.reference}
-                selectedId={selectedReference}
+                selectedId={shownReference}
                 onSelect={setSelectedReference}
                 emptyContent={query === "" ? "No branches yet" : "No matching branches"}
                 renderItem={(branch) => (
@@ -155,7 +162,7 @@ export function RepositoryDialog({ project, entry, onRefresh, onClose }: Reposit
                 label="Worktrees"
                 items={worktrees}
                 getId={(tree) => tree.path}
-                selectedId={selectedWorktree}
+                selectedId={shownWorktree}
                 onSelect={setSelectedWorktree}
                 emptyContent={query === "" ? "No worktrees" : "No matching worktrees"}
                 renderItem={(tree) => (

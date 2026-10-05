@@ -4,6 +4,15 @@ import { useAppCommand } from "../../app/appCommands";
 import type { DocumentKind } from "../../generated/bindings";
 import { type DocumentKey, type ReaderMode, ReadingPositions, steppedZoom, zoomLimits } from "./readerState";
 
+/** A Find next or Find previous request for an open find bar. */
+/** Takes a find request ("open" for Ctrl+F) before the reader; returns whether it handled it. */
+export type FindOverride = (request: "open" | FindStepRequest["direction"]) => boolean;
+
+export interface FindStepRequest {
+  serial: number;
+  direction: "next" | "previous";
+}
+
 /** The document the reader area shows, as the toolbar and the commands need to know it. */
 export interface ReaderDocument {
   key: DocumentKey;
@@ -26,15 +35,18 @@ export interface ReaderControls {
   zoomIn: () => void;
   zoomOut: () => void;
   zoomActual: () => void;
-  /** The find bar: `focusRequest` increases each time find is requested again. */
-  find: { open: boolean; focusRequest: number };
+  /**
+   * The find bar: `focusRequest` increases each time find is requested again, and `step` is the
+   * latest Find next or Find previous (its `serial` increases with each).
+   */
+  find: { open: boolean; focusRequest: number; step: FindStepRequest | null };
   /** Opens the reader's find bar, or focuses it when it is open. */
   openFind: () => void;
   /**
-   * Lets another view (the discussion transcript) take the find request first: `handler` returns
-   * whether it handled it. Pass `null` to remove it.
+   * Lets another view (the discussion transcript) take find, Find next and Find previous first:
+   * `handler` returns whether it handled the request. Pass `null` to remove it.
    */
-  setFindOverride: (handler: (() => boolean) | null) => void;
+  setFindOverride: (handler: FindOverride | null) => void;
   closeFind: () => void;
   /** Where each document view was scrolled to, for this window's lifetime. */
   positions: ReadingPositions;
@@ -76,7 +88,7 @@ export function ReaderControlsProvider({
 }) {
   const [modes, setModes] = useState<ReadonlyMap<string, ReaderMode>>(new Map());
   const [zoom, setZoom] = useState<number>(zoomLimits.actual);
-  const [find, setFind] = useState({ open: false, focusRequest: 0 });
+  const [find, setFind] = useState<ReaderControls["find"]>({ open: false, focusRequest: 0, step: null });
   const [positions] = useState(() => new ReadingPositions());
 
   const presentation = presentationOf(document?.kind ?? null);
@@ -104,22 +116,51 @@ export function ReaderControlsProvider({
   // A document with text, rendered or as source, can be searched; an image or a file that cannot be
   // previewed has none.
   const canFind = document?.kind === "Markdown" || document?.kind === "SourceText";
-  const findOverride = useRef<(() => boolean) | null>(null);
-  const setFindOverride = useCallback((handler: (() => boolean) | null) => {
+  const findOverride = useRef<FindOverride | null>(null);
+  const setFindOverride = useCallback((handler: FindOverride | null) => {
     findOverride.current = handler;
   }, []);
   const openFind = useCallback(() => {
-    if (findOverride.current?.() === true) return;
-    if (canFind) setFind((current) => ({ open: true, focusRequest: current.focusRequest + 1 }));
+    if (findOverride.current?.("open") === true) return;
+    if (canFind) setFind((current) => ({ ...current, open: true, focusRequest: current.focusRequest + 1 }));
   }, [canFind]);
   const closeFind = useCallback(() => {
     setFind((current) => ({ ...current, open: false }));
   }, []);
+  // Find next and previous (Ctrl+G, Ctrl+Shift+G): step an open find bar, or open it.
+  const stepFind = useCallback(
+    (direction: "next" | "previous") => {
+      if (findOverride.current?.(direction) === true) return;
+      if (!canFind) return;
+      setFind((current) =>
+        current.open
+          ? { ...current, step: { serial: (current.step?.serial ?? 0) + 1, direction } }
+          : { ...current, open: true, focusRequest: current.focusRequest + 1 },
+      );
+    },
+    [canFind],
+  );
+  const findNext = useCallback(() => {
+    stepFind("next");
+  }, [stepFind]);
+  const findPrevious = useCallback(() => {
+    stepFind("previous");
+  }, [stepFind]);
+  const readMode = useCallback(() => {
+    if (canSwitchMode) setMode("read");
+  }, [canSwitchMode, setMode]);
+  const sourceMode = useCallback(() => {
+    if (canSwitchMode) setMode("source");
+  }, [canSwitchMode, setMode]);
 
   useAppCommand("zoom_in", zoomIn);
   useAppCommand("zoom_out", zoomOut);
   useAppCommand("zoom_actual", zoomActual);
   useAppCommand("find_in_document", openFind);
+  useAppCommand("find_next", findNext);
+  useAppCommand("find_previous", findPrevious);
+  useAppCommand("read_mode", readMode);
+  useAppCommand("source_mode", sourceMode);
 
   const value = useMemo<ReaderControls>(
     () => ({

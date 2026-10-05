@@ -12,7 +12,7 @@ import { listDocuments } from "../../ipc/documents";
 import { describeFailure } from "../../ipc/host";
 import { ContentSurface } from "../reader/ContentSurface";
 import { FindBar, type FindTarget } from "../reader/FindBar";
-import { useReaderControls } from "../reader/ReaderControls";
+import { type ReaderControls, useReaderControls } from "../reader/ReaderControls";
 import { transcriptKey } from "../reader/readerState";
 import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
 import { useDiscussions } from "./DiscussionsContext";
@@ -55,7 +55,7 @@ export function DiscussionThread({
   const [renaming, setRenaming] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [find, setFind] = useState({ open: false, focusRequest: 0 });
+  const [find, setFind] = useState<ReaderControls["find"]>({ open: false, focusRequest: 0, step: null });
   const [findTarget, setFindTarget] = useState<FindTarget | null>(null);
 
   // Another discussion starts without the previous one's transient state.
@@ -69,13 +69,18 @@ export function DiscussionThread({
     setFind((current) => ({ ...current, open: false }));
   }
 
-  // Ctrl+F finds in the discussion while focus is in this pane; elsewhere it finds in the document.
+  // Ctrl+F, Ctrl+G and Ctrl+Shift+G act on the discussion while focus is in this pane; elsewhere
+  // they act on the document.
   const { setFindOverride } = controls;
   useEffect(() => {
-    setFindOverride(() => {
+    setFindOverride((request) => {
       const inside = panelOpen && panel.current?.contains(document.activeElement) === true;
       if (!inside || selectedId === null) return false;
-      setFind((current) => ({ open: true, focusRequest: current.focusRequest + 1 }));
+      setFind((current) =>
+        request !== "open" && current.open
+          ? { ...current, step: { serial: (current.step?.serial ?? 0) + 1, direction: request } }
+          : { ...current, open: true, focusRequest: current.focusRequest + 1 },
+      );
       return true;
     });
     return () => {
@@ -330,6 +335,7 @@ export function DiscussionThread({
           label="Find in discussion"
           target={findTarget}
           focusRequest={find.focusRequest}
+          stepRequest={find.step}
           onClose={() => {
             setFind((current) => ({ ...current, open: false }));
           }}

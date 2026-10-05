@@ -21,6 +21,8 @@
 
 .ps-toolbar-title {
   min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
   overflow: hidden;
   font-size: var(--font-size-body);
   font-weight: var(--font-weight-semibold);

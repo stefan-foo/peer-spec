@@ -11,7 +11,13 @@ export { Icon, iconNames, type IconName, type IconProps } from "./icons/Icon";
 export { InfoButton, type InfoButtonProps } from "./InfoButton";
 export { InlineNotice, type InlineNoticeProps, type NoticeSeverity } from "./InlineNotice";
 export { formatBytes } from "./formatBytes";
-export { MenuButton, type MenuAction, type MenuButtonProps } from "./MenuButton";
+export {
+  MenuButton,
+  type MenuAction,
+  type MenuButtonProps,
+  type MenuItemAction,
+  type MenuSubmenu,
+} from "./MenuButton";
 export { ModalDialog, useModalDialog } from "./ModalDialog";
 export { ListRow, SelectableList, type ListRowProps, type SelectableListProps } from "./SelectableList";
 export { PopUpButton, type PopUpButtonProps, type PopUpOption } from "./PopUpButton";
