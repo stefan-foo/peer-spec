@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use peer_spec_core::{Workbench, WorkbenchError, WorkbenchFailure};
 
@@ -14,7 +15,8 @@ use crate::{INTERFACE_NAME, launch};
 /// the typed refusal (in use, Start fresh, newer store, location) once the startup screens exist
 /// (T2.7).
 pub(crate) struct LaunchedWorkbench {
-    opened: Result<Workbench, WorkbenchFailure>,
+    /// Shared with the jobs commands submit to core lanes, which must own what they use.
+    opened: Result<Arc<Workbench>, WorkbenchFailure>,
     /// The data directory named on the command line, kept for a refused open.
     requested_directory: Option<PathBuf>,
 }
@@ -32,13 +34,15 @@ impl LaunchedWorkbench {
         let opened = requested
             .and_then(|data_directory| Workbench::open(data_directory.as_deref(), INTERFACE_NAME));
         Self {
-            opened: opened.map_err(|error: WorkbenchError| WorkbenchFailure::from(&error)),
+            opened: opened
+                .map(Arc::new)
+                .map_err(|error: WorkbenchError| WorkbenchFailure::from(&error)),
             requested_directory,
         }
     }
 
     /// The open workbench, or the failure that refused it.
-    pub(crate) fn workbench(&self) -> Result<&Workbench, WorkbenchFailure> {
+    pub(crate) fn workbench(&self) -> Result<&Arc<Workbench>, WorkbenchFailure> {
         self.opened.as_ref().map_err(Clone::clone)
     }
 
