@@ -8,7 +8,7 @@ import type {
   ProjectSort,
   SpecificationSort,
 } from "../../generated/bindings";
-import { catalogView, presentationPreferences, savePresentationPreferences } from "../../ipc/catalog";
+import { catalogView, presentationPreferences, updatePresentationPreferences } from "../../ipc/catalog";
 import { describeFailure } from "../../ipc/host";
 import { catalogSortFrom, withProjectSort, withSpecificationSort } from "./catalogSort";
 
@@ -132,15 +132,15 @@ export function useCatalog(query: string): CatalogModel {
     setReloads((count) => count + 1);
   }, []);
 
-  const save = useCallback(async (next: PresentationPreferences) => {
-    await savePresentationPreferences(next);
+  const save = useCallback(async (change: (saved: PresentationPreferences) => PresentationPreferences) => {
+    await updatePresentationPreferences(change);
     setPreferenceLoads((count) => count + 1);
   }, []);
 
   const saveProjectSort = useCallback(
     async (projectSort: ProjectSort) => {
       if (preferences !== null) {
-        await save(withProjectSort(preferences, projectSort));
+        await save((saved) => withProjectSort(saved, projectSort));
       }
     },
     [preferences, save],
@@ -149,7 +149,7 @@ export function useCatalog(query: string): CatalogModel {
   const saveSpecificationSort = useCallback(
     async (specificationSort: SpecificationSort) => {
       if (preferences !== null) {
-        await save(withSpecificationSort(preferences, specificationSort));
+        await save((saved) => withSpecificationSort(saved, specificationSort));
       }
     },
     [preferences, save],

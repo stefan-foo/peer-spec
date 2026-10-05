@@ -25,6 +25,8 @@
     "allow-document-inventory",
     "allow-read-document",
     "allow-describe-image",
-    "allow-check-frame-message"
+    "allow-check-frame-message",
+    "allow-storage-usage",
+    "allow-clear-temporary-storage"
   ]
 }
