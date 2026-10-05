@@ -1,0 +1,1017 @@
+# Implementation Tasks — SPEC-008 Tauri desktop app
+
+## Status, scope and inputs
+
+- Status: **Approved worklist, 2026-10-05.** The user approved the design with the review's resolutions and decisions D15–D27 ([requirements](requirements.md#decisions-recorded-with-the-user--2026-10-05-design-approval)). Implementation is authorized task by task in the order below; the schema 12 upgrade (D18) and dependencies within D27 are authorized.
+- Inputs: [requirements](requirements.md), [design](design.md) (proposed), ADR-001, ADR-003–006, [analysis](analysis.md), [design review](design-review.md) (findings `DR-nn`), and [SPEC-007](../SPEC-007-core-foundations/requirements.md), which is implemented and read-only. Items SPEC-007 left open are carried here as tasks C1–C4; SPEC-007's documents are not changed.
+- Baseline commit: `078dc87` on `feature/SPEC-008-tauri-desktop`. Code references below were re-verified against it (the analysis line numbers are stale).
+- Ordering follows the review's sequencing resolution (DR-08), adopted by the user (D17). Increment 0 contains only proofs and gates that need no portable-core code. P3, P4 and P6 run against the `platform` submodules of increment 1 instead of throwaway prototypes.
+- Boxes: **Implemented** means code written and type-checked where possible. Each **Verified on <target>** box means that target's listed tests passed. A task is done only when every listed target box is checked. Proof tasks list the evidence report they must produce under `evidence/`.
+
+### Where tasks can run
+
+| Host | What runs there |
+|---|---|
+| Windows 11 (the current development host) | Windows platform code and proofs (P2, P4, P6 with OneDrive, P7 and P8 for Windows), the WebView2 part of P5, Tauri on Windows, and `cargo check/clippy` for `aarch64-apple-darwin`. The repository sits inside OneDrive: set `CARGO_TARGET_DIR` outside the synced tree for local builds. |
+| Ubuntu 24.04 desktop machine or VM (GNOME, Wayland and X11) | Linux platform code, P1 (Linux), P3 (needs LUKS, LVM, btrfs and xfs volumes), WebKitGTK, packaging. WSL2 is acceptable for core unit tests only. |
+| Mac session | SPEC-007 carried items C1–C3, the macOS parts of P1/P6/P8, native adoption (T1.27) and Mac session B (T5.8). |
+| CI (`windows-2025`, `ubuntu-24.04`, `macos-14`) | Gate, core tests, native build, Tauri builds and E2E on Windows and Linux. `windows-2025` is Windows Server, so behaviour specific to Windows 11 needs manual evidence (DR-32). |
+
+## Gates before implementation
+
+- **G1 Design approval.** *Passed 2026-10-05.* The user approved design.md and ADR-001, ADR-003, ADR-004, ADR-005 and ADR-006 with resolutions for DR-01–DR-10 and DR-36 (design §0). The resolutions are recorded in SPEC-008, never in SPEC-007.
+- **G2 SPEC-007 exit evidence.** C1 passes before any increment 1 code merges, so that macOS regressions can be traced to the right change. C3 (parity ledger baseline) is complete before any increment 2–4 task starts (REQ-046.1).
+- **G3 User decisions.** *Decided 2026-10-05:* Q4 → D16, DR-03 → D18, DR-09 → D22, DR-10 → D23, DR-16 → D25, DR-17 → D24, DR-18 → D26, DR-20 → D25, DR-24 → D26, DR-34 → D27. History: Q1 was answered on 2026-10-05: this specification is SPEC-008, the LAN specification SPEC-009 and Claude Code SPEC-010. Q4 (native feature cut-off; DR-02). The decisions marked *decision required* in the review: DR-03, DR-09, DR-10, DR-16, DR-17 (style policy and scroll ownership), DR-18, DR-20 and DR-24. Each affected task names its decision. DR-05 and DR-19 were decided on 2026-10-05 (D14: use whatever sandbox the installed Codex supports).
+- **G4 Dependency approvals (ADR-005).** *Standing approval since 2026-10-05 (D27)* for MIT, Apache-2.0, BSD-2/3-Clause, ISC and Zlib dependencies that pass the gate and are actively maintained; each is listed in the approval record. Other licences ask the user. Originally: each dependency passes the gate (T0.2) and is approved by the user before installation. Expected requests, in order: cargo-deny (build-only); Tauri 2, the Tauri CLI, Vite, React and TypeScript (for the P5 spike); `windows-sys` and `notify` (increment 1); the Tauri plugins dialog, opener, clipboard-manager, single-instance and window-state, React Aria Components, CodeMirror 6, TanStack Virtual, Vitest and a WebDriver client, plus the TypeScript binding generator chosen under DR-34 (increment 2); a renderer bundler for `tools/renderer-bundle/` (T2.5); the updater plugin and a CycloneDX generator (increment 5).
+- **G5 Environments and identities.** The Ubuntu machine or VM, scheduled Mac sessions (one early, for C1–C3 and P1 macOS), Codex installed, signed in and its sandbox set up on each OS (by whoever installs Codex; D14), Git 2.36 and current Git, an OneDrive account on Windows and iCloud Drive on macOS for P6, and signing identities and an updater key before T5.3.
+
+## Carried from SPEC-007 (SPEC-007 documents stay unchanged)
+
+### C1 macOS verification of SPEC-007
+
+- [ ] Implemented
+- [ ] Verified on macOS
+- Objective: run SPEC-007's completion checks: `./scripts/test-core.sh` (full workspace), `CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh`, the native suites listed per SPEC-007 task, and the macOS CI workflow on the branch. Record results and any defects in `evidence/spec-007-verification.md`. Defects are fixed under SPEC-008 as regression fixes, with their tests.
+- Traceability: REQ-061.1, 061.3, REQ-073.1; DR-01.
+- Depends on: G1. Mac session.
+
+### C2 REQ-050.9 budgets (SPEC-007 T2.10)
+
+- [ ] Implemented
+- [ ] Verified on macOS
+- Objective: run the SCN-162 load on macOS with the SPEC-007 lock-hold and queue-wait instrumentation, record the histograms in `evidence/budgets-macos.md`, and ask the user to confirm or revise the budgets. T1.29 repeats the measurement on Windows and Linux.
+- Traceability: SPEC-007 REQ-050.9, REQ-072.4; DR-01.
+- Depends on: C1. Mac session.
+
+### C3 Parity ledger baseline (SPEC-007 T6.3)
+
+- [ ] Implemented
+- [ ] Verified on macOS
+- Objective: record every implemented SPEC-001 behaviour, every extension behaviour (including editing coordination) and every README behaviour in `.specs/PARITY-LEDGER.md` with native evidence. The header names the baseline commit. Inputs: the native suites in `docs/features`, `scripts/capture-electron-baseline.py`, and the deleted Electron worklist (`.specs/electron-windows-linux/evidence/parity-ledger.md` at commit `078dc87`). Native features that land after the baseline are added under REQ-046.5 once the user sets the Q4 cut-off.
+- Traceability: REQ-046.1, 046.3; SPEC-007 REQ-071.4; DR-01, DR-02.
+- Depends on: C1. Mac session.
+
+### C4 Interface DTO completeness for a second adapter
+
+- [ ] Implemented
+- [ ] Verified on macOS
+- Objective: close the gaps in SPEC-007 §3.5's "DTOs defined once in Rust with serde". Add Serialize to `ChangeNotice`, `ChangeKind`, `OperationOutcome`, `ShutdownPreparation` and its five `Shutdown*` types, `RecoveryBlocker*`, `SkillMention`, `ReferenceTarget` and an error DTO carrying `code` and `message`. Add Deserialize to `SubmitRequest`, `OperationId` and the discussion filter, sort, cursor and scope types. Absent and null stay distinct. The FFI is unchanged.
+- Affected areas: `change_feed.rs`, `agent/shutdown.rs`, `agent/submission.rs`, `recovery.rs`, `skill_mentions.rs`, `references.rs`, `domain.rs`, `discussions*`.
+- Traceability: REQ-045.3; design §3; DR-01, DR-34.
+- Tests: JSON round trip per DTO, and a test that absent and null stay distinct.
+- Depends on: G1. Written on the Windows host and type-checked with `cargo check --target aarch64-apple-darwin`; tests run in a Mac session, and on Windows and Linux once T1.28 makes the core build there.
+
+## Increment 0 — Proofs and gates without portable-core code
+
+### T0.1 Line endings
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- Objective: `.gitattributes` gains `* text=auto eol=lf` and explicit binary types, and keeps `vendor/** -text -whitespace linguist-vendored`. Renormalize in one commit that contains no other change.
+- Traceability: REQ-060.2; SCN-181; B-01.
+- Tests: a fresh clone on this host with `core.autocrlf=true` has LF in scripts, `Cargo.lock` and `renderer/protocol.json`. The renderer protocol drift test and the licence lock-hash check pass.
+- Depends on: G1.
+
+### T0.2 Dependency gate
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: a component classification (shipped, system runtime, build-only); `deny.toml` with the ADR-005 licence allowlist, banned sources, advisories and duplicates; an npm policy (lockfile-only `npm ci --ignore-scripts`, `npm audit signatures`, licence check from the lockfile, exact versions); and an approval record outside `vendor/`. The gate tooling passes the gate itself.
+- Traceability: REQ-059.1–3; SCN-180, SCN-234; ADR-005; B-06.
+- Tests: a branch adding a GPL crate fails, and an LGPL crate linked into the binary fails. WebKitGTK passes as a system runtime. Bundling a system runtime fails.
+- Depends on: G4 (cargo-deny).
+
+### T0.3 CI skeleton and toolchain targets
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: workflows on `windows-2025`, `ubuntu-24.04` and `macos-14` with the gate job, `cargo fmt --check` and `clippy -D warnings` per target. `rust-toolchain.toml` adds `x86_64-pc-windows-msvc` and `x86_64-unknown-linux-gnu`. The Windows and Linux core-test jobs start as non-blocking and become required in T1.28. The existing macOS job is unchanged.
+- Traceability: REQ-060.1; B-08; design §9.4.
+- Depends on: T0.1, T0.2.
+
+### T0.4 Proof harness and evidence format
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- Objective: one evidence template (date, build commit, target, versions of OS, Codex, Git and web engine, steps, result, the decision it selects) and a runnable harness per proof, as ignored integration tests or `xtask proof <name>`. Reports go to `evidence/proof-<id>.md`.
+- Traceability: REQ-060.6; design §11 increment 0.
+- Depends on: G1.
+
+### T0.5 P1 deny-within-broad-read and the scoped-read set
+
+- [ ] Implemented
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: run Codex with the `peer-ask` permission profile plus `deny` entries, one fixture per deny-list category, including temporary-directory reads. Record whether each denied read fails. Also run the D5b variant: Codex's `:minimal` platform set plus repository, specification, skill roots and added folders, with deny entries inside. Record which platform paths ordinary shell commands need on each OS. The outcome records what the installed Codex sandbox enforces on each OS and fixes the per-OS policy (D5 where Codex enforces deny entries, otherwise what it supports; D14), the platform read set and the deny-list catalog (DR-05, DR-06). Peer Spec sets nothing up: if Codex's sandbox does not start on a machine (for example bubblewrap blocked by AppArmor on stock Ubuntu 24.04), record the Codex setup it needs, for the guidance shown with a refused turn.
+- Traceability: REQ-053.2; SCN-223; design §5.4 P1; DR-05, DR-06.
+- Evidence: `evidence/proof-p1.md`.
+- Depends on: T0.4, G5. The Linux run comes first; the macOS run is in the early Mac session (DR-08).
+
+### T0.6 P2 Codex Windows sandbox
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- Objective: on this host, record what each Codex Windows sandbox mode, as set up by whoever installs Codex, enforces for the policy: read restriction, writes outside scratch, network and integrations. Elevated mode enforces deny entries but rejects read allow-lists; unelevated mode isolates network only through environment controls. Peer Spec never runs Codex's sandbox setup (`windowsSandbox/setupStart`; D14). Check that run scratch and capture under the owner-only `~/.peerspec` work with each mode, including the ACL entries Codex adds for its sandbox users; move scratch if they do not (DR-05, DR-19).
+- Traceability: REQ-053.4; design §5.4 P2; DR-19.
+- Evidence: `evidence/proof-p2.md`. The exit is either the Windows shell class labelled OS-enforced or the Windows release decision returned to the user (D5).
+- Depends on: T0.5.
+
+### T0.7 P8 provider executable resolution
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: per OS, resolve Codex without a shell from a saved path, `CODEX_INSTALL_DIR`, official installer locations, `PATH` (`.exe` only on Windows) and package layouts. On this host the npm install exposes `codex`, `codex.cmd` and `codex.ps1` shims in `%APPDATA%\npm`; locate the native `codex.exe` inside the package instead. Record whether launching the native binary directly differs from the launcher, for example in environment variables or bundled tools on `PATH`. Codex's package layout changed twice in 2026, so accept only layouts proven here, resolve from the package's own metadata, and launch the binary in place beside its helpers (DR-38).
+- Traceability: REQ-053.5; SCN-168; S-09; design §5.5 P8.
+- Evidence: `evidence/proof-p8.md`.
+- Depends on: T0.4.
+
+### T0.8 P7 Git neutralisation
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: build a hostile repository fixture that configures every program-valued Git key (filter clean, smudge and process; textconv; `diff.external`; merge drivers; fsmonitor; hooks; credential helpers; askpass; `core.sshCommand`; `core.alternateRefsCommand`; `gpg.program`; `core.gitProxy`; `remote.<name>.uploadpack` and `receivepack`; included and `includeIf` files). Each key writes a marker file if it runs. Run passive inspection and user-started fetch with the design §6 flags under Git 2.36 and current Git (2.42 on this host), and record any markers. A key that cannot be neutralised for passive inspection triggers REQ-055.7; one that cannot be neutralised for network operations makes that operation require an explicit confirmation naming the program (D26, DR-18).
+- Traceability: REQ-055.1, 055.2, 055.7; SCN-171, SCN-228; design §6 P7.
+- Evidence: `evidence/proof-p7.md`.
+- Depends on: T0.4.
+
+### T0.9 Codex tool-class inventory
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- Objective: for the pinned Codex version, list every tool the model can invoke (command execution, `apply_patch`, `view_image`, web search, MCP and others) and every provider spawn in the core: turns, refinement, probe, discovery, `skills/list` and `generate-json-schema`. Assign each to a tool class with its expected enforcement label, and state what the probe can verify for each. This defines the matrix rows (DR-07). Starting point from Codex 0.160.0: `apply_patch` and `view_image` use a sandboxed helper unless the profile grants full-disk access; MCP stdio servers and web search run outside the command sandbox; `process/spawn` has no sandbox.
+- Traceability: REQ-053.1, 053.4, 053.8; DR-07.
+- Evidence: `evidence/codex-tool-classes.md`.
+- Depends on: T0.4.
+
+### T0.10 P5 content-surface spike
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: a minimal Tauri 2 shell on each engine. The shared renderer runs in an opaque-origin iframe (`sandbox="allow-scripts"`) loaded from the renderer protocol with a CSP header that names explicit origins. Verify that:
+  - packaged scripts, styles and fonts load;
+  - inline script, remote fonts and remote images are blocked and reported (SCN-236);
+  - Mermaid and the renderer's own inline styles work under `style-src <renderer-origin> 'unsafe-inline'` (D24, DR-17);
+  - `postMessage` works in both directions, and with Tauri's Isolation pattern and host-side validation the frame cannot invoke Tauri commands on any engine, including WebView2, which injects Tauri's scripts into subframes. On an engine where it can, record it and use a separate webview without IPC there (D24, DR-36);
+  - IME and screen-reader access work on WebKitGTK.
+
+  A WebKitGTK failure that cannot be fixed triggers the D1 Electron fallback review, which the user kept on 2026-10-05.
+- Traceability: REQ-056.1, 056.5; SCN-236; design §7.3 P5; DR-17.
+- Evidence: `evidence/proof-p5.md`. The spike is the seed of T2.1 and T2.4 only if it meets their standards; otherwise it is discarded.
+- Depends on: G4 (Tauri, Vite, React, TypeScript).
+
+### T0.11 Linux package contents
+
+- [ ] Implemented
+- [ ] Verified on Linux
+- Objective: build a `.deb` from the spike and inventory it: WebKitGTK and GTK are declared dependencies, not bundled. The AppImage is dropped (D23, DR-10); the gate fails any Linux artifact that bundles a system runtime.
+- Traceability: REQ-058.1, REQ-059.2; G3; DR-10.
+- Evidence: `evidence/linux-packages.md`.
+- Depends on: T0.10.
+
+## Increment 1 — Portable core
+
+### T1.1 Platform module extraction with macOS behaviour unchanged
+
+- [ ] Implemented
+- [ ] Verified on macOS
+- Objective: create `crates/peer-spec-core/src/platform/` (`mod.rs`, `unix.rs`, `macos.rs`; `linux.rs` and `windows.rs` arrive in later tasks). Move behind it every direct `libc`, `std::os::*` and `cfg(target_os)` use in the 25 production files: `files.rs`, `files/identity.rs`, `creation.rs`, `catalog.rs`, `projects/root_completion.rs`, `review/{source_changes,staging,preview}.rs`, `storage/{data_directory,settings,objects}.rs`, `storage_maintenance.rs`, `repository/process.rs`, `agent/{capture,continuity,diagnostics,ownership,policy,prompt_protocol,prompts,provider_cache,refinement,runner,skills,transport}.rs` and `agent/transport/process.rs`. Domain code then uses neutral types for open errors (link, not found, not a directory), timestamps for stable reads, hard-link counts and exit status.
+  - Behaviour stays unchanged: the `macos-v1` byte format, `RENAME_SWAP` and `RENAME_EXCL`, `sync_all` (F_FULLFSYNC), `flock` semantics and SIGCHLD unmasking.
+  - A CI check fails when these constructs appear outside `platform/`. Tests are exempt only where they build platform fixtures.
+- Traceability: ADR-006; design §2, §11; REQ-061.1.
+- Tests: the existing core suite and native suites, unchanged, in a Mac session; `cargo check` and `clippy --target aarch64-apple-darwin` on this host; the boundary check.
+- Depends on: G1, G2 (C1).
+
+### T1.2 OS facts and ADR-006 function set
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: add the OS facts that the design needs but ADR-006 does not list (DR-23): home or profile directory (`FOLDERID_Profile` on Windows), temp-variable names (`TMPDIR` versus `TMP`/`TEMP`), OS metadata file names (`.DS_Store`, `Thumbs.db`, `desktop.ini`; replaces `files.rs` `skipped()` and `creation.rs` `FINDER_METADATA`), the credential-location catalog per OS (from T0.5), and executable search locations. Decide whether the skill package digest keeps the executable bit, which is persisted (`agent/skills.rs`; DR-03). Amend ADR-006 (still proposed) with the extended function set.
+- Traceability: ADR-006; X-11, X-12; DR-23.
+- Depends on: T1.1.
+
+### T1.3 Reviewed SQLite on every target
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: `cargo xtask sqlite` compiles the vendored SQLite with the reviewed options for each target (MSVC, GCC, clang), verifies source hashes, and provides `PEERSPEC_SQLITE_SOURCE_ID`, `SQLITE3_LIB_DIR`, `SQLITE3_INCLUDE_DIR`, `SQLITE3_STATIC` and `LIBSQLITE3_SYS_USE_PKG_CONFIG` to core tests and Tauri builds. Without them, release builds refuse storage (`storage/sqlite_build.rs`). The step moves forward from increment 5 because internal release builds in increment 2 need it (DR-08). macOS scripts keep their path until a Mac session verifies the switch.
+- Traceability: REQ-060.3, REQ-059.4; B-02, B-03; design §9.1; DR-08.
+- Tests: a release-mode store open on Windows and Linux; a build without the reviewed SQLite refuses storage in release mode.
+- Depends on: T0.3, G4 (any new xtask dependency).
+
+### T1.4 Canonical specification paths
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: one `SpecPath` type (validated, relative, `/` separators, normalized components) replaces the four canonicalizers in `files.rs` (`relative_path`), `anchors.rs` (`validate_relative_locator`), `reader.rs` (link resolution) and `references.rs`, plus the `/` splitting in `projects/root_completion.rs`.
+  - It is used in storage, DTOs, renderer references and journals.
+  - Persisted macOS values already use `/`, and Windows writes `/` too (today `files::path_string` writes native separators).
+  - Nested-specification checks compare components.
+  - Collision comparisons use the directory's case sensitivity from the platform layer.
+- Traceability: REQ-048.3; SCN-175; A-06, X-10, X-12; design §4.1.
+- Tests: link, image and nested-specification resolution on every target; backslash input handled by one rule; case collisions detected by directory sensitivity.
+- Depends on: T1.1.
+
+### T1.5 Path normalization at OS, Git and provider boundaries
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: absolute paths are normalized once (verbatim `\\?\` prefix removed) before persistence and comparison. This covers:
+  - every `canonicalize` site in `agent/`, `repository/`, `watch.rs`, `lib.rs`, `projects.rs` and `storage/data_directory.rs`;
+  - Git output, with pathspecs built with `/` and `--literal-pathspecs`;
+  - provider-facing paths: cwd, `runtimeWorkspaceRoots` and permission-profile paths.
+
+  Where an identity exists, comparisons use it.
+- Traceability: REQ-055.5; SCN-229; X-10; design §6.
+- Tests: SCN-229 on Windows; Codex accepts the normalized permission paths (P2 host).
+- Depends on: T1.1, T1.4.
+
+### T1.6 Linux platform module
+
+- [ ] Implemented
+- [ ] Verified on Linux
+- Objective: `platform/linux.rs` and the shared `unix.rs` provide:
+  - the `linux-v1` identity: `statx`; filesystem UUID from `FS_IOC_GETFSUUID` where the kernel has it (6.9+, so not the Ubuntu 24.04 GA kernel 6.8), otherwise a precisely specified fallback that yields the same value; generation from `FS_IOC_GETVERSION`; btrfs subvolume from btrfs ioctls only when admitted (DR-28);
+  - admission: ext4 required, others read-only with a reason;
+  - `openat`, or `openat2` with `RESOLVE_NO_SYMLINKS`;
+  - `renameat2(RENAME_NOREPLACE)` for creation publish and data-directory archive (both refuse off macOS today), with `RENAME_EXCHANGE` kept;
+  - directory fsync, `flock`, `statfs` filesystem kinds and owner-only modes.
+
+  `RecordedIdentity` gains `linux-v1`, and comparisons match only the same prefix.
+- Traceability: REQ-048.1, 048.2, REQ-073.2; X-01–X-05; design §4.2–4.4; ADR-003.
+- Tests: identity round trip; inode reuse detected; no-follow traversal; no-replace publish refused on an existing target; creation and proposal flows on ext4.
+- Depends on: T1.1, T1.2.
+
+### T1.7 P3 Linux identity matrix
+
+- [ ] Implemented
+- [ ] Verified on Linux
+- Objective: run the design §4.2 matrix against T1.6 on the Ubuntu 24.04 GA kernel (6.8) and on an HWE kernel: ext4 on a plain partition, LUKS and LVM; remount; reboot; inode reuse after delete; bind mount; btrfs subvolume; xfs. Also check that a kernel upgrade does not change any recorded identity. Rows that pass are admitted; the rest stay read-only, and source writes show as unavailable with the reason (REQ-045.4).
+- Traceability: REQ-048.2; design §4.2 P3; DR-28.
+- Evidence: `evidence/proof-p3.md`.
+- Depends on: T1.6. Needs the Linux machine.
+
+### T1.8 Windows platform module: identity, traversal and names
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- Objective: `platform/windows.rs` (`windows-sys`, G4) provides:
+  - the `windows-v1` identity from the opened handle (`FileIdInfo`: 128-bit file ID and volume serial; DR-14);
+  - admission: NTFS and ReFS with open-by-file-ID on a local device. Remote volumes, FAT and exFAT are read-only with a reason (DR-14).
+  - handle-relative opens (`NtCreateFile` with `RootDirectory`, `FILE_OPEN_REPARSE_POINT`, and read, write and delete sharing) and handle-based enumeration;
+  - a reparse policy that rejects name-surrogate tags (symbolic links, junctions, mount points, AppExecLink, WSL symlinks) and accepts data tags (cloud, WOF, dedup) (DR-15);
+  - name rules: reserved device names, `:` stream syntax, trailing dots or spaces, short-name aliases, and case collisions by directory sensitivity;
+  - names with unpaired surrogates are skipped with a warning (DR-29).
+- Traceability: REQ-048.1, 048.2, 048.4, 048.7; SCN-156, SCN-217, SCN-218; X-01, X-02; design §4.2–4.3; DR-14, DR-15, DR-29.
+- Tests: a junction is not followed and is named (SCN-156); `CON.md` is reported; a case collision is reported in a case-sensitive directory (SCN-218, DR-30); exFAT is read-only (SCN-217); a `compact /EXE` file is readable.
+- Depends on: T1.1, T1.2, G4.
+
+### T1.9 Windows platform module: writes, durability and permissions
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- Objective:
+  - exclusive create;
+  - no-replace rename by handle (`FileRenameInfoEx` without replace);
+  - stage plus no-replace object install;
+  - file flush, without directory fsync (directories are not opened by path with `File::open`);
+  - a protected owner-only DACL on data-directory creation;
+  - the read-only attribute cleared before deletion of read-only evidence;
+  - write-attributes access for `storage/objects.rs` `refresh_existing`;
+  - a bounded retry for transient sharing violations (Defender, indexer), then a typed conflict (DR-12).
+- Traceability: REQ-048.1, REQ-073.2; X-04, X-05, X-11, D-11; design §4.4; DR-12.
+- Tests: no-replace publish refusal; a concurrent object install; DACL contents; cleanup of read-only captures; injected sharing violations retried and then reported.
+- Depends on: T1.8.
+
+### T1.10 Windows application steps
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- Objective: the Windows path of the journaled protocol (step 4 of SPEC-007 design §4.1) has two steps:
+  - **4a.** `OriginalMoveIntent`, then move the target to `.peer-spec/<op>/original-N` without replacing, then `OriginalMoved{identity}`.
+  - **4b.** `InstallIntent`, then move the stage to the target without replacing, then `Installed{identity}`.
+
+  A sharing violation at 4a (after retries) settles as a typed conflict before any change. A recreated target at 4b keeps both files and raises a recovery blocker. Recovery classifies the new rows by observation and offers Complete, Revert and Abandon. The new step kinds are additive persisted values (DR-03).
+- Traceability: REQ-048.8; SCN-221, SCN-222; ADR-003; design §4.5; DR-12.
+- Tests: crash injection at every row through the process-global fault hooks; an editor-held target with and without delete sharing; a recreated target; each recovery action.
+- Depends on: T1.9, T1.21.
+
+### T1.11 Windows identity matrix and P4
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- Objective:
+  - **Identity persistence (DR-14):** an NTFS fixed disk, a ReFS Dev Drive, a BitLocker volume, removable NTFS, a VHDX mounted in a folder, a reboot, file-ID reuse after delete, and an OneDrive folder.
+  - **P4:** T1.10 under crash injection, editors holding targets, and sharing violations.
+- Traceability: REQ-048.2, 048.8; design §4.5 P4; DR-12, DR-14.
+- Evidence: `evidence/proof-p4.md`, `evidence/windows-identity.md`.
+- Depends on: T1.10.
+
+### T1.12 Cloud placeholders and P6
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on macOS
+- Objective:
+  - **Windows:** classify placeholders from directory metadata without opening data; open with no recall; re-check attributes and identity on the read handle; return `Unavailable(OnlineOnly)` with guidance per entry and as an image placeholder.
+  - **macOS:** apply the dataless-file I/O policy and check `SF_DATALESS` (in a Mac session).
+  - **P6:** test empirically that no hydration happens (OneDrive on this host: an online-only file, and a file dehydrated between inventory and read). Microsoft documents no mechanism that blocks hydration on read; REQ-048.5 is already narrowed (D26): Peer Spec's own reads never open non-local data, and the race between the attribute check and the read is accepted and recorded.
+  - Git and agent commands are not blocked on cloud folders; the project shows a warning and the documentation describes the behaviour (D26, DR-24).
+- Traceability: REQ-048.5; SCN-155, SCN-219, SCN-220; REV-23; design §4.3 P6; DR-24.
+- Evidence: `evidence/proof-p6.md`.
+- Depends on: T1.8.
+
+### T1.13 Inventory robustness
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: an entry that cannot be opened becomes a per-entry warning. On Linux, non-UTF-8 names are skipped with a warning. OS metadata names come from T1.2. A membership check for a single path walks only that path.
+- Traceability: REQ-048.6, 048.7; SCN-157; R-03.
+- Tests: SCN-157; an unreadable entry leaves the other documents readable.
+- Depends on: T1.6, T1.8.
+
+### T1.14 Data directory on Windows and Linux
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- Objective:
+  - Default directories are `FOLDERID_Profile\.peerspec` and `$HOME/.peerspec`.
+  - Refused: network filesystems (Windows remote drives and UNC paths; on Linux, `statfs` types NFS, SMB/CIFS/SMB2, 9P, AFS, Ceph and FUSE) and Windows cloud roots (`%OneDrive%`, `%OneDriveCommercial%`, `%OneDriveConsumer%`, and ancestors with cloud attributes).
+  - Windows Start fresh uses a sibling `<dir>.start-fresh.lock` that every opener **acquires** before the inner lock (not a check). Before the archive rename, all handles in the directory are closed and no provider process runs. Transient handles are retried; a failure leaves the original untouched and is reported (DR-13).
+  - Linux behaves as on macOS. Holder text names the Windows and Linux interfaces.
+- Traceability: REQ-073.2, 073.3; SCN-153; design §4.6; DR-13.
+- Tests: resolution and refusals per OS; a concurrent opener during Start fresh opens neither directory; a failed rename leaves the original.
+- Depends on: T1.6, T1.9.
+
+### T1.15 Leases on Windows and Linux
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- Objective: `RunLease` (keyed by run, specification queue and job) and `TemporaryFilesLease` (shared and exclusive) go through one `platform` lock API, which the data-directory lock joins (DR-26).
+  - Linux: `flock` with `O_NOFOLLOW | O_CLOEXEC`.
+  - Windows: `LockFileEx`, exclusive or shared, fail-immediately, on a handle opened without following reparse points and not inheritable.
+  - Lease files are never read while locked. Lease acquisition under the writer is measured in T1.29.
+- Traceability: REQ-073.6; SCN-251; U-04, X-06; design §4.6; DR-26.
+- Tests: SCN-251 (kill during `Applying` with a dispatcher lease held, then restart); a provider child does not inherit the handle; shared versus exclusive temporary-files semantics.
+- Depends on: T1.6, T1.9.
+
+### T1.16 File-event source
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: the core owns a `notify` event source (D25, overriding SPEC-007 §6's assignment to interfaces) that feeds the watch set from `watch_roots()` and follows `set_open_documents`, on Windows, Linux and macOS. The Tauri app uses it; the native app keeps FSEvents (`App/FileEventStream.swift`) until it adopts the core source in T1.27. `note_file_events` stays for that transition.
+- Traceability: REQ-073.5; DR-16.
+- Tests: a change under a watch root yields `DocumentChanged` within the coalescing window; a steady writer still refreshes within the 2 s maximum wait.
+- Depends on: G4 (`notify`), T1.2, T1.5.
+
+### T1.17 Provider and Git process ownership
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: one process-tree API in `platform`, used by the provider transport, schema generation and Git.
+  - **Unix:** a process group whose leader is not reaped until the group has been signalled; teardown is stdin EOF, then SIGTERM to the group, a grace period, then SIGKILL. Linux waits through pidfd, and escaped descendants are swept (subreaper) or the limit is documented (DR-11). `PR_SET_PDEATHSIG` is used only where the spawning thread outlives the child.
+  - **Windows:** a Job Object with `KILL_ON_JOB_CLOSE`, the child created suspended and then assigned, breakaway disallowed. The graceful step is stdin EOF or a protocol shutdown, then `TerminateJobObject`; there is no `CTRL_BREAK` from the GUI process.
+  - **All targets:** stdin writes run on a writer thread with a deadline, so a wedged provider cannot block stop. Reader joins and the post-kill wait have deadlines, then detach with a diagnostic. `AgentRuntime::drop` uses a bounded join (SPEC-007 F-04 deviation, `agent.rs:149-184`).
+- Traceability: REQ-053.6; SCN-169; C-08, F-04, F-06, X-07; design §5.5; DR-11.
+- Tests: SCN-169 per OS (a descendant holding stdout); a provider that never reads stdin; no signal after reap; Git cancellation through the same API.
+- Depends on: T1.1, T1.18.
+
+### T1.18 Portable fake provider and portable tests
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: `tools/fake-codex`, a JSONL app-server fake with scripted modes (delays and stalls per setup phase, RPC errors, early events, steering, user input, compaction, model list, descendants holding pipes). Tests locate it through the build.
+  - Replace the 15 shebang fakes and the uses of `/bin/sleep`, `/usr/bin/git` and `/opt/homebrew/bin/python3`.
+  - Gate the inherently Unix tests: FIFO, `ulimit` and symlink fixtures get Windows equivalents where the behaviour exists.
+  - Convert POSIX-absolute string fixtures; `Path::is_absolute` is false for them on Windows.
+  - Add an isolated Git environment helper (`HOME`, `GIT_CONFIG_NOSYSTEM`, `GIT_*`).
+- Traceability: REQ-060.4; T-02, T-04, U-05.
+- Tests: the full core suite runs on Windows and Linux with the fake provider.
+- Depends on: T1.1.
+
+### T1.19 Git hardening
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective:
+  - Resolve Git per OS (`git.exe` from Git for Windows, `PATH` elsewhere) instead of `/usr/bin/git`, and check the version (at least 2.36) once, with a typed refusal.
+  - Use an environment allowlist with `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never` (passive), `GIT_PAGER=cat` and `LC_ALL=C`; no console window on Windows; a new session on Unix.
+  - Every invocation passes an empty app-owned hooks directory, `core.fsmonitor=false`, an empty `diff.external`, `core.pager=cat`, `protocol.ext.allow=never`, and `--no-optional-locks` for inspection.
+  - Drivers are neutralised from `git config --name-only --get-regexp`.
+  - Passive inspection adds `protocol.allow=never`, an empty `credential.helper`, an empty `core.askPass` and `core.sshCommand=false`.
+  - Network operations re-add only global and system helpers (G2).
+  - The T0.8 result is applied (REQ-055.7 if required).
+- Traceability: REQ-055.1, 055.2, 055.4, 055.7; SCN-171, SCN-227, SCN-228; S-03, X-09, R-13; design §6.
+- Tests: the hostile fixture leaves no markers on each OS; Git 2.34 is refused with the minimum named; a repository-local helper never runs, while a global helper runs for fetch.
+- Depends on: T0.8, T1.17.
+
+### T1.20 Git operations: progress, cancellation and reservations
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective:
+  - Inspection keeps a short limit. Fetch, switch and worktree creation have no fixed 30 s kill but can be cancelled by the user.
+  - `--progress` output is parsed into a progress notice. This adds a `ChangeKind` variant, which changes the FFI contract and is adopted in T1.27 (DR-18).
+  - Cancellation is graceful, then forceful, through T1.17. Afterwards, `index.lock` and ref locks are detected and reported with guidance.
+  - Errors carry the operation kind (R-09).
+  - Reservations: keep the delivered in-memory `CheckoutReservations`, plus detection of leftover `index.lock` and ref locks at startup (D26).
+- Traceability: REQ-055.2, 055.3, 055.6; SCN-172; R-09, R-10; design §6; DR-18.
+- Tests: a fetch longer than 30 s completes; cancel reports leftover locks; the Git-interruption failure path (REQ-060.5).
+- Depends on: T1.19.
+
+### T1.21 Persisted-format changes and upgrade
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: one transactional upgrade from schema 11 to 12 (D18; AGENTS.md rule) for:
+  - run enforcement matrices and integration records;
+  - provider-carrying model and context references (`agent_contexts`, `agent_continuity`, `editing_specs.worker_provider_thread_id`, `agent_reconciliation_requests`);
+  - the Windows journal step kinds;
+  - the probe cache, if persisted;
+  - the policy version recorded per agent context (discussion continuity and Single worker), so existing contexts resume under it (D20).
+
+  Also: a `settings.toml` parser that tolerates the old format (integration switches keep their values, D19); and the release note that older builds cannot open schema 12 and that both macOS apps writing it release together.
+- Traceability: AGENTS.md invariants; design §12; DR-03, DR-04.
+- Tests: an upgrade of a populated schema 11 store preserves its data; an older build refuses the upgraded store; an existing context keeps resuming after the upgrade (SCN-258).
+- Depends on: T1.1.
+
+### T1.22 Provider seam
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: a closed `ProviderKind` enum (Codex, plus a test-only fake variant), not a trait (D22):
+  - Codex protocol code moves under `agent/providers/codex/`: transport, initialize, thread and turn methods, compaction, schema generation, discovery, `config/read`, `skills/list`, `command/exec`, output item phases and continuity boundary fields.
+  - Runs, answers, questions, steering, proposals, policy, matrices, editing jobs, reconciliation decisions and worker-context maintenance use provider-neutral types. `compact_context` is a capability: available with correlated success, or unavailable.
+  - `ModelRef { provider, model_id }` replaces plain model strings in `AgentChoice`, `AgentConfiguration`, `InlineChatDefaults`, `AgentRun` and editing worker settings (a SPEC-007 §5.1 deviation).
+  - `Actor::Provider` accepts registered providers. A test-only second fake provider covers SCN-235 and SCN-252.
+- Traceability: REQ-062.3, 062.4; SCN-235, SCN-252; design §5.6; DR-09.
+- Tests: SCN-235 and SCN-252 core tests; existing agent and `agent::scheduling` suites unchanged.
+- Depends on: T1.18, T1.21.
+
+### T1.23 Containment policy
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: implement the per-OS policy recorded in T0.5 and T0.6 (D14):
+  - reads limited by a versioned, per-OS, user-extendable credential catalog where the installed Codex enforces deny entries, otherwise by scoped reads with the platform read set (D21, DR-05, DR-06);
+  - an explicit environment allowlist for agent commands, without credential variables (D21);
+  - writes only to scratch, and no network;
+  - MCP servers and plugins/apps keep today's switches and per-turn overrides, with existing values kept and new installs on; web search follows the user's Codex configuration; integrations are recorded per run (D19);
+  - a policy version: existing contexts resume under their recorded version with a newer-protection notice, new contexts use the current one (D20, SCN-258);
+  - the same integration overrides on every provider spawn: turns, refinement, probe, discovery, `skills/list` and schema generation (DR-07);
+  - enabled integrations that run outside the command sandbox (MCP servers, web search) labelled as unenforced; `process/spawn` never used;
+  - developer instructions (`agent/continuity.rs` `INSTRUCTIONS`) that describe the actual policy: no "any local file accessible to their macOS account", and no invitation to use every configured integration;
+  - skill read roots restricted to known roots (S-07);
+  - continuity's provider-file reads removed (A-10, F-07);
+  - a visible notice for the newer policy on existing contexts.
+
+  Lands together with T1.27 (DR-04).
+- Traceability: REQ-053.2, 053.3, 053.7, 053.9; SCN-166, SCN-223, SCN-225, SCN-226, SCN-258; S-01, S-07, A-10, F-03, F-07; design §5.1; DR-04–DR-07.
+- Tests: SCN-166 with a real Codex on each proof host; SCN-225 instructions text; SCN-226 discovery without integrations.
+- Depends on: T0.5, T0.9, T1.21, T1.22.
+
+### T1.24 Enforcement matrix and probe
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: `peer-spec-probe`, a new workspace binary shipped with both apps, replaces the Perl probe and runs through Codex `command/exec`. It checks:
+  - an allowed read succeeds;
+  - each denied category fails (success there is a failure of the probe);
+  - a write outside scratch fails, and a scratch write succeeds;
+  - an outbound connection fails, by the loopback method chosen per OS (no listener and no third-party traffic);
+  - disabled integrations are absent.
+
+  The matrix has rows per provider, OS, tool class (T0.9) and property, each labelled. A turn whose required property fails is refused, naming the property, and unenforceable tool classes are removed. The cache key includes the policy version, the probe version and an OS enforcement fingerprint (DR-07). Run records store the matrix (T1.21), and the weakest label shows in the run, its details and Settings.
+- Traceability: REQ-053.1, 053.4, 053.8; SCN-167, SCN-185, SCN-224; F-02; design §5.2–5.3; DR-07.
+- Tests: the fake provider fails each property in turn; a policy-version change reruns the probe; the stored matrix is shown.
+- Depends on: T1.23.
+
+### T1.25 Provider executable resolution
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: per OS without a shell, in the T0.7 order, using the T1.2 search locations. `.cmd` and `.bat` are never executed or parsed. The executable identity is recorded. The macOS-only refusal in `agent/policy.rs` `verify_binary` is removed for verified targets.
+- Traceability: REQ-053.5; SCN-168; S-09, X-08; design §5.5.
+- Tests: SCN-168 on this host; `.cmd` never launched.
+- Depends on: T0.7, T1.2.
+
+### T1.26 Reference opening policy
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: `resolve_reference` returns `OpenInEditor{path, line}`, `RevealOnly{path}` or `Unavailable`. Executable and launcher types are reveal-only on every OS. Editors open through their registered URL schemes where available (`vscode://file/...`, `idea://...`, as the native app does today) or through native executables resolved without a shell, never through `.cmd` shims (DR-25). This changes the FFI contract; the native app adopts it in T1.27.
+- Traceability: REQ-056.4; SCN-173; S-02; design §7.4; DR-25.
+- Tests: SCN-173; `.command` is reveal-only on macOS.
+- Depends on: T1.1.
+
+### T1.27 Mac session A: native adoption and macOS proofs
+
+- [ ] Implemented
+- [ ] Verified on macOS
+- Objective: the native app adopts the core file-event source in place of FSEvents (D25), the integration labels and the newer-policy notice, the matrix and weakest label in run details and Settings, the new reference-opening results, the `ModelRef` selector, and Git progress and cancel where the FFI changed. Run the macOS parts of P1 (if still open), P6 and P8. This lands together with T1.23 and T1.24, so native behaviour never changes without its UI (DR-04).
+- Traceability: REQ-061.1, 061.2; design §8; DR-04.
+- Tests: `build-app.sh`; `test-native-proposals.sh`, `test-native-conversations.sh`, `test-native-external-files.sh`, `test-native-repositories.sh` and `test-native-errors.sh`; manual policy checks recorded.
+- Depends on: T1.20, T1.22–T1.26. Mac session.
+
+### T1.28 Core CI on three targets and failure paths
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: `cargo test --locked` for the core on the three CI images, with the fake provider and isolated Git, and the REQ-060.5 failure paths on each target (see the obligations below). The Windows and Linux jobs become required.
+- Traceability: REQ-060.1, 060.5, REQ-073.1.
+- Depends on: T1.6–T1.20.
+
+### T1.29 Measurements on Windows and Linux
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- Objective: the SCN-162 load with lock-hold and queue-wait histograms, WAL fsync cost on NTFS and ext4, lease acquisition under the writer, and object growth. Compare with the budgets confirmed in C2 and report to the user.
+- Traceability: analysis open proof 9; REQ-073.1.
+- Evidence: `evidence/budgets-windows-linux.md`.
+- Depends on: T1.28, C2.
+
+### T1.30 Documentation for increment 1
+
+- [ ] Implemented
+- Objective: the README policy statement; `docs/features` (agent-and-proposals: policy, matrix and integrations; repositories: Git minimum, progress and cancel; settings-and-storage: the data directory per OS; reader: online-only files); and the AGENTS.md commands table with Windows and Linux rows.
+- Traceability: design §12; AGENTS.md definition of done.
+- Depends on: T1.27.
+
+## Increment 2 — Tauri read workbench (requires C3)
+
+### T2.1 Host crate and interface scaffolding
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: `crates/peer-spec-desktop` (Tauri 2) links the core in process. `desktop/` uses Vite, React and strict TypeScript.
+  - Capabilities: only the main and discussion windows can invoke commands.
+  - The application-window CSP allows packaged assets only.
+  - No listener runs outside development builds.
+  - The release profile keeps unwinding, because lane panic containment needs it.
+  - The interface name is recorded in the data-directory holder.
+  - From this increment on, CI produces unsigned internal packages per target, labelled unsigned (REQ-058.2), so packaging, notarization prerequisites and bundled helpers are exercised before increment 5 (DR-08).
+- Traceability: REQ-045.1, 045.2, REQ-058.2, REQ-062.1; ADR-001; design §7.1.
+- Depends on: G4, T0.10, T1.3, C3.
+
+### T2.2 Command layer and generated bindings
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: one command per core operation used in this increment. Commands await `execution::submit` futures without blocking the async runtime and add no second `NotAdmitted` retry (DR-27). Errors map to `{code, message}` from `WorkbenchError::code()`. TypeScript types and typed command wrappers are generated by tauri-specta (D27), pinned exactly, from `specta::Type` derives on the core DTOs behind an optional core feature (C4). TypeScript holds no domain rules (REQ-045.3).
+- Traceability: REQ-045.3; design §3, §7.1–7.2; DR-27, DR-34.
+- Depends on: T2.1, C4.
+
+### T2.3 Change feed and entity cache
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: each window runs a `wait_for_changes` loop forwarded over a Tauri `Channel`. A versioned entity cache is keyed by core IDs. `latest_change_sequence` is read before snapshots load. `Resync` refetches visible data. Closing a window ends its loop.
+- Traceability: REQ-045.3; design §3, §7.2.
+- Tests: Vitest for cache invalidation; an integration test driven by the core.
+- Depends on: T2.2.
+
+### T2.4 Content surface
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective:
+  - Renderer and asset protocols, and an opaque-origin iframe with the per-engine CSP header, `style-src` including `'unsafe-inline'` (D24).
+  - `renderer/hosts/tauri.js` defines `peerSpecProtocol` and `peerSpecHost` (asset, document and citation URLs; `post` through `postMessage`).
+  - A versioned host-to-renderer message schema for the calls the native app makes as direct function calls (render, markers, inline slots, focus, find, zoom, reveal anchor, overview), generated into `renderer/protocol.json` from `renderer_protocol.rs` (DR-17).
+  - The host validates every message (source window, generation, schema, limits) and emits a diagnostic for each rejection.
+  - One shared asset URL grammar, instead of a TypeScript copy of `ReaderAssetRequest.swift`.
+  - Assets are served by `read_asset` with the revision check and are never JSON-encoded. Geometry messages drive the outer overlays. The content surface owns scrolling and posts geometry; overlay cards carry accessible names that reference their anchors by text (DR-17).
+  - Command isolation: Tauri's Isolation pattern and host-side validation, or a separate webview on an engine where T0.10 showed the frame can invoke commands (D24, DR-36).
+- Traceability: REQ-056.1, 056.2; SCN-236; S-04, S-10; design §7.3; DR-17.
+- Tests: the protocol drift test covers both directions; rejected-message diagnostics; a command call from the frame fails. Regenerate with `PEER_SPEC_UPDATE_RENDERER_PROTOCOL=1 ./scripts/test-core.sh -p peer-spec-core renderer_protocol`. Shared renderer changes need the native reader suites in a Mac session.
+- Depends on: T2.1, T0.10.
+
+### T2.5 Renderer hardening and engine tests
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: Mermaid loads only when a diagram is present. Front-matter `config` is rejected like `%%{init}%%`. Diagram `<style>` is handled under the T0.10 policy. DOMPurify uses an attribute allowlist that forbids renderer-owned attributes in content. A transcript renders in one content surface. Renderer tests run on WebView2, WebKitGTK and WebKit. The vendored renderer libraries are rebuilt from a committed lockfile and recipe in `tools/renderer-bundle/`.
+- Traceability: REQ-056.3, 056.5, REQ-059.4; SCN-174, SCN-236; S-05, S-06, T-06, B-04, P-11.
+- Tests: SCN-174 and SCN-236 per engine; `test-native-reader.sh`, `test-native-transcript.sh` and `test-diagram-zoom.sh` in a Mac session.
+- Depends on: T2.4, G4 (bundler).
+
+### T2.6 Design system
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: tokens for color, type, spacing, radii and motion; a per-OS theme layer (font stack, chrome, menu placement, focus ring); light, dark and system appearance; reduced motion; text scaling. Base controls come from React Aria Components (tree, menus, dialogs, popovers, tabs, comboboxes), with sentence-case labels and info popovers.
+- Traceability: REQ-057.1, 057.3, 057.4; D10; design §7.2.
+- Depends on: T2.1, G4.
+
+### T2.7 Application shell
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective:
+  - Main and detached discussion windows.
+  - A native menu bar on macOS and window menus elsewhere; one keymap mapped to Cmd or Ctrl.
+  - Native file dialogs, clipboard and context menus.
+  - Single instance keyed by data directory (D25, DR-22).
+  - Window state and the WebView data location under the data directory (D25, DR-20).
+  - Startup refusal screens: in use (naming the holder), Start fresh confirmation, newer store, and location refusals.
+- Traceability: REQ-057.2, REQ-073.4, REQ-046.4; SCN-238; design §7.1–7.2; DR-20, DR-22.
+- Depends on: T2.6.
+
+### T2.8 Projects and catalog
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: the project tree with sorting, manual drag ordering, archive, search and filters from `catalog_view`. Add, rename and remove projects; location completion; roots; specification creation and repair; repository membership; warnings and unavailable entries.
+- Traceability: REQ-046.4; SCN-153; ledger projects-and-catalog rows.
+- Tests: tauri-driver E2E on Windows and Linux; a manual record on macOS (DR-31).
+- Depends on: T2.3, T2.7.
+
+### T2.9 Reader
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: rendered and source views (CodeMirror 6, read-only); find; magnification; diagram zoom; images, including unavailable placeholders (SCN-220); document links; external opening through T1.26. Reading positions are preserved through navigation and window changes, not across restart (D25). Rendering starts no work.
+- Traceability: REQ-046.4, 056.4, 057.5; SCN-220, SCN-231; DR-20.
+- Depends on: T2.4, T2.5, T2.8.
+
+### T2.10 Repository inspection
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: repository snapshot, branches, worktrees and previews. Explicit refresh with a warning if T0.8 forced REQ-055.7. An unavailable state for too-old Git (SCN-227).
+- Traceability: REQ-055.4, 055.7; SCN-227.
+- Depends on: T1.19, T2.8.
+
+### T2.11 Settings and disclosures
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: presentation preferences, storage usage and cleanup, the data directory, About with versions, and disclosure of provider and web-engine network traffic.
+- Traceability: REQ-058.5, REQ-057.4.
+- Depends on: T2.7.
+
+### T2.12 Test harness and reading evidence
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: Vitest component tests; WebDriver E2E through tauri-driver on Windows and Linux in CI; manual records on macOS, or a third-party embedded WebDriver if it passes the gate (DR-31). Fill the Tauri reading columns of the ledger for all three targets.
+- Traceability: REQ-046.1, 046.2; design §9.4, §10.
+- Depends on: T2.8–T2.11.
+
+## Increment 3 — Discussions and agents
+
+### T3.1 Discussions and transcripts
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: discussion summaries with filters, sort, unread state and cursors from the core; inline and global discussions; anchors and reattachment; editable messages; transcripts in one content surface with find, selection and reading position; detached discussion windows; deletion previews.
+- Traceability: REQ-046.4; ledger discussion rows.
+- Depends on: T2.9.
+
+### T3.2 Composers and submission
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective:
+  - Drafts are saved through `save_draft` with request IDs.
+  - `submit_and_act` uses submission IDs and receipts; after `OutcomeUnknown`, `submission_receipt` is called first.
+  - Send gating comes from `composer_state`.
+  - A `ModelRef` selector, effort and integrations display.
+  - Skill mentions through the core codec, and prompt refinement.
+  - IME composition; drafts preserved through navigation and restart.
+- Traceability: REQ-046.4, 057.3, 057.5, 062.4; SCN-231.
+- Depends on: T3.1, T1.22.
+
+### T3.3 Agent runs
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: run state from `RunChanged` and `SteeringChanged`; questions, answers and question drafts; steering; stop; prompt templates; refinement; in-app notifications as in the native app. The enforcement matrix and weakest label appear in the run, its details and Settings, with the residual-risk link.
+- Traceability: REQ-053.8; SCN-185; ledger agent rows.
+- Depends on: T3.2, T1.24.
+
+### T3.4 Editing coordination
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: the Activity popover per specification, with every eligibility value taken from core fields and updates driven by `EditingChanged`. It shows:
+  - the mode header and pending switch, with Pause and Resume;
+  - the request list with positions and reorder;
+  - detail with inline changes, questions, revise and remove;
+  - Run now with its warning, and Skip and resume;
+  - worker context Fresh and Compact, unavailable per provider where needed.
+
+  Also: queue badges, Settings → Agent edits, and the Single worker composer (Submit work).
+- Traceability: REQ-046.5; SCN-250, SCN-252.
+- Depends on: T3.3.
+
+### T3.5 Quit flow
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: `prepare_shutdown` drives the quit warning (active turns, queued and running jobs, Git and source operations, unsaved drafts), followed by bounded stop or drain. The same flow runs when the last window closes and before an update installs (T5.4, DR-21).
+- Traceability: REQ-046.5, REQ-058.3; DR-21.
+- Depends on: T3.3.
+
+### T3.6 Agent ledger evidence
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: Tauri evidence for the discussion, agent and editing-coordination rows on three targets.
+- Depends on: T3.1–T3.5.
+
+## Increment 4 — Review and recovery
+
+### T4.1 Proposal review
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: proposal list and `proposal_presentation`; inline diff; accept reviewed, accept block and reject; conflict-policy and reconciliation outcomes; auto-apply results. Write availability comes from the core: on a read-only volume, accepting is shown as unavailable with the reason (SCN-217).
+- Traceability: REQ-046.4, REQ-045.4; SCN-217.
+- Depends on: T3.4.
+
+### T4.2 Recovery blockers
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: recovery blockers with Complete, Revert, Abandon and Discard, including the Windows 4a/4b states; startup isolation visible per specification.
+- Traceability: REQ-048.8; SCN-221.
+- Depends on: T4.1, T1.10.
+
+### T4.3 Repository mutations
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: fetch, switch, and worktree create, open and delete, with previews, progress, cancel and leftover-lock guidance.
+- Traceability: REQ-055.2, 055.3; SCN-172.
+- Depends on: T1.20, T2.10.
+
+### T4.4 Review and recovery ledger evidence
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Depends on: T4.1–T4.3.
+
+## Increment 5 — Team pilot
+
+### T5.1 Licences, notices and SBOM
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: `cargo xtask` builds the licence inventory from `.crate` archives, not an extracted cache. Notices are generated per target from the actual package set (Rust, npm, vendored renderer, and a system-runtime section). A CycloneDX SBOM is produced per release, and the renderer manifest is verified. `scripts/build-app.sh` uses the same steps.
+- Traceability: REQ-058.4, 059.4; B-05, B-06; design §9.1–9.2.
+- Depends on: T0.2, T1.3, G4.
+
+### T5.2 Packaging
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective:
+  - An NSIS per-user installer without administrator rights, with WebView2 not bundled (DR-33).
+  - A `.app` in a `.dmg`.
+  - A `.deb` that declares WebKitGTK and GTK; no AppImage (D23).
+  - Bundle the probe helper and include third-party notices in the release.
+  - Update and uninstall keep `~/.peerspec`.
+- Traceability: REQ-058.1, 058.4; SCN-153, SCN-237; DR-10, DR-33.
+- Depends on: T5.1, T1.24.
+
+### T5.3 Signing
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: Authenticode (Trusted Signing or an OV certificate); Developer ID with notarization and the hardened runtime, covering the probe helper; GPG-signed Linux checksums. Unsigned internal builds are labelled.
+- Traceability: REQ-058.2; SCN-179.
+- Depends on: T5.2, G5.
+
+### T5.4 Updater
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: the Tauri updater with a pinned public key and a pinned HTTPS origin; `requireSignedVersion` enabled and `allowDowngrades` off, so a manifest that pairs a higher version with an older signed artifact is refused (DR-37); postpone and disable; a download link for `.deb` installations. Installation proceeds only after the quit flow (T3.5, DR-21). The data directory is preserved.
+- Traceability: REQ-058.3; SCN-179, SCN-232; REV-20; DR-21, DR-37.
+- Depends on: T5.3, T3.5, G4.
+
+### T5.5 Network discipline
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: no telemetry; an idle no-connection check with update checks disabled; disclosure of provider and web-engine traffic in Settings and the documentation.
+- Traceability: REQ-058.5; SCN-233.
+- Depends on: T5.4.
+
+### T5.6 Diagnostics export
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: first define the log sources (core diagnostics and host log, DR-35). Then export a bundle with versions, settings without secrets and redacted logs, without specification or discussion content, backed by redaction tests.
+- Traceability: REQ-058.6; SCN-182; DR-35.
+- Depends on: T2.11.
+
+### T5.7 Accessibility, input and scaling checks
+
+- [ ] Implemented
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: manual checks per target with Narrator, Orca and VoiceOver; keyboard-only use; visible focus; IME; 100/150/200 % scaling on Windows; Wayland and X11 on Ubuntu. Evidence is recorded.
+- Traceability: REQ-057.3; SCN-230; REQ-060.6.
+- Depends on: T4.4.
+
+### T5.8 Mac session B
+
+- [ ] Implemented
+- [ ] Verified on macOS
+- Objective: signing and notarization of the macOS Tauri build, installed-app checks, Tauri macOS ledger evidence and the native regression suites.
+- Traceability: REQ-061; design §8.
+- Depends on: T5.3, T5.7.
+
+### T5.9 Legal review handoff
+
+- [ ] Implemented
+- Objective: give the lawyer chosen by the user the final licence inventory, including the system-runtime class, and the provider-terms question. Engineering checks are not presented as legal advice.
+- Traceability: REQ-059.5, 059.6.
+- Depends on: T5.1.
+
+### T5.10 Ledger completion and pilot readiness
+
+- [ ] Implemented
+- Objective: every ledger row has a disposition (REQ-046.2). Unfinished SPEC-001 rows stay unfinished (046.3). The native-app retirement decision is left to the user (REQ-061.4).
+- Depends on: T5.8, T5.9.
+
+### T5.11 Documentation
+
+- [ ] Implemented
+- Objective: AGENTS.md gains a Tauri section (one design with OS conventions, React Aria controls, content isolation, the platform module rule, validation commands) while keeping the native rules. `docs/features` gets Tauri validation commands per area. README updated.
+- Traceability: design §12.
+- Depends on: T5.10.
+
+## Failure-path test obligations (REQ-060.5)
+
+Each obligation runs on every target and is owned by the task in brackets: the SPEC-007 REQ-072.3 list [T1.28]; a crash between the Windows original-move and install steps [T1.10]; a sharing violation during a Windows rename [T1.10]; provider teardown with lingering descendants [T1.17]; Git interruption [T1.20]; hostile repository configuration [T1.19].
+
+## Completion checks
+
+- [ ] Core tests pass on Windows, Linux and macOS in CI (T1.28).
+- [ ] The native app builds in CI, and the native suites pass in Mac session B.
+- [ ] The Tauri app builds on three targets, and E2E passes on Windows and Linux.
+- [ ] Every proof report exists under `evidence/` with its decision.
+- [ ] Every parity-ledger row has a disposition.
+- [ ] Signed installs and updates work on three targets.
+- [ ] `docs/features`, README and AGENTS.md are updated.
+
+## Traceability
+
+| Requirement | Tasks |
+|---|---|
+| REQ-045 | T2.1, T2.2, T2.3; 045.4: T1.6, T1.8, T4.1 |
+| REQ-046 | C3, T2.12, T3.4, T3.6, T4.4, T5.10 |
+| REQ-048 | T1.4, T1.6–T1.13 |
+| REQ-053 | T0.5, T0.6, T0.7, T0.9, T1.17, T1.23, T1.24, T1.25, T3.3 |
+| REQ-055 | T0.8, T1.5, T1.19, T1.20, T2.10, T4.3 |
+| REQ-056 | T0.10, T1.26, T2.4, T2.5, T2.9 |
+| REQ-057 | T2.6, T2.7, T2.9, T3.2, T5.7 |
+| REQ-058 | T2.11, T5.1–T5.6 |
+| REQ-059 | T0.2, T1.3, T2.5, T5.1, T5.9 |
+| REQ-060 | T0.1, T0.3, T1.3, T1.18, T1.28, T5.7 |
+| REQ-061 | C1, T1.1, T1.27, T5.8, T5.10 |
+| REQ-062 | T1.21, T1.22, T2.1, T3.2 |
+| REQ-073 | T1.14, T1.15, T1.16, T1.28, T2.7 |
+
+| Scenario | Tasks |
+|---|---|
+| SCN-153 | T1.14, T2.8, T5.2 |
+| SCN-155, 219 | T1.12 |
+| SCN-156, 218 | T1.8 |
+| SCN-157 | T1.13 |
+| SCN-166 | T1.23 |
+| SCN-167, 185, 224 | T1.24, T3.3 |
+| SCN-168 | T0.7, T1.25 |
+| SCN-169 | T1.17 |
+| SCN-171, 228 | T0.8, T1.19 |
+| SCN-172 | T1.20, T4.3 |
+| SCN-173 | T1.26 |
+| SCN-174, 236 | T0.10, T2.5 |
+| SCN-175 | T1.4 |
+| SCN-179 | T5.3, T5.4 |
+| SCN-180, 234 | T0.2 |
+| SCN-181 | T0.1 |
+| SCN-182 | T5.6 |
+| SCN-217 | T1.8, T4.1 |
+| SCN-220 | T1.12, T2.9 |
+| SCN-221, 222 | T1.10, T4.2 |
+| SCN-223 | T0.5, T1.23 |
+| SCN-225, 226 | T1.23 |
+| SCN-227 | T1.19, T2.10 |
+| SCN-229 | T1.5 |
+| SCN-230 | T5.7 |
+| SCN-231 | T2.9, T3.2 |
+| SCN-232 | T5.4 |
+| SCN-233 | T5.5 |
+| SCN-235, 252 | T1.22, T3.4 |
+| SCN-237 | T5.2 |
+| SCN-238 | T2.7 |
+| SCN-250 | T3.4 |
+| SCN-258 | T1.21, T1.23 |
+| SCN-251 | T1.15 |

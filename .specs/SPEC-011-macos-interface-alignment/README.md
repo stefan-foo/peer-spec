@@ -2,7 +2,7 @@
 
 Status: **Requirements and design proposals awaiting review. Planning only.**
 
-The user confirmed all four areas on 2026-10-04: toolbar, menu bar, Settings navigation and VoiceOver error announcements. SPEC-005 is the next unused ID in this repository's numbered specification series.
+The user confirmed all four areas on 2026-10-04: toolbar, menu bar, Settings navigation and VoiceOver error announcements. Originally numbered SPEC-005; renumbered SPEC-011 on 2026-10-05 by the user so that it is delivered after SPEC-008 (Tauri desktop). When implemented, it lands in both the native app and the Tauri app (macOS conventions map to each OS's conventions in Tauri).
 
 - [Requirements](requirements.md): observable outcomes and acceptance criteria.
 - [Design proposals](design-proposals.md): repository evidence, recommended approaches, alternatives and verification scope.

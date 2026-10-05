@@ -4,7 +4,7 @@
 
 Planning only. v1 design review precedes its implementation approval; v2 and v3 remain future deliveries. These milestones are not executable tasks and authorize no repository, dependency or product change.
 
-> **Transferred, 2026-10-04.** Milestone V3.1 is superseded by [SPEC-004](../SPEC-004-tauri-desktop/requirements.md) (Tauri 2 application for Windows, Linux and macOS, decision D1). The Windows part of V3.2 moves to the planned SPEC-005 (cross-platform LAN collaboration). V3.3 and V3.4 remain here, and their gates no longer depend on a Windows-native stack review.
+> **Transferred, 2026-10-04.** Milestone V3.1 is superseded by [SPEC-008](../SPEC-008-tauri-desktop/requirements.md) (Tauri 2 application for Windows, Linux and macOS, decision D1). The Windows part of V3.2 moves to the planned SPEC-009 (cross-platform LAN collaboration). V3.3 and V3.4 remain here, and their gates no longer depend on a Windows-native stack review.
 
 ## Inputs
 
@@ -18,7 +18,7 @@ Planning only. v1 design review precedes its implementation approval; v2 and v3 
 - Outcome: A separately approved Windows UI/runtime stack, target matrix, native accessibility approach, installer/signing plan and adapter boundary.
 - Traceability: REQ-024; SCN-022, SCN-030, SCN-047.
 - Gate: Separate design review. WinUI 3 remains an evaluated candidate until that review.
-- Superseded 2026-10-04 by SPEC-004 D1 (Tauri 2 for Windows, Linux and macOS).
+- Superseded 2026-10-04 by SPEC-008 D1 (Tauri 2 for Windows, Linux and macOS).
 
 ## Milestone V3.2: Prove Windows collaboration compatibility
 
@@ -26,7 +26,7 @@ Planning only. v1 design review precedes its implementation approval; v2 and v3 
 - Outcome: Native Windows enrollment, manual invitation, contextual LAN help, permissions and verified app-copy transfer behave against the selected v2 protocol contract.
 - Traceability: REQ-024/027; SCN-022, SCN-030, SCN-059, SCN-062.
 - Gate: V3.1 approval and synthetic Windows/macOS interoperability evidence.
-- Windows part moved 2026-10-04 to the planned SPEC-005; the gate becomes SPEC-004 delivery and the SPEC-005 protocol.
+- Windows part moved 2026-10-04 to the planned SPEC-009; the gate becomes SPEC-008 delivery and the SPEC-009 protocol.
 
 ## Milestone V3.3: Deliver private branches and reviewed reconciliation
 

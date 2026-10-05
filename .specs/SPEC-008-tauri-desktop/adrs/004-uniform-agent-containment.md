@@ -1,6 +1,6 @@
 # ADR-004 — One agent containment policy with a per-provider enforcement matrix
 
-Status: **Proposed, 2026-10-04; second revision by the user on 2026-10-04 after the [independent review](../../REVIEW-SPEC-004-SPEC-006.md) (REV-1, REV-2, REV-3, REV-30).** The enforcement mechanism depends on increment-0 proofs P1 and P2. Implementation is not authorized.
+Status: **Proposed, 2026-10-04; second revision by the user on 2026-10-04 after the [independent review](../../REVIEW-SPEC-004-SPEC-006.md) (REV-1, REV-2, REV-3, REV-30).** The enforcement mechanism depends on increment-0 proofs P1 and P2. **Approved by the user on 2026-10-05** with amendments D14 and D19–D21 (requirements), which take precedence over the text below where they differ.
 
 ## Context
 
@@ -10,8 +10,8 @@ The first revision assumed that no provider has an OS sandbox on Windows. The re
 
 ## Decision
 
-- **One policy on every OS:** reads except a deny list of credential locations and the Peer Spec data directory; writes only to run scratch; no network for agent commands; MCP, plugins/apps and web search off by default with explicit, recorded opt-in.
-- **Pre-approved fallback (D5b):** if Codex cannot enforce the deny list inside broad reads (proof P1), reads are limited to the repository, specification, skill roots and user-added folders for every provider on every OS, with the deny list still applied inside them.
+- **One policy definition, enforced per OS by the installed Codex (D14):** reads except a versioned, per-OS, user-extendable credential catalog and the Peer Spec data directory; an environment allowlist for agent commands (D21); writes only to run scratch; no network for agent commands. Integrations keep today's switches and defaults, are recorded per run, and are labelled not sandboxed when they run outside the command sandbox (D19). The policy is versioned, and existing contexts resume under their recorded version (D20).
+- **Pre-approved fallback (D5b):** if Codex cannot enforce the deny list inside broad reads (proof P1), reads are limited on that OS to the repository, specification, skill roots, user-added folders and a named platform read set, with the deny list still applied inside them (D14 replaces "for every provider on every OS").
 - **Enforcement matrix:** for each provider, OS, tool class (shell commands, file tools, web tools, integrations) and property, the probe records whether the property is OS-enforced, provider-enforced or unavailable.
   - A turn starts only when every required property of every enabled tool class is OS- or provider-enforced and passed the probe.
   - A tool class that cannot meet a property is removed from the run. If the provider cannot run without it, the turn is refused, naming the property.
@@ -28,8 +28,8 @@ The first revision assumed that no provider has an OS sandbox on Windows. The re
 
 ## Consequences
 
-- Existing users lose agent access to credential locations, or to everything outside the scope under D5b. Integrations become opt-in, with a visible notice.
+- New agent contexts lose access to credential locations, or to everything outside the scope under D5b. Integration settings are unchanged (D19). Existing contexts continue under their recorded policy version with a notice (D20).
 - The README policy statement changes.
 - Provider updates rerun the probe automatically.
-- Claude Code runs are labeled provider-enforced at best, because its file tools are never OS-sandboxed (SPEC-006).
+- Claude Code runs are labeled provider-enforced at best, because its file tools are never OS-sandboxed (SPEC-010).
 - Codex availability on Windows depends on P2.

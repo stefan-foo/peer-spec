@@ -1,6 +1,6 @@
 # ADR-001 — Tauri 2 shell with the Rust core in process
 
-Status: **Proposed, 2026-10-04.** The user selected Tauri 2 during the SPEC-004 interview. Implementation is not authorized.
+Status: **Approved by the user on 2026-10-05** with the design (proposed 2026-10-04). The user selected Tauri 2 during the SPEC-008 interview.
 
 ## Context
 
@@ -8,7 +8,7 @@ Peer Spec must run on Windows 11, Ubuntu 24.04 and macOS 14 for team pilots. The
 
 ## Decision
 
-Build one cross-platform application with Tauri 2 and a React/TypeScript interface. A thin host crate, `peer-spec-desktop`, links `peer-spec-core` in process and maps core operations to Tauri commands, a change-feed channel and an asset protocol. The renderer runs in a sandboxed iframe without command access. The native SwiftUI app remains for macOS in maintenance mode under SPEC-001 ADR-001.
+Build one cross-platform application with Tauri 2 and a React/TypeScript interface. A thin host crate, `peer-spec-desktop`, links `peer-spec-core` in process and maps core operations to Tauri commands, a change-feed channel and an asset protocol. The renderer runs in a sandboxed iframe. Because Tauri scopes capabilities to windows and webviews, not frames, command access is denied by Tauri's Isolation pattern and host-side validation of every IPC message, proven per engine by P5; where P5 fails, content moves to a separate webview without IPC (D24, DR-36). The native SwiftUI app remains for macOS in maintenance mode under SPEC-001 ADR-001.
 
 ## Alternatives
 

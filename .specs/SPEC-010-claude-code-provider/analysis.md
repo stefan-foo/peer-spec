@@ -1,4 +1,4 @@
-# SPEC-006 analysis — Claude Code provider research
+# SPEC-010 analysis — Claude Code provider research
 
 Status: **Research record, 2026-10-04; corrected the same day with the findings of the [independent review](../REVIEW-SPEC-004-SPEC-006.md) (REV-3–7, REV-16–19, REV-34, REV-35).** This is desk research of Anthropic's public documentation (`code.claude.com/docs`, `platform.claude.com/docs`). No Claude Code process was run. Items marked **Verify** must be confirmed against the installed version in the design's first proof. Documentation is paraphrased, not quoted; the source page is named for each fact.
 
@@ -68,17 +68,17 @@ This is the starting point for the design. Each line is **Verify** until the des
 | 8 | Telemetry variables and their side effects | REQ-068 | Closed by documentation; side effects accepted (E6). |
 | 9 | Executable discovery per installer (native, Homebrew, WinGet, npm), and resolution of the launcher link to the resolved binary | REQ-063 | Open. |
 | 10 | Anthropic's position on commercial products launching a user's own signed-in installation | REQ-064.3 | Closed by documentation. The remaining gate is Commercial Terms acceptance with written confirmation. |
-| 11 | Under D5b scoped reads, can reads be limited to the repository, specification and skill roots while the working directory is scratch, without granting writes to those roots? | REQ-066.1 | Open; needed only if SPEC-004 P1 selects D5b. |
+| 11 | Under D5b scoped reads, can reads be limited to the repository, specification and skill roots while the working directory is scratch, without granting writes to those roots? | REQ-066.1 | Open; needed only if SPEC-008 P1 selects D5b. |
 | 12 | On Windows: is the shell tool removed by `--tools` without side effects, and do file-tool deny rules hold for every deny-list category? | REQ-066.2 | Open. |
 | 13 | Does `system/init` report hooks and managed-setting origins clearly enough to detect them? | REQ-066.3 | Open. If not, the managed-settings check uses a known-hook probe. |
 | 14 | Can a headless, resumed Claude Code session be compacted on request, and does the streamed protocol report a correlated, completed compaction that Peer Spec can tell apart from automatic compaction? | REQ-067.9 | Open, added 2026-10-05; not researched yet. Until it passes, Compact is unavailable for Claude Code. For comparison, Codex uses `thread/compact/start` with correlated turn and item events (upstream `agent/runner/context.rs`). |
 | 15 | Can the reconciliation decision use the same structured-result path as proof 2 (`--json-schema` or a validated block), in the same turn as the proposed edits? | REQ-067.10 | Open, added 2026-10-05. The fallback treats a missing decision as InsufficientEvidence. |
-| 16 | Which token-usage and context-window values does the streamed `result` message report per turn, and are rate-limit states reported without a separate process? | REQ-068.4 | Open, added 2026-10-05; not researched yet. Unreported values stay unavailable. For comparison, Codex reports `thread/tokenUsage/updated` with a nullable `modelContextWindow` (upstream `SPEC-006-session-context-provider-usage/evidence/provider-protocol.md`). |
+| 16 | Which token-usage and context-window values does the streamed `result` message report per turn, and are rate-limit states reported without a separate process? | REQ-068.4 | Open, added 2026-10-05; not researched yet. Unreported values stay unavailable. For comparison, Codex reports `thread/tokenUsage/updated` with a nullable `modelContextWindow` (upstream `SPEC-012-session-context-provider-usage/evidence/provider-protocol.md`). |
 
-## Dependency on SPEC-004 and SPEC-007
+## Dependency on SPEC-008 and SPEC-007
 
-SPEC-006 needs these deliverables first:
+SPEC-010 needs these deliverables first:
 
 - From SPEC-007: provider-neutral run, answer, question, steering and proposal types; `ModelRef { provider, model_id }`; the change feed for streaming; per-turn choices; the parity ledger.
-- From SPEC-004: the shared probe helper with per-tool-class checks and the enforcement matrix; the portable fake-provider test pattern; process-tree ownership on all three OSes; run and queue leases on all three OSes (REQ-073.6); the provider-neutral editing types and the `compact_context` capability (REQ-062.3, design §5.6).
-- From upstream (already implemented for Codex, SPEC-004-agent-editing-coordination): editing modes, the durable queue and dispatcher, worker context rotation and receipts, conflict policies and reconciliation requests. SPEC-006 adds no scheduling behavior; it supplies the Claude Code side of each provider mechanism.
+- From SPEC-008: the shared probe helper with per-tool-class checks and the enforcement matrix; the portable fake-provider test pattern; process-tree ownership on all three OSes; run and queue leases on all three OSes (REQ-073.6); the provider-neutral editing types and the `compact_context` capability (REQ-062.3, design §5.6).
+- From upstream (already implemented for Codex, SPEC-004-agent-editing-coordination): editing modes, the durable queue and dispatcher, worker context rotation and receipts, conflict policies and reconciliation requests. SPEC-010 adds no scheduling behavior; it supplies the Claude Code side of each provider mechanism.
