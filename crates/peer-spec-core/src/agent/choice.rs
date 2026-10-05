@@ -104,15 +104,7 @@ impl PreparedChoice {
             )
         })?;
         let mut configuration = with_integrations(defaults, self.explicit.as_ref());
-        let (model, effort) = match (&self.explicit, saved, worker) {
-            (Some(choice), _, _) => (choice.model.clone(), choice.reasoning_effort.clone()),
-            (None, Some(saved), _) => (saved.model.clone(), saved.reasoning_effort.clone()),
-            (None, None, Some((model, effort))) => (model.to_owned(), effort.to_owned()),
-            (None, None, None) => (
-                configuration.model.clone(),
-                configuration.reasoning_effort.clone(),
-            ),
-        };
+        let (model, effort) = select_model(self.explicit.as_ref(), saved, worker, &configuration);
         configuration.model = model;
         configuration.reasoning_effort = effort;
         if let Some(models) = &self.advertised {
@@ -133,4 +125,22 @@ fn with_integrations(
         configuration.skills_enabled = integrations.skills_enabled;
     }
     configuration
+}
+
+/// The model and reasoning effort of a turn by the module's precedence: the explicit choice, the
+/// discussion's saved composer model, the Single worker override (given only for a worker
+/// submission), then the Settings defaults in `defaults`. The composer state resolves the same
+/// selection to decide whether a send is possible, so both always agree.
+pub(super) fn select_model(
+    explicit: Option<&AgentChoice>,
+    saved: Option<&InlineChatDefaults>,
+    worker: Option<(&str, &str)>,
+    defaults: &AgentConfiguration,
+) -> (String, String) {
+    match (explicit, saved, worker) {
+        (Some(choice), _, _) => (choice.model.clone(), choice.reasoning_effort.clone()),
+        (None, Some(saved), _) => (saved.model.clone(), saved.reasoning_effort.clone()),
+        (None, None, Some((model, effort))) => (model.to_owned(), effort.to_owned()),
+        (None, None, None) => (defaults.model.clone(), defaults.reasoning_effort.clone()),
+    }
 }

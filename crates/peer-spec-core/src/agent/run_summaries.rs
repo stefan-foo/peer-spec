@@ -1,0 +1,88 @@
+//! Which runs a discussion shows as its own (REQ-047.1; design §6, "Worker-run filtering").
+//!
+//! A discussion's composer follows its *personal* runs: Ask turns, Parallel sessions edits and
+//! queued Sequential edits it started. Runs the specification's Single worker executes for the
+//! discussion's queued requests belong to the worker session and are shown by the editing
+//! activity instead. The native app decided this with `AgentRunPresentation.isWorkerRun` over the
+//! editing job list; the core now marks each run summary and names the discussion's active and
+//! latest personal runs in its conversation snapshot, so no interface filters runs itself.
+use super::AgentRun;
+use crate::{Workbench, WorkbenchError};
+use rusqlite::Connection;
+
+/// SQL condition, for an `agent_runs` row aliased `r`, that the run is executed by a
+/// specification's Single worker: it is the job's own run or the reconciliation run of a Single
+/// worker job.
+pub(crate) const WORKER_RUN: &str = "EXISTS(SELECT 1 FROM editing_jobs j WHERE j.mode='SingleWorker' AND (j.id=r.id OR j.reconciliation_run_id=r.id))";
+
+/// SQL condition, for an `agent_runs` row aliased `r`, that a provider turn is in progress
+/// ([`AgentRunStatus::is_active`](super::AgentRunStatus::is_active)); a queued run is not.
+pub(crate) const ACTIVE_RUN: &str =
+    "json_extract(r.snapshot,'$.status') IN ('Preparing','Running','WaitingForAnswers','Applying')";
+
+/// A run snapshot with the classification the interface needs.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct AgentRunSummary {
+    pub run: AgentRun,
+    /// A specification's Single worker executes this run; it is not one of the discussion's own.
+    pub is_worker_run: bool,
+}
+
+/// The newest personal run of the conversation that satisfies `extra`, a condition on `r`.
+fn newest_personal_run(
+    connection: &Connection,
+    conversation_id: &str,
+    extra: &str,
+) -> Result<Option<String>, WorkbenchError> {
+    let sql = format!(
+        "SELECT r.id FROM agent_runs r WHERE r.conversation_id=?1 AND {extra} AND NOT {WORKER_RUN}
+         ORDER BY r.ordinal DESC LIMIT 1"
+    );
+    match connection.query_row(&sql, [conversation_id], |row| row.get(0)) {
+        Ok(id) => Ok(Some(id)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// The conversation's newest personal run in progress, and its newest personal run of any status.
+pub(crate) fn personal_run_ids(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<(Option<String>, Option<String>), WorkbenchError> {
+    Ok((
+        newest_personal_run(connection, conversation_id, ACTIVE_RUN)?,
+        newest_personal_run(connection, conversation_id, "1=1")?,
+    ))
+}
+
+impl Workbench {
+    /// The conversation's runs, newest first and at most 100, each with whether the Single worker
+    /// executes it. Reads the read pool; changes nothing.
+    pub fn list_agent_run_summaries(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Vec<AgentRunSummary>, WorkbenchError> {
+        let reads = self.core.reads()?;
+        crate::conversations::required_conversation(&reads, conversation_id)?;
+        let mut query = reads.prepare(&format!(
+            "SELECT r.snapshot,{WORKER_RUN} FROM agent_runs r WHERE r.conversation_id=?1
+             ORDER BY r.ordinal DESC LIMIT 100"
+        ))?;
+        query
+            .query_map([conversation_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+            })?
+            .map(|item| {
+                let (snapshot, is_worker_run) = item?;
+                Ok(AgentRunSummary {
+                    run: serde_json::from_str(&snapshot)?,
+                    is_worker_run,
+                })
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests;

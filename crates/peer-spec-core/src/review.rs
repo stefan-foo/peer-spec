@@ -2,6 +2,7 @@
 //! this module owns the review decision, retained evidence, and durable source reservation.
 mod blocks;
 mod persistence;
+pub mod presentation;
 mod preview;
 mod relocation;
 mod source_changes;
@@ -10,6 +11,11 @@ mod types;
 use crate::{
     Cancellation, CoreState, DocumentKind, Workbench, WorkbenchError, agent::AgentRun, files,
     storage::Store,
+};
+pub use presentation::{
+    DecisionAvailability, DecisionBlocker, InlinePassage, InlinePlacement, InlineUnplacedReason,
+    MAXIMUM_INLINE_PASSAGES, ProposalDecisions, ProposalFilePresentation, ProposalPresentation,
+    ProposalTranscriptPlacement,
 };
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;

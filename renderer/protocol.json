@@ -4,6 +4,7 @@
   },
   "limits": {
     "maximumAnchorSlugBytes": 4096,
+    "maximumAnchorSlugScalars": 4096,
     "maximumDiagramCharacters": 100000,
     "maximumDiagramScale": 8,
     "maximumDiagramViewports": 128,
@@ -351,6 +352,11 @@
     }
   },
   "references": {
+    "anchor": {
+      "offsetPrefix": "h-",
+      "slugCharacters": "[\\p{Alphabetic}\\p{N}_-]",
+      "slugPrefix": "md-"
+    },
     "asset": {
       "attribute": "data-ps-asset",
       "revisionAttribute": "data-ps-asset-revision",

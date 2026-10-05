@@ -30,8 +30,21 @@ pub(crate) const CITATION_LINE_ATTRIBUTE: &str = "data-ps-citation-line";
 
 /// Longest reference path (asset, document or citation) in bytes.
 pub(crate) const MAXIMUM_REFERENCE_PATH_BYTES: u64 = 4_096;
-/// Longest heading-anchor slug in bytes, after the `md-` prefix.
-pub(crate) const MAXIMUM_ANCHOR_SLUG_BYTES: u64 = 4_096;
+/// Heading anchors (`crate::heading_anchor` owns the grammar): `h-<offset>` names a heading by
+/// the UTF-8 byte offset where it starts, `md-<slug>` by the slug of its title.
+pub(crate) const ANCHOR_OFFSET_PREFIX: &str = "h-";
+pub(crate) const ANCHOR_SLUG_PREFIX: &str = "md-";
+/// What one slug character is, as a JavaScript `u`-flag character class. It is exactly Rust's
+/// `char::is_alphanumeric` (Alphabetic or Numeric) plus `_` and `-`.
+pub(crate) const ANCHOR_SLUG_CHARACTERS: &str = "[\\p{Alphabetic}\\p{N}_-]";
+/// Longest heading-anchor slug in Unicode scalar values, after the `md-` prefix. A JavaScript
+/// `u`-flag quantifier counts the same unit.
+pub(crate) const MAXIMUM_ANCHOR_SLUG_SCALARS: u64 = 4_096;
+/// Transitional alias of [`MAXIMUM_ANCHOR_SLUG_SCALARS`] under the name `renderer.js` still
+/// reads. The limit never counted bytes in the renderer, and the core no longer does. Delete it
+/// with the renderer's use of `maximumAnchorSlugBytes` when the native app adopts the grammar
+/// (T5.6).
+pub(crate) const MAXIMUM_ANCHOR_SLUG_BYTES: u64 = MAXIMUM_ANCHOR_SLUG_SCALARS;
 /// Longest marker, inline-slot or diagram identifier in bytes.
 pub(crate) const MAXIMUM_IDENTIFIER_BYTES: u64 = 512;
 /// Largest source-span index (spans are counted in 16 bits).
@@ -68,6 +81,7 @@ const REJECTION_REPORT_FUNCTION: &str = "peerSpecReportRejectedMessage";
 /// Every limit, in the order the file lists them (the file is keyed, so order is not significant).
 const LIMITS: &[(&str, u64)] = &[
     ("maximumAnchorSlugBytes", MAXIMUM_ANCHOR_SLUG_BYTES),
+    ("maximumAnchorSlugScalars", MAXIMUM_ANCHOR_SLUG_SCALARS),
     ("maximumDiagramCharacters", MAXIMUM_DIAGRAM_CHARACTERS),
     ("maximumDiagramScale", MAXIMUM_DIAGRAM_SCALE),
     ("maximumDiagramViewports", MAXIMUM_DIAGRAM_VIEWPORTS),
@@ -377,6 +391,11 @@ pub fn document() -> String {
     let document = json!({
         "protocolVersion": PROTOCOL_VERSION,
         "references": {
+            "anchor": {
+                "offsetPrefix": ANCHOR_OFFSET_PREFIX,
+                "slugPrefix": ANCHOR_SLUG_PREFIX,
+                "slugCharacters": ANCHOR_SLUG_CHARACTERS,
+            },
             "asset": {
                 "attribute": ASSET_ATTRIBUTE,
                 "specificationAttribute": ASSET_SPECIFICATION_ATTRIBUTE,

@@ -15,17 +15,19 @@ use std::thread::JoinHandle;
 mod commands;
 mod context;
 mod dispatch;
+mod presentation;
 mod state;
 mod types;
 pub(super) use context::worker_context;
 pub(crate) use dispatch::{QueueWakeups, SchedulingRuntime};
+pub use presentation::{QueueBlocker, QueueBlockerKind};
 pub(crate) use state::{
     SCHEMA, activate, publish_editing, require_source_authority, settle_mode_transition,
 };
 use state::{activity, settlement, source_receipt};
 pub(super) use state::{
-    claim_parallel_dispatch, generation, options, origin_job_receipts, require_available,
-    require_dispatch, require_editing_admission,
+    claim_parallel_dispatch, generation, options, options_at, origin_job_receipts,
+    require_available, require_dispatch, require_editing_admission,
 };
 pub use types::*;
 fn encoded<T: Serialize>(value: &T) -> Result<String, WorkbenchError> {

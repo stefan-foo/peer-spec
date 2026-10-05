@@ -5,11 +5,13 @@
 mod agent;
 mod catalog_watch;
 mod changes;
+mod composer_state;
 mod conversations;
 mod deletion;
 mod domain_rules;
 mod preferences;
 mod prompts;
+mod proposal_presentation;
 mod recovery;
 mod references;
 mod refinement;

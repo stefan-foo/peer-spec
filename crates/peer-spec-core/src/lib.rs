@@ -13,6 +13,7 @@ pub mod discussions;
 pub mod domain;
 pub mod execution;
 mod files;
+pub mod heading_anchor;
 mod instrumentation;
 mod journal;
 mod operations;

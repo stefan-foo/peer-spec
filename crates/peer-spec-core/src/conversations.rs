@@ -13,6 +13,7 @@ pub use actor::Actor;
 pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
 pub(crate) use drafts::{TransientDraft, TransientInlineAnchor};
 pub use preferences::{ComposerPreferences, DiscussionComposerMode};
+pub(crate) use snapshot::has_following_person_message;
 pub use snapshot::{ConversationSnapshot, MESSAGE_PAGE_SIZE, MessagePage};
 pub use summaries::{
     DISCUSSION_PAGE_SIZE, DiscussionCursor, DiscussionFilter, DiscussionPage, DiscussionSort,

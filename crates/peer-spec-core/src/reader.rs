@@ -1,19 +1,16 @@
 //! Saved Markdown presentation. Source bytes remain authoritative; HTML never grants file authority.
+use crate::heading_anchor::{self, HeadingAnchor};
 use crate::renderer_protocol::{
     ASSET_ATTRIBUTE, ASSET_REVISION_ATTRIBUTE, ASSET_SPECIFICATION_ATTRIBUTE, CITATION_ATTRIBUTE,
     CITATION_LINE_ATTRIBUTE, DOCUMENT_ATTRIBUTE, DOCUMENT_FRAGMENT_ATTRIBUTE,
-    MAXIMUM_ANCHOR_SLUG_BYTES,
 };
 use crate::{Cancellation, domain::*, files};
 use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, TagEnd, html};
 use std::collections::HashSet;
 use std::fs::File;
 use std::path::{Component, Path, PathBuf};
-use unicode_normalization::UnicodeNormalization;
-mod selection;
 
-const MARKDOWN_ANCHOR_PREFIX: &str = "md-";
-const MARKDOWN_SLUG_LIMIT: usize = MAXIMUM_ANCHOR_SLUG_BYTES as usize;
+mod selection;
 
 /// Formats messages and inert file citations without reading files or granting asset access.
 ///
@@ -157,62 +154,9 @@ fn decode(value: &str) -> Result<String, WorkbenchError> {
         .map_err(|_| WorkbenchError::InvalidEncoding("A resource URL is not Unicode.".into()))
 }
 
-fn markdown_slug(value: &str) -> String {
-    let mut slug = String::new();
-    let mut pending_separator = false;
-    for character in value.nfc().flat_map(char::to_lowercase) {
-        if character.is_whitespace() {
-            pending_separator = !slug.is_empty();
-            continue;
-        }
-        if !(character.is_alphanumeric() || character == '_' || character == '-') {
-            continue;
-        }
-        if pending_separator && !slug.ends_with('-') && slug.len() < MARKDOWN_SLUG_LIMIT {
-            slug.push('-');
-        }
-        pending_separator = false;
-        if slug.len() + character.len_utf8() > MARKDOWN_SLUG_LIMIT {
-            break;
-        }
-        slug.push(character);
-    }
-    while slug.ends_with('-') {
-        slug.pop();
-    }
-    if slug.is_empty() {
-        "section".into()
-    } else {
-        slug
-    }
-}
-
-fn unique_markdown_slug(title: &str, used: &mut HashSet<String>) -> String {
-    let base = markdown_slug(title);
-    if used.insert(base.clone()) {
-        return base;
-    }
-    for occurrence in 2_u64.. {
-        let suffix = format!("-{occurrence}");
-        let mut end = base
-            .len()
-            .min(MARKDOWN_SLUG_LIMIT.saturating_sub(suffix.len()));
-        while !base.is_char_boundary(end) {
-            end -= 1;
-        }
-        let candidate = format!("{}{}", &base[..end], suffix);
-        if used.insert(candidate.clone()) {
-            return candidate;
-        }
-    }
-    unreachable!("a finite document cannot exhaust unique heading suffixes")
-}
-
+/// The heading anchor (`md-<slug>`) a link fragment names, in the shared grammar.
 fn fragment_anchor(fragment: &str) -> Result<String, WorkbenchError> {
-    Ok(format!(
-        "{MARKDOWN_ANCHOR_PREFIX}{}",
-        markdown_slug(&decode(fragment)?)
-    ))
+    Ok(HeadingAnchor::for_title(&decode(fragment)?).to_string())
 }
 
 fn resolve(document: &str, destination: &str) -> Result<PathBuf, WorkbenchError> {
@@ -484,7 +428,7 @@ pub(crate) fn render_with_cancellation(
                 classes,
                 attrs,
             }) => {
-                let anchor = format!("h-{}", range.start);
+                let anchor = HeadingAnchor::for_offset(range.start as u64).to_string();
                 heading = Some(OutlineEntry {
                     title: String::new(),
                     level: level as u32,
@@ -502,10 +446,10 @@ pub(crate) fn render_with_cancellation(
             Event::End(TagEnd::Heading(level)) => {
                 if let Some(mut entry) = heading.take() {
                     entry.end_utf8 = range.end as u64;
-                    let slug = unique_markdown_slug(&entry.title, &mut heading_slugs);
+                    let slug = heading_anchor::unique_slug(&entry.title, &mut heading_slugs);
                     events.push(Event::Html(CowStr::from(format!(
-                        "<span id=\"{MARKDOWN_ANCHOR_PREFIX}{}\"></span>",
-                        escape(&slug)
+                        "<span id=\"{}\"></span>",
+                        escape(&HeadingAnchor::Slug(slug).to_string())
                     ))));
                     outline.push(entry)
                 }
