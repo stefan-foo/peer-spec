@@ -12,6 +12,7 @@
 //! release for Tauri 3.
 
 use peer_spec_core::preferences::PresentationPreferences;
+use peer_spec_core::references::ReferenceTarget;
 use peer_spec_core::renderer_protocol::FrameMessage;
 use peer_spec_core::repository::{RepositoryBranchPreview, RepositorySnapshot};
 use peer_spec_core::storage_maintenance::{
@@ -59,6 +60,7 @@ fn types() -> Types {
         .register::<StorageCleanupResult>()
         .register::<RepositorySnapshot>()
         .register::<RepositoryBranchPreview>()
+        .register::<ReferenceTarget>()
 }
 
 /// The generated `bindings.ts`.

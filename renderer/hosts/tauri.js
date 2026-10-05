@@ -148,11 +148,11 @@
   // A followed link would navigate this frame away from the renderer (or hand an unknown scheme to the OS), so
   // no link is ever followed here. In-document "#" links keep working. A link to another document of the
   // specification is reported to the host as an "openDocumentLink" message, which the host validates and
-  // answers by opening the document. External links stay inert until the core can open them (T1.26) and say so
-  // in a tooltip.
+  // answers by opening the document. External links stay inert, as in the native reader, and say so in a
+  // tooltip. File citations appear only in messages, which the host opens with `open_reference` (T1.26).
   const documentAttribute = protocol.references.document.attribute;
   const fragmentAttribute = protocol.references.document.fragmentAttribute;
-  const inertLinkTitle = "External links cannot be opened from the reader yet";
+  const inertLinkTitle = "External links are unavailable in the local reader";
 
   function followedLink(event) {
     const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
