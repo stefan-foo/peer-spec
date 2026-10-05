@@ -420,6 +420,7 @@ fn report_failure(core: &CoreState, source: &str, error: &WorkbenchError) {
             | WorkbenchError::Conflict(_)
             | WorkbenchError::Unavailable(_)
             | WorkbenchError::NotAdmitted(_)
+            | WorkbenchError::Closed(_)
     ) {
         return;
     }

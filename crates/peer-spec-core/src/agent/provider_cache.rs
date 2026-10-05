@@ -1,0 +1,341 @@
+//! Reuses provider discovery and compatibility proofs while the provider executable and its
+//! configuration are unchanged (REQ-054.4, SCN-210, design §5.1).
+//!
+//! Three results are cached, each only after it succeeded:
+//!
+//! - the advertised model list (`model/list` discovery), keyed by the executable identity and the
+//!   configuration digest including the working directory;
+//! - the prompt-protocol contract checks (`generate-json-schema`), keyed by the executable identity
+//!   and the contract variant;
+//! - the runtime containment proof (`command/exec` sandbox probe), keyed by the executable identity
+//!   and the configuration digest without the working directory.
+//!
+//! **Executable identity** is the configured path, size, modification time and a SHA-256 digest of
+//! the file's contents. The digest is computed once per file-system identity (device, inode, size,
+//! modification and change time) and memoized, so an unchanged executable is not re-read for each
+//! turn while a replaced one (new inode or change time) is hashed again.
+//!
+//! **Configuration digest** covers what changes the provider's advertised capabilities: the
+//! integration switches (MCP servers, plugins, skills; F-03), the skill read roots granted to
+//! turns, the bytes of Codex's user configuration file (`$CODEX_HOME/config.toml`, else
+//! `~/.codex/config.toml`) and, for discovery, the working directory (so project-level Codex
+//! configuration is distinguished by location; edits to a project configuration file are not
+//! detected). Model and reasoning effort are not part of any key: they are validated against the
+//! cached model list for every turn.
+//!
+//! Continuity: integration settings are still read on every turn's own transport
+//! (`config/read`, see `opening`), so the effective-settings digest that a continuity boundary
+//! records comes from the same overrides as before this cache; discovery now uses those overrides
+//! too, which can change only the advertised model list, never the boundary.
+//!
+//! Ownership: part of the shared core state. The map lock is a leaf held only to read or insert
+//! entries, never across hashing, file reads or provider processes; two concurrent misses may both
+//! run the same check, and either result is kept.
+use super::{
+    AgentConfiguration, AgentModel, policy, prompt_protocol, stop::StopCheckpoint,
+    transport::unavailable,
+};
+use crate::WorkbenchError;
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// Entries kept per result kind; a full map is cleared before the next insert.
+const ENTRY_LIMIT: usize = 32;
+/// Largest Codex user configuration file that is digested; a larger one is refused.
+const CONFIGURATION_LIMIT: u64 = 4 * 1024 * 1024;
+
+/// Cached provider checks; see the module documentation.
+#[derive(Default)]
+pub(crate) struct ProviderCache {
+    state: Mutex<CacheState>,
+}
+
+#[derive(Default)]
+struct CacheState {
+    contents: HashMap<FileStat, String>,
+    discoveries: HashMap<(ExecutableIdentity, String), Vec<AgentModel>>,
+    protocols: HashSet<(ExecutableIdentity, ProtocolContract)>,
+    runtimes: HashSet<(ExecutableIdentity, String)>,
+}
+
+/// Which prompt-protocol contract a session needs before model-visible input is submitted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum ProtocolContract {
+    /// Separate prompt context only.
+    Context,
+    /// Separate prompt context plus explicit skill activation.
+    Skills,
+    /// Worker context compaction.
+    Compaction,
+}
+
+/// The executable a cached result belongs to.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ExecutableIdentity {
+    path: PathBuf,
+    size: u64,
+    modified_ns: i128,
+    content: String,
+}
+
+/// File-system identity used to memoize the content digest.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct FileStat {
+    path: PathBuf,
+    device: u64,
+    inode: u64,
+    size: u64,
+    modified_ns: i128,
+    changed_ns: i128,
+}
+
+impl ProviderCache {
+    /// The models the configured executable advertises with `configuration`'s integration
+    /// switches in `cwd`, discovering them only when no result for the same executable and
+    /// configuration is cached.
+    pub(super) fn discovery(
+        &self,
+        configuration: &AgentConfiguration,
+        cwd: &Path,
+        scratch: &Path,
+        stop: &StopCheckpoint,
+    ) -> Result<Vec<AgentModel>, WorkbenchError> {
+        let executable = Path::new(&configuration.executable_path);
+        policy::verify_binary(executable)?;
+        let key = (
+            self.executable_identity(executable)?,
+            configuration_digest(configuration, Some(cwd))?,
+        );
+        if let Some(models) = self.lock().discoveries.get(&key) {
+            return Ok(models.clone());
+        }
+        let discovery = policy::discover(
+            executable,
+            cwd,
+            scratch,
+            Some(configuration),
+            stop,
+            configuration.debug_diagnostics,
+        )?;
+        let mut state = self.lock();
+        if state.discoveries.len() >= ENTRY_LIMIT {
+            state.discoveries.clear();
+        }
+        state.discoveries.insert(key, discovery.models.clone());
+        Ok(discovery.models)
+    }
+
+    /// The cached model list for `configuration` in `cwd`, without hashing the executable, reading
+    /// more than its metadata and the Codex configuration file, or starting a process. `None` when
+    /// nothing is cached for the current executable and configuration.
+    pub(super) fn advertised_models(
+        &self,
+        configuration: &AgentConfiguration,
+        cwd: &Path,
+    ) -> Option<Vec<AgentModel>> {
+        let executable = Path::new(&configuration.executable_path);
+        let stat = file_stat(executable).ok()?;
+        let content = self.lock().contents.get(&stat).cloned()?;
+        let key = (
+            ExecutableIdentity {
+                path: stat.path,
+                size: stat.size,
+                modified_ns: stat.modified_ns,
+                content,
+            },
+            configuration_digest(configuration, Some(cwd)).ok()?,
+        );
+        self.lock().discoveries.get(&key).cloned()
+    }
+
+    /// Verifies the prompt-protocol `contract` of the configured executable unless that check
+    /// already passed for the same executable.
+    pub(super) fn protocol(
+        &self,
+        configuration: &AgentConfiguration,
+        contract: ProtocolContract,
+        scratch: &Path,
+        stop: &StopCheckpoint,
+    ) -> Result<(), WorkbenchError> {
+        let executable = Path::new(&configuration.executable_path);
+        let key = (self.executable_identity(executable)?, contract);
+        if self.lock().protocols.contains(&key) {
+            return Ok(());
+        }
+        match contract {
+            ProtocolContract::Context => prompt_protocol::verify(executable, scratch, stop),
+            ProtocolContract::Skills => prompt_protocol::verify_skills(executable, scratch, stop),
+            ProtocolContract::Compaction => {
+                prompt_protocol::verify_compaction(executable, scratch, stop)
+            }
+        }?;
+        let mut state = self.lock();
+        if state.protocols.len() >= ENTRY_LIMIT {
+            state.protocols.clear();
+        }
+        state.protocols.insert(key);
+        Ok(())
+    }
+
+    /// Proves the runtime containment profile unless the proof already passed for the same
+    /// executable and configuration.
+    pub(super) fn runtime(
+        &self,
+        configuration: &AgentConfiguration,
+        scratch: &Path,
+        stop: &StopCheckpoint,
+    ) -> Result<(), WorkbenchError> {
+        let executable = Path::new(&configuration.executable_path);
+        policy::verify_binary(executable)?;
+        let key = (
+            self.executable_identity(executable)?,
+            configuration_digest(configuration, None)?,
+        );
+        if self.lock().runtimes.contains(&key) {
+            return Ok(());
+        }
+        policy::verify_runtime(executable, scratch, configuration, stop)?;
+        let mut state = self.lock();
+        if state.runtimes.len() >= ENTRY_LIMIT {
+            state.runtimes.clear();
+        }
+        state.runtimes.insert(key);
+        Ok(())
+    }
+
+    /// Records a discovery that ran outside the cache (Settings), so the next turn with the same
+    /// executable and configuration reuses it.
+    pub(super) fn record_discovery(
+        &self,
+        configuration: &AgentConfiguration,
+        cwd: &Path,
+        models: &[AgentModel],
+    ) -> Result<(), WorkbenchError> {
+        let key = (
+            self.executable_identity(Path::new(&configuration.executable_path))?,
+            configuration_digest(configuration, Some(cwd))?,
+        );
+        let mut state = self.lock();
+        if state.discoveries.len() >= ENTRY_LIMIT {
+            state.discoveries.clear();
+        }
+        state.discoveries.insert(key, models.to_vec());
+        Ok(())
+    }
+
+    fn executable_identity(&self, path: &Path) -> Result<ExecutableIdentity, WorkbenchError> {
+        let stat = file_stat(path)?;
+        let memoized = self.lock().contents.get(&stat).cloned();
+        let content = match memoized {
+            Some(content) => content,
+            None => {
+                let content = content_digest(path)?;
+                // The file changed while it was read: the digest belongs to neither identity.
+                if file_stat(path)? != stat {
+                    return Err(unavailable(
+                        "The Codex executable changed while it was verified. Try again.",
+                    ));
+                }
+                let mut state = self.lock();
+                if state.contents.len() >= ENTRY_LIMIT {
+                    state.contents.clear();
+                }
+                state.contents.insert(stat.clone(), content.clone());
+                content
+            }
+        };
+        Ok(ExecutableIdentity {
+            path: stat.path,
+            size: stat.size,
+            modified_ns: stat.modified_ns,
+            content,
+        })
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, CacheState> {
+        // Every entry is a completed check result; a panic cannot leave one half-written.
+        crate::execution::recover_lock(&self.state)
+    }
+}
+
+/// Follows symbolic links: the identity is that of the file the provider process executes.
+fn file_stat(path: &Path) -> Result<FileStat, WorkbenchError> {
+    let metadata = std::fs::metadata(path)?;
+    Ok(FileStat {
+        path: path.to_owned(),
+        device: metadata.dev(),
+        inode: metadata.ino(),
+        size: metadata.len(),
+        modified_ns: i128::from(metadata.mtime()) * 1_000_000_000
+            + i128::from(metadata.mtime_nsec()),
+        changed_ns: i128::from(metadata.ctime()) * 1_000_000_000
+            + i128::from(metadata.ctime_nsec()),
+    })
+}
+
+fn content_digest(path: &Path) -> Result<String, WorkbenchError> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0_u8; 1024 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+/// See the module documentation. `cwd` is part of the discovery key only.
+fn configuration_digest(
+    configuration: &AgentConfiguration,
+    cwd: Option<&Path>,
+) -> Result<String, WorkbenchError> {
+    let value = serde_json::json!({
+        "integrations": policy::integration_overrides(configuration),
+        "skill_roots": if configuration.skills_enabled {
+            policy::skill_read_roots(Some(configuration), Path::new("/"))?
+        } else {
+            Vec::new()
+        },
+        "codex_configuration": codex_configuration_digest()?,
+        "cwd": cwd,
+    });
+    Ok(crate::files::digest(&serde_json::to_vec(&value)?))
+}
+
+/// The digest of Codex's user configuration file, or `None` when it does not exist.
+fn codex_configuration_digest() -> Result<Option<String>, WorkbenchError> {
+    let Some(home) = std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex")))
+    else {
+        return Ok(None);
+    };
+    let file = match std::fs::File::open(home.join("config.toml")) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mut bytes = Vec::new();
+    file.take(CONFIGURATION_LIMIT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > CONFIGURATION_LIMIT {
+        return Err(WorkbenchError::Limit(
+            "The Codex configuration file exceeds 4 MiB.".into(),
+        ));
+    }
+    Ok(Some(crate::files::digest(&bytes)))
+}
+
+#[cfg(test)]
+#[path = "provider_cache_tests.rs"]
+mod tests;

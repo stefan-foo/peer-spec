@@ -38,7 +38,7 @@ impl Preparation {
                     prompt_protocol::verify_skills(
                         Path::new(&configuration.executable_path),
                         &scratch,
-                        &signal,
+                        &(&signal).into(),
                     )?;
                 }
                 signal.check()?;

@@ -179,14 +179,21 @@ mod tests {
             skills_enabled: true,
             debug_diagnostics: false,
         };
-        let cancel = crate::Cancellation::new();
+        let cancel = super::super::stop::StopCheckpoint::from(&crate::Cancellation::new());
         eprintln!("Startup diagnostic directory: {}", root.display());
         for attempt in 1..=2 {
             let started = Instant::now();
-            let discovery =
-                policy::discover(&executable, &cwd, &root.join("scratch"), &cancel, true).unwrap();
+            policy::discover(
+                &executable,
+                &cwd,
+                &root.join("scratch"),
+                Some(&configuration),
+                &cancel,
+                true,
+            )
+            .unwrap();
             let overrides = policy::run_overrides(
-                discovery.overrides,
+                policy::base_overrides(),
                 &root.join("capture"),
                 &repository,
                 &root.join("scratch"),
