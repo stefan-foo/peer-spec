@@ -114,9 +114,12 @@ fn launcher_citations_resolve_reveal_only() {
     std::fs::create_dir(f.root.join("repo/scripts")).unwrap();
     std::fs::write(f.root.join("repo/scripts/deploy.bat"), "@echo off\r\n").unwrap();
     std::fs::write(f.root.join("repo/scripts/Run.COMMAND"), "#!/bin/sh\n").unwrap();
+    std::fs::write(f.root.join("repo/scripts/build.py"), "print('built')\n").unwrap();
     for (citation, file) in [
         ("scripts/deploy.bat:3", "repo/scripts/deploy.bat"),
         ("scripts/Run.COMMAND:1", "repo/scripts/Run.COMMAND"),
+        // A text script whose cited line exists: Windows runs it when opened with its default app.
+        ("scripts/build.py:1", "repo/scripts/build.py"),
     ] {
         assert!(
             matches!(f.resolve(citation).unwrap(), ReferenceTarget::RevealOnly { path } if Path::new(&path).ends_with(file)),
