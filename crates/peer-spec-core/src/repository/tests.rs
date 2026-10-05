@@ -778,10 +778,7 @@ fn a_worktree_recorded_in_another_spelling_is_matched_by_identity() {
     assert!(!feature.exists());
 }
 
-#[cfg_attr(
-    not(unix),
-    ignore = "the Windows temp folder can lie inside a Git repository"
-)]
+#[cfg_attr(not(unix), ignore = "temp folder is inside a Git repo on Windows")]
 #[test]
 fn repository_non_git_and_unborn_head_remain_explicit() {
     let f = Fixture::new();

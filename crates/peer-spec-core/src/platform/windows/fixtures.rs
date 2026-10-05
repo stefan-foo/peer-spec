@@ -117,3 +117,9 @@ pub(crate) fn create_file_with_backslash(_dir: &Path, _contents: &str) -> String
 pub(crate) fn create_non_unicode_file(_dir: &Path, _contents: &str) -> bool {
     false
 }
+
+/// Windows has no FIFO in the file namespace (named pipes live in their own namespace), so a file
+/// whose read blocks cannot be created; returns `false` and creates nothing.
+pub(crate) fn create_fifo(_path: &Path) -> bool {
+    false
+}

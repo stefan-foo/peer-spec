@@ -120,3 +120,12 @@ pub(crate) fn create_non_unicode_file(dir: &Path, contents: &str) -> bool {
     let name = std::ffi::OsStr::from_bytes(b"caf\xe9.md");
     std::fs::write(dir.join(name), contents).is_ok()
 }
+
+/// Creates a FIFO at the free path `path`, whose reads block until a writer
+/// opens it. Returns whether one was created; Unix always creates it.
+pub(crate) fn create_fifo(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `name` is a valid NUL-terminated path that outlives the call.
+    unsafe { libc::mkfifo(name.as_ptr(), 0o600) == 0 }
+}

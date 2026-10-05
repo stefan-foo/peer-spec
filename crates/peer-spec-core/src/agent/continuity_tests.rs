@@ -418,16 +418,15 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
     std::fs::write(&instructions, "Changed instruction").unwrap();
     assert!(boundary.verify_requested(&requested).is_ok());
     std::fs::remove_file(&instructions).unwrap();
-    std::process::Command::new("/usr/bin/mkfifo")
-        .arg(&instructions)
-        .status()
-        .unwrap();
-    let started = Instant::now();
-    assert!(
-        continuity::Boundary::from_response(requested, &response, &configuration(), &capture)
-            .is_err()
-    );
-    assert!(started.elapsed() < Duration::from_secs(1));
+    // An instruction file whose read would block is refused at once. Only Unix can create one.
+    if crate::platform::fixtures::create_fifo(&instructions) {
+        let started = Instant::now();
+        assert!(
+            continuity::Boundary::from_response(requested, &response, &configuration(), &capture)
+                .is_err()
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
 }
 
 /// Opens a thread on `provider` and stops the setup 200 ms into `thread/start` or
