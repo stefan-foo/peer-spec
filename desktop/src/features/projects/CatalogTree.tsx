@@ -3,6 +3,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type ReactNode,
   useMemo,
   useRef,
   useState,
@@ -25,6 +26,8 @@ interface CatalogTreeProps {
   specificationActions: (specification: SpecificationRow) => MenuAction[];
   /** Projects with a refresh or close in progress. */
   busyProjects: ReadonlySet<string>;
+  /** A project's repository badge (where its checkout is), or nothing. */
+  projectBadge?: (project: ProjectRow) => ReactNode;
 }
 
 function selectionOf(node: TreeNode): CatalogSelection | null {
@@ -94,6 +97,7 @@ export function CatalogTree({
   projectActions,
   specificationActions,
   busyProjects,
+  projectBadge,
 }: CatalogTreeProps) {
   const rows = useMemo(() => visibleRows(nodes, isExpanded), [nodes, isExpanded]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -286,6 +290,7 @@ export function CatalogTree({
                 <Icon name="project" size={14} />
               </span>
               <span className="tree-label">{project.label}</span>
+              {projectBadge?.(project)}
               {busy && (
                 <span className="tree-progress" role="status" aria-label={`Working on ${project.label}`}>
                   <span className="tree-spinner" aria-hidden="true" />
