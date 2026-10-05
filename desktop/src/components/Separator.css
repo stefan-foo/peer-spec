@@ -1,0 +1,24 @@
+.ps-separator {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  margin: 0;
+  background: var(--color-separator);
+  border: 0;
+}
+
+.ps-separator[data-orientation="horizontal"] {
+  align-self: stretch;
+  height: 1px;
+}
+
+.ps-separator[data-orientation="vertical"] {
+  align-self: stretch;
+  width: 1px;
+  min-height: 14px;
+}
+
+@media (forced-colors: active) {
+  .ps-separator {
+    background: CanvasText;
+  }
+}
