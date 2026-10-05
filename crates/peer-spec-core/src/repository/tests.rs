@@ -1073,3 +1073,133 @@ fn checkout_reservation_refuses_agent_admission_and_is_released_after_git_fails(
         .unwrap()
         .release(&mut f.app().writer().unwrap());
 }
+
+/// SCN-216: a fetch whose remote cannot be reached is a network failure, not a conflict or
+/// recovery. The remote is a local port that was just released, so nothing listens on it.
+#[test]
+fn fetch_from_an_unreachable_remote_is_a_network_failure() {
+    let f = Fixture::new();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    git(
+        &f.repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            &format!("git://127.0.0.1:{port}/repository.git"),
+        ],
+    );
+    let error = f
+        .app()
+        .fetch_repository_branches(&f.project_id, &Cancellation::new())
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            WorkbenchError::GitFailed {
+                kind: crate::GitFailureKind::Network,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(error.code(), "git_network");
+    assert_eq!(f.snapshot().branch.as_deref(), Some("main"));
+}
+
+#[test]
+fn git_diagnostics_are_classified_without_guessing() {
+    use crate::GitFailureKind::*;
+    let cases = [
+        (
+            "fatal: unable to access 'https://example.invalid/r.git/': Could not resolve host: example.invalid",
+            Network,
+        ),
+        (
+            "fatal: unable to connect to 127.0.0.1:\n127.0.0.1[0: 127.0.0.1]: errno=Connection refused",
+            Network,
+        ),
+        (
+            "ssh: connect to host example.com port 22: Operation timed out\nfatal: Could not read from remote repository.",
+            Network,
+        ),
+        (
+            "git@example.com: Permission denied (publickey).\nfatal: Could not read from remote repository.",
+            Authentication,
+        ),
+        (
+            "fatal: could not read Username for 'https://example.com': terminal prompts disabled",
+            Authentication,
+        ),
+        (
+            "remote: HTTP Basic: Access denied\nfatal: Authentication failed for 'https://example.com/r.git/'",
+            Authentication,
+        ),
+        (
+            "error: Your local changes to the following files would be overwritten by checkout:\n\tREADME.md",
+            Conflict,
+        ),
+        ("fatal: a branch named 'feature' already exists", Conflict),
+        (
+            "fatal: 'feature' is already used by worktree at '/work/feature'",
+            Conflict,
+        ),
+        (
+            "fatal: Unable to create '/work/.git/index.lock': File exists.",
+            Conflict,
+        ),
+        ("fatal: invalid reference: nowhere", Other),
+        ("", Other),
+    ];
+    for (diagnostics, expected) in cases {
+        assert_eq!(
+            process::classify(false, diagnostics),
+            expected,
+            "{diagnostics}"
+        );
+    }
+    assert_eq!(
+        process::classify(true, "fatal: unable to access"),
+        Interrupted
+    );
+}
+
+/// A branch switch cancels scans of every project under its checkout root (component-wise)
+/// and leaves scans elsewhere running.
+#[test]
+fn switch_cancels_scans_under_its_checkout_root() {
+    let f = Fixture::new();
+    let registry = f.app().core.operations();
+    let nested = Cancellation::new();
+    let sibling = Cancellation::new();
+    let _nested = registry.begin_scan(
+        crate::operations::ScanKind::UserMutation,
+        "nested-project",
+        &f.repo.join(".specs"),
+        &nested,
+    );
+    let sibling_path = PathBuf::from(format!("{}-sibling", f.repo.display()));
+    let _sibling = registry.begin_scan(
+        crate::operations::ScanKind::UserMutation,
+        "sibling-project",
+        &sibling_path,
+        &sibling,
+    );
+    let old = f.snapshot();
+    f.app()
+        .switch_repository_branch(
+            &f.project_id,
+            f.generation(),
+            &old.revision,
+            "refs/heads/feature/review",
+            None,
+            &Cancellation::new(),
+        )
+        .unwrap();
+    assert!(nested.is_cancelled());
+    assert!(!sibling.is_cancelled());
+}

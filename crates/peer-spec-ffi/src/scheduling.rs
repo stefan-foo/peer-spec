@@ -1,7 +1,7 @@
 //! Typed native commands for independently configured specification editing activity.
 use crate::agent::AgentRun;
-use crate::{Workbench, WorkbenchError, dispatch};
-use peer_spec_core::{Cancellation, agent::scheduling as core};
+use crate::{Workbench, WorkbenchError, run};
+use peer_spec_core::{Lane, agent::scheduling as core};
 
 /// Saved specification execution selection; changes activate after existing work settles.
 #[derive(uniffi::Enum)]
@@ -218,20 +218,18 @@ impl From<core::EditingActivity> for EditingActivity {
 impl Workbench {
     pub async fn editing_options(&self) -> Result<EditingOptions, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(
-            dispatch(Cancellation::new(), move |_| Ok(inner.editing_options()?))?
-                .await?
-                .into(),
-        )
+        Ok(run(Lane::Interactive, move |_| inner.editing_options())
+            .await?
+            .into())
     }
     pub async fn save_editing_options(
         &self,
         options: EditingOptions,
     ) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
-            Ok(inner.save_editing_options(options.into())?)
-        })?
+        run(Lane::Mutation, move |_| {
+            inner.save_editing_options(options.into())
+        })
         .await
     }
     pub async fn save_specification_editing_options(
@@ -241,13 +239,13 @@ impl Workbench {
         revision: i64,
     ) -> Result<EditingActivity, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.save_specification_editing_options(
+        Ok(run(Lane::Mutation, move |_| {
+            inner.save_specification_editing_options(
                 &specification_id,
                 options.map(Into::into),
                 revision,
-            )?)
-        })?
+            )
+        })
         .await?
         .into())
     }
@@ -257,9 +255,9 @@ impl Workbench {
         specification_id: String,
     ) -> Result<i64, WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
-            Ok(inner.editing_queue_revision(&specification_id)?)
-        })?
+        run(Lane::Interactive, move |_| {
+            inner.editing_queue_revision(&specification_id)
+        })
         .await
     }
     pub async fn editing_activity(
@@ -267,9 +265,9 @@ impl Workbench {
         specification_id: String,
     ) -> Result<EditingActivity, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.editing_activity(&specification_id)?)
-        })?
+        Ok(run(Lane::Interactive, move |_| {
+            inner.editing_activity(&specification_id)
+        })
         .await?
         .into())
     }
@@ -280,9 +278,9 @@ impl Workbench {
         revision: i64,
     ) -> Result<EditingActivity, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.select_editing_mode(&specification_id, mode.into(), revision)?)
-        })?
+        Ok(run(Lane::Mutation, move |_| {
+            inner.select_editing_mode(&specification_id, mode.into(), revision)
+        })
         .await?
         .into())
     }
@@ -292,9 +290,9 @@ impl Workbench {
         revision: i64,
     ) -> Result<EditingActivity, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.pause_editing_queue(&specification_id, revision)?)
-        })?
+        Ok(run(Lane::Mutation, move |_| {
+            inner.pause_editing_queue(&specification_id, revision)
+        })
         .await?
         .into())
     }
@@ -305,9 +303,9 @@ impl Workbench {
         continue_after_failure: bool,
     ) -> Result<EditingActivity, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.resume_editing_queue(&specification_id, revision, continue_after_failure)?)
-        })?
+        Ok(run(Lane::Mutation, move |_| {
+            inner.resume_editing_queue(&specification_id, revision, continue_after_failure)
+        })
         .await?
         .into())
     }
@@ -318,9 +316,9 @@ impl Workbench {
         job_ids: Vec<String>,
     ) -> Result<EditingActivity, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.reorder_editing_queue(&specification_id, revision, job_ids)?)
-        })?
+        Ok(run(Lane::Mutation, move |_| {
+            inner.reorder_editing_queue(&specification_id, revision, job_ids)
+        })
         .await?
         .into())
     }
@@ -330,9 +328,9 @@ impl Workbench {
         version: i64,
     ) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
-            Ok(inner.cancel_queued_edit(&job_id, version)?)
-        })?
+        run(Lane::Control, move |_| {
+            inner.cancel_queued_edit(&job_id, version)
+        })
         .await
     }
     /// Explicitly starts one eligible Sequential request in parallel, retaining its captured input.
@@ -343,9 +341,9 @@ impl Workbench {
         version: i64,
     ) -> Result<AgentRun, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.run_queued_edit_now(&job_id, version)?)
-        })?
+        Ok(run(Lane::Mutation, move |_| {
+            inner.run_queued_edit_now(&job_id, version)
+        })
         .await?
         .into())
     }
@@ -357,9 +355,9 @@ impl Workbench {
         compact: bool,
     ) -> Result<EditingActivity, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.next_worker_context(&specification_id, revision, compact)?)
-        })?
+        Ok(run(Lane::Mutation, move |_| {
+            inner.next_worker_context(&specification_id, revision, compact)
+        })
         .await?
         .into())
     }
@@ -374,16 +372,16 @@ impl Workbench {
         requires: Option<String>,
     ) -> Result<EditingActivity, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.revise_queued_edit(
+        Ok(run(Lane::Mutation, move |_| {
+            inner.revise_queued_edit(
                 &job_id,
                 version,
                 queue_revision,
                 &new_id,
                 &instruction,
                 requires.as_deref(),
-            )?)
-        })?
+            )
+        })
         .await?
         .into())
     }

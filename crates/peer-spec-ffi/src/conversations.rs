@@ -1,6 +1,6 @@
 //! Typed asynchronous human-conversation boundary. Commands use the bounded native executor.
-use crate::{Workbench, WorkbenchError, dispatch};
-use peer_spec_core::{Cancellation, conversations as core};
+use crate::{Workbench, WorkbenchError, run};
+use peer_spec_core::{Lane, conversations as core};
 
 /// Restored behavior for the next explicit submission; reading preferences never starts a turn.
 #[derive(uniffi::Enum)]
@@ -46,8 +46,8 @@ impl Workbench {
         preferences: ComposerPreferences,
     ) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
-            Ok(inner.save_composer_preferences(
+        run(Lane::Mutation, move |_| {
+            inner.save_composer_preferences(
                 &draft_id,
                 core::ComposerPreferences {
                     automatically_apply_edits: preferences.automatically_apply_edits,
@@ -63,8 +63,8 @@ impl Workbench {
                         }
                     }),
                 },
-            )?)
-        })?
+            )
+        })
         .await
     }
 }
@@ -271,9 +271,9 @@ impl Workbench {
         draft_id: String,
     ) -> Result<Draft, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.start_chat_draft(&specification_id, &draft_id)?)
-        })?
+        let result = run(Lane::Mutation, move |_| {
+            inner.start_chat_draft(&specification_id, &draft_id)
+        })
         .await?;
         Ok(result.into())
     }
@@ -283,18 +283,15 @@ impl Workbench {
         draft_id: String,
     ) -> Result<Draft, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.start_reply_draft(&conversation_id, &draft_id)?)
-        })?
+        let result = run(Lane::Mutation, move |_| {
+            inner.start_reply_draft(&conversation_id, &draft_id)
+        })
         .await?;
         Ok(result.into())
     }
     pub async fn read_draft(&self, draft_id: String) -> Result<Draft, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.read_draft(&draft_id)?)
-        })?
-        .await?;
+        let result = run(Lane::Interactive, move |_| inner.read_draft(&draft_id)).await?;
         Ok(result.into())
     }
     pub async fn list_drafts(
@@ -303,9 +300,9 @@ impl Workbench {
         after_id: String,
     ) -> Result<Vec<Draft>, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.list_drafts(&specification_id, &after_id)?)
-        })?
+        let result = run(Lane::Interactive, move |_| {
+            inner.list_drafts(&specification_id, &after_id)
+        })
         .await?;
         Ok(result.into_iter().map(Into::into).collect())
     }
@@ -317,9 +314,9 @@ impl Workbench {
         body: String,
     ) -> Result<Draft, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.save_draft(&draft_id, expected_revision, &title, &body)?)
-        })?
+        let result = run(Lane::Mutation, move |_| {
+            inner.save_draft(&draft_id, expected_revision, &title, &body)
+        })
         .await?;
         Ok(result.into())
     }
@@ -330,23 +327,11 @@ impl Workbench {
         submission_id: String,
     ) -> Result<Submission, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.submit_message(&draft_id, draft_revision, &submission_id)?)
-        })?
+        let result = run(Lane::Mutation, move |_| {
+            inner.submit_message(&draft_id, draft_revision, &submission_id)
+        })
         .await?;
         Ok(result.into())
-    }
-    pub async fn list_conversations(
-        &self,
-        specification_id: String,
-        after: i64,
-    ) -> Result<Vec<Conversation>, WorkbenchError> {
-        let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.list_conversations(&specification_id, after)?)
-        })?
-        .await?;
-        Ok(result.into_iter().map(Into::into).collect())
     }
     /// Returns a complete bounded Markdown transcript for an explicit copy action.
     pub async fn export_discussion(
@@ -354,9 +339,9 @@ impl Workbench {
         conversation_id: String,
     ) -> Result<String, WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
-            Ok(inner.export_discussion(&conversation_id)?)
-        })?
+        run(Lane::Interactive, move |_| {
+            inner.export_discussion(&conversation_id)
+        })
         .await
     }
 
@@ -365,9 +350,9 @@ impl Workbench {
         conversation_id: String,
     ) -> Result<Conversation, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.read_conversation(&conversation_id)?)
-        })?
+        let result = run(Lane::Interactive, move |_| {
+            inner.read_conversation(&conversation_id)
+        })
         .await?;
         Ok(result.into())
     }
@@ -379,9 +364,9 @@ impl Workbench {
         title: String,
     ) -> Result<Conversation, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.rename_conversation(&conversation_id, &expected_title, &title)?)
-        })?
+        let result = run(Lane::Mutation, move |_| {
+            inner.rename_conversation(&conversation_id, &expected_title, &title)
+        })
         .await?;
         Ok(result.into())
     }
@@ -391,9 +376,9 @@ impl Workbench {
         conversation_id: String,
     ) -> Result<Option<Message>, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(Cancellation::new(), move |_| {
-            Ok(inner.latest_human_message(&conversation_id)?)
-        })?
+        Ok(run(Lane::Interactive, move |_| {
+            inner.latest_human_message(&conversation_id)
+        })
         .await?
         .map(Into::into))
     }
@@ -403,9 +388,9 @@ impl Workbench {
         after: i64,
     ) -> Result<Vec<Message>, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.list_messages(&conversation_id, after)?)
-        })?
+        let result = run(Lane::Interactive, move |_| {
+            inner.list_messages(&conversation_id, after)
+        })
         .await?;
         Ok(result.into_iter().map(Into::into).collect())
     }
@@ -416,9 +401,9 @@ impl Workbench {
         body: String,
     ) -> Result<Message, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.correct_message(&message_id, expected_version, &body)?)
-        })?
+        let result = run(Lane::Mutation, move |_| {
+            inner.correct_message(&message_id, expected_version, &body)
+        })
         .await?;
         Ok(result.into())
     }
@@ -428,9 +413,9 @@ impl Workbench {
         after_version: i64,
     ) -> Result<Vec<Message>, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.message_history(&message_id, after_version)?)
-        })?
+        let result = run(Lane::Interactive, move |_| {
+            inner.message_history(&message_id, after_version)
+        })
         .await?;
         Ok(result.into_iter().map(Into::into).collect())
     }
@@ -442,10 +427,10 @@ impl Workbench {
         targets: Vec<ResolutionTarget>,
     ) -> Result<Vec<Conversation>, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
+        let result = run(Lane::Mutation, move |_| {
             let targets = targets.into_iter().map(Into::into).collect::<Vec<_>>();
-            Ok(inner.resolve_discussions(&specification_id, scope.into(), &targets)?)
-        })?
+            inner.resolve_discussions(&specification_id, scope.into(), &targets)
+        })
         .await?;
         Ok(result.into_iter().map(Into::into).collect())
     }
@@ -458,14 +443,14 @@ impl Workbench {
         resolved: bool,
     ) -> Result<Conversation, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.set_conversation_resolved(
+        let result = run(Lane::Mutation, move |_| {
+            inner.set_conversation_resolved(
                 &conversation_id,
                 message_version,
                 resolution_version,
                 resolved,
-            )?)
-        })?
+            )
+        })
         .await?;
         Ok(result.into())
     }
@@ -496,11 +481,41 @@ pub enum DiscussionAttachment {
         end_utf8: u64,
     },
     Unattached {
-        reason: String,
+        reason: UnattachedReason,
     },
     SourceUnavailable {
         reason: String,
     },
+}
+
+/// Why no safe current attachment exists; the original evidence is retained in every case.
+#[derive(uniffi::Enum)]
+pub enum UnattachedReason {
+    UnverifiedFileIdentity,
+    DifferentFileIdentity,
+    InvalidCurrentSource,
+    OriginalRangeInvalid,
+    RemovedContent,
+    DuplicateMatch { occurrences: u64 },
+    ContextMismatch,
+    RelocationLimit,
+}
+impl From<peer_spec_core::anchors::UnattachedReason> for UnattachedReason {
+    fn from(value: peer_spec_core::anchors::UnattachedReason) -> Self {
+        use peer_spec_core::anchors::UnattachedReason as Core;
+        match value {
+            Core::UnverifiedFileIdentity => Self::UnverifiedFileIdentity,
+            Core::DifferentFileIdentity => Self::DifferentFileIdentity,
+            Core::InvalidCurrentSource => Self::InvalidCurrentSource,
+            Core::OriginalRangeInvalid => Self::OriginalRangeInvalid,
+            Core::RemovedContent => Self::RemovedContent,
+            Core::DuplicateMatch { occurrences } => Self::DuplicateMatch {
+                occurrences: occurrences as u64,
+            },
+            Core::ContextMismatch => Self::ContextMismatch,
+            Core::RelocationLimit => Self::RelocationLimit,
+        }
+    }
 }
 
 impl From<peer_spec_core::discussions::DiscussionAnchor> for DiscussionAnchor {
@@ -518,7 +533,7 @@ impl From<peer_spec_core::discussions::DiscussionAnchor> for DiscussionAnchor {
             }
             CoreAttachment::Located(AnchorResolution::Unattached(reason)) => {
                 DiscussionAttachment::Unattached {
-                    reason: format!("{reason:?}"),
+                    reason: reason.into(),
                 }
             }
             CoreAttachment::SourceUnavailable(reason) => {
@@ -552,15 +567,15 @@ impl Workbench {
         end_utf16: u64,
     ) -> Result<Draft, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.start_discussion_draft(
+        let result = run(Lane::Mutation, move |_| {
+            inner.start_discussion_draft(
                 &specification_id,
                 &draft_id,
                 &relative_path,
                 &expected_revision,
                 peer_spec_core::anchors::Utf16Range::new(start_utf16, end_utf16),
-            )?)
-        })?
+            )
+        })
         .await?;
         Ok(result.into())
     }
@@ -570,46 +585,14 @@ impl Workbench {
         current_path: Option<String>,
     ) -> Result<Option<DiscussionAnchor>, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.read_discussion_anchor(&draft_id, current_path.as_deref())?)
-        })?
+        let result = run(Lane::Interactive, move |_| {
+            inner.read_discussion_anchor(&draft_id, current_path.as_deref())
+        })
         .await?;
         Ok(result.map(Into::into))
     }
 }
 
-/// An attributed immutable explicit attachment, retained independently of current source.
-#[derive(uniffi::Record)]
-pub struct DiscussionReattachment {
-    pub request_id: String,
-    pub conversation_id: String,
-    pub version: i64,
-    pub relative_path: String,
-    pub source_revision: String,
-    pub selected_source: String,
-    pub start_utf8: u64,
-    pub end_utf8: u64,
-    pub kind: DiscussionAnchorKind,
-    pub actor: String,
-    pub recorded_at: String,
-}
-impl From<peer_spec_core::discussions::DiscussionReattachment> for DiscussionReattachment {
-    fn from(value: peer_spec_core::discussions::DiscussionReattachment) -> Self {
-        Self {
-            request_id: value.request_id,
-            conversation_id: value.conversation_id,
-            version: value.version,
-            relative_path: value.anchor.relative_path().to_owned(),
-            source_revision: value.anchor.original_revision().to_owned(),
-            selected_source: value.anchor.selected_source().to_owned(),
-            start_utf8: value.anchor.range().start(),
-            end_utf8: value.anchor.range().end(),
-            kind: value.anchor.kind().into(),
-            actor: value.actor,
-            recorded_at: value.recorded_at,
-        }
-    }
-}
 #[uniffi::export]
 impl Workbench {
     pub async fn list_discussions(
@@ -619,9 +602,9 @@ impl Workbench {
         after: i64,
     ) -> Result<Vec<Conversation>, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.list_discussions(&specification_id, scope.into(), after)?)
-        })?
+        let result = run(Lane::Interactive, move |_| {
+            inner.list_discussions(&specification_id, scope.into(), after)
+        })
         .await?;
         Ok(result.into_iter().map(Into::into).collect())
     }
@@ -631,9 +614,9 @@ impl Workbench {
         observed_message_version: i64,
     ) -> Result<Conversation, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.mark_conversation_read(&conversation_id, observed_message_version)?)
-        })?
+        let result = run(Lane::Mutation, move |_| {
+            inner.mark_conversation_read(&conversation_id, observed_message_version)
+        })
         .await?;
         Ok(result.into())
     }
@@ -642,38 +625,26 @@ impl Workbench {
         request: InlineDiscussionDraftRequest,
     ) -> Result<Draft, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.start_inline_discussion_draft(
+        let result = run(Lane::Mutation, move |_| {
+            inner.start_inline_discussion_draft(
                 &request.specification_id,
                 &request.draft_id,
                 &request.relative_path,
                 &request.expected_revision,
                 peer_spec_core::anchors::Utf16Range::new(request.start_utf16, request.end_utf16),
                 request.kind.into(),
-            )?)
-        })?
+            )
+        })
         .await?;
         Ok(result.into())
-    }
-    pub async fn read_conversation_anchor(
-        &self,
-        conversation_id: String,
-        current_path: Option<String>,
-    ) -> Result<Option<DiscussionAnchor>, WorkbenchError> {
-        let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.read_conversation_anchor(&conversation_id, current_path.as_deref())?)
-        })?
-        .await?;
-        Ok(result.map(Into::into))
     }
     pub async fn reattach_discussion(
         &self,
         request: ReattachDiscussionRequest,
     ) -> Result<DiscussionAnchor, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.reattach_discussion(
+        let result = run(Lane::Mutation, move |_| {
+            inner.reattach_discussion(
                 &request.conversation_id,
                 &request.request_id,
                 peer_spec_core::discussions::ReattachmentRequest {
@@ -686,21 +657,9 @@ impl Workbench {
                     ),
                     kind: request.kind.into(),
                 },
-            )?)
-        })?
+            )
+        })
         .await?;
         Ok(result.into())
-    }
-    pub async fn list_reattachments(
-        &self,
-        conversation_id: String,
-        after_version: i64,
-    ) -> Result<Vec<DiscussionReattachment>, WorkbenchError> {
-        let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.list_reattachments(&conversation_id, after_version)?)
-        })?
-        .await?;
-        Ok(result.into_iter().map(Into::into).collect())
     }
 }

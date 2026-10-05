@@ -1,0 +1,63 @@
+//! Interfaces select error presentation by code (REQ-047.4); codes must never change.
+use peer_spec_core::{GitFailureKind, StoreRefusal, WorkbenchError};
+
+#[test]
+fn every_error_variant_has_its_stable_code() {
+    let text = || String::from("detail");
+    let cases = [
+        (WorkbenchError::InvalidInput(text()), "invalid_input"),
+        (WorkbenchError::Unavailable(text()), "unavailable"),
+        (WorkbenchError::Conflict(text()), "conflict"),
+        (WorkbenchError::Limit(text()), "limit"),
+        (WorkbenchError::Storage(text()), "storage"),
+        (WorkbenchError::Io(text()), "io"),
+        (WorkbenchError::InvalidEncoding(text()), "invalid_encoding"),
+        (
+            WorkbenchError::RecoveryRequired(text()),
+            "recovery_required",
+        ),
+        (WorkbenchError::NotFound(text()), "not_found"),
+        (
+            WorkbenchError::StoreRefused(StoreRefusal::NeedsFreshStart { path: text() }),
+            "store_refused",
+        ),
+        (WorkbenchError::NotAdmitted(text()), "not_admitted"),
+        (WorkbenchError::Cancelled(text()), "cancelled"),
+        (WorkbenchError::OutcomeUnknown(text()), "outcome_unknown"),
+        (
+            WorkbenchError::ModeChangePending(text()),
+            "mode_change_pending",
+        ),
+        (WorkbenchError::AgentCapacity(text()), "agent_capacity"),
+    ];
+    for (error, code) in cases {
+        assert_eq!(error.code(), code, "{error:?}");
+    }
+    let git = [
+        (GitFailureKind::Network, "git_network"),
+        (GitFailureKind::Authentication, "git_authentication"),
+        (GitFailureKind::Conflict, "git_conflict"),
+        (GitFailureKind::Interrupted, "git_interrupted"),
+        (GitFailureKind::Other, "git_failed"),
+    ];
+    for (kind, code) in git {
+        let error = WorkbenchError::GitFailed {
+            kind,
+            detail: text(),
+        };
+        assert_eq!(error.code(), code);
+        assert_eq!(kind.code(), code);
+    }
+}
+
+#[test]
+fn the_code_does_not_depend_on_the_message() {
+    assert_eq!(
+        WorkbenchError::Conflict("Git refused the operation.".into()).code(),
+        WorkbenchError::Conflict(String::new()).code()
+    );
+    assert_eq!(
+        WorkbenchError::Unavailable("The operation was cancelled.".into()).code(),
+        "unavailable"
+    );
+}

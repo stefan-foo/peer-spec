@@ -11,7 +11,16 @@
 //! - the [`ReadPool`] lends one of two read-only WAL connections per query and is never held
 //!   across file-system work;
 //! - the [`CatalogView`] publishes immutable catalog snapshots that readers clone without waiting;
-//! - the [`ObjectStore`] (content-addressed files) is shared without any of these locks.
+//! - the [`ObjectStore`] (content-addressed files) is shared without any of these locks;
+//! - the [`OperationRegistry`] maps running operations and scans to their cancellation tokens.
+//!
+//! Poisoned locks (a panic while one was held; lanes contain such panics, design §3.2): the writer
+//! rolls back any open transaction and continues with the same connection, and the in-memory
+//! records beside it are revalidated by the next command's checks. The read pool and catalog
+//! recover with `into_inner`, because their contents cannot be left half-changed.
+//!
+//! Every writer section is timed into a hold-time histogram (REQ-072.4); see
+//! `Workbench::writer_hold_times`.
 //!
 //! Lock order: writer, then the catalog write lock (taken only inside
 //! [`WriterSection::publish_catalog`]). No path holds a read connection or the catalog lock while
@@ -21,12 +30,15 @@
 //! Slow commands follow prepare → commit: inputs are gathered through the read pool or the
 //! published catalog, slow work runs with no lock, and a short `BEGIN IMMEDIATE` transaction on the
 //! writer revalidates generations, revisions and identities before it commits.
-use crate::{CatalogSnapshot, WorkbenchError, conversations, creation, storage};
+use crate::instrumentation::{Histogram, HistogramSnapshot};
+use crate::operations::OperationRegistry;
+use crate::{CatalogSnapshot, Workbench, WorkbenchError, conversations, creation, storage};
 use rusqlite::Connection;
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock};
+use std::time::Instant;
 
 /// Number of read-only connections lent to interactive queries (design §3.1).
 const READ_CONNECTIONS: usize = 2;
@@ -41,6 +53,8 @@ pub(crate) struct CoreState {
     reads: ReadPool,
     catalog: CatalogView,
     objects: Arc<storage::ObjectStore>,
+    operations: OperationRegistry,
+    writer_hold: Histogram,
     directory: PathBuf,
 }
 
@@ -62,6 +76,7 @@ pub(crate) struct WriterState {
 pub(crate) struct WriterSection<'a> {
     guard: MutexGuard<'a, WriterState>,
     core: &'a CoreState,
+    entered: Instant,
 }
 
 /// A catalog snapshot with the publication generation that produced it.
@@ -140,19 +155,46 @@ impl CoreState {
                 checkouts: CheckoutReservations::default(),
             }),
             objects,
+            operations: OperationRegistry::new(),
+            writer_hold: Histogram::new(),
             directory,
         })
     }
 
-    /// Enters the writer for one short section. A poisoned writer is reported as requiring a
-    /// restart, as before the split; T2.2 adds rollback-based recovery.
+    /// Enters the writer for one short section.
+    ///
+    /// A writer poisoned by a panic in an earlier section is recovered: a transaction that the
+    /// panic left open is rolled back, so nothing of that section commits, and the same connection
+    /// continues. Only a failed rollback reports [`WorkbenchError::RecoveryRequired`].
     pub(crate) fn writer(&self) -> Result<WriterSection<'_>, WorkbenchError> {
-        let guard = self.writer.lock().map_err(|_| {
-            WorkbenchError::RecoveryRequired(
-                "An interrupted core operation requires restarting the workbench.".into(),
-            )
-        })?;
-        Ok(WriterSection { guard, core: self })
+        let guard = match self.writer.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                let guard = poisoned.into_inner();
+                if !guard.store.connection.is_autocommit() {
+                    guard
+                        .store
+                        .connection
+                        .execute_batch("ROLLBACK")
+                        .map_err(|error| {
+                            WorkbenchError::RecoveryRequired(format!(
+                                "An interrupted core operation left local data in an open transaction that could not be rolled back. Restart the workbench. {error}"
+                            ))
+                        })?;
+                }
+                self.writer.clear_poison();
+                guard
+            }
+        };
+        Ok(WriterSection {
+            guard,
+            core: self,
+            entered: Instant::now(),
+        })
+    }
+
+    pub(crate) fn operations(&self) -> &OperationRegistry {
+        &self.operations
     }
 
     /// Borrows a read-only connection for one query.
@@ -274,6 +316,12 @@ impl<'a> WriterSection<'a> {
     }
 }
 
+impl Drop for WriterSection<'_> {
+    fn drop(&mut self) {
+        self.core.writer_hold.record(self.entered.elapsed());
+    }
+}
+
 impl Deref for WriterSection<'_> {
     type Target = WriterState;
     fn deref(&self) -> &WriterState {
@@ -321,7 +369,8 @@ impl ReadPool {
     /// Waits for an idle connection. Connections are lent for one query at a time, so the wait is
     /// bounded by the slowest concurrent query.
     fn connection(&self) -> Result<ReadConnection<'_>, WorkbenchError> {
-        let mut idle = self.idle.lock().map_err(|_| unavailable_reads())?;
+        // A poisoned pool still holds valid idle connections.
+        let mut idle = crate::execution::recover_lock(&self.idle);
         loop {
             if let Some(connection) = idle.pop() {
                 return Ok(ReadConnection {
@@ -329,7 +378,10 @@ impl ReadPool {
                     connection: Some(connection),
                 });
             }
-            idle = self.returned.wait(idle).map_err(|_| unavailable_reads())?;
+            idle = self
+                .returned
+                .wait(idle)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
         }
     }
 
@@ -339,12 +391,6 @@ impl ReadPool {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clear();
     }
-}
-
-fn unavailable_reads() -> WorkbenchError {
-    WorkbenchError::RecoveryRequired(
-        "The workbench read connections are unavailable. Restart the workbench.".into(),
-    )
 }
 
 impl Deref for ReadConnection<'_> {
@@ -414,6 +460,18 @@ impl Drop for CheckoutReservation<'_> {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .checkouts
             .remove(&self.root);
+    }
+}
+
+impl Workbench {
+    /// How long writer sections held the SQLite writer since open or the last reset (REQ-072.4).
+    pub fn writer_hold_times(&self) -> HistogramSnapshot {
+        self.core.writer_hold.snapshot()
+    }
+
+    /// Clears [`Self::writer_hold_times`], to measure from a known point.
+    pub fn reset_writer_hold_times(&self) {
+        self.core.writer_hold.reset();
     }
 }
 

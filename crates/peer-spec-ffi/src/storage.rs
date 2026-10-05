@@ -1,6 +1,6 @@
 //! Native async boundary for Rust-owned storage measurement and explicit cleanup.
-use crate::{Workbench, WorkbenchError, dispatch};
-use peer_spec_core::{Cancellation, storage_maintenance as core};
+use crate::{Workbench, WorkbenchError};
+use peer_spec_core::{Lane, storage_maintenance as core};
 
 /// Identifies the fixed app-owned storage groups shown in settings.
 #[derive(uniffi::Enum)]
@@ -71,25 +71,31 @@ impl From<core::StorageUsage> for StorageUsage {
 #[uniffi::export]
 impl Workbench {
     /// Reads bounded file sizes on the core worker; dropping the request cancels its scan.
-    pub async fn storage_usage(&self) -> Result<StorageUsage, WorkbenchError> {
+    pub async fn storage_usage(
+        &self,
+        operation_id: String,
+    ) -> Result<StorageUsage, WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |cancellation| {
+        self.run_operation(Lane::External, operation_id, move |cancellation| {
             Ok(inner.storage_usage(&cancellation)?.into())
-        })?
+        })
         .await
     }
 
     /// Explicit cleanup preserves durable records and reports partial filesystem failures.
-    pub async fn clear_temporary_storage(&self) -> Result<StorageCleanupResult, WorkbenchError> {
+    pub async fn clear_temporary_storage(
+        &self,
+        operation_id: String,
+    ) -> Result<StorageCleanupResult, WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |cancellation| {
+        self.run_operation(Lane::External, operation_id, move |cancellation| {
             let result = inner.clear_temporary_storage(&cancellation)?;
             Ok(StorageCleanupResult {
                 removed_bytes: result.removed_bytes,
                 removed_items: result.removed_items,
                 usage: result.usage.into(),
             })
-        })?
+        })
         .await
     }
 }

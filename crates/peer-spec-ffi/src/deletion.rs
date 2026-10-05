@@ -1,6 +1,6 @@
 //! Native deletion commands preview exact scope and retain opaque core concurrency tokens.
-use crate::{Workbench, WorkbenchError, conversations::DiscussionScope, dispatch};
-use peer_spec_core::{Cancellation, conversations as core};
+use crate::{Workbench, WorkbenchError, conversations::DiscussionScope, run};
+use peer_spec_core::{Lane, conversations as core};
 
 /// Live records to remove and immutable provenance that remains after discussion deletion.
 #[derive(uniffi::Record)]
@@ -61,9 +61,9 @@ impl Workbench {
     /// Returns confirmed retirement only; a missing draft is not evidence of deletion.
     pub async fn is_draft_deleted(&self, draft_id: String) -> Result<bool, WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
-            Ok(inner.is_draft_deleted(&draft_id)?)
-        })?
+        run(Lane::Interactive, move |_| {
+            inner.is_draft_deleted(&draft_id)
+        })
         .await
     }
 
@@ -72,9 +72,9 @@ impl Workbench {
         conversation_id: String,
     ) -> Result<DiscussionDeletionPreview, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.preview_discussion_deletion(&conversation_id)?)
-        })?
+        let result = run(Lane::Interactive, move |_| {
+            inner.preview_discussion_deletion(&conversation_id)
+        })
         .await?;
         Ok(result.into())
     }
@@ -84,9 +84,9 @@ impl Workbench {
         expected_revision_token: String,
     ) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
-            Ok(inner.delete_discussion(&conversation_id, &expected_revision_token)?)
-        })?
+        run(Lane::Mutation, move |_| {
+            inner.delete_discussion(&conversation_id, &expected_revision_token)
+        })
         .await
     }
     pub async fn preview_draft_deletion(
@@ -94,9 +94,9 @@ impl Workbench {
         draft_id: String,
     ) -> Result<DraftDeletionPreview, WorkbenchError> {
         let inner = self.inner.clone();
-        let result = dispatch(Cancellation::new(), move |_| {
-            Ok(inner.preview_draft_deletion(&draft_id)?)
-        })?
+        let result = run(Lane::Interactive, move |_| {
+            inner.preview_draft_deletion(&draft_id)
+        })
         .await?;
         Ok(result.into())
     }
@@ -106,9 +106,9 @@ impl Workbench {
         expected_revision_token: String,
     ) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
-            Ok(inner.delete_draft(&draft_id, &expected_revision_token)?)
-        })?
+        run(Lane::Mutation, move |_| {
+            inner.delete_draft(&draft_id, &expected_revision_token)
+        })
         .await
     }
 }

@@ -26,7 +26,7 @@ const MAXIMUM_DEPTH: usize = 128;
 
 /// Finite storage groups; run working files, provider temporary files and unreferenced saved
 /// objects are disposable.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum StorageCategory {
     AgentRuns,
     TemporaryFiles,
@@ -37,7 +37,7 @@ pub enum StorageCategory {
 }
 
 /// Summed file lengths in one group, including the subset eligible for explicit cleanup.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct StorageUsageRow {
     pub category: StorageCategory,
     pub bytes: u64,
@@ -47,7 +47,7 @@ pub struct StorageUsageRow {
 }
 
 /// A point-in-time inventory; new activity may reduce eligibility before cleanup begins.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct StorageUsage {
     pub rows: Vec<StorageUsageRow>,
     pub total_bytes: u64,
@@ -56,7 +56,7 @@ pub struct StorageUsage {
 }
 
 /// Confirmed removed file lengths and an independently refreshed inventory after cleanup.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct StorageCleanupResult {
     pub removed_bytes: u64,
     pub removed_items: u64,
@@ -233,6 +233,10 @@ impl Workbench {
     /// truncates the write-ahead log. Active leases, records and referenced objects remain
     /// protected. No discussion, run record, proposal, setting or worktree is deleted. Missing
     /// files are legitimate after cleanup. A partial IO failure is reported; retry is safe.
+    ///
+    /// Cancellation is checked before each removal and before each database change, so a
+    /// cancelled cleanup returns [`WorkbenchError::Cancelled`] and changes nothing further;
+    /// items removed before the cancellation stay removed.
     pub fn clear_temporary_storage(
         &self,
         cancellation: &Cancellation,
@@ -252,7 +256,9 @@ impl Workbench {
         let (_, candidates) = inventory(core, temporary.is_some(), &sweep, cancellation)?;
         if sweep.allowed {
             // No record refers to a captured asset; its object is swept with other orphans.
-            core.writer()?
+            let state = core.writer()?;
+            cancellation.check()?;
+            state
                 .store
                 .connection
                 .execute("DELETE FROM captured_assets", [])?;
@@ -275,6 +281,7 @@ impl Workbench {
         }
         {
             let state = core.writer()?;
+            cancellation.check()?;
             state.store.reclaim_free_pages()?;
             state.store.checkpoint_wal()?;
         }

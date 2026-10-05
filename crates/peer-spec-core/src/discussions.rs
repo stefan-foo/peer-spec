@@ -34,7 +34,7 @@ CREATE TABLE discussion_reattachments (
 ";
 
 /// Original immutable evidence with an independently verified current attachment.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct DiscussionAnchor {
     pub original: SourceAnchor,
     pub attachment_version: i64,
@@ -42,7 +42,7 @@ pub struct DiscussionAnchor {
 }
 
 /// A current mapping or explicit source unavailability; the original anchor is retained in either case.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub enum DiscussionAttachment {
     Located(AnchorResolution),
     SourceUnavailable(String),

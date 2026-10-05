@@ -19,7 +19,7 @@ const CATALOG_LIMIT: usize = 2_000;
 const MARKER: &str = "#peer-skill=";
 
 /// A selectable provider skill retains its exact path; names need not be unique.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct AgentSkill {
     pub name: String,
     pub description: String,
@@ -31,7 +31,7 @@ pub struct AgentSkill {
 }
 
 /// Metadata discovery reports unavailable packages individually rather than hiding failed work.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct SkillCatalog {
     pub skills: Vec<AgentSkill>,
     pub diagnostics: Vec<String>,

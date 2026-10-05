@@ -1,28 +1,7 @@
-//! Native skill discovery and draft validation share explicit request cancellation with the core.
-use crate::{Workbench, WorkbenchError, dispatch};
-use peer_spec_core::{Cancellation, agent::skills as core};
-use std::sync::Arc;
-
-/// A native owner cancels discovery when its composer closes or its request becomes stale.
-#[derive(uniffi::Object)]
-pub struct OperationCancellation {
-    pub(crate) inner: Cancellation,
-}
-
-#[uniffi::export]
-impl OperationCancellation {
-    #[uniffi::constructor]
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self {
-            inner: Cancellation::new(),
-        })
-    }
-
-    /// Requests cancellation at the next transport or filesystem checkpoint.
-    pub fn cancel(&self) {
-        self.inner.cancel();
-    }
-}
+//! Native skill discovery and draft validation run as cancellable core operations; a native owner
+//! cancels them with `cancel_operation` when its composer closes or its request becomes stale.
+use crate::{Workbench, WorkbenchError};
+use peer_spec_core::{Lane, agent::skills as core};
 
 /// One selectable skill preserves its origin, exact path and core-produced draft mention.
 #[derive(uniffi::Record)]
@@ -67,28 +46,29 @@ impl Workbench {
     /// Discovers local provider metadata without starting a model turn; cancellation owns the child lifetime.
     pub async fn discover_skills(
         &self,
+        operation_id: String,
         specification_id: String,
-        cancellation: Arc<OperationCancellation>,
     ) -> Result<SkillCatalog, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(cancellation.inner.clone(), move |signal| {
-            Ok(inner.discover_skills(&specification_id, &signal)?)
-        })?
-        .await?
-        .into())
+        Ok(self
+            .run_operation(Lane::External, operation_id, move |signal| {
+                inner.discover_skills(&specification_id, &signal)
+            })
+            .await?
+            .into())
     }
 
     /// Rejects changed or unavailable explicit selections before the native composer submits a message.
     pub async fn validate_skill_mentions(
         &self,
+        operation_id: String,
         specification_id: String,
         body: String,
-        cancellation: Arc<OperationCancellation>,
     ) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(cancellation.inner.clone(), move |signal| {
-            Ok(inner.validate_skill_mentions(&specification_id, &body, &signal)?)
-        })?
+        self.run_operation(Lane::External, operation_id, move |signal| {
+            inner.validate_skill_mentions(&specification_id, &body, &signal)
+        })
         .await
     }
 }

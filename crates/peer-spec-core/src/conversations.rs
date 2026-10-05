@@ -78,7 +78,7 @@ CREATE TABLE resolution_events (
 ";
 
 /// A thread belongs either to the entire specification or to retained inline evidence.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum DiscussionScope {
     Global,
     Inline,
@@ -104,7 +104,7 @@ impl rusqlite::types::FromSql for DiscussionScope {
 }
 
 /// A shared persisted composer identity. The revision is a compare-and-set token.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Draft {
     pub composer_preferences: ComposerPreferences,
     pub scope: DiscussionScope,
@@ -117,7 +117,7 @@ pub struct Draft {
 }
 
 /// Stable conversation identity and independent message/resolution concurrency tokens.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Conversation {
     pub scope: DiscussionScope,
     pub read_message_version: i64,
@@ -133,7 +133,7 @@ pub struct Conversation {
 }
 
 /// Observed message and resolution versions authorizing one target in a bulk resolution.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ResolutionTarget {
     pub conversation_id: String,
     pub message_version: i64,
@@ -141,7 +141,7 @@ pub struct ResolutionTarget {
 }
 
 /// One attributed message version. Corrections retain earlier versions unchanged.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Message {
     pub id: String,
     pub conversation_id: String,
@@ -154,7 +154,7 @@ pub struct Message {
 }
 
 /// A committed submission receipt; retries return this same identity after restart.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Submission {
     pub id: String,
     pub draft_id: String,

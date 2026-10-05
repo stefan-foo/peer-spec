@@ -1,9 +1,7 @@
-//! Global refinement settings and a dedicated bounded background executor for isolated draft rewrites.
-use crate::{
-    Dispatcher, Workbench, WorkbenchError, dispatch, dispatch_on, skills::OperationCancellation,
-};
-use peer_spec_core::{Cancellation, agent::refinement as core, preferences::InlineChatDefaults};
-use std::sync::{Arc, OnceLock};
+//! Global refinement settings and isolated draft rewrites. Rewrites run as cancellable core
+//! operations on the external lane, so they never occupy interactive or mutation workers.
+use crate::{Workbench, WorkbenchError, run};
+use peer_spec_core::{Lane, agent::refinement as core, preferences::InlineChatDefaults};
 
 /// Global instructions and optional model setup, independent of every discussion's model selection.
 #[derive(uniffi::Record)]
@@ -17,22 +15,23 @@ impl Workbench {
     /// Settings can discover personal skills without an active discussion or specification.
     pub async fn discover_refinement_skills(
         &self,
+        operation_id: String,
         specification_id: Option<String>,
-        cancellation: Arc<OperationCancellation>,
     ) -> Result<crate::skills::SkillCatalog, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(dispatch(cancellation.inner.clone(), move |signal| {
-            Ok(inner.discover_refinement_skills(specification_id.as_deref(), &signal)?)
-        })?
-        .await?
-        .into())
+        Ok(self
+            .run_operation(Lane::External, operation_id, move |signal| {
+                inner.discover_refinement_skills(specification_id.as_deref(), &signal)
+            })
+            .await?
+            .into())
     }
 
     pub async fn prompt_refinement_settings(
         &self,
     ) -> Result<PromptRefinementSettings, WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
+        run(Lane::Interactive, move |_| {
             let value = inner.prompt_refinement_settings()?;
             Ok(PromptRefinementSettings {
                 instructions: value.instructions,
@@ -43,7 +42,7 @@ impl Workbench {
                         reasoning_effort: model.reasoning_effort,
                     }),
             })
-        })?
+        })
         .await
     }
 
@@ -52,7 +51,7 @@ impl Workbench {
         settings: PromptRefinementSettings,
     ) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
+        run(Lane::Mutation, move |_| {
             inner.save_prompt_refinement_settings(core::PromptRefinementSettings {
                 instructions: settings.instructions,
                 model: settings.model.map(|model| InlineChatDefaults {
@@ -61,28 +60,21 @@ impl Workbench {
                 }),
             })?;
             Ok(())
-        })?
+        })
         .await
     }
 
-    /// The cancellation token belongs to the unsent draft, never its active conversation agent.
+    /// The operation belongs to the unsent draft, never its active conversation agent.
     pub async fn refine_prompt(
         &self,
+        operation_id: String,
         specification_id: String,
         draft: String,
-        cancellation: Arc<OperationCancellation>,
     ) -> Result<String, WorkbenchError> {
-        static BACKGROUND: OnceLock<Result<Dispatcher, String>> = OnceLock::new();
-        let dispatcher = BACKGROUND
-            .get_or_init(Dispatcher::start)
-            .as_ref()
-            .map_err(|message| WorkbenchError::Unavailable {
-                message: format!("Refinement worker unavailable: {message}"),
-            })?;
         let inner = self.inner.clone();
-        dispatch_on(dispatcher, cancellation.inner.clone(), move |signal| {
-            Ok(inner.refine_prompt(&specification_id, &draft, &signal)?)
-        })?
+        self.run_operation(Lane::External, operation_id, move |signal| {
+            inner.refine_prompt(&specification_id, &draft, &signal)
+        })
         .await
     }
 }

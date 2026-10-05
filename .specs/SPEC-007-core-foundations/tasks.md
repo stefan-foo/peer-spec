@@ -102,7 +102,7 @@
 
 ### T2.2 Core execution lanes
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: core-owned interactive (4 threads, 64 queue), mutation (2, 32), external (2, 16) and control (1, never full) lanes. A full lane waits up to 2 s then returns `NotAdmitted` (did not run). Jobs run in `catch_unwind`; a panic returns `RecoveryRequired`, the worker survives and the caller is woken. Poisoned `Store` mutex rolls back and continues; other poisoned locks use `into_inner`. `AgentRuntime::drop` recovers poison and joins workers with a bound. The FFI `Dispatcher` is removed; adapters retry `NotAdmitted` three times (50, 200, 800 ms).
 - Affected areas: new core `service` module, `crates/peer-spec-ffi/src/lib.rs`, `agent.rs` (`AgentRuntime`), Swift call sites through the generated bindings.
@@ -112,7 +112,7 @@
 
 ### T2.3 Operations and cancellation
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: interface-chosen `OperationId` for long commands, `cancel(operation_id)` on the control lane, cancellation checked between steps and before commit. Scan supersession moves into the core with separate keys for background scans and user mutations. Branch switch and worktree deletion cancel scans under the affected checkout root.
 - Affected areas: `service` module, `projects.rs`, `repository.rs`, `storage_maintenance`, FFI.
@@ -142,7 +142,7 @@
 
 ### T2.6 Typed errors and interface DTOs
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: `WorkbenchError` gains `NotAdmitted`, `Cancelled`, `OutcomeUnknown` and a stable `code`; Git errors classified as network, authentication, conflict or interrupted; `UnattachedReason` enum; stale editing revision/version → `Conflict`, `ModeChangePending`, queue limits → `Limit`. DTOs defined once in Rust with `serde`; FFI maps only; absent and null stay distinct; unused FFI exports removed, including `read_captured_asset` (since T2.7 no read creates captured assets).
 - Affected areas: `lib.rs` error type, `repository.rs`, `agent/scheduling`, FFI crate.
@@ -172,7 +172,7 @@
 
 ### T2.9 Lock-hold and queue-wait instrumentation
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: test-build histograms for writer hold time and lane queue wait, exposed to tests.
 - Traceability: REQ-072.4; design §9.
@@ -303,6 +303,7 @@
 - Objective: `prepare_shutdown()` lists running turns, queued and running editing jobs per specification, Git and source operations and unsaved drafts; `stop_all_agents` pauses queues ("Queue paused during shutdown") and joins dispatchers with bounded waits.
 - Affected areas: `lib.rs`, `agent.rs`, `agent/scheduling`.
 - Traceability: REQ-054.5; SCN-183, SCN-248; design §5.3.
+- Also: `stop_agent` and `stop_all_agents` currently join provider workers on the single control-lane thread, so a cancel can wait behind a long stop. Stops must signal and return, with joins bounded outside the control lane.
 - Also: an explicit `close()` releases the data-directory lock deterministically after shutdown preparation, instead of relying on the interface dropping every reference (native drivers currently retry on `InUse` after `closeWorkbench()`).
 - Depends on: T2.3.
 
