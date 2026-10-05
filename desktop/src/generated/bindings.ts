@@ -15,6 +15,8 @@ export type AppInfo = {
 	interface: string,
 	/**  The web engine and its pinned version, for About and diagnostics (D31). */
 	web_engine: WebEngineInfo,
+	/**  The data directory the open workbench uses, shown in Settings. */
+	data_directory: string,
 };
 
 /**  The ordered, filtered and projected catalog of one published generation. */
@@ -344,6 +346,36 @@ export type SpecificationRow = {
 
 /**  How specifications are ordered inside a project and among standalone specifications. */
 export type SpecificationSort = "LastUpdate" | "LastActivity" | "AlphabeticalAscending" | "AlphabeticalDescending";
+
+/**
+ *  Finite storage groups; run working files, provider temporary files and unreferenced saved
+ *  objects are disposable.
+ */
+export type StorageCategory = "AgentRuns" | "TemporaryFiles" | "SavedHistory" | "Database" | "Worktrees" | "Other";
+
+/**  Confirmed removed file lengths and an independently refreshed inventory after cleanup. */
+export type StorageCleanupResult = {
+	removed_bytes: number,
+	removed_items: number,
+	usage: StorageUsage,
+};
+
+/**  A point-in-time inventory; new activity may reduce eligibility before cleanup begins. */
+export type StorageUsage = {
+	rows: StorageUsageRow[],
+	total_bytes: number,
+	reclaimable_bytes: number,
+	temporary_files_busy: boolean,
+};
+
+/**  Summed file lengths in one group, including the subset eligible for explicit cleanup. */
+export type StorageUsageRow = {
+	category: StorageCategory,
+	bytes: number,
+	reclaimable_bytes: number,
+	removable_items: number,
+	retained_items: number,
+};
 
 /**
  *  Why the core refused to open a data directory. Every refusal happens before recovery, scans,
