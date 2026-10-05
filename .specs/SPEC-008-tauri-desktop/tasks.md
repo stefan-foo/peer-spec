@@ -890,7 +890,7 @@
     - recovery badges;
     - tauri-driver end-to-end tests;
     - Linux and macOS.
-  - **Visible on Windows until T1.4/T1.5:** paths show the `\?\` prefix and `.specs\` separators.
+  - **Visible on Windows until T1.4/T1.5:** paths show the `\\?\` prefix and `.specs\` separators.
   - **Styling:** minimal; the native-size refinement pass follows.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
