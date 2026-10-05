@@ -122,7 +122,9 @@ impl Workbench {
     }
 
     /// Starts only Codex metadata discovery for this specification, then verifies selectable packages.
-    /// Cancellation terminates the metadata child and stops bounded filesystem reads.
+    /// Cancellation terminates the metadata child and stops bounded filesystem reads. A
+    /// specification of an untrusted project is refused with `ProjectNotTrusted` before Codex
+    /// starts (D39), as is [`Self::validate_skill_mentions`].
     pub fn discover_skills(
         &self,
         specification_id: &str,
@@ -193,6 +195,8 @@ impl Workbench {
         let specification = crate::specification(&catalog, specification_id)?;
         let (identity, project) = {
             let reads = self.core.reads()?;
+            // Discovery starts Codex in the project, so an untrusted one refuses it first (D39).
+            crate::projects::require_trusted_specification(&reads, specification_id)?;
             (
                 crate::storage::spec_identity(&reads, specification_id)?,
                 RepositoryContext::registered_project(&reads, specification_id)?,
