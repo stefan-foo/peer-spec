@@ -670,3 +670,100 @@ fn watch_roots_name_the_deepest_existing_directory_of_each_root() {
         ]
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// The core-owned file-event source (T1.16), on the real timer and the platform's events
+// ---------------------------------------------------------------------------------------------
+
+/// A project with one open document whose displayed revision is current, and a running source.
+fn watched_project(fixture: &Fixture, app: &Workbench) -> String {
+    let added = app
+        .add_project(&fixture.path("project"), "Project")
+        .unwrap();
+    let specification_id = added.catalog.projects[0].specifications[0].id.clone();
+    let revision = app
+        .document_revision(&specification_id, "README.md")
+        .unwrap();
+    app.set_open_documents(vec![OpenDocument {
+        specification_id: specification_id.clone(),
+        relative_path: "README.md".into(),
+        revision,
+    }])
+    .unwrap();
+    app.start_file_events().unwrap();
+    // The follower thread starts the platform watch asynchronously; there is no readiness signal.
+    std::thread::sleep(Duration::from_millis(700));
+    specification_id
+}
+
+/// Waits until a `DocumentChanged` notice for `specification_id` follows `after`, or `limit`
+/// passes, and returns how long it took.
+fn wait_for_document_changed(
+    app: &Workbench,
+    specification_id: &str,
+    after: u64,
+    limit: Duration,
+) -> Option<Duration> {
+    let started = Instant::now();
+    let mut cursor = after;
+    while let Some(remaining) = limit.checked_sub(started.elapsed()) {
+        for notice in block_on(app.wait_for_changes(cursor, remaining)).unwrap() {
+            cursor = notice.sequence;
+            if matches!(&notice.kind, ChangeKind::DocumentChanged { specification_id: id, .. } if id == specification_id)
+            {
+                return Some(started.elapsed());
+            }
+        }
+    }
+    None
+}
+
+/// A change under a watch root, with no call to `note_file_events`, publishes `DocumentChanged`
+/// after the debounce and well inside the maximum wait.
+#[test]
+fn a_change_under_a_watch_root_publishes_document_changed() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let specification_id = watched_project(&fixture, &app);
+    let start = app.latest_change_sequence();
+
+    fixture.write("project/specs/First/README.md", b"# First, edited\n");
+    let waited = wait_for_document_changed(&app, &specification_id, start, MAX_WAIT)
+        .expect("the platform event reached the watch set within the window");
+    assert!(
+        waited >= DEBOUNCE - ms(100),
+        "the debounce applied: {waited:?}"
+    );
+}
+
+/// SCN-213 through the real source: a writer that never pauses for the debounce still gets its
+/// refresh within the maximum wait (plus scheduling slack), while it is still writing.
+#[test]
+fn a_steady_writer_is_refreshed_within_the_maximum_wait() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let specification_id = watched_project(&fixture, &app);
+    let start = app.latest_change_sequence();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let path = fixture.path("project/specs/First/README.md");
+    let writer = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let mut counter = 0;
+            while !stop.load(Ordering::SeqCst) {
+                counter += 1;
+                std::fs::write(&path, format!("# First, edit {counter}\n")).unwrap();
+                std::thread::sleep(ms(100));
+            }
+        })
+    };
+    let waited = wait_for_document_changed(&app, &specification_id, start, MAX_WAIT + ms(1_500));
+    stop.store(true, Ordering::SeqCst);
+    writer.join().unwrap();
+    let waited = waited.expect("a refresh arrived although events never paused");
+    assert!(
+        waited > DEBOUNCE + ms(200),
+        "the debounce never expired, so this was the maximum wait: {waited:?}"
+    );
+}
