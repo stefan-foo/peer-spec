@@ -117,6 +117,20 @@ pub fn run() {
             commands::specifications::repair_specification,
             commands::specifications::project_specification_selections,
             commands::specifications::save_project_specification_selection,
+            commands::discussions::discussion_summaries,
+            commands::discussions::conversation_snapshot,
+            commands::discussions::message_page,
+            commands::discussions::read_conversation_anchor,
+            commands::discussions::resolve_rendered_selection,
+            commands::discussions::reattach_discussion,
+            commands::discussions::mark_conversation_read,
+            commands::discussions::rename_conversation,
+            commands::discussions::set_conversation_resolved,
+            commands::discussions::resolve_discussions,
+            commands::discussions::correct_message,
+            commands::discussions::export_discussion,
+            commands::discussions::preview_discussion_deletion,
+            commands::discussions::delete_discussion,
         ])
         .register_uri_scheme_protocol(content::RENDERER_SCHEME, content::serve_renderer)
         .register_asynchronous_uri_scheme_protocol(content::ASSET_SCHEME, content::serve_asset)

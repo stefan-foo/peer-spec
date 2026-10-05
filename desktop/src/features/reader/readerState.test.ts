@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ReadingPositions, steppedZoom, zoomLabel, zoomLimits } from "./readerState";
+import { ReadingPositions, steppedZoom, transcriptKey, zoomLabel, zoomLimits } from "./readerState";
 
 describe("steppedZoom", () => {
   it("multiplies and divides by one step and stops at the limits", () => {
@@ -32,5 +32,13 @@ describe("ReadingPositions", () => {
     expect(positions.get(design, "read")).toEqual({ x: 0, y: 420 });
     expect(positions.get(design, "source")).toEqual({ x: 0, y: 12 });
     expect(positions.get({ specificationId: "spec-1", path: "tasks.md" }, "read")).toBeNull();
+  });
+
+  it("keeps a discussion's reading position apart from every document's", () => {
+    const positions = new ReadingPositions();
+    positions.set(transcriptKey("c1"), "read", { x: 0, y: 90 });
+    expect(positions.get(transcriptKey("c1"), "read")).toEqual({ x: 0, y: 90 });
+    expect(positions.get(transcriptKey("c2"), "read")).toBeNull();
+    expect(positions.get({ specificationId: "c1", path: "design.md" }, "read")).toBeNull();
   });
 });

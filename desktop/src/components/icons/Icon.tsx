@@ -38,6 +38,18 @@ const glyphs = {
   refresh: "ArrowClockwise", // arrow.clockwise
   // Toolbar
   discussions: "Chats", // bubble.left.and.bubble.right
+  discussion: "Chat", // bubble.left
+  inlineDiscussion: "ChatText", // text.bubble
+  newDiscussion: "NotePencil", // square.and.pencil
+  rename: "PencilSimple", // pencil
+  copy: "Copy", // doc.on.doc
+  delete: "Trash", // trash
+  reopen: "ArrowUUpLeft", // arrow.uturn.backward
+  attached: "Link", // link
+  unattached: "LinkBreak", // link.badge.plus
+  showInDocument: "CrosshairSimple", // text.viewfinder
+  person: "User", // person.fill
+  agent: "Sparkle", // sparkles
   notifications: "Bell", // bell, bell.badge.fill
   activity: "ListBullets", // list.bullet.rectangle
   openExternally: "ArrowSquareOut", // arrow.up.forward.app
