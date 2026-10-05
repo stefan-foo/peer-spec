@@ -486,6 +486,9 @@ impl Workbench {
             run_now_version,
         } = request;
         crate::conversations::deletion::require_live(transaction, conversation_id)?;
+        if action_request.0 == AgentActionIntent::Answer {
+            scheduling::session_controls::require_ask_available(&state.store, conversation_id)?;
+        }
         if let Some(version) = run_now_version {
             scheduling::claim_parallel_dispatch(state, run_id, version)?;
         }
@@ -784,9 +787,9 @@ impl Workbench {
         self.agent_run(run_id)
     }
     /// Stops every agent for shutdown, without waiting (control lane, T4.6): signals the queue
-    /// dispatchers to stop, commits the durable stop flag on every reservation, pauses every queue
-    /// that holds unsettled jobs with "Queue paused during shutdown" (paused, not cancelled; it
-    /// stays paused after restart until Resume, SCN-248) and cancels every local worker's token.
+    /// dispatchers to stop, commits the durable stop flag on every reservation and cancels every
+    /// local worker's token. Retained queue work starts only on explicit application activation;
+    /// existing error holds remain in force.
     /// [`Self::wait_for_agents_to_stop`] or [`Self::close`] then joins them with a bound.
     pub fn stop_all_agents(&self) -> Result<(), WorkbenchError> {
         self.scheduling.stop();
@@ -797,15 +800,6 @@ impl Workbench {
                 .store
                 .connection
                 .execute("UPDATE agent_reservations SET cancel_requested=1", [])?;
-            let paused = state
-                .store
-                .connection
-                .prepare("UPDATE editing_specs SET paused=1,reason='Queue paused during shutdown',revision=revision+1 WHERE EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=editing_specs.specification_id AND j.state IN('Queued','Running','WaitingForReview','RecoveryRequired','NeedsResubmission')) RETURNING specification_id")?
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            for specification_id in paused {
-                scheduling::publish_editing(&state, &specification_id)?;
-            }
         }
         for run in recover_lock(&self.agents.active).values() {
             run.cancellation.cancel();

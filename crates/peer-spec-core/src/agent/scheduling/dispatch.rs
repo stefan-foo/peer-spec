@@ -13,8 +13,8 @@
 //!   the round-robin order of the other specifications.
 //!
 //! The fallback covers changes no commit of this workbench signals. No dispatcher starts when the
-//! workbench opens: activation pauses every queue that holds unsettled work, and such a queue stays
-//! paused until Resume. Reading activity or the queue revision never starts or wakes a dispatcher.
+//! workbench opens. Explicit application activation starts retained eligible queues; error holds
+//! remain in force. Reading activity or the queue revision never starts or wakes a dispatcher.
 use super::*;
 use std::time::Duration;
 
@@ -288,6 +288,21 @@ impl Drop for SchedulingRuntime {
     }
 }
 impl Workbench {
+    /// Starts retained queues after application setup, including queued submissions from earlier launches.
+    /// Error holds remain durable. Dispatch rechecks ownership, source safety and uncertain provider outcomes.
+    /// Repeated calls reuse each specification's owned lifetime and never replay a completed admission.
+    pub fn start_editing_queues(&self) -> Result<(), WorkbenchError> {
+        let ids = {
+            let state = self.writer()?;
+            state.store.connection.prepare(
+                "SELECT e.specification_id FROM editing_specs e WHERE EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=e.specification_id AND (j.session_stop_until IS NOT NULL OR j.state IN('Queued','Running','WaitingForReview','NeedsResubmission','RecoveryRequired','Failed','Rejected','NeedsClarification'))) AND NOT EXISTS(SELECT 1 FROM specifications s JOIN projects p ON p.id=s.project_id WHERE s.id=e.specification_id AND p.opened=0)",
+            )?.query_map([], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?
+        };
+        for id in ids {
+            self.wake_editing_queue(&id)?;
+        }
+        Ok(())
+    }
     /// Starts the dispatcher of `id`, or wakes the running one. Called only by commands that
     /// authorize dispatch (admission and resume).
     pub(in crate::agent) fn wake_editing_queue(&self, id: &str) -> Result<(), WorkbenchError> {
@@ -354,6 +369,25 @@ impl Workbench {
         Ok(())
     }
 
+    /// Bounds the next wait by an explicit session-stop deadline; normal queue waits remain event driven.
+    /// An expired stop whose provider still owns the run is rechecked until cancellation is confirmed.
+    fn next_dispatch_wait(&self, specification_id: &str) -> Result<Duration, WorkbenchError> {
+        let reads = self.core.reads()?;
+        let remaining: Option<f64> = reads.query_row(
+            "SELECT MIN((session_stop_until-julianday('now'))*86400.0) FROM editing_jobs WHERE specification_id=?1 AND session_stop_until IS NOT NULL",
+            [specification_id], |row| row.get(0),
+        )?;
+        match remaining {
+            None => Ok(FALLBACK_RECHECK),
+            Some(seconds) if seconds.is_finite() => {
+                Ok(Duration::from_secs_f64(seconds.max(0.1)).min(FALLBACK_RECHECK))
+            }
+            Some(_) => Err(WorkbenchError::RecoveryRequired(
+                "The stored session-stop deadline is invalid.".into(),
+            )),
+        }
+    }
+
     /// The dispatcher thread's loop: one pass per raise (or fallback interval) while the head
     /// waits, exit when the queue is idle, and pause the queue after a failed dispatch.
     fn run_dispatcher(&self, spec: &str, stop: &Cancellation, signal: &Arc<QueueSignal>) {
@@ -375,7 +409,13 @@ impl Workbench {
         while !stop.is_cancelled() {
             signal.begin_pass();
             match self.dispatch_editing_head(spec) {
-                Ok(true) => signal.wait(FALLBACK_RECHECK),
+                Ok(true) => match self.next_dispatch_wait(spec) {
+                    Ok(wait) => signal.wait(wait),
+                    Err(error) => {
+                        self.pause_after_failed_dispatch(spec, &error);
+                        return;
+                    }
+                },
                 Ok(false) => {
                     if signal.exit_unless_raised() {
                         return;
@@ -511,6 +551,11 @@ impl Workbench {
 fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, WorkbenchError> {
     generation(state, id)?;
     persistence::recover_published(state)?;
+    let stopping = session_controls::settle_stops(state, id)?;
+    let cancelled_owner_pending = release_cancelled_pause(state, id)?;
+    if stopping || cancelled_owner_pending {
+        return Ok(HeadClaim::Wait);
+    }
     settle_mode_transition(&state.store, id)?;
     let mut view = activity(state, id, false)?;
     if view.paused {
@@ -550,7 +595,9 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
             if job.run.status.is_active() {
                 return Ok(HeadClaim::Wait);
             }
-            if super::ownership::RunLease::acquire(&state.store.directory, &job.job_id)?.is_none() {
+            if super::ownership::RunLease::acquire(&state.store.directory, &job.run.run_id)?
+                .is_none()
+            {
                 return Ok(HeadClaim::Wait);
             }
             let settled = settlement(state, job)?;
@@ -570,13 +617,18 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
                 EditingJobState::Applied
                     | EditingJobState::AlreadySatisfied
                     | EditingJobState::NoChanges
+                    | EditingJobState::Cancelled
             ) {
                 let receipt = source_receipt(state, job, settled)?;
                 tx.execute(
                     "INSERT OR REPLACE INTO editing_worker_receipts(job_id,receipt) VALUES(?1,?2)",
                     params![job.job_id, serde_json::to_string(&receipt)?],
                 )?;
-                pause_queue(&tx, id, &format!("Predecessor needs attention: {:?}", settled))?;
+                pause_queue(
+                    &tx,
+                    id,
+                    &format!("Predecessor needs attention: {:?}", settled),
+                )?;
                 tx.commit()?;
                 settle_mode_transition(&state.store, id)?;
                 return Ok(HeadClaim::Idle);
@@ -595,7 +647,6 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
             j.state,
             EditingJobState::Failed
                 | EditingJobState::Rejected
-                | EditingJobState::Cancelled
                 | EditingJobState::RecoveryRequired
                 | EditingJobState::NeedsClarification
         )
@@ -616,7 +667,11 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
     };
     if job.mode != view.effective_mode {
         tx.execute("UPDATE editing_jobs SET state='NeedsResubmission',version=version+1 WHERE id=?1 AND state!='NeedsResubmission'",[&job.job_id])?;
-        pause_queue(&tx, id, "Waiting request needs explicit resubmission for this editing mode")?;
+        pause_queue(
+            &tx,
+            id,
+            "Waiting request needs explicit resubmission for this editing mode",
+        )?;
         tx.commit()?;
         return Ok(HeadClaim::Idle);
     }
@@ -641,7 +696,7 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
         return Ok(HeadClaim::Wait);
     }
     // Round-robin eligible specification heads; blocked review/recovery heads do not take turns.
-    let first: Option<String> = tx.query_row("SELECT e.specification_id FROM editing_specs e WHERE e.paused=0 AND EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=e.specification_id AND j.state IN('Queued','NeedsResubmission') AND j.mode=e.effective_mode AND (j.requires_job_id IS NULL OR EXISTS(SELECT 1 FROM editing_jobs p WHERE p.id=j.requires_job_id AND p.state IN('Applied','AlreadySatisfied')))) AND NOT EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=e.specification_id AND j.mode!='ParallelSessions' AND j.state IN('Running','WaitingForReview','RecoveryRequired','Failed','Cancelled','Rejected','NeedsClarification')) AND NOT EXISTS(SELECT 1 FROM source_reservations s WHERE s.specification_id=e.specification_id) AND NOT EXISTS(SELECT 1 FROM agent_reservations a JOIN agent_admissions i ON i.run_id=a.run_id WHERE a.specification_id=e.specification_id AND json_extract(i.input,'$.manifest.action.intent')='RequestEdit') AND NOT EXISTS(SELECT 1 FROM specifications s JOIN projects p ON p.id=s.project_id WHERE s.id=e.specification_id AND p.opened=0) ORDER BY e.last_dispatch_order,e.specification_id LIMIT 1",[],|r|r.get(0)).optional()?;
+    let first: Option<String> = tx.query_row("SELECT e.specification_id FROM editing_specs e WHERE e.paused=0 AND EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=e.specification_id AND j.state IN('Queued','NeedsResubmission') AND j.mode=e.effective_mode AND (j.requires_job_id IS NULL OR EXISTS(SELECT 1 FROM editing_jobs p WHERE p.id=j.requires_job_id AND p.state IN('Applied','AlreadySatisfied')))) AND NOT EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=e.specification_id AND j.mode!='ParallelSessions' AND j.state IN('Running','WaitingForReview','RecoveryRequired','Failed','Rejected','NeedsClarification')) AND NOT EXISTS(SELECT 1 FROM source_reservations s WHERE s.specification_id=e.specification_id) AND NOT EXISTS(SELECT 1 FROM agent_reservations a JOIN agent_admissions i ON i.run_id=a.run_id WHERE a.specification_id=e.specification_id AND json_extract(i.input,'$.manifest.action.intent')='RequestEdit') AND NOT EXISTS(SELECT 1 FROM specifications s JOIN projects p ON p.id=s.project_id WHERE s.id=e.specification_id AND p.opened=0) ORDER BY e.last_dispatch_order,e.specification_id LIMIT 1",[],|r|r.get(0)).optional()?;
     if first.as_deref().is_some_and(|first| first != id) {
         tx.commit()?;
         return Ok(HeadClaim::Wait);
@@ -665,4 +720,43 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
     bump_revision(&tx, id)?;
     tx.commit()?;
     Ok(HeadClaim::Dispatch(Box::new((job.clone(), frozen))))
+}
+
+/// Repairs only legacy automatic cancellation pauses; other intervention holds stay intact.
+/// Confirmed provider termination and released ownership precede any automatic dispatch.
+fn release_cancelled_pause(state: &WriterSection<'_>, spec: &str) -> Result<bool, WorkbenchError> {
+    let tx = state.store.connection.unchecked_transaction()?;
+    let paused_for_cancellation: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM editing_specs WHERE specification_id=?1 AND paused=1 AND reason IN('Predecessor needs attention: Cancelled','Predecessor needs attention') AND EXISTS(SELECT 1 FROM editing_jobs WHERE specification_id=?1 AND mode!='ParallelSessions' AND state='Cancelled') AND NOT EXISTS(SELECT 1 FROM editing_jobs WHERE specification_id=?1 AND mode!='ParallelSessions' AND state IN('Running','WaitingForReview','Failed','Rejected','RecoveryRequired','NeedsClarification')))",
+        [spec], |r| r.get(0),
+    )?;
+    if !paused_for_cancellation {
+        return Ok(false);
+    }
+    let source_busy: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM source_reservations WHERE specification_id=?1)",
+        [spec],
+        |r| r.get(0),
+    )?;
+    if source_busy {
+        return Ok(false);
+    }
+
+    let ids: Vec<String> = tx.prepare("SELECT COALESCE(reconciliation_run_id,id) FROM editing_jobs WHERE specification_id=?1 AND mode!='ParallelSessions' AND state='Cancelled'")?
+        .query_map([spec], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    let mut leases = Vec::new();
+    for id in ids {
+        let run = persistence::load(&tx, &id)?.ok_or_else(stale)?;
+        if run.status != AgentRunStatus::Stopped {
+            return Err(stale());
+        }
+        let Some(lease) = ownership::RunLease::acquire(&state.store.directory, &id)? else {
+            return Ok(true);
+        };
+        leases.push(lease);
+    }
+    tx.execute("UPDATE editing_specs SET paused=0,reason=NULL,revision=revision+1 WHERE specification_id=?1", [spec])?;
+    tx.commit()?;
+    publish_editing(state, spec)?;
+    Ok(false)
 }

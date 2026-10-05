@@ -912,7 +912,7 @@ struct ConversationSessionDriver {
                 _ = try await workbench.selectEditingMode(specificationId: specification.id, mode: .singleWorker, revision: snapshot.revision)
                 await session.editingActivity.refresh()
                 guard let snapshot = session.editingActivity.snapshot else { fatalError("Missing current worker activity") }
-                _ = try await workbench.pauseEditingQueue(specificationId: specification.id, revision: snapshot.revision)
+                try await holdEditingQueue(workbench: workbench, root: root, specificationID: specification.id, revision: snapshot.revision)
                 await session.editingActivity.refresh()
                 guard let conversation = session.conversation, let trigger = session.messages.first else { fatalError("Missing personal-run origin") }
                 let personalRunID = UUID().uuidString
@@ -968,7 +968,6 @@ struct ConversationSessionDriver {
                 }
                 let instruction = session.body
                 session.activateComposerAction()
-                session.composerMode = .discuss
                 try await waitUntil { !session.isPosting && !session.isAdmittingAgentAction && !session.hasPendingAgentAction }
                 await session.editingActivity.refresh()
                 await session.refreshComposerState()
@@ -981,7 +980,8 @@ struct ConversationSessionDriver {
                 guard session.steering == nil else { fatalError("Direct worker Send steered the unrelated personal Ask") }
                 let retainedPersonal = try await workbench.agentRun(runId: personalRunID)
                 guard retainedPersonal.status == .running else { fatalError("Direct worker Send changed the live personal fixture: \(retainedPersonal.status) / \(retainedPersonal.error ?? "no diagnostic")") }
-                guard session.hasComposerActiveRun else { fatalError("Selecting Ask must expose Stop for its active personal turn") }
+                session.composerMode = .discuss
+                guard session.composerMode == .discuss, !session.showsAskModeWarning, session.hasComposerActiveRun else { fatalError("Worker Ask must retain its independent personal Stop") }
                 session.composerMode = .proposeChanges
                 guard !session.hasComposerActiveRun, !session.showsResumeAction, !session.canSubmitComposerMessage else { fatalError("An empty worker composer must remain disabled after acknowledgement") }
                 session.activateComposerAction()
@@ -996,16 +996,18 @@ struct ConversationSessionDriver {
                 session.composerMode = .discuss
                 session.body = "Another immediate Ask"
                 try await waitUntil { !session.agent.hasActiveRun }
-                guard session.canSubmitComposerMessage, !session.hasComposerActiveRun,
+                guard session.composerMode == .discuss, !session.showsAskModeWarning, session.canSubmitComposerMessage, !session.hasComposerActiveRun,
                       session.editingActivity.queuePosition(conversationID: conversation.id) == 1 else {
-                    fatalError("A newer queued edit must not starve personal Ask completion or its next Send")
+                    fatalError("Worker queued work must preserve independent personal Ask completion and Send")
                 }
+                session.showsAskModeWarning = false
                 try await waitUntil { sendButton()?.value(forKey: "accessibilityEnabled") as? Bool == true }
                 await session.agent.load(conversationID: conversation.id)
             }
             guard await session.prepareToClose() else { fatalError("Agent send fixture must flush its retained draft") }
         }
         try await checkQueuedSessionComposer(workbench: workbench, changes: changes, root: root, window: window, providerModel: providerModel)
+        try await checkSessionQueueControls(workbench: workbench, root: root, window: window, providerModel: providerModel)
         if retainUIFixture {
             let workspace = ConversationWorkspace(workbench: workbench, changes: changes)
             await workspace.agentSettings.loadConfiguration()
@@ -1021,7 +1023,7 @@ struct ConversationSessionDriver {
             _ = try await workbench.selectEditingMode(specificationId: spec.id, mode: .sequentialSessions, revision: initial.revision)
             await activity.refresh()
             guard let selected = activity.snapshot else { fatalError("Missing inline UI mode") }
-            _ = try await workbench.pauseEditingQueue(specificationId: spec.id, revision: selected.revision)
+            try await holdEditingQueue(workbench: workbench, root: root, specificationID: spec.id, revision: selected.revision)
             await activity.refresh()
             let source = try await workbench.readDocument(operationId: UUID().uuidString, specificationId: spec.id, relativePath: "README.md")
             var ids: [String] = []
@@ -1139,7 +1141,142 @@ struct ConversationSessionDriver {
         print("NATIVE_AGENT_SEND_MODES=PASS ONE_STEP_WORKER_SUBMIT=PASS WORKER_OVERRIDE_RESOLVED_BY_CORE=PASS NO_IMPLICIT_DELEGATION=PASS PENDING_EDIT_BLOCK=PASS PERSONAL_ASK_PRESERVED=PASS")
     }
 
-    /// Queued inputs share one chat position in both ordered modes; Ask and save failures retain independent intent.
+    /// Holds disposable work with an intervention reason; the product exposes no manual Pause command.
+    @MainActor
+    private static func holdEditingQueue(workbench: Workbench, root: URL, specificationID: String, revision: Int64) async throws {
+        try runSQLite(database: root.appendingPathComponent("state/workbench.sqlite").path, statement:
+            "UPDATE editing_specs SET paused=1,reason='Test requires manual intervention',revision=revision+1 WHERE specification_id='\(specificationID)' AND revision=\(revision);")
+        let held = try await workbench.editingActivity(specificationId: specificationID)
+        guard held.paused, held.reason == "Test requires manual intervention", held.revision == revision + 1 else {
+            fatalError("Disposable queue intervention hold was not retained")
+        }
+    }
+
+    /// Checks originating-session Ask warnings and Stop/Continue through the mounted production composer.
+    /// Synthetic owned turns exercise cancellation receipts and real deadlines without starting a provider.
+    @MainActor
+    private static func checkSessionQueueControls(workbench: Workbench, root: URL, window: NSWindow, providerModel: AgentModel) async throws {
+        func elements(_ node: NSObject, depth: Int = 0) -> [NSObject] {
+            guard depth < 35 else { return [] }
+            let children = node.responds(to: NSSelectorFromString("accessibilityChildren"))
+                ? node.value(forKey: "accessibilityChildren") as? [NSObject] ?? [] : []
+            return [node] + children.flatMap { elements($0, depth: depth + 1) }
+        }
+        func element(_ identifier: String) -> NSObject? {
+            elements(window).first { $0.responds(to: NSSelectorFromString("accessibilityIdentifier"))
+                && $0.value(forKey: "accessibilityIdentifier") as? String == identifier }
+        }
+        for mode in [EditingMode.sequentialSessions, .singleWorker] {
+            let directory = root.appendingPathComponent("Session controls \(mode.label)")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data("# Session controls\n\nRetained source.\n".utf8).write(to: directory.appendingPathComponent("README.md"))
+            let spec = try await workbench.openSpecification(path: directory.path)
+            var view = try await workbench.editingActivity(specificationId: spec.id)
+            view = try await workbench.selectEditingMode(specificationId: spec.id, mode: mode, revision: view.revision)
+            try await holdEditingQueue(workbench: workbench, root: root, specificationID: spec.id, revision: view.revision)
+            let settings = AgentSettings(workbench: workbench)
+            await settings.loadConfiguration()
+            settings.discover()
+            try await waitUntil { !settings.isDiscovering }
+            let draft = try await workbench.startChatDraft(specificationId: spec.id, draftId: UUID().uuidString)
+            let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: settings)
+            await session.editingActivity.refresh()
+            session.selectModel(providerModel.id)
+            session.selectReasoningEffort(providerModel.defaultReasoningEffort)
+            session.composerMode = .proposeChanges
+            session.body = "Editing instruction"
+            session.activateComposerAction()
+            try await waitUntil { !session.isPosting && session.saved.conversationId != nil && !session.hasPendingAgentAction }
+            guard let conversationID = session.saved.conversationId else { fatalError("Missing session-control origin") }
+            let activity = session.editingActivity
+            session.body = "Retained unsent draft"
+            window.setContentSize(NSSize(width: mode == .singleWorker ? 480 : 900, height: 560))
+            window.contentView = NSHostingView(rootView: AgentComposer(session: session, settings: settings, agent: session.agent, compact: mode == .singleWorker).padding(12))
+            if mode == .sequentialSessions {
+                session.selectComposerMode(.discuss)
+                try await waitUntil { element("composer-send-unavailable") != nil }
+                guard session.composerMode == .discuss, !session.showsAskModeWarning,
+                      session.canSubmitComposerMessage, window.sheets.isEmpty,
+                      activity.queuePosition(conversationID: conversationID) == 1 else { fatalError("Selecting Ask must show its notice without withdrawing work or opening confirmation") }
+                session.selectComposerMode(.proposeChanges)
+                try await waitUntil { element("composer-send-unavailable") == nil }
+                guard activity.queuePosition(conversationID: conversationID) == 1 else { fatalError("Returning to Agent must hide the notice and retain the job") }
+                session.selectComposerMode(.discuss)
+                _ = element("post-comment")?.perform(NSSelectorFromString("accessibilityPerformPress"))
+                try await waitUntil { !window.sheets.isEmpty }
+                guard session.composerMode == .discuss, activity.queuePosition(conversationID: conversationID) == 1 else { fatalError("Ask Send confirmation must precede withdrawal") }
+                let cancel = elements(window.sheets[0]).first { $0.responds(to: NSSelectorFromString("accessibilityLabel")) && $0.value(forKey: "accessibilityLabel") as? String == "Cancel" }
+                guard let cancel else { fatalError("Ask Send warning must provide a native cancel action") }
+                _ = cancel.perform(NSSelectorFromString("accessibilityPerformPress"))
+                try await waitUntil { window.sheets.isEmpty }
+                guard session.body == "Retained unsent draft", session.composerMode == .discuss,
+                      activity.queuePosition(conversationID: conversationID) == 1 else { fatalError("Cancelled Ask Send must preserve selection, queue and draft") }
+                // Configuration fails before any provider turn; confirmation still posts exactly one Ask.
+                let executable = settings.executablePath
+                settings.executablePath = root.appendingPathComponent("no-provider-executable").path
+                let messageCount = session.messages.count
+                session.activateComposerAction()
+                try await waitUntil { !window.sheets.isEmpty }
+                guard let confirm = elements(window.sheets[0]).first(where: { $0.responds(to: NSSelectorFromString("accessibilityLabel")) && $0.value(forKey: "accessibilityLabel") as? String == "Remove job and send" }) else { fatalError("Missing dequeue/send confirmation") }
+                _ = confirm.perform(NSSelectorFromString("accessibilityPerformPress"))
+                try await waitUntil { !session.isDequeuingForAsk && !session.isPosting && session.hasPendingAgentAction && !session.isAdmittingAgentAction }
+                guard activity.queuePosition(conversationID: conversationID) == nil,
+                      session.messages.count == messageCount + 1, session.messages.last?.body == "Retained unsent draft",
+                      session.body.isEmpty else { fatalError("Confirmed Ask must dequeue before posting exactly one message") }
+                session.retirePendingAgentAction()
+                settings.executablePath = executable
+                session.body = "Editing instruction"
+            } else {
+                session.selectComposerMode(.discuss)
+                guard session.composerMode == .discuss, !session.showsAskModeWarning, session.canSubmitComposerMessage,
+                      activity.queuePosition(conversationID: conversationID) == 1 else { fatalError("Single worker must allow Ask without dequeue or warning") }
+            }
+            session.composerMode = .proposeChanges
+            session.activateComposerAction()
+            try await waitUntil { !session.isPosting && !session.hasPendingAgentAction }
+            await activity.refresh()
+            for resume in [true, false] {
+                guard let job = activity.queuedJob(conversationID: conversationID) else { fatalError("Missing stopped-job fixture") }
+                let leases = root.appendingPathComponent("state/agent-leases")
+                try FileManager.default.createDirectory(at: leases, withIntermediateDirectories: true)
+                var descriptor = Darwin.open(leases.appendingPathComponent("\(job.jobId).lock").path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
+                guard descriptor >= 0, lockFixtureDescriptor(descriptor, LOCK_EX | LOCK_NB) == 0 else { fatalError("Fixture must own its synthetic provider") }
+                defer { if descriptor >= 0 { Darwin.close(descriptor) } }
+                let database = root.appendingPathComponent("state/workbench.sqlite").path
+                try runSQLite(database: database, statement: "BEGIN; UPDATE agent_runs SET snapshot=json_set(snapshot,'$.status','Running') WHERE id='\(job.jobId)'; UPDATE editing_jobs SET state='Running',version=version+1 WHERE id='\(job.jobId)'; INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,editing_worker) VALUES('\(job.jobId)','\(conversationID)','\(spec.id)','native-fixture',\(mode == .singleWorker ? 1 : 0)); UPDATE editing_specs SET revision=revision+1 WHERE specification_id='\(spec.id)'; COMMIT;")
+                await activity.refresh()
+                await session.agent.load(conversationID: conversationID)
+                session.body = "Draft survives stopping"
+                if mode == .singleWorker {
+                    session.selectComposerMode(.discuss)
+                    guard !session.hasComposerActiveRun, session.canSubmitComposerMessage, !session.showsAskModeWarning else { fatalError("Ask must not expose the worker's Stop as a personal Stop") }
+                    session.selectComposerMode(.proposeChanges)
+                }
+                try await waitUntil { session.hasComposerActiveRun && element("stop-codex") != nil }
+                _ = element("stop-codex")?.perform(NSSelectorFromString("accessibilityPerformPress"))
+                try await waitUntil { !activity.isSaving && activity.sessionJob(conversationID: conversationID)?.version != job.version + 1 }
+                guard session.hasComposerActiveRun else { fatalError("Unconfirmed foreign cancellation must remain active") }
+                try runSQLite(database: database, statement: "BEGIN; UPDATE agent_runs SET snapshot=json_set(snapshot,'$.status','Stopped') WHERE id='\(job.jobId)'; DELETE FROM agent_reservations WHERE run_id='\(job.jobId)'; UPDATE editing_specs SET revision=revision+1 WHERE specification_id='\(spec.id)'; COMMIT;")
+                Darwin.close(descriptor); descriptor = -1
+                await activity.refresh()
+                session.agent.observeEditingQueue(conversationID: conversationID)
+                try await waitUntil { session.stoppedEditingJob != nil && element("post-comment") != nil }
+                if resume {
+                    _ = element("post-comment")?.perform(NSSelectorFromString("accessibilityPerformPress"))
+                    try await waitUntil { !activity.isSaving && activity.queuedJob(conversationID: conversationID) != nil }
+                    guard activity.queuedJob(conversationID: conversationID)?.jobId != job.jobId else { fatalError("Continue must retain stopped history and create one explicit continuation") }
+                } else {
+                    try await waitUntil { activity.snapshot?.jobs.first(where: { $0.jobId == job.jobId })?.state == .skipped }
+                    guard session.stoppedEditingJob == nil, !session.hasComposerActiveRun else { fatalError("Elapsed stop must remove Continue and Stop") }
+                }
+                guard activity.snapshot?.paused == true, session.body == "Draft survives stopping" else { fatalError("Session controls must preserve explicit queue pause and unsent input") }
+            }
+            guard await session.prepareToClose() else { fatalError("Session control draft must save") }
+        }
+        print("NATIVE_ASK_SELECTION_RETAINS_QUEUE=PASS ASK_NOTICE_AGENT_HIDE=PASS ASK_SEND_DEQUEUE_CANCEL_CONFIRM=PASS SESSION_STOP_BOTH_MODES=PASS SESSION_CONTINUE=PASS FIVE_SECOND_SKIP=PASS STOP_DRAFT_PRESERVED=PASS")
+    }
+
+    /// Queued inputs share one chat position in both ordered modes; Ask requires explicit withdrawal.
     @MainActor
     private static func checkQueuedSessionComposer(workbench: Workbench, changes: WorkbenchChanges, root: URL, window: NSWindow, providerModel: AgentModel) async throws {
         let workspace = ConversationWorkspace(workbench: workbench, changes: changes)
@@ -1157,7 +1294,7 @@ struct ConversationSessionDriver {
             _ = try await workbench.selectEditingMode(specificationId: specification.id, mode: mode, revision: initial.revision)
             await activity.refresh()
             guard let selected = activity.snapshot else { fatalError("Missing selected queue mode") }
-            _ = try await workbench.pauseEditingQueue(specificationId: specification.id, revision: selected.revision)
+            try await holdEditingQueue(workbench: workbench, root: root, specificationID: specification.id, revision: selected.revision)
             await activity.refresh()
             var sessions: [ConversationSession] = []
             for index in 1...2 {
@@ -1237,6 +1374,12 @@ struct ConversationSessionDriver {
             first.composerMode = .discuss
             try await settleComposer(first)
             guard first.canSubmitComposerMessage, first.composerSendUnavailableReason == nil else { fatalError("Ask must remain immediate for a queued chat") }
+            if mode == .sequentialSessions {
+            guard first.composerMode == .discuss, !first.showsAskModeWarning, first.canSubmitComposerMessage, first.composerSendUnavailableReason == first.askModeWarning else { fatalError("Queued Ask selection must retain work and show its pre-send notice") }
+            first.showsAskModeWarning = false
+            } else {
+                guard first.composerMode == .discuss, !first.showsAskModeWarning, first.canSubmitComposerMessage else { fatalError("Single worker Ask must remain immediate") }
+            }
             first.composerMode = .proposeChanges
             try await settleComposer(first)
             guard first.canSubmitComposerMessage, first.composerSendUnavailableReason == nil else { fatalError("A pending switch must allow updates to existing waiting work") }
@@ -1292,7 +1435,7 @@ struct ConversationSessionDriver {
             guard !(await failed.prepareToClose()), failed.body == "Retained local draft" else { fatalError("An unresolved save must preserve input and reject close") }
             for session in [first, second, fresh] { guard await session.prepareToClose() else { fatalError("Queue session must save on close") } }
         }
-        print("NATIVE_CHAT_QUEUE_COALESCING=PASS QUEUE_BADGE_REORDER=PASS QUEUE_BADGE_CANCEL=PASS QUEUED_ASK_IMMEDIATE=PASS PENDING_CHAT_UPDATE=PASS FAILED_SAVE_ASK_SEND=PASS FAST_QUEUE_COMPLETION=PASS")
+        print("NATIVE_CHAT_QUEUE_COALESCING=PASS QUEUE_BADGE_REORDER=PASS QUEUE_BADGE_CANCEL=PASS QUEUED_ASK_WARNING=PASS PENDING_CHAT_UPDATE=PASS FAILED_SAVE_ASK_SEND=PASS FAST_QUEUE_COMPLETION=PASS")
     }
 
     /// New composers inherit the last changed mode even before autosave or after an empty composer closes.
@@ -2591,10 +2734,10 @@ struct ConversationSessionDriver {
     }
 
     @MainActor
-    private static func waitUntil(_ predicate: @MainActor () -> Bool) async throws {
+    private static func waitUntil(file: StaticString = #fileID, line: UInt = #line, _ predicate: @MainActor () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))
         while !predicate() {
-            guard ContinuousClock.now < deadline else { fatalError("native conversation command timed out") }
+            guard ContinuousClock.now < deadline else { fatalError("native conversation command timed out at \(file):\(line)") }
             try await Task.sleep(for: .milliseconds(10))
         }
     }

@@ -41,8 +41,10 @@ fn select_mode(app: &Workbench, specification_id: &str, mode: EditingMode) {
     let activity = app
         .select_editing_mode(specification_id, mode, activity.revision)
         .unwrap();
-    app.pause_editing_queue(specification_id, activity.revision)
-        .unwrap();
+    assert_eq!(app.writer().unwrap().store.connection.execute(
+        "UPDATE editing_specs SET paused=1,reason='Test requires manual intervention',revision=revision+1 WHERE specification_id=?1 AND revision=?2",
+        rusqlite::params![specification_id, activity.revision],
+    ).unwrap(), 1);
 }
 
 #[test]

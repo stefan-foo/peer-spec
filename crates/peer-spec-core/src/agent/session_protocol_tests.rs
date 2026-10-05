@@ -156,6 +156,10 @@ for line in sys.stdin:
 
     std::fs::write(&release_final, []).unwrap();
     wait_for(|| events_sent.exists());
+    wait_for(|| {
+        app.agent_run(&fixture.run_id).unwrap().provisional_text
+            == "Completed before acknowledgement"
+    });
     assert_eq!(
         app.agent_run(&fixture.run_id).unwrap().provisional_text,
         "Completed before acknowledgement"

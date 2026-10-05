@@ -16,6 +16,7 @@ mod commands;
 mod context;
 mod dispatch;
 mod presentation;
+pub(super) mod session_controls;
 mod state;
 mod types;
 pub(super) use context::worker_context;

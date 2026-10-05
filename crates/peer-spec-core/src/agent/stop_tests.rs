@@ -47,7 +47,7 @@ fn configuration(executable: &Path) -> AgentConfiguration {
 }
 
 /// Runs `phase` with a run checkpoint, commits the durable stop 300 ms later and asserts that the
-/// phase failed as cancelled within one second of the commit.
+/// checkpoint observed cancellation within one second of the commit, independently of teardown.
 fn assert_stop_observed(
     fixture: &ProposalFixture,
     phase: &str,
@@ -72,8 +72,17 @@ fn assert_stop_observed(
             .unwrap();
         Instant::now()
     });
+    let token = stop.cancellation().clone();
+    let observer = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while token.check().is_ok() {
+            assert!(Instant::now() < deadline, "stop was never observed");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Instant::now()
+    });
     let error = run(&stop).unwrap_err();
-    let observed = Instant::now();
+    let observed = observer.join().unwrap();
     let requested = requester.join().unwrap();
     assert!(
         matches!(error, WorkbenchError::Cancelled(_)),
