@@ -298,7 +298,7 @@ The user decided these questions on 2026-10-04 (review §5): the structure (SPEC
 | REV-17 | Legal position recorded; auth pass-through; no `--bare` | SPEC-010 E1, REQ-064.3/.5, analysis |
 | REV-18 | Scratch as the working directory; `Edit` rules; `dontAsk` | SPEC-010 analysis, REQ-067.1 |
 | REV-19 | Minimum version, `claude auth status`, resolved-binary identity | SPEC-010 REQ-063.2, REQ-069.1 |
-| REV-20 | Signed artifacts plus a TLS manifest from a pinned origin | SPEC-008 REQ-058.3, design §9.3 |
+| REV-20 | Signed artifacts plus a TLS manifest from a pinned origin | SPEC-013 REQ-058.3 and design (moved from SPEC-008 on 2026-10-06, D40) |
 | REV-21 | Explicit origins, `font-src`, per-engine proof P5 | SPEC-008 REQ-056.1, design §7.3 |
 | REV-22 | `FS_IOC_GETFSUUID` with fallback; subvolume component; proof matrix; read-only refusal | SPEC-008 REQ-048.2, design §4.2 |
 | REV-23 | No-recall opens, re-check at read, per-entry and image presentation | SPEC-008 REQ-048.5, design §4.3, SCN-219–220 |
