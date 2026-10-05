@@ -1,7 +1,7 @@
 //! Application windows and their labels. Capabilities (`capabilities/main.json`) grant commands
 //! by label, so every application window is created here with a label they name: the main window
-//! and detached discussion windows (`discussion-<id>`, T2.7). The content frame (T2.4) is not a
-//! window and is never named.
+//! and detached discussion windows (`discussion-<id>`, T2.7). The content frame
+//! ([`crate::content`]) is not a window and is never named.
 //!
 //! Application windows show the packaged interface only: navigation away from the application
 //! origin is cancelled and pop-up windows are denied, because CEF otherwise allows both.
@@ -29,9 +29,19 @@ pub(crate) fn create_main(app: &App) -> tauri::Result<()> {
         .inner_size(1200.0, 800.0)
         .min_inner_size(720.0, 480.0)
         .on_navigation(move |url| is_application_origin(url, development_server.as_ref()))
-        .on_new_window(|_, _| NewWindowResponse::Deny);
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        // The CEF runtime injects its file drag-and-drop script into every document a custom
+        // protocol serves, subframes included, and adds the script's hash to their CSP. Without
+        // the handler the content frame (crate::content) receives no script but its own.
+        .disable_drag_drop_handler();
     with_application_chrome(builder).build()?;
     Ok(())
+}
+
+/// Whether `label` names an application window (the main window or a detached discussion window,
+/// `discussion-<id>`): the windows that show the content surface and may load its protocols.
+pub(crate) fn is_application_window(label: &str) -> bool {
+    label == MAIN || label.starts_with("discussion-")
 }
 
 /// Windows: no system title bar; the interface draws the toolbar and caption buttons, and the

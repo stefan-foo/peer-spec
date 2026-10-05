@@ -12,6 +12,8 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 5173,
     strictPort: true,
+    // The content frame's envelope keys come from the generated renderer protocol.
+    fs: { allow: [".", "../renderer/protocol.json"] },
   },
   build: {
     target: "es2022",
