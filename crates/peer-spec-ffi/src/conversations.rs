@@ -225,6 +225,8 @@ pub struct Message {
     pub body: String,
     pub html: String,
     pub actor: String,
+    /// The author as a typed value derived from `actor`.
+    pub author: crate::domain_rules::MessageActor,
     pub recorded_at: String,
 }
 impl From<core::Message> for Message {
@@ -237,6 +239,7 @@ impl From<core::Message> for Message {
             body: value.body,
             html: value.html,
             actor: value.actor,
+            author: value.author.into(),
             recorded_at: value.recorded_at,
         }
     }

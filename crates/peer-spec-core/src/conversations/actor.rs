@@ -1,0 +1,82 @@
+//! Message authorship (REQ-047.1; design §6, "Actor identity").
+//!
+//! The store keeps each message's author as a short string: `local-human`, or
+//! `<provider>:<model>` for provider output (today only `codex:<model>`). The native app used to
+//! compare and split those strings itself (`ConversationSession.actorLabel`, the `"local-human"`
+//! and `"codex:"` checks in the transcript and in comment selection). [`Actor`] is the typed form
+//! derived from the same stored value, so no stored format changes and no interface parses it.
+use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
+
+/// The stored author of a local person's messages.
+pub(crate) const LOCAL_HUMAN: &str = "local-human";
+
+/// The provider whose output is attributed as `codex:<model>`.
+const CODEX: &str = "codex";
+
+/// Who authored one message version.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum Actor {
+    /// The person using this app; only these messages can be corrected or acted on.
+    LocalHuman,
+    /// A provider-owned message, attributed to the model that produced it.
+    Provider { provider: String, model: String },
+}
+
+impl Actor {
+    /// Decodes a stored author. A value that is neither `local-human` nor `codex:<model>` is
+    /// reported instead of being shown as an author it is not.
+    pub(crate) fn from_stored(stored: &str) -> Result<Self, String> {
+        if stored == LOCAL_HUMAN {
+            return Ok(Self::LocalHuman);
+        }
+        match stored.split_once(':') {
+            Some((CODEX, model)) if !model.is_empty() => Ok(Self::Provider {
+                provider: CODEX.to_owned(),
+                model: model.to_owned(),
+            }),
+            _ => Err(format!("Unrecognized message author {stored:?}.")),
+        }
+    }
+
+    /// Whether a person wrote the message, which is the precondition of every message action.
+    pub fn is_local_human(&self) -> bool {
+        matches!(self, Self::LocalHuman)
+    }
+}
+
+impl FromSql for Actor {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        Self::from_stored(value.as_str()?).map_err(|message| FromSqlError::Other(message.into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_authors_map_to_typed_actors_and_unknown_values_are_refused() {
+        assert_eq!(Actor::from_stored("local-human"), Ok(Actor::LocalHuman));
+        assert!(Actor::LocalHuman.is_local_human());
+        let provider = Actor::from_stored("codex:gpt-5.1-codex").unwrap();
+        assert_eq!(
+            provider,
+            Actor::Provider {
+                provider: "codex".into(),
+                model: "gpt-5.1-codex".into()
+            }
+        );
+        assert!(!provider.is_local_human());
+        // Only the first colon separates the provider; the model keeps any later ones.
+        assert_eq!(
+            Actor::from_stored("codex:org:model"),
+            Ok(Actor::Provider {
+                provider: "codex".into(),
+                model: "org:model".into()
+            })
+        );
+        for stored in ["", "codex:", "codex", "Local-Human", "other:model"] {
+            assert!(Actor::from_stored(stored).is_err(), "{stored:?}");
+        }
+    }
+}
