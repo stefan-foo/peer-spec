@@ -328,6 +328,32 @@ export type ProjectSort =
 /**  The saved manual order; projects missing from it follow in catalog order. */
 "Manual";
 
+/**
+ *  A checked current-file destination and how an interface may open it. A citation is a locator,
+ *  not proof of an agent's claim. The core never launches anything; interfaces open
+ *  `OpenInEditor` through an editor URL scheme, a shell-free executable or the system default
+ *  application (types whose default action runs code are `RevealOnly`), and only reveal
+ *  `RevealOnly` in the platform file manager (SPEC-008 §7.4, DR-25).
+ */
+export type ReferenceTarget = 
+/**  A text document of an opened specification, shown in the reader at the cited line. */
+({ Specification: {
+	specification_id: string,
+	relative_path: string,
+	revision: string,
+	start_utf8: number,
+	end_utf8: number,
+} }) & { OpenInEditor?: never; RevealOnly?: never } | 
+/**  A repository text file whose cited line exists; safe to hand to a text editor. */
+({ OpenInEditor: {
+	path: string,
+	line: number,
+} }) & { RevealOnly?: never; Specification?: never } | 
+/**  An executable or launcher file; interfaces only reveal it, never open it. */
+({ RevealOnly: {
+	path: string,
+} }) & { OpenInEditor?: never; Specification?: never };
+
 /**  One exact local or remote ref. A checked-out local branch names the worktree already owning it. */
 export type RepositoryBranch = {
 	reference: string,
