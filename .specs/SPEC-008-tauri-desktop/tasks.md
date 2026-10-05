@@ -461,7 +461,14 @@
   - Passive inspection adds `protocol.allow=never`, an empty `credential.helper`, an empty `core.askPass` and `core.sshCommand=false`.
   - Network operations re-add only global and system helpers (G2).
   - The T0.8 result is applied (REQ-055.7 if required).
-- Traceability: REQ-055.1, 055.2, 055.4, 055.7; SCN-171, SCN-227, SCN-228; S-03, X-09, R-13; design §6.
+  - T0.8 findings (P7, `3e2953a`) are binding here. Design §6 is being revised elsewhere and should absorb them:
+    - Driver names are parsed as the first segment for the section and everything up to the last dot for the name, never `split(".")[1]`.
+    - A driver name containing `=` cannot go through `-c`. It is overridden through `GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`, which P7 verified.
+    - Submodules: the overrides are computed from the superproject only. Switch and fetch therefore pass `--no-recurse-submodules`, `-c submodule.recurse=false` and `-c fetch.recurseSubmodules=false`. Without them a submodule's `filter.<n>` drivers and `remote.<n>.uploadpack` run (shown in P7).
+    - Every fetch passes `--upload-pack=git-upload-pack`. The first `remote.<n>.uploadpack` wins and `-c` cannot override it.
+    - `fetch --all` is not used, because it drops `--upload-pack` in its child fetches. The current `repository.rs` uses it.
+    - `protocol.git.allow=never` is always set, because `core.gitProxy` cannot be reset with `-c`.
+    - An empty `credential.helper` also resets `credential.<url>.helper`, so re-adding the global and system helpers is enough.
 - Tests: the hostile fixture leaves no markers on each OS; Git 2.34 is refused with the minimum named; a repository-local helper never runs, while a global helper runs for fetch.
 - Depends on: T0.8, T1.17.
 
