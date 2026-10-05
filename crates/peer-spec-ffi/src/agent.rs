@@ -449,11 +449,6 @@ impl Workbench {
             .await?
             .into())
     }
-    /// Reads active personal/worker reservations without changing provider lifecycle state.
-    pub async fn has_active_agents(&self) -> Result<bool, WorkbenchError> {
-        let inner = self.inner.clone();
-        run(Lane::Interactive, move |_| inner.has_active_agents()).await
-    }
     /// Stops every agent and pauses queues with unsettled work, returning at once; `close` joins
     /// the stopped workers within a bound.
     pub async fn stop_all_agents(&self) -> Result<(), WorkbenchError> {
@@ -558,21 +553,6 @@ impl From<core::AgentSteering> for AgentSteering {
 }
 #[uniffi::export]
 impl Workbench {
-    /// Explicitly captures a posted comment for the still-live turn; equal retries reconcile.
-    pub async fn steer_agent(
-        &self,
-        run_id: String,
-        request_id: String,
-        message_id: String,
-        expected_message_version: i64,
-    ) -> Result<AgentSteering, WorkbenchError> {
-        let inner = self.inner.clone();
-        Ok(run(Lane::Mutation, move |_| {
-            inner.steer_agent(&run_id, &request_id, &message_id, expected_message_version)
-        })
-        .await?
-        .into())
-    }
     pub async fn agent_steering(
         &self,
         request_id: String,

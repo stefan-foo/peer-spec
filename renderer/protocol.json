@@ -3,7 +3,6 @@
     "rejectedMessageFunction": "peerSpecReportRejectedMessage"
   },
   "limits": {
-    "maximumAnchorSlugBytes": 4096,
     "maximumAnchorSlugScalars": 4096,
     "maximumDiagramCharacters": 100000,
     "maximumDiagramScale": 8,
