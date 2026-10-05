@@ -17,6 +17,7 @@ use peer_spec_core::{
     AddProjectResult, CatalogPresentation, CatalogSnapshot, CatalogSort, CatalogVisibility,
     DocumentEntry, DocumentSnapshot, WorkbenchFailure,
 };
+use peer_spec_core::repository::{RepositoryBranchPreview, RepositorySnapshot};
 use specta::Type;
 use specta::Types;
 use specta::datatype::{DataType, Fields, Primitive};
@@ -48,6 +49,8 @@ fn types() -> Types {
         .register::<DocumentSnapshot>()
         .register::<ImageDocument>()
         .register::<FrameMessage>()
+        .register::<RepositorySnapshot>()
+        .register::<RepositoryBranchPreview>()
 }
 
 /// The generated `bindings.ts`.

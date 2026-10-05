@@ -963,7 +963,7 @@
   - **Not built:**
     - drag ordering;
     - specification locations, creation and repair;
-    - repository badges and the branch footer;
+    - ~~repository badges and the branch footer~~ (built by T2.10 on 2026-10-05; see there);
     - recovery badges;
     - tauri-driver end-to-end tests;
     - Linux and macOS.
@@ -1013,6 +1013,13 @@
 ### T2.10 Repository inspection
 
 - [ ] Implemented
+- Status 2026-10-05: built, not yet checked on screen (`desktop/design/swift-reference/projects.md` §4, §7).
+  - **Host:** `repository_snapshot` and `repository_branch_preview` forward to the core's `Workbench` (External lane, cancellable); the core's repository types gained the `specta` derive for the generated bindings. No logic in the host or the interface.
+  - **Interface (`features/repositories/`):** the sidebar footer (checkout name, orange local-changes dot, chevron; `Git…` while reading, `Git unavailable` on failure; hidden outside Git), a worktree badge on project rows (main or linked, tooltip with checkout and root), and a narrow Git dialog with the current checkout, Branches and Worktrees lists with search, the specifications committed at the selected branch, and an explicit Refresh.
+  - **Too-old Git (SCN-227):** the core's `Unavailable` message, which names Git 2.36, shows in the dialog; the footer reads `Git unavailable`. Vitest covers the footer states.
+  - **Refresh:** the snapshot is read on selecting a project, on catalog changes and on the Refresh button. The core publishes no repository change notice, so Git changes made elsewhere appear on refresh (REQ-055.7).
+  - **Disabled until T4.3:** Fetch branches and Switch branch. New worktree, open and delete worktree, and new-branch creation are not shown.
+  - **Not done:** row badges only for projects already read this session; no check on screen; Linux and macOS.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
