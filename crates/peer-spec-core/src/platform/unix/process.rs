@@ -31,6 +31,14 @@ impl ProcessTree {
         &mut self.child
     }
 
+    /// Asks the whole process group to exit with SIGTERM, the graceful step before
+    /// [`Self::kill`]; Git, for example, removes its lock files on SIGTERM. Returns whether a
+    /// request was sent. Callers send it only while the child is unreaped.
+    pub(crate) fn request_exit(&self) -> bool {
+        // SAFETY: as for `kill`; SIGTERM only asks the group's processes to exit.
+        unsafe { libc::kill(-(self.child.id() as i32), libc::SIGTERM) == 0 }
+    }
+
     /// Kills the whole process group with SIGKILL. Does not reap the child.
     pub(crate) fn kill(&self) {
         // SAFETY: spawn made the child's PID its exclusive group ID. A negative PID targets only
