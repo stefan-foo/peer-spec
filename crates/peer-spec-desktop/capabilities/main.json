@@ -5,7 +5,6 @@
   "windows": ["main", "discussion-*"],
   "local": true,
   "permissions": [
-    "core:default",
     "allow-app-info"
   ]
 }
