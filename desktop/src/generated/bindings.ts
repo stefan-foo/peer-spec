@@ -20,6 +20,73 @@ export type AddProjectResult = {
 	catalog: CatalogSnapshot,
 };
 
+/**
+ *  The provider choice an interface made for one turn. `integrations` absent uses the Settings
+ *  switches. On the interface wire `integrations` is required (`null` for absent) and unknown
+ *  fields are refused.
+ */
+export type AgentChoice = {
+	model: ModelRef,
+	reasoning_effort: string,
+	integrations: AgentIntegrations | null,
+};
+
+/**  Explicit personal provider selection, persisted independently of discussion drafts. */
+export type AgentConfiguration = {
+	executable_path: string,
+	/**  The default model; its provider runs turns that do not choose another (D22). */
+	model: ModelRef,
+	reasoning_effort: string,
+	/**  Allows configured direct MCP servers in provider sessions. */
+	mcp_servers_enabled?: boolean,
+	/**  Allows installed Codex plugins and their bundled capabilities in provider sessions. */
+	plugins_enabled?: boolean,
+	/**  Allows the Codex skills catalog and skill invocation in provider sessions. */
+	skills_enabled?: boolean,
+	/**  Opt-in troubleshooting output for newly started provider processes. */
+	debug_diagnostics?: boolean,
+};
+
+/**  Integration switches chosen for one turn. */
+export type AgentIntegrations = {
+	mcp_servers_enabled: boolean,
+	plugins_enabled: boolean,
+	skills_enabled: boolean,
+};
+
+/**
+ *  One supported model of one provider and its exact advertised reasoning choices. Models of
+ *  every registered provider share one selector (SCN-235).
+ */
+export type AgentModel = {
+	provider: ProviderKind,
+	id: string,
+	display_name: string,
+	description: string,
+	reasoning_efforts: string[],
+	default_reasoning_effort: string,
+};
+
+/**  Explicit setup result; absence or verification failure never starts a turn. */
+export type AgentSetup = {
+	executable_path: string,
+	available: boolean,
+	diagnostic: string | null,
+	models: AgentModel[],
+	configuration: AgentConfiguration | null,
+};
+
+/**  A selectable provider skill retains its exact path; names need not be unique. */
+export type AgentSkill = {
+	name: string,
+	description: string,
+	path: string,
+	origin: string,
+	is_project: boolean,
+	/**  Persisted draft text pins the complete package digest without starting a model turn. */
+	mention: string,
+};
+
 /**  A separately returned current attachment; it never replaces original anchor evidence. */
 export type AnchorAttachment = {
 	relative_path: string,
@@ -201,6 +268,47 @@ export type ChosenFolder = {
 	name: string | null,
 };
 
+/**  Durable discussion choices. An absent model uses the saved provider defaults until selected. */
+export type ComposerPreferences = {
+	mode: DiscussionComposerMode,
+	model: InlineChatDefaults | null,
+	/**  None follows app settings; an explicit choice survives changes to those defaults. */
+	automatically_apply_edits?: boolean | null,
+};
+
+/**
+ *  The model and reasoning effort the composer's next submission would use: the discussion's saved
+ *  choice, else (for a Single worker submission) the worker override, else the Settings defaults.
+ */
+export type ComposerSelection = {
+	model: ModelRef,
+	reasoning_effort: string,
+};
+
+/**  The composer of one discussion: its next submission and whether it can be sent. */
+export type ComposerState = {
+	/**  The persisted composer mode, which the question below assumes. */
+	mode: DiscussionComposerMode,
+	/**
+	 *  What the editing mode is called and does: "Agent" in Parallel and Sequential specifications,
+	 *  "Submit work" when the selected mode is Single worker.
+	 */
+	editing_action: EditingAction,
+	/**
+	 *  An Agent submission is queued rather than started: the composer is in Agent mode and the
+	 *  specification's effective mode is Sequential or Single worker.
+	 */
+	next_submission_queued: boolean,
+	/**
+	 *  This discussion's waiting request in the ordered queue, which the next queued submission
+	 *  updates in place without changing its position.
+	 */
+	waiting_job_id: string | null,
+	/**  The choice the next submission would use; absent while no provider is configured. */
+	selection: ComposerSelection | null,
+	send_unavailable: SendUnavailableReason | null,
+};
+
 /**
  *  Shown on an existing agent context that runs under an older policy version than new contexts
  *  get (D20, SCN-258). Starting a new agent context applies the current version.
@@ -274,6 +382,9 @@ export type DiscussionAnchor = {
 
 /**  A current mapping or explicit source unavailability; the original anchor is retained in either case. */
 export type DiscussionAttachment = ({ Located: AnchorResolution }) & { SourceUnavailable?: never } | ({ SourceUnavailable: string }) & { Located?: never };
+
+/**  Behavior for the next explicit submission; restoring this value never starts an agent. */
+export type DiscussionComposerMode = "comment" | "ask" | "agent";
 
 /**
  *  Opaque continuation of a [`DiscussionPage`]. Interfaces store and return it unchanged; it is
@@ -376,6 +487,27 @@ export type DocumentSnapshot = {
 	source_spans: SourceSpan[],
 };
 
+/**  A shared persisted composer identity. The revision is a compare-and-set token. */
+export type Draft = {
+	composer_preferences: ComposerPreferences,
+	scope: DiscussionScope,
+	id: string,
+	specification_id: string,
+	conversation_id: string | null,
+	revision: number,
+	title: string,
+	body: string,
+};
+
+/**
+ *  What the editing composer mode does with a submission: it starts an agent turn, or hands the
+ *  draft to the specification's worker ("Submit work").
+ */
+export type EditingAction = "Agent" | "SubmitWork";
+
+/**  Per-specification execution policy; changes activate after existing editing work settles. */
+export type EditingMode = "ParallelSessions" | "SequentialSessions" | "SingleWorker";
+
 /**
  *  What a host makes of one envelope its sandboxed renderer frame posted (S-10).
  * 
@@ -426,6 +558,27 @@ export type ImageDocument = {
 	revision: string,
 };
 
+/**  Model and effort used for initial defaults or an explicit discussion selection. */
+export type InlineChatDefaults = {
+	model: ModelRef,
+	reasoning_effort: string,
+};
+
+/**
+ *  One active mention of a body as an interface receives it. The `utf8` offsets index the body's
+ *  bytes and the `utf16` offsets its UTF-16 code units (JavaScript string and TextKit indices),
+ *  so the interface never converts between them. Both cover the complete Markdown link.
+ */
+export type LocatedSkillMention = {
+	name: string,
+	path: string,
+	digest: string,
+	start_utf8: number,
+	end_utf8: number,
+	start_utf16: number,
+	end_utf16: number,
+};
+
 /**  One attributed message version. Corrections retain earlier versions unchanged. */
 export type Message = {
 	id: string,
@@ -450,6 +603,12 @@ export type MessagePage = {
 	messages: Message[],
 	/**  Whether messages follow this page. */
 	has_more: boolean,
+};
+
+/**  One model of one provider: what a choice, a configuration, a run and a worker override name. */
+export type ModelRef = {
+	provider: ProviderKind,
+	model_id: string,
 };
 
 /**  How a registered operation settled. */
@@ -538,6 +697,12 @@ export type ProjectSpecificationSelection = {
 export type ProjectTrust = "Trusted" | "Untrusted";
 
 /**
+ *  A registered agent provider. Its wire and persisted form is the variant name (`"Codex"`); its
+ *  [`id`](Self::id) is the lowercase prefix of a provider message's stored author.
+ */
+export type ProviderKind = "Codex";
+
+/**
  *  A checked current-file destination and how an interface may open it. A citation is a locator,
  *  not proof of an agent's claim. The core never launches anything; interfaces open
  *  `OpenInEditor` through an editor URL scheme, a shell-free executable or the system default
@@ -623,6 +788,49 @@ export type ResolutionTarget = {
 	conversation_id: string,
 	message_version: number,
 	resolution_version: number,
+};
+
+/**
+ *  Why the composer cannot send now. Interfaces map each reason to text and, where it applies, to
+ *  the action that resolves it; none is a transient interface state.
+ */
+export type SendUnavailableReason = 
+/**  No provider settings were saved: configure Codex in Settings. */
+"ProviderNotConfigured" | 
+/**  The configured executable cannot be used (it is missing, not absolute or unsupported here). */
+({ ProviderUnavailable: {
+	detail: string,
+} }) & { EffortUnsupported?: never; ModeChangePending?: never; ModelNotAdvertised?: never } | 
+/**  The selection names no model. */
+"ModelMissing" | 
+/**
+ *  The selected model is not among the models its provider advertises. `model` is the
+ *  provider's model identifier.
+ */
+({ ModelNotAdvertised: {
+	model: string,
+} }) & { EffortUnsupported?: never; ModeChangePending?: never; ProviderUnavailable?: never } | 
+/**
+ *  The model does not support the selected reasoning effort. `model` is the provider's model
+ *  identifier.
+ */
+({ EffortUnsupported: {
+	model: string,
+	effort: string,
+} }) & { ModeChangePending?: never; ModelNotAdvertised?: never; ProviderUnavailable?: never } | 
+/**
+ *  The specification's selected editing mode is not effective yet and this discussion has no
+ *  waiting request to update; finish or resolve existing editing work first. Ask remains
+ *  available.
+ */
+({ ModeChangePending: {
+	selected_mode: EditingMode,
+} }) & { EffortUnsupported?: never; ModelNotAdvertised?: never; ProviderUnavailable?: never };
+
+/**  Metadata discovery reports unavailable packages individually rather than hiding failed work. */
+export type SkillCatalog = {
+	skills: AgentSkill[],
+	diagnostics: string[],
 };
 
 /**
@@ -745,6 +953,84 @@ export type StoreRefusal =
 ({ SqliteMismatch: {
 	difference: string,
 } }) & { CloudProviderRoot?: never; CreatedByNewerVersion?: never; InUse?: never; NeedsFreshStart?: never; NetworkFilesystem?: never; NotADataDirectory?: never; NotWritable?: never };
+
+/**
+ *  What a committed submission did besides posting. Run, job and steering identities equal the
+ *  submission identity, except `Steered::run_id`, which is the steered run (the steering request
+ *  is identified by the submission identity).
+ */
+export type SubmitAction = "None" | ({ TurnStarted: {
+	run_id: string,
+} }) & { Queued?: never; ReplacedQueued?: never; StartedNewTurn?: never; Steered?: never } | ({ Steered: {
+	run_id: string,
+} }) & { Queued?: never; ReplacedQueued?: never; StartedNewTurn?: never; TurnStarted?: never } | ({ StartedNewTurn: {
+	run_id: string,
+	reason: TurnStartReason,
+} }) & { Queued?: never; ReplacedQueued?: never; Steered?: never; TurnStarted?: never } | 
+/**
+ *  Admitted into the durable queue; `position` is one-based among the specification's
+ *  waiting jobs at admission.
+ */
+({ Queued: {
+	job_id: string,
+	position: number,
+} }) & { ReplacedQueued?: never; StartedNewTurn?: never; Steered?: never; TurnStarted?: never } | 
+/**  Replaced the chat's waiting job at the same queue position. */
+({ ReplacedQueued: {
+	job_id: string,
+	position: number,
+} }) & { Queued?: never; StartedNewTurn?: never; Steered?: never; TurnStarted?: never };
+
+/**  What a submission does after posting. */
+export type SubmitMode = 
+/**  Post the message only. */
+"Post" | 
+/**  Ask the agent (answer only); never queued. */
+"Ask" | 
+/**  Request edits under the specification's effective editing mode. */
+"Agent" | 
+/**
+ *  Steer `target_run` with the posted message. When the target has ended, start a new turn
+ *  with the target's action only if `allow_new_turn`.
+ */
+{ Steer: {
+	allow_new_turn: boolean,
+} };
+
+/**  The durable outcome of one submission, returned again for an identical retry. */
+export type SubmitReceipt = {
+	submission_id: string,
+	draft_id: string,
+	draft_revision: number,
+	conversation_id: string,
+	message_id: string,
+	action: SubmitAction,
+};
+
+/**
+ *  One submission of a saved draft revision; see the module documentation.
+ * 
+ *  On the interface wire every field is required and unknown fields are refused; `null` is how an
+ *  interface says none (see `crate::wire`).
+ */
+export type SubmitRequest = {
+	draft_id: string,
+	draft_revision: number,
+	submission_id: string,
+	content_digest: string,
+	mode: SubmitMode,
+	/**  The run to steer; required for `Steer`, refused otherwise. */
+	target_run: string | null,
+	/**  The provider choice of a started or queued turn; refused for `Post`. */
+	choice: AgentChoice | null,
+	/**  The proposal an `Agent` submission refines; refused for other modes. */
+	refinement_id: string | null,
+};
+
+/**  Why a submission started a turn other than the one it asked for. */
+export type TurnStartReason = 
+/**  The steering target had ended and the request allowed a new turn. */
+"SteeringTargetEnded";
 
 /**  Explicit absence of a safe current attachment. */
 export type UnattachedReason = "UnverifiedFileIdentity" | "DifferentFileIdentity" | "InvalidCurrentSource" | "OriginalRangeInvalid" | "RemovedContent" | { DuplicateMatch: {

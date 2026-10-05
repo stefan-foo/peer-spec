@@ -379,3 +379,31 @@ fn discussion_inputs_round_trip() {
             "is_unread": true}], "next_cursor": null, "has_more": false}),
     );
 }
+
+#[test]
+fn skills_and_composer_choices_cross_the_boundary() {
+    // A completion request sends the discovered skills back for ranking; an unknown field is refused.
+    let skill = json!({
+        "name": "review", "description": "Reviews", "path": "/p/review/SKILL.md",
+        "origin": "Personal", "is_project": false, "mention": "[$review](<x>)"
+    });
+    let parsed: crate::agent::skills::AgentSkill = serde_json::from_value(skill.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&parsed).unwrap(), skill);
+    let mut extra = skill;
+    extra["extra"] = json!(1);
+    assert!(serde_json::from_value::<crate::agent::skills::AgentSkill>(extra).is_err());
+    // The composer's mode is its snake_case name, and an absent edit approval is an explicit null.
+    let preferences = crate::conversations::ComposerPreferences::default();
+    assert_eq!(
+        serde_json::to_value(&preferences).unwrap(),
+        json!({"mode": "comment", "model": null, "automatically_apply_edits": null})
+    );
+    assert_eq!(
+        serde_json::from_value::<crate::conversations::ComposerPreferences>(
+            json!({"mode": "agent", "model": null})
+        )
+        .unwrap()
+        .mode,
+        crate::conversations::DiscussionComposerMode::Agent
+    );
+}

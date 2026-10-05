@@ -1,0 +1,99 @@
+// @vitest-environment happy-dom
+import { createElement as h } from "react";
+import { describe, expect, it, vi } from "vitest";
+
+import { fire, mount, pressKey, queryOf } from "../../components/mountForTest";
+import type { Draft } from "../../generated/bindings";
+import { ComposerSession } from "./composerSession";
+import { SkillInput } from "./SkillInput";
+
+const draft: Draft = {
+  composer_preferences: { mode: "comment", model: null },
+  scope: "Global",
+  id: "d1",
+  specification_id: "s1",
+  conversation_id: null,
+  revision: 1,
+  title: "",
+  body: "",
+};
+
+/** A session that never reaches a host: the text input only edits it. */
+function offlineSession(): ComposerSession {
+  const never = () => Promise.reject(new Error("no host in this test"));
+  return new ComposerSession(
+    draft,
+    {
+      api: {
+        submitAndAct: never,
+        submissionReceipt: never,
+        saveDraft: never,
+        readDraft: never,
+        saveComposerPreferences: never,
+        composerState: never,
+        composerStateForDraft: never,
+        activeRunId: never,
+        locateSkillMentions: never,
+        validateSkillMentions: never,
+        refinePrompt: never,
+        cancelOperation: never,
+      },
+      newId: () => "id",
+      later: () => () => undefined,
+    },
+    "s1",
+  );
+}
+
+function mountInput(send: () => void) {
+  return mount(
+    h(SkillInput, {
+      session: offlineSession(),
+      projection: { text: "hello", mentions: [] },
+      disabled: false,
+      label: "Comment",
+      placeholder: "Add a comment",
+      specificationId: "s1",
+      focusRequest: 0,
+      onSend: send,
+      onFailure: () => undefined,
+    }),
+  );
+}
+
+describe("SkillInput", () => {
+  it("sends on Enter and adds a line on Shift+Enter", () => {
+    const send = vi.fn();
+    const view = mountInput(send);
+    const field = queryOf(view.container, "textarea", HTMLTextAreaElement);
+    expect(pressKey(field, "Enter", { shiftKey: true }).defaultPrevented).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    expect(pressKey(field, "Enter").defaultPrevented).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
+  it("does not send while an input method is composing, however it reports it", () => {
+    const send = vi.fn();
+    const view = mountInput(send);
+    const field = queryOf(view.container, "textarea", HTMLTextAreaElement);
+    // Chromium marks the confirming Enter as composing.
+    pressKey(field, "Enter", { isComposing: true });
+    pressKey(field, "Enter", { keyCode: 229 });
+    // Between compositionstart and compositionend every Enter belongs to the composition.
+    fire(field, "compositionstart");
+    pressKey(field, "Enter");
+    expect(send).not.toHaveBeenCalled();
+    fire(field, "compositionend");
+    view.unmount();
+  });
+
+  it("leaves Escape to the composition, so it cannot close the pane or card around the composer", () => {
+    const view = mountInput(vi.fn());
+    const field = queryOf(view.container, "textarea", HTMLTextAreaElement);
+    fire(field, "compositionstart");
+    expect(pressKey(field, "Escape").defaultPrevented).toBe(true);
+    fire(field, "compositionend");
+    view.unmount();
+  });
+});

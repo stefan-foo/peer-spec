@@ -19,6 +19,7 @@ import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
 import { useDiscussions } from "./DiscussionsContext";
 import { attachmentOf, displayTitle } from "./discussionModel";
 import { EditMessageDialog } from "./EditMessageDialog";
+import { ThreadComposer } from "./ThreadComposer";
 import { transcriptMarkup } from "./transcriptMarkup";
 import { useTranscript } from "./useTranscript";
 
@@ -66,7 +67,8 @@ export interface PageThreadChrome {
  * another is shown. Showing a discussion acknowledges the messages read, which the core turns into
  * the list's unread state. The detached window shows the pane's thread over the full window, as the
  * native app's discussion window does, without what needs the main window's reader (Show in
- * document, Reattach, document links). Composing and sending are the next increment.
+ * document, Reattach, document links). Under the transcript of every presentation is the
+ * discussion's composer (`ThreadComposer`), where a reply is written, saved and sent.
  */
 export function DiscussionThread({
   conversationId: selectedId,
@@ -484,6 +486,7 @@ export function DiscussionThread({
           onContentHeight={setContentHeight}
         />
       </div>
+      <ThreadComposer conversationId={selectedId} presentation={presentation} onPosted={state.reload} />
       {editing && editable !== undefined && (
         <EditMessageDialog
           message={editable}
@@ -519,7 +522,7 @@ export function DiscussionThread({
  * core finds the passage now. A passage the core cannot place is a visible warning with Reattach,
  * which asks the reader for a new block (the core appends it as evidence).
  */
-function SourceEvidence({
+export function SourceEvidence({
   anchor,
   onReattach,
 }: {

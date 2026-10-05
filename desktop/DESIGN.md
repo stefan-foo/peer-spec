@@ -289,7 +289,7 @@ status). Phosphor is closer to SF Symbols:
   and minus for zoom.
 
 Lucide was better only for the ellipsis dots and the upright pin. Phosphor's npm package has had
-no release since 2025-05, so instead of a dependency the geometry of the 50 glyphs in use is copied
+no release since 2025-05, so instead of a dependency the geometry of the 52 glyphs in use is copied
 unmodified into `src/components/icons/phosphor.ts`, with the MIT licence beside it
 (`PHOSPHOR-LICENSE.txt`), and recorded in `supply-chain/approvals.toml`. Nothing is hand-drawn. To
 add a glyph, copy its `regular` and `fill` paths from the package's `dist/defs/<Name>.es.js`.
@@ -357,19 +357,34 @@ Each is a deliberate departure, with its reason:
 20. **Message actions sit in the discussion header** (conversations-review.md §5, §19.1). The
     transcript is one content surface, so Edit comment (the last, still editable comment) and Copy
     complete discussion are header actions, not a menu on each message card.
+21. **Mode placeholders in the composer** (conversations-review.md §19.2). The empty input says what the next
+    message will do ("Add a comment", "Ask Codex about this", "Describe the change you want"); the native
+    input has none.
+22. **Skill suggestions open on the first `$`, not when the composer opens** (conversations-review.md §7,
+    REQ-057.5). Discovering the catalog starts the provider's metadata discovery, so it waits for an
+    explicit act; the native app does it quietly when a composer appears. Rows also highlight under the
+    pointer (§19.7).
+23. **Skill names are tinted, not accent-colored** (conversations-review.md §7). The input is one native text
+    area; a layer behind it tints each `$name` (accent at 18 percent with a hairline), which keeps selection,
+    spelling, IME and accessibility the browser's.
+24. **Unposted discussions show their text in the list** with a Saving state, so a draft is recognizable
+    (conversations-review.md §2).
+25. **A separator above the composer** and, in the pane and window, the empty note above it for an
+    unposted discussion; the native composer floats on the pane's background.
 
 ## Implementation map
 
-| File                                          | Role                                                                                                                                               |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/theme/tokens.css`                        | Color, type, spacing, radii, layout, motion tokens; light, dark, system; reduced motion                                                            |
-| `src/theme/platform.css`, `platform.ts`       | Per-OS font stack and focus ring; `applyPlatform(root, userAgent)`                                                                                 |
-| `src/theme/appearance.ts`, `useAppearance.ts` | Preference (system, light, dark) and `data-theme`                                                                                                  |
-| `src/components/*.tsx`                        | Button, IconButton, MenuButton, PopUpButton, SegmentedControl, InfoButton, SelectableList and ListRow, SplitView, Toolbar, InlineNotice, Separator |
-| `src/components/icons/`                       | `Icon` and the meaning-to-glyph map; vendored Phosphor geometry and licence                                                                        |
-| `src/app/`                                    | Shell: `App` (split view), `WindowToolbar`, `Breadcrumb`, `WindowControls`, `windowChrome`                                                         |
-| `src/features/discussions/`                   | The Discussions pane: list, thread, transcript markup, dialogs, anchors and markers (T3.1)                                                         |
-| `src/components/Gallery.tsx`                  | Non-routed gallery in the workbench layout; dev URL `/src/components/gallery.html`                                                                 |
+| File                                          | Role                                                                                                                                                 |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/theme/tokens.css`                        | Color, type, spacing, radii, layout, motion tokens; light, dark, system; reduced motion                                                              |
+| `src/theme/platform.css`, `platform.ts`       | Per-OS font stack and focus ring; `applyPlatform(root, userAgent)`                                                                                   |
+| `src/theme/appearance.ts`, `useAppearance.ts` | Preference (system, light, dark) and `data-theme`                                                                                                    |
+| `src/components/*.tsx`                        | Button, IconButton, MenuButton, PopUpButton, SegmentedControl, InfoButton, SelectableList and ListRow, SplitView, Toolbar, InlineNotice, Separator   |
+| `src/components/icons/`                       | `Icon` and the meaning-to-glyph map; vendored Phosphor geometry and licence                                                                          |
+| `src/app/`                                    | Shell: `App` (split view), `WindowToolbar`, `Breadcrumb`, `WindowControls`, `windowChrome`                                                           |
+| `src/features/discussions/`                   | The Discussions pane: list, thread, transcript markup, dialogs, anchors and markers (T3.1)                                                           |
+| `src/features/composer/`                      | The composer: session (draft autosave, send, refinement), text input with skill mentions and popup, model controls, drafts of a specification (T3.2) |
+| `src/components/Gallery.tsx`                  | Non-routed gallery in the workbench layout; dev URL `/src/components/gallery.html`                                                                   |
 
 The shell uses the design tokens directly; the old alias tokens are gone. `main.tsx` applies the
 platform layer (`data-platform`) before the first render.

@@ -9,10 +9,13 @@ import {
   useState,
 } from "react";
 
+import { Icon, IconButton } from "../../components";
+import type { Draft } from "../../generated/bindings";
+import { Composer } from "../composer/Composer";
 import { type BlockPlacement, cardFrame, resizedCardWidth, useBlockCardHost } from "../reader/blockPlacement";
 import { type BlockTab, BlockDiscussionTabs } from "./BlockDiscussionTabs";
 import { useDiscussions } from "./DiscussionsContext";
-import { DiscussionThread } from "./DiscussionThread";
+import { DiscussionThread, type InlineThreadChrome } from "./DiscussionThread";
 
 /** How far an arrow key moves the card's right edge. */
 const keyboardResizeStep = 20;
@@ -27,6 +30,9 @@ function sameIds(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((id, index) => id === b[index]);
 }
 
+/** What a card shows: a posted discussion's thread, or the composer of an unposted inline discussion. */
+export type CardSubject = { kind: "conversation"; conversationId: string } | { kind: "draft"; draft: Draft };
+
 /**
  * The inline discussion card (`conversations-review.md` §4): a floating card that hangs under the
  * block its discussion is on, at the block's left edge, and moves with the block while the document
@@ -38,22 +44,24 @@ function sameIds(a: readonly string[], b: readonly string[]): boolean {
  * block's marker.
  */
 export function InlineDiscussionCard({
-  conversationId,
+  subject,
   path,
   onOpenDocument,
 }: {
-  /** The discussion whose thread the card shows. */
-  conversationId: string;
+  /** The discussion whose thread the card shows, or the unposted one whose composer it shows. */
+  subject: CardSubject;
   /** The document the card hangs in. */
   path: string;
   onOpenDocument: (specificationId: string, path: string) => void;
 }) {
   const host = useBlockCardHost();
   const discussions = useDiscussions();
-  const { anchors, openInline, closeInline, openDiscussion, setInlineCardWidth } = discussions;
+  const { anchors, openInline, closeInline, closeInlineDraft, openDiscussion, setInlineCardWidth } =
+    discussions;
+  const subjectId = subject.kind === "conversation" ? subject.conversationId : subject.draft.id;
   const root = useRef<HTMLDivElement>(null);
   const preferredWidth = useRef(discussions.inlineCardWidth);
-  const [blockIds, setBlockIds] = useState<readonly string[]>([conversationId]);
+  const [blockIds, setBlockIds] = useState<readonly string[]>([subjectId]);
 
   const place = useCallback((placement: BlockPlacement | null) => {
     const element = root.current;
@@ -91,15 +99,18 @@ export function InlineDiscussionCard({
     };
   }, [host, place]);
 
-  // The card takes focus when it opens, so Escape reaches it.
+  // The card takes focus when it opens, so Escape reaches it; a card with a new composer leaves the
+  // focus to the composer's text.
+  const draftCard = subject.kind === "draft";
   useEffect(() => {
-    root.current?.focus({ preventScroll: true });
-  }, []);
+    if (!draftCard) root.current?.focus({ preventScroll: true });
+  }, [draftCard]);
 
   const close = useCallback(() => {
     host.focusMarker();
-    closeInline();
-  }, [host, closeInline]);
+    if (draftCard) closeInlineDraft();
+    else closeInline();
+  }, [host, draftCard, closeInline, closeInlineDraft]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const inDialog = event.target instanceof Element && event.target.closest("dialog") !== null;
@@ -126,6 +137,18 @@ export function InlineDiscussionCard({
       }),
     [blockIds, anchors.summaries],
   );
+
+  const tabStrip =
+    tabs.length === 0 ? null : (
+      <BlockDiscussionTabs
+        tabs={tabs}
+        selectedId={subjectId}
+        onSelect={(id) => {
+          openInline(id, path);
+        }}
+        onNew={host.startOnFocusedBlock}
+      />
+    );
 
   const resizeBy = (delta: number) => {
     const placement = host.placement.latest;
@@ -165,31 +188,30 @@ export function InlineDiscussionCard({
       onKeyDown={handleKeyDown}
     >
       <div className="inline-card-surface">
-        <DiscussionThread
-          key={conversationId}
-          conversationId={conversationId}
-          presentation="inline"
-          shown
-          scope={root}
-          onOpenDocument={onOpenDocument}
-          inline={{
-            onClose: close,
-            onShowInPane: () => {
-              openDiscussion(conversationId, "Inline");
-            },
-            tabs:
-              tabs.length === 0 ? null : (
-                <BlockDiscussionTabs
-                  tabs={tabs}
-                  selectedId={conversationId}
-                  onSelect={(id) => {
-                    openInline(id, path);
-                  }}
-                />
-              ),
-            onReady: reveal,
-          }}
-        />
+        {subject.kind === "conversation" ? (
+          <DiscussionThread
+            key={subject.conversationId}
+            conversationId={subject.conversationId}
+            presentation="inline"
+            shown
+            scope={root}
+            onOpenDocument={onOpenDocument}
+            inline={{
+              onClose: close,
+              onShowInPane: () => {
+                openDiscussion(subject.conversationId, "Inline");
+              },
+              tabs: tabStrip,
+              onReady: reveal,
+            }}
+          />
+        ) : (
+          <InlineDraftThread
+            key={subject.draft.id}
+            draft={subject.draft}
+            chrome={{ onClose: close, onShowInPane: close, tabs: tabStrip, onReady: reveal }}
+          />
+        )}
       </div>
       <div
         className="inline-card-resize"
@@ -203,6 +225,35 @@ export function InlineDiscussionCard({
         onPointerCancel={endDrag}
         onKeyDown={handleResizeKey}
       />
+    </div>
+  );
+}
+
+/**
+ * The card of an unposted inline discussion: a header with Close, the other discussions of the
+ * block as tabs, and the composer. The first message the core records makes it a discussion, and
+ * the card then shows that discussion's thread (`adoptPosted`).
+ */
+function InlineDraftThread({ draft, chrome }: { draft: Draft; chrome: InlineThreadChrome }) {
+  const { onReady } = chrome;
+  useEffect(() => {
+    onReady();
+  }, [onReady]);
+  return (
+    <div className="discussion-thread" data-presentation="inline">
+      <header className="discussion-card-header">
+        <IconButton
+          variant="borderless"
+          size="small"
+          label="Close new discussion"
+          shortcut="Esc"
+          icon={<Icon name="close" size={12} />}
+          onClick={chrome.onClose}
+        />
+        <span className="discussion-card-heading">New discussion</span>
+      </header>
+      {chrome.tabs}
+      <Composer draft={draft} presentation="inline" focusRequest={1} />
     </div>
   );
 }
