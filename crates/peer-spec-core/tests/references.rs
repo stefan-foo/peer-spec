@@ -115,7 +115,10 @@ fn launcher_citations_resolve_reveal_only() {
     std::fs::write(f.root.join("repo/scripts/deploy.bat"), "@echo off\r\n").unwrap();
     std::fs::write(f.root.join("repo/scripts/Run.COMMAND"), "#!/bin/sh\n").unwrap();
     std::fs::write(f.root.join("repo/scripts/build.py"), "print('built')\n").unwrap();
+    std::fs::write(f.root.join("repo/scripts/task.sct"), "<scriptlet/>\n").unwrap();
     for (citation, file) in [
+        // A Windows scriptlet: a text file that Windows Script Host runs when opened.
+        ("scripts/task.sct:1", "repo/scripts/task.sct"),
         ("scripts/deploy.bat:3", "repo/scripts/deploy.bat"),
         ("scripts/Run.COMMAND:1", "repo/scripts/Run.COMMAND"),
         // A text script whose cited line exists: Windows runs it when opened with its default app.

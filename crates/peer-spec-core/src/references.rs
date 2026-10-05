@@ -36,13 +36,15 @@ pub enum ReferenceTarget {
 /// interface adds no list of its own.
 const REVEAL_ONLY_EXTENSIONS: &[&str] = &[
     // macOS launchers and bundles.
-    "command", "terminal", "app", "fileloc", "webloc",
+    "command", "terminal", "app", "fileloc", "webloc", "workflow", "pkg", "mpkg",
     // Windows executables, installers and launchers.
     "exe", "com", "scr", "pif", "cpl", "msc", "msi", "msp", "mst", "lnk", "url", "appref-ms",
     "application", "appx", "msix", "appinstaller", "gadget", "inf", "reg", "settingcontent-ms",
-    "library-ms", "search-ms", "scf", "diagcab", "xll", "hta", "jar",
-    // Windows Script Host and PowerShell.
-    "bat", "cmd", "vbs", "vbe", "js", "jse", "wsf", "wsh", "ps1", "psm1", "psd1",
+    "library-ms", "search-ms", "searchconnector-ms", "scf", "diagcab", "xll", "hta", "chm",
+    "jar", "jnlp",
+    // Windows Script Host, scriptlets and PowerShell.
+    "bat", "cmd", "vbs", "vbe", "vb", "js", "jse", "ws", "wsf", "wsh", "wsc", "sct", "ps1",
+    "psm1", "psd1", "ps1xml", "psc1",
     // Interpreted scripts that an installed runtime may register to run.
     "py", "pyw", "pyz", "pl", "rb", "php",
     // Unix executables, shell scripts and launchers.
