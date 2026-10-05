@@ -213,7 +213,7 @@ fn single_worker_jobs_take_the_worker_selection_at_dispatch_and_persist_it() {
 }
 
 #[test]
-fn shutdown_lists_running_and_queued_work_and_pauses_queues_without_cancelling() {
+fn shutdown_lists_work_and_preserves_eligible_queues_without_cancelling() {
     let fixture = ProposalFixture::new();
     configure(&fixture);
     let app = fixture.app();
@@ -242,6 +242,16 @@ fn shutdown_lists_running_and_queued_work_and_pauses_queues_without_cancelling()
         );
     }
     app.scheduling.stop_and_join().unwrap();
+    fixture
+        .database()
+        .execute(
+            "UPDATE editing_specs SET paused=0,reason=NULL WHERE specification_id=?1",
+            [&fixture.specification_id],
+        )
+        .unwrap();
+    let lease = ownership::RunLease::acquire(&fixture.root.join("state"), &fixture.run_id)
+        .unwrap()
+        .unwrap();
     // A running turn of another discussion, as its reservation records it.
     fixture.database().execute(
         "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES(?1,?2,?3,'fixture-owner')",
@@ -259,17 +269,14 @@ fn shutdown_lists_running_and_queued_work_and_pauses_queues_without_cancelling()
 
     app.stop_all_agents().unwrap();
     let activity = app.editing_activity(&fixture.specification_id).unwrap();
-    assert!(activity.paused);
-    assert_eq!(
-        activity.reason.as_deref(),
-        Some("Queue paused during shutdown")
-    );
+    assert!(!activity.paused);
+    assert_eq!(activity.reason, None);
     for job in &queued {
         let job = activity.jobs.iter().find(|j| &j.job_id == job).unwrap();
         assert_eq!(
             job.state,
             scheduling::EditingJobState::Queued,
-            "paused, not cancelled"
+            "retained for explicit startup activation"
         );
     }
     assert!(app.prepare_shutdown().unwrap().running_turns[0].stop_requested);
@@ -278,13 +285,25 @@ fn shutdown_lists_running_and_queued_work_and_pauses_queues_without_cancelling()
         .database()
         .execute("DELETE FROM agent_reservations", [])
         .unwrap();
+    drop(lease);
     app.close().unwrap();
     drop(app);
     let reopened = fixture.app();
     let activity = reopened
         .editing_activity(&fixture.specification_id)
         .unwrap();
-    assert!(activity.paused, "the queue stays paused after restart");
+    assert!(
+        !activity.paused,
+        "shutdown introduces no durable error hold"
+    );
+    assert_eq!(
+        activity
+            .jobs
+            .iter()
+            .filter(|j| j.state == scheduling::EditingJobState::Queued)
+            .count(),
+        2
+    );
 }
 
 #[test]
