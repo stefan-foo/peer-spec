@@ -8,6 +8,7 @@ mod conversations;
 mod deletion;
 mod preferences;
 mod prompts;
+mod recovery;
 mod references;
 mod refinement;
 mod repository;
@@ -825,20 +826,6 @@ impl Workbench {
         let inner = self.inner.clone();
         Ok(run(Lane::Interactive, move |cancellation| {
             inner.read_asset_with_cancellation(&specification_id, &relative_path, &cancellation)
-        })
-        .await?
-        .into())
-    }
-    /// Reads an image captured as evidence by an earlier build. Since reads became
-    /// side-effect free nothing produces new captured resources; kept while the native reader
-    /// still routes captured resource URLs here (T2.8 removes both).
-    pub async fn read_captured_asset(
-        &self,
-        resource_id: String,
-    ) -> Result<AssetData, WorkbenchError> {
-        let inner = self.inner.clone();
-        Ok(run(Lane::Interactive, move |_| {
-            inner.read_captured_asset(&resource_id)
         })
         .await?
         .into())
