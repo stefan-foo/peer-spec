@@ -6,6 +6,8 @@ Status: **Approved for implementation by the user on 2026-10-05** with the resol
 
 **Proposed revision 2026-10-05 ([ADR-006](adrs/006-central-platform-module.md)):** platform code moves into one internal `platform` module of the core instead of submodules of `files/`, `agent/` and `repository/` (§2, §11 increment 1). Approved with the rest of this design on 2026-10-05.
 
+**Revised 2026-10-06 (D40):** the updater moved to [SPEC-013](../SPEC-013-desktop-updater/design.md). SPEC-008 ships no updater and makes no update checks (§7, §9.3, §11, §13).
+
 ## 0. Approved resolutions (2026-10-05)
 
 The user approved this design together with the [design review](design-review.md)'s resolution directions and the decisions D15–D27 in the [requirements](requirements.md#decisions-recorded-with-the-user--2026-10-05-design-approval). The resolution of each `DR-nn` finding is binding where a later section is less specific; the sections below were updated for the decisions that change them.
@@ -16,7 +18,7 @@ The user approved this design together with the [design review](design-review.md
 | Schema | One transactional upgrade 11 → 12 (§12). | D18, DR-03 |
 | Policy | Versioned policy; existing contexts resume under their recorded version. Integrations keep today's switches and defaults. Credential catalog plus environment allowlist. Mechanisms follow the installed Codex per OS. | D14, D19–D21, DR-04–DR-07 |
 | Provider seam | Closed `ProviderKind` enum with a test-only fake variant; Codex code under `agent/providers/codex/`. | D22, DR-09 |
-| Linux packaging | `.deb` only; download-link update notices. | D23, DR-10 |
+| Linux packaging | `.deb` only. The download-link update notices moved to SPEC-013 (D40). | D23, DR-10 |
 | Content surface | Sandboxed iframe plus Tauri's Isolation pattern and host-side message validation, checked by P5 per engine (D37: bridge-absence check); separate webview where the bridge is reachable. `style-src 'unsafe-inline'`. Both renderer message directions versioned in `protocol.json`; one asset URL grammar. | D24, DR-17, DR-36 |
 | File events | Core-owned `notify` source on all three OSes. | D25, DR-16 |
 | UI state | Reading positions per session; WebView data and window state under the data directory; single instance keyed by data directory. | D25, DR-20, DR-22 |
@@ -30,7 +32,7 @@ The user approved this design together with the [design review](design-review.md
 SPEC-008 starts after [SPEC-007](../SPEC-007-core-foundations/requirements.md) is complete. By then the core has its service layer, change feed, typed errors, baseline store, journaled operations, the editing scheduling with its Activity state computed in Rust, the domain rules moved from Swift, the shared `renderer/` and the parity ledger baseline. SPEC-008 has two parts that land in order:
 
 1. **Portable core**: per-platform file identity, file access, durable writes, the Windows application steps, process ownership, Git hardening and agent containment with an enforcement matrix, proven on Windows 11, Ubuntu 24.04 and macOS 14. SPEC-007's guarantees are delivered on Windows and Linux (REQ-073).
-2. **Tauri application**: a thin host crate, a React/TypeScript interface, the shared renderer in a contained surface, packaging, signing and updates for a team pilot.
+2. **Tauri application**: a thin host crate, a React/TypeScript interface, the shared renderer in a contained surface, packaging and signing for a team pilot. In-app updates are SPEC-013 (D40).
 
 ```mermaid
 flowchart LR
@@ -268,7 +270,7 @@ All Git work uses the Git CLI, resolved per OS (`git.exe` from Git for Windows, 
 
 ### 7.1 Host crate
 
-`peer-spec-desktop` contains: application setup; one `#[tauri::command]` wrapper per core operation submitting to core lanes; the change-feed channel; the renderer and asset protocols (serving retained asset bytes by resource ID, never JSON-encoded); window management for main and detached discussion windows; and capabilities. Only the main and discussion windows hold application-command capabilities. Because Tauri scopes capabilities to windows and webviews, not frames, the app enables Tauri's Isolation pattern and the host validates every IPC message. P5 checks per engine that the content frame has no usable Tauri bridge. It does not actively probe command calls, and the residual risk is accepted (D24, D37, DR-36). Where the bridge is reachable, content moves to a separate webview without IPC. The host selects the web engine per target (D29): Tauri's CEF runtime (`tauri-runtime-cef`, embedded Chromium) on Windows and Linux, the system WKWebView through wry on macOS. Windows and Linux therefore ship one engine, and Peer Spec patches it (D31). The CEF profile lives under `<data directory>/webview/cef`, and Chromium extensions are disabled. About and diagnostics show the engine, the pinned Chromium and CEF versions and the renderer sandbox state (D31, D35). The planned plugins are dialog, opener (restricted to the core's external-open decisions), clipboard, single-instance, window-state and updater; the tasks track which are in use. The folder dialog uses the system dialog, and on Linux the XDG portal only (T2.2).
+`peer-spec-desktop` contains: application setup; one `#[tauri::command]` wrapper per core operation submitting to core lanes; the change-feed channel; the renderer and asset protocols (serving retained asset bytes by resource ID, never JSON-encoded); window management for main and detached discussion windows; and capabilities. Only the main and discussion windows hold application-command capabilities. Because Tauri scopes capabilities to windows and webviews, not frames, the app enables Tauri's Isolation pattern and the host validates every IPC message. P5 checks per engine that the content frame has no usable Tauri bridge. It does not actively probe command calls, and the residual risk is accepted (D24, D37, DR-36). Where the bridge is reachable, content moves to a separate webview without IPC. The host selects the web engine per target (D29): Tauri's CEF runtime (`tauri-runtime-cef`, embedded Chromium) on Windows and Linux, the system WKWebView through wry on macOS. Windows and Linux therefore ship one engine, and Peer Spec patches it (D31). The CEF profile lives under `<data directory>/webview/cef`, and Chromium extensions are disabled. About and diagnostics show the engine, the pinned Chromium and CEF versions and the renderer sandbox state (D31, D35). The planned plugins are dialog, opener (restricted to the core's external-open decisions), clipboard, single-instance and window-state; the tasks track which are in use. The updater plugin belongs to SPEC-013 (D40). The folder dialog uses the system dialog, and on Linux the XDG portal only (T2.2).
 
 Tauri 3 is alpha and APIs can change between alphas, so upgrades are taken deliberately and each re-checks the D34 gate findings (D29, D34). Known alpha risks are accepted: idle CPU use on Linux CEF and installers about 170 MB larger (D29).
 
@@ -345,17 +347,17 @@ Components are classified before the licence check:
 - MPL/EPL components (UniFFI, elkjs inside Mermaid, and the MPL packages that come in through Tauri and Vite, D30) are recorded as replaceable: UniFFI disappears if the native app is retired, and Mermaid can be bundled without ELK layout.
 - Legal review of the final inventory, including the system-runtime class, before the first public release is a user-owned release prerequisite.
 
-### 9.3 Packaging, signing and updates (REV-20, REV-28)
+### 9.3 Packaging and signing (REV-28); updates moved to SPEC-013
 
-| Target | Packages | Signing | Updates |
-|---|---|---|---|
-| Windows 11 x64 | NSIS per-user installer, carrying the CEF files (about 170 MB larger, D29) | Authenticode via Azure Trusted Signing or an OV certificate (user procures) | Tauri updater |
-| macOS 14+ arm64 | `.app` in `.dmg` | Developer ID + notarization (user procures Apple Developer Program) | Tauri updater |
-| Ubuntu 24.04 x64 | `.deb` only; carries the CEF files and declares GTK4 dependencies, not WebKitGTK (D23, D29); must provide a working renderer sandbox (D35) | GPG-signed checksums | In-app notification with a download link |
+| Target | Packages | Signing |
+|---|---|---|
+| Windows 11 x64 | NSIS per-user installer, carrying the CEF files (about 170 MB larger, D29) | Authenticode via Azure Trusted Signing or an OV certificate (user procures) |
+| macOS 14+ arm64 | `.app` in `.dmg` | Developer ID + notarization (user procures Apple Developer Program) |
+| Ubuntu 24.04 x64 | `.deb` only; carries the CEF files and declares GTK4 dependencies, not WebKitGTK (D23, D29); must provide a working renderer sandbox (D35) | GPG-signed checksums |
 
-The Tauri updater verifies each update artifact's signature against the public key embedded in the app before installing; signature checking cannot be disabled. The update manifest itself is not signed, so it is fetched over HTTPS only from the pinned release origin (GitHub Releases for the pilot), with `requireSignedVersion` enabled and downgrades refused (DR-37). An update installs only after the quit flow (DR-21). Its integrity rests on TLS and on the artifact signature. The updater private key is stored outside the repository. Users can see and postpone updates and can disable update checks (SCN-232). Uninstall and update keep `~/.peerspec`. Release notices are available with the installed app. No telemetry; the diagnostics export is generated locally with redaction tests.
+SPEC-008 ships no updater and makes no update checks (D40). A newer release is installed over the existing installation; installing over it and uninstalling keep `~/.peerspec`. The updater design that was here (signature verification against a pinned key, a TLS manifest from a pinned origin, `requireSignedVersion` and no downgrades (DR-37), postpone and disable, the Linux download-link notice, and installing only after the quit flow (DR-21)) is now [SPEC-013 design](../SPEC-013-desktop-updater/design.md) (REV-20). Release notices are available with the installed app. No telemetry; the diagnostics export is generated locally with redaction tests.
 
-Because Peer Spec ships Chromium, each release tracks CEF and Chromium security releases. A high- or critical-severity fix ships within 14 days of the upstream CEF build that contains it, the in-app update path (T5.4) is required for the pilot, and About and diagnostics show the pinned CEF version (D31).
+Because Peer Spec ships Chromium, each release tracks CEF and Chromium security releases, and About and diagnostics show the pinned CEF version (D31). Until SPEC-013, a high- or critical-severity fix ships as a rebuilt signed installer within 14 days of the upstream CEF build that contains it. Installed apps are not notified, so users stay on the vulnerable build until they reinstall; this is an accepted risk (§13).
 
 Settings and the documentation disclose network traffic the app does not control: model and tool traffic by the agent provider, and the web engine's own traffic (the shipped Chromium on Windows and Linux, the system WebKit on macOS) (REQ-058.5, SCN-233).
 
@@ -389,7 +391,7 @@ Prerequisites (D17): SPEC-007 exit item C1 passes before increment-1 code merges
 | 2. Tauri read workbench | Catalog, reader, source, find, zoom, repository inspection, external opening, settings | Ledger reading entries on three OSes |
 | 3. Discussions and agents | Conversations, composers, questions, steering, refinement, skills, notifications, matrix display | Ledger agent entries on three OSes |
 | 4. Review and recovery | Proposal review/accept/reject, recovery blockers and resolve actions, repository mutations | Ledger review and recovery entries |
-| 5. Team pilot | Packaging, signing, updater, notices/SBOM, diagnostics export, accessibility and scaling checks | Signed installs and updates on three OSes; Mac session B; ledger complete |
+| 5. Team pilot | Packaging, signing, notices/SBOM, diagnostics export, accessibility and scaling checks (the updater is SPEC-013, D40) | Signed installs, and installs over an earlier release, on three OSes; Mac session B; ledger complete |
 
 Tauri work (increments 2–4) can start on macOS and Linux before Windows file safety is complete, but the release ships all three targets together (D2) and waits for every proof.
 
@@ -413,7 +415,7 @@ Tauri work (increments 2–4) can start on macOS and Linux before Windows file s
 | Linux identity cannot be made persistent on some filesystems | P3 matrix; those filesystems stay read-only; ext4 required |
 | CEF alpha instability, idle CPU on Linux, X11/XWayland only, installer growth | Accepted (D29); exact pin, deliberate upgrades, re-checked gate findings (D34) |
 | Unsandboxed CEF renderers on Windows | Accepted (D35); strict CSP and sandboxed frame stay; sandbox state in diagnostics; switched on when supported |
-| Chromium security fixes lag | 14-day rule and required update path (D31) |
+| Chromium security fixes lag | 14-day rule for a rebuilt signed installer (D31). Without an updater, installed apps are not notified and stay vulnerable until reinstalled; accepted until SPEC-013 (D40) |
 | Content frame reaches the Tauri bridge on an engine | P5 bridge-absence check, Isolation and host validation; residual risk accepted; separate webview where reachable (D24, D37) |
 | CEF rendering, CSP, IME or accessibility problems | P5; recorded and worked around within Tauri; no Electron fallback (D37) |
 | Windows application leaves a missing-target window | Journaled 4a/4b rows, POSIX renames, crash tests, explicit resolve actions |
