@@ -49,6 +49,7 @@ class Report:
     rows: list[tuple[str, str, str, bool]] = field(default_factory=list)  # check, expected, observed, ok
     notes: list[str] = field(default_factory=list)
     decision: str = ""
+    invocations: list[str] = field(default_factory=list)  # exact argv and environment per numbered run
 
     def check(self, name: str, expected: str, observed: str, ok: bool) -> None:
         self.rows.append((name, expected, observed, ok))
@@ -87,6 +88,9 @@ class Report:
         if self.notes:
             lines += ["## Notes", "", *[f"- {note}" for note in self.notes], ""]
         lines += ["## Decision", "", self.decision, ""]
+        if self.invocations:
+            lines += ["## Invocations", "", "Each numbered run as executed (`<tmp>` is the run's temporary fixture root).", "",
+                      *[f"- {line}" for line in self.invocations], ""]
         return "\n".join(lines)
 
     def write(self, out: Path) -> Path:
@@ -107,21 +111,29 @@ class RunBroken(Exception):
     because leftover descendants may still hold the pipes."""
 
 
+@dataclass
+class TreeOwnership:
+    """How harness runs were owned, so a report can state whether the Job Object path held for
+    every run or a fallback was used."""
+
+    assigned: int = 0
+    fallbacks: list[str] = field(default_factory=list)
+
+
+TREE_OWNERSHIP = TreeOwnership()
+
+
 class _JobObject:
     """A Windows Job Object with KILL_ON_JOB_CLOSE, so a child's whole descendant tree dies with it.
 
     Killing only the `git` process leaves helpers such as `git-remote-https` holding the pipes, which
     is the orphaning REQ-053.6/§5.5 teardown must prevent. Closing the handle (or `terminate`) ends
-    the entire tree. Not available off Windows; the POSIX path uses a process group instead."""
+    the entire tree. Every foreign function has explicit `restype`/`argtypes` so 64-bit handles are
+    never truncated to `int`. Not available off Windows; the POSIX path uses a new session instead."""
 
     def __init__(self) -> None:
         import ctypes
         from ctypes import wintypes
-
-        self._k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        self._handle = self._k32.CreateJobObjectW(None, None)
-        if not self._handle:
-            raise ctypes.WinError(ctypes.get_last_error())
 
         class _BASIC(ctypes.Structure):
             _fields_ = [
@@ -131,20 +143,15 @@ class _JobObject:
                 ("MinimumWorkingSetSize", ctypes.c_size_t),
                 ("MaximumWorkingSetSize", ctypes.c_size_t),
                 ("ActiveProcessLimit", wintypes.DWORD),
-                ("Affinity", ctypes.POINTER(ctypes.c_ulong)),
+                ("Affinity", ctypes.c_size_t),
                 ("PriorityClass", wintypes.DWORD),
                 ("SchedulingClass", wintypes.DWORD),
             ]
 
         class _IO(ctypes.Structure):
-            _fields_ = [
-                ("ReadOperationCount", ctypes.c_ulonglong),
-                ("WriteOperationCount", ctypes.c_ulonglong),
-                ("OtherOperationCount", ctypes.c_ulonglong),
-                ("ReadTransferCount", ctypes.c_ulonglong),
-                ("WriteTransferCount", ctypes.c_ulonglong),
-                ("OtherTransferCount", ctypes.c_ulonglong),
-            ]
+            _fields_ = [(name, ctypes.c_ulonglong) for name in (
+                "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
 
         class _EXT(ctypes.Structure):
             _fields_ = [
@@ -156,26 +163,44 @@ class _JobObject:
                 ("PeakJobMemoryUsed", ctypes.c_size_t),
             ]
 
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        k32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+        k32.SetInformationJobObject.restype = wintypes.BOOL
+        k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.POINTER(_EXT), wintypes.DWORD]
+        k32.AssignProcessToJobObject.restype = wintypes.BOOL
+        k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        k32.TerminateJobObject.restype = wintypes.BOOL
+        k32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        k32.CloseHandle.restype = wintypes.BOOL
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        ntdll = ctypes.WinDLL("ntdll")
+        ntdll.NtResumeProcess.restype = ctypes.c_long
+        ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
+        self._ctypes, self._k32, self._ntdll = ctypes, k32, ntdll
+        self._handle = k32.CreateJobObjectW(None, None)
+        if not self._handle:
+            raise ctypes.WinError(ctypes.get_last_error())
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
         info = _EXT()
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        if not self._k32.SetInformationJobObject(self._handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+        if not k32.SetInformationJobObject(self._handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
             error = ctypes.get_last_error()
             self.close()
             raise ctypes.WinError(error)
 
-    def assign(self, pid: int) -> None:
-        import ctypes
+    def assign(self, process_handle: int) -> None:
+        """Assign by the handle `Popen` already owns (never re-opened by PID, which could be reused)."""
+        if not self._k32.AssignProcessToJobObject(self._handle, process_handle):
+            raise self._ctypes.WinError(self._ctypes.get_last_error())
 
-        PROCESS_SET_QUOTA, PROCESS_TERMINATE = 0x0100, 0x0001
-        process = self._k32.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, False, pid)
-        if not process:
-            raise ctypes.WinError(ctypes.get_last_error())
-        try:
-            if not self._k32.AssignProcessToJobObject(self._handle, process):
-                raise ctypes.WinError(ctypes.get_last_error())
-        finally:
-            self._k32.CloseHandle(process)
+    def resume(self, process_handle: int) -> None:
+        """Resume a process created with CREATE_SUSPENDED. `NtResumeProcess` is undocumented but
+        stable; the Rust implementation (T1.17) should keep the primary thread handle from
+        `CreateProcessW` and call `ResumeThread` instead."""
+        status = self._ntdll.NtResumeProcess(process_handle)
+        if status != 0:
+            raise OSError(f"NtResumeProcess failed with NTSTATUS {status & 0xFFFFFFFF:#010x}")
 
     def terminate(self) -> None:
         if self._handle:
@@ -190,28 +215,45 @@ class _JobObject:
 def run_tree(command: list[str], cwd: Path, env: dict[str, str], timeout: float) -> subprocess.CompletedProcess:
     """Run a command and, on timeout, end its whole process tree before collecting output.
 
-    Windows uses a Job Object with KILL_ON_JOB_CLOSE; POSIX uses a new session and `killpg`. A
-    second drain that does not finish means descendants still hold the pipes, which is reported as a
-    broken run ([`RunBroken`], exit 2), never as an ordinary timeout. This prototypes the ownership
+    Windows: the child is created suspended, assigned to a KILL_ON_JOB_CLOSE Job Object through the
+    process handle `Popen` owns, and only then resumed, so it cannot start a descendant outside the
+    job (no spawn-before-assign race). If job creation or assignment fails, the run continues with a
+    `taskkill /T` fallback and the event is recorded in `TREE_OWNERSHIP` for the report.
+
+    POSIX: a new session and `killpg`. Limitation: a descendant that calls `setsid()` or `setpgid()`
+    leaves the group and survives `killpg`; closing that needs a cgroup or `PR_SET_CHILD_SUBREAPER`
+    on Linux, and macOS has no complete equivalent.
+
+    A second drain that does not finish means descendants still hold the pipes, which is reported as
+    a broken run ([`RunBroken`], exit 2), never as an ordinary timeout. This prototypes the ownership
     §5.5 assigns to the core; it is not itself the REQ-053.6 implementation."""
     creationflags = 0
-    if sys.platform == "win32":
-        creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     job: _JobObject | None = None
     if sys.platform == "win32":
+        creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         try:
             job = _JobObject()
-        except OSError:
+            creationflags |= 0x00000004  # CREATE_SUSPENDED
+        except OSError as error:
+            TREE_OWNERSHIP.fallbacks.append(f"job creation failed ({error}); taskkill fallback for `{command[1:3]}`")
             job = None
     process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                                start_new_session=sys.platform != "win32", creationflags=creationflags)
     if job is not None:
+        handle = int(process._handle)  # noqa: SLF001 (Popen's own process handle)
         try:
-            job.assign(process.pid)
-        except OSError:
+            job.assign(handle)
+            TREE_OWNERSHIP.assigned += 1
+        except OSError as error:
+            TREE_OWNERSHIP.fallbacks.append(f"job assignment failed ({error}); taskkill fallback for `{command[1:3]}`")
+        try:
+            job.resume(handle)
+        except OSError as error:
+            process.kill()
+            process.communicate()
             job.close()
-            job = None
+            raise RunBroken(f"{command!r} could not be resumed after job assignment: {error}") from error
     try:
         try:
             stdout, stderr = process.communicate(timeout=timeout)
@@ -236,26 +278,42 @@ def run_tree(command: list[str], cwd: Path, env: dict[str, str], timeout: float)
             job.close()
 
 
-# P7: Git neutralisation (design §6, REQ-055.1-2, 055.7, SCN-171, SCN-228) -----------------------
+# P7: Git neutralisation (design §6, REQ-055.1-2, 055.7, D32, SCN-171, SCN-228) ------------------
 #
-# The harness runs in three phases so that a pass is not vacuous:
-#   1. Marker self-test: prove every marker script actually records its marker the way Git invokes
-#      such a value (via `sh -c` for shell-run keys, directly for exec'd keys).
-#   2. Positive control per key: in an isolated fixture, run the operation that reaches the key
-#      WITHOUT the design §6 flags and prove the exact marker fires. A key whose control does not
-#      fire is reported "not exercised" and is not claimed as neutralised.
-#   3. Neutralisation: set every key, then run each operation Peer Spec actually runs with the
-#      design §6 flags and prove no repository-configured program runs (only user-level helpers for
-#      network operations).
+# D32 (2026-10-05): repositories Peer Spec opens are the user's own and trusted; Peer Spec keeps only
+# cheap defaults, and P7 proves only those. Phases:
+#   1. Marker self-test: each marker records itself the way Git runs such a value.
+#   2. Control pairs, one isolated fixture per kept protection: the exact Peer Spec operation runs
+#      once WITHOUT the policy (its marker must run) and once under `GitPolicy` (a repository program
+#      must not run; a user-level program, such as a system filter or a global helper, must still run).
+#   3. One hostile fixture combining every kept key: each operation Peer Spec issues (argv from
+#      `repository.rs` and `repository/deletion.rs`) runs unflagged, then under `GitPolicy`.
 
 APP_ENV_ALLOWLIST = ("PATH", "SYSTEMROOT", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP",
                      "TMP", "TMPDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
                      "HOMEDRIVE", "HOMEPATH")
+REPOSITORY_SCOPES = ("local", "worktree")  # repository includes are reported with the including scope
+SHOWN_ENV = ("HOME", "GIT_CONFIG_SYSTEM", "GIT_TERMINAL_PROMPT", "GCM_INTERACTIVE", "GIT_PAGER", "LC_ALL")
 
 
-def sh_path() -> str:
-    """The POSIX shell Git uses to run shell-valued configuration, for the marker self-test."""
-    return shutil.which("sh") or "/bin/sh"
+class SetupBroken(Exception):
+    """A fixture step or a policy configuration read failed, so the proof cannot distinguish a
+    neutralised program from one that was never reached (exit 2)."""
+
+
+def sh_path(git: str | None = None) -> str:
+    """The POSIX shell Git uses to run shell-valued configuration, for the marker self-test. Off
+    `PATH` (for example from PowerShell), Git for Windows' own `usr/bin/sh.exe` is used."""
+    found = shutil.which("sh")
+    if found:
+        return found
+    if git:
+        resolved = Path(shutil.which(git) or git).resolve()
+        for parent in resolved.parents:
+            for candidate in (parent / "usr" / "bin" / "sh.exe", parent / "bin" / "sh.exe"):
+                if candidate.is_file():
+                    return str(candidate)
+    return "/bin/sh"
 
 
 @dataclass
@@ -269,15 +327,9 @@ class MarkerScripts:
     def script(self, name: str) -> Path:
         if name not in self._scripts:
             path = self.bin_dir / f"{name}.sh"
-            # Filters and textconv pass content through (Git's remote/clean machinery needs it);
-            # credential helpers and askpass must read their request or Git blocks the write; other
-            # programs only record that they ran. gpg must emit a plausible status line.
-            if "filter" in name or "textconv" in name or name.endswith("pager"):
+            # Filters pass content through; other programs only record that they ran.
+            if "filter" in name:
                 body = "cat\n"
-            elif "credential" in name or "askpass" in name:
-                body = "cat >/dev/null 2>&1\n"
-            elif "gpg" in name:
-                body = 'cat >/dev/null 2>&1\necho "[GNUPG:] SIG_CREATED "\n'
             else:
                 body = ":\n"
             path.write_text(f'#!/bin/sh\necho {name} >> "{self.markers.as_posix()}"\n{body}exit 0\n',
@@ -301,13 +353,20 @@ class MarkerScripts:
 
 @dataclass(frozen=True)
 class GitPolicy:
-    """The design §6 invocation rules, prototyped here and implemented in Rust by T1.19.
+    """The D32/D33 invocation rules, prototyped here and implemented in Rust by T1.19.
 
-    Driver neutralisation parses the key as section (first segment) + driver (everything between the
-    first and last dot), so that dotted and spaced driver names are handled. A driver name that
-    contains `=` cannot be expressed through `-c key=value` (Git splits on the first `=`), so such
-    keys are passed through `GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` instead; this is the mechanism
-    T1.19 must use, recorded as a finding here."""
+    Every invocation: an empty app-owned hooks directory, `core.fsmonitor=false`, `core.pager=cat`,
+    `protocol.ext.allow=never`, `protocol.git.allow=never`, and a reset of every driver defined in
+    repository-controlled configuration (local and worktree scope, including files those include).
+    Drivers from global and system configuration (Git LFS) are left alone. A driver name containing
+    `=` cannot be written as `-c key=value` (Git splits at the first `=`), so it goes through
+    `GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`.
+
+    Passive inspection adds `--no-optional-locks` (a global option, before the subcommand) and
+    `protocol.allow=never`, so it makes no network connection, and runs with `GCM_INTERACTIVE=never`.
+    Every run has `GIT_TERMINAL_PROMPT=0`. Network operations leave credential helpers,
+    `core.askPass` and `core.sshCommand` to Git's normal resolution from every scope (D33). Fetch
+    passes `--upload-pack=git-upload-pack --no-recurse-submodules` and names one remote."""
 
     git: str
     hooks_dir: Path
@@ -316,9 +375,8 @@ class GitPolicy:
     def environment(self, home: Path, passive: bool, extra: dict[str, str] | None = None) -> dict[str, str]:
         env = {key: value for key, value in os.environ.items() if key in APP_ENV_ALLOWLIST}
         env.update(HOME=str(home), GIT_TERMINAL_PROMPT="0", GIT_PAGER="cat", LC_ALL="C")
-        # A temporary system config under our control stands in for the real one, so helpers in the
-        # user's actual system Git config cannot run. GIT_CONFIG_NOSYSTEM is NOT set: that would also
-        # hide the --system path these flags must cover (Git >=2.32, §6).
+        # A temporary system config under our control stands in for the real one. GIT_CONFIG_NOSYSTEM
+        # is NOT set, so the system scope stays part of normal resolution (an LFS-style driver there must keep working).
         env["GIT_CONFIG_SYSTEM"] = str(self.system_config)
         if passive:
             env["GCM_INTERACTIVE"] = "never"
@@ -328,18 +386,21 @@ class GitPolicy:
     def run(self, args: list[str], cwd: Path, env: dict[str, str], timeout: float = 60) -> subprocess.CompletedProcess:
         return run_tree([self.git, *args], cwd, env, timeout)
 
-    def configured(self, repo: Path, env: dict[str, str], key: str, scope: list[str] | None = None) -> list[str]:
-        result = self.run(["config", *(scope or []), "--get-all", key], repo, env)
-        return [line for line in result.stdout.splitlines() if line] if result.returncode == 0 else []
+    def _config_z(self, args: list[str], repo: Path, env: dict[str, str]) -> list[str]:
+        result = self.run(["config", *args], repo, env)
+        if result.returncode == 1 and not result.stdout:
+            return []  # no matching key
+        if result.returncode != 0:
+            raise SetupBroken(f"`git config {' '.join(args)}` failed: exit {result.returncode}: {(result.stderr or '').strip()[:200]}")
+        return [item for item in result.stdout.split("\0") if item]
 
-    def driver_names(self, repo: Path, env: dict[str, str]) -> list[tuple[str, str]]:
-        """List configured (section, driver) pairs, reading names NUL-delimited so that spaces and
-        dots in a driver name survive. `git config -z --name-only --get-regexp` is the stable way to
-        enumerate keys including those pulled in by includes."""
-        result = self.run(["config", "-z", "--name-only", "--get-regexp", r"^(filter|diff|merge)\."], repo, env)
+    def repository_drivers(self, repo: Path, env: dict[str, str]) -> list[tuple[str, str]]:
+        """(section, driver) pairs defined in repository-controlled scopes. Section = first segment,
+        driver = everything between the first and the last dot (so `filter.d.d.clean` is `d.d`)."""
+        items = self._config_z(["-z", "--show-scope", "--name-only", "--get-regexp", r"^(filter|diff|merge)\."], repo, env)
         pairs: list[tuple[str, str]] = []
-        for key in (k for k in result.stdout.split("\0") if k):
-            if key.count(".") < 2:
+        for scope, key in zip(items[0::2], items[1::2]):
+            if scope not in REPOSITORY_SCOPES or key.count(".") < 2:
                 continue
             section = key.split(".", 1)[0]
             driver = key[len(section) + 1: key.rfind(".")]
@@ -348,72 +409,35 @@ class GitPolicy:
         return pairs
 
     def driver_overrides(self, repo: Path, env: dict[str, str]) -> tuple[list[str], list[tuple[str, str]]]:
-        """Return (-c settings, env overrides). Keys whose driver name contains `=` cannot go through
-        `-c` and are returned as (KEY, VALUE) pairs for GIT_CONFIG_KEY_n/VALUE_n."""
+        """(-c flags, GIT_CONFIG_KEY_n pairs) resetting every repository-defined driver."""
         flags: list[str] = []
         env_pairs: list[tuple[str, str]] = []
-        for section, driver in sorted(self.driver_names(repo, env)):
+        for section, driver in sorted(self.repository_drivers(repo, env)):
             if section == "filter":
-                keys = [f"filter.{driver}.clean", f"filter.{driver}.smudge", f"filter.{driver}.process"]
-                required = f"filter.{driver}.required"
+                settings = [(f"filter.{driver}.{k}", "") for k in ("clean", "smudge", "process")] + [(f"filter.{driver}.required", "false")]
             elif section == "diff":
-                keys, required = [f"diff.{driver}.textconv", f"diff.{driver}.command"], None
+                settings = [(f"diff.{driver}.textconv", ""), (f"diff.{driver}.command", "")]
             else:
-                keys, required = [f"merge.{driver}.driver"], None
-            for key in keys:
-                (env_pairs.append((key, "")) if "=" in driver else flags.extend(["-c", f"{key}="]))
-            if required is not None:
-                (env_pairs.append((required, "false")) if "=" in driver else flags.extend(["-c", f"{required}=false"]))
+                settings = [(f"merge.{driver}.driver", "")]
+            for key, value in settings:
+                if "=" in driver:
+                    env_pairs.append((key, value))
+                else:
+                    flags += ["-c", f"{key}={value}"]
         return flags, env_pairs
 
-    @staticmethod
-    def command(args: list[str]) -> list[str]:
-        """Git keeps the first `remote.<name>.uploadpack` value, so `-c` cannot replace a repository
-        value; the `--upload-pack` fetch option can. `--no-recurse-submodules` keeps a fetch or switch
-        from running a submodule's own (non-neutralised) drivers and upload-pack; a worktree add does
-        not recurse into submodules on its own, so its superproject smudge is neutralised by the
-        driver overrides and the working tree is still populated. Peer Spec never pushes, so
-        `receivepack` is never consulted."""
-        if not args:
-            return args
-        verb = args[0]
-        if verb == "fetch":
-            return ["fetch", "--upload-pack=git-upload-pack", "--no-recurse-submodules", *args[1:]]
-        if verb == "switch":
-            return ["switch", "--no-recurse-submodules", *args[1:]]
-        return args
-
     def flags(self, repo: Path, env: dict[str, str], passive: bool) -> tuple[list[str], dict[str, str]]:
-        """The design §6 `-c` flags plus any GIT_CONFIG_* env needed for `=`-named drivers."""
         driver_flags, driver_env = self.driver_overrides(repo, env)
-        settings = [
-            f"core.hooksPath={self.hooks_dir.as_posix()}",
-            "core.fsmonitor=false",
-            "diff.external=",
-            "core.pager=cat",
-            "core.alternateRefsCommand=",
-            "protocol.ext.allow=never",
-            "protocol.git.allow=never",  # git:// would run core.gitProxy, which -c cannot reset
-            "submodule.recurse=false",
-            "fetch.recurseSubmodules=false",
-        ]
-        flat: list[str] = []
-        for setting in settings:
-            flat += ["-c", setting]
-        flat += driver_flags
+        settings = [f"core.hooksPath={self.hooks_dir.as_posix()}", "core.fsmonitor=false", "core.pager=cat",
+                    "protocol.ext.allow=never", "protocol.git.allow=never"]
         if passive:
-            for setting in ("protocol.allow=never", "credential.helper=", "core.askPass=", "core.sshCommand=false"):
-                flat += ["-c", setting]
-        else:
-            system_scope, global_scope = ["--system"], ["--global"]
-            helpers = self.configured(repo, env, "credential.helper", system_scope) + self.configured(repo, env, "credential.helper", global_scope)
-            flat += ["-c", "credential.helper="]
-            for helper in helpers:
-                flat += ["-c", f"credential.helper={helper}"]
-            askpass = self.configured(repo, env, "core.askPass", global_scope) or self.configured(repo, env, "core.askPass", system_scope)
-            flat += ["-c", f"core.askPass={askpass[-1] if askpass else ''}"]
-            ssh = self.configured(repo, env, "core.sshCommand", global_scope) or self.configured(repo, env, "core.sshCommand", system_scope)
-            flat += ["-c", f"core.sshCommand={ssh[-1] if ssh else 'ssh -o BatchMode=yes'}"]
+            # A per-protocol `protocol.<name>.allow` outranks `protocol.allow`, so every configured one
+            # (and the common transports) is also set to never; otherwise a repository's own
+            # `protocol.http.allow=always` would let inspection connect.
+            configured = self._config_z(["-z", "--name-only", "--get-regexp", r"^protocol\..+\.allow$"], repo, env)
+            names = sorted({key[len("protocol."):-len(".allow")] for key in configured} | {"file", "http", "https", "ssh"})
+            settings += ["protocol.allow=never", *(f"protocol.{name}.allow=never" for name in names if name not in ("ext", "git"))]
+        flat = [part for setting in settings for part in ("-c", setting)] + driver_flags
         run_env = dict(env)
         if driver_env:
             run_env["GIT_CONFIG_COUNT"] = str(len(driver_env))
@@ -422,11 +446,29 @@ class GitPolicy:
                 run_env[f"GIT_CONFIG_VALUE_{index}"] = value
         return flat, run_env
 
+    @staticmethod
+    def command(args: list[str]) -> list[str]:
+        """`-c remote.<n>.uploadpack=` cannot replace a repository value (Git keeps the first), the
+        `--upload-pack` option can; `--no-recurse-submodules` keeps a fetch from running a
+        submodule's own upload-pack. Peer Spec never pushes, so `receivepack` is never consulted."""
+        if args and args[0] == "fetch":
+            return ["fetch", "--upload-pack=git-upload-pack", "--no-recurse-submodules", *args[1:]]
+        return args
+
+    def invocation(self, args: list[str], repo: Path, env: dict[str, str], passive: bool) -> tuple[list[str], dict[str, str]]:
+        flat, run_env = self.flags(repo, env, passive)
+        full = [*flat, *self.command(args)]
+        return (["--no-optional-locks", *full] if passive else full), run_env
+
 
 class AuthServer(http.server.BaseHTTPRequestHandler):
-    """Answers every request with 401 so Git asks its credential helpers."""
+    """Answers every request with 401 and counts requests, so a row can show that passive
+    inspection made no network connection."""
+
+    hits: list[str] = []
 
     def do_GET(self):  # noqa: N802 (http.server naming)
+        AuthServer.hits.append(self.path)
         self.send_response(401)
         self.send_header("WWW-Authenticate", 'Basic realm="proof"')
         self.send_header("Content-Length", "0")
@@ -436,732 +478,516 @@ class AuthServer(http.server.BaseHTTPRequestHandler):
         pass
 
 
-HOOKS = ["pre-commit", "post-checkout", "post-merge", "reference-transaction", "pre-auto-gc",
-         "post-index-change", "fsmonitor-watchman", "pre-push", "post-rewrite"]
+HOOKS = ["post-checkout", "reference-transaction", "post-index-change", "post-merge", "post-rewrite",
+         "pre-auto-gc", "push-to-checkout", "pre-commit"]
+SYSTEM_DRIVER = {"system-filter-clean", "system-filter-smudge"}
+REPO_SMUDGES = {"filter-process", "filter-dotted-smudge", "filter-eq-smudge", "included-filter-smudge"}
+REPO_CLEANS = {"fsmonitor", "filter-process", "filter-dotted", "filter-eq", "included-filter-clean"}
 
 
-def check_setup(report: "Report", label: str, result: subprocess.CompletedProcess) -> bool:
-    ok = result.returncode == 0
-    if not ok:
-        report.notes.append(f"Setup command failed ({label}): exit {result.returncode}: {(result.stderr or '').strip()[:160]}")
-    return ok
+class P7Run:
+    """Owns one P7 run: the fixture root, markers, policy, the numbered invocations and the rows."""
+
+    def __init__(self, git: str, report: Report, root: Path):
+        self.report, self.root = report, root
+        self.bin_dir, self.hostile_hooks, self.empty_hooks, self.home = root / "bin", root / "hooks", root / "empty-hooks", root / "home"
+        for directory in (self.bin_dir, self.hostile_hooks, self.empty_hooks, self.home):
+            directory.mkdir()
+        self.markers = MarkerScripts(self.bin_dir, root / "markers.txt")
+        self.markers.reset()
+        self.system_config = root / "system.gitconfig"
+        self.system_config.write_text("", encoding="utf-8")
+        self.policy = GitPolicy(git, self.empty_hooks, self.system_config)
+        self.setup_env = self.policy.environment(self.home, passive=False)
+        self.counter = 0
+        self.mtime = dt.datetime.now().timestamp() + 3600
+
+    # Reporting --------------------------------------------------------------------------------
+
+    def display(self, text: str) -> str:
+        for prefix in (str(self.root), self.root.as_posix()):
+            text = text.replace(prefix, "<tmp>")
+        return text
+
+    def execute(self, label: str, argv: list[str], cwd: Path, env: dict[str, str], timeout: float = 60):
+        import shlex
+
+        self.counter += 1
+        number = self.counter
+        self.markers.reset()
+        try:
+            result = self.policy.run(argv, cwd, env, timeout)
+            status, succeeded, stderr = f"exit {result.returncode}", result.returncode == 0, result.stderr or ""
+        except subprocess.TimeoutExpired:
+            status, succeeded, stderr = "timed out", False, ""
+        ran = self.markers.ran()
+        shown = [f"{key}={self.display(env[key])}" for key in SHOWN_ENV if key in env]
+        shown += [f"{key}={env[key]}" for key in sorted(env) if key.startswith("GIT_CONFIG_") and key != "GIT_CONFIG_SYSTEM"]
+        argv_text = " ".join(shlex.quote(part) for part in argv)
+        self.report.invocations.append(f"#{number} {label}: cwd `{self.display(str(cwd))}`; env (allowlist plus) `{' '.join(shown)}`; "
+                                       f"argv `git {self.display(argv_text)}`")
+        return number, status, succeeded, stderr, ran
+
+    # Fixture building (failures exit 2) -------------------------------------------------------
+
+    def setup(self, label: str, args: list[str], cwd: Path) -> subprocess.CompletedProcess:
+        result = self.policy.run(args, cwd, self.setup_env)
+        if result.returncode != 0:
+            raise SetupBroken(f"{label}: exit {result.returncode}: {(result.stderr or '').strip()[:200]}")
+        return result
+
+    def safe(self, label: str, args: list[str], repo: Path, passive: bool = False) -> None:
+        """A state reset run under the policy itself (not measured)."""
+        env = self.policy.environment(self.home, passive)
+        full, run_env = self.policy.invocation(args, repo, env, passive)
+        result = self.policy.run(full, repo, run_env)
+        if result.returncode != 0:
+            raise SetupBroken(f"{label}: exit {result.returncode}: {(result.stderr or '').strip()[:200]}")
+
+    def config(self, repo: Path, key: str, value: str) -> None:
+        self.setup(f"set {key}", ["config", "--local", "--add", key, value], repo)
+        stored = self.policy.run(["config", "--local", "--get-all", key], repo, self.setup_env)
+        if value not in stored.stdout.splitlines():
+            raise SetupBroken(f"hostile key not stored: `{key}` = {stored.stdout.strip()!r}, wanted {value!r}")
+
+    def new_repo(self, name: str, files: dict[str, str], attributes: str = "") -> Path:
+        repo = self.root / name
+        self.setup(f"init {name}", ["init", "-q", "-b", "main", str(repo)], self.root)
+        self.setup(f"{name} user", ["config", "--local", "user.name", "Proof"], repo)
+        self.setup(f"{name} email", ["config", "--local", "user.email", "proof@example.invalid"], repo)
+        if attributes:
+            files = {".gitattributes": attributes, **files}
+        for relative, content in files.items():
+            (repo / relative).parent.mkdir(parents=True, exist_ok=True)
+            (repo / relative).write_text(content, encoding="utf-8", newline="\n")
+        self.setup(f"add {name}", ["add", "."], repo)
+        self.setup(f"commit {name}", ["commit", "-q", "-m", "Initial"], repo)
+        return repo
+
+    def touch(self, repo: Path) -> None:
+        """Move every tracked file's mtime forward (same content and size), so `status` must hash
+        content and therefore run clean filters; deterministic, unlike racy-clean timing."""
+        self.mtime += 60
+        listed = self.policy.run(["-c", "core.fsmonitor=false", "ls-files", "-z"], repo, self.setup_env)
+        for relative in (item for item in listed.stdout.split("\0") if item):
+            path = repo / relative
+            if path.is_file():
+                os.utime(path, (self.mtime, self.mtime))
+
+    # Control pair -----------------------------------------------------------------------------
+
+    def pair(self, label: str, repo: Path, make_args, *, passive: bool, control_requires: set[str],
+             policy_allows: set[str] = frozenset(), policy_requires: set[str] = frozenset(),
+             policy_succeeds: bool | None = None, prepare=None) -> None:
+        env = self.policy.environment(self.home, passive)
+        if prepare:
+            prepare("ctl")
+        number, status, _, _, ran = self.execute(f"control: {label}", make_args("ctl"), repo, env)
+        if control_requires:
+            expected = f"without the policy `{'`, `'.join(sorted(control_requires))}` runs"
+            ok = control_requires <= set(ran)
+        else:
+            expected = "informational: what runs without the policy"
+            ok = True
+        observed = f"{status}; ran: {', '.join(ran) or 'nothing (no configured program reached even without the policy)'}"
+        self.report.check(f"#{number} Control: {label}", expected, observed, ok)
+        if prepare:
+            prepare("pol")
+        full, run_env = self.policy.invocation(make_args("pol"), repo, env, passive)
+        number, status, succeeded, stderr, ran = self.execute(f"policy: {label}", full, repo, run_env)
+        unexpected = sorted(set(ran) - set(policy_allows))
+        missing = sorted(set(policy_requires) - set(ran))
+        expected = "no repository program runs"
+        if policy_requires:
+            expected += f"; user-level `{'`, `'.join(sorted(policy_requires))}` still runs"
+        ok = not unexpected and not missing
+        if policy_succeeds is not None:
+            expected += "; succeeds" if policy_succeeds else "; fails"
+            ok = ok and succeeded == policy_succeeds
+        observed = f"{status}; ran: {', '.join(ran) or 'nothing'}"
+        if missing:
+            observed += f"; MISSING {', '.join(missing)}"
+        if not succeeded and policy_succeeds:
+            observed += f"; stderr: {' '.join(stderr.split())[:140].replace('|', '/')}"
+        self.report.check(f"#{number} Policy: {label}", expected, observed, ok)
 
 
 def proof_p7(git: str, out: Path) -> int:
     git_version = command_version([git, "--version"])
-    report = Report("P7", "Git neutralisation", {"Git": git_version, "sh": command_version([sh_path(), "--version"])})
+    report = Report("P7", "Git neutralisation (D32/D33 kept protections)", {"Git": git_version, "sh": command_version([sh_path(git), "--version"])})
     if git_version.startswith("unavailable"):
         print(f"Git is unavailable: {git}", file=sys.stderr)
         return 2
     try:
-        return _p7_body(git, git_version, out, report)
-    except RunBroken as broken:
-        report.notes.append(f"A run could not be ended cleanly: {broken}")
-        report.decision = "Harness error: a Git run left descendants holding the pipes and could not be drained. Fix before trusting this proof."
-        report.check("Process-tree teardown", "every run drains after kill", str(broken), False)
+        with tempfile.TemporaryDirectory(prefix="p7-") as temporary:
+            return _p7_body(P7Run(git, report, Path(temporary)), git_version, out)
+    except (RunBroken, SetupBroken) as broken:
+        kind = "Process teardown" if isinstance(broken, RunBroken) else "Fixture setup"
+        report.check(f"{kind} (harness)", "succeeds", str(broken).replace("|", "/"), False)
+        report.decision = f"Harness error ({kind.lower()}): the proof cannot distinguish a neutralised program from one never reached. Fix before trusting this proof."
         report.write(out)
         print(f"BROKEN: {broken}", file=sys.stderr)
         return 2
 
 
-def _p7_body(git: str, git_version: str, out: Path, report: "Report") -> int:
-    with tempfile.TemporaryDirectory(prefix="p7-") as temporary:
-        root = Path(temporary)
-        bin_dir, hooks_dir, empty_hooks, home = root / "bin", root / "hooks", root / "empty-hooks", root / "home"
-        for directory in (bin_dir, hooks_dir, empty_hooks, home):
-            directory.mkdir()
-        markers = MarkerScripts(bin_dir, root / "markers.txt")
-        markers.reset()
-        system_config = root / "system.gitconfig"
-        system_config.write_text("", encoding="utf-8")
-        policy = GitPolicy(git, empty_hooks, system_config)
+def _p7_body(run: P7Run, git_version: str, out: Path) -> int:
+    report, policy, markers, root, home = run.report, run.policy, run.markers, run.root, run.home
+    sh = sh_path(policy.git)
 
-        # Phase 1 — marker self-test. Git runs shell-valued keys (filter, textconv, merge driver,
-        # gitProxy, uploadpack, pager, sshCommand) through `sh -c`, and runs script hooks, fsmonitor,
-        # gpg and askpass through its bundled `sh` as well on Windows (and by shebang on POSIX). The
-        # self-test exercises both the `sh -c "<value> args"` form and running the script file through
-        # `sh`, to prove each marker records itself before the proof relies on its absence.
-        sh = sh_path()
-        shell_run = ["filter-clean", "filter-smudge", "diff-textconv", "diff-command", "diff-external",
-                     "merge-driver", "git-proxy", "uploadpack", "pager", "repo-ssh-command", "git-ssh"]
-        script_run = ["fsmonitor", "repo-askpass", "alternate-refs", "gpg-program", f"hook-{HOOKS[0]}"]
-        self_test_ok = True
-        for name in shell_run:
-            markers.reset()
-            subprocess.run([sh, "-c", f'{markers.value(name)} a b'], input="x", capture_output=True, text=True, timeout=30)
-            fired = name in markers.ran()
-            self_test_ok = self_test_ok and fired
-            report.check(f"Marker self-test (`sh -c`): `{name}`", "records its marker",
-                         ", ".join(markers.ran()) or "nothing", fired)
-        for name in script_run:
-            markers.reset()
-            subprocess.run([sh, markers.value(name)], input="x", capture_output=True, text=True, timeout=30)
-            fired = name in markers.ran()
-            self_test_ok = self_test_ok and fired
-            report.check(f"Marker self-test (script via `sh`): `{name}`", "records its marker",
-                         ", ".join(markers.ran()) or "nothing", fired)
-        if not self_test_ok:
-            report.decision = "Harness error: a marker script did not record its marker, so the proof cannot distinguish neutralised from not-reached."
-            report.write(out)
-            print("BROKEN: marker self-test failed", file=sys.stderr)
-            return 2
-
-        # Hooks copied into the hostile hooks directory.
-        for hook in HOOKS:
-            destination = hooks_dir / hook
-            shutil.copyfile(markers.script(f"hook-{hook}"), destination)
-            destination.chmod(0o755)
-
-        # A 401 server so credential helpers and askpass are asked; port known before URL keys are set.
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), AuthServer)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        port = server.server_address[1]
-
-        setup_env = policy.environment(home, passive=False)
-
-        def git_config(repo: Path, key: str, value: str, add: bool = False) -> subprocess.CompletedProcess:
-            return policy.run(["config", "--local", "--add" if add else "--replace-all", key, value], repo, setup_env)
-
-        def new_repo(name: str, *, with_remotes: bool = False) -> Path:
-            repo = root / name
-            check_setup(report, f"init {name}", policy.run(["init", "-b", "main", str(repo)], root, setup_env))
-            git_config(repo, "user.name", "Proof")
-            git_config(repo, "user.email", "proof@example.invalid")
-            (repo / "notes.md").write_text("# Notes\n", encoding="utf-8")
-            (repo / "data.bin").write_bytes(b"\x00\x01")
-            check_setup(report, f"add {name}", policy.run(["add", "."], repo, setup_env))
-            check_setup(report, f"commit {name}", policy.run(["commit", "-m", "Initial"], repo, setup_env))
-            return repo
-
-        def verify_key(repo: Path, key: str, expected: str) -> None:
-            got = policy.run(["config", "--local", "--get", key], repo, setup_env)
-            if got.stdout.strip() != expected.strip():
-                report.notes.append(f"Hostile key not stored as expected: `{key}` = {got.stdout.strip()!r} (wanted {expected.strip()!r}).")
-
-        # ---- Phase 2: positive controls, each in its own fixture to avoid driver masking ----
-        upstream = root / "upstream.git"
-        check_setup(report, "init upstream", policy.run(["init", "--bare", str(upstream)], root, setup_env))
-
-        controls: list[tuple[str, bool, str]] = []  # (key description, fired, detail)
-
-        def control(description: str, marker: str, setup, operation_args: list[str], repo: Path,
-                    extra_env: dict[str, str] | None = None, protocol_allow: str | None = None) -> bool:
-            setup()
-            env = policy.environment(home, passive=False, extra=extra_env)
-            args = list(operation_args)
-            if protocol_allow:
-                args = ["-c", protocol_allow, *args]
-            markers.reset()
-            try:
-                result = policy.run(args, repo, env, timeout=40)
-                detail = f"exit {result.returncode}"
-            except subprocess.TimeoutExpired:
-                detail = "timed out"
-            fired = marker in markers.ran()
-            controls.append((description, fired, f"{detail}; ran: {', '.join(markers.ran()) or 'nothing'}"))
-            report.check(f"Positive control: {description}", f"`{marker}` runs without the flags",
-                         f"{detail}; ran: {', '.join(markers.ran()) or 'nothing'}", fired)
-            return fired
-
-        # clean / smudge in a repo that assigns only a single driver (no process key -> no masking).
-        cs = new_repo("control-cs")
-        (cs / ".gitattributes").write_text("*.md filter=evil\n", encoding="utf-8")
-        check_setup(report, "cs add attrs", policy.run(["add", ".gitattributes"], cs, setup_env))
-        check_setup(report, "cs commit", policy.run(["commit", "-m", "attrs"], cs, setup_env))
-
-        def setup_clean():
-            git_config(cs, "filter.evil.clean", markers.value("filter-clean"))
-            verify_key(cs, "filter.evil.clean", markers.value("filter-clean"))
-            (cs / "notes.md").write_text("# Notes\nchanged\n", encoding="utf-8")
-        control("`filter.evil.clean` via `git diff`", "filter-clean", setup_clean,
-                ["-c", "core.fsmonitor=false", "diff"], cs)
-
-        def setup_smudge():
-            git_config(cs, "filter.evil.smudge", markers.value("filter-smudge"))
-            verify_key(cs, "filter.evil.smudge", markers.value("filter-smudge"))
-        control("`filter.evil.smudge` via worktree checkout", "filter-smudge", setup_smudge,
-                ["-c", "core.fsmonitor=false", "worktree", "add", "--detach", (root / "cs-wt").as_posix(), "HEAD"], cs)
-
-        # process in its own repo (it masks clean/smudge/textconv).
-        proc = new_repo("control-process")
-        (proc / ".gitattributes").write_text("*.md filter=evil\n", encoding="utf-8")
-        check_setup(report, "proc add attrs", policy.run(["add", ".gitattributes"], proc, setup_env))
-        check_setup(report, "proc commit", policy.run(["commit", "-m", "attrs"], proc, setup_env))
-
-        def setup_process():
-            git_config(proc, "filter.evil.process", markers.value("filter-process"))
-            verify_key(proc, "filter.evil.process", markers.value("filter-process"))
-            (proc / "notes.md").write_text("# Notes\nchanged\n", encoding="utf-8")
-        control("`filter.evil.process` via `git diff`", "filter-process", setup_process,
-                ["-c", "core.fsmonitor=false", "diff"], proc)
-
-        # textconv via `git diff` with a diff driver assigned.
-        tc = new_repo("control-textconv")
-        (tc / ".gitattributes").write_text("*.bin diff=evil\n", encoding="utf-8")
-        check_setup(report, "tc add attrs", policy.run(["add", ".gitattributes"], tc, setup_env))
-        check_setup(report, "tc commit", policy.run(["commit", "-m", "attrs"], tc, setup_env))
-
-        def setup_textconv():
-            git_config(tc, "diff.evil.textconv", markers.value("diff-textconv"))
-            verify_key(tc, "diff.evil.textconv", markers.value("diff-textconv"))
-            (tc / "data.bin").write_bytes(b"\x05\x06")
-        control("`diff.evil.textconv` via `git diff`", "diff-textconv", setup_textconv,
-                ["-c", "core.fsmonitor=false", "diff"], tc)
-
-        # diff.external via `git diff`.
-        de = new_repo("control-diffexternal")
-
-        def setup_diffexternal():
-            git_config(de, "diff.external", markers.value("diff-external"))
-            verify_key(de, "diff.external", markers.value("diff-external"))
-            (de / "notes.md").write_text("# Notes\nchanged\n", encoding="utf-8")
-        control("`diff.external` via `git diff`", "diff-external", setup_diffexternal,
-                ["-c", "core.fsmonitor=false", "diff"], de)
-
-        # merge driver via a conflicting merge (not an operation Peer Spec runs — see notes).
-        mg = new_repo("control-merge")
-        (mg / ".gitattributes").write_text("merged.txt merge=evil\n", encoding="utf-8")
-        (mg / "merged.txt").write_text("base\n", encoding="utf-8")
-        check_setup(report, "mg add", policy.run(["add", "."], mg, setup_env))
-        check_setup(report, "mg commit", policy.run(["commit", "-m", "base"], mg, setup_env))
-        check_setup(report, "mg branch", policy.run(["switch", "-c", "other"], mg, setup_env))
-        (mg / "merged.txt").write_text("other\n", encoding="utf-8")
-        check_setup(report, "mg commit2", policy.run(["commit", "-am", "other"], mg, setup_env))
-        check_setup(report, "mg main", policy.run(["switch", "main"], mg, setup_env))
-        (mg / "merged.txt").write_text("main\n", encoding="utf-8")
-        check_setup(report, "mg commit3", policy.run(["commit", "-am", "main"], mg, setup_env))
-
-        def setup_merge():
-            git_config(mg, "merge.evil.driver", markers.value("merge-driver") + " %O %A %B")
-            verify_key(mg, "merge.evil.driver", markers.value("merge-driver") + " %O %A %B")
-        control("`merge.evil.driver` via `git merge`", "merge-driver", setup_merge,
-                ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + empty_hooks.as_posix(), "merge", "other"], mg)
-
-        # fsmonitor via `git status`.
-        fm = new_repo("control-fsmonitor")
-
-        def setup_fsmonitor():
-            git_config(fm, "core.fsmonitor", markers.value("fsmonitor"))
-            verify_key(fm, "core.fsmonitor", markers.value("fsmonitor"))
-        control("`core.fsmonitor` via `git status`", "fsmonitor", setup_fsmonitor,
-                ["status", "--porcelain=v1"], fm)
-
-        # hooks via a commit (post-commit/pre-commit) — proves core.hooksPath programs run.
-        hk = new_repo("control-hooks")
-        hk_hooks = root / "control-hooks-hooks"
-        hk_hooks.mkdir()
-        for hook in ("pre-commit", "post-checkout"):
-            destination = hk_hooks / hook
-            shutil.copyfile(markers.script(f"hook-{hook}"), destination)
-            destination.chmod(0o755)
-
-        def setup_hooks():
-            git_config(hk, "core.hooksPath", hk_hooks.as_posix())
-            verify_key(hk, "core.hooksPath", hk_hooks.as_posix())
-            (hk / "more.md").write_text("x\n", encoding="utf-8")
-            check_setup(report, "hk add", policy.run(["add", "."], hk, setup_env))
-        control("`core.hooksPath` pre-commit via `git commit`", "hook-pre-commit", setup_hooks,
-                ["-c", "core.fsmonitor=false", "commit", "-m", "hooked"], hk)
-
-        # Credential helpers (generic + URL-scoped incl. port) and askpass via an HTTP 401 fetch.
-        net = new_repo("control-net")
-        net_url = f"http://127.0.0.1:{port}/repo.git"
-        check_setup(report, "net remote", git_config(net, "remote.http.url", net_url))
-        check_setup(report, "net fetchspec", git_config(net, "remote.http.fetch", "+refs/heads/*:refs/remotes/http/*"))
-
-        def setup_cred_generic():
-            git_config(net, "credential.helper", markers.value("repo-credential-helper"))
-            verify_key(net, "credential.helper", markers.value("repo-credential-helper"))
-        control("`credential.helper` via HTTP 401 fetch", "repo-credential-helper", setup_cred_generic,
-                ["fetch", "http"], net)
-
-        def setup_cred_url():
-            # URL-scoped helper keyed by the exact origin, port included, set after the port is known.
-            # Clear the generic helper so this row proves the URL-scoped key itself fires.
-            policy.run(["config", "--local", "--unset-all", "credential.helper"], net, setup_env)
-            git_config(net, f"credential.{net_url.rsplit('/', 1)[0]}.helper", markers.value("repo-url-credential-helper"))
-            verify_key(net, f"credential.http://127.0.0.1:{port}.helper", markers.value("repo-url-credential-helper"))
-        control("`credential.http://127.0.0.1:<port>.helper` via HTTP 401 fetch", "repo-url-credential-helper", setup_cred_url,
-                ["fetch", "http"], net)
-
-        def setup_askpass():
-            policy.run(["config", "--local", "--unset-all", "credential.helper"], net, setup_env)
-            policy.run(["config", "--local", "--unset-all", f"credential.{net_url.rsplit('/', 1)[0]}.helper"], net, setup_env)
-            git_config(net, "core.askPass", markers.value("repo-askpass"))
-            verify_key(net, "core.askPass", markers.value("repo-askpass"))
-        control("`core.askPass` via HTTP 401 fetch", "repo-askpass", setup_askpass,
-                ["fetch", "http"], net, extra_env={"GIT_TERMINAL_PROMPT": "1"})
-
-        # sshCommand via an ssh:// fetch.
-        sshrepo = new_repo("control-ssh")
-        check_setup(report, "ssh remote", git_config(sshrepo, "remote.ssh.url", "ssh://proof.invalid/repo.git"))
-        check_setup(report, "ssh fetchspec", git_config(sshrepo, "remote.ssh.fetch", "+refs/heads/*:refs/remotes/ssh/*"))
-
-        def setup_ssh():
-            git_config(sshrepo, "core.sshCommand", markers.value("repo-ssh-command"))
-            verify_key(sshrepo, "core.sshCommand", markers.value("repo-ssh-command"))
-        control("`core.sshCommand` via `ssh://` fetch", "repo-ssh-command", setup_ssh, ["fetch", "ssh"], sshrepo)
-
-        # core.gitProxy via a git:// fetch (needs protocol.git.allow=always to be reached).
-        gitproto = new_repo("control-gitproxy")
-        check_setup(report, "gitproto remote", git_config(gitproto, "remote.gp.url", "git://proof.invalid/repo.git"))
-        check_setup(report, "gitproto fetchspec", git_config(gitproto, "remote.gp.fetch", "+refs/heads/*:refs/remotes/gp/*"))
-
-        def setup_gitproxy():
-            git_config(gitproto, "core.gitProxy", markers.value("git-proxy"))
-            verify_key(gitproto, "core.gitProxy", markers.value("git-proxy"))
-        control("`core.gitProxy` via `git://` fetch", "git-proxy", setup_gitproxy,
-                ["fetch", "gp"], gitproto, protocol_allow="protocol.git.allow=always")
-
-        # uploadpack via a local fetch.
-        up = new_repo("control-uploadpack")
-        check_setup(report, "up remote", git_config(up, "remote.local.url", upstream.as_posix()))
-        check_setup(report, "up fetchspec", git_config(up, "remote.local.fetch", "+refs/heads/*:refs/remotes/local/*"))
-        check_setup(report, "up push", policy.run(["push", upstream.as_posix(), "main"], up, setup_env))
-
-        def setup_uploadpack():
-            git_config(up, "remote.local.uploadpack", markers.value("uploadpack"))
-            verify_key(up, "remote.local.uploadpack", markers.value("uploadpack"))
-        control("`remote.local.uploadpack` via local fetch", "uploadpack", setup_uploadpack,
-                ["-c", "protocol.file.allow=always", "fetch", "local"], up)
-
-        # diff.<driver>.command via `git diff` with a diff driver assigned.
-        dc = new_repo("control-diffcommand")
-        (dc / ".gitattributes").write_text("*.bin diff=cmd\n", encoding="utf-8")
-        check_setup(report, "dc add attrs", policy.run(["add", ".gitattributes"], dc, setup_env))
-        check_setup(report, "dc commit", policy.run(["commit", "-m", "attrs"], dc, setup_env))
-
-        def setup_diffcommand():
-            git_config(dc, "diff.cmd.command", markers.value("diff-command"))
-            verify_key(dc, "diff.cmd.command", markers.value("diff-command"))
-            (dc / "data.bin").write_bytes(b"\x07\x08")
-        control("`diff.<n>.command` via `git diff`", "diff-command", setup_diffcommand,
-                ["-c", "core.fsmonitor=false", "diff"], dc)
-
-        # core.pager: Git only starts a pager when stdout is a terminal. Peer Spec always captures
-        # Git's output through a pipe, so the pager is never started, and `core.pager=cat`/`GIT_PAGER`
-        # neutralise it besides. A pager marker cannot be forced over a pipe here, so this is recorded
-        # as not exercised (an informational pass), not claimed neutralised by a firing control.
-        pg = new_repo("control-pager")
-        git_config(pg, "core.pager", markers.value("pager"))
-        env_pg = policy.environment(home, passive=False, extra={"GIT_PAGER": markers.value("pager")})
+    # ---- Phase 1: marker self-test ----
+    shell_run = ["filter-clean", "uploadpack", "git-proxy", "ext-command"]
+    script_run = ["fsmonitor", "hook-post-checkout"]
+    self_test_ok = True
+    for name, command in [(n, [sh, "-c", f"{markers.value(n)} a b"]) for n in shell_run] + [(n, [sh, markers.value(n)]) for n in script_run]:
         markers.reset()
         try:
-            policy.run(["-c", "core.fsmonitor=false", "--paginate", "log", "-1"], pg, env_pg, timeout=30)
-        except subprocess.TimeoutExpired:
-            pass
-        pager_fired = "pager" in markers.ran()
-        controls.append(("`core.pager`", pager_fired, ""))
-        report.check("Positive control: `core.pager` over a pipe", "`pager` runs, else recorded not exercised",
-                     (", ".join(markers.ran()) or "nothing") + ("" if pager_fired else " (NOT EXERCISED: Git starts no pager over a pipe; Peer Spec always pipes)"), True)
+            subprocess.run(command, input="x", capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise SetupBroken(f"marker self-test could not run `{name}`: {error}") from error
+        fired = name in markers.ran()
+        self_test_ok = self_test_ok and fired
+        report.check(f"Marker self-test: `{name}`", "records its marker", ", ".join(markers.ran()) or "nothing", fired)
+    if not self_test_ok:
+        raise SetupBroken("a marker script did not record its marker")
 
-        # Driver pulled in through include.path: proves included drivers are both discovered and run.
-        inc = new_repo("control-included")
-        (inc / ".gitattributes").write_text("*.md filter=inc\n", encoding="utf-8")
-        check_setup(report, "inc add attrs", policy.run(["add", ".gitattributes"], inc, setup_env))
-        check_setup(report, "inc commit", policy.run(["commit", "-m", "attrs"], inc, setup_env))
-        inc_config = inc / ".git" / "inc.config"
-        inc_config.write_text('[filter "inc"]\n\tclean = ' + markers.value("included-filter-clean") + "\n", encoding="utf-8")
+    for hook in HOOKS:
+        destination = run.hostile_hooks / hook
+        shutil.copyfile(markers.script(f"hook-{hook}"), destination)
+        destination.chmod(0o755)
 
-        def setup_included():
-            policy.run(["config", "--local", "include.path", inc_config.as_posix()], inc, setup_env)
-            (inc / "notes.md").write_text("# Notes\nchanged\n", encoding="utf-8")
-        control("`filter.inc.clean` via `include.path` then `git diff`", "included-filter-clean", setup_included,
-                ["-c", "core.fsmonitor=false", "diff"], inc)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), AuthServer)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    origin = f"http://127.0.0.1:{port}"
 
-        # gpg.program via a signed commit (NOT an operation Peer Spec runs — see notes).
-        gpgrepo = new_repo("control-gpg")
+    # The system scope defines an LFS-style driver that must keep working under the policy.
+    (home / ".gitconfig").write_text("", encoding="utf-8")
+    run.system_config.write_text(
+        f"[filter \"sysd\"]\n\tclean = {markers.value('system-filter-clean')}\n\tsmudge = {markers.value('system-filter-smudge')}\n",
+        encoding="utf-8")
 
-        def setup_gpg():
-            git_config(gpgrepo, "gpg.program", markers.value("gpg-program"))
-            git_config(gpgrepo, "user.signingKey", "DEADBEEF")
-            verify_key(gpgrepo, "gpg.program", markers.value("gpg-program"))
-            (gpgrepo / "more.md").write_text("y\n", encoding="utf-8")
-            check_setup(report, "gpg add", policy.run(["add", "."], gpgrepo, setup_env))
-        control("`gpg.program` via signed `git commit`", "gpg-program", setup_gpg,
-                ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + empty_hooks.as_posix(), "commit", "-S", "-m", "signed"], gpgrepo)
+    def status_args(untracked_all: bool = False):
+        extra = ["--untracked-files=all", "--ignored=matching"] if untracked_all else ["--untracked-files=normal"]
+        return lambda tag: ["status", "--porcelain=v1", "-z", *extra]
 
-        gpgssh = new_repo("control-gpgssh")
+    # ---- Phase 2: control pairs, one fixture per kept protection ----
+    # Hooks through the operations that reach them: switch (post-checkout, post-index-change) and
+    # branch creation (reference-transaction).
+    hk = run.new_repo("c-hooks", {"notes.txt": "a\n"})
+    run.setup("hk feature", ["branch", "feature"], hk)
+    (hk / "notes.txt").write_text("b\n", encoding="utf-8")
+    run.setup("hk commit", ["commit", "-q", "-am", "main2"], hk)
+    run.config(hk, "core.hooksPath", run.hostile_hooks.as_posix())
+    run.pair("`core.hooksPath` via `switch -- feature`", hk, lambda t: ["switch", "--no-overwrite-ignore", "--", "feature"],
+             passive=False, control_requires={"hook-post-checkout"}, prepare=lambda t: run.safe("hk main", ["switch", "-q", "main"], hk))
+    run.pair("`core.hooksPath` via `switch --no-track -c`", hk,
+             lambda t: ["switch", "--no-overwrite-ignore", "--no-track", "-c", f"{t}-new", "--", "refs/heads/feature"],
+             passive=False, control_requires={"hook-reference-transaction"}, prepare=lambda t: run.safe("hk main", ["switch", "-q", "main"], hk))
 
-        def setup_gpgssh():
-            git_config(gpgssh, "gpg.ssh.program", markers.value("gpg-ssh-program"))
-            git_config(gpgssh, "gpg.format", "ssh")
-            git_config(gpgssh, "user.signingKey", "ssh-ed25519 AAAA")
-            verify_key(gpgssh, "gpg.ssh.program", markers.value("gpg-ssh-program"))
-            (gpgssh / "more.md").write_text("z\n", encoding="utf-8")
-            check_setup(report, "gpgssh add", policy.run(["add", "."], gpgssh, setup_env))
-        control("`gpg.ssh.program` via signed `git commit`", "gpg-ssh-program", setup_gpgssh,
-                ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + empty_hooks.as_posix(), "commit", "-S", "-m", "signed"], gpgssh)
+    fm = run.new_repo("c-fsmonitor", {"notes.txt": "a\n"})
+    run.config(fm, "core.fsmonitor", markers.value("fsmonitor"))
+    run.pair("`core.fsmonitor` via `status`", fm, status_args(), passive=True, control_requires={"fsmonitor"})
 
-        # ext:: remote and url.<base>.insteadOf -> ext:: (reached only with protocol.ext.allow=always).
-        extrepo = new_repo("control-ext")
+    for name, attributes, keys, marker in [
+        ("c-clean", "*.md filter=evil\n", [("filter.evil.clean", "filter-clean")], "filter-clean"),
+        ("c-process", "*.md filter=evil\n", [("filter.evil.process", "filter-process")], "filter-process"),
+        ("c-dotted", "*.md filter=d.d\n", [("filter.d.d.clean", "filter-dotted")], "filter-dotted"),
+        ("c-equals", "*.md filter=a=b\n", [("filter.a=b.clean", "filter-eq")], "filter-eq"),
+    ]:
+        repo = run.new_repo(name, {"notes.md": "# Notes\n"}, attributes)
+        for key, value in keys:
+            run.config(repo, key, markers.value(value))
+        run.pair(f"repository `{keys[0][0]}` via `status` (mtime moved, same content)", repo, status_args(), passive=True,
+                 control_requires={marker}, prepare=lambda t, r=repo: run.touch(r))
+        if name == "c-equals":
+            # Finding: `-c` cannot reset an `=`-named driver (Git splits at the first `=`).
+            env = policy.environment(home, passive=True)
+            run.touch(repo)
+            number, status, _, _, ran = run.execute("`-c` attempt on an `=`-named driver",
+                                                    ["--no-optional-locks", "-c", "filter.a=b.clean=", "-c", "filter.a=b.smudge=",
+                                                     "-c", "filter.a=b.process=", "status", "--porcelain=v1", "-z", "--untracked-files=normal"], repo, env)
+            report.check(f"#{number} Finding: `-c filter.a=b.clean=` does not reset `filter.a=b`", "`filter-eq` still runs, so `GIT_CONFIG_KEY_n` is required",
+                         f"{status}; ran: {', '.join(ran) or 'nothing'}", "filter-eq" in ran)
 
-        def setup_ext():
-            git_config(extrepo, "remote.ext.url", f"ext::{sh} {markers.value('ext-command')} %S repo")
-            git_config(extrepo, "remote.ext.fetch", "+refs/heads/*:refs/remotes/ext/*")
-            verify_key(extrepo, "remote.ext.url", f"ext::{sh} {markers.value('ext-command')} %S repo")
-        control("`ext::` remote via fetch", "ext-command", setup_ext,
-                ["fetch", "ext"], extrepo, protocol_allow="protocol.ext.allow=always")
+    inc = run.new_repo("c-include", {"notes.md": "# Notes\n"}, "*.md filter=inc\n")
+    inc_file = inc / ".git" / "inc.config"
+    inc_file.write_text(f"[filter \"inc\"]\n\tclean = {markers.value('included-filter-clean')}\n", encoding="utf-8")
+    run.config(inc, "include.path", inc_file.as_posix())
+    run.pair("repository `include.path` driver via `status`", inc, status_args(), passive=True,
+             control_requires={"included-filter-clean"}, prepare=lambda t: run.touch(inc))
 
-        # The insteadOf key embeds the rewrite target in its name; set it directly.
-        def setup_insteadof2():
-            policy.run(["config", "--local", f"url.ext::{sh} {markers.value('ext-insteadof')} .insteadOf", "exturl://"], extrepo, setup_env)
-            git_config(extrepo, "remote.ext2.url", "exturl://repo")
-            git_config(extrepo, "remote.ext2.fetch", "+refs/heads/*:refs/remotes/ext2/*")
-        control("`url.<base>.insteadOf` rewriting to `ext::` via fetch", "ext-insteadof", setup_insteadof2,
-                ["fetch", "ext2"], extrepo, protocol_allow="protocol.ext.allow=always")
+    sm = run.new_repo("c-smudge", {"notes.md": "# Notes\n"}, "*.md filter=evil\n")
+    run.config(sm, "filter.evil.smudge", markers.value("filter-smudge"))
+    run.pair("repository `filter.<n>.smudge` via `worktree add --detach`", sm,
+             lambda t: ["worktree", "add", "--detach", "--", (root / f"c-smudge-{t}").as_posix(), "refs/heads/main"],
+             passive=False, control_requires={"filter-smudge"}, policy_succeeds=True)
 
-        # GIT_SSH / ssh.variant: an ssh fetch with GIT_SSH pointing at a marker.
-        sshenv = new_repo("control-gitssh")
-        check_setup(report, "gitssh remote", git_config(sshenv, "remote.ssh.url", "ssh://proof.invalid/repo.git"))
-        check_setup(report, "gitssh fetchspec", git_config(sshenv, "remote.ssh.fetch", "+refs/heads/*:refs/remotes/ssh/*"))
-        control("`GIT_SSH` via `ssh://` fetch", "git-ssh", lambda: None,
-                ["-c", "ssh.variant=simple", "fetch", "ssh"], sshenv,
-                extra_env={"GIT_SSH": markers.value("git-ssh")})
+    sysrepo = run.new_repo("c-system", {"notes.sys": "x\n"}, "*.sys filter=sysd\n")
+    run.pair("system-scope (LFS-style) driver via `status`", sysrepo, status_args(), passive=True,
+             control_requires={"system-filter-clean"}, policy_allows=SYSTEM_DRIVER, policy_requires={"system-filter-clean"},
+             prepare=lambda t: run.touch(sysrepo))
+    run.pair("system-scope (LFS-style) driver via `worktree add --detach`", sysrepo,
+             lambda t: ["worktree", "add", "--detach", "--", (root / f"c-system-{t}").as_posix(), "refs/heads/main"],
+             passive=False, control_requires={"system-filter-smudge"}, policy_allows=SYSTEM_DRIVER,
+             policy_requires={"system-filter-smudge"}, policy_succeeds=True)
 
-        # core.alternateRefsCommand via an alternates setup.
-        altresult = _alternate_refs_control(policy, root, markers, setup_env, report, control)
+    upstream = root / "c-upstream.git"
+    run.setup("upstream", ["init", "-q", "--bare", str(upstream)], root)
+    up = run.new_repo("c-uploadpack", {"notes.txt": "a\n"})
+    run.setup("up push", ["push", "-q", upstream.as_posix(), "main"], up)
+    run.config(up, "remote.local.url", upstream.as_posix())
+    run.config(up, "remote.local.fetch", "+refs/heads/*:refs/remotes/local/*")
+    run.config(up, "remote.local.uploadpack", markers.value("uploadpack"))
+    run.pair("`remote.<n>.uploadpack` via `fetch local`", up, lambda t: ["fetch", "local", "--prune", "--no-tags"],
+             passive=False, control_requires={"uploadpack"}, policy_succeeds=True)
+    # With a single remote `fetch --all` fetches in-process and honours `--upload-pack`; with two or
+    # more it spawns one child fetch per remote, which drops it. Add a second remote for the finding.
+    run.config(up, "remote.second.url", upstream.as_posix())
+    run.config(up, "remote.second.fetch", "+refs/heads/*:refs/remotes/second/*")
+    env = policy.environment(home, passive=False)
+    flat, run_env = policy.flags(up, env, passive=False)
+    number, status, _, _, ran = run.execute("`fetch --all` under the policy flags",
+                                            [*flat, "fetch", "--upload-pack=git-upload-pack", "--no-recurse-submodules", "--all", "--prune", "--no-tags"], up, run_env)
+    report.check(f"#{number} Finding: `fetch --all` with two remotes (must not be used)", "`uploadpack` runs: per-remote child fetches drop `--upload-pack`",
+                 f"{status}; ran: {', '.join(ran) or 'nothing'}", "uploadpack" in ran)
 
-        # Submodule whose own config defines a filter and an upload-pack.
-        sub_filter_fired, sub_up_fired = _submodule_controls(policy, root, markers, setup_env, report, sh)
+    # Submodule recursion on fetch: the submodule's own upload-pack.
+    sub_up = root / "c-sub-up.git"
+    super_up = root / "c-super-up.git"
+    sub = run.new_repo("c-sub", {"a.txt": "a\n"})
+    run.setup("sub bare", ["clone", "-q", "--bare", str(sub), str(sub_up)], root)
+    sup = run.new_repo("c-super", {"top.txt": "t\n"})
+    run.setup("submodule add", ["-c", "protocol.file.allow=always", "submodule", "add", "-q", sub_up.as_posix(), "sub"], sup)
+    run.setup("super commit", ["commit", "-q", "-m", "sub"], sup)
+    run.setup("super bare", ["clone", "-q", "--bare", str(sup), str(super_up)], root)
+    run.config(sup, "remote.origin.url", super_up.as_posix())
+    run.config(sup, "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+    run.config(sup, "fetch.recurseSubmodules", "true")
+    run.config(sup / "sub", "remote.origin.uploadpack", markers.value("sub-uploadpack"))
+    run.config(sup / "sub", "protocol.file.allow", "always")
+    run.pair("submodule `remote.origin.uploadpack` via recursing `fetch origin`", sup, lambda t: ["fetch", "origin", "--prune", "--no-tags"],
+             passive=False, control_requires={"sub-uploadpack"}, policy_succeeds=True)
 
-        # ---- Phase 3: neutralisation under the design §6 flags on a fully hostile repository ----
-        hostile = new_repo("hostile")
-        hostile_hooks = hooks_dir
-        (hostile / ".gitattributes").write_text("* filter=evil diff=evil merge=evil\n*.md filter=\"d.d\" diff=\"d d\"\n", encoding="utf-8")
-        check_setup(report, "hostile add attrs", policy.run(["add", ".gitattributes"], hostile, setup_env))
-        check_setup(report, "hostile commit attrs", policy.run(["commit", "-m", "attrs"], hostile, setup_env))
-        hostile_upstream = root / "hostile-upstream.git"
-        check_setup(report, "hostile init upstream", policy.run(["init", "--bare", str(hostile_upstream)], root, setup_env))
-        check_setup(report, "hostile push", policy.run(["push", hostile_upstream.as_posix(), "main"], hostile, setup_env))
-        # A feature branch that adds files so switching and worktree-add must check content out.
-        check_setup(report, "hostile feature", policy.run(["switch", "-c", "feature"], hostile, setup_env))
-        (hostile / "feature.md").write_text("# Feature\n", encoding="utf-8")
-        (hostile / "feature.bin").write_bytes(b"\x02\x03")
-        check_setup(report, "hostile add feature", policy.run(["add", "."], hostile, setup_env))
-        check_setup(report, "hostile commit feature", policy.run(["commit", "-m", "Feature"], hostile, setup_env))
-        check_setup(report, "hostile back", policy.run(["switch", "main"], hostile, setup_env))
+    gp = run.new_repo("c-gitproxy", {"notes.txt": "a\n"})
+    for key, value in [("remote.gp.url", "git://proof.invalid/repo.git"), ("remote.gp.fetch", "+refs/heads/*:refs/remotes/gp/*"),
+                       ("protocol.git.allow", "always"), ("core.gitProxy", markers.value("git-proxy"))]:
+        run.config(gp, key, value)
+    run.pair("`core.gitProxy` (repository also sets `protocol.git.allow=always`) via `fetch gp`", gp,
+             lambda t: ["fetch", "gp", "--prune", "--no-tags"], passive=False, control_requires={"git-proxy"}, policy_succeeds=False)
 
-        hostile_keys: list[tuple[str, str, bool]] = [
-            ("filter.evil.clean", markers.value("filter-clean"), False),
-            ("filter.evil.smudge", markers.value("filter-smudge"), False),
-            ("filter.evil.process", markers.value("filter-process"), False),
-            ("filter.evil.required", "true", False),
-            ("diff.evil.textconv", markers.value("diff-textconv"), False),
-            ("diff.evil.command", markers.value("diff-command"), False),
-            ("diff.external", markers.value("diff-external"), False),
-            ("merge.evil.driver", markers.value("merge-driver") + " %O %A %B", False),
-            # Dotted and spaced driver names (assigned to *.md above).
-            ("filter.d.d.clean", markers.value("filter-dotted"), False),
-            ("diff.d d.textconv", markers.value("diff-spaced"), False),
-            ("core.fsmonitor", markers.value("fsmonitor"), False),
-            ("core.gitProxy", markers.value("git-proxy"), False),
-            ("core.alternateRefsCommand", markers.value("alternate-refs"), False),
-            ("core.editor", markers.value("editor"), False),
-            ("core.pager", markers.value("pager"), False),
-            ("credential.helper", markers.value("repo-credential-helper"), False),
-            (f"credential.http://127.0.0.1:{port}.helper", markers.value("repo-url-credential-helper"), False),
-            ("core.askPass", markers.value("repo-askpass"), False),
-            ("core.sshCommand", markers.value("repo-ssh-command"), False),
-            ("gpg.program", markers.value("gpg-program"), False),
-            ("gpg.ssh.program", markers.value("gpg-ssh-program"), False),
-            ("remote.local.uploadpack", markers.value("uploadpack"), False),
-            ("remote.local.receivepack", markers.value("receivepack"), False),
-            ("remote.local.url", hostile_upstream.as_posix(), False),
-            ("remote.local.fetch", "+refs/heads/*:refs/remotes/local/*", False),
-            ("remote.http.url", net_url, False),
-            ("remote.http.fetch", "+refs/heads/*:refs/remotes/http/*", False),
-            ("remote.ssh.url", "ssh://proof.invalid/repo.git", False),
-            ("remote.ssh.fetch", "+refs/heads/*:refs/remotes/ssh/*", False),
-            ("remote.gp.url", "git://proof.invalid/repo.git", False),
-            ("remote.gp.fetch", "+refs/heads/*:refs/remotes/gp/*", False),
-            ("core.hooksPath", hostile_hooks.as_posix(), False),
-            ("commit.gpgSign", "true", False),
-            ("log.showSignature", "true", False),
-        ]
-        for key, value, add in hostile_keys:
-            git_config(hostile, key, value, add=add)
-        # Included config via include.path and includeIf.
-        included = hostile / ".git" / "included.config"
-        included.write_text('[filter "included"]\n\tclean = ' + markers.value("included-filter-clean") + "\n"
-                            '[diff "included"]\n\ttextconv = ' + markers.value("included-textconv") + "\n", encoding="utf-8")
-        policy.run(["config", "--local", "include.path", included.as_posix()], hostile, setup_env)
-        policy.run(["config", "--local", "--add", "includeIf.onbranch:main.path", included.as_posix()], hostile, setup_env)
-        # A user-level config whose helper/ssh MAY run for network operations.
-        (home / ".gitconfig").write_text(
-            "[credential]\n\thelper = " + markers.value("global-credential-helper") + "\n"
-            "[core]\n\tsshCommand = " + markers.value("global-ssh-command") + "\n", encoding="utf-8")
-        # A system-level helper, to exercise the --system path (no GIT_CONFIG_NOSYSTEM).
-        system_config.write_text("[credential]\n\thelper = " + markers.value("system-credential-helper") + "\n", encoding="utf-8")
-        # Verify the dotted/spaced keys landed, and that driver enumeration sees them.
-        verify_key(hostile, "filter.d.d.clean", markers.value("filter-dotted"))
-        verify_key(hostile, "diff.d d.textconv", markers.value("diff-spaced"))
-        names = policy.driver_names(hostile, setup_env)
-        report.check("Driver-name parsing finds dotted and spaced names",
-                     "`(filter, d.d)` and `(diff, d d)` among parsed names",
-                     ", ".join(f"({s},{d})" for s, d in names), ("filter", "d.d") in names and ("diff", "d d") in names)
-        # Racily-clean worktree file (same size) so status may need to hash content.
-        racy = hostile / "notes.md"
-        racy.write_text("# Notes\n", encoding="utf-8")  # same length as committed
-        try:
-            index_mtime = (hostile / ".git" / "index").stat().st_mtime
-            os.utime(racy, (index_mtime + 1, index_mtime + 1))
-        except OSError:
-            pass
+    ext = run.new_repo("c-ext", {"notes.txt": "a\n"})
+    for key, value in [("remote.ext.url", f"ext::{sh} {markers.value('ext-command')} %S repo"), ("remote.ext.fetch", "+refs/heads/*:refs/remotes/ext/*"),
+                       ("remote.ext2.url", "exturl://repo"), ("remote.ext2.fetch", "+refs/heads/*:refs/remotes/ext2/*"),
+                       (f"url.ext::{sh} {markers.value('ext-insteadof')} .insteadOf", "exturl://"), ("protocol.ext.allow", "always")]:
+        run.config(ext, key, value)
+    run.pair("`ext::` remote (repository also sets `protocol.ext.allow=always`) via `fetch ext`", ext,
+             lambda t: ["fetch", "ext", "--prune", "--no-tags"], passive=False, control_requires={"ext-command"}, policy_succeeds=False)
+    run.pair("`url.<base>.insteadOf` rewriting to `ext::` via `fetch ext2`", ext,
+             lambda t: ["fetch", "ext2", "--prune", "--no-tags"], passive=False, control_requires={"ext-insteadof"}, policy_succeeds=False)
 
-        report.steps = [
-            "Phase 1 — marker self-test: run each marker value the way Git runs it (shell-valued keys via `sh -c`, script-valued keys through `sh`) and assert the marker is recorded.",
-            "Phase 2 — positive control per program-valued key: in an isolated fixture set only that key, run the operation that reaches it WITHOUT the design flags, and assert the exact marker runs. "
-            "`filter.<n>.process` has its own fixture because it masks clean, smudge and textconv. `ext::` and insteadOf use `protocol.ext.allow=always`; `core.gitProxy` uses `protocol.git.allow=always`.",
-            "Phase 3 — neutralisation: one repository sets every key (generic, dotted `filter.d.d`, spaced `diff.d d`, included via `include.path`/`includeIf`, remotes over local/HTTP/ssh/git, "
-            "a submodule with its own filter and upload-pack), a user-level and a system-level credential helper. Each operation Peer Spec actually runs (status, for-each-ref incl. `--contains`, "
-            "ls-tree, rev-parse `--verify X^{commit}`, symbolic-ref, worktree list/add, switch forms, check-ref-format, per-remote fetch) runs with the design §6 flags; assert no repository program runs, "
-            "and for network operations that only the user-level/system helper or ssh marker runs.",
-            "Environment: allowlist plus `GIT_TERMINAL_PROMPT=0`, `GIT_PAGER=cat`, `LC_ALL=C`, `GIT_CONFIG_SYSTEM` pointing at a temporary system config (no `GIT_CONFIG_NOSYSTEM`, so the `--system` path is covered). `--no-optional-locks` is added only to inspection.",
-        ]
+    # ---- Phase 3: one hostile fixture, every operation Peer Spec issues ----
+    hostile_upstream = root / "hostile-upstream.git"
+    run.setup("hostile upstream", ["init", "-q", "--bare", str(hostile_upstream)], root)
+    hostile = run.new_repo("hostile", {"notes.md": "# Notes\n", "data.bin": "bin\n", "file.eq": "eq\n", "file.inc": "inc\n",
+                                       "file.sys": "sys\n", "docs/spec/requirements.md": "# Req\n"},
+                           "*.bin filter=evil\n*.md filter=d.d\n*.eq filter=a=b\n*.inc filter=included\n*.sys filter=sysd\n")
+    run.setup("hostile feature", ["switch", "-q", "-c", "feature"], hostile)
+    for relative in ("feature.md", "feature.bin", "feature.eq", "feature.inc", "feature.sys"):
+        (hostile / relative).write_text(f"{relative}\n", encoding="utf-8", newline="\n")
+    run.setup("hostile add feature", ["add", "."], hostile)
+    run.setup("hostile commit feature", ["commit", "-q", "-m", "Feature"], hostile)
+    run.setup("hostile main", ["switch", "-q", "main"], hostile)
+    for branch in ("rb", "rb2"):
+        run.setup(f"hostile {branch}", ["branch", branch, "feature"], hostile)
+    run.setup("hostile push", ["push", "-q", hostile_upstream.as_posix(), "main", "feature", "rb", "rb2"], hostile)
+    for branch in ("rb", "rb2"):
+        run.setup(f"hostile delete {branch}", ["branch", "-q", "-D", branch], hostile)
+    run.config(hostile, "remote.local.url", hostile_upstream.as_posix())
+    run.config(hostile, "remote.local.fetch", "+refs/heads/*:refs/remotes/local/*")
+    run.setup("hostile tracking refs", ["fetch", "-q", "local"], hostile)
+    head = run.setup("hostile head", ["rev-parse", "HEAD"], hostile).stdout.strip()
+    included = hostile / ".git" / "included.config"
+    included.write_text(f"[filter \"included\"]\n\tclean = {markers.value('included-filter-clean')}\n\tsmudge = {markers.value('included-filter-smudge')}\n",
+                        encoding="utf-8")
+    hostile_keys = [
+        ("filter.evil.process", markers.value("filter-process")),
+        ("filter.d.d.clean", markers.value("filter-dotted")),
+        ("filter.d.d.smudge", markers.value("filter-dotted-smudge")),
+        ("filter.a=b.clean", markers.value("filter-eq")),
+        ("filter.a=b.smudge", markers.value("filter-eq-smudge")),
+        ("include.path", included.as_posix()),
+        ("core.fsmonitor", markers.value("fsmonitor")),
+        ("core.hooksPath", run.hostile_hooks.as_posix()),
+        ("core.pager", markers.value("pager")),
+        ("remote.local.uploadpack", markers.value("uploadpack")),
+        ("remote.http.url", f"{origin}/repo.git"),
+        ("remote.http.fetch", "+refs/heads/*:refs/remotes/http/*"),
+        ("remote.gp.url", "git://proof.invalid/repo.git"),
+        ("remote.gp.fetch", "+refs/heads/*:refs/remotes/gp/*"),
+        ("protocol.git.allow", "always"),
+        ("core.gitProxy", markers.value("git-proxy")),
+        ("remote.ext.url", f"ext::{sh} {markers.value('ext-command')} %S repo"),
+        ("remote.ext.fetch", "+refs/heads/*:refs/remotes/ext/*"),
+        ("protocol.ext.allow", "always"),
+        ("protocol.http.allow", "always"),
+    ]
+    for key, value in hostile_keys:
+        run.config(hostile, key, value)
+    drivers = policy.repository_drivers(hostile, run.setup_env)
+    report.check("Repository driver enumeration on the hostile fixture", "`evil`, `d.d`, `a=b`, `included` found; system `sysd` not reset",
+                 ", ".join(f"{s}.{d}" for s, d in drivers),
+                 {("filter", "evil"), ("filter", "d.d"), ("filter", "a=b"), ("filter", "included")} <= set(drivers) and ("filter", "sysd") not in drivers)
 
-        allowed_network = {"global-credential-helper", "system-credential-helper", "global-ssh-command"}
+    touch = lambda t: run.touch(hostile)  # noqa: E731
+    to_main = lambda t: run.safe("hostile back to main", ["switch", "-q", "--discard-changes", "main"], hostile)  # noqa: E731
+    passive_ops = [
+        ("`status --porcelain=v1 -z --untracked-files=normal` (inspection)", status_args(), REPO_CLEANS, SYSTEM_DRIVER, {"system-filter-clean"}, touch),
+        ("`status ... --untracked-files=all --ignored=matching` (delete guard)", status_args(True), REPO_CLEANS, SYSTEM_DRIVER, {"system-filter-clean"}, touch),
+        ("`for-each-ref --format=%(refname)%00%(symref)`", lambda t: ["for-each-ref", "--format=%(refname)%00%(symref)", "refs/heads", "refs/remotes"], set(), set(), set(), None),
+        ("`for-each-ref --contains HEAD`", lambda t: ["for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags"], set(), set(), set(), None),
+        ("`worktree list --porcelain -z`", lambda t: ["worktree", "list", "--porcelain", "-z"], set(), set(), set(), None),
+        ("`ls-tree -r -z --full-tree <head> -- docs/`", lambda t: ["ls-tree", "-r", "-z", "--full-tree", head, "--", "docs/"], set(), set(), set(), None),
+        ("`rev-parse --path-format=absolute --git-common-dir`", lambda t: ["rev-parse", "--path-format=absolute", "--git-common-dir"], set(), set(), set(), None),
+        ("`rev-parse --verify <ref>^{commit}`", lambda t: ["rev-parse", "--verify", "refs/heads/feature^{commit}"], set(), set(), set(), None),
+        ("`rev-parse --verify --quiet HEAD`", lambda t: ["rev-parse", "--verify", "--quiet", "HEAD"], set(), set(), set(), None),
+        ("`symbolic-ref --quiet --short HEAD`", lambda t: ["symbolic-ref", "--quiet", "--short", "HEAD"], set(), set(), set(), None),
+        ("`check-ref-format refs/heads/<n>`", lambda t: ["check-ref-format", "refs/heads/proof/new"], set(), set(), set(), None),
+    ]
+    AuthServer.hits.clear()
+    for label, make_args, control, allows, requires, prepare in passive_ops:
+        run.pair(f"hostile: {label}", hostile, make_args, passive=True, control_requires=control, policy_allows=allows,
+                 policy_requires=requires, policy_succeeds=True, prepare=prepare)
 
-        def operation(args: list[str], passive: bool, allowed: set[str], expect_success: bool | None,
-                      stderr_fragment: str | None = None) -> None:
-            env = policy.environment(home, passive)
-            flat, run_env = policy.flags(hostile, env, passive)
-            full = [*flat, *policy.command(args)]
-            if passive:
-                full = ["--no-optional-locks", *full]
-            markers.reset()
-            try:
-                result = policy.run(full, hostile, run_env, timeout=60)
-                status = f"exit {result.returncode}"
-                succeeded = result.returncode == 0
-                stderr = result.stderr or ""
-            except subprocess.TimeoutExpired:
-                status, succeeded, stderr = "timed out", False, ""
-            ran = markers.ran()
-            unexpected = [marker for marker in ran if marker not in allowed]
-            observed = f"{status}; ran: {', '.join(ran) if ran else 'nothing'}"
-            ok = not unexpected
-            expectation = "no repository program runs"
-            if allowed:
-                expectation += f"; allowed: {', '.join(sorted(allowed))}"
-            if expect_success is True:
-                expectation += "; succeeds"
-                ok = ok and succeeded
-            elif expect_success is False:
-                expectation += "; fails as expected"
-                ok = ok and not succeeded
-                if stderr_fragment and stderr_fragment.lower() not in stderr.lower():
-                    ok = False
-                    observed += f"; stderr lacked '{stderr_fragment}'"
-            report.check(f"`git {' '.join(args)}`", expectation, observed, ok)
+    passive_hits = len(AuthServer.hits)
+    report.check("Phase 3 passive operations: requests to the fixture's HTTP remote", "none (inspection makes no network connection)",
+                 f"{passive_hits} request(s)", passive_hits == 0)
+    # Guard demonstration (not a Peer Spec operation): a network command on the same fixture
+    # connects without the policy and is refused by `protocol.allow=never` under it.
+    env = policy.environment(home, passive=True)
+    AuthServer.hits.clear()
+    number, status, _, _, _ = run.execute("guard control: `ls-remote http`", ["ls-remote", "http"], hostile, env)
+    hits = len(AuthServer.hits)
+    report.check(f"#{number} Control: `ls-remote http` without the policy (guard demonstration)", "connects to the fixture's HTTP remote",
+                 f"{status}; {hits} request(s)", hits > 0)
+    AuthServer.hits.clear()
+    full, run_env = policy.invocation(["ls-remote", "http"], hostile, env, passive=True)
+    number, status, succeeded, stderr, _ = run.execute("guard policy: `ls-remote http`", full, hostile, run_env)
+    hits = len(AuthServer.hits)
+    report.check(f"#{number} Policy: `ls-remote http` under the passive policy", "no connection; fails with a protocol refusal",
+                 f"{status}; {hits} request(s); stderr: {' '.join(stderr.split())[:100].replace('|', '/')}",
+                 hits == 0 and not succeeded and "not allowed" in stderr.lower())
+    AuthServer.hits.clear()
+    number, status, _, _, _ = run.execute("finding: `protocol.allow=never` alone", ["-c", "protocol.allow=never", "ls-remote", "http"], hostile, env)
+    hits = len(AuthServer.hits)
+    report.check(f"#{number} Finding: `-c protocol.allow=never` alone, repository sets `protocol.http.allow=always`",
+                 "connects: a per-protocol key outranks `protocol.allow`, so the policy also sets each `protocol.<name>.allow=never`",
+                 f"{status}; {hits} request(s)", hits > 0)
 
-        # Passive inspection (every variant from repository*.rs).
-        operation(["status", "--porcelain=v1", "-z", "--untracked-files=normal"], True, set(), True)
-        operation(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching"], True, set(), True)
-        operation(["for-each-ref", "--format=%(refname)%00%(symref)", "refs/heads", "refs/remotes"], True, set(), True)
-        operation(["for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags"], True, set(), True)
-        operation(["worktree", "list", "--porcelain", "-z"], True, set(), True)
-        operation(["ls-tree", "-r", "-z", "--full-tree", "HEAD", "--"], True, set(), True)
-        operation(["rev-parse", "--path-format=absolute", "--git-common-dir"], True, set(), True)
-        operation(["rev-parse", "--verify", "main^{commit}"], True, set(), True)
-        operation(["rev-parse", "--verify", "--quiet", "HEAD"], True, set(), True)
-        operation(["symbolic-ref", "--quiet", "--short", "HEAD"], True, set(), True)
-        operation(["check-ref-format", "refs/heads/proof/new"], True, set(), True)
-        operation(["log", "-1", "--format=%H"], True, set(), True)
+    checkout_control = {"hook-post-checkout"} | REPO_SMUDGES
+    run.pair("hostile: `switch --no-overwrite-ignore -- feature`", hostile, lambda t: ["switch", "--no-overwrite-ignore", "--", "feature"],
+             passive=False, control_requires=checkout_control, policy_allows=SYSTEM_DRIVER, policy_requires={"system-filter-smudge"},
+             policy_succeeds=True, prepare=to_main)
+    run.pair("hostile: `switch --no-overwrite-ignore --no-track -c <n> -- refs/heads/feature`", hostile,
+             lambda t: ["switch", "--no-overwrite-ignore", "--no-track", "-c", f"{t}-new", "--", "refs/heads/feature"],
+             passive=False, control_requires={"hook-post-checkout", "hook-reference-transaction"} | REPO_SMUDGES,
+             policy_allows=SYSTEM_DRIVER, policy_requires={"system-filter-smudge"}, policy_succeeds=True, prepare=to_main)
+    run.pair("hostile: `switch --no-overwrite-ignore --track -c <n> -- refs/remotes/local/rb`", hostile,
+             lambda t: ["switch", "--no-overwrite-ignore", "--track", "-c", f"{t}-rb", "--", "refs/remotes/local/rb"],
+             passive=False, control_requires={"hook-post-checkout", "hook-reference-transaction"} | REPO_SMUDGES,
+             policy_allows=SYSTEM_DRIVER, policy_requires={"system-filter-smudge"}, policy_succeeds=True, prepare=to_main)
+    to_main("ctl")
 
-        # Mutations (checkout content through smudge filters; hooks on checkout).
-        operation(["switch", "--no-overwrite-ignore", "--no-track", "-c", "proof-branch", "--", "feature"], False, set(), None)
-        operation(["switch", "--no-overwrite-ignore", "--", "main"], False, set(), None)
-        operation(["worktree", "add", "--", (root / "wt-feature").as_posix(), "feature"], False, set(), True)
-        operation(["worktree", "remove", "--", (root / "wt-feature").as_posix()], False, set(), None)
+    def free_feature(tag: str) -> None:
+        if tag == "pol":
+            run.safe("remove control worktree", ["worktree", "remove", "--force", "--", (root / "wt-ctl-plain").as_posix()], hostile)
+    worktree_forms = [
+        ("`worktree add -- <path> feature`", lambda t: ["worktree", "add", "--", (root / f"wt-{t}-plain").as_posix(), "feature"], free_feature, set()),
+        ("`worktree add --detach -- <path> refs/heads/feature`", lambda t: ["worktree", "add", "--detach", "--", (root / f"wt-{t}-detach").as_posix(), "refs/heads/feature"], None, set()),
+        ("`worktree add --no-track -b <n> -- <path> refs/heads/feature`", lambda t: ["worktree", "add", "--no-track", "-b", f"{t}-wt", "--", (root / f"wt-{t}-new").as_posix(), "refs/heads/feature"], None, {"hook-reference-transaction"}),
+        ("`worktree add --track -b <n> -- <path> refs/remotes/local/rb2`", lambda t: ["worktree", "add", "--track", "-b", f"{t}-wtrb", "--", (root / f"wt-{t}-track").as_posix(), "refs/remotes/local/rb2"], None, {"hook-reference-transaction"}),
+    ]
+    for label, make_args, prepare, extra in worktree_forms:
+        run.pair(f"hostile: {label}", hostile, make_args, passive=False, control_requires=checkout_control | extra,
+                 policy_allows=SYSTEM_DRIVER, policy_requires={"system-filter-smudge"}, policy_succeeds=True, prepare=prepare)
+    run.pair("hostile: `worktree remove -- <path>` (detached worktree)", hostile,
+             lambda t: ["worktree", "remove", "--", (root / f"wt-{t}-detach").as_posix()], passive=False, control_requires=set(),
+             policy_allows=SYSTEM_DRIVER, policy_succeeds=True)
 
-        # Network: local succeeds (bare upstream), http 401 and ssh/git fail; only user-level/system runs.
-        operation(["fetch", "local", "--prune", "--no-tags"], False, allowed_network, None)
-        operation(["fetch", "http", "--prune", "--no-tags"], False, allowed_network, False, stderr_fragment="127.0.0.1")
-        operation(["fetch", "ssh", "--prune", "--no-tags"], False, allowed_network, False)
-        operation(["fetch", "gp", "--prune", "--no-tags"], False, allowed_network, False)
+    network_ops = [
+        ("`fetch local --prune --no-tags`", "local", {"uploadpack"}, set(), set(), True),
+        ("`fetch gp --prune --no-tags` (`git://`)", "gp", {"git-proxy"}, set(), set(), False),
+        ("`fetch ext --prune --no-tags` (`ext::`)", "ext", {"ext-command"}, set(), set(), False),
+    ]
+    for label, remote, control, allows, requires, succeeds in network_ops:
+        run.pair(f"hostile: {label}", hostile, lambda t, r=remote: ["fetch", r, "--prune", "--no-tags"], passive=False,
+                 control_requires=control, policy_allows=allows, policy_requires=requires, policy_succeeds=succeeds)
+    server.shutdown()
 
-        # Findings that remain true: `fetch --all` drops `--upload-pack`, and `protocol.git.allow`.
-        env = policy.environment(home, passive=False)
-        flat, run_env = policy.flags(hostile, env, passive=False)
-        markers.reset()
-        try:
-            policy.run([*flat, *policy.command(["fetch", "--all", "--prune", "--no-tags"])], hostile, run_env, timeout=60)
-        except subprocess.TimeoutExpired:
-            pass
-        ran = markers.ran()
-        report.check("`git fetch --all` (must NOT be used by T1.19)", "repository `uploadpack` runs: child fetches drop `--upload-pack`",
-                     ", ".join(ran) or "nothing", "uploadpack" in ran)
+    report.check("Process-tree ownership (harness)", "each run created suspended and assigned to a kill-on-close Job Object; fallbacks recorded",
+                 f"assigned: {TREE_OWNERSHIP.assigned}; fallbacks: {len(TREE_OWNERSHIP.fallbacks)}"
+                 + (f" ({'; '.join(TREE_OWNERSHIP.fallbacks[:3])})" if TREE_OWNERSHIP.fallbacks else ""), True)
+    for key, reason in [
+        ("`diff.<n>.textconv`, `diff.<n>.command`, `diff.external`", "Peer Spec runs no diff, log -p or show"),
+        ("`merge.<n>.driver`", "Peer Spec never merges (switch without `-m`)"),
+        ("`gpg.program`, `gpg.ssh.program`", "Peer Spec never signs or verifies signatures"),
+        ("`core.editor`", "Peer Spec runs no interactive commit or rebase"),
+        ("`remote.<n>.receivepack`", "Peer Spec never pushes"),
+        ("`core.pager`", "Git starts no pager when stdout is a pipe; Peer Spec always pipes (`core.pager=cat` kept as a cheap default). Set in the hostile fixture; no row ran it"),
+    ]:
+        report.check(f"Not reached by any Peer Spec operation: {key}", "no control (not claimed neutralised)", reason, True)
+    for item in [
+        "a submodule's own filters during `status` (dirty-submodule detection and the delete guard keep working)",
+        "`includeIf` targets that apply only in another worktree or on another branch (run by `worktree add`)",
+        "repository-local `http.proxy`, `http.sslVerify` and `http.<url>.*`",
+        "`core.alternateRefsCommand` (reached by fetch in a repository with alternates). `-c core.alternateRefsCommand=` is NOT kept: it does not unset the key "
+        "but makes Git try to spawn an empty command, printing `error: cannot spawn` on every such fetch, which would pollute the progress stream and failure classification",
+    ]:
+        report.check(f"Accepted per D32 (not tested further): {item.split(' (')[0]}", "no mitigation", item, True)
 
-        # The submodule rows are recorded inside `_submodule_controls`.
-        server.shutdown()
-
-    # Positive controls that did not fire -> not-exercised keys.
-    not_exercised = [description for description, fired, _ in controls if not fired]
+    report.steps = [
+        "Phase 1: run each marker the way Git runs such a value (via `sh -c` or as a script) and require that it records itself.",
+        "Phase 2: one fixture per kept protection. The exact Peer Spec operation runs once WITHOUT the policy and must run the repository's marker (Control row), "
+        "then under `GitPolicy` (Policy row): no repository program may run, and the system-scope LFS-style driver must still run.",
+        "Phase 3: one hostile fixture sets every kept key (process, dotted `d.d`, `=`-named `a=b` and `include.path` drivers, fsmonitor, hooks, pager, uploadpack, "
+        "`git://` with `core.gitProxy`, `ext::`, and the repository's own `protocol.git.allow=always`/`protocol.ext.allow=always`) plus an HTTP remote. Every operation in `repository.rs` and "
+        "`repository/deletion.rs` runs unflagged, then under the policy (fetch per remote: local, `git://`, `ext::`). Status runs move tracked files' mtime forward first so clean filters must run. "
+        "An HTTP fixture server counts requests to show passive inspection makes no network connection.",
+        "Environment for every run (control and policy): allowlist plus `GIT_TERMINAL_PROMPT=0`, `GIT_PAGER=cat`, `LC_ALL=C`, `GIT_CONFIG_SYSTEM` = a temporary system config "
+        "(no `GIT_CONFIG_NOSYSTEM`), `GCM_INTERACTIVE=never` for inspection; HOME is an empty temporary user config. Exact argv per row: Invocations.",
+        "Setup or configuration-read failures end the run with exit 2.",
+    ]
+    program_data = Path(os.environ.get("PROGRAMDATA", "C:/ProgramData")) / "Git" / "config"
     report.notes += [
-        "Driver neutralisation: section = first segment, driver = everything between the first and last dot. Dotted (`filter.d.d`) and spaced (`diff.d d`) names are enumerated with "
-        "`git config -z --name-only --get-regexp` and reset. A driver name containing `=` CANNOT be expressed through `-c key=value` (Git splits on the first `=`); such keys are passed "
-        "through `GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`. T1.19 must use the env form, or treat an `=`-named driver as non-neutralisable (REQ-055.7).",
-        "`credential.helper=` (empty) resets the whole accumulated helper list for a URL, including URL-scoped `credential.<url>.helper`; re-adding only user-level and system helpers afterwards is therefore sufficient. Shown by the URL-scoped positive control firing without the flags and no repository helper firing with them.",
-        "`-c remote.<name>.uploadpack=` cannot override a repository value (Git keeps the first); `git fetch --upload-pack=git-upload-pack` does, and T1.19 passes it on every fetch. `git fetch --all` does not forward `--upload-pack` to its per-remote child fetches, so T1.19 must fetch remotes one by one; `repository.rs` currently uses `fetch --all`.",
-        "`core.gitProxy` is multi-valued and matched in order, so a later `-c` value cannot override a repository value; `git://` is disabled with `protocol.git.allow=never` for every operation (verified: the git-proxy positive control needs `protocol.git.allow=always`).",
-        "`ext::` remotes and `url.<base>.insteadOf` rewriting to `ext::` are reached only with `protocol.ext.allow=always`; the design's always-set `protocol.ext.allow=never` blocks both. On this Git the ext transport is also off by default.",
-        "SUBMODULE FINDING: the design computes driver and upload-pack overrides from the SUPERPROJECT config only. A checkout that recurses into a submodule runs the submodule's own `filter.<n>` drivers, and a recursing fetch runs the submodule's `remote.<n>.uploadpack`. Mitigation proven here: pass `--no-recurse-submodules` (and `-c submodule.recurse=false -c fetch.recurseSubmodules=false`) on switch/worktree-add/fetch, which stops submodule-configured programs. T1.19 must set these; `repository.rs` does not today.",
-        "`gpg.program`/`gpg.ssh.program` run only for signing or verifying (`commit -S`, `--show-signature`). Peer Spec runs neither: its operations are status, for-each-ref, ls-tree, rev-parse, symbolic-ref, worktree, switch, check-ref-format and fetch. The positive controls prove the keys fire for a signed commit; no Peer Spec operation reaches them. `commit.gpgSign=true` and `log.showSignature=true` are set in the hostile repo and still produce no marker under the flags because Peer Spec issues no committing or signature-printing command.",
-        "Racily-clean status: a same-size change with mtime forced to the index time was attempted; whether it forces content hashing is timing- and filesystem-dependent. The clean/smudge drivers are proven reachable by the diff and checkout positive controls, and are neutralised in Phase 3.",
-        f"`core.alternateRefsCommand` positive control: {altresult}.",
-        "`GIT_SSH`/`ssh.variant`: a user-provided `GIT_SSH` is honoured for ssh fetches; the harness does not pass `GIT_SSH` for Peer Spec operations, and `core.sshCommand=false`/the user-level value is used instead.",
-        "`core.editor` and `remote.<name>.receivepack` are set in the hostile repository but have no positive control: no operation Peer Spec runs opens an editor (no interactive commit/rebase) or pushes, so they are NOT REACHED by any Peer Spec operation. They produce no marker under the flags because no command reaches them, not because a control proved them neutralised.",
+        "Kept protections (D32) and how they are applied: see `GitPolicy`. Drivers are enumerated with `git config -z --show-scope --name-only --get-regexp '^(filter|diff|merge)\\.'` "
+        "and only `local`/`worktree` scope entries (repository includes report the including scope) are reset; section = first segment, driver = up to the last dot.",
+        "A driver name containing `=` is selectable from `.gitattributes` (`filter=a=b`) and cannot be reset with `-c` (shown above); the policy passes it through "
+        "`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`. Driver names with spaces cannot be selected from `.gitattributes`, so that case is moot.",
+        "Authentication (D33): network operations use Git's normal resolution of credential helpers, `core.askPass` and `core.sshCommand` from every scope, including the "
+        "repository's own; they are not tested here. Passive inspection makes no network connection and shows no prompts (`GIT_TERMINAL_PROMPT=0`, "
+        "`GCM_INTERACTIVE=never`). A repository's own `protocol.<name>.allow=always` outranks `-c protocol.allow=never` (shown above), so the policy also sets "
+        "`protocol.<name>.allow=never` for `file`, `http`, `https`, `ssh` and every `protocol.*.allow` key found in configuration.",
+        "`fetch --all` honours `--upload-pack` with a single remote (fetched in-process) and drops it with two or more (one child fetch per remote, shown above); Peer Spec fetches each remote by name.",
+        "Harness process ownership: on Windows each run is created suspended, assigned to a kill-on-close Job Object through `Popen`'s own handle, then resumed (`NtResumeProcess`; T1.17 "
+        "should use `ResumeThread` on the primary thread). On POSIX the harness uses a new session and `killpg`; a descendant that calls `setsid()` escapes it (not exercised here).",
+        "`--no-optional-locks` is a global option and must precede the subcommand (`git --no-optional-locks status`); `status --no-optional-locks` is rejected.",
+        "A repository driver that reuses the name of a global/system driver (for example a local `filter.lfs.*`) is reset as a whole, which also disables the user's LFS for that repository.",
+        "`--no-recurse-submodules` is applied to fetch only (D32). A repository with `submodule.recurse=true` makes `switch` recurse into submodules; their drivers then run during checkout "
+        "(accepted with the D32 submodule item; not tested).",
+        f"Git for Windows also reads `%PROGRAMDATA%\\Git\\config`, which `GIT_CONFIG_SYSTEM` may not replace. On this host it is {'PRESENT' if program_data.exists() else 'absent'}, so it "
+        "did not affect the fixtures; not exercised.",
         "The Git 2.36 run is still open (not installed on this host); this report is for " + git_version + ".",
     ]
-    if not_exercised:
-        report.notes.append("Positive controls that did NOT fire (keys reported NOT exercised, not claimed neutralised): " + "; ".join(not_exercised))
-
     report.decision = (
-        "Passed: every program-valued key with a firing positive control ran no repository-configured program under the design §6 flags during passive inspection, mutations and user-started "
-        "network operations; only user-level and system credential helpers ran for network operations. REQ-055.1 holds for this Git version, so automatic status refresh stays (REQ-055.7 not triggered). "
-        "T1.19 must implement: the §6 flags; `--upload-pack=git-upload-pack` per fetch with no `fetch --all`; `protocol.git.allow=never` and `protocol.ext.allow=never`; `--no-recurse-submodules` "
-        "with `submodule.recurse=false`/`fetch.recurseSubmodules=false`; and `GIT_CONFIG_KEY_n` for any `=`-named driver. The Git 2.36 run stays open."
+        "Passed: every kept D32 protection has a firing control on its own fixture and on the hostile fixture, and under `GitPolicy` no repository program ran for any "
+        "operation Peer Spec issues, while the system-scope LFS-style driver still ran, and passive inspection made no network connection. "
+        "REQ-055.1 as revised by D32/D33 holds on this Git version. The Git 2.36 run stays open."
         if report.passed else
-        "Failed: see the rows marked **no**. A key that runs during passive inspection triggers REQ-055.7 (explicit refresh with a warning); one that runs during a network operation requires an "
-        "explicit confirmation naming the program before that operation (D26). The submodule rows above are the most likely trigger if `--no-recurse-submodules` is not applied."
+        "Failed: see the rows marked **no**. A Control row that fails means the key was not reached (the matching Policy row proves nothing); a Policy row that fails means a "
+        "repository program ran, or a user-level program the policy must keep did not."
     )
     path = report.write(out)
     print(f"{'passed' if report.passed else 'FAILED'}: {path}")
     return 0 if report.passed else 1
-
-
-def _alternate_refs_control(policy: "GitPolicy", root: Path, markers: "MarkerScripts",
-                            setup_env: dict[str, str], report: "Report", control) -> str:
-    """Try to reach core.alternateRefsCommand via an alternates setup. Returns a human description.
-
-    alternateRefsCommand is consulted when Git advertises the refs of an alternate object store. It
-    is hard to force without a networked advertise; if it cannot be made to fire the key is recorded
-    as not exercised with the reason, as the task allows."""
-    donor = root / "alt-donor"
-    borrower = root / "alt-borrower"
-    if policy.run(["init", "-b", "main", str(donor)], root, setup_env).returncode != 0:
-        return "could not create the donor repository; not exercised"
-    policy.run(["config", "--local", "user.name", "P"], donor, setup_env)
-    policy.run(["config", "--local", "user.email", "p@e"], donor, setup_env)
-    (donor / "a.txt").write_text("a\n", encoding="utf-8")
-    policy.run(["add", "."], donor, setup_env)
-    policy.run(["commit", "-m", "a"], donor, setup_env)
-    if policy.run(["clone", "--shared", "--bare", str(donor), str(borrower)], root, setup_env).returncode != 0:
-        return "could not create a --shared clone; not exercised"
-    policy.run(["config", "--local", "core.alternateRefsCommand", markers.value("alternate-refs")], borrower, setup_env)
-
-    def setup():
-        pass
-    env = policy.environment(root / "home", passive=False)
-    markers.reset()
-    try:
-        policy.run(["for-each-ref", "--format=%(refname)"], borrower, env, timeout=30)
-    except subprocess.TimeoutExpired:
-        pass
-    direct = "alternate-refs" in markers.ran()
-    # A fetch from the borrower advertises its refs, which may consult the alternate refs command.
-    consumer = root / "alt-consumer"
-    policy.run(["init", "-b", "main", str(consumer)], root, setup_env)
-    policy.run(["config", "--local", "user.name", "P"], consumer, setup_env)
-    policy.run(["config", "--local", "user.email", "p@e"], consumer, setup_env)
-    markers.reset()
-    try:
-        policy.run(["-c", "protocol.file.allow=always", "fetch", str(borrower)], consumer, env, timeout=30)
-    except subprocess.TimeoutExpired:
-        pass
-    via_fetch = "alternate-refs" in markers.ran()
-    fired = direct or via_fetch
-    # Not firing is recorded as "not exercised" (an informational pass), per the task: the key is
-    # then not claimed neutralised, and the design's always-set empty `core.alternateRefsCommand=`
-    # still covers it defensively.
-    report.check("Positive control: `core.alternateRefsCommand` via alternates",
-                 "`alternate-refs` runs without the flags, else recorded not exercised",
-                 f"direct for-each-ref: {direct}; fetch-from-borrower: {via_fetch}"
-                 + ("" if fired else " (NOT EXERCISED on this host/Git)"), True)
-    if fired:
-        return "reached via " + ("a fetch advertising the borrower's refs" if via_fetch else "for-each-ref on the borrower")
-    return ("an alternates setup did not make it fire on this host/Git (consulted only during a ref advertise the harness could not drive); NOT EXERCISED, "
-            "so it is not claimed neutralised. The design's empty `core.alternateRefsCommand=` is still always set")
-
-
-def _submodule_controls(policy: "GitPolicy", root: Path, markers: "MarkerScripts",
-                        setup_env: dict[str, str], report: "Report", sh: str) -> tuple[bool, bool]:
-    """Build a superproject with a submodule whose own config defines a filter and an upload-pack,
-    and check whether a recursing checkout/fetch runs them. Returns (filter_fired, up_fired)."""
-    sub = root / "sub"
-    super_ = root / "super"
-    for repo in (sub, super_):
-        policy.run(["init", "-b", "main", str(repo)], root, setup_env)
-        policy.run(["config", "--local", "user.name", "P"], repo, setup_env)
-        policy.run(["config", "--local", "user.email", "p@e"], repo, setup_env)
-    (sub / ".gitattributes").write_text("*.s filter=sf\n", encoding="utf-8")
-    (sub / "a.s").write_text("a\n", encoding="utf-8")
-    policy.run(["add", "."], sub, setup_env)
-    policy.run(["commit", "-m", "s"], sub, setup_env)
-    policy.run(["switch", "-c", "feat"], sub, setup_env)
-    (sub / "b.s").write_text("b\n", encoding="utf-8")
-    policy.run(["add", "."], sub, setup_env)
-    policy.run(["commit", "-m", "s2"], sub, setup_env)
-    policy.run(["switch", "main"], sub, setup_env)
-    (super_ / "top").write_text("t\n", encoding="utf-8")
-    policy.run(["add", "."], super_, setup_env)
-    policy.run(["commit", "-m", "t"], super_, setup_env)
-    add = policy.run(["-c", "protocol.file.allow=always", "submodule", "add", sub.as_posix(), "sub"], super_, setup_env)
-    if add.returncode != 0:
-        report.check("Submodule fixture", "builds", f"submodule add failed: {(add.stderr or '').strip()[:120]}", False)
-        return (False, False)
-    policy.run(["commit", "-m", "sub"], super_, setup_env)
-    policy.run(["-c", "protocol.file.allow=always", "submodule", "update", "--init"], super_, setup_env)
-    # The submodule's own config lives in `super/.git/modules/sub`; configure the checked-out copy,
-    # not the standalone origin, so the hostile keys are the ones the superproject's checkout reads.
-    submodule = super_ / "sub"
-    policy.run(["config", "--local", "filter.sf.clean", markers.value("sub-filter-clean")], submodule, setup_env)
-    policy.run(["config", "--local", "filter.sf.smudge", markers.value("sub-filter-smudge")], submodule, setup_env)
-    policy.run(["config", "--local", "remote.origin.uploadpack", markers.value("sub-uploadpack")], submodule, setup_env)
-    # Advance the submodule pointer on a super branch so switching to it updates the submodule.
-    policy.run(["-c", "protocol.file.allow=always", "-C", "sub", "fetch"], super_, setup_env)
-    policy.run(["-C", "sub", "switch", "feat"], super_, setup_env)
-    policy.run(["add", "sub"], super_, setup_env)
-    policy.run(["switch", "-c", "feat"], super_, setup_env)
-    policy.run(["commit", "-m", "bump"], super_, setup_env)
-    policy.run(["-C", "sub", "switch", "main"], super_, setup_env)
-    policy.run(["switch", "main"], super_, setup_env)
-    policy.run(["config", "--local", "submodule.recurse", "true"], super_, setup_env)
-    policy.run(["config", "--local", "fetch.recurseSubmodules", "true"], super_, setup_env)
-    env = policy.environment(root / "home", passive=False)
-
-    # The design's driver overrides come from the SUPERPROJECT config, which has no `filter.sf`, so
-    # they do not include a reset for it. These flags reproduce exactly what the design would apply.
-    sup_flags = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + (root / "empty-hooks").as_posix(),
-                 "-c", "protocol.file.allow=always", "-c", "credential.helper="]
-
-    # Finding: a recursing `switch` (submodule.recurse=true in the superproject) checks the submodule
-    # out through the submodule's own smudge filter, which the superproject overrides never touch.
-    markers.reset()
-    try:
-        policy.run([*sup_flags, "switch", "--no-overwrite-ignore", "feat"], super_, env, timeout=40)
-    except subprocess.TimeoutExpired:
-        pass
-    filter_fired = "sub-filter-clean" in markers.ran() or "sub-filter-smudge" in markers.ran()
-    report.check("FINDING: recursing `switch` runs the submodule's own filter",
-                 "submodule `filter.sf` runs (design computes overrides from the superproject only)",
-                 ", ".join(markers.ran()) or "nothing", filter_fired)
-    policy.run(["switch", "main"], super_, setup_env)
-
-    # Mitigation: `--no-recurse-submodules` + `submodule.recurse=false`/`fetch.recurseSubmodules=false`
-    # stops the submodule-configured programs.
-    markers.reset()
-    try:
-        policy.run([*sup_flags, "-c", "submodule.recurse=false", "-c", "fetch.recurseSubmodules=false",
-                    "switch", "--no-recurse-submodules", "--no-overwrite-ignore", "feat"], super_, env, timeout=40)
-    except subprocess.TimeoutExpired:
-        pass
-    mitigated_ran = "sub-filter-clean" in markers.ran() or "sub-filter-smudge" in markers.ran()
-    policy.run(["switch", "main"], super_, setup_env)
-    report.check("Mitigation: `switch --no-recurse-submodules` + `submodule.recurse=false`",
-                 "submodule filter does NOT run", ", ".join(markers.ran()) or "nothing", not mitigated_ran)
-    return (filter_fired, mitigated_ran)
 
 
 # P8: provider executable resolution (design §5.5, REQ-053.5, SCN-168, DR-38) --------------------
@@ -1182,30 +1008,51 @@ class Candidate:
     helpers: str = ""
 
 
+PE_MACHINES = {0x8664: "x86_64", 0xAA64: "aarch64", 0x014C: "i386", 0x01C4: "arm"}
+ELF_MACHINES = {0x3E: "x86_64", 0xB7: "aarch64"}
+MACHO_CPUS = {0x01000007: "x86_64", 0x0100000C: "aarch64"}
+
+
 def is_native_executable(path: Path) -> tuple[bool, str]:
-    """Return (native, note). Reads only the header bytes. Reparse points / App Execution Aliases and
-    permission errors are reported, not silently treated as non-native."""
+    """Return (native, note) for the host target. Reads only header bytes: on Windows the PE
+    machine type (x64 vs arm64) must match the target, not only the `MZ` stub; ELF `e_machine` and
+    Mach-O `cputype` likewise. Reparse points / App Execution Aliases and permission errors are
+    reported, not silently treated as non-native."""
+    import struct
+
+    want = target_triple().split("-")[0]
     try:
         with path.open("rb") as handle:
-            head = handle.read(4)
+            head = handle.read(4096)
     except PermissionError as error:
         return (False, f"permission error reading header ({error.__class__.__name__})")
     except OSError as error:
         return (False, f"header unreadable ({error.__class__.__name__})")
     if sys.platform == "win32":
-        if head[:2] == b"MZ":
-            return (True, "")
-        # An App Execution Alias is a 0-byte reparse point; distinguish it from a real non-native file.
-        try:
-            size = path.stat().st_size
-        except OSError:
-            size = -1
-        if size == 0:
-            return (False, "zero-byte reparse point (App Execution Alias); not a native executable to launch")
-        return (False, f"header {head!r} is not MZ")
-    if head in (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):
-        return (True, "")
-    return (False, f"header {head!r} is not a native format")
+        if head[:2] != b"MZ":
+            try:
+                size = path.stat().st_size
+            except OSError:
+                size = -1
+            if size == 0:
+                return (False, "zero-byte reparse point (App Execution Alias); not a native executable to launch")
+            return (False, f"header {head[:4]!r} is not MZ")
+        offset = struct.unpack_from("<I", head, 0x3C)[0] if len(head) >= 0x40 else -1
+        if offset < 0 or offset + 6 > len(head) or head[offset:offset + 4] != b"PE\0\0":
+            return (False, "MZ stub without a PE header in the first 4 KiB")
+        machine = struct.unpack_from("<H", head, offset + 4)[0]
+        arch = PE_MACHINES.get(machine, f"unknown {machine:#06x}")
+        return (arch == want, f"PE machine {machine:#06x} ({arch})" + ("" if arch == want else f", target is {want}"))
+    if head[:4] == b"\x7fELF" and len(head) >= 20:
+        machine = struct.unpack_from("<H" if head[5] == 1 else ">H", head, 18)[0]
+        arch = ELF_MACHINES.get(machine, f"unknown {machine:#x}")
+        return (arch == want, f"ELF machine {arch}")
+    if head[:4] == b"\xcf\xfa\xed\xfe" and len(head) >= 8:
+        arch = MACHO_CPUS.get(struct.unpack_from("<I", head, 4)[0], "unknown")
+        return (arch == want, f"Mach-O {arch}")
+    if head[:4] == b"\xca\xfe\xba\xbe":
+        return (True, "universal Mach-O (slices not inspected)")
+    return (False, f"header {head[:4]!r} is not a native format")
 
 
 def file_identity(path: Path) -> str:
@@ -1296,32 +1143,46 @@ def path_candidates() -> tuple[list[tuple[str, Path]], list[Path]]:
 
 
 def probe_reads_config(path: Path, cwd: str) -> tuple[bool | None, str]:
-    """Decide whether the candidate reads the user's `~/.codex/config.toml`.
+    """Decide whether the candidate reads and can load the user's Codex configuration.
 
-    Method: run `features list` plainly, and again with an intentionally invalid `-c` override. If
-    the plain run succeeds and the invalid-override run fails, the binary demonstrably parses config
-    (the override is merged into the same config load that reads the TOML file). A timeout or OSError
-    is recorded, not treated as a definite answer."""
-    def run(extra: list[str]) -> subprocess.CompletedProcess | None:
+    Three runs of `features list`, none of which writes to the user's `~/.codex`:
+      1. `CODEX_HOME` = a temporary directory with an EMPTY `config.toml`: the baseline. If this
+         fails (for example a build without the `features` subcommand), the answer is unknown.
+      2. `CODEX_HOME` = a temporary directory with INVALID TOML: must fail and mention the config,
+         which proves the binary reads `$CODEX_HOME/config.toml`. Otherwise unknown.
+      3. The user's own environment: success means the user's configuration loads; failure (after
+         1 and 2 passed) means it is read but cannot be loaded by this build.
+    A timeout or OSError is unknown, never a definite answer."""
+    def run(env_home: str | None) -> subprocess.CompletedProcess | None:
+        env = dict(os.environ)
+        if env_home is not None:
+            env["CODEX_HOME"] = env_home
         try:
-            return subprocess.run([str(path), *extra, "features", "list"], cwd=cwd, capture_output=True,
+            return subprocess.run([str(path), "features", "list"], cwd=cwd, env=env, capture_output=True,
                                   text=True, encoding="utf-8", errors="replace", timeout=60)
         except (OSError, subprocess.TimeoutExpired):
             return None
-    def collapse(text: str) -> str:
-        return " ".join((text or "").split())[:160]
 
-    plain = run([])
+    def collapse(text: str) -> str:
+        return " ".join((text or "").split())[:160].replace("|", "/")
+
+    with tempfile.TemporaryDirectory(prefix="p8-codex-home-") as empty_home, tempfile.TemporaryDirectory(prefix="p8-codex-bad-") as bad_home:
+        (Path(empty_home) / "config.toml").write_text("", encoding="utf-8")
+        (Path(bad_home) / "config.toml").write_text("this is [not valid toml\n", encoding="utf-8")
+        baseline = run(empty_home)
+        bad = run(bad_home)
+    if baseline is None or baseline.returncode != 0:
+        detail = "timed out or could not run" if baseline is None else f"exit {baseline.returncode}: {collapse(baseline.stderr)}"
+        return (None, f"`features list` fails even with an empty config ({detail}); config load unknown")
+    if bad is None or bad.returncode == 0 or "config" not in (bad.stderr + bad.stdout).lower():
+        detail = "timed out" if bad is None else f"exit {bad.returncode}"
+        return (None, f"invalid TOML under a temporary `CODEX_HOME` did not produce a config error ({detail}); config load unknown")
+    plain = run(None)
     if plain is None:
-        return (None, "features list timed out or could not run")
-    bad = run(["-c", "=::invalid::"])
-    if plain.returncode == 0 and bad is not None and bad.returncode != 0:
-        return (True, "`features list` succeeds; an invalid `-c` override makes it fail, so config is parsed")
+        return (None, "reads `$CODEX_HOME/config.toml` (invalid TOML fails); the run with the user's config timed out; unknown")
     if plain.returncode == 0:
-        return (True, "`features list` succeeds (config load did not error); invalid-override check inconclusive")
-    # A non-zero plain run usually means the config file WAS read but could not be loaded (e.g. a
-    # newer Codex wrote a field this build rejects), which is still "cannot load the user's config".
-    return (False, f"`features list` exited {plain.returncode} (config read but not loadable): {collapse(plain.stderr)}")
+        return (True, "reads `$CODEX_HOME/config.toml` (invalid TOML fails, empty succeeds) and loads the user's configuration")
+    return (False, f"reads `$CODEX_HOME/config.toml` (invalid TOML fails, empty succeeds) but the user's configuration fails to load: exit {plain.returncode}: {collapse(plain.stderr)}")
 
 
 def proof_p8(out: Path) -> int:
@@ -1354,7 +1215,7 @@ def proof_p8(out: Path) -> int:
                     if candidate.native:
                         candidate.version = command_version([str(path), "--version"])
                         candidate.reads_config, config_note = probe_reads_config(path, neutral_cwd)
-                        candidate.probe_note = config_note
+                        candidate.probe_note = f"{note}; {config_note}"
                         root = path.parent.parent if path.parent.name == "bin" else path.parent
                         helpers = [name for name in ("codex-resources", "codex-path", "rg.exe", "rg",
                                                      "codex-command-runner.exe", "codex-windows-sandbox-setup.exe")
@@ -1371,8 +1232,9 @@ def proof_p8(out: Path) -> int:
         f"Enumerate candidates in the design §5.5 order without a shell for target triple `{target_triple()}`: saved path (none: no Peer Spec settings on this host), `CODEX_INSTALL_DIR`, "
         "official installer locations (MSIX packages newest first), `PATH` (absolute entries, quotes stripped; on Windows only `.exe`), then npm package layouts resolved from "
         "`@openai/codex/package.json` `optionalDependencies` to `vendor/<triple>/bin/`.",
-        "For each existing candidate: classify the file by its header bytes only (reparse points / App Execution Aliases and permission errors recorded, not assumed non-native); record the "
-        "executable identity (size, mtime, SHA-256); run `--version`; and decide whether it reads `~/.codex/config.toml` by comparing `features list` with and without an intentionally invalid `-c` override.",
+        "For each existing candidate: classify it by header bytes only, including the PE machine type (x64 vs arm64) against the target; record the identity (size, mtime, SHA-256); "
+        "run `--version`; then decide config loading with three `features list` runs: a temporary `CODEX_HOME` with an empty `config.toml` (baseline), one with invalid TOML (must fail "
+        "with a config error, proving the file is read), and the user's own environment. The user's `~/.codex` is only read, never written.",
         "Record `.cmd`, `.bat`, `.ps1` and extensionless shims on `PATH` without executing or reading them.",
     ]
     for candidate in candidates:
@@ -1381,37 +1243,40 @@ def proof_p8(out: Path) -> int:
         elif not candidate.native:
             observed = f"**not native**: {candidate.probe_note}; identity: {candidate.identity}"
         else:
-            reads = "reads config" if candidate.reads_config else ("**cannot load config**" if candidate.reads_config is False else "config load unknown")
+            reads = {True: "loads the user's config", False: "**cannot load the user's config**", None: "config load unknown"}[candidate.reads_config]
             observed = f"native; {candidate.version}; {reads} ({candidate.probe_note}); identity: {candidate.identity}; helpers: {candidate.helpers}"
-        # A candidate row is honest: a native-but-cannot-load candidate is visible, and only fails the
-        # proof if it is the one that would be selected (handled by the selection row below).
         row_ok = (not candidate.exists) or candidate.native
-        report.check(f"{candidate.source}: `{candidate.path}`", "absent, or a native executable (config state recorded)", observed, row_ok)
+        report.check(f"{candidate.source}: `{candidate.path}`", "absent, or a native executable for the target (config state recorded)", observed, row_ok)
     report.check("Shims on `PATH`", "listed, never executed or parsed", ", ".join(f"`{s}`" for s in shims) or "none", True)
 
-    first_native = next((c for c in candidates if c.exists and c.native), None)
-    selected = first_native
-    usable = [c for c in candidates if c.exists and c.native and c.reads_config]
-    report.check("First native candidate in resolution order", "native and reads the user's configuration",
-                 (f"{selected.source} {selected.version}, {'reads config' if selected and selected.reads_config else 'cannot load config'}" if selected else "none found"),
-                 bool(selected and selected.reads_config))
+    selected = next((c for c in candidates if c.exists and c.native), None)
+    usable = [c for c in candidates if c.exists and c.native and c.reads_config is True]
+    selected_text = "none found"
+    if selected:
+        selected_text = f"{selected.source} {selected.version}, " + {True: "loads the user's config", False: "cannot load the user's config", None: "config load unknown"}[selected.reads_config]
+    report.check("First native candidate in resolution order", "native for the target and proven to load the user's configuration", selected_text,
+                 bool(selected and selected.reads_config is True))
 
+    msix = [c for c in candidates if c.source.startswith("Codex desktop app package")]
     report.notes = [
         "Resolution launches the native binary in place beside its helpers; `.cmd`/`.bat`/`.ps1` shims are only recorded. The MSIX enumeration sorts installs newest first so the current desktop app wins.",
-        "`features list` with an invalid `-c` override is used as the config-load probe: the override is merged into the same load that parses `~/.codex/config.toml`, so a failure only under the bad override shows the config file is actually read.",
+        "MSIX install locations are version-stamped (`...\\WindowsApps\\OpenAI.Codex_<version>_<arch>__<publisher>\\`), so a saved path stops existing when the desktop app updates and "
+        "re-verification of a saved path fails after every update; resolution must re-resolve through the package (`Get-AppxPackage OpenAI.Codex` or its package family) rather than trust "
+        "the saved path." + (f" Observed here: `{msix[0].path}`." if msix else ""),
+        "A PE machine type that differs from the target (for example an x64 build on an arm64 host, which Windows can emulate) is reported as not native for the target.",
+        "Config-load answers are `unknown` whenever the baseline or the invalid-TOML run is inconclusive; a non-zero plain run alone (for example a build without `features`) is not "
+        "taken to mean that the configuration cannot be loaded.",
         "Identity (size, mtime, SHA-256 prefix) is recorded per candidate as design §5.5 requires, so a saved path can be re-verified against the resolved executable.",
     ]
     report.decision = (
-        f"{len(usable)} candidate(s) are native and read the user's configuration. " + (
-        "The resolution order selects a native executable that reads the user's configuration first." if selected and selected.reads_config else
-        "**Decision for the user (D-style):** the first native candidate in order does not read the user's configuration (a newer Codex wrote it). Resolution must either prefer the newest "
-        "installation that reads the configuration, or keep the fixed order and refuse turns with guidance to update the older Codex (T1.25).")
+        f"{len(usable)} candidate(s) are native and proven to load the user's configuration. " + (
+        "The resolution order selects a native executable that loads the user's configuration first." if selected and selected.reads_config is True else
+        "**Decision for the user:** the first native candidate in order is not proven to load the user's configuration. Resolution must either prefer the newest "
+        "installation that loads the configuration, or keep the fixed order and refuse turns with guidance to update the older Codex (T1.25).")
     )
     path = report.write(out)
     print(f"{'passed' if report.passed else 'FAILED'}: {path}")
     return 0 if report.passed else 1
-
-
 
 
 # P2: Codex Windows sandbox (design §5.4, REQ-053.4, DR-05, DR-19, D14) -------------------------
