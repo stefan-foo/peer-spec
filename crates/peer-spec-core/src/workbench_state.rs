@@ -281,6 +281,7 @@ impl CoreState {
     /// first; a worker still running afterwards receives `Closed` from its next writer section.
     pub(crate) fn close(&self) {
         let state = crate::execution::recover_lock(&self.writer).take();
+        self.watch.stop_file_events();
         self.reads.close();
         if let Some(state) = state {
             checkpoint_at_close(&state.store);
@@ -406,6 +407,7 @@ impl<'a> WriterSection<'a> {
         self.core
             .changes
             .publish(ChangeKind::CatalogChanged { generation });
+        self.core.watch.catalog_published();
         Ok(generation)
     }
 
