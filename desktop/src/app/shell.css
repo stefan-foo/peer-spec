@@ -82,8 +82,19 @@ body {
   color: var(--color-text-secondary);
 }
 
-.sidebar {
+.sidebar-slot {
   grid-area: sidebar;
+  min-height: 0;
+  display: flex;
+}
+
+.sidebar-slot[hidden] {
+  display: none;
+}
+
+.sidebar {
+  flex: 1;
+  min-width: 0;
   overflow: auto;
   padding: var(--space-4);
   background: var(--color-background-sidebar);

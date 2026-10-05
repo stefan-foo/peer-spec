@@ -6,12 +6,16 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+// `COMMANDS`: the application commands, the same list the crate registers.
+include!("src/commands/names.rs");
+
 fn main() {
+    println!("cargo::rerun-if-changed=src/commands/names.rs");
     // Declaring the application commands makes Tauri generate an `allow-<command>` permission for
     // each and deny every command a window's capabilities do not grant (capabilities/main.json).
     tauri_build::try_build(
         tauri_build::Attributes::new()
-            .app_manifest(tauri_build::AppManifest::new().commands(&["app_info"])),
+            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
     )
     .expect("the Tauri build configuration is valid");
 

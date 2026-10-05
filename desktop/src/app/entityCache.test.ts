@@ -1,0 +1,128 @@
+import { describe, expect, it } from "vitest";
+
+import type { ChangeKind, ChangeNotice } from "../generated/bindings";
+import { EntityCache, entityKeys, noticeEffect } from "./entityCache";
+
+let sequence = 0;
+function notice(kind: ChangeKind): ChangeNotice {
+  sequence += 1;
+  return { sequence, kind };
+}
+
+const catalogChanged = (generation: number) => notice({ CatalogChanged: { generation } });
+
+describe("EntityCache", () => {
+  it("marks a snapshot stale when a newer version is announced and notifies its subscribers", () => {
+    const cache = new EntityCache();
+    cache.store(entityKeys.catalog, "v3", 3, cache.requestToken());
+    let calls = 0;
+    cache.subscribe(entityKeys.catalog, () => (calls += 1));
+
+    cache.apply([catalogChanged(4)]);
+
+    expect(cache.read(entityKeys.catalog)?.stale).toBe(true);
+    expect(calls).toBe(1);
+  });
+
+  it("ignores a notice for a version the snapshot already includes", () => {
+    const cache = new EntityCache();
+    cache.store(entityKeys.catalog, "v5", 5, cache.requestToken());
+    let calls = 0;
+    cache.subscribe(entityKeys.catalog, () => (calls += 1));
+
+    cache.apply([catalogChanged(5), catalogChanged(4)]);
+
+    expect(cache.read(entityKeys.catalog)?.stale).toBe(false);
+    expect(calls).toBe(0);
+  });
+
+  it("stores a snapshot that arrives after a newer announcement as stale", () => {
+    const cache = new EntityCache();
+    const token = cache.requestToken();
+    cache.apply([catalogChanged(7)]);
+
+    cache.store(entityKeys.catalog, "v6", 6, token);
+
+    expect(cache.read(entityKeys.catalog)?.stale).toBe(true);
+  });
+
+  it("keeps the newer snapshot when an older response arrives late", () => {
+    const cache = new EntityCache();
+    cache.store(entityKeys.catalog, "v8", 8, cache.requestToken());
+
+    expect(cache.store(entityKeys.catalog, "v7", 7, cache.requestToken())).toBe(false);
+    expect(cache.read(entityKeys.catalog)?.value).toBe("v8");
+  });
+
+  it("makes every entry stale on resync, including loads still in flight", () => {
+    const cache = new EntityCache();
+    cache.store(entityKeys.catalog, "catalog", 1, cache.requestToken());
+    const conversation = entityKeys.conversation("c1");
+    cache.store(conversation, "messages", 2, cache.requestToken());
+    const inFlight = cache.requestToken();
+    const notified: string[] = [];
+    cache.subscribe(entityKeys.catalog, () => notified.push("catalog"));
+    cache.subscribe(conversation, () => notified.push("conversation"));
+    cache.subscribe(entityKeys.run("r1"), () => notified.push("run"));
+
+    cache.apply([notice("Resync")]);
+
+    expect(cache.read(entityKeys.catalog)?.stale).toBe(true);
+    expect(cache.read(conversation)?.stale).toBe(true);
+    expect(notified.sort()).toEqual(["catalog", "conversation", "run"]);
+    cache.store(entityKeys.run("r1"), "run", 1, inFlight);
+    expect(cache.read(entityKeys.run("r1"))?.stale).toBe(true);
+    cache.store(entityKeys.run("r1"), "run", 1, cache.requestToken());
+    expect(cache.read(entityKeys.run("r1"))?.stale).toBe(false);
+  });
+
+  it("compares document revisions by equality", () => {
+    const cache = new EntityCache();
+    const key = entityKeys.document("s1", "requirements.md");
+    cache.store(key, "text", "sha-a", cache.requestToken());
+
+    cache.apply([
+      notice({
+        DocumentChanged: { specification_id: "s1", relative_path: "requirements.md", revision: "sha-a" },
+      }),
+    ]);
+    expect(cache.read(key)?.stale).toBe(false);
+
+    cache.apply([
+      notice({
+        DocumentChanged: { specification_id: "s1", relative_path: "requirements.md", revision: "sha-b" },
+      }),
+    ]);
+    expect(cache.read(key)?.stale).toBe(true);
+  });
+
+  it("invalidates an unversioned entity on every notice", () => {
+    const cache = new EntityCache();
+    const key = entityKeys.recovery("s1");
+    cache.store(key, "blockers", 0, cache.requestToken());
+
+    cache.apply([notice({ RecoveryChanged: { specification_id: "s1" } })]);
+
+    expect(cache.read(key)?.stale).toBe(true);
+  });
+
+  it("stops notifying after unsubscribe", () => {
+    const cache = new EntityCache();
+    cache.store(entityKeys.catalog, "v1", 1, cache.requestToken());
+    let calls = 0;
+    const unsubscribe = cache.subscribe(entityKeys.catalog, () => (calls += 1));
+    unsubscribe();
+
+    cache.apply([catalogChanged(2)]);
+
+    expect(calls).toBe(0);
+  });
+});
+
+describe("noticeEffect", () => {
+  it("leaves operation settlements to the calls that started them", () => {
+    expect(noticeEffect({ OperationSettled: { operation_id: "op", outcome: "Succeeded" } })).toEqual({
+      kind: "none",
+    });
+  });
+});

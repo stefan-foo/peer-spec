@@ -31,6 +31,7 @@ use std::path::Path;
 
 /// How projects are ordered in the catalog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ProjectSort {
     /// Newest modification time among the project's available specifications first.
     LastUpdate,
@@ -42,6 +43,7 @@ pub enum ProjectSort {
 
 /// How specifications are ordered inside a project and among standalone specifications.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SpecificationSort {
     LastUpdate,
     LastActivity,
@@ -52,6 +54,7 @@ pub enum SpecificationSort {
 /// The ordering the caller displays. `manual_project_order` is the saved manual order of project
 /// identities; it also breaks ties of the other project sorts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CatalogSort {
     pub projects: ProjectSort,
     pub specifications: SpecificationSort,
@@ -61,6 +64,7 @@ pub struct CatalogSort {
 /// Which specifications [`Workbench::catalog_view`] returns inside `projects` and
 /// `standalone_specs`. The archive is always returned beside them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum CatalogVisibility {
     /// What the sidebar tree shows: available specifications only, and for a project with a saved
     /// selection only its selected relative paths.
@@ -71,6 +75,7 @@ pub enum CatalogVisibility {
 
 /// The ordered, filtered and projected catalog of one published generation.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CatalogPresentation {
     /// The generation of the published catalog this view was computed from, as carried by
     /// `CatalogChanged`.
