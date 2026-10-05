@@ -145,6 +145,34 @@
   color: var(--color-text-disabled);
 }
 
+/*
+ * aria-disabled marks a button whose action is unavailable while it is busy. It looks disabled but
+ * stays focusable, so focus is not lost when the button it was on is pressed (the caller ignores
+ * the click).
+ */
+.ps-button[aria-disabled="true"],
+.ps-button[aria-disabled="true"]:hover,
+.ps-button[aria-disabled="true"]:active {
+  color: var(--color-text-disabled);
+  box-shadow: none;
+  filter: none;
+}
+
+.ps-button[data-variant="bordered"][aria-disabled="true"]:hover,
+.ps-button[data-variant="bordered"][aria-disabled="true"]:active,
+.ps-button[data-variant="prominent"][aria-disabled="true"],
+.ps-button[data-variant="prominent"][aria-disabled="true"]:hover,
+.ps-button[data-variant="prominent"][aria-disabled="true"]:active {
+  background: var(--color-control);
+}
+
+.ps-button[data-variant="borderless"][aria-disabled="true"]:hover,
+.ps-button[data-variant="borderless"][aria-disabled="true"]:active,
+.ps-button[data-variant="toolbar"][aria-disabled="true"]:hover,
+.ps-button[data-variant="toolbar"][aria-disabled="true"]:active {
+  background: transparent;
+}
+
 @media (forced-colors: active) {
   .ps-button {
     border: 1px solid ButtonText;
@@ -154,7 +182,8 @@
     border-color: transparent;
   }
 
-  .ps-button:disabled {
+  .ps-button:disabled,
+  .ps-button[aria-disabled="true"] {
     border-color: GrayText;
   }
 }

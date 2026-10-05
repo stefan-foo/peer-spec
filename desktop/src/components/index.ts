@@ -11,6 +11,7 @@ export { Icon, iconNames, type IconName, type IconProps } from "./icons/Icon";
 export { InfoButton, type InfoButtonProps } from "./InfoButton";
 export { InlineNotice, type InlineNoticeProps, type NoticeSeverity } from "./InlineNotice";
 export { formatBytes } from "./formatBytes";
+export { nextIndexForKey, type NavigationAxes, type NavigationOptions } from "./indexNavigation";
 export {
   MenuButton,
   type MenuAction,
@@ -24,4 +25,5 @@ export { PopUpButton, type PopUpButtonProps, type PopUpOption } from "./PopUpBut
 export { SegmentedControl, type Segment, type SegmentedControlProps } from "./SegmentedControl";
 export { Separator, type SeparatorProps } from "./Separator";
 export { SplitView, type SplitPaneSpec, type SplitViewProps } from "./SplitView";
+export { Switch, type SwitchProps } from "./Switch";
 export { Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarTitle, type ToolbarProps } from "./Toolbar";
