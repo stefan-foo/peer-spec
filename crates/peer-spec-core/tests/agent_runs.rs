@@ -464,7 +464,11 @@ fn oversized_capture_and_closed_project_refuse_provider_start() {
     std::fs::write(project_path.join("specs/Review/README.md"), "# Review\n").unwrap();
     let added = f
         .app()
-        .add_project(project_path.to_str().unwrap(), "Project")
+        .add_project(
+            project_path.to_str().unwrap(),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let project = added
         .catalog

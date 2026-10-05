@@ -4,13 +4,24 @@ import type {
   ChosenFolder,
   CreationPlan,
   ProjectSpecificationSelection,
+  ProjectTrust,
   SpecificationRow,
 } from "../generated/bindings";
 import { call } from "./host";
 
-/** `add_project`: registers a folder and discovers its specifications; cancellable. */
-export function addProject(operationId: string, path: string, label: string): Promise<AddProjectResult> {
-  return call("add_project", { operation_id: operationId, path, label });
+/** `add_project`: registers a folder with the user's trust answer and discovers its specifications; cancellable. */
+export function addProject(
+  operationId: string,
+  path: string,
+  label: string,
+  trust: ProjectTrust,
+): Promise<AddProjectResult> {
+  return call("add_project", { operation_id: operationId, path, label, trust });
+}
+
+/** `set_project_trust`: trusts a project or withdraws trust; the core enforces it. */
+export function setProjectTrust(projectId: string, trust: ProjectTrust): Promise<CatalogSnapshot> {
+  return call("set_project_trust", { project_id: projectId, trust });
 }
 
 /** `refresh_project`: rediscovers one project's specifications; cancellable. */

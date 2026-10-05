@@ -478,8 +478,14 @@ mod tests {
         )
         .unwrap();
         let (canonical, identity) = files::canonical_directory(&project_path).unwrap();
-        let id =
-            crate::projects::register_project(&store, &canonical, &identity, "Project").unwrap();
+        let id = crate::projects::register_project(
+            &store,
+            &canonical,
+            &identity,
+            "Project",
+            crate::ProjectTrust::Trusted,
+        )
+        .unwrap();
         let expected = store.project_identity(&id).unwrap();
         let project = store.catalog().unwrap().projects.remove(0);
         let cancellation = Cancellation::new();

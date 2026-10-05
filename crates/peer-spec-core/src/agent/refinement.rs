@@ -90,6 +90,8 @@ impl Workbench {
         let _in_flight = self.agents.begin_refinement();
         cancellation.check()?;
         validate_text(draft, "Draft")?;
+        // Refinement starts a provider in the project; an untrusted one refuses it first (D39).
+        crate::projects::require_trusted_specification(&*self.core.reads()?, specification_id)?;
         // Prepared without the writer: rows from the published catalog and the read pool, then
         // settings files, the folder check and the repository walk with nothing held.
         let (settings, mut configuration, repository, directory) = {

@@ -73,6 +73,7 @@ On a non-macOS host the macOS scripts cannot run (`test-core.sh` forces `aarch64
 - Real provider/model calls (for example `test-native-transcript.sh --ask`), mounted GUI checks and APFS remount checks are deliberate choices, not routine.
 - Script- or documentation-only changes need no product suites.
 - Keep `.build` caches. Do not clean them or rebuild dependencies as routine validation.
+- Builds are slow. Rebuild as few times as possible: finish all edits first, then build and validate once at the end. Do not rebuild after each small edit or to confirm a change you can verify by reading. Rebuild again only after a failure or a relevant change.
 - Never claim a UI, security or recovery property from a mockup, schema field or lint result.
 
 ## Definition of done

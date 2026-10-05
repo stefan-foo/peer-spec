@@ -18,7 +18,8 @@ export interface SegmentedControlProps<V extends string> {
   /** The accessible name of the group, for example "Presentation". */
   label: string;
   segments: ReadonlyArray<Segment<V>>;
-  value: V;
+  /** The selected segment; `null` while a required choice is still unanswered. */
+  value: V | null;
   onChange: (value: V) => void;
   disabled?: boolean;
   /** Regular (22 px) or small (19 px); mini is not a segmented size on macOS. */
@@ -40,6 +41,8 @@ export function SegmentedControl<V extends string>({
 }: SegmentedControlProps<V>): ReactElement {
   const groupRef = useRef<HTMLDivElement>(null);
   const enabled = segments.filter((segment) => segment.disabled !== true);
+  // With nothing selected, the first enabled segment is the tab stop so the group stays reachable.
+  const tabStop = enabled.some((segment) => segment.value === value) ? value : enabled[0]?.value;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (disabled) return;
@@ -73,7 +76,7 @@ export function SegmentedControl<V extends string>({
             type="button"
             role="radio"
             aria-checked={selected}
-            tabIndex={selected ? 0 : -1}
+            tabIndex={segment.value === tabStop ? 0 : -1}
             disabled={isDisabled}
             className="ps-segment"
             data-selected={selected}

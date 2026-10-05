@@ -110,7 +110,8 @@ fn earlier_development_stores_are_refused_byte_for_byte_unmodified() {
 #[test]
 fn newer_stores_are_refused_unmodified_without_deletion_advice() {
     let fixture = Fixture::new();
-    fixture.fabricate(12);
+    // One above this build's schema 12: how a schema 11 build sees an upgraded store.
+    fixture.fabricate(13);
     let before = contents(&fixture.data());
     let Err(error) = fixture.open() else {
         panic!("a newer store must be refused");
@@ -145,7 +146,7 @@ fn start_fresh_archives_the_earlier_store_beside_it_and_creates_a_baseline() {
     assert_eq!(stamp.as_bytes()[8], b'-');
     assert_eq!(contents(&archived), before);
     assert_eq!(fresh.workbench.data_directory(), fixture.data());
-    assert_eq!(user_version(&fixture.data()), 11);
+    assert_eq!(user_version(&fixture.data()), 12);
     assert_eq!(
         std::fs::read_to_string(fixture.data().join("objects/LAYOUT")).unwrap(),
         "1"
