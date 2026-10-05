@@ -1,7 +1,7 @@
 //! Message file citations are inert until clicked. Resolution stays inside the originating repository.
 use crate::{
     Cancellation, DocumentKind, Workbench, WorkbenchError, agent::repository::RepositoryContext,
-    files, renderer_protocol::MAXIMUM_REFERENCE_PATH_BYTES,
+    files, renderer_protocol::MAXIMUM_REFERENCE_PATH_BYTES, spec_path::SpecPath,
 };
 use std::path::{Component, Path, PathBuf};
 
@@ -110,7 +110,9 @@ impl Workbench {
                     "The reference is in an excluded directory.".into(),
                 ));
             }
-            match files::open_relative(&root, relative, false) {
+            match files::spec_path(relative)
+                .and_then(|relative| files::open_relative(&root, &relative, false))
+            {
                 Ok(file) if file.metadata()?.is_file() => {
                     candidates.push(absolute);
                     // Agent cwd is the originating specification. Its exact relative path wins
@@ -129,8 +131,9 @@ impl Workbench {
         // Bare filenames in agent answers often refer to a nested document in the same specification.
         if candidates.is_empty() && path.components().count() == 1 {
             for entry in self.list_documents_with_cancellation(specification_id, cancellation)? {
-                if Path::new(&entry.relative_path).file_name() == path.file_name() {
-                    candidates.push(Path::new(&origin.path).join(entry.relative_path));
+                let entry = SpecPath::parse(&entry.relative_path)?;
+                if path.file_name() == Some(std::ffi::OsStr::new(entry.file_name())) {
+                    candidates.push(files::os_path(Path::new(&origin.path), &entry));
                 }
             }
         }
@@ -146,12 +149,12 @@ impl Workbench {
                 ));
             }
         };
-        let relative = target.strip_prefix(&context.root).map_err(|_| {
+        let relative = files::spec_path_below(&context.root, target).map_err(|_| {
             WorkbenchError::InvalidInput("Reference escapes the repository.".into())
         })?;
         let bytes = files::read_verified_with_cancellation(
             &root,
-            relative,
+            &relative,
             files::TEXT_LIMIT,
             cancellation,
         )?;
@@ -173,10 +176,9 @@ impl Workbench {
             .filter(|s| target.starts_with(&s.path))
             .max_by_key(|s| s.path.len());
         if let Some(spec) = spec {
-            let relative_path =
-                files::path_string(target.strip_prefix(&spec.path).map_err(|_| {
-                    WorkbenchError::InvalidInput("Invalid specification path.".into())
-                })?)?;
+            let relative_path = files::spec_path_below(Path::new(&spec.path), target)
+                .map_err(|_| WorkbenchError::InvalidInput("Invalid specification path.".into()))?
+                .into_string();
             if matches!(
                 files::kind(&relative_path),
                 DocumentKind::Markdown | DocumentKind::SourceText

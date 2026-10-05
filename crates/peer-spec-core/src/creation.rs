@@ -22,11 +22,12 @@
 //! | anything else, or the project cannot be observed | `failed`, Discard offered |
 use crate::journal::{Observation, StepKind, Steps, Writer};
 use crate::platform::{self, AccessMode};
+use crate::spec_path::SpecPath;
 use crate::{Cancellation, CoreState, catalog, domain::*, files, storage::Store};
 use rusqlite::{OptionalExtension, params};
 use std::fs::File;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const README: &str = "README.md";
 /// Finder metadata that browsing a folder may add; never treated as user content in a stage.
@@ -55,37 +56,35 @@ pub(crate) fn preview(
             "Choose a configured discovery folder.".into(),
         ));
     }
-    let folder_path = files::relative_path(folder)?;
-    if folder_path.components().count() != 1 || files::skipped(folder) {
+    let folder_path = SpecPath::parse(folder)?;
+    if folder_path.depth() != 1 || folder_path.as_str() != folder || files::skipped(folder) {
         return Err(WorkbenchError::InvalidInput(
             "Use one new folder name, without path separators or reserved names.".into(),
         ));
     }
-    let root_path = files::relative_path(root)?;
+    let root_path = SpecPath::parse(root)?;
     let mut current = files::open_root(Path::new(&project.path), Some(expected))?;
     let mut parents = Vec::new();
-    let mut relative = PathBuf::new();
+    let mut relative: Option<SpecPath> = None;
     let mut missing = false;
-    for component in root_path.components() {
-        let name = component.as_os_str().to_str().ok_or_else(|| {
-            WorkbenchError::InvalidEncoding("A folder name is not Unicode.".into())
-        })?;
-        relative.push(name);
+    for name in root_path.names() {
+        let path = match &relative {
+            None => SpecPath::name(name)?,
+            Some(parent) => parent.join(name)?,
+        };
+        relative = Some(path.clone());
         if missing {
-            parents.push((files::path_string(&relative)?, None));
+            parents.push((path.into_string(), None));
             continue;
         }
         match files::open_child(&current, name, true) {
             Ok(child) => {
-                parents.push((
-                    files::path_string(&relative)?,
-                    Some(files::identity(&child)?),
-                ));
+                parents.push((path.into_string(), Some(files::identity(&child)?)));
                 current = child
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 missing = true;
-                parents.push((files::path_string(&relative)?, None))
+                parents.push((path.into_string(), None))
             }
             Err(error) => return Err(error.into()),
         }
@@ -100,11 +99,16 @@ pub(crate) fn preview(
             }
         }
     }
-    let destination = Path::new(&project.path).join(&root_path).join(folder);
+    let destination = files::os_path(Path::new(&project.path), &root_path.join_path(&folder_path));
     let parents_to_create = parents
         .iter()
         .filter(|(_, identity)| identity.is_none())
-        .map(|(path, _)| files::path_string(&Path::new(&project.path).join(path)))
+        .map(|(path, _)| {
+            files::path_string(&files::os_path(
+                Path::new(&project.path),
+                &SpecPath::parse(path)?,
+            ))
+        })
         .collect::<Result<_, _>>()?;
     Ok(PreparedCreation {
         plan: CreationPlan {
@@ -181,18 +185,15 @@ impl CreationRecord {
 }
 
 fn file_name(relative: &str) -> Result<String, WorkbenchError> {
-    files::relative_path(relative)?
-        .file_name()
-        .and_then(|name| name.to_str())
-        .map(str::to_owned)
-        .ok_or_else(|| WorkbenchError::RecoveryRequired("A creation path has no name.".into()))
+    Ok(SpecPath::parse(relative)?.file_name().to_owned())
 }
 
-fn parent_path(relative: &str) -> Result<PathBuf, WorkbenchError> {
-    Ok(files::relative_path(relative)?
-        .parent()
-        .map(Path::to_owned)
-        .unwrap_or_default())
+/// The folder holding a journaled creation path. Stages and targets always lie in a configured
+/// discovery root, so a path without a parent is a damaged journal.
+fn parent_path(relative: &str) -> Result<SpecPath, WorkbenchError> {
+    SpecPath::parse(relative)?.parent().ok_or_else(|| {
+        WorkbenchError::RecoveryRequired("A creation path has no parent folder.".into())
+    })
 }
 
 /// Creates the previewed folder. The journal row is inserted in a short writer section that
@@ -218,11 +219,13 @@ pub(crate) fn create(
     if fresh.parents != prepared.parents || fresh.plan.destination != prepared.plan.destination {
         return Err(WorkbenchError::Conflict("The destination or its parent folders changed after preview. Review a fresh creation plan.".into()));
     }
-    let root_path = files::relative_path(&prepared.root)?;
+    let root_path = SpecPath::parse(&prepared.root)?;
     let operation = uuid::Uuid::new_v4().to_string();
     let record = CreationRecord {
-        target: files::path_string(&root_path.join(&prepared.folder))?,
-        stage: files::path_string(&root_path.join(format!(".peer-spec-create-{operation}")))?,
+        target: root_path.join(&prepared.folder)?.into_string(),
+        stage: root_path
+            .join(&format!(".peer-spec-create-{operation}"))?
+            .into_string(),
         id: operation,
         project_id: project.id.clone(),
         parents: prepared.parents.clone(),
@@ -428,7 +431,7 @@ fn verify_parents(
 ) -> Result<(), WorkbenchError> {
     let root = files::open_root(Path::new(&project.path), Some(expected))?;
     for (relative, expected) in parents {
-        let current = files::open_relative(&root, Path::new(relative), true)?;
+        let current = files::open_relative(&root, &SpecPath::parse(relative)?, true)?;
         let expected = files::identity::RecordedIdentity::require_stable(expected)?.to_string();
         if files::identity(&current)? != expected {
             return Err(WorkbenchError::Conflict(
@@ -452,8 +455,9 @@ fn register(
         &store.connection,
         rusqlite::TransactionBehavior::Immediate,
     )?;
-    let path = Path::new(&project.path).join(&record.target);
-    let id = catalog::register_spec(store, &path, identity, Some(&project.id), &record.target)?;
+    let target = SpecPath::parse(&record.target)?;
+    let path = files::os_path(Path::new(&project.path), &target);
+    let id = catalog::register_spec(store, &path, identity, Some(&project.id), target.as_str())?;
     store.connection.execute(
         "UPDATE specifications SET title=?1,title_is_manual=1 WHERE id=?2",
         params![record.title, id],
@@ -536,7 +540,9 @@ fn observe(record: &CreationRecord, steps: &Steps, root: Result<File, WorkbenchE
     let staged = steps
         .last(StepKind::StagingCreated, None)
         .and_then(|step| step.observed.identity.clone());
-    let target = match files::open_relative(&root, Path::new(&record.target), true) {
+    let target = match SpecPath::parse(&record.target)
+        .and_then(|target| files::open_relative(&root, &target, true))
+    {
         Ok(target) => Some(target),
         Err(WorkbenchError::NotFound(_)) => None,
         Err(error) => {
@@ -552,7 +558,9 @@ fn observe(record: &CreationRecord, steps: &Steps, root: Result<File, WorkbenchE
             }
         }
     }
-    let stage = match files::open_relative(&root, Path::new(&record.stage), true) {
+    let stage = match SpecPath::parse(&record.stage)
+        .and_then(|stage| files::open_relative(&root, &stage, true))
+    {
         Ok(stage) => stage,
         Err(WorkbenchError::NotFound(_)) => return Observed::Nothing,
         Err(error) => {
@@ -610,12 +618,14 @@ fn observe(record: &CreationRecord, steps: &Steps, root: Result<File, WorkbenchE
 /// The stage README is the creation's own complete file: its journaled identity (when recorded)
 /// and the expected digest.
 fn readme_matches(stage: &File, record: &CreationRecord, steps: &Steps) -> bool {
-    let Ok(current) = files::read_verified_file_with_cancellation(
-        stage,
-        Path::new(README),
-        files::TEXT_LIMIT,
-        &Cancellation::new(),
-    ) else {
+    let Ok(current) = SpecPath::name(README).and_then(|readme| {
+        files::read_verified_file_with_cancellation(
+            stage,
+            &readme,
+            files::TEXT_LIMIT,
+            &Cancellation::new(),
+        )
+    }) else {
         return false;
     };
     let recorded = steps

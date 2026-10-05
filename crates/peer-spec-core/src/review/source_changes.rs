@@ -30,6 +30,7 @@
 use super::{persistence, preview, staging, types::*};
 use crate::journal::{Observation, StepKind, Steps};
 use crate::platform::{self, SourceReplacement};
+use crate::spec_path::SpecPath;
 use crate::{
     Cancellation, ChangeKind, CoreState, WorkbenchError, WriterSection, files, storage::Store,
 };
@@ -78,17 +79,12 @@ pub(super) enum Application {
 }
 
 fn parent(root: &File, relative: &str) -> Result<(File, String), WorkbenchError> {
-    let path = files::relative_path(relative)?;
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| WorkbenchError::InvalidInput("Invalid source name.".into()))?
-        .to_owned();
+    let path = SpecPath::parse(relative)?;
     let parent = match path.parent() {
-        Some(path) if !path.as_os_str().is_empty() => files::open_relative(root, path, true)?,
-        _ => root.try_clone()?,
+        Some(folder) => files::open_relative(root, &folder, true)?,
+        None => root.try_clone()?,
     };
-    Ok((parent, name))
+    Ok((parent, path.file_name().to_owned()))
 }
 
 /// Applies a reviewed preview. File checks and writes run without the writer; the admission
@@ -128,11 +124,8 @@ pub(super) fn apply(
     };
     for (index, replacement) in proposal.replacements.iter().enumerate() {
         let (parent, _) = parent(&root, &replacement.relative_path)?;
-        let source = files::open_relative(
-            &root,
-            &files::relative_path(&replacement.relative_path)?,
-            false,
-        )?;
+        let source =
+            files::open_relative(&root, &SpecPath::parse(&replacement.relative_path)?, false)?;
         if platform::link_count(&source)? != 1 {
             return Err(WorkbenchError::Conflict(
                 "Hard-linked source cannot be replaced by this proposal workflow.".into(),
@@ -541,7 +534,7 @@ pub(super) fn require_file(
 ) -> Result<(), WorkbenchError> {
     let current = files::read_verified_file_with_cancellation(
         parent,
-        &files::relative_path(name)?,
+        &SpecPath::name(name)?,
         files::ASSET_LIMIT,
         &Cancellation::new(),
     )?;
@@ -1143,7 +1136,7 @@ fn publish_outcome(
     let mut unreadable = false;
     for entry in &operation.application.inventory {
         let revision = root.as_ref().map_err(|_| ()).and_then(|root| {
-            files::relative_path(&entry.relative_path)
+            SpecPath::parse(&entry.relative_path)
                 .and_then(|path| {
                     files::read_verified_file_with_cancellation(
                         root,
@@ -1702,7 +1695,7 @@ fn record_conflict_evidence(
     let root = files::open_root(Path::new(root_path), Some(&proposal.root_identity))?;
     let mut current = Vec::new();
     for replacement in &proposal.replacements {
-        let relative = files::relative_path(&replacement.relative_path)?;
+        let relative = SpecPath::parse(&replacement.relative_path)?;
         let file = match files::read_verified_file_with_cancellation(
             &root,
             &relative,

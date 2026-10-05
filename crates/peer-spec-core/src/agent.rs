@@ -262,7 +262,7 @@ impl Workbench {
             persistence::configuration_at(self.core.directory(), || self.core.reads())?;
         let directory = self.core.directory().join("agent-setup");
         std::fs::create_dir_all(&directory)?;
-        let directory = directory.canonicalize()?;
+        let directory = crate::platform::canonicalize(&directory)?;
         let executable = policy::configured_executable(
             configuration
                 .as_ref()
@@ -310,7 +310,7 @@ impl Workbench {
         let _temporary_files = self.temporary_files_lease()?;
         let directory = self.core.directory().join("agent-setup");
         std::fs::create_dir_all(&directory)?;
-        let directory = directory.canonicalize()?;
+        let directory = crate::platform::canonicalize(&directory)?;
         let discovery = policy::discover(
             Path::new(&configuration.executable_path),
             &directory,

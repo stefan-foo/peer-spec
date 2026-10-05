@@ -94,3 +94,9 @@ pub(crate) fn child_is_reaped(pid: u32) -> bool {
 /// Kills and reaps the tree of `pid` if it still runs. On Windows the owning `ProcessTree`'s job
 /// handle already terminates the tree when it is dropped, so nothing is needed here.
 pub(crate) fn reap_child_group(_pid: u32) {}
+
+/// Another spelling of the existing absolute `path` that names the same folder, as another
+/// program may record it (SCN-229): upper-case letters, which NTFS folders compare equal.
+pub(crate) fn alternate_spelling(path: &Path) -> std::path::PathBuf {
+    std::path::PathBuf::from(path.to_str().unwrap().to_uppercase())
+}

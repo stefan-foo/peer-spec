@@ -4,6 +4,7 @@ use super::{
 };
 use crate::platform::{self, AccessMode, FileCreation};
 use crate::skill_mentions::{self, SkillMention};
+use crate::spec_path::SpecPath;
 use crate::{Cancellation, Workbench, WorkbenchError, files};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -76,7 +77,7 @@ struct SkillResponse {
 
 /// Regular package files retain executable bits because scripts must preserve their meaning.
 struct PackageFile {
-    relative: PathBuf,
+    relative: SpecPath,
     bytes: Vec<u8>,
     executable: bool,
 }
@@ -253,7 +254,7 @@ fn discover_at(
         ));
     }
     fs::create_dir_all(scratch)?;
-    let scratch = scratch.canonicalize()?;
+    let scratch = platform::canonicalize(scratch)?;
     let executable = configuration
         .map(|value| PathBuf::from(&value.executable_path))
         .unwrap_or_else(policy::default_executable);
@@ -403,10 +404,9 @@ pub(super) fn rewrite_mentions(
 
 /// Canonical package resources must fit the same roots granted to provider commands.
 fn readable_package(path: &str, roots: &[PathBuf]) -> Result<PathBuf, WorkbenchError> {
-    let directory = Path::new(path)
-        .parent()
-        .ok_or_else(|| WorkbenchError::InvalidInput("The skill has no package directory.".into()))?
-        .canonicalize()?;
+    let directory = platform::canonicalize(Path::new(path).parent().ok_or_else(|| {
+        WorkbenchError::InvalidInput("The skill has no package directory.".into())
+    })?)?;
     if !roots.iter().any(|root| directory.starts_with(root)) {
         return Err(WorkbenchError::Unavailable(
             "This skill's resources are outside the permitted filesystem read roots.".into(),
@@ -500,7 +500,7 @@ pub(super) fn capture_mentions(
             fs::create_dir_all(&path)?;
             for file in &package.files {
                 cancellation.check()?;
-                let target = path.join(&file.relative);
+                let target = files::os_path(&path, &file.relative);
                 if let Some(parent) = target.parent() {
                     fs::create_dir_all(parent)?;
                 }
@@ -596,15 +596,14 @@ fn read_package(path: &Path, cancellation: &Cancellation) -> Result<Package, Wor
     let (directory, identity) = files::canonical_directory(parent)?;
     let root = files::open_root(&directory, Some(&identity))?;
     let mut entries = Vec::new();
-    let mut pending = vec![PathBuf::new()];
+    let mut pending: Vec<Option<SpecPath>> = vec![None];
     let mut total = 0u64;
     let mut visited = 0usize;
     while let Some(relative) = pending.pop() {
         cancellation.check()?;
-        let folder = if relative.as_os_str().is_empty() {
-            root.try_clone()?
-        } else {
-            files::open_relative(&root, &relative, true)?
+        let folder = match &relative {
+            None => root.try_clone()?,
+            Some(relative) => files::open_relative(&root, relative, true)?,
         };
         for name in files::names_with_cancellation(&folder, cancellation)? {
             cancellation.check()?;
@@ -614,22 +613,24 @@ fn read_package(path: &Path, cancellation: &Cancellation) -> Result<Package, Wor
                     "A skill package has too many entries (512 maximum).".into(),
                 ));
             }
-            let child_relative = relative.join(&name);
+            let child_relative = match &relative {
+                None => SpecPath::name(&name)?,
+                Some(relative) => relative.join(&name)?,
+            };
             let child = files::open_child(&folder, &name, false)?;
             let metadata = child.metadata()?;
             if metadata.is_dir() {
-                if child_relative.components().count() > 32 {
+                if child_relative.depth() > 32 {
                     return Err(WorkbenchError::Limit(
                         "A skill package exceeds 32 directory levels.".into(),
                     ));
                 }
-                pending.push(child_relative);
+                pending.push(Some(child_relative));
                 continue;
             }
             if !metadata.is_file() {
                 return Err(WorkbenchError::InvalidInput(format!(
-                    "Skill resource {} is not a regular file.",
-                    child_relative.display()
+                    "Skill resource {child_relative} is not a regular file."
                 )));
             }
             if entries.len() >= PACKAGE_FILES {
@@ -656,16 +657,17 @@ fn read_package(path: &Path, cancellation: &Cancellation) -> Result<Package, Wor
             });
         }
     }
-    entries.sort_by(|left, right| left.relative.cmp(&right.relative));
+    // Name by name, as the package digest has always been ordered.
+    entries.sort_by(|left, right| left.relative.names().cmp(right.relative.names()));
     let instructions = entries
         .iter()
-        .find(|entry| entry.relative == Path::new("SKILL.md"))
+        .find(|entry| entry.relative.as_str() == "SKILL.md")
         .ok_or_else(|| WorkbenchError::NotFound("The skill package has no SKILL.md.".into()))?;
     std::str::from_utf8(&instructions.bytes)
         .map_err(|_| WorkbenchError::InvalidEncoding("SKILL.md must contain UTF-8 text.".into()))?;
     let mut digest_input = Vec::new();
     for entry in &entries {
-        let name = files::path_string(&entry.relative)?;
+        let name = entry.relative.as_str();
         digest_input.extend_from_slice(&(name.len() as u64).to_le_bytes());
         digest_input.extend_from_slice(name.as_bytes());
         digest_input.push(u8::from(entry.executable));
@@ -673,7 +675,7 @@ fn read_package(path: &Path, cancellation: &Cancellation) -> Result<Package, Wor
         digest_input.extend_from_slice(&entry.bytes);
     }
     files::open_root(&directory, Some(&identity))?;
-    if parent.canonicalize()? != directory {
+    if platform::canonicalize(parent)? != directory {
         return Err(WorkbenchError::Conflict(
             "The skill package location changed while being read.".into(),
         ));
@@ -698,7 +700,7 @@ mod tests {
             let root = std::env::temp_dir().join(format!("peer-skills-{}", uuid::Uuid::new_v4()));
             fs::create_dir(&root).unwrap();
             Self {
-                root: root.canonicalize().unwrap(),
+                root: crate::platform::canonicalize(&root).unwrap(),
             }
         }
         fn skill(&self, directory: &str, name: &str, scope: &str) -> ProviderSkill {
@@ -1026,7 +1028,7 @@ mod tests {
         assert!(rewrite_mentions(&source, "No selected comment").is_err());
     }
 
-    #[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
+    #[cfg_attr(not(unix), ignore = "read root / has no Windows meaning yet (T1.23)")]
     #[test]
     fn catalog_and_submission_follow_runtime_read_roots() {
         let fixture = Fixture::new();

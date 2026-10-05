@@ -90,3 +90,9 @@ pub(crate) fn reap_child_group(pid: u32) {
         }
     }
 }
+
+/// Another spelling of the existing absolute `path` that names the same folder. A canonical Unix
+/// path has one spelling, so it is the path itself.
+pub(crate) fn alternate_spelling(path: &Path) -> std::path::PathBuf {
+    path.to_path_buf()
+}

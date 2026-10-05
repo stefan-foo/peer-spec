@@ -3,6 +3,7 @@
 mod access;
 mod fs;
 mod metadata;
+mod paths;
 mod process;
 
 #[cfg(test)]
@@ -21,6 +22,7 @@ pub(crate) use fs::{
 #[cfg(test)]
 pub(crate) use metadata::file_index;
 pub(crate) use metadata::{link_count, modified_time, path_stat};
+pub(crate) use paths::{canonicalize, reported_path};
 pub(crate) use process::{
     ProcessTree, exit_signal, git_install_locations, unblock_child_exit_signal,
 };

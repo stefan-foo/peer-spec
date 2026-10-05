@@ -3,6 +3,7 @@
 //! operation and detail records) read beforehand, so no lock or connection is held here.
 use super::{persistence, relocation, types::*};
 use crate::platform;
+use crate::spec_path::SpecPath;
 use crate::{Cancellation, WorkbenchError, files, storage::ObjectStore};
 use std::{fs::File, path::Path};
 
@@ -62,7 +63,7 @@ pub(super) fn prepare_checked(
     application.replacements.clear();
     let mut changed_paths = Vec::new();
     for replacement in remaining {
-        let relative = files::relative_path(&replacement.relative_path)?;
+        let relative = SpecPath::parse(&replacement.relative_path)?;
         let current = files::read_verified_file_with_cancellation(
             &root,
             &relative,
@@ -223,7 +224,7 @@ pub(super) fn target_inventory(
         .replacements
         .iter()
         .map(|replacement| {
-            let relative = files::relative_path(&replacement.relative_path)?;
+            let relative = SpecPath::parse(&replacement.relative_path)?;
             if platform::link_count(&files::open_relative(root, &relative, false)?)? != 1 {
                 return Err(WorkbenchError::Conflict(format!(
                     "{} is hard-linked and cannot be replaced by this proposal workflow.",

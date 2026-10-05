@@ -4,8 +4,9 @@
 //! - `names`: single-component and creatable-name rules;
 //! - `fs`: entries of held directories, enumeration, guarded opens, renames and durability;
 //! - `access`: owner-only DACLs behind `AccessMode`;
-//! - `metadata`: link count, timestamps and file index from handles;
+//! - `metadata`: link count, timestamps, file index and directory case sensitivity from handles;
 //! - `identity`: `windows-v1` identities and volume admission;
+//! - `paths`: canonical absolute paths without the verbatim prefix;
 //! - `volume`: network-drive detection;
 //! - `process`: Job objects behind `ProcessTree`;
 //! - `fixtures` (tests only).
@@ -15,6 +16,7 @@ mod identity;
 mod metadata;
 mod names;
 mod nt;
+mod paths;
 mod process;
 mod volume;
 
@@ -34,7 +36,8 @@ pub(crate) use fs::{
 pub(crate) use identity::object_identity;
 #[cfg(test)]
 pub(crate) use metadata::file_index;
-pub(crate) use metadata::{link_count, modified_time, path_stat};
+pub(crate) use metadata::{link_count, modified_time, name_case, path_stat};
+pub(crate) use paths::{canonicalize, reported_path};
 pub(crate) use process::{
     ProcessTree, exit_signal, git_install_locations, unblock_child_exit_signal,
 };

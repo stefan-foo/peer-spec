@@ -29,7 +29,7 @@ pub(crate) fn is_cloud_synced(path: &Path) -> io::Result<bool> {
         let Some(root) = std::env::var_os(variable).filter(|root| !root.is_empty()) else {
             continue;
         };
-        match std::fs::canonicalize(&root) {
+        match crate::platform::windows::paths::canonicalize(Path::new(&root)) {
             Ok(root) => roots.push(root),
             // A configured root that does not exist cannot contain the path.
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -178,7 +178,7 @@ mod tests {
 
     #[test]
     fn the_temporary_directory_is_not_cloud_synced() {
-        let temp = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let temp = crate::platform::windows::paths::canonicalize(&std::env::temp_dir()).unwrap();
         assert!(!is_cloud_synced(&temp).unwrap());
     }
 
@@ -188,7 +188,7 @@ mod tests {
         let Some(root) = std::env::var_os("OneDrive").filter(|root| !root.is_empty()) else {
             return;
         };
-        let Ok(root) = std::fs::canonicalize(root) else {
+        let Ok(root) = crate::platform::windows::paths::canonicalize(Path::new(&root)) else {
             return;
         };
         assert!(is_cloud_synced(&root).unwrap());

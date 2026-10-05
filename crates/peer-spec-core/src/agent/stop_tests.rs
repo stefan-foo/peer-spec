@@ -91,7 +91,7 @@ fn durable_stop_is_observed_during_every_setup_phase_within_one_second() {
     let fixture = ProposalFixture::new();
     let directory = fixture.root.join("providers");
     std::fs::create_dir_all(directory.join("scratch")).unwrap();
-    let directory = directory.canonicalize().unwrap();
+    let directory = crate::platform::canonicalize(&directory).unwrap();
     let scratch = directory.join("scratch");
 
     let initialize = stalled_provider(&directory, "initialize");

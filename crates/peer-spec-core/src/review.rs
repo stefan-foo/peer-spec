@@ -8,6 +8,7 @@ mod relocation;
 mod source_changes;
 mod staging;
 mod types;
+use crate::spec_path::SpecPath;
 use crate::{
     Cancellation, CoreState, DocumentKind, Workbench, WorkbenchError, agent::AgentRun, files,
     storage::Store,
@@ -425,8 +426,8 @@ pub(crate) fn prepare_publication(
     let mut paths = HashSet::new();
     let mut total = 0usize;
     for entry in &manifest.sources {
-        let relative = files::relative_path(&entry.relative_path)?;
-        if !paths.insert(entry.relative_path.clone()) {
+        let relative = SpecPath::parse(&entry.relative_path)?;
+        if !paths.insert(relative.clone()) {
             return Err(WorkbenchError::RecoveryRequired(
                 "Duplicate captured source path.".into(),
             ));
@@ -455,7 +456,7 @@ pub(crate) fn prepare_publication(
     let mut replacements = Vec::new();
     let mut edited = HashSet::new();
     for edit in edits {
-        files::relative_path(&edit.relative_path)?;
+        SpecPath::parse(&edit.relative_path)?;
         if !edited.insert(edit.relative_path.clone()) {
             return Err(WorkbenchError::InvalidInput(
                 "Overlapping replacements must be one coherent edit per file.".into(),

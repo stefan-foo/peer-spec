@@ -718,13 +718,13 @@ pub(super) fn build(
     fs::create_dir(&directory)?;
     fs::create_dir(&scratch)?;
     platform::set_access_mode(&run_root, AccessMode::OWNER_ONLY_DIRECTORY)?;
-    let directory = directory.canonicalize()?;
-    let scratch = scratch.canonicalize()?;
+    let directory = platform::canonicalize(&directory)?;
+    let scratch = platform::canonicalize(&scratch)?;
     let mut sources = Vec::new();
     let mut captured_bytes = 0_u64;
     for entry in inventory {
         checkpoint()?;
-        let relative = files::relative_path(&entry.relative)?;
+        let relative = entry.relative;
         let bytes = files::read_verified_file_with_cancellation(
             &root,
             &relative,
@@ -737,13 +737,13 @@ pub(super) fn build(
                 "The specification grew beyond the 200 MiB capture limit.".into(),
             ));
         }
-        let target = directory.join("specification").join(&relative);
+        let target = files::os_path(&directory.join("specification"), &relative);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
         write_captured(&target, &bytes.bytes)?;
         sources.push(Source {
-            relative_path: entry.relative,
+            relative_path: relative.into_string(),
             digest: files::digest(&bytes.bytes),
             identity: bytes.identity,
             size: bytes.bytes.len(),
@@ -762,12 +762,12 @@ pub(super) fn build(
         checkpoint()?;
         let bytes = files::read_verified_file_with_cancellation(
             &root,
-            &files::relative_path(&entry.relative)?,
+            &entry.relative,
             files::ASSET_LIMIT,
             cancellation,
         )?;
         verified_sources.push(Source {
-            relative_path: entry.relative,
+            relative_path: entry.relative.into_string(),
             digest: files::digest(&bytes.bytes),
             identity: bytes.identity,
             size: bytes.bytes.len(),

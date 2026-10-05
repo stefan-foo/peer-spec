@@ -1,6 +1,11 @@
 //! Source file capabilities. Descendants are opened relative to held directory descriptors.
+//!
+//! This module is the filesystem boundary for specification paths (SPEC-008 design §4.1): a
+//! [`SpecPath`] becomes operating-system names only here, and operating-system relative paths
+//! become [`SpecPath`]s only here.
 pub(crate) mod identity;
-use crate::platform::{self, OpenRefusal};
+use crate::platform::{self, NameCase, OpenRefusal};
+use crate::spec_path::SpecPath;
 use crate::{cancellation::Cancellation, domain::*};
 use sha2::{Digest, Sha256};
 use std::fs::{File, Metadata};
@@ -14,7 +19,7 @@ pub(crate) const INVENTORY_BYTES: u64 = 200 * 1024 * 1024;
 
 /// A regular inventory entry with identity retained independently from its path.
 pub(crate) struct InventoryFile {
-    pub relative: String,
+    pub relative: SpecPath,
     pub metadata: Metadata,
 }
 /// Stable bytes and the filesystem identity verified by the same bounded read.
@@ -31,29 +36,58 @@ pub(crate) fn digest(bytes: &[u8]) -> String {
 pub(crate) fn identity(file: &File) -> Result<String, WorkbenchError> {
     identity::read(file)
 }
+/// The text of an absolute operating-system path, in its native spelling. Specification-relative
+/// paths are [`SpecPath`]s and never pass through here.
 pub(crate) fn path_string(path: &Path) -> Result<String, WorkbenchError> {
     path.to_str().map(str::to_owned).ok_or_else(|| {
         WorkbenchError::InvalidEncoding("A filesystem path is not valid Unicode.".into())
     })
 }
-pub(crate) fn relative_path(value: &str) -> Result<PathBuf, WorkbenchError> {
-    let path = Path::new(value);
-    if value.is_empty()
-        || path
-            .components()
-            .any(|c| !matches!(c, Component::Normal(_)))
-        || value.contains('\0')
-    {
-        return Err(WorkbenchError::InvalidInput(
-            "Use a nonempty relative path without . or .. components.".into(),
-        ));
-    }
-    Ok(path.to_owned())
+/// The operating-system path of `relative` below the absolute directory `base`.
+pub(crate) fn os_path(base: &Path, relative: &SpecPath) -> PathBuf {
+    let mut path = base.to_path_buf();
+    path.extend(relative.names());
+    path
 }
+/// The specification path of an operating-system relative path (for example the remainder of
+/// `strip_prefix`). Every component must be a Unicode name; `.`, `..`, roots and an empty path
+/// are refused.
+pub(crate) fn spec_path(relative: &Path) -> Result<SpecPath, WorkbenchError> {
+    let mut result: Option<SpecPath> = None;
+    for component in relative.components() {
+        let Component::Normal(name) = component else {
+            return Err(WorkbenchError::InvalidInput(
+                "Use a nonempty relative path without . or .. components.".into(),
+            ));
+        };
+        let name = name
+            .to_str()
+            .ok_or_else(|| WorkbenchError::InvalidEncoding("A file name is not Unicode.".into()))?;
+        result = Some(match result {
+            None => SpecPath::name(name)?,
+            Some(path) => path.join(name)?,
+        });
+    }
+    result.ok_or_else(|| WorkbenchError::InvalidInput("The relative path is empty.".into()))
+}
+/// The specification path of `path` below the absolute directory `base`, compared component by
+/// component. Fails when `path` is `base` itself or outside it.
+pub(crate) fn spec_path_below(base: &Path, path: &Path) -> Result<SpecPath, WorkbenchError> {
+    let relative = path.strip_prefix(base).map_err(|_| {
+        WorkbenchError::InvalidInput("The path is outside its expected folder.".into())
+    })?;
+    spec_path(relative)
+}
+/// Canonicalizes an existing directory in the platform's one spelling (no verbatim prefix on
+/// Windows) and reads its identity from the same open.
 pub(crate) fn canonical_directory(path: &Path) -> Result<(PathBuf, String), WorkbenchError> {
-    let path = std::fs::canonicalize(path).map_err(source_error)?;
+    let path = platform::canonicalize(path).map_err(source_error)?;
     let file = open_root(&path, None)?;
     Ok((path, identity(&file)?))
+}
+/// How the held directory compares names, for matching a typed or linked path against entries.
+pub(crate) fn name_case(directory: &File) -> Result<NameCase, WorkbenchError> {
+    Ok(platform::name_case(directory)?)
 }
 pub(crate) fn open_root(path: &Path, expected: Option<&str>) -> Result<File, WorkbenchError> {
     let expected = expected
@@ -94,24 +128,18 @@ pub(crate) fn remove_entry(
     platform::remove_child(parent, name.as_ref(), directory)?;
     Ok(())
 }
+/// Opens `relative` below the held `root`, one name at a time without following links. Every
+/// intermediate entry must be a directory; the final one must be when `directory`.
 pub(crate) fn open_relative(
     root: &File,
-    relative: &Path,
+    relative: &SpecPath,
     directory: bool,
 ) -> Result<File, WorkbenchError> {
     let mut current = root.try_clone()?;
-    let components: Vec<_> = relative.components().collect();
-    for (index, component) in components.iter().enumerate() {
-        let Component::Normal(name) = component else {
-            return Err(WorkbenchError::InvalidInput(
-                "Invalid relative path.".into(),
-            ));
-        };
-        let name = name
-            .to_str()
-            .ok_or_else(|| WorkbenchError::InvalidEncoding("A file name is not Unicode.".into()))?;
-        current = open_child(&current, name, directory || index + 1 < components.len())
-            .map_err(source_error)?;
+    let depth = relative.depth();
+    for (index, name) in relative.names().enumerate() {
+        current =
+            open_child(&current, name, directory || index + 1 < depth).map_err(source_error)?;
     }
     Ok(current)
 }
@@ -194,7 +222,7 @@ pub(crate) fn inventory_with_cancellation(
     let mut bytes = 0;
     walk(
         root,
-        "",
+        None,
         0,
         &mut entries,
         &mut bytes,
@@ -206,7 +234,7 @@ pub(crate) fn inventory_with_cancellation(
 }
 fn walk(
     dir: &File,
-    prefix: &str,
+    prefix: Option<&SpecPath>,
     depth: usize,
     entries: &mut usize,
     bytes: &mut u64,
@@ -235,15 +263,19 @@ fn walk(
             Err(e) => return Err(source_error(e)),
         };
         let metadata = child.metadata()?;
-        let relative = if prefix.is_empty() {
-            name
-        } else {
-            format!("{prefix}/{name}")
-        };
+        let relative = match prefix {
+            None => SpecPath::name(&name),
+            Some(prefix) => prefix.join(&name),
+        }
+        .map_err(|_| {
+            WorkbenchError::InvalidInput(format!(
+                "The entry {name:?} has a name that cannot be a specification path on every platform."
+            ))
+        })?;
         if metadata.is_dir() {
             walk(
                 &child,
-                &relative,
+                Some(&relative),
                 depth + 1,
                 entries,
                 bytes,
@@ -324,7 +356,7 @@ pub(crate) fn inspect_candidate_with_cancellation(
 }
 pub(crate) fn read_verified_with_cancellation(
     root: &File,
-    relative: &Path,
+    relative: &SpecPath,
     limit: u64,
     cancellation: &Cancellation,
 ) -> Result<Vec<u8>, WorkbenchError> {
@@ -333,7 +365,7 @@ pub(crate) fn read_verified_with_cancellation(
 
 pub(crate) fn read_verified_file_with_cancellation(
     root: &File,
-    relative: &Path,
+    relative: &SpecPath,
     limit: u64,
     cancellation: &Cancellation,
 ) -> Result<VerifiedFile, WorkbenchError> {

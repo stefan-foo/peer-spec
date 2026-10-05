@@ -30,7 +30,7 @@ impl Fixture {
     fn new() -> Self {
         let base = std::env::temp_dir().join(format!("peer-git-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&base).unwrap();
-        let base = base.canonicalize().unwrap();
+        let base = crate::platform::canonicalize(&base).unwrap();
         let repo = base.join("repository with spaces");
         std::fs::create_dir_all(repo.join(".specs/shared")).unwrap();
         std::fs::write(
@@ -118,7 +118,6 @@ impl Fixture {
     }
 }
 
-#[cfg_attr(not(unix), ignore = "native separators in relative paths (T1.4)")]
 #[test]
 fn repository_managed_worktrees_allocate_unique_folders_and_survive_restart() {
     let mut f = Fixture::new();
@@ -225,7 +224,6 @@ fn repository_managed_worktrees_refuse_redirected_or_unavailable_storage() {
     assert_eq!(f.snapshot().worktrees.len(), 1);
 }
 
-#[cfg_attr(not(unix), ignore = "verbatim Windows paths reach Git (T1.5)")]
 #[test]
 fn deletion_removes_only_linked_files_and_retains_branch_and_catalog_identity() {
     let mut f = Fixture::new();
@@ -281,7 +279,6 @@ fn deletion_removes_only_linked_files_and_retains_branch_and_catalog_identity() 
     );
 }
 
-#[cfg_attr(not(unix), ignore = "verbatim Windows paths reach Git (T1.5)")]
 #[test]
 fn deletion_rechecks_changes_and_refuses_untracked_ignored_and_locked_worktrees() {
     let f = Fixture::new();
@@ -311,7 +308,6 @@ fn deletion_rechecks_changes_and_refuses_untracked_ignored_and_locked_worktrees(
     f.delete(&preview).unwrap();
 }
 
-#[cfg_attr(not(unix), ignore = "verbatim Windows paths reach Git (T1.5)")]
 #[test]
 fn deletion_refuses_main_current_foreign_and_changed_confirmation() {
     let f = Fixture::new();
@@ -371,7 +367,6 @@ fn deletion_refuses_main_current_foreign_and_changed_confirmation() {
     f.delete(&fresh).unwrap();
 }
 
-#[cfg_attr(not(unix), ignore = "verbatim Windows paths reach Git (T1.5)")]
 #[test]
 fn deletion_preserves_unreferenced_detached_commits_and_application_state() {
     let f = Fixture::new();
@@ -398,11 +393,17 @@ fn deletion_preserves_unreferenced_detached_commits_and_application_state() {
     );
     drop(nested_state);
     std::fs::remove_dir_all(path.join("app-state")).unwrap();
+    // Where Start fresh needs a sibling lock (Windows, SPEC-008 T1.14), it is application state
+    // in the worktree too.
+    match std::fs::remove_file(path.join("app-state.start-fresh.lock")) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("{error}"),
+    }
     f.delete(&preview).unwrap();
     assert!(!git(&f.repo, &["rev-parse", "saved-detached-work"]).is_empty());
 }
 
-#[cfg_attr(not(unix), ignore = "verbatim Windows paths reach Git (T1.5)")]
 #[test]
 fn deletion_refuses_pending_creation_in_an_affected_project() {
     let f = Fixture::new();
@@ -460,7 +461,7 @@ fn git(root: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim_end().into()
 }
 
-#[cfg_attr(not(unix), ignore = "verbatim Windows paths reach Git (T1.5)")]
+#[cfg_attr(not(unix), ignore = "a newline in a folder name is Unix-only (T1.18)")]
 #[test]
 fn repository_worktrees_keep_distinct_specs_and_history_and_reopen_without_duplicates() {
     let mut f = Fixture::new();
@@ -621,7 +622,6 @@ fn repository_dirty_refusal_and_stale_revision_preserve_source() {
     assert_eq!(f.snapshot().branch.as_deref(), Some("feature/review"));
 }
 
-#[cfg_attr(not(unix), ignore = "verbatim Windows paths reach Git (T1.5)")]
 #[test]
 fn repository_checked_out_branch_refuses_reuse_and_explicit_detached_copy_works() {
     let f = Fixture::new();
@@ -697,7 +697,6 @@ fn repository_creation_rejects_existing_nested_paths_and_invalid_refs() {
     assert_eq!(f.snapshot().worktrees.len(), 1);
 }
 
-#[cfg_attr(not(unix), ignore = "verbatim Windows paths reach Git (T1.5)")]
 #[test]
 fn repository_subdirectory_projects_copy_configured_discovery_roots_only() {
     let f = Fixture::new();
@@ -744,7 +743,49 @@ fn repository_subdirectory_projects_copy_configured_discovery_roots_only() {
     );
 }
 
-#[cfg_attr(not(unix), ignore = "verbatim Windows paths reach Git (T1.5)")]
+/// SCN-229: a worktree that Git recorded in another spelling (letter case on Windows) is matched
+/// by identity, opens as the canonical folder, and can be deleted.
+#[test]
+fn a_worktree_recorded_in_another_spelling_is_matched_by_identity() {
+    let f = Fixture::new();
+    let feature = f.base.join("feature spelling");
+    let recorded = crate::platform::fixtures::alternate_spelling(&f.base).join("feature spelling");
+    git(
+        &f.repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            recorded.to_str().unwrap(),
+            "feature/review",
+        ],
+    );
+    let snapshot = f.snapshot();
+    let tree = snapshot
+        .worktrees
+        .iter()
+        .find(|w| Path::new(&w.path).file_name() == feature.file_name())
+        .unwrap();
+    // Reported paths use the platform's separators, whatever spelling Git printed.
+    assert!(Path::new(&tree.path).is_absolute());
+    let opened = f
+        .app()
+        .open_repository_worktree(&f.project_id, &tree.path, &Cancellation::new())
+        .unwrap();
+    let row = opened
+        .catalog
+        .projects
+        .iter()
+        .find(|p| p.id == opened.project_id)
+        .unwrap();
+    assert_eq!(row.path, feature.to_str().unwrap());
+    let preview = f.deletion_preview(Path::new(&tree.path)).unwrap();
+    assert_eq!(preview.root, feature.to_str().unwrap());
+    f.delete(&preview).unwrap();
+    assert!(!feature.exists());
+}
+
+#[cfg_attr(not(unix), ignore = "temp folder is inside a Git repo here (T1.18)")]
 #[test]
 fn repository_non_git_and_unborn_head_remain_explicit() {
     let f = Fixture::new();
@@ -771,7 +812,6 @@ fn repository_non_git_and_unborn_head_remain_explicit() {
     assert!(unborn.branches.is_empty());
 }
 
-#[cfg_attr(not(unix), ignore = "native separators in relative paths (T1.4)")]
 #[test]
 fn repository_branch_preview_and_selected_specs_survive_restart_and_merge() {
     let mut f = Fixture::new();
@@ -893,7 +933,6 @@ fn repository_moving_branch_preview_rejects_creation_before_files_are_written() 
     assert_eq!(f.snapshot().worktrees.len(), 1);
 }
 
-#[cfg_attr(not(unix), ignore = "verbatim Windows paths reach Git (T1.5)")]
 #[test]
 fn repository_fetch_and_remote_tracking_checkout_do_not_change_the_original_feature() {
     let f = Fixture::new();
@@ -990,7 +1029,6 @@ fn repository_pending_creation_blocks_checkout_and_cancelled_commands_do_not_cre
     assert!(!path.exists());
 }
 
-#[cfg_attr(not(unix), ignore = "native separators in relative paths (T1.4)")]
 #[test]
 fn checkout_reservation_refuses_agent_admission_and_is_released_after_git_fails() {
     let f = Fixture::new();
