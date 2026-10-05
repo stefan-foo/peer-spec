@@ -1,0 +1,89 @@
+# Dependency gate policy (SPEC-008 ADR-005, REQ-059, decision D27).
+#
+# Components are classified before their licence is checked:
+# - shipped: compiled or bundled into a release artifact (Rust crates in the application crates,
+#   npm `dependencies` of the desktop interface, the vendored renderer libraries);
+# - build-only: toolchains, generators and test tools (npm `devDependencies`, Cargo tools);
+# - system-runtime: libraries the OS provides and the app requires but never ships.
+#
+# `deny.toml` repeats the shipped allowlist because cargo-deny reads only its own file;
+# `scripts/dependency-gate.py consistency` fails when the two differ.
+
+[licenses]
+# SPDX identifiers allowed in shipped components.
+shipped = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+# Additional permissive licences allowed only for build-only components.
+build-only-extra = [
+    "0BSD",
+    "BlueOak-1.0.0",
+    "CC-BY-4.0",
+    "Python-2.0",
+    "Unlicense",
+]
+# Licences that always fail, whatever the class. Listed so a failure names the reason.
+rejected = [
+    "AGPL-1.0",
+    "AGPL-3.0",
+    "BUSL-1.1",
+    "CC-BY-NC-4.0",
+    "GPL-2.0",
+    "GPL-3.0",
+    "LGPL-2.0",
+    "LGPL-2.1",
+    "LGPL-3.0",
+    "SSPL-1.0",
+]
+
+# MPL-2.0 and EPL-2.0 are allowed only for these unmodified components, listed in notices and
+# tracked as replaceable (ADR-005).
+[[weak-copyleft-exception]]
+ecosystem = "cargo"
+names = ["uniffi", "uniffi_bindgen", "uniffi_core", "uniffi_internal_macros", "uniffi_macros", "uniffi_meta", "uniffi_pipeline", "uniffi_udl"]
+license = "MPL-2.0"
+replaceable-by = "Retiring the native app removes UniFFI."
+
+[[weak-copyleft-exception]]
+ecosystem = "renderer"
+names = ["elkjs"]
+license = "EPL-2.0"
+replaceable-by = "Mermaid can be bundled without ELK layout."
+
+[sources]
+cargo-registries = ["https://github.com/rust-lang/crates.io-index"]
+npm-registries = ["https://registry.npmjs.org/"]
+
+# Operating-system runtimes: required, never shipped. A release artifact that contains a file
+# matching `bundled-file-patterns` fails the gate (`scripts/dependency-gate.py bundle`).
+[[system-runtime]]
+name = "WebKitGTK 4.1"
+os = "linux"
+package = "libwebkit2gtk-4.1-0"
+license = "LGPL-2.1-or-later AND BSD-2-Clause"
+source = "Ubuntu 24.04 archive"
+bundled-file-patterns = ["libwebkit2gtk-4.1.so*", "libjavascriptcoregtk-4.1.so*", "WebKitWebProcess", "WebKitNetworkProcess"]
+
+[[system-runtime]]
+name = "GTK 3"
+os = "linux"
+package = "libgtk-3-0t64"
+license = "LGPL-2.1-or-later"
+source = "Ubuntu 24.04 archive"
+bundled-file-patterns = ["libgtk-3.so*", "libgdk-3.so*"]
+
+[[system-runtime]]
+name = "Microsoft Edge WebView2 Runtime"
+os = "windows"
+package = "Evergreen WebView2 Runtime"
+license = "Microsoft Software License Terms"
+source = "Windows"
+bundled-file-patterns = ["msedgewebview2.exe", "MicrosoftEdgeWebview2Setup.exe", "MicrosoftEdgeWebView2RuntimeInstaller*.exe", "EBWebView"]
