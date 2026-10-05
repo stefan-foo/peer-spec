@@ -22,7 +22,7 @@
 //! executable and configuration when one exists (no provider process starts during admission);
 //! otherwise the turn's own session opening validates them before any thread starts.
 use super::{AgentConfiguration, AgentModel, persistence, policy, transport::unavailable};
-use crate::{CoreState, WorkbenchError, preferences::InlineChatDefaults};
+use crate::{CoreState, WorkbenchError, preferences::InlineChatDefaults, wire::required_option};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -43,7 +43,7 @@ pub struct AgentIntegrations {
 pub struct AgentChoice {
     pub model: String,
     pub reasoning_effort: String,
-    #[serde(deserialize_with = "crate::wire::required_option")]
+    #[serde(deserialize_with = "required_option")]
     pub integrations: Option<AgentIntegrations>,
 }
 

@@ -398,10 +398,30 @@ impl std::fmt::Display for WorkbenchError {
 }
 impl std::error::Error for WorkbenchError {}
 
+impl From<std::io::Error> for WorkbenchError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e.to_string())
+    }
+}
+impl From<rusqlite::Error> for WorkbenchError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::Storage(e.to_string())
+    }
+}
+impl From<serde_json::Error> for WorkbenchError {
+    fn from(e: serde_json::Error) -> Self {
+        Self::Storage(e.to_string())
+    }
+}
+
 /// A [`WorkbenchError`] as the desktop interface receives it: the same code, message and typed
 /// store refusal the native interface gets through the FFI. Interfaces select presentation by
-/// `code`; `message` is for people and can contain local paths and Git or SQLite diagnostics, so
-/// it is shown only in the application's own windows and never logged unredacted.
+/// `code`; `message` is for people.
+///
+/// The whole value may hold local paths, the lock holder's process, and raw Git or SQLite output
+/// (Git output can include a remote URL with embedded credentials). Show it only in the
+/// application's own windows, never in rendered content, and never log it: the core has no
+/// redactor for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(Deserialize))]
 pub struct WorkbenchFailure {
@@ -422,21 +442,6 @@ impl From<&WorkbenchError> for WorkbenchFailure {
                 _ => None,
             },
         }
-    }
-}
-impl From<std::io::Error> for WorkbenchError {
-    fn from(e: std::io::Error) -> Self {
-        Self::Io(e.to_string())
-    }
-}
-impl From<rusqlite::Error> for WorkbenchError {
-    fn from(e: rusqlite::Error) -> Self {
-        Self::Storage(e.to_string())
-    }
-}
-impl From<serde_json::Error> for WorkbenchError {
-    fn from(e: serde_json::Error) -> Self {
-        Self::Storage(e.to_string())
     }
 }
 
