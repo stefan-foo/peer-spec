@@ -55,32 +55,54 @@ pub(crate) fn options(
     Ok((value, inherited))
 }
 /// Startup preserves pending work and pauses abandoned queues without touching live owners.
-pub(crate) fn activate(store: &Store) -> Result<(), WorkbenchError> {
+///
+/// Each specification is activated in its own immediate transaction (design §4.3): a queue whose
+/// specification lease is free and that holds unsettled jobs is paused with "Queue paused after
+/// restart", and a pending mode change settles when its work has. Nothing is dispatched or
+/// replayed. A failure for one specification rolls back only its activation and is returned as
+/// (specification, diagnostic); the queue is then paused with that reason when possible. Only a
+/// failure to list the queues is an error.
+pub(crate) fn activate(store: &Store) -> Result<Vec<(String, String)>, WorkbenchError> {
+    let ids = store
+        .connection
+        .prepare("SELECT specification_id FROM editing_specs ORDER BY specification_id")?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut failures = Vec::new();
+    for id in ids {
+        if let Err(error) = activate_specification(store, &id) {
+            let mut diagnostic = format!(
+                "The editing queue could not be activated after restart: {error}. Nothing was dispatched."
+            );
+            let paused = store.connection.execute(
+                "UPDATE editing_specs SET paused=1,reason='Queue activation failed after restart',revision=revision+1 WHERE specification_id=?1",
+                [&id],
+            );
+            if let Err(pause) = paused {
+                diagnostic.push_str(&format!(" The queue could not be paused either: {pause}."));
+            }
+            failures.push((id, diagnostic));
+        }
+    }
+    Ok(failures)
+}
+
+fn activate_specification(store: &Store, id: &str) -> Result<(), WorkbenchError> {
     let tx = rusqlite::Transaction::new_unchecked(
         &store.connection,
         rusqlite::TransactionBehavior::Immediate,
     )?;
-    let rows = tx
-        .prepare(
-            "SELECT specification_id,selected_mode,effective_mode,generation FROM editing_specs",
-        )?
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, i64>(3)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    for (id, selected, effective, _) in rows {
-        let _: EditingMode = decoded(selected.clone())?;
-        let _: EditingMode = decoded(effective.clone())?;
-        if let Some(_lease) = super::ownership::RunLease::acquire(&store.directory, &id)? {
-            tx.execute("UPDATE editing_specs SET paused=1,reason='Queue paused after restart',revision=revision+1 WHERE specification_id=?1 AND EXISTS(SELECT 1 FROM editing_jobs WHERE specification_id=?1 AND state IN('Queued','Running','WaitingForReview','NeedsResubmission','RecoveryRequired'))",[&id])?;
-        }
-        settle_mode_transition(store, &id)?;
+    let (selected, effective): (String, String) = tx.query_row(
+        "SELECT selected_mode,effective_mode FROM editing_specs WHERE specification_id=?1",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let _: EditingMode = decoded(selected)?;
+    let _: EditingMode = decoded(effective)?;
+    if let Some(_lease) = super::ownership::RunLease::acquire(&store.directory, id)? {
+        tx.execute("UPDATE editing_specs SET paused=1,reason='Queue paused after restart',revision=revision+1 WHERE specification_id=?1 AND EXISTS(SELECT 1 FROM editing_jobs WHERE specification_id=?1 AND state IN('Queued','Running','WaitingForReview','NeedsResubmission','RecoveryRequired'))",[id])?;
     }
+    settle_mode_transition(store, id)?;
     tx.commit()?;
     Ok(())
 }

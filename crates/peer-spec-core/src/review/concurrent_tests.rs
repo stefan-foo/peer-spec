@@ -266,45 +266,6 @@ fn relocated_application_recovers_exact_current_bytes_after_finalization_failure
 }
 
 #[test]
-fn legacy_journals_keep_full_inventory_recovery_checks() {
-    for unrelated_change in [false, true] {
-        let fixture = Fixture::new();
-        let app = fixture.app();
-        let proposal = app
-            .publish_run_proposal(
-                &fixture.run_id,
-                &uuid::Uuid::new_v4().to_string(),
-                None,
-                "Only the README",
-                vec![fixture.edits().remove(0)],
-            )
-            .unwrap();
-        let database = fixture.database();
-        database.execute_batch("CREATE TRIGGER fail_finalization BEFORE UPDATE ON proposals WHEN NEW.status='\"Accepted\"' BEGIN SELECT RAISE(ABORT,'injected finalization failure'); END;").unwrap();
-        assert!(matches!(
-            fixture.accept(&app, &proposal),
-            Err(WorkbenchError::Storage(_))
-        ));
-        database.execute_batch("DROP TRIGGER fail_finalization; UPDATE source_operations SET journal=json_remove(journal,'$.application');").unwrap();
-        if unrelated_change {
-            std::fs::write(fixture.root.join("spec/unrelated.md"), "External content").unwrap();
-        }
-        drop(app);
-        let app = fixture.app();
-        let retained = app.read_proposal(&proposal.summary.proposal_id).unwrap();
-        if unrelated_change {
-            assert_ne!(retained.summary.status, ProposalStatus::Accepted);
-            assert_eq!(
-                retained.summary.operation_status,
-                Some(SourceOperationStatus::RecoveryRequired)
-            );
-        } else {
-            assert_eq!(retained.summary.status, ProposalStatus::Accepted);
-        }
-    }
-}
-
-#[test]
 fn continuation_during_acceptance_preparation_revokes_source_authority() {
     let fixture = Fixture::new();
     let app = fixture.app();

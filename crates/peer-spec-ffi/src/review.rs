@@ -20,13 +20,16 @@ impl From<core::ProposalStatus> for ProposalStatus {
         }
     }
 }
-/// Native recovery status never treats a database failure as accepted source.
+/// Native recovery status never treats a database failure as accepted source. `Reverted` and
+/// `Abandoned` are settled by the user's recovery actions.
 #[derive(uniffi::Enum)]
 pub enum SourceOperationStatus {
     Preparing,
     Applied,
     Failed,
     RecoveryRequired,
+    Reverted,
+    Abandoned,
 }
 impl From<core::SourceOperationStatus> for SourceOperationStatus {
     fn from(value: core::SourceOperationStatus) -> Self {
@@ -35,6 +38,8 @@ impl From<core::SourceOperationStatus> for SourceOperationStatus {
             core::SourceOperationStatus::Applied => Self::Applied,
             core::SourceOperationStatus::Failed => Self::Failed,
             core::SourceOperationStatus::RecoveryRequired => Self::RecoveryRequired,
+            core::SourceOperationStatus::Reverted => Self::Reverted,
+            core::SourceOperationStatus::Abandoned => Self::Abandoned,
         }
     }
 }

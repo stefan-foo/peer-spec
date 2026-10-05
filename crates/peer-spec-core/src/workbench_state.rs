@@ -6,8 +6,9 @@
 //!   SQLite writer connection and the in-memory records that change together with SQL rows. It is
 //!   held only for one short transaction, never across directory walks, source-file reads or
 //!   hashing, rendering, Git, provider processes or file deletion. The remaining exceptions are
-//!   source recovery (startup and `recover_source_review`, reworked by the journaled operations)
-//!   and bounded reads or writes of retained objects and personal settings files;
+//!   `recover_source_review` (it observes and settles one specification's blocked source
+//!   operations; startup recovery runs before the store is shared) and bounded reads or writes of
+//!   retained objects and personal settings files;
 //! - the [`ReadPool`] lends one of two read-only WAL connections per query and is never held
 //!   across file-system work;
 //! - the [`CatalogView`] publishes immutable catalog snapshots that readers clone without waiting;
@@ -16,7 +17,9 @@
 //! - the [`ChangeFeed`] numbers change notices, which writer sections append after their commit
 //!   ([`WriterSection::publish`]);
 //! - the [`QueueWakeups`] hold each running queue dispatcher's wake signal, raised by the commits
-//!   that can make its head eligible.
+//!   that can make its head eligible;
+//! - the [`RecoveryRegistry`] holds this session's recovery blockers that have no durable record
+//!   (design §4.3); its lock is a leaf like the wake-up registry.
 //!
 //! Poisoned locks (a panic while one was held; lanes contain such panics, design §3.2): the writer
 //! rolls back any open transaction and continues with the same connection, and the in-memory
@@ -39,6 +42,7 @@ use crate::agent::scheduling::QueueWakeups;
 use crate::change_feed::{ChangeFeed, ChangeKind};
 use crate::instrumentation::{Histogram, HistogramSnapshot};
 use crate::operations::OperationRegistry;
+use crate::recovery::RecoveryRegistry;
 use crate::{CatalogSnapshot, Workbench, WorkbenchError, conversations, creation, storage};
 use rusqlite::Connection;
 use std::collections::HashMap;
@@ -63,6 +67,7 @@ pub(crate) struct CoreState {
     operations: OperationRegistry,
     changes: ChangeFeed,
     queue_wakeups: QueueWakeups,
+    recovery: RecoveryRegistry,
     writer_hold: Histogram,
     directory: PathBuf,
 }
@@ -142,10 +147,12 @@ pub(crate) struct CheckoutReservation<'a> {
 }
 
 impl CoreState {
-    /// Opens the read pool for `store` and publishes `catalog` as generation 1.
+    /// Opens the read pool for `store` and publishes `catalog` as generation 1, keeping the
+    /// blockers that startup recovery could not record durably.
     pub(crate) fn new(
         store: storage::Store,
         catalog: CatalogSnapshot,
+        recovery: RecoveryRegistry,
     ) -> Result<Self, WorkbenchError> {
         let directory = store.directory.clone();
         let objects = store.objects().clone();
@@ -167,6 +174,7 @@ impl CoreState {
             operations: OperationRegistry::new(),
             changes: ChangeFeed::new(),
             queue_wakeups: QueueWakeups::default(),
+            recovery,
             writer_hold: Histogram::new(),
             directory,
         })
@@ -217,6 +225,11 @@ impl CoreState {
     /// The wake signals of this workbench's running queue dispatchers.
     pub(crate) fn queue_wakeups(&self) -> &QueueWakeups {
         &self.queue_wakeups
+    }
+
+    /// This session's recovery blockers without a durable record.
+    pub(crate) fn recovery(&self) -> &RecoveryRegistry {
+        &self.recovery
     }
 
     /// Borrows a read-only connection for one query.
@@ -338,6 +351,11 @@ impl<'a> WriterSection<'a> {
     /// head eligible.
     pub(crate) fn queue_wakeups(&self) -> &'a QueueWakeups {
         &self.core.queue_wakeups
+    }
+
+    /// This session's recovery blockers without a durable record.
+    pub(crate) fn recovery(&self) -> &'a RecoveryRegistry {
+        &self.core.recovery
     }
 
     fn require_committed(&self, what: &str) -> Result<(), WorkbenchError> {

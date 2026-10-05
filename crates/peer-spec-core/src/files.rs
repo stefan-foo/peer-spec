@@ -113,6 +113,29 @@ pub(crate) fn open_child(
         Ok(unsafe { File::from_raw_fd(fd) })
     }
 }
+/// Removes one named entry of a held directory: a file, or an empty directory when `directory`.
+/// Never recursive; a non-empty directory or a changed entry type fails.
+pub(crate) fn remove_entry(
+    parent: &File,
+    name: &str,
+    directory: bool,
+) -> Result<(), WorkbenchError> {
+    let name = CString::new(name)
+        .map_err(|_| WorkbenchError::InvalidInput("Invalid file name.".into()))?;
+    // SAFETY: the held parent descriptor anchors this single NUL-terminated name; unlinkat with
+    // AT_REMOVEDIR removes only an empty directory.
+    if unsafe {
+        libc::unlinkat(
+            parent.as_raw_fd(),
+            name.as_ptr(),
+            if directory { libc::AT_REMOVEDIR } else { 0 },
+        )
+    } != 0
+    {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(())
+}
 pub(crate) fn open_relative(
     root: &File,
     relative: &Path,

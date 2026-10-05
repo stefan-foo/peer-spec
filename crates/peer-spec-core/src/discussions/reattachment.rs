@@ -158,7 +158,7 @@ impl Workbench {
             let version = current.checked_add(1).ok_or_else(|| {
                 WorkbenchError::Limit("The attachment version is exhausted.".into())
             })?;
-            transaction.execute("INSERT INTO discussion_reattachments(request_id,conversation_id,version,source_revision,evidence,actor) VALUES(?1,?2,?3,?4,?5,'local-human')",params![request_id,conversation_id,version,request.expected_revision,anchor.encode()?])?;
+            transaction.execute("INSERT INTO discussion_reattachments(request_id,conversation_id,version,source_revision,evidence,evidence_digest,digest_version,actor) VALUES(?1,?2,?3,?4,?5,?6,2,'local-human')",params![request_id,conversation_id,version,request.expected_revision,anchor.encode()?,anchor.evidence_digest()])?;
             // The attachment lives beside the discussion row; advance the discussion's change
             // version so that its notice is not taken for an already published one.
             transaction.execute(
@@ -201,8 +201,8 @@ pub(crate) fn original_anchor(
     directory: &std::path::Path,
     conversation_id: &str,
 ) -> Result<SourceAnchor, WorkbenchError> {
-    let (revision,evidence): (String,String) = connection.query_row("SELECT a.source_revision,a.original_evidence FROM conversation_anchors c JOIN discussion_anchors a ON a.draft_id=c.draft_id WHERE c.conversation_id=?1",[conversation_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||WorkbenchError::RecoveryRequired("Inline conversation has no original evidence.".into()))?;
-    SourceAnchor::decode(&evidence, &retained_source(directory, &revision)?)
+    let (revision,evidence,digest): (String,String,String) = connection.query_row("SELECT a.source_revision,a.original_evidence,a.evidence_digest FROM conversation_anchors c JOIN discussion_anchors a ON a.draft_id=c.draft_id WHERE c.conversation_id=?1",[conversation_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?.ok_or_else(||WorkbenchError::RecoveryRequired("Inline conversation has no original evidence.".into()))?;
+    SourceAnchor::decode(&evidence, &digest, &retained_source(directory, &revision)?)
 }
 fn latest_reattachment(
     store: &Store,
@@ -219,15 +219,16 @@ fn read_event(
     predicate: &str,
     id: &str,
 ) -> Result<Option<DiscussionReattachment>, WorkbenchError> {
-    let row = store.connection.query_row(&format!("SELECT request_id,conversation_id,version,source_revision,evidence,actor,recorded_at FROM discussion_reattachments {predicate}"),[id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?))).optional()?;
+    let row = store.connection.query_row(&format!("SELECT request_id,conversation_id,version,source_revision,evidence,actor,recorded_at,evidence_digest FROM discussion_reattachments {predicate}"),[id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_,String>(7)?))).optional()?;
     row.map(
-        |(request_id, conversation_id, version, revision, evidence, actor, recorded_at)| {
+        |(request_id, conversation_id, version, revision, evidence, actor, recorded_at, digest)| {
             Ok(DiscussionReattachment {
                 request_id,
                 conversation_id,
                 version,
                 anchor: SourceAnchor::decode(
                     &evidence,
+                    &digest,
                     &retained_source(&store.directory, &revision)?,
                 )?,
                 actor,
