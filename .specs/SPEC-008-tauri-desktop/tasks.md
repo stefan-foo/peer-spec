@@ -200,7 +200,12 @@
 
 ### T1.1 Platform module extraction with macOS behaviour unchanged
 
-- [ ] Implemented
+- [x] Implemented
+- Status 2026-10-05 (`00059d7`):
+  - Layout: `platform/mod.rs` holds the neutral types (`OpenRefusal`, `Timestamp`, `FileIndex`, `AccessMode`, `OpenGuard`, `LockMode`, `FilesystemKind`, `IdentityUnavailable`) and the function set. `platform/unix/{fs,access,metadata,lock,process,fixtures}.rs` and `platform/macos/{identity,fs,volume}.rs` sit beside it.
+  - Boundary: no production file outside `platform/` uses `libc`, `std::os` or OS `cfg`. `scripts/check-platform-boundary.py` enforces this in CI. Its allowlist holds 9 exact test lines (`PermissionsExt`) and fails when an entry is stale. Integration tests under `tests/` are not scanned yet.
+  - Removed: the dead Linux arms (`renameat2(RENAME_EXCHANGE)`, `__errno_location`); T1.6 restores them in `platform/linux/`. Also removed: the non-macOS "unsupported" branches of creation publish and data-directory archive, so other targets fail to compile until their modules exist. `AccessMode` still carries Unix modes; T1.9 maps them on Windows. The hard-coded macOS paths stay for T1.2.
+  - Verification: macOS-target `cargo check` and clippy pass for core and FFI with no new lints; fmt and the boundary check pass. Tests are not run (Mac session): `./scripts/test-core.sh -p peer-spec-core`, the native suites and `build-app.sh`. Process-signal fixtures are now combined booleans, so a failure names less detail.
 - [ ] Verified on macOS
 - Objective: create `crates/peer-spec-core/src/platform/` (`mod.rs`, `unix.rs`, `macos.rs`; `linux.rs` and `windows.rs` arrive in later tasks). Move behind it every direct `libc`, `std::os::*` and `cfg(target_os)` use in the 25 production files: `files.rs`, `files/identity.rs`, `creation.rs`, `catalog.rs`, `projects/root_completion.rs`, `review/{source_changes,staging,preview}.rs`, `storage/{data_directory,settings,objects}.rs`, `storage_maintenance.rs`, `repository/process.rs`, `agent/{capture,continuity,diagnostics,ownership,policy,prompt_protocol,prompts,provider_cache,refinement,runner,skills,transport}.rs` and `agent/transport/process.rs`. Domain code then uses neutral types for open errors (link, not found, not a directory), timestamps for stable reads, hard-link counts and exit status.
   - Behaviour stays unchanged: the `macos-v1` byte format, `RENAME_SWAP` and `RENAME_EXCL`, `sync_all` (F_FULLFSYNC), `flock` semantics and SIGCHLD unmasking.

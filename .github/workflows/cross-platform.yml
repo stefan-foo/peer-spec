@@ -59,6 +59,10 @@ jobs:
       - name: Gate self-tests
         run: python scripts/test-dependency-gate.py
 
+      # ADR-006: OS calls stay inside crates/peer-spec-core/src/platform/.
+      - name: Platform boundary
+        run: python scripts/check-platform-boundary.py
+
       - name: Rust dependency gate
         run: |
           python scripts/dependency-gate.py cargo
@@ -96,9 +100,11 @@ jobs:
       matrix:
         include:
           # The macOS target is type-checked on Linux; a type-check never links SQLite.
-          - { os: ubuntu-24.04, target: aarch64-apple-darwin, stub_sqlite: true }
-          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, stub_sqlite: false }
-          - { os: windows-2025, target: x86_64-pc-windows-msvc, stub_sqlite: false }
+          # The desktop crate's Apple dependencies compile C, which needs an Apple toolchain, so
+          # the cross type-check covers the core and FFI only; the macOS job builds everything.
+          - { os: ubuntu-24.04, target: aarch64-apple-darwin, stub_sqlite: true, packages: "-p peer-spec-core -p peer-spec-ffi" }
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, stub_sqlite: false, packages: "--workspace" }
+          - { os: windows-2025, target: x86_64-pc-windows-msvc, stub_sqlite: false, packages: "--workspace" }
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust toolchain
@@ -115,7 +121,7 @@ jobs:
             echo "PEERSPEC_SQLITE_SOURCE_ID=typecheck-only"
           } >> "$GITHUB_ENV"
       - name: Clippy
-        run: cargo clippy --workspace --locked --target ${{ matrix.target }} --all-targets -- -D warnings
+        run: cargo clippy ${{ matrix.packages }} --locked --target ${{ matrix.target }} --all-targets -- -D warnings
 
   core:
     name: Core tests (${{ matrix.os }})
