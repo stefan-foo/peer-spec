@@ -726,6 +726,37 @@ struct ConversationSessionDriver {
         try await workbench.prepareShutdown().requiresAgentStop
     }
 
+    /// A mutation must wait for the re-read requested during an older notice refresh, rather than navigating
+    /// with the older snapshot or finishing before the committed state is published.
+    @MainActor
+    private static func checkAwaitedCatalogRefresh() async throws {
+        var reads = 0
+        var release: CheckedContinuation<Void, Never>?
+        let refresh = CoalescedRefresh {
+            reads += 1
+            await withCheckedContinuation { release = $0 }
+        }
+        refresh.request()
+        try await waitUntil { reads == 1 && release != nil }
+        var isAwaiting = false
+        var finished = false
+        let mutation = Task {
+            isAwaiting = true
+            await refresh.refresh()
+            finished = true
+        }
+        try await waitUntil { isAwaiting }
+        release?.resume()
+        release = nil
+        try await waitUntil { reads == 2 && release != nil }
+        guard !finished else { fatalError("Mutation returned before its catalog re-read finished") }
+        release?.resume()
+        release = nil
+        await mutation.value
+        guard finished && reads == 2 else { fatalError("Mutation did not await the coalesced catalog refresh") }
+        print("NATIVE_AWAITED_CATALOG_REFRESH=PASS")
+    }
+
     /// The composer answer follows the saved choices: wait for the autosave, then read the core's answer.
     @MainActor
     private static func settleComposer(_ session: ConversationSession) async throws {
@@ -832,11 +863,12 @@ struct ConversationSessionDriver {
                 }
             }
             if mode == .singleWorker {
-                // The core applies the specification's worker override to a worker submission and reports its
-                // choice; the discussion's own saved choice takes precedence over it.
+                // Posting the seed comment saved the chat's personal choice. The composer keeps that choice;
+                // the core resolves the worker override separately when it dispatches the queued job.
                 guard session.composerState?.editingAction == .submitWork,
-                      session.composerState?.selection?.model == "unavailable-worker-model" else {
-                    fatalError("Submit work must report the worker override as its choice until the chat picks its own model")
+                      session.saved.composerPreferences.model?.model == providerModel.id,
+                      session.composerState?.selection?.model == providerModel.id else {
+                    fatalError("Submit work must retain the saved personal choice until worker dispatch")
                 }
                 session.selectModel(providerModel.id)
                 session.selectReasoningEffort(providerModel.defaultReasoningEffort)
@@ -900,8 +932,9 @@ struct ConversationSessionDriver {
             }
             session.composerMode = .proposeChanges
             try await settleComposer(session)
-            guard !session.canResumeAgentAction, mode != .singleWorker || !session.showsResumeAction else {
-                fatalError("Pending mode must block editing resume; an empty worker draft must never reuse a posted comment")
+            guard !session.canResumeAgentAction,
+                  session.showsResumeAction == (session.composerState?.editingAction != .submitWork) else {
+                fatalError("Pending mode must block editing resume and follow the selected editing action")
             }
             session.activateComposerAction()
             guard session.messages.count == 2, session.agent.latestRun == nil else {
@@ -1697,6 +1730,10 @@ struct ConversationSessionDriver {
 
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.contains("--catalog-refresh-only") {
+            try await checkAwaitedCatalogRefresh()
+            return
+        }
         if CommandLine.arguments.contains("--agent-send-ui-fixture") {
             try await checkAgentSendAvailability(retainUIFixture: true)
             return
@@ -1779,6 +1816,7 @@ struct ConversationSessionDriver {
         let workbench = try await Workbench(dataDirectory: fixture.appendingPathComponent("state").path, interface: "ConversationSessionDriver")
         let changes = WorkbenchChanges(workbench: workbench)
         defer { changes.stop() }
+        try await checkAwaitedCatalogRefresh()
         checkQuestionLiveness(workbench: workbench)
         try await DiscussionDeletionChecks.run()
         try await checkSkillCompletion()

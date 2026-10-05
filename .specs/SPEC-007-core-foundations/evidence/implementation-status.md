@@ -18,7 +18,7 @@ Branch `spec-007-core-foundations`, based on `main` at `d51e961`. Implemented on
 - No Swift compilation. Swift code was written against UniFFI naming conventions; generated names are assumptions until `build-app.sh` regenerates bindings.
 - No native suite, mounted UI check or CI run. The CI workflow (`.github/workflows/macos.yml`) has not run because the branch is not pushed.
 
-Every task's **Verified on macOS** box is therefore unchecked.
+Every task's **Verified on macOS** box was therefore unchecked at the end of the Windows implementation session.
 
 ## Not implemented here
 
@@ -42,3 +42,7 @@ Every task's **Verified on macOS** box is therefore unchecked.
 - `prepare_shutdown` lists only drafts with unsaved text.
 - The reader rail's resolved filter stays in Swift (a stored-flag filter, not a domain rule).
 - One process owns a data directory, so REQ-054.3's "another instance" stop cannot occur on one store; the durable flag is still checked in every setup phase.
+
+## macOS native adoption follow-up
+
+The Swift adoption was built and checked on macOS on `codex/swift-native-adoption-of-common-core`, based on `upstream/main` at `078dc87`. See [native adoption evidence](native-adoption-macos.md) for repairs, actual verification and the remaining core test failures. The earlier “What did not run” section describes the Windows implementation session, not the later macOS results.

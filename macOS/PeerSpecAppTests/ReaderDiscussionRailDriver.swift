@@ -1,5 +1,3 @@
-            // Each relaunch below replaces this model, so no check keeps the previous workbench (and its lock) alive.
-            var model = model
 import AppKit
 import SwiftUI
 import WebKit
@@ -29,7 +27,8 @@ struct ReaderDiscussionRailDriver {
             _ = try await seeding.addProject(operationId: UUID().uuidString, path: root.appendingPathComponent("project").path, label: "Reader review")
             return try await seeding.openSpecification(path: specURL.path)
         }()
-        let model = WorkbenchViewModel(arguments: ["reader-rail-check", "--data-directory", state.path])
+        // Relaunch replaces this model after explicitly releasing the previous workbench's data-directory lock.
+        var model = WorkbenchViewModel(arguments: ["reader-rail-check", "--data-directory", state.path])
         await model.start()
         model.select(.specification(spec.id))
         try await wait { model.documentSnapshot != nil && model.conversations != nil }
