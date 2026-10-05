@@ -2,7 +2,7 @@
 
 Everything on branch `feature/SPEC-004-tauri-desktop` that needs a Mac. It collects the macOS work spread across [tasks.md](tasks.md); tasks.md stays the authoritative record, so tick boxes and add dated status bullets there, and write evidence under `evidence/`.
 
-Written 2026-10-05 on the Windows host. Since the SPEC-008 baseline `078dc87`, the core changed in 124 files (+11k lines). The FFI surface changed only additively (`ChangeKind::OperationProgressed` and the `OperationProgress` record; Swift ignores the case in `App/WorkbenchChanges.swift`). The core and FFI were type-checked for `aarch64-apple-darwin` from Windows, but no core test, Swift build or native suite has run on macOS since `078dc87`.
+Written 2026-10-05 on the Windows host. Since the SPEC-008 baseline `078dc87`, the core changed in 124 files (+11k lines). The FFI surface changed in three places: additively for `ChangeKind::OperationProgressed` and the `OperationProgress` record (Swift ignores the case in `App/WorkbenchChanges.swift`); `ReferenceTarget` is now `Specification`, `OpenInEditor { path, line }` or `RevealOnly { path }` (T1.26); project trust: `ProjectTrust`, `add_project(.., trust)`, `set_project_trust`, `ProjectRow.trust`, `ProjectNotTrusted` (T1.21, D39). The Swift call sites were adapted mechanically and never compiled; see §3. The core and FFI were type-checked for `aarch64-apple-darwin` from Windows, but no core test, Swift build or native suite has run on macOS since `078dc87`.
 
 ## 0. Setup
 
@@ -15,7 +15,7 @@ This is C1 plus the macOS boxes of the increment-1 tasks. Fix regressions under 
 
 1. Build the native app (rustfmt check, UniFFI bindings, Swift build, bundle):
    `CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh`
-   - Regenerated `macOS/PeerSpecApp/Generated*/` must compile; the only expected FFI difference is `OperationProgressed`.
+   - Regenerated `macOS/PeerSpecApp/Generated*/` must compile. Expected FFI differences: `OperationProgressed`, the `ReferenceTarget` variants, the trust calls and fields (see the intro). Fix any Swift compile errors in the call sites listed in §3 first.
    - T1.3: `scripts/compile-sqlite.sh` still compiles its own option list; switch it to read `tools/sqlite-build/reviewed-options.txt`. Check that the build cannot pick up a Homebrew SQLite through pkg-config (the script writes `sqlite3.pc` only in `lib/`).
 2. Full core tests: `./scripts/test-core.sh`. Areas changed on Windows and never run on macOS:
    - T1.1 platform extraction (`platform/unix`, `platform/macos`): process groups, `flock` via std `try_lock`, identities.
@@ -40,6 +40,11 @@ This is C1 plus the macOS boxes of the increment-1 tasks. Fix regressions under 
 - **C3:** parity ledger baseline `.specs/PARITY-LEDGER.md` with native evidence. Required before more increment 2–4 work counts as done (REQ-046.1).
 
 ## 3. Native adoption (T1.27)
+
+Already adapted on Windows, uncompiled (check first):
+- **References (T1.26):** the reader's reference click maps `.openInEditor` to `ExternalEditor.open` and `.revealOnly` to `NSWorkspace.activateFileViewerSelecting`. Verify with `./scripts/test-core.sh -p peer-spec-core references` and by hand: a cited `scripts/deploy.command` or `.sh` reveals in Finder and never launches; a `.md`/`.rs` citation opens the editor at the line.
+- **Trust (T1.21):** the app and test drivers pass `.trusted` to `add_project` at sites marked `// T1.27: ask (D39)`. Replace them with the real prompt below.
+- **Schema 12:** the native app opens and upgrades a schema-11 store (existing projects become trusted). Older builds then refuse the store. Check: `./scripts/test-core.sh -p peer-spec-core storage project_trust`.
 
 Ready now:
 - Replace FSEvents (`App/FileEventStream.swift`) with the core source: call `Workbench::start_file_events()` after open (needs an FFI method), stop calling `note_file_events`, delete the FSEvents watch set. The desktop host does the same in `crates/peer-spec-desktop/src/state.rs`.
