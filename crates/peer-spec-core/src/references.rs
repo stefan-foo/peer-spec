@@ -6,7 +6,8 @@ use crate::{
 use std::path::{Component, Path, PathBuf};
 
 /// A checked current-file destination. A citation is a locator, not proof of an agent's claim.
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub enum ReferenceTarget {
     Specification {
         specification_id: String,

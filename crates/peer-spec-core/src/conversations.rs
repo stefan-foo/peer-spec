@@ -95,7 +95,7 @@ CREATE TABLE resolution_events (
 ";
 
 /// A thread belongs either to the entire specification or to retained inline evidence.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DiscussionScope {
     Global,
     Inline,

@@ -1,0 +1,327 @@
+use crate::agent::{
+    AgentChoice, AgentIntegrations, AgentRunStatus, ShutdownDraft, ShutdownOperation,
+    ShutdownPreparation, ShutdownQueue, ShutdownRun, ShutdownSourceOperation, SubmitMode,
+    SubmitRequest,
+};
+use crate::conversations::{
+    DiscussionCursor, DiscussionFilter, DiscussionPage, DiscussionScope, DiscussionSort,
+    DiscussionSummary,
+};
+use crate::references::ReferenceTarget;
+use crate::review::SourceRecoveryKind;
+use crate::skill_mentions::{LocatedSkillMention, encode, locate};
+use crate::{
+    ChangeKind, ChangeNotice, Lane, OperationId, OperationOutcome, RecoveryAction, RecoveryBlocker,
+    RecoveryBlockerKind, RecoveryScope, StoreRefusal, WorkbenchError, WorkbenchFailure,
+};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::fmt::Debug;
+
+/// Serializes `value` to exactly `expected` and reads it back unchanged.
+fn pinned<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: T, expected: Value) {
+    let encoded = serde_json::to_value(&value).unwrap();
+    assert_eq!(encoded, expected);
+    assert_eq!(serde_json::from_value::<T>(encoded).unwrap(), value);
+}
+
+fn submit_json() -> Value {
+    json!({
+        "draft_id": "d",
+        "draft_revision": 3,
+        "submission_id": "s",
+        "content_digest": "c",
+        "mode": {"Steer": {"allow_new_turn": true}},
+        "target_run": "r",
+        "choice": {
+            "model": "m",
+            "reasoning_effort": "high",
+            "integrations": {"mcp_servers_enabled": false, "plugins_enabled": true, "skills_enabled": true}
+        },
+        "refinement_id": null
+    })
+}
+
+#[test]
+fn change_notices_have_a_pinned_shape() {
+    pinned(
+        ChangeNotice {
+            sequence: 7,
+            kind: ChangeKind::RunChanged {
+                run_id: "r".into(),
+                version: 2,
+            },
+        },
+        json!({"sequence": 7, "kind": {"RunChanged": {"run_id": "r", "version": 2}}}),
+    );
+    pinned(ChangeKind::Resync, json!("Resync"));
+    pinned(
+        ChangeKind::OperationSettled {
+            operation_id: "o".into(),
+            outcome: OperationOutcome::Failed {
+                code: "git_network".into(),
+            },
+        },
+        json!({"OperationSettled": {"operation_id": "o", "outcome": {"Failed": {"code": "git_network"}}}}),
+    );
+    pinned(OperationOutcome::Cancelled, json!("Cancelled"));
+}
+
+#[test]
+fn shutdown_preparation_has_a_pinned_shape_with_explicit_nulls() {
+    pinned(
+        ShutdownPreparation {
+            running_turns: vec![ShutdownRun {
+                run_id: "r".into(),
+                conversation_id: "c".into(),
+                specification_id: "s".into(),
+                status: AgentRunStatus::Running,
+                editing_worker: true,
+                stop_requested: false,
+            }],
+            editing_queues: vec![ShutdownQueue {
+                specification_id: "s".into(),
+                running_job_ids: vec!["j1".into()],
+                queued_job_ids: vec![],
+                paused: false,
+            }],
+            git_checkouts: vec!["/repo".into()],
+            source_operations: vec![ShutdownSourceOperation {
+                specification_id: "s".into(),
+                operation_id: "op".into(),
+            }],
+            unsaved_drafts: vec![ShutdownDraft {
+                draft_id: "d".into(),
+                specification_id: "s".into(),
+                conversation_id: None,
+            }],
+            operations: vec![ShutdownOperation {
+                operation_id: "scan".into(),
+                lane: Lane::External,
+            }],
+            submissions_in_flight: vec!["sub".into()],
+            refinements_in_flight: 1,
+        },
+        json!({
+            "running_turns": [{"run_id": "r", "conversation_id": "c", "specification_id": "s",
+                "status": "Running", "editing_worker": true, "stop_requested": false}],
+            "editing_queues": [{"specification_id": "s", "running_job_ids": ["j1"],
+                "queued_job_ids": [], "paused": false}],
+            "git_checkouts": ["/repo"],
+            "source_operations": [{"specification_id": "s", "operation_id": "op"}],
+            "unsaved_drafts": [{"draft_id": "d", "specification_id": "s", "conversation_id": null}],
+            "operations": [{"operation_id": "scan", "lane": "External"}],
+            "submissions_in_flight": ["sub"],
+            "refinements_in_flight": 1
+        }),
+    );
+}
+
+#[test]
+fn recovery_blockers_have_a_pinned_shape() {
+    pinned(
+        RecoveryBlocker {
+            scope: RecoveryScope::Specification {
+                specification_id: "s".into(),
+            },
+            kind: RecoveryBlockerKind::SourceOperation {
+                operation_id: "op".into(),
+                proposal_id: None,
+                recovery: SourceRecoveryKind::PartiallyApplied,
+            },
+            diagnostic: "why".into(),
+            actions: vec![RecoveryAction::Complete, RecoveryAction::Abandon],
+        },
+        json!({
+            "scope": {"Specification": {"specification_id": "s"}},
+            "kind": {"SourceOperation": {"operation_id": "op", "proposal_id": null,
+                "recovery": "PartiallyApplied"}},
+            "diagnostic": "why",
+            "actions": ["Complete", "Abandon"]
+        }),
+    );
+    pinned(
+        RecoveryBlockerKind::QueueActivation,
+        json!("QueueActivation"),
+    );
+}
+
+#[test]
+fn reference_targets_have_a_pinned_shape() {
+    pinned(
+        ReferenceTarget::Specification {
+            specification_id: "s".into(),
+            relative_path: "a.md".into(),
+            revision: "rev".into(),
+            start_utf8: 4,
+            end_utf8: 9,
+        },
+        json!({"Specification": {"specification_id": "s", "relative_path": "a.md",
+            "revision": "rev", "start_utf8": 4, "end_utf8": 9}}),
+    );
+    pinned(
+        ReferenceTarget::External {
+            path: "/x.rs".into(),
+            line: 3,
+        },
+        json!({"External": {"path": "/x.rs", "line": 3}}),
+    );
+}
+
+#[test]
+fn located_skill_mentions_carry_byte_and_utf16_offsets() {
+    let digest = "a".repeat(64);
+    let mention = encode("review", "/p/SKILL.md", &digest).unwrap();
+    // The prefix is 5 bytes and 3 UTF-16 code units.
+    let body = format!("\u{1F680} {mention}");
+    let bytes = mention.len() as u64;
+    let units = mention.encode_utf16().count() as u64;
+    let located = locate(&body).unwrap();
+    assert_eq!(
+        located,
+        vec![LocatedSkillMention {
+            name: "review".into(),
+            path: "/p/SKILL.md".into(),
+            digest: digest.clone(),
+            start_utf8: 5,
+            end_utf8: 5 + bytes,
+            start_utf16: 3,
+            end_utf16: 3 + units,
+        }]
+    );
+    pinned(
+        located[0].clone(),
+        json!({"name": "review", "path": "/p/SKILL.md", "digest": digest, "start_utf8": 5,
+            "end_utf8": 5 + bytes, "start_utf16": 3, "end_utf16": 3 + units}),
+    );
+}
+
+#[test]
+fn errors_carry_code_message_and_typed_refusal() {
+    let error = WorkbenchError::Conflict("Busy.".into());
+    let failure = WorkbenchFailure::from(&error);
+    assert_eq!(failure.code, "conflict");
+    assert_eq!(failure.message, error.to_string());
+    pinned(
+        failure.clone(),
+        json!({"code": "conflict", "message": failure.message, "store_refusal": null}),
+    );
+    let refusal = StoreRefusal::InUse {
+        path: "/data".into(),
+        holder: None,
+    };
+    let failure = WorkbenchFailure::from(&WorkbenchError::StoreRefused(refusal.clone()));
+    assert_eq!(failure.code, "store_refused");
+    assert_eq!(failure.store_refusal, Some(refusal));
+    pinned(
+        failure.clone(),
+        json!({"code": "store_refused", "message": failure.message,
+            "store_refusal": {"InUse": {"path": "/data", "holder": null}}}),
+    );
+}
+
+#[test]
+fn submit_requests_round_trip_and_keep_absent_and_null_distinct() {
+    let request: SubmitRequest = serde_json::from_value(submit_json()).unwrap();
+    assert_eq!(
+        request,
+        SubmitRequest {
+            draft_id: "d".into(),
+            draft_revision: 3,
+            submission_id: "s".into(),
+            content_digest: "c".into(),
+            mode: SubmitMode::Steer {
+                allow_new_turn: true
+            },
+            target_run: Some("r".into()),
+            choice: Some(AgentChoice {
+                model: "m".into(),
+                reasoning_effort: "high".into(),
+                integrations: Some(AgentIntegrations {
+                    mcp_servers_enabled: false,
+                    plugins_enabled: true,
+                    skills_enabled: true,
+                }),
+            }),
+            refinement_id: None,
+        }
+    );
+    pinned(request, submit_json());
+
+    // `null` is none; an absent field is an error, never a silent none.
+    for field in ["target_run", "choice", "refinement_id"] {
+        let mut value = submit_json();
+        value[field] = Value::Null;
+        assert!(serde_json::from_value::<SubmitRequest>(value.clone()).is_ok());
+        value.as_object_mut().unwrap().remove(field);
+        let error = serde_json::from_value::<SubmitRequest>(value).unwrap_err();
+        assert!(error.to_string().contains(field), "{error}");
+    }
+    let mut value = submit_json();
+    value["choice"]["integrations"] = Value::Null;
+    let request: SubmitRequest = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(request.choice.unwrap().integrations, None);
+    value["choice"]
+        .as_object_mut()
+        .unwrap()
+        .remove("integrations");
+    assert!(serde_json::from_value::<SubmitRequest>(value).is_err());
+
+    // Unknown keys, such as a camelCase spelling, are refused at every level.
+    let mut value = submit_json();
+    value["refinementId"] = json!("p");
+    assert!(serde_json::from_value::<SubmitRequest>(value).is_err());
+    let mut value = submit_json();
+    value["choice"]["reasoningEffort"] = json!("low");
+    assert!(serde_json::from_value::<SubmitRequest>(value).is_err());
+    let mut value = submit_json();
+    value["choice"]["integrations"]["webSearch"] = json!(true);
+    assert!(serde_json::from_value::<SubmitRequest>(value).is_err());
+}
+
+#[test]
+fn operation_ids_deserialize_under_the_constructor_rules() {
+    pinned(OperationId::new("op-1").unwrap(), json!("op-1"));
+    for refused in [
+        json!(""),
+        json!("a\u{7}b"),
+        json!("x".repeat(129)),
+        json!(5),
+    ] {
+        assert!(serde_json::from_value::<OperationId>(refused).is_err());
+    }
+    assert!(serde_json::from_value::<OperationId>(json!("x".repeat(128))).is_ok());
+}
+
+#[test]
+fn discussion_inputs_round_trip() {
+    pinned(DiscussionFilter::Unread, json!("Unread"));
+    pinned(DiscussionSort::LatestActivity, json!("LatestActivity"));
+    pinned(DiscussionScope::Global, json!("Global"));
+    // A cursor is an opaque string: any string deserializes; only the listing judges it.
+    pinned(DiscussionCursor::new("d1.a.4.2".into()), json!("d1.a.4.2"));
+    pinned(DiscussionCursor::new("garbage".into()), json!("garbage"));
+    pinned(
+        DiscussionPage {
+            items: vec![DiscussionSummary {
+                id: "c".into(),
+                specification_id: "s".into(),
+                scope: DiscussionScope::Inline,
+                title: "t".into(),
+                ordinal: 1,
+                message_version: 2,
+                resolution_version: 0,
+                read_message_version: 1,
+                resolved: false,
+                latest_message_ordinal: None,
+                is_unread: true,
+            }],
+            next_cursor: None,
+            has_more: false,
+        },
+        json!({"items": [{"id": "c", "specification_id": "s", "scope": "Inline", "title": "t",
+            "ordinal": 1, "message_version": 2, "resolution_version": 0,
+            "read_message_version": 1, "resolved": false, "latest_message_ordinal": null,
+            "is_unread": true}], "next_cursor": null, "has_more": false}),
+    );
+}
