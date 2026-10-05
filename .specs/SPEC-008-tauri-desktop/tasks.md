@@ -453,6 +453,10 @@
   - **Compatibility:** additive Rust DTO only; no FFI, wire, schema or persisted change. Warnings are not yet exposed through the FFI or the interface commands (open).
   - **Tests (Windows):** unreadable entry (exclusive handle) leaves the other documents readable; single-path membership. Written but not run here: backslash name (unix), Latin-1 name (SCN-157, Linux only).
   - **Open:** Linux and macOS runs; surfacing `DocumentInventory` warnings in the interface.
+  - **Review fixes 2026-10-05:**
+    - Agent capture is fail-closed again: both inventory passes use `Inventory::into_complete`, which fails with `Io` naming every skipped entry (the variant an unreadable entry produced before T1.13). Test: `agent::capture::inventory_tests::an_unreadable_entry_fails_the_capture` (Windows).
+    - Discovery (`inspect_candidate_with_cancellation`) skips a subfolder that opens but cannot be listed with a warning, through the same `walked_listing` step as the inventory walk; warnings are named relative to the candidate. No test: such a folder cannot be made with the existing fixtures.
+    - The desktop interface shows the warnings (T2.8): new command `document_inventory` returns `DocumentInventory` (specta type added, bindings regenerated); the FFI `list_documents` is unchanged.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -507,6 +511,7 @@
   - Type-checked for `aarch64-apple-darwin`; platform-boundary check passes. Not run on Linux or macOS.
   - Host wiring 2026-10-05: `state.rs` calls `start_file_events` after every successful open and Start fresh; a watcher failure is reported on stderr and does not refuse the open. The host builds and runs on Windows; the sidebar update from a disk change was not confirmed on screen.
   - **Open:** a root deleted without any catalog change is not re-watched until the next catalog publication.
+  - **Review fixes 2026-10-05:** a watched root no longer stays watched forever. A create, remove or rename event on a root or an ancestor, or a watcher error naming it, marks it stale and wakes the follower (`ProjectWatchSet::watch_roots_changed`, renamed from `catalog_published`); at each resolution a stale root, or one that is no longer a directory, is unwatched and watched again while wanted. A recreated root is re-watched at once when an event reaches it through a watched ancestor, otherwise at the next catalog publication. Existing `watch::` tests pass on Windows; no new test (it would need real timing).
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -866,6 +871,7 @@
     - one IPC round trip per renderer message (batch if scroll reports prove costly);
     - native reader suites in a Mac session for the shared renderer change (only new files under `renderer/hosts/`, which `build-app.sh` copies too).
   - **Leftovers from the first reader, 2026-10-05:** document links, images and other file kinds, the frame's appearance, the serif fallback and code highlighting are fixed in T2.9 (see its status).
+  - **Review fixes 2026-10-05:** the main-window CSP is `default-src 'self'` again, with an explicit `frame-src` naming only the two renderer origins (`tauri.conf.json`, `csp` and `devCsp`). Tauri adds the generated isolation origin to `default-src` only, so `content::permit_isolation_frame` appends it to `frame-src` at startup. A host test checks both policies. **Not verified in the real app:** another `peer-spec-desktop.exe` held the shared target binary, so the isolation frame, the content frame and IPC were not checked on screen.
 - [x] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -935,6 +941,11 @@
     - **Window state (D25):** `window-state.json` under the data directory, written when the main window closes and clamped to the monitors present at launch (`window_state.rs`, unit-tested); restore checked at a saved position and size. Not written for a refused launch, so a cloud-synced or archived directory never receives it. The web engine profile now also stays out of a refused directory.
     - **Keymap and menu:** one keymap in `desktop/src/app/appCommands.ts` (add project, refresh project, search, show or hide sidebar; Ctrl, Cmd on macOS) drives the keyboard, the interface's View options menu and the host menu. Windows has no menu bar by design (the drawn title bar replaces it); the View options menu offers the sidebar and search entries with their shortcuts. `menu.rs` builds the native menu bar with the same accelerators for macOS and Linux only; the macOS-only parts were not compiled and neither platform was run. Keyboard shortcuts were not exercised on screen (synthetic key input would reach whichever window had focus on the shared desktop).
   - **Not done:** detached discussion windows, Windows Snap layouts, a full macOS menu, Linux and macOS runs.
+  - **Review fixes 2026-10-05:**
+    - The single-instance key canonicalizes the deepest existing ancestor of the data directory and appends the missing names, so the first launch (directory not created yet) and later launches get the same identifier. Test: `instance::tests::a_directory_has_the_same_identifier_before_and_after_it_is_created`.
+    - Window state is also saved on `RunEvent::ExitRequested` while the main window is open (menu Quit, `quit_application`, Cmd+Q); after a close the window is gone and nothing is written twice.
+    - A restored window is moved before it is resized, so a different-DPI monitor does not rescale the saved size.
+    - Not checked on screen (the shared target binary was in use by another instance).
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -974,6 +985,10 @@
   - Rows are part of the tree's keyboard model; selecting a specification expands it, and selecting a Markdown document renders it in the content surface.
   - Vitest covers the document rows and notices.
   - **Not yet:** a document segment in the title-bar breadcrumb (shell, T2.7); refreshing the list on change notices; showing images and other kinds.
+  - **Review fixes 2026-10-05:**
+    - The document rows come from `document_inventory`; each skipped entry is a notice row (info icon, caption, secondary) after the documents. Vitest covers it in the existing tree test.
+    - The document list and the reader refresh: both subscribe to the catalog entry of the entity cache (stale on `CatalogChanged`, which every background scan publishes, and on `Resync`), and the reader also to its document's entry (`DocumentChanged`). A manual project refresh calls `EntityCache.refresh(catalog)`, so it reaches the catalog, the list and the reader even when the feed has ended. An unchanged revision keeps the shown reading; a changed one of the same document keeps its reading position.
+    - **Open:** the desktop does not register open documents (`set_open_documents`), so the core publishes no `DocumentChanged` for it yet; refreshes come from `CatalogChanged`. Not checked on screen.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
