@@ -1,7 +1,7 @@
 import type { ChangeEvent, ReactElement } from "react";
 
 import type { ControlSize } from "./Button";
-import { ChevronsUpDownIcon } from "./icons";
+import { Icon } from "./icons/Icon";
 
 import "./PopUpButton.css";
 
@@ -62,7 +62,7 @@ export function PopUpButton<V extends string>({
         ))}
       </select>
       <span className="ps-popup-chevrons">
-        <ChevronsUpDownIcon size={12} />
+        <Icon name="popUp" size={size === "mini" ? 9 : 11} />
       </span>
     </span>
   );

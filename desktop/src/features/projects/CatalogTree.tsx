@@ -1,15 +1,15 @@
-import { type FocusEvent, type KeyboardEvent, type MouseEvent, useMemo, useRef, useState } from "react";
-
-import type { ProjectRow, SpecificationRow } from "../../generated/bindings";
-import { ActionMenu, type MenuAction } from "./ActionMenu";
 import {
-  DisclosureIcon,
-  DocumentIcon,
-  EllipsisIcon,
-  FolderIcon,
-  InfoIcon,
-  UnavailableDocumentIcon,
-} from "./icons";
+  type CSSProperties,
+  type FocusEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+import { Icon, type MenuAction, MenuButton } from "../../components";
+import type { ProjectRow, SpecificationRow } from "../../generated/bindings";
 import { type CatalogSelection, type TreeNode, visibleRows } from "./treeModel";
 
 interface CatalogTreeProps {
@@ -158,17 +158,21 @@ export function CatalogTree({
     setMenuFor(node.id);
   };
 
+  // Row actions show on hover, keyboard focus and selection, and while their menu is open
+  // (projects.css); the keyboard reaches them with the context-menu key or Shift+F10.
   const menu = (node: TreeNode, label: string, actions: MenuAction[]) => (
-    <ActionMenu
-      label={`Actions for ${label}`}
-      icon={<EllipsisIcon />}
-      actions={actions}
-      open={menuFor === node.id}
-      onOpenChange={(open) => {
-        setMenuFor(open ? node.id : null);
-      }}
-      excludeFromTabOrder
-    />
+    <span className="tree-row-actions" data-open={menuFor === node.id}>
+      <MenuButton
+        label={`Actions for ${label}`}
+        icon={<Icon name="more" />}
+        actions={actions}
+        open={menuFor === node.id}
+        onOpenChange={(open) => {
+          setMenuFor(open ? node.id : null);
+        }}
+        excludeFromTabOrder
+      />
+    </span>
   );
 
   const renderNode = (node: TreeNode, level: number) => {
@@ -181,6 +185,8 @@ export function CatalogTree({
       "aria-expanded": expandable ? expanded : undefined,
       "aria-selected": selectionOf(node) === null ? undefined : selected,
       tabIndex: node.id === tabStop ? 0 : -1,
+      // Indentation of the row content (projects.css).
+      style: { "--tree-level": level } as CSSProperties,
       ref: (element: HTMLLIElement | null) => {
         if (element === null) {
           rowRefs.current.delete(node.id);
@@ -197,13 +203,14 @@ export function CatalogTree({
     const disclosure = expandable ? (
       <span
         className="tree-disclosure"
+        data-expanded={expanded}
         aria-hidden="true"
         onClick={(event) => {
           event.stopPropagation();
           onExpandedChange(node, !expanded);
         }}
       >
-        <DisclosureIcon expanded={expanded} />
+        <Icon name="disclosure" size={10} />
       </span>
     ) : (
       <span className="tree-disclosure" aria-hidden="true" />
@@ -233,6 +240,7 @@ export function CatalogTree({
           >
             <div
               className={rowClass("project")}
+              title={project.path}
               onClick={select}
               onDoubleClick={() => {
                 onExpandedChange(node, !expanded);
@@ -240,7 +248,7 @@ export function CatalogTree({
             >
               {disclosure}
               <span className="tree-icon" aria-hidden="true">
-                <FolderIcon />
+                <Icon name="project" size={14} />
               </span>
               <span className="tree-label">{project.label}</span>
               {busy && (
@@ -277,7 +285,7 @@ export function CatalogTree({
             >
               {disclosure}
               <span className="tree-icon" aria-hidden="true">
-                {specification.available ? <DocumentIcon /> : <UnavailableDocumentIcon />}
+                <Icon name={specification.available ? "specification" : "unavailable"} size={14} />
               </span>
               <span className="tree-label-stack">
                 <span className="tree-label">{specification.title}</span>
@@ -309,7 +317,7 @@ export function CatalogTree({
             <div className={rowClass("notice")} title={node.row.message}>
               <span className="tree-disclosure" aria-hidden="true" />
               <span className="tree-icon" aria-hidden="true">
-                <InfoIcon />
+                <Icon name="information" size={12} />
               </span>
               <span className="tree-label">{node.row.message}</span>
             </div>

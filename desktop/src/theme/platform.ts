@@ -27,3 +27,28 @@ export function applyPlatform(root: HTMLElement, userAgent: string): Platform | 
   }
   return platform;
 }
+
+/** The platform of this window, read once from the user agent. */
+export const currentPlatform: Platform | undefined =
+  typeof navigator === "undefined" ? undefined : detectPlatform(navigator.userAgent);
+
+/** A keyboard shortcut: the primary modifier (Cmd on macOS, Ctrl elsewhere) plus `key`. */
+export interface Shortcut {
+  key: string;
+  shift?: boolean;
+  alt?: boolean;
+}
+
+/**
+ * `shortcut` spelled as the platform spells it in menus and tooltips: `⌥⇧⌘F` on macOS,
+ * `Ctrl+Alt+Shift+F` elsewhere.
+ */
+export function shortcutLabel(shortcut: Shortcut, platform: Platform | undefined): string {
+  const key = shortcut.key.toUpperCase();
+  if (platform === "macos") {
+    return `${shortcut.alt === true ? "⌥" : ""}${shortcut.shift === true ? "⇧" : ""}⌘${key}`;
+  }
+  return ["Ctrl", shortcut.alt === true ? "Alt" : "", shortcut.shift === true ? "Shift" : "", key]
+    .filter((part) => part !== "")
+    .join("+");
+}

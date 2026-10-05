@@ -25,6 +25,11 @@ export interface SplitPaneSpec {
   defaultSize?: number;
   minSize: number;
   maxSize?: number;
+  /**
+   * Hides a resizable pane and its divider without unmounting it, so its content keeps its state
+   * (scroll position, expansion, search) and its size comes back when it is shown again.
+   */
+  collapsed?: boolean;
   content: ReactNode;
 }
 
@@ -133,7 +138,11 @@ export function SplitView({ orientation, panes, onResize }: SplitViewProps): Rea
     <div className="ps-split" data-orientation={orientation}>
       {panes.map((pane, index) => {
         const size = sizeOf(pane);
-        const divider = index < panes.length - 1 ? dividerFor(index) : undefined;
+        const next = panes[index + 1];
+        const divider =
+          next === undefined || pane.collapsed === true || next.collapsed === true
+            ? undefined
+            : dividerFor(index);
         const dividerSize = divider === undefined ? undefined : sizeOf(divider.pane);
         return (
           <Fragment key={pane.id}>
@@ -141,6 +150,7 @@ export function SplitView({ orientation, panes, onResize }: SplitViewProps): Rea
               id={`ps-split-pane-${pane.id}`}
               className="ps-split-pane"
               data-flexible={size === undefined}
+              hidden={pane.collapsed === true}
               style={{ [cssProperty]: pane.minSize, ...(size === undefined ? {} : { flexBasis: size }) }}
             >
               {pane.content}

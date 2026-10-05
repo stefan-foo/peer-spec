@@ -1,6 +1,5 @@
-import { Button } from "../../components";
+import { Button, Icon } from "../../components";
 import type { SpecificationRow } from "../../generated/bindings";
-import { ArchiveIcon } from "./icons";
 import { ModalDialog } from "./ModalDialog";
 
 interface SpecificationArchiveDialogProps {
@@ -36,7 +35,7 @@ export function SpecificationArchiveDialog({ archived, onOpen, onClose }: Specif
                   onOpen(specification);
                 }}
               >
-                <ArchiveIcon />
+                <Icon name="archive" size={14} />
                 <span className="archive-entry-text">
                   <span className="archive-entry-title">{specification.title}</span>
                   <span className="archive-entry-path">{specification.path}</span>

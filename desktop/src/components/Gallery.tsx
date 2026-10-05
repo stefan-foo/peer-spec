@@ -24,7 +24,7 @@ import {
   ToolbarSpacer,
   ToolbarTitle,
 } from "./index";
-import { ChevronDownIcon, XmarkIcon } from "./icons";
+import { Icon } from "./icons/Icon";
 
 import "./Gallery.css";
 
@@ -102,7 +102,7 @@ export function Gallery(): ReactElement {
             value={appearance}
             onChange={setAppearance}
           />
-          <IconButton label="Hide outline" icon={<ChevronDownIcon />} variant="borderless" />
+          <IconButton label="Hide outline" icon={<Icon name="outline" />} variant="borderless" />
         </ToolbarGroup>
       </Toolbar>
 
@@ -133,7 +133,12 @@ export function Gallery(): ReactElement {
                 <div className="gallery-sidebar">
                   <div className="gallery-sidebar-header">
                     <span>Projects</span>
-                    <IconButton label="Close notice" icon={<XmarkIcon />} variant="borderless" size="small" />
+                    <IconButton
+                      label="Close notice"
+                      icon={<Icon name="close" size={12} />}
+                      variant="borderless"
+                      size="small"
+                    />
                   </div>
                   <SelectableList
                     label="Specifications"
