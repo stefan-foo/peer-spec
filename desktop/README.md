@@ -29,13 +29,18 @@ The React and TypeScript interface of the Tauri desktop app (SPEC-008). The Taur
 Run from `desktop/`. Install with `npm ci --ignore-scripts`; new dependencies follow
 `supply-chain/approvals.toml` and must pass `python scripts/dependency-gate.py npm desktop/package-lock.json`.
 
-| Command             | Purpose                                                                |
-| ------------------- | ---------------------------------------------------------------------- |
-| `npm run typecheck` | Strict TypeScript check                                                |
-| `npm run lint`      | ESLint and Prettier check                                              |
-| `npm test`          | Vitest                                                                 |
-| `npm run build`     | Type check, then build `dist/` for the host to package                 |
-| `npm run dev`       | Development server on `127.0.0.1:5173`, used by debug host builds only |
+| Command             | Purpose                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------- |
+| `npm run typecheck` | Strict TypeScript check                                                                     |
+| `npm run lint`      | ESLint and Prettier check                                                                   |
+| `npm test`          | Vitest                                                                                      |
+| `npm run build`     | Type check, then build `dist/` for the host to package                                      |
+| `npm run dev`       | Development server on `127.0.0.1:5173`, used by host builds without `tauri/custom-protocol` |
+
+Tauri decides development mode by the `tauri/custom-protocol` feature, not by the Cargo profile.
+Build the host with `--features tauri/custom-protocol` after `npm run build` to load the packaged
+`dist/`; a build without it loads the development server, and `build.rs` refuses such a build in the
+release profile. CEF keeps its profile under `<data directory>/webview/cef`.
 
 The Tauri CLI finds the host through `TAURI_APP_PATH`, for example
 `TAURI_APP_PATH=../crates/peer-spec-desktop npm run tauri -- build` from `desktop/`. On Windows and
