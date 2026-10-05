@@ -18,4 +18,7 @@ pub const COMMANDS: &[&str] = &[
     "cancel_operation",
     "latest_change_sequence",
     "follow_changes",
+    "retry_open",
+    "start_fresh",
+    "quit_application",
 ];

@@ -35,6 +35,7 @@ specta-typescript = "=0.0.12"
 # Tauri 3 is alpha (D29): pinned exactly, upgraded deliberately.
 tauri = "=3.0.0-alpha.4"
 tauri-build = "=3.0.0-alpha.3"
+tauri-plugin-single-instance = "=3.0.0-alpha.2"
 tauri-runtime-cef = "=3.0.0-alpha.5"
 tauri-runtime-wry = { version = "=3.0.0-alpha.4", default-features = false }
 unicode-casefold = "=0.2.0"

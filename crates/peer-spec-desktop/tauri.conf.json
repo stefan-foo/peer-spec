@@ -40,6 +40,7 @@
       "capabilities": [
         "application",
         "window-chrome-windows",
+        "app-commands",
         "window-chrome-macos"
       ]
     }

@@ -28,13 +28,14 @@ pub(crate) mod folders;
 pub(crate) mod operations;
 pub(crate) mod preferences;
 pub(crate) mod projects;
+pub(crate) mod startup;
 
 // `COMMANDS`, the list of every application command, shared with `build.rs`.
 include!("names.rs");
 
 /// The open workbench, shared so a lane job can own it, or the failure that refused it at launch.
 fn workbench(launched: &LaunchedWorkbench) -> Result<Arc<Workbench>, WorkbenchFailure> {
-    launched.workbench().cloned()
+    launched.workbench()
 }
 
 fn failure(error: WorkbenchError) -> WorkbenchFailure {

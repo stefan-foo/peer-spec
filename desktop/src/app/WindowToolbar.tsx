@@ -4,17 +4,17 @@ import { Icon, IconButton, MenuButton, SegmentedControl } from "../components";
 import type { SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
 import { type AppearancePreference, appearanceOptions } from "../theme/appearance";
-import { currentPlatform, shortcutLabel } from "../theme/platform";
+import { commandShortcutLabel, runAppCommand } from "./appCommands";
 import { Breadcrumb } from "./Breadcrumb";
 import { WindowControls } from "./WindowControls";
 import type { WindowChrome } from "./windowChrome";
 
 import "./WindowToolbar.css";
 
-const sidebarShortcut = shortcutLabel({ key: "s", alt: true }, currentPlatform);
+const sidebarShortcut = commandShortcutLabel("toggle_sidebar");
 
 /** Marks a title-bar area that drags the window, where the interface draws the title bar. */
-function dragRegion(chrome: WindowChrome): { "data-tauri-drag-region"?: "deep" } {
+export function dragRegion(chrome: WindowChrome): { "data-tauri-drag-region"?: "deep" } {
   // "deep": the whole subtree drags, except buttons and other controls (Tauri's drag script).
   return chrome === "system" ? {} : { "data-tauri-drag-region": "deep" };
 }
@@ -146,14 +146,29 @@ export function WindowToolbar({
             size="regular"
             open={moreOpen}
             onOpenChange={setMoreOpen}
-            actions={appearanceOptions.map((option) => ({
-              label: option.label,
-              group: "Appearance",
-              checked: appearance === option.value,
-              onSelect: () => {
-                onAppearanceChange(option.value);
+            actions={[
+              {
+                label: sidebarVisible ? "Hide sidebar" : "Show sidebar",
+                shortcut: sidebarShortcut,
+                onSelect: onToggleSidebar,
               },
-            }))}
+              {
+                label: "Search projects and specifications",
+                shortcut: commandShortcutLabel("search_projects"),
+                onSelect: () => {
+                  runAppCommand("search_projects");
+                },
+              },
+              ...appearanceOptions.map((option, index) => ({
+                label: option.label,
+                group: "Appearance",
+                separated: index === 0,
+                checked: appearance === option.value,
+                onSelect: () => {
+                  onAppearanceChange(option.value);
+                },
+              })),
+            ]}
           />
         </div>
       </div>
