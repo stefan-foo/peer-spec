@@ -8,7 +8,7 @@
   flex: 0 0 auto;
 }
 
-/* Fixed and placed by useAnchoredOverlay, so clipping containers (dialogs, panes) cannot cut it. */
+/* Fixed and placed by useAnchoredOverlay, so clipping containers (dialogs, panes) cannot cut it. A submenu is a sibling panel of the menu in the DOM, not a child: the menu's backdrop filter would otherwise be the containing block of its fixed position. */
 .ps-menu {
   position: fixed;
   top: 0;
@@ -48,7 +48,8 @@
 }
 
 .ps-menu-item:hover:not(:disabled),
-.ps-menu-item:focus-visible {
+.ps-menu-item:focus-visible,
+.ps-menu-item[aria-expanded="true"] {
   color: var(--color-accent-text);
   background: var(--color-accent);
   outline: none;
@@ -68,6 +69,8 @@
 .ps-menu-label {
   flex: 1 1 auto;
   min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -78,16 +81,20 @@
   color: var(--color-text-secondary);
 }
 
-.ps-menu-item:hover:not(:disabled) .ps-menu-shortcut,
-.ps-menu-item:focus-visible .ps-menu-shortcut {
-  color: inherit;
+/* The chevron of an entry that opens a submenu, in the place of a shortcut. */
+.ps-menu-submenu-indicator {
+  display: inline-flex;
+  flex: 0 0 auto;
+  margin-left: var(--space-6);
+  color: var(--color-text-secondary);
 }
 
-.ps-menu-heading {
-  padding: var(--space-1) var(--space-3-5) var(--space-1) 21px;
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text-secondary);
+.ps-menu-item:hover:not(:disabled) .ps-menu-shortcut,
+.ps-menu-item:focus-visible .ps-menu-shortcut,
+.ps-menu-item:hover:not(:disabled) .ps-menu-submenu-indicator,
+.ps-menu-item:focus-visible .ps-menu-submenu-indicator,
+.ps-menu-item[aria-expanded="true"] .ps-menu-submenu-indicator {
+  color: inherit;
 }
 
 .ps-menu-separated {
@@ -112,7 +119,8 @@
   }
 
   .ps-menu-item:hover:not(:disabled),
-  .ps-menu-item:focus-visible {
+  .ps-menu-item:focus-visible,
+  .ps-menu-item[aria-expanded="true"] {
     color: HighlightText;
     background: Highlight;
   }

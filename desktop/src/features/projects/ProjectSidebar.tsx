@@ -3,7 +3,15 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { commandShortcutLabel, useAppCommand } from "../../app/appCommands";
 import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
-import { Button, Icon, IconButton, InlineNotice, type MenuAction, MenuButton } from "../../components";
+import {
+  Button,
+  Icon,
+  IconButton,
+  InlineNotice,
+  type MenuAction,
+  MenuButton,
+  type MenuItemAction,
+} from "../../components";
 import type { AddProjectResult, DocumentEntry, ProjectRow, SpecificationRow } from "../../generated/bindings";
 import { documentInventory } from "../../ipc/documents";
 import { describeFailure, failureCode } from "../../ipc/host";
@@ -54,6 +62,9 @@ export type SelectedEntry =
 const addProjectShortcut = commandShortcutLabel("add_project");
 const searchShortcut = commandShortcutLabel("search_projects");
 const refreshShortcut = commandShortcutLabel("refresh_project");
+const addSpecificationShortcut = commandShortcutLabel("add_specification");
+const renameShortcut = commandShortcutLabel("rename_project");
+const closeShortcut = commandShortcutLabel("close_project");
 
 interface ProjectSidebarProps {
   selection: CatalogSelection | null;
@@ -92,8 +103,9 @@ function toggled(set: ReadonlySet<string>, id: string, member: boolean): Readonl
  * and the project tree with each row's actions. Ordering, search, archive membership and every
  * rule come from the core.
  *
- * Shortcuts: Ctrl+Shift+O adds a project, Ctrl+Alt+F searches, Ctrl+R refreshes the selected
- * project (Cmd on macOS).
+ * Shortcuts: Ctrl+Shift+O adds a project, Ctrl+N adds a specification, Ctrl+Alt+F searches, Ctrl+R
+ * refreshes the selected project, Ctrl+Shift+R renames it and Ctrl+Shift+Delete closes it (Cmd on
+ * macOS).
  */
 export function ProjectSidebar({
   selection,
@@ -120,6 +132,15 @@ export function ProjectSidebar({
   // listed again whenever the catalog is stale: a scan after a change on disk (`CatalogChanged`),
   // missed notices (`Resync`) or a manual refresh. The previous listing stays while it reloads.
   const activeSpecification = activeSpecificationId(selection);
+  // A specification that becomes selected, from the tree or from a link or the title bar, is
+  // expanded to show its documents (adjusted while rendering, so no frame shows it collapsed).
+  const [expandedFor, setExpandedFor] = useState<string | null>(null);
+  if (activeSpecification !== expandedFor) {
+    setExpandedFor(activeSpecification);
+    if (activeSpecification !== null) {
+      setExpanded((current) => toggled(current, `specification:${activeSpecification}`, true));
+    }
+  }
   const [listing, setListing] = useState<DocumentListing | null>(null);
   const [documentReloads, setDocumentReloads] = useState(0);
   useEffect(
@@ -328,6 +349,15 @@ export function ProjectSidebar({
       },
     },
     {
+      label: "Git branches and worktrees…",
+      // A folder outside Git has nothing to browse (the footer is absent for it too).
+      disabled: busy || repositories.entries.get(project.id)?.snapshot === null,
+      onSelect: () => {
+        repositories.refresh(project.id);
+        setDialog({ kind: "repository", projectId: project.id });
+      },
+    },
+    {
       label: "Visible specifications…",
       disabled: busy,
       onSelect: () => {
@@ -405,55 +435,56 @@ export function ProjectSidebar({
     });
   };
 
-  const selectedProjectActions: MenuAction[] =
-    selectedProject === undefined
-      ? []
-      : [
-          {
-            label: "Rename…",
-            separated: true,
-            disabled: busyProjects.has(selectedProject.id),
-            onSelect: () => {
-              setDialog({ kind: "rename_project", project: selectedProject });
-            },
-          },
-          {
-            label: "Close project",
-            disabled: busyProjects.has(selectedProject.id),
-            onSelect: () => void close(selectedProject),
-          },
-          ...specificationSetupActions(selectedProject, busyProjects.has(selectedProject.id)),
-          trustAction(selectedProject),
-          {
-            label: "Refresh project",
-            separated: true,
-            shortcut: refreshShortcut,
-            disabled: busyProjects.has(selectedProject.id),
-            onSelect: () => void refresh(selectedProject),
-          },
-          ...moveActions(selectedProject),
-        ];
+  /** The selected project row itself; Rename and Close act on it, not on a specification's project. */
+  const selectedProjectRow =
+    selection?.kind === "project"
+      ? presentation?.projects.find((project) => project.id === selection.id)
+      : undefined;
 
+  /**
+   * Add specification…, routed as the native app routes it: the selected project (or the one of the
+   * selected specification), asking for its locations first when it has none, else the first project
+   * that has locations. Unavailable while no project has locations.
+   */
+  const canStartCreation = presentation?.projects.some((project) => project.roots.length > 0) === true;
+  const startCreation = useCallback(() => {
+    const target = selectedProject ?? presentation?.projects.find((project) => project.roots.length > 0);
+    if (!canStartCreation || target === undefined) {
+      return;
+    }
+    setDialog(
+      target.roots.length === 0
+        ? { kind: "locations", project: target }
+        : { kind: "new_specification", projectId: target.id },
+    );
+  }, [canStartCreation, presentation, selectedProject]);
+
+  const sortSubmenu = <Sort extends string>(
+    options: readonly { sort: Sort; label: string }[],
+    current: Sort | undefined,
+    save: (sort: Sort) => Promise<void>,
+  ): MenuItemAction[] =>
+    options.map((option) => ({
+      label: option.label,
+      checked: current === option.sort,
+      disabled: catalog.preferences === null,
+      onSelect: () => {
+        saveOrder(() => save(option.sort));
+      },
+    }));
+
+  /** The Projects menu in the native order and grouping (`WorkbenchView.swift`, `CatalogSortMenus.swift`). */
   const projectsMenu: MenuAction[] = [
-    ...projectSortOptions.map((option) => ({
-      label: option.label,
-      group: "Sort projects",
-      checked: sort?.projects === option.sort,
+    {
+      label: "Sort projects",
       disabled: catalog.preferences === null,
-      onSelect: () => {
-        saveOrder(() => catalog.saveProjectSort(option.sort));
-      },
-    })),
-    ...specificationSortOptions.map((option, index) => ({
-      label: option.label,
-      group: "Sort specifications",
-      separated: index === 0,
-      checked: sort?.specifications === option.sort,
+      submenu: sortSubmenu(projectSortOptions, sort?.projects, catalog.saveProjectSort),
+    },
+    {
+      label: "Sort specifications",
       disabled: catalog.preferences === null,
-      onSelect: () => {
-        saveOrder(() => catalog.saveSpecificationSort(option.sort));
-      },
-    })),
+      submenu: sortSubmenu(specificationSortOptions, sort?.specifications, catalog.saveSpecificationSort),
+    },
     {
       label: "Specification archive…",
       separated: true,
@@ -462,7 +493,43 @@ export function ProjectSidebar({
         setDialog({ kind: "archive" });
       },
     },
-    ...selectedProjectActions,
+    {
+      label: "Add specification…",
+      separated: true,
+      shortcut: addSpecificationShortcut,
+      disabled: !canStartCreation,
+      onSelect: startCreation,
+    },
+    ...(selectedProjectRow === undefined
+      ? []
+      : [
+          {
+            label: "Rename…",
+            separated: true,
+            shortcut: renameShortcut,
+            disabled: busyProjects.has(selectedProjectRow.id),
+            onSelect: () => {
+              setDialog({ kind: "rename_project", project: selectedProjectRow });
+            },
+          },
+          {
+            label: "Close project",
+            shortcut: closeShortcut,
+            disabled: busyProjects.has(selectedProjectRow.id),
+            onSelect: () => void close(selectedProjectRow),
+          },
+        ]),
+    ...(selectedProject === undefined
+      ? []
+      : [
+          {
+            label: "Refresh project",
+            separated: true,
+            shortcut: refreshShortcut,
+            disabled: busyProjects.has(selectedProject.id),
+            onSelect: () => void refresh(selectedProject),
+          },
+        ]),
   ];
 
   const showSearch = useCallback(() => {
@@ -490,6 +557,21 @@ export function ProjectSidebar({
   useAppCommand("refresh_project", () => {
     if (ready && selectedProject !== undefined) {
       void refresh(selectedProject);
+    }
+  });
+  useAppCommand("add_specification", () => {
+    if (ready) {
+      startCreation();
+    }
+  });
+  useAppCommand("rename_project", () => {
+    if (ready && selectedProjectRow !== undefined && !busyProjects.has(selectedProjectRow.id)) {
+      setDialog({ kind: "rename_project", project: selectedProjectRow });
+    }
+  });
+  useAppCommand("close_project", () => {
+    if (ready && selectedProjectRow !== undefined && !busyProjects.has(selectedProjectRow.id)) {
+      void close(selectedProjectRow);
     }
   });
 
@@ -590,6 +672,14 @@ export function ProjectSidebar({
             return;
           }
           setExpanded((current) => toggled(current, node.id, isNowExpanded));
+          // Expanding a specification selects it, so its documents are listed (native outline).
+          if (
+            node.row.kind === "specification" &&
+            isNowExpanded &&
+            activeSpecification !== node.row.specification.id
+          ) {
+            onSelectionChange({ kind: "specification", id: node.row.specification.id });
+          }
         }}
         onShowAll={(projectId, all) => {
           setExpandedLists((current) => toggled(current, projectId, all));
