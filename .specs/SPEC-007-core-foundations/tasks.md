@@ -371,7 +371,7 @@
 
 ### T6.1 Renderer relocation and host bridge
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: move `macOS/PeerSpecApp/Features/Reader/Resources/Renderer/` to `renderer/`; `build-app.sh` copies it; Rust emits `data-ps-asset`, `data-ps-doc`, `data-ps-citation`; `window.peerSpecHost.post(name, payload)` replaces direct `webkit.messageHandlers`; native shim maps to `peerspec-asset://`; AGENTS.md repository map updated.
 - Traceability: REQ-071.1, 071.2, 071.5; SCN-211; design §7.
@@ -380,7 +380,7 @@
 
 ### T6.2 Generated renderer protocol
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: `renderer/protocol.json` generated from Rust constants and checked in; a core test fails on drift; renderer and Swift read limits from it; rejected messages produce a diagnostic.
 - Traceability: REQ-071.3; SCN-211.

@@ -5,7 +5,9 @@
   const dirty = new Set();
   let generation = "";
   let frame = null;
-  const maximumScale = 8;
+  // Limits come from protocol.json, supplied as window.peerSpecProtocol (see host-bridge.js).
+  const { maximumDiagramScale: maximumScale, minimumDiagramScale: minimumScale,
+    maximumDiagramViewports } = window.peerSpecProtocol.limits;
 
   function schedule(viewport) {
     if (viewport) dirty.add(viewport);
@@ -32,7 +34,7 @@
         height: rect.height, scale: entry.scale });
     }
     window.peerSpecPostToHost("diagramViewports", { generation, viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight, diagrams: visible.concat(offscreen).slice(0, 128) });
+      viewportHeight: window.innerHeight, diagrams: visible.concat(offscreen).slice(0, maximumDiagramViewports) });
   }
 
   function boundedOffset(offset, available, content) {
@@ -96,7 +98,7 @@
     }
 
     zoom(factor, anchorX, anchorY) {
-      const next = Math.min(maximumScale, Math.max(1, this.scale * factor));
+      const next = Math.min(maximumScale, Math.max(minimumScale, this.scale * factor));
       const ratio = next / this.scale;
       const x = this.width * anchorX;
       const y = this.height * anchorY;

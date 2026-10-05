@@ -116,6 +116,10 @@ test -f "$repo_root/renderer/hosts/webkit.js" || {
   printf 'Native renderer host resource is missing: renderer/hosts/webkit.js\n' >&2
   exit 2
 }
+test -f "$repo_root/renderer/protocol.json" || {
+  printf 'Renderer protocol is missing: renderer/protocol.json (regenerate with PEER_SPEC_UPDATE_RENDERER_PROTOCOL=1 ./scripts/test-core.sh -p peer-spec-core renderer_protocol)\n' >&2
+  exit 2
+}
 
 swift_args=(
   build
