@@ -171,6 +171,13 @@ export type ChosenFolder = {
 	name: string | null,
 };
 
+/**  A creation preview names every new directory before the explicit create command. */
+export type CreationPlan = {
+	plan_id: string,
+	destination: string,
+	parents_to_create: string[],
+};
+
 /**
  *  The process recorded beside a data directory's lock. It is informational only: the lock, not
  *  this record, decides ownership, so a record may be stale or absent while another process holds it.
@@ -327,6 +334,15 @@ export type ProjectSort =
 "LastActivity" | 
 /**  The saved manual order; projects missing from it follow in catalog order. */
 "Manual";
+
+/**
+ *  An explicit subset for one registered project; no record means all discovered specifications.
+ *  An empty subset intentionally shows no specifications. Missing selected paths stay retained.
+ */
+export type ProjectSpecificationSelection = {
+	project_id: string,
+	relative_paths: string[],
+};
 
 /**
  *  A checked current-file destination and how an interface may open it. A citation is a locator,

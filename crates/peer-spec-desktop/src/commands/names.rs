@@ -31,4 +31,12 @@ pub const COMMANDS: &[&str] = &[
     "repository_snapshot",
     "repository_branch_preview",
     "open_reference",
+    "moved_manual_order",
+    "complete_project_location",
+    "set_project_roots",
+    "preview_creation",
+    "create_specification",
+    "repair_specification",
+    "project_specification_selections",
+    "save_project_specification_selection",
 ];

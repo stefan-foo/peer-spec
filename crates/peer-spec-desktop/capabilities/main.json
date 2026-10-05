@@ -30,6 +30,14 @@
     "allow-clear-temporary-storage",
     "allow-repository-snapshot",
     "allow-repository-branch-preview",
-    "allow-open-reference"
+    "allow-open-reference",
+    "allow-moved-manual-order",
+    "allow-complete-project-location",
+    "allow-set-project-roots",
+    "allow-preview-creation",
+    "allow-create-specification",
+    "allow-repair-specification",
+    "allow-project-specification-selections",
+    "allow-save-project-specification-selection"
   ]
 }

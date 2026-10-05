@@ -223,6 +223,31 @@
   outline: none;
 }
 
+/* Reordering projects: the dragged row dims and a line marks the gap where it will land. */
+.catalog-tree {
+  position: relative;
+}
+
+.catalog-tree[data-dragging="true"],
+.catalog-tree[data-dragging="true"] .tree-row {
+  cursor: grabbing;
+}
+
+.tree-row[data-dragging="true"] {
+  opacity: 0.5;
+}
+
+.tree-insertion-line {
+  position: absolute;
+  right: var(--space-3);
+  left: var(--space-3);
+  height: 2px;
+  margin-top: -1px;
+  background: var(--color-accent);
+  border-radius: 1px;
+  pointer-events: none;
+}
+
 .catalog-tree [role="treeitem"]:focus-visible > .tree-row {
   outline: var(--size-focus-ring) solid var(--color-focus-ring);
   outline-offset: -2px;
@@ -468,6 +493,164 @@
 .dialog-note {
   margin: 0;
   color: var(--color-text-secondary);
+}
+
+/* Dialog subtitle: the project's name with its info popover. */
+.dialog-subtitle {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin-top: calc(-1 * var(--space-2));
+  color: var(--color-text-secondary);
+}
+
+.dialog-subtitle-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Specification locations: one field per row with its remove button; Tab choices open below. */
+.location-list {
+  max-height: 240px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.location-row {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-1) 0;
+}
+
+.location-empty {
+  padding: var(--space-2) 0;
+  color: var(--color-text-secondary);
+}
+
+.location-field {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.location-field input {
+  flex: 1;
+  min-width: 0;
+  height: var(--size-control-height);
+  padding: 0 var(--space-2-5);
+  font: inherit;
+  font-size: var(--font-size-body);
+  color: inherit;
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+}
+
+.location-field input:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.location-choices {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  max-height: 160px;
+  margin: 2px 0 0;
+  padding: var(--space-1);
+  overflow: auto;
+  list-style: none;
+  background: var(--color-window);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-medium);
+  box-shadow: var(--shadow-control);
+}
+
+.location-choices li {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-small);
+}
+
+.location-choices li[data-highlighted="true"] {
+  color: var(--color-accent-text);
+  background: var(--color-accent);
+}
+
+/* Add specification: the core's destination plan. */
+.destination-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+}
+
+.destination-hint {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.destination-heading {
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+}
+
+.destination-path {
+  font-size: var(--font-size-caption);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.destination-parents {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.destination-parents li {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  color: var(--color-text-secondary);
+}
+
+/* Visible specifications: checkbox rows. */
+.dialog-check {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+}
+
+.visibility-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 240px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.visibility-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .archive-list {

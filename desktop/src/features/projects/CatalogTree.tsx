@@ -3,6 +3,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent,
   type ReactNode,
   useMemo,
   useRef,
@@ -11,6 +12,7 @@ import {
 
 import { Icon, type IconName, type MenuAction, MenuButton } from "../../components";
 import type { DocumentKind, ProjectRow, SpecificationRow } from "../../generated/bindings";
+import { type ProjectBounds, changesOrder, dropGap, gapPosition } from "./projectReorder";
 import { type CatalogSelection, type TreeNode, visibleRows } from "./treeModel";
 
 interface CatalogTreeProps {
@@ -28,7 +30,23 @@ interface CatalogTreeProps {
   busyProjects: ReadonlySet<string>;
   /** A project's repository badge (where its checkout is), or nothing. */
   projectBadge?: (project: ProjectRow) => ReactNode;
+  /**
+   * Drops a dragged project into the insertion gap `gap` (0 to the number of projects). Present
+   * only while projects can be reordered (manual order, no search); then project rows drag.
+   */
+  onMoveProject?: (projectId: string, gap: number) => void;
 }
+
+/** A project being dragged and where it would land. */
+interface ProjectDrag {
+  projectId: string;
+  gap: number;
+  /** Where the insertion line sits, from the top of the tree. */
+  lineTop: number;
+}
+
+/** Pointer travel before a press on a project row becomes a drag, so a click still selects. */
+const DRAG_THRESHOLD_PX = 4;
 
 function selectionOf(node: TreeNode): CatalogSelection | null {
   switch (node.row.kind) {
@@ -98,11 +116,101 @@ export function CatalogTree({
   specificationActions,
   busyProjects,
   projectBadge,
+  onMoveProject,
 }: CatalogTreeProps) {
   const rows = useMemo(() => visibleRows(nodes, isExpanded), [nodes, isExpanded]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [drag, setDrag] = useState<ProjectDrag | null>(null);
   const rowRefs = useRef(new Map<string, HTMLElement>());
+  const treeRef = useRef<HTMLUListElement>(null);
+  // A drag ends with a click on the row it started on; that click must not select.
+  const dragEnded = useRef(false);
+
+  const projectIds = useMemo(
+    () => nodes.flatMap((node) => (node.row.kind === "project" ? [node.row.project.id] : [])),
+    [nodes],
+  );
+
+  /** Starts a drag of `projectId` once the pointer moves; a press that stays put is a click. */
+  const startDrag = (event: PointerEvent, projectId: string) => {
+    const tree = treeRef.current;
+    const sourceIndex = projectIds.indexOf(projectId);
+    const onControl = event.target instanceof Element && event.target.closest("button") !== null;
+    if (onMoveProject === undefined || tree === null || event.button !== 0 || sourceIndex < 0 || onControl) {
+      return;
+    }
+    const startY = event.clientY;
+    let current: ProjectDrag | null = null;
+
+    const measure = (): ProjectBounds[] => {
+      const treeTop = tree.getBoundingClientRect().top;
+      return projectIds.flatMap((id) => {
+        const item = rowRefs.current.get(`project:${id}`);
+        const header = item?.firstElementChild;
+        if (item === undefined || header === null || header === undefined) {
+          return [];
+        }
+        const bounds = item.getBoundingClientRect();
+        return [
+          {
+            top: bounds.top - treeTop,
+            headerBottom: header.getBoundingClientRect().bottom - treeTop,
+            bottom: bounds.bottom - treeTop,
+          },
+        ];
+      });
+    };
+    const move = (moved: globalThis.PointerEvent) => {
+      if (current === null && Math.abs(moved.clientY - startY) < DRAG_THRESHOLD_PX) {
+        return;
+      }
+      const bounds = measure();
+      const gap = dropGap(bounds, moved.clientY - tree.getBoundingClientRect().top);
+      current = { projectId, gap, lineTop: gapPosition(bounds, gap) };
+      setDrag(current);
+    };
+    const listeners = new AbortController();
+    const finish = (commit: boolean) => {
+      listeners.abort();
+      if (current !== null) {
+        dragEnded.current = true;
+        setTimeout(() => {
+          dragEnded.current = false;
+        }, 0);
+        if (commit && changesOrder(sourceIndex, current.gap)) {
+          onMoveProject(projectId, current.gap);
+        }
+      }
+      setDrag(null);
+    };
+    const { signal } = listeners;
+    window.addEventListener("pointermove", move, { signal });
+    window.addEventListener(
+      "pointerup",
+      () => {
+        finish(true);
+      },
+      { signal },
+    );
+    window.addEventListener(
+      "pointercancel",
+      () => {
+        finish(false);
+      },
+      { signal },
+    );
+    window.addEventListener(
+      "keydown",
+      (pressed) => {
+        if (pressed.key === "Escape") {
+          pressed.stopPropagation();
+          finish(false);
+        }
+      },
+      { signal, capture: true },
+    );
+  };
 
   // The tab stop: the focused row while it is visible, else the selected row, else the first.
   const tabStop =
@@ -261,6 +369,9 @@ export function CatalogTree({
     const rowClass = (kind: string) =>
       ["tree-row", `tree-row-${kind}`, selected ? "tree-row-selected" : ""].join(" ");
     const select = () => {
+      if (dragEnded.current) {
+        return;
+      }
       focusRow(node.id);
       activate(node);
     };
@@ -280,6 +391,10 @@ export function CatalogTree({
             <div
               className={rowClass("project")}
               title={project.path}
+              data-dragging={drag?.projectId === project.id}
+              onPointerDown={(event) => {
+                startDrag(event, project.id);
+              }}
               onClick={select}
               onDoubleClick={() => {
                 onExpandedChange(node, !expanded);
@@ -391,9 +506,11 @@ export function CatalogTree({
 
   return (
     <ul
+      ref={treeRef}
       className="catalog-tree"
       role="tree"
       aria-label="Projects and specifications"
+      data-dragging={drag !== null}
       onKeyDown={onKeyDown}
       onContextMenu={(event) => {
         // The browser's own context menu has nothing for these rows.
@@ -401,6 +518,9 @@ export function CatalogTree({
       }}
     >
       {nodes.map((node) => renderNode(node, 1))}
+      {drag !== null && (
+        <li role="presentation" className="tree-insertion-line" style={{ top: drag.lineTop }} />
+      )}
     </ul>
   );
 }
