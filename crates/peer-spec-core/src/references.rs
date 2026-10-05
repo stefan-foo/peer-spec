@@ -7,10 +7,12 @@ use std::path::{Component, Path, PathBuf};
 
 /// A checked current-file destination and how an interface may open it. A citation is a locator,
 /// not proof of an agent's claim. The core never launches anything; interfaces open
-/// `OpenInEditor` through an editor URL scheme or a shell-free executable and only reveal
+/// `OpenInEditor` through an editor URL scheme, a shell-free executable or the system default
+/// application (types whose default action runs code are `RevealOnly`), and only reveal
 /// `RevealOnly` in the platform file manager (SPEC-008 §7.4, DR-25).
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ReferenceTarget {
     /// A text document of an opened specification, shown in the reader at the cited line.
     Specification {
@@ -26,10 +28,25 @@ pub enum ReferenceTarget {
     RevealOnly { path: String },
 }
 
-/// Executable and launcher types that are reveal-only on every OS, compared case-insensitively.
+/// Executable, script, installer and launcher types that are reveal-only on every OS, compared
+/// case-insensitively. Interfaces open `OpenInEditor` with the system default application, and the
+/// default action of these types runs them on at least one OS (Windows `ShellExecute` runs
+/// scripts, installers, registry and shell-command files; macOS and Linux launch bundles, desktop
+/// entries and executables), so opening one would execute code. It is the single list; an
+/// interface adds no list of its own.
 const REVEAL_ONLY_EXTENSIONS: &[&str] = &[
-    "command", "terminal", "app", "fileloc", "webloc", "bat", "cmd", "ps1", "vbs", "js", "hta",
-    "url", "lnk", "exe", "msi", "sh", "desktop", "appimage",
+    // macOS launchers and bundles.
+    "command", "terminal", "app", "fileloc", "webloc",
+    // Windows executables, installers and launchers.
+    "exe", "com", "scr", "pif", "cpl", "msc", "msi", "msp", "mst", "lnk", "url", "appref-ms",
+    "application", "appx", "msix", "appinstaller", "gadget", "inf", "reg", "settingcontent-ms",
+    "library-ms", "search-ms", "scf", "diagcab", "xll", "hta", "jar",
+    // Windows Script Host and PowerShell.
+    "bat", "cmd", "vbs", "vbe", "js", "jse", "wsf", "wsh", "ps1", "psm1", "psd1",
+    // Interpreted scripts that an installed runtime may register to run.
+    "py", "pyw", "pyz", "pl", "rb", "php",
+    // Unix executables, shell scripts and launchers.
+    "sh", "bash", "zsh", "csh", "ksh", "fish", "run", "elf", "desktop", "appimage",
 ];
 
 /// Whether `path` names an executable or launcher type. Trailing dots and spaces are ignored

@@ -30,4 +30,5 @@ pub const COMMANDS: &[&str] = &[
     "clear_temporary_storage",
     "repository_snapshot",
     "repository_branch_preview",
+    "open_reference",
 ];

@@ -28,6 +28,7 @@ specta.workspace = true
 # Tauri's Isolation pattern (D24): the isolation frame encrypts every IPC message of the main
 # window with a per-launch key, so no other frame can forge one (design §7.1).
 tauri = { workspace = true, features = ["isolation"] }
+tauri-plugin-opener.workspace = true
 tauri-plugin-single-instance.workspace = true
 
 [dev-dependencies]

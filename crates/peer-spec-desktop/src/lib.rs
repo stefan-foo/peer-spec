@@ -107,6 +107,7 @@ pub fn run() {
             commands::storage::clear_temporary_storage,
             commands::repositories::repository_snapshot,
             commands::repositories::repository_branch_preview,
+            commands::references::open_reference,
         ])
         .register_uri_scheme_protocol(content::RENDERER_SCHEME, content::serve_renderer)
         .register_asynchronous_uri_scheme_protocol(content::ASSET_SCHEME, content::serve_asset)
