@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/peer-spec-core",
+    "crates/peer-spec-desktop",
     "crates/peer-spec-ffi",
 ]
 resolver = "2"
@@ -12,6 +13,9 @@ publish = false
 rust-version = "1.98.0"
 
 [workspace.dependencies]
+# CEF binding used by tauri-runtime-cef; the CEF binary distribution it builds against is pinned in
+# tools/cef-fetch/cef-archives.json (CEF 152.0.6, the build metadata of 152.3.0+152.0.6).
+cef-dll-sys = { version = "=152.3.0", default-features = false }
 libc = "=0.2.189"
 pulldown-cmark = "=0.13.4"
 rusqlite = { version = "=0.40.2", features = ["bundled"] }
@@ -19,6 +23,11 @@ serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.151"
 sha2 = "=0.11.0"
 similar = { version = "=3.2.0", default-features = false, features = ["std", "text"] }
+# Tauri 3 is alpha (D29): pinned exactly, upgraded deliberately.
+tauri = "=3.0.0-alpha.4"
+tauri-build = "=3.0.0-alpha.3"
+tauri-runtime-cef = "=3.0.0-alpha.5"
+tauri-runtime-wry = { version = "=3.0.0-alpha.4", default-features = false }
 unicode-casefold = "=0.2.0"
 unicode-normalization = "=0.1.25"
 uniffi = { version = "=0.32.1" }

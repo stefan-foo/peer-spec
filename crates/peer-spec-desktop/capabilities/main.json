@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "application",
+  "description": "Application commands for the main window and detached discussion windows only (design §7.1). The content frame (T2.4) is never named here.",
+  "windows": ["main", "discussion-*"],
+  "local": true,
+  "permissions": [
+    "core:default",
+    "allow-app-info"
+  ]
+}
