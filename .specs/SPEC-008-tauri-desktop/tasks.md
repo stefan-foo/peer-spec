@@ -1029,6 +1029,7 @@
 - Objective: presentation preferences, storage usage and cleanup, the data directory, About with versions, and disclosure of provider and web-engine network traffic.
 - Traceability: REQ-058.5, REQ-057.4.
 - Depends on: T2.7.
+- Status 2026-10-05: implemented on Windows, not yet run in the real window. In-window Settings panel (720 x 480, Appearance, Storage, About) opened by Ctrl+, / the app menu / a sidebar Settings button on Windows and Linux; the toolbar View options menu is removed. Appearance persists through the presentation preferences (read-modify-write, shared with the sidebar orders). Storage shows the data directory, usage and cancellable cleanup behind the Swift confirmation, through the thin `storage_usage` / `clear_temporary_storage` commands; `app_info` now carries the data directory. About shows versions and the provider and web-engine traffic disclosure. Not done: provider/agent sections (later increments), macOS View > Appearance menu item, native check on macOS and Linux.
 
 ### T2.12 Test harness and reading evidence
 

@@ -25,4 +25,6 @@ pub const COMMANDS: &[&str] = &[
     "read_document",
     "describe_image",
     "check_frame_message",
+    "storage_usage",
+    "clear_temporary_storage",
 ];
