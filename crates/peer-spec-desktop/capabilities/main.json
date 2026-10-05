@@ -5,6 +5,17 @@
   "windows": ["main", "discussion-*"],
   "local": true,
   "permissions": [
-    "allow-app-info"
+    "allow-app-info",
+    "allow-catalog-view",
+    "allow-presentation-preferences",
+    "allow-save-presentation-preferences",
+    "allow-add-project",
+    "allow-refresh-project",
+    "allow-rename-project",
+    "allow-remove-project",
+    "allow-choose-project-folder",
+    "allow-cancel-operation",
+    "allow-latest-change-sequence",
+    "allow-follow-changes"
   ]
 }

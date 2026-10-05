@@ -40,6 +40,7 @@ impl InlineChatDefaults {
 
 /// Saved presentation choices; absence of the file selects the initial platform defaults.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct PresentationPreferences {
     pub appearance: String,
     pub external_application_path: String,

@@ -1,0 +1,379 @@
+/*
+ * Projects sidebar, tree, menus and dialogs. Deliberately minimal and expressed through the design
+ * tokens (src/theme/tokens.css) and these class names, so the shared design reference (D36) can
+ * restyle them without touching the components.
+ */
+
+.projects-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.sidebar-header .sidebar-heading {
+  flex: 1;
+  margin: 0;
+}
+
+.sidebar-icon-button,
+.action-menu-button {
+  font: inherit;
+  color: var(--color-text-secondary);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-small);
+  min-width: 24px;
+  height: 24px;
+  padding: 0 var(--space-2);
+}
+
+.sidebar-icon-button:hover:not(:disabled),
+.action-menu-button:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+.sidebar-search {
+  font: inherit;
+  color: inherit;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-medium);
+  padding: var(--space-2) var(--space-3);
+}
+
+.sidebar-failure {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--font-size-small);
+  color: var(--color-danger);
+}
+
+.sidebar-failure span {
+  flex: 1;
+}
+
+.sidebar-failure button {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
+}
+
+/* Tree */
+
+.catalog-tree,
+.catalog-tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.catalog-tree [role="treeitem"] {
+  outline: none;
+}
+
+.catalog-tree [role="treeitem"]:focus-visible > .tree-row {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-medium);
+  cursor: default;
+  user-select: none;
+}
+
+.catalog-tree ul[role="group"] .tree-row {
+  padding-left: calc(var(--space-2) + 16px);
+}
+
+.tree-row:hover {
+  background: var(--color-surface-hover);
+}
+
+.tree-row-selected,
+.tree-row-selected:hover {
+  background: var(--color-surface-selected);
+}
+
+.tree-row-section {
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+}
+
+.tree-row-specification[data-available="false"] {
+  color: var(--color-text-secondary);
+}
+
+.tree-row-notice {
+  font-size: var(--font-size-small);
+  color: var(--color-text-secondary);
+}
+
+.tree-disclosure,
+.tree-disclosure-placeholder {
+  flex: none;
+  width: 16px;
+  font: inherit;
+  font-size: var(--font-size-small);
+  color: var(--color-text-tertiary);
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+.tree-icon {
+  flex: none;
+  font-size: var(--font-size-small);
+}
+
+.tree-label-stack {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--space-1) 0;
+}
+
+.tree-label {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-secondary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-small);
+  color: var(--color-text-secondary);
+}
+
+.tree-link {
+  color: var(--color-accent);
+}
+
+.tree-progress {
+  font-size: var(--font-size-small);
+  color: var(--color-text-tertiary);
+}
+
+/* Menus */
+
+.action-menu {
+  position: relative;
+  display: inline-flex;
+}
+
+.action-menu-list {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 10;
+  min-width: 200px;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2);
+  list-style: none;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-medium);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 18%);
+}
+
+.action-menu-list button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  font: inherit;
+  color: var(--color-text);
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-small);
+  padding: var(--space-2) var(--space-3);
+  white-space: nowrap;
+}
+
+.action-menu-list button:hover:not(:disabled),
+.action-menu-list button:focus-visible {
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+  outline: none;
+}
+
+.action-menu-list button:disabled {
+  color: var(--color-text-tertiary);
+}
+
+.action-menu-check {
+  width: 12px;
+}
+
+.action-menu-heading {
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+}
+
+.action-menu-separated {
+  border-top: 1px solid var(--color-border);
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+}
+
+/* Dialogs */
+
+.modal-dialog {
+  width: min(440px, calc(100vw - 2 * var(--space-6)));
+  padding: var(--space-6);
+  color: var(--color-text);
+  background: var(--color-background);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-large);
+}
+
+.modal-dialog::backdrop {
+  background: rgb(0 0 0 / 25%);
+}
+
+.archive-dialog {
+  width: min(680px, calc(100vw - 2 * var(--space-6)));
+}
+
+.modal-dialog-title {
+  margin: 0 0 var(--space-5);
+  font-size: var(--font-size-heading);
+  font-weight: var(--font-weight-semibold);
+}
+
+.dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.dialog-field-row {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.dialog-field input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-medium);
+  padding: var(--space-2) var(--space-3);
+}
+
+.modal-dialog button {
+  font: inherit;
+  color: inherit;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-medium);
+  padding: var(--space-2) var(--space-4);
+}
+
+.modal-dialog .dialog-default-action {
+  color: var(--color-accent-text);
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.modal-dialog button:disabled {
+  opacity: 0.5;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.dialog-status,
+.dialog-note {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.dialog-failure {
+  margin: 0;
+  color: var(--color-danger);
+}
+
+.archive-list {
+  list-style: none;
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  max-height: 50vh;
+  overflow: auto;
+}
+
+.modal-dialog .archive-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+}
+
+.modal-dialog .archive-entry:hover {
+  background: var(--color-surface-hover);
+}
+
+.archive-entry-path {
+  font-size: var(--font-size-small);
+  color: var(--color-text-secondary);
+}
+
+/* Reader placeholder for the selection */
+
+.reader-selection {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  text-align: center;
+}
+
+.reader-selection-title {
+  margin: 0;
+  font-size: var(--font-size-heading);
+  font-weight: var(--font-weight-semibold);
+}
+
+.reader-selection-detail {
+  margin: 0;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}

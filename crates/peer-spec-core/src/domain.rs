@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 /// A stable catalog view; unavailable specifications retain their local identities.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CatalogSnapshot {
     pub projects: Vec<ProjectRow>,
     pub standalone_specs: Vec<SpecificationRow>,
@@ -10,6 +11,7 @@ pub struct CatalogSnapshot {
 
 /// A registered project and its configured discovery scope.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProjectRow {
     pub id: String,
     pub label: String,
@@ -23,6 +25,7 @@ pub struct ProjectRow {
 
 /// A catalog identity that survives temporary source unavailability.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SpecificationRow {
     pub id: String,
     pub project_id: Option<String>,
@@ -128,6 +131,7 @@ pub struct AssetData {
 /// The process recorded beside a data directory's lock. It is informational only: the lock, not
 /// this record, decides ownership, so a record may be stale or absent while another process holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DataDirectoryHolder {
     /// The interface that opened the directory, for example "Peer Spec" for the native app.
     pub interface: String,
@@ -139,6 +143,7 @@ pub struct DataDirectoryHolder {
 /// Why the core refused to open a data directory. Every refusal happens before recovery, scans,
 /// watchers or providers start, and leaves the directory's existing contents unmodified.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum StoreRefusal {
     /// Another process holds the directory's lock. `holder` is `None` when its record is unreadable.
     InUse {
@@ -429,6 +434,7 @@ impl From<serde_json::Error> for WorkbenchError {
 /// redactor for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct WorkbenchFailure {
     /// [`WorkbenchError::code`].
     pub code: String,
@@ -452,6 +458,7 @@ impl From<&WorkbenchError> for WorkbenchFailure {
 
 /// Registration returns the canonical focus identity, including when an alias reopens an existing project.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AddProjectResult {
     pub project_id: String,
     pub catalog: CatalogSnapshot,
