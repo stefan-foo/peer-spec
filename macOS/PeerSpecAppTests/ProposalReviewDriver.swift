@@ -140,7 +140,7 @@ struct ProposalReviewDriver {
                 }
                 try await waitUntil { labels(window).contains("Accept all") }
                 try snapshot(window, name: "proposal-partial")
-                guard let remaining = session.review.detail else { fatalError("Missing remaining preview") }
+                guard let remaining = session.review.presentation else { fatalError("Missing remaining preview") }
                 session.review.decide(displayed: remaining, accept: true)
                 try await waitUntil { !session.review.isDeciding }
                 guard session.review.latestProposal?.status == .accepted,
@@ -1186,7 +1186,7 @@ struct ProposalReviewDriver {
         try await Task.sleep(for: .milliseconds(150))
         try snapshot(window, name: "proposal-unopened-narrow")
         guard let proposal = session.review.latestProposal else { fatalError("Missing proposal") }
-        let preview = try await workbench.previewProposal(proposalId: proposal.proposalId)
+        let preview = try await workbench.proposalPresentation(proposalId: proposal.proposalId)
         // An external edit between display and click must surface a readable application error.
         try Data("prefix\n# Original\r\nCafé 🚀\r\n".utf8).write(to: root.appendingPathComponent("spec/README.md"))
         session.review.decide(displayed: preview, accept: true)
@@ -1194,7 +1194,7 @@ struct ProposalReviewDriver {
         guard session.review.failure?.contains("changed") == true else { fatalError("Application error is not actionable") }
         try await waitUntil { labels(window).contains { $0.contains("Decision not confirmed") } }
         try snapshot(window, name: "proposal-application-error")
-        guard let refreshed = session.review.detail, let file = refreshed.files.first,
+        guard let refreshed = session.review.presentation, let file = refreshed.detail.files.first,
               let block = file.blocks.first else { fatalError("Missing refreshed block") }
         session.review.decide(displayed: refreshed, accept: true, block: (file.relativePath, block.id))
         try await waitUntil { !session.review.isDeciding && model.documentSnapshot?.source == "prefix\n# Revised\r\nCafé 🚀\r\n" }

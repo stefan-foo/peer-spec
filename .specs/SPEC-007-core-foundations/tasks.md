@@ -5,7 +5,7 @@
 - Requirements: [requirements.md](requirements.md). Design: [design.md](design.md), approved 2026-10-05. Decisions: [ADR-001](adrs/001-core-execution-lanes-and-change-feed.md), [ADR-002](adrs/002-fresh-baseline-store.md).
 - Authorization: on 2026-10-05 the user approved the design and authorized all six increments, accepting the safest interpretations of Q1–Q5. No new external dependency is authorized.
 - Baseline commit: `main` at `d51e961` (local work merged with `origin/codex/v1` at `a8f2823`). The "moved from Swift" lists are rebased on that commit.
-- Host constraint: implementation started on a Windows host. There, only `cargo check --target aarch64-apple-darwin` can run; Rust tests, `build-app.sh`, Swift compilation and native suites need a Mac. Each task has two boxes: **Implemented** (code written, type-checked where possible) and **Verified on macOS** (its listed tests and suites passed). Only the second box means done.
+- Host constraint: implementation started on a Windows host. There, only `cargo check`, `cargo clippy` and `cargo fmt --check` (`--target aarch64-apple-darwin`) can run; Rust tests, `build-app.sh`, Swift compilation and native suites need a Mac. Each task has two boxes: **Implemented** (code written, type-checked where possible) and **Verified on macOS** (its listed tests and suites passed). Only the second box means done.
 - Budgets: REQ-050.9 numbers are targets (F5) until T2.10 measures them on macOS and the user confirms or revises them.
 
 ## Increment 1 — Baseline store and ownership
@@ -362,7 +362,7 @@
 
 ### T5.6 Native adoption of increment 5
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: Swift consumes T5.1–T5.5 and the duplicate Swift rules are removed in the same change.
 - Tests: `test-native-projects.sh`, `test-native-project-ordering.sh`, `test-native-conversations.sh`, `test-native-proposals.sh --editing-coordination-only`, `test-native-reader-rail.sh`.

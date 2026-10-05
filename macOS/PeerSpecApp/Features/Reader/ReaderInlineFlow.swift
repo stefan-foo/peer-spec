@@ -232,30 +232,32 @@ final class ReaderInlineFlow {
         var unplaced: [ReaderProposalEntry] = []
         for entry in proposals.entries {
             // Keep complete proposal passages together within the renderer's bounded 128-slot protocol.
-            if entry.placements.isEmpty {
+            if entry.passages.isEmpty {
                 unplaced.append(entry)
                 continue
             }
-            guard descriptors.count + entry.placements.count * 2 <= 120 else {
-                unplaced.append(ReaderProposalEntry(session: entry.session, detail: entry.detail,
-                    placements: [], diagnostic: "This suggestion exceeds the remaining inline display limit."))
+            guard descriptors.count + entry.passages.count * 2 <= 120 else {
+                unplaced.append(ReaderProposalEntry(session: entry.session, presentation: entry.presentation,
+                    relativePath: entry.relativePath, passages: [],
+                    diagnostic: "This suggestion exceeds the remaining inline display limit."))
                 continue
             }
-            for placement in entry.placements {
+            for passage in entry.passages {
                 let state = entry.detail.summary.status == .pending ? "pending" : "conflicted"
-                let recovery = entry.detail.summary.operationStatus == .preparing
-                    || entry.detail.summary.operationStatus == .recoveryRequired
+                // The hosted controls are created once per id, so a blocked decision (a source operation in
+                // flight or awaiting recovery) must change the id for the controls to be rebuilt.
+                let recovery = !entry.presentation.decisions.reject.isAvailable
                 let prefix = entry.detail.summary.proposalId + "-" + state
-                    + (recovery ? "-recovery" : "") + "-hunk-" + String(placement.id)
+                    + (recovery ? "-recovery" : "") + "-hunk-" + passage.blockId
                 let actionID = prefix + "-actions"
                 nativeIDs.insert(actionID)
                 install(id: actionID, content: AnyView(ReaderProposalActions(
-                    session: entry.session, review: entry.session.review, detail: entry.detail,
-                    relativePath: placement.relativePath, blockID: placement.id
+                    session: entry.session, review: entry.session.review, presentation: entry.presentation,
+                    relativePath: entry.relativePath, blockID: passage.blockId
                 )))
-                descriptors.append(["id": prefix, "spanIndex": placement.spanIndex,
-                                    "height": 0, "markup": placement.markup])
-                descriptors.append(["id": actionID, "spanIndex": placement.spanIndex,
+                descriptors.append(["id": prefix, "spanIndex": Int(passage.spanIndex),
+                                    "height": 0, "markup": passage.markup])
+                descriptors.append(["id": actionID, "spanIndex": Int(passage.spanIndex),
                                     "height": cssHeight(actionID)])
             }
         }

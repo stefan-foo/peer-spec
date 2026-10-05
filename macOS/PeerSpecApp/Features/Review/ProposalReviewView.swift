@@ -39,7 +39,8 @@ struct ProposalReviewView: View {
         VStack(alignment: .leading, spacing: 10) {
             if session.isLoading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let detail = session.detail {
+            } else if let presentation = session.presentation {
+                let detail = presentation.detail
                 HStack {
                     Label(detail.summary.status.label, systemImage: detail.summary.status.symbol).font(.headline)
                     if detail.files.count > 1 {
@@ -77,8 +78,8 @@ struct ProposalReviewView: View {
                 if let file = detail.files.first(where: { $0.relativePath == selectedPath }) {
                     if mode == .changes {
                         ScrollView {
-                            InlineProposalFile(file: file, review: session, detail: detail,
-                                canDecide: detail.summary.status == .pending || detail.summary.status == .conflicted)
+                            InlineProposalFile(file: file, review: session, presentation: presentation,
+                                showsDecisions: !presentation.isDecided)
                         }.frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                     ProposalFileContent(file: file, current: detail.currentFiles.first { $0.relativePath == selectedPath },
@@ -93,14 +94,17 @@ struct ProposalReviewView: View {
                 HStack {
                     if session.isDeciding { ProgressView().controlSize(.small) }
                     Spacer()
-                    if detail.summary.status == .pending || detail.summary.status == .conflicted {
+                    if !presentation.isDecided {
                         Button { session.decide(accept: false) } label: { Label("Reject", systemImage: "xmark") }
-                            .disabled(session.isDeciding || session.isClosing || requiresRecovery(detail.summary))
+                            .disabled(session.isDeciding || session.isClosing || !presentation.decisions.reject.isAvailable)
+                            .help(presentation.decisions.reject.help(available: "Reject this suggestion without changing source files"))
                         Button("Refresh") { session.refresh(detail.summary) }
-                            .disabled(session.isDeciding || session.isClosing || requiresRecovery(detail.summary))
+                            .disabled(session.isDeciding || session.isClosing || !presentation.decisions.refresh.isAvailable)
+                            .help(presentation.decisions.refresh.help(available: "Check current files and recalculate non-conflicting changes"))
                         Button { session.decide(accept: true) } label: { Label("Accept all", systemImage: "checkmark") }
                             .buttonStyle(.borderedProminent)
-                            .disabled(session.isDeciding || session.isClosing || detail.acceptanceDigest == nil || requiresRecovery(detail.summary))
+                            .disabled(session.isDeciding || session.isClosing || !presentation.decisions.acceptAll.isAvailable)
+                            .help(presentation.decisions.acceptAll.help(available: "Accept all remaining changes in this suggestion, across all files"))
                     }
                 }
             }
@@ -123,10 +127,6 @@ struct ProposalReviewView: View {
                 mode = .changes
             }
         }
-    }
-
-    private func requiresRecovery(_ summary: ProposalSummary) -> Bool {
-        summary.operationStatus == .preparing || summary.operationStatus == .recoveryRequired
     }
 }
 

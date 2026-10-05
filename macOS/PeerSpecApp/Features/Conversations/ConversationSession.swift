@@ -42,6 +42,9 @@ final class ConversationSession: ObservableObject, Identifiable {
     @Published var body: String { didSet { if body != oldValue { draftRefinement.draftDidChange() }; scheduleSave() } }
     @Published private(set) var messages: [Message] = []
     @Published private(set) var conversation: Conversation?
+    /// Messages beyond the version the person last read, as the core reports it for the discussion lists. The
+    /// workspace sets it from each list it reads; it is false for an unposted discussion.
+    @Published private(set) var isUnread = false
     @Published private(set) var anchor: DiscussionAnchor?
     @Published private(set) var isSaving = false
     @Published private(set) var isPosting = false
@@ -72,8 +75,9 @@ final class ConversationSession: ObservableObject, Identifiable {
     var reasoningEffort: String { currentModelSelection.reasoningEffort }
     var selectedModel: AgentModel? { agentSettings.setup?.models.first { $0.id == modelID } }
     var supportedEfforts: [String] { selectedModel?.reasoningEfforts ?? [] }
-    /// What the composer shows and validates: the discussion's own choice, else the Settings defaults. The core
-    /// applies the same precedence, and the specification's worker override, when it admits or dispatches a turn.
+    /// What the composer's pickers show: the discussion's own choice, else the Settings defaults. The core applies
+    /// the same precedence, and the specification's worker override, and validates the result when it admits or
+    /// dispatches a turn; `composerState` reports it.
     private var currentModelSelection: InlineChatDefaults {
         InlineChatDefaults(
             model: modelSelection?.model ?? agentSettings.modelID,
@@ -113,7 +117,18 @@ final class ConversationSession: ObservableObject, Identifiable {
     @Published private(set) var isRenamingConversationTitle = false
     @Published var renamedConversationTitle = ""
     @Published private(set) var pageAfter: Int64 = 0
+    /// Whether the core reports messages after the shown page; the page size is the core's.
     @Published private(set) var hasNextPage = false
+    /// The message the core currently lets a person correct, from the conversation snapshot read with the page.
+    @Published private(set) var editableMessageID: String?
+    /// The core's answer about this discussion's composer. Absent for an unposted discussion, which has no
+    /// conversation to ask about, and until the first read; the admission then decides.
+    @Published private(set) var composerState: ComposerState?
+    /// The composer choices `composerState` was read for, so a state read before a later choice was saved is
+    /// never taken for the answer to the choices now shown.
+    private var composerStateChoices: ComposerPreferences?
+    /// Why the composer answer could not be read; shown instead of silently holding Send back.
+    @Published private(set) var composerStateFailure: String?
     private var loadedMessageConversationID: String?
     private var loadedMessageVersion: Int64?
     private var loadedMessagePage: Int64?
@@ -147,6 +162,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     private var steeringRunID: String?
     private lazy var steeringRefresh = CoalescedRefresh { [weak self] in await self?.refreshSteering() }
     private lazy var conversationRefresh = CoalescedRefresh { [weak self] in await self?.reconcileConversation() }
+    private lazy var composerRefresh = CoalescedRefresh { [weak self] in await self?.refreshComposerState() }
     private var agentActionTask: Task<Void, Never>?
     private var pendingReattachment: (id: String, anchorVersion: Int64)?
     private var loadGeneration: UInt64 = 0
@@ -159,6 +175,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     /// Shared presentations keep an empty composer alive until its last editor leaves.
     func editorAppeared() {
         visibleEditorCount += 1
+        composerRefresh.request()
         editorOpened()
     }
 
@@ -193,7 +210,9 @@ final class ConversationSession: ObservableObject, Identifiable {
         self.savedComposerPreferences = draft.composerPreferences
         agentSettings.changes.observe(owner: self, ChangeHandlers(
             conversation: { [weak self] conversationID in self?.conversationNoticeArrived(conversationID) },
+            run: { [weak self] runID in self?.runNoticeArrived(runID) },
             steering: { [weak self] runID in self?.steeringNoticeArrived(runID) },
+            editing: { [weak self] specificationID in self?.editingNoticeArrived(specificationID) },
             resync: { [weak self] in self?.resynchronize() }
         ))
         Task { await editingActivity.refresh() }
@@ -229,7 +248,6 @@ final class ConversationSession: ObservableObject, Identifiable {
             let contentDigest: String
         }
         let mode: ComposerMode
-        let usesWorker: Bool
         /// The live turn this submission steers; nil starts or queues a turn instead.
         let targetRunID: String?
         /// The discussion's explicit model and effort; nil leaves the core to apply its defaults.
@@ -256,35 +274,41 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
     var selectedComment: Message? { actionableComment?.message }
     var selectableComments: [Message] {
-        var comments = messages.filter { $0.actor == "local-human" }
+        var comments = messages.filter { $0.author.isLocalHuman }
         if let selectedComment, !comments.contains(where: { $0.id == selectedComment.id }) {
             comments.append(selectedComment)
         }
         return comments.sorted { $0.ordinal < $1.ordinal }
     }
     var usesSingleWorker: Bool { editingActivity.snapshot?.effectiveMode == .singleWorker }
-    private var queuesEditingSession: Bool {
-        (frozenSubmission?.mode ?? composerMode) == .proposeChanges
-            && editingActivity.snapshot.map { $0.effectiveMode != .parallelSessions } == true
+
+    /// The core's composer answer, only while it describes the choices the composer shows now. A mode, model or
+    /// effort picked a moment ago is saved first and the state re-read; until then the answer is unknown.
+    private var currentComposerState: ComposerState? {
+        guard let composerState, composerStateChoices == composerPreferences else { return nil }
+        return composerState
     }
+    /// An Agent submission would be queued rather than started.
+    private var queuesEditingSession: Bool { currentComposerState?.nextSubmissionQueued == true }
+    /// A new editing submission is refused until the pending mode change settles; Ask stays available.
     private var blocksNewEditingSubmission: Bool {
-        editingActivity.snapshot?.modeChangePending == true
-            && editingActivity.queuedJob(conversationID: saved.conversationId) == nil
+        if case .modeChangePending = currentComposerState?.sendUnavailable { return true }
+        return false
     }
     var hasPendingMessageSubmission: Bool { frozenSubmission?.identity != nil }
-    var isWorkerSubmission: Bool {
-        frozenSubmission?.usesWorker ?? (usesSingleWorker && composerMode == .proposeChanges)
-    }
     var composerModeLabel: String { composerModeLabel(for: composerMode) }
+    /// "Submit work" names what the Agent mode does when the specification's worker takes the draft.
     func composerModeLabel(for mode: ComposerMode) -> String {
-        mode == .proposeChanges && editingActivity.snapshot?.selectedMode == .singleWorker ? "Submit work" : mode.label
+        mode == .proposeChanges && composerState?.editingAction == .submitWork ? "Submit work" : mode.label
     }
     private var composerIntent: AgentActionIntent {
         composerMode == .discuss ? .answer : .requestEdit
     }
+    /// Send is the discussion's Stop: its own turn is running and the next message steers it instead of
+    /// starting or queuing another admission.
     var hasComposerActiveRun: Bool {
         agent.hasActiveRun && !queuesEditingSession
-            && !(composerMode == .proposeChanges && editingActivity.snapshot?.selectedMode == .singleWorker)
+            && !(composerMode == .proposeChanges && composerState?.editingAction == .submitWork)
     }
 
     /// Selection is local presentation state; choosing or posting a comment never invokes Codex.
@@ -296,7 +320,7 @@ final class ConversationSession: ObservableObject, Identifiable {
 
     /// Validates the exact displayed row before freezing its action input.
     func canAct(on message: Message) -> Bool {
-        !isClosing && message.actor == "local-human"
+        !isClosing && message.author.isLocalHuman
             && messages.contains { $0.id == message.id && $0.version == message.version }
     }
 
@@ -362,14 +386,39 @@ final class ConversationSession: ObservableObject, Identifiable {
     private func conversationNoticeArrived(_ conversationID: String) {
         guard conversationID == saved.conversationId, visibleEditorCount > 0, !isClosing, !isDeleted else { return }
         conversationRefresh.request()
+        composerRefresh.request()
+    }
+
+    /// A turn of this discussion starting or ending changes which message may still be corrected and whether the
+    /// next send steers it, so both answers are read again.
+    private func runNoticeArrived(_ runID: String) {
+        guard agent.runs.contains(where: { $0.runId == runID }), visibleEditorCount > 0, !isClosing, !isDeleted else { return }
+        conversationRefresh.request()
+        composerRefresh.request()
+    }
+
+    /// The specification's editing mode, queue or options changed, which the composer's answer includes.
+    private func editingNoticeArrived(_ specificationID: String) {
+        guard specificationID == saved.specificationId, visibleEditorCount > 0, !isClosing, !isDeleted else { return }
+        composerRefresh.request()
+    }
+
+    /// Re-reads the composer answer after a change outside this session that it depends on, such as saved
+    /// provider settings or discovered models.
+    func composerInputsDidChange() {
+        guard !isClosing, !isDeleted else { return }
+        composerRefresh.request()
     }
 
     private func reconcileConversation() async {
         guard visibleEditorCount > 0, !isClosing, !isDeleted, !isPosting,
               let conversationID = saved.conversationId else { return }
         do {
-            let current = try await workbench.readConversation(conversationId: conversationID)
-            guard !isDeleted, !isPosting, let shown = conversation, shown != current else { return }
+            let snapshot = try await workbench.conversationSnapshot(conversationId: conversationID)
+            guard !isDeleted, !isPosting, let shown = conversation else { return }
+            editableMessageID = snapshot.editableMessageId
+            let current = snapshot.conversation
+            guard shown != current else { return }
             if current.messageVersion > shown.messageVersion {
                 await loadMessages(after: pageAfter)
             } else {
@@ -381,10 +430,30 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
     }
 
+    /// Reads the core's composer answer for this posted discussion: the persisted mode and choices, the
+    /// specification's editing state and the cached provider discovery. It starts no provider process. The
+    /// answer is read for the choices already saved, so `currentComposerState` can tell when it is outdated.
+    func refreshComposerState() async {
+        guard !isDeleted, !isClosing, let conversationID = saved.conversationId else { return }
+        let choices = savedComposerPreferences
+        do {
+            let state = try await workbench.composerState(conversationId: conversationID)
+            guard !isDeleted, saved.conversationId == conversationID else { return }
+            composerState = state
+            composerStateChoices = choices
+            composerStateFailure = nil
+        } catch {
+            guard !isDeleted, !WorkbenchErrorPresentation.isCancellation(error) else { return }
+            composerState = nil
+            composerStateFailure = "Send availability could not be read: \(WorkbenchErrorPresentation.describe(error))"
+        }
+    }
+
     /// Notices were missed, so the receipt and the discussion may both have changed.
     private func resynchronize() {
         steeringRefresh.request()
         conversationRefresh.request()
+        composerRefresh.request()
     }
 
     var hasActionableComment: Bool { actionableComment != nil }
@@ -395,52 +464,53 @@ final class ConversationSession: ObservableObject, Identifiable {
             && !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     var showsResumeAction: Bool {
-        composerMode != .note && actionableComment != nil && !isWorkerSubmission
-            && !(composerMode == .proposeChanges && editingActivity.snapshot?.selectedMode == .singleWorker)
+        composerMode != .note && actionableComment != nil
+            && !(composerMode == .proposeChanges && composerState?.editingAction == .submitWork)
             && body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     var canResumeAgentAction: Bool {
         guard showsResumeAction, let target = actionableComment,
               conversation?.id == target.conversationID,
               frozenSubmission == nil, steeringRequestID == nil else { return false }
-        if composerMode == .proposeChanges, blocksNewEditingSubmission {
-            return false
-        }
         // This target was read independently of the visible transcript page. Row actions
         // still require visible exact versions; paging must not disable the composer target.
-        return canBeginAgentAction && target.message.actor == "local-human"
-            && agentSettings.canAsk(selection: currentModelSelection)
+        return canBeginAgentAction && target.message.author.isLocalHuman && canSendAsAdvised
     }
     var canSubmitComposerMessage: Bool {
-        canSubmitComposerMessage(mode: frozenSubmission?.mode ?? composerMode, selection: currentModelSelection)
+        canSubmitComposerMessage(mode: frozenSubmission?.mode ?? composerMode)
     }
-    private func canSubmitComposerMessage(mode: ComposerMode, selection: InlineChatDefaults) -> Bool {
+    private func canSubmitComposerMessage(mode: ComposerMode) -> Bool {
         guard canSend else { return false }
         if frozenSubmission?.identity != nil { return !isAdmittingAgentAction && !agent.isStarting }
         if mode == .note { return true }
         if mode == .proposeChanges && editingActivity.snapshot == nil { return false }
-        if mode == .proposeChanges,
-           blocksNewEditingSubmission { return false }
         guard pendingAgentAction == nil, !isAdmittingAgentAction, !agent.isStarting,
               steeringRequestID == nil else { return false }
         if frozenSubmission?.targetRunID != nil { return true }
         if hasComposerActiveRun { return agent.activeRun?.status == .running }
-        return agentSettings.canAsk(selection: selection)
+        return canSendAsAdvised
+    }
+
+    /// Whether nothing this object does and nothing the core advises holds a send back. The admission validates
+    /// the provider choice and the editing state again, so this is advice that avoids a refused send. An unposted
+    /// discussion has no conversation to ask the core about, so only its own transient work holds it back.
+    private var canSendAsAdvised: Bool {
+        guard agentSettings.sendBlockedReason == nil else { return false }
+        guard saved.conversationId != nil else { return true }
+        return currentComposerState.map { $0.sendUnavailable?.blockingMessage == nil } ?? false
     }
 
     /// Required decisions stay visible beside a nonempty draft or an explicitly selected posted input.
     var composerSendUnavailableReason: String? {
         guard composerMode != .note, !hasComposerActiveRun, canSend || showsResumeAction,
               !isPosting, !isClosing, !hasPendingAgentAction else { return nil }
-        if composerMode == .proposeChanges {
-            guard let snapshot = editingActivity.snapshot else {
-                return editingActivity.failure ?? "Loading editing settings…"
-            }
-            if blocksNewEditingSubmission {
-                return "Switching to \(snapshot.selectedMode.label). Finish or resolve existing requests in Activity before sending edits. Ask remains available."
-            }
+        if let reason = agentSettings.sendBlockedReason { return reason }
+        if composerMode == .proposeChanges, editingActivity.snapshot == nil {
+            return editingActivity.failure ?? "Loading editing settings…"
         }
-        return agentSettings.sendUnavailableReason(selection: currentModelSelection)
+        guard saved.conversationId != nil else { return nil }
+        guard let state = currentComposerState else { return composerStateFailure }
+        return state.sendUnavailable?.blockingMessage
     }
 
     var composerSendHelp: String {
@@ -448,10 +518,10 @@ final class ConversationSession: ObservableObject, Identifiable {
         if composerMode == .proposeChanges, blocksNewEditingSubmission {
             return "New edits are paused until existing work finishes or is resolved. Ask remains available."
         }
-        if composerMode == .proposeChanges, let mode = editingActivity.snapshot?.effectiveMode, mode != .parallelSessions {
-            return editingActivity.queuedJob(conversationID: saved.conversationId) != nil
+        if composerMode == .proposeChanges, let state = currentComposerState, state.nextSubmissionQueued {
+            return state.waitingJobId != nil
                 ? "Update this queued chat without changing its position"
-                : mode == .singleWorker ? "Queue this chat for the specification's worker" : "Queue this chat for editing"
+                : state.editingAction == .submitWork ? "Queue this chat for the specification's worker" : "Queue this chat for editing"
         }
         if showsResumeAction {
             return composerMode == .discuss
@@ -463,11 +533,14 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
         return composerMode.sendHelp
     }
-    /// Returns the persisted author label without inferring authorship from message content or timing.
-    static func actorLabel(_ actor: String) -> String {
-        if actor == "local-human" { return "You" }
-        if actor.hasPrefix("codex:") { return "Codex \(actor.dropFirst("codex:".count))" }
-        return actor
+    /// Presents the core's typed author without inferring authorship from message content or timing.
+    static func actorLabel(_ author: MessageActor) -> String {
+        switch author {
+        case .localHuman:
+            "You"
+        case let .provider(provider, _):
+            provider.prefix(1).uppercased() + String(provider.dropFirst())
+        }
     }
 
     /// Presents persisted UTC message evidence in the user's locale without changing ordering authority.
@@ -526,7 +599,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     func requestDiagramRepair(error: String, model: InlineChatDefaults) -> Bool {
         guard saved.scope == .inline, saved.conversationId == nil,
               body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              agentSettings.canAsk(selection: model) else { return false }
+              agentSettings.sendBlockedReason == nil else { return false }
         title = "Fix Mermaid diagram"
         body = "Fix the anchored Mermaid diagram so it renders. Preserve its intended meaning and propose the smallest source change for review. The renderer reported this error:\n\n\(error)"
         modelSelection = model
@@ -650,6 +723,7 @@ final class ConversationSession: ObservableObject, Identifiable {
                     try await workbench.saveComposerPreferences(draftId: id, preferences: capturedPreferences)
                     savedComposerPreferences = capturedPreferences
                     saved.composerPreferences = capturedPreferences
+                    composerRefresh.request()
                     failure = nil
                 } catch {
                     failure = "Discussion choices not saved: \(WorkbenchErrorPresentation.describe(error)). Your choices are retained."
@@ -705,7 +779,6 @@ final class ConversationSession: ObservableObject, Identifiable {
         let target = mode == .note || queuesEditingSession ? nil : agent.activeRun?.runId
         return FrozenSubmission(
             mode: mode,
-            usesWorker: usesSingleWorker && mode == .proposeChanges,
             targetRunID: target,
             choice: mode == .note ? nil : modelSelection,
             refinementID: mode == .proposeChanges && target == nil ? refinementProposal?.proposalId : nil,
@@ -732,6 +805,16 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
     }
 
+    /// Orders discovered skills for a completion query with the core's ranking.
+    func rankSkills(_ skills: [AgentSkill], _ query: String) async throws -> [AgentSkill] {
+        try await workbench.rankSkills(skills: skills, query: query)
+    }
+
+    /// The core operations this composer's skill completion uses.
+    var skillCompletion: SkillCompletionSource {
+        SkillCompletionSource(discover: discoverSkills, rank: rankSkills)
+    }
+
     /// A rewrite stays in this session and cannot post or change its normal agent/model choices.
     func refineDraft() {
         guard canSend else { return }
@@ -755,21 +838,22 @@ final class ConversationSession: ObservableObject, Identifiable {
                 scheduleSave()
             }
             await saveTask?.value
-            if body.contains("#peer-skill=") {
-                let operationID = UUID().uuidString
-                skillValidationOperationID = operationID
-                let specificationID = saved.specificationId
-                let mentionedBody = body
-                do {
+            let mentionedBody = body
+            do {
+                // The core's codec decides which selections are active; a damaged one is refused here.
+                if !(try await workbench.decodeSkillMentions(body: mentionedBody)).isEmpty {
+                    let operationID = UUID().uuidString
+                    skillValidationOperationID = operationID
+                    let specificationID = saved.specificationId
                     try await workbench.perform(operationID: operationID) { id in
                         try await workbench.validateSkillMentions(
                             operationId: id, specificationId: specificationID, body: mentionedBody
                         )
                     }
-                } catch {
-                    failure = "Skill selection could not be validated: \(WorkbenchErrorPresentation.describe(error)). Your draft is retained; select the skill again."
-                    return
                 }
+            } catch {
+                failure = "Skill selection could not be validated: \(WorkbenchErrorPresentation.describe(error)). Your draft is retained; select the skill again."
+                return
             }
             guard !isClosing else { return }
             await persistInput()
@@ -877,16 +961,16 @@ final class ConversationSession: ObservableObject, Identifiable {
         failure = nil
         switch receipt.action {
         case .none:
-            await loadMessages(after: 0)
+            await loadNewestMessages()
             await captureActionableComment(from: receipt)
         case let .turnStarted(runId), let .startedNewTurn(runId, _):
             // The composer never allows a new turn for a steering message, so `startedNewTurn` is shown as the
             // started turn it is.
             clearRefinement(frozen.refinementID)
             await agent.adopt(runID: runId)
-            await loadMessages(after: 0)
+            await loadNewestMessages()
         case let .steered(runId):
-            await loadMessages(after: 0)
+            await loadNewestMessages()
             let comment: Message?
             do {
                 comment = try await submittedMessage(receipt)
@@ -898,7 +982,7 @@ final class ConversationSession: ObservableObject, Identifiable {
         case .queued, .replacedQueued:
             // The queued receipt is the editing activity's job for this chat: its position and Run now control.
             clearRefinement(frozen.refinementID)
-            await loadMessages(after: 0)
+            await loadNewestMessages()
             await editingActivity.refresh()
         }
     }
@@ -909,13 +993,9 @@ final class ConversationSession: ObservableObject, Identifiable {
 
     /// Locates the receipt's exact message without assuming it is still the newest or on the visible page.
     private func submittedMessage(_ receipt: SubmitReceipt) async throws -> Message? {
-        var after: Int64 = 0
-        while true {
-            let page = try await workbench.listMessages(conversationId: receipt.conversationId, after: after)
-            if let message = page.first(where: { $0.id == receipt.messageId }) { return message }
-            guard page.count == 50, let last = page.last else { return nil }
-            after = last.ordinal
-        }
+        let page = try await workbench.messagePageContaining(
+            conversationId: receipt.conversationId, messageId: receipt.messageId)
+        return page.messages.first { $0.id == receipt.messageId }
     }
 
     /// Retries only the retained action identity. It cannot create another human message or recapture its target.
@@ -1017,17 +1097,8 @@ final class ConversationSession: ObservableObject, Identifiable {
 
     /// Reveals a newly posted answer while keeping the user's explicit agent target unchanged.
     func refreshPostedAnswer(messageID: String) async {
-        guard let conversationID = saved.conversationId else { return }
-        do {
-            if let latest = try await workbench.latestHumanMessage(conversationId: conversationID),
-               latest.id == messageID {
-                await loadMessages(after: latest.ordinal - 1)
-            } else {
-                await loadMessages(after: pageAfter)
-            }
-        } catch {
-            failure = "Answer was posted, but the discussion could not refresh: \(WorkbenchErrorPresentation.describe(error))"
-        }
+        guard saved.conversationId != nil else { return }
+        await loadMessages(.containing(messageID))
     }
 
     /// Reuses a loaded page for quick editor navigation, sharing an in-flight first load.
@@ -1054,33 +1125,67 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
     }
 
+    /// Shows the transcript page after the message with ordinal `after` (0 for the first page).
     func loadMessages(after: Int64) async {
+        await loadMessages(.after(after))
+    }
+
+    /// Shows the page that holds the newest message, so posting never returns the transcript to its first page.
+    func loadNewestMessages() async {
+        await loadMessages(.newest)
+    }
+
+    /// The transcript page to show; the core owns page size and boundaries.
+    private enum MessageWindow {
+        case after(Int64)
+        case newest
+        case containing(String)
+    }
+
+    private nonisolated func readMessagePage(_ window: MessageWindow, conversationID: String) async throws -> MessagePage {
+        switch window {
+        case let .after(ordinal):
+            try await workbench.messagePage(conversationId: conversationID, after: ordinal)
+        case .newest:
+            try await workbench.latestMessagePage(conversationId: conversationID)
+        case let .containing(messageID):
+            try await workbench.messagePageContaining(conversationId: conversationID, messageId: messageID)
+        }
+    }
+
+    private func loadMessages(_ window: MessageWindow) async {
         guard !isDeleted else { return }
         await loadAnchor()
         guard !isDeleted, let conversationID = saved.conversationId else { return }
         loadGeneration &+= 1
         let generation = loadGeneration
         do {
-            async let current = workbench.readConversation(conversationId: conversationID)
-            async let page = workbench.listMessages(conversationId: conversationID, after: after)
+            async let current = workbench.conversationSnapshot(conversationId: conversationID)
+            async let page = readMessagePage(window, conversationID: conversationID)
             async let newestHuman = workbench.latestHumanMessage(conversationId: conversationID)
-            let (displayedConversation, displayedPage, latestHuman) = try await (current, page, newestHuman)
+            let (snapshot, displayedPage, latestHuman) = try await (current, page, newestHuman)
             guard loadGeneration == generation else { return }
+            let displayedConversation = snapshot.conversation
             let selected = actionableComment
             var refreshedSelection: Message?
             if let selected {
-                refreshedSelection = displayedPage.first(where: { $0.id == selected.messageID })
+                refreshedSelection = displayedPage.messages.first(where: { $0.id == selected.messageID })
                     ?? (latestHuman?.id == selected.messageID ? latestHuman : nil)
                 if refreshedSelection == nil {
-                    let selectedPage = try await workbench.listMessages(
-                        conversationId: conversationID, after: selected.message.ordinal - 1)
-                    refreshedSelection = selectedPage.first(where: { $0.id == selected.messageID })
+                    do {
+                        let selectedPage = try await workbench.messagePageContaining(
+                            conversationId: conversationID, messageId: selected.messageID)
+                        refreshedSelection = selectedPage.messages.first(where: { $0.id == selected.messageID })
+                    } catch WorkbenchError.Unavailable {
+                        // The selected message no longer exists; the failure below says so.
+                    }
                 }
             }
             guard loadGeneration == generation else { return }
             applyConversation(displayedConversation)
-            if pageAfter != after { visibleTranscriptMessageID = displayedPage.first?.id }
-            messages = displayedPage
+            editableMessageID = snapshot.editableMessageId
+            if pageAfter != displayedPage.after { visibleTranscriptMessageID = displayedPage.messages.first?.id }
+            messages = displayedPage.messages
             if let selected, actionableComment?.messageID == selected.messageID {
                 actionableComment = refreshedSelection.map {
                     ActionableComment(conversationID: displayedConversation.id, message: $0)
@@ -1093,13 +1198,14 @@ final class ConversationSession: ObservableObject, Identifiable {
                     ActionableComment(conversationID: displayedConversation.id, message: $0)
                 }
             }
-            pageAfter = after
-            hasNextPage = displayedPage.count == 50
+            pageAfter = displayedPage.after
+            hasNextPage = displayedPage.hasMore
             loadedMessageConversationID = conversationID
             loadedMessageVersion = displayedConversation.messageVersion
-            loadedMessagePage = after
+            loadedMessagePage = displayedPage.after
             await agent.load(conversationID: conversationID)
             await review.load(conversationID: conversationID)
+            await refreshComposerState()
         } catch {
             guard loadGeneration == generation else { return }
             failure = WorkbenchErrorPresentation.describe(error)
@@ -1107,9 +1213,9 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
 
     /// Find reads posted pages without changing the visible transcript, composer or agent state.
-    func messagesForFind(after: Int64) async throws -> [Message] {
-        guard !isDeleted, let conversationID = saved.conversationId else { return [] }
-        return try await workbench.listMessages(conversationId: conversationID, after: after)
+    func messagePageForFind(after: Int64) async throws -> MessagePage? {
+        guard !isDeleted, let conversationID = saved.conversationId else { return nil }
+        return try await workbench.messagePage(conversationId: conversationID, after: after)
     }
 
     /// A version check brackets Find pagination so concurrent posting/correction cannot mix revisions.
@@ -1160,6 +1266,11 @@ final class ConversationSession: ObservableObject, Identifiable {
         guard title == saved.title else { return }
         saved.title = updated.title
         title = updated.title
+    }
+
+    /// Shows the core's unread state for this discussion in every presentation that observes the session.
+    func applyUnread(_ unread: Bool) {
+        if isUnread != unread { isUnread = unread }
     }
 
     /// Shares a bulk resolution with docked, inline and detached editors without clearing drafts or newer state.
@@ -1273,13 +1384,11 @@ final class ConversationSession: ObservableObject, Identifiable {
         return reattached
     }
 
-    /// Offers a direct correction only for the latest visible comment before agent admission.
+    /// Offers a direct correction for the message the core allows to be corrected, when it is on the shown page.
+    /// Only this presentation's own transient work is checked here: a send or start still in flight, or closing.
     var editableMessage: Message? {
-        guard !isClosing, !isPosting, !agent.isStarting, !agent.hasActiveRun,
-              !hasNextPage, let conversation, let message = messages.last,
-              message.actor == "local-human",
-              !agent.runs.contains(where: { $0.capturedMessageVersion >= conversation.messageVersion }) else { return nil }
-        return message
+        guard !isClosing, !isPosting, !agent.isStarting, let editableMessageID else { return nil }
+        return messages.first { $0.id == editableMessageID }
     }
 
     func edit(_ message: Message) {
@@ -1330,4 +1439,38 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
     }
 
+}
+
+extension MessageActor {
+    /// Whether a person wrote the message, the precondition of every message action.
+    var isLocalHuman: Bool {
+        if case .localHuman = self { return true }
+        return false
+    }
+}
+
+extension SendUnavailableReason {
+    /// Sentence-case text for the core's typed reason, or nil when the composer does not hold a send back for it.
+    /// A model list the core has not cached for the specification's folder is advice only: the admission
+    /// validates the choice against the models its own turn discovers, and the Refresh models action discovers
+    /// outside any specification folder, so it can never make the core's cache answer. Every other reason is the
+    /// admission's own refusal in advance, and each names what resolves it.
+    var blockingMessage: String? {
+        switch self {
+        case .providerNotConfigured:
+            "Codex is not set up. Configure it in Settings before sending."
+        case let .providerUnavailable(detail):
+            "Codex is unavailable: \(detail)"
+        case .modelsNotDiscovered:
+            nil
+        case .modelMissing:
+            "Choose a model before sending."
+        case .modelNotAdvertised:
+            "This chat's saved model is unavailable. Choose another model or refresh models."
+        case .effortUnsupported:
+            "Choose a supported reasoning effort for this model."
+        case let .modeChangePending(selectedMode):
+            "Switching to \(selectedMode.label). Finish or resolve existing requests in Activity before sending edits. Ask remains available."
+        }
+    }
 }

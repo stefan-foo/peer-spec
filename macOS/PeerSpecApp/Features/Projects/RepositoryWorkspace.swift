@@ -49,7 +49,9 @@ final class RepositoryWorkspace: ObservableObject {
     @Published private(set) var checkoutFailure: String?
     @Published var visibilityDraft: SpecificationVisibilityDraft?
     @Published private(set) var visibilityFailure: String?
-    private(set) var checkoutRoot: String?
+    /// The opened projects and specifications inside the checkout that a running Git command changes, from the
+    /// core's component-wise membership; nil while no checkout runs.
+    private(set) var checkoutMembership: RepositoryMembership?
     private var inspectedIDs: Set<String> = []
     private var loadGenerations: [String: UInt64] = [:]
     private var previewGeneration: UInt64 = 0
@@ -59,20 +61,14 @@ final class RepositoryWorkspace: ObservableObject {
         selections = Dictionary(uniqueKeysWithValues: saved.map { ($0.projectId, Set($0.relativePaths)) })
     }
 
-    /// Selection restricts only sidebar projection. Hidden source and its open draft remain retained.
-    func restrict(_ catalog: CatalogSnapshot) -> CatalogSnapshot {
-        var result = catalog
-        for index in result.projects.indices {
-            if let paths = selections[result.projects[index].id] {
-                result.projects[index].specifications.removeAll { !paths.contains($0.relativePath) }
-            }
-        }
-        return result
+    /// Whether the running checkout changes this project's folder.
+    func affectsProject(id: String) -> Bool {
+        checkoutMembership?.projectIds.contains(id) == true
     }
 
-    func affects(_ path: String) -> Bool {
-        guard let root = checkoutRoot else { return false }
-        return path == root || path.hasPrefix(root + "/")
+    /// Whether the running checkout changes this specification's folder.
+    func affectsSpecification(id: String) -> Bool {
+        checkoutMembership?.specificationIds.contains(id) == true
     }
 
     func activate(project: ProjectRow?) {
@@ -224,27 +220,36 @@ final class RepositoryWorkspace: ObservableObject {
     func switchBranch(project: ProjectRow, reference: String, newBranch: String? = nil) async {
         guard let model, let workbench = model.workbench, let snapshot = snapshots[project.id],
               let workspace = model.conversations, !isWorking else { return }
-        let specifications = (model.catalog?.projects.flatMap(\.specifications) ?? []) + (model.catalog?.standaloneSpecs ?? [])
-        let ids = Set(specifications.filter { $0.path == snapshot.root || $0.path.hasPrefix(snapshot.root + "/") }.map(\.id))
+        isWorking = true
+        failures[project.id] = nil
+        let membership: RepositoryMembership
+        do {
+            membership = try await workbench.repositoryMembership(root: snapshot.root)
+        } catch {
+            isWorking = false
+            failures[project.id] = WorkbenchErrorPresentation.describe(error)
+            return
+        }
+        let ids = Set(membership.specificationIds)
         guard !model.isCreatingSpecification, !model.isSavingRoots,
               model.rootSettingsDraft == nil, !model.isAddingProject,
               model.renameProjectDraft == nil, !model.isShowingCreation else {
+            isWorking = false
             failures[project.id] = "Finish or dismiss the project/specification form before switching branches."
             return
         }
         guard !workspace.hasActiveAgentRuns(specificationIDs: ids) else {
+            isWorking = false
             failures[project.id] = "Stop or finish this worktree's active agent turn before switching branches."
             return
         }
-        isWorking = true
-        failures[project.id] = nil
-        checkoutRoot = snapshot.root
-        defer { checkoutRoot = nil; isWorking = false; workspace.cancelRemoval(specificationIDs: ids) }
+        checkoutMembership = membership
+        defer { checkoutMembership = nil; isWorking = false; workspace.cancelRemoval(specificationIDs: ids) }
         guard await workspace.prepareToRemove(specificationIDs: ids) else {
             failures[project.id] = "Save or cancel the affected discussion's correction or pending input before switching branches."
             return
         }
-        model.beginRepositoryCheckout(root: snapshot.root)
+        model.beginRepositoryCheckout(membership: membership)
         do {
             _ = try await perform(on: workbench) { id in
                 try await workbench.switchRepositoryBranch(operationId: id, projectId: project.id,
@@ -255,8 +260,8 @@ final class RepositoryWorkspace: ObservableObject {
             // A cancelled switch is not a failure; the checkout is reconciled below either way.
             if !WorkbenchErrorPresentation.isCancellation(error) { failures[project.id] = WorkbenchErrorPresentation.describe(error) }
         }
-        checkoutRoot = nil
-        await model.finishRepositoryCheckout(root: snapshot.root)
+        checkoutMembership = nil
+        await model.finishRepositoryCheckout(membership: membership)
         isWorking = false
         let commandFailure = failures[project.id]
         await refresh(project: project)
@@ -278,24 +283,33 @@ final class RepositoryWorkspace: ObservableObject {
     func deleteWorktree(_ draft: WorktreeDeletionDraft) async {
         guard let model, let workbench = model.workbench, let workspace = model.conversations, !isWorking else { return }
         let root = draft.target.root
-        let specifications = (model.catalog?.projects.flatMap(\.specifications) ?? []) + (model.catalog?.standaloneSpecs ?? [])
-        let ids = Set(specifications.filter { $0.path == root || $0.path.hasPrefix(root + "/") }.map(\.id))
-        let affectedProjects = model.catalog?.projects.filter { $0.path == root || $0.path.hasPrefix(root + "/") } ?? []
+        isWorking = true
+        failures[draft.project.id] = nil
+        let membership: RepositoryMembership
+        do {
+            membership = try await workbench.repositoryMembership(root: root)
+        } catch {
+            isWorking = false
+            failures[draft.project.id] = WorkbenchErrorPresentation.describe(error)
+            return
+        }
+        let ids = Set(membership.specificationIds)
+        let affectedProjects = model.catalog?.projects.filter { membership.projectIds.contains($0.id) } ?? []
         guard !model.isCreatingSpecification, !model.isSavingRoots, model.rootSettingsDraft == nil,
               !model.isAddingProject, !model.isOpeningSpecification, model.renameProjectDraft == nil, !model.isShowingCreation else {
+            isWorking = false
             failures[draft.project.id] = "Finish or dismiss the project/specification form before deleting a worktree."
             return
         }
         guard !workspace.hasActiveAgentRuns(specificationIDs: ids) else {
+            isWorking = false
             failures[draft.project.id] = "Stop or finish this worktree's active agent turn before deleting it."
             return
         }
-        isWorking = true
-        failures[draft.project.id] = nil
-        checkoutRoot = root
+        checkoutMembership = membership
         var deleted = false
         defer {
-            checkoutRoot = nil
+            checkoutMembership = nil
             isWorking = false
             if !deleted { workspace.cancelRemoval(specificationIDs: ids) }
         }
@@ -303,7 +317,7 @@ final class RepositoryWorkspace: ObservableObject {
             failures[draft.project.id] = "Save or cancel the affected discussion's correction or pending input before deleting the worktree."
             return
         }
-        model.beginRepositoryCheckout(root: root)
+        model.beginRepositoryCheckout(membership: membership)
         do {
             _ = try await perform(on: workbench) { id in
                 try await workbench.deleteRepositoryWorktree(operationId: id, projectId: draft.project.id,
@@ -325,8 +339,8 @@ final class RepositoryWorkspace: ObservableObject {
             // A cancelled deletion is not a failure; the worktree state is reconciled below either way.
             if !WorkbenchErrorPresentation.isCancellation(error) { failures[draft.project.id] = WorkbenchErrorPresentation.describe(error) }
         }
-        checkoutRoot = nil
-        await model.finishRepositoryCheckout(root: root)
+        checkoutMembership = nil
+        await model.finishRepositoryCheckout(membership: membership)
         isWorking = false
         let commandFailure = failures[draft.project.id]
         await refresh(project: draft.project)

@@ -1,30 +1,31 @@
 import SwiftUI
 
 /// A suggestion stays at its publication point. Continuing the discussion or deciding collapses it.
+/// The core's presentation decides when it starts collapsed and which decisions it offers; the row reads it once
+/// when shown and again when the review session reports that the core may answer differently.
 struct InlineProposalSuggestion: View {
     @ObservedObject var session: ConversationSession
     @ObservedObject var review: ProposalReviewSession
     let proposal: ProposalSummary
-    let hasFollowingMessage: Bool
-    @State private var detail: ProposalDetail?
+    @State private var loaded: ProposalPresentation?
     @State private var failure: String?
-    @State private var isExpanded = true
+    /// The reader's own choice; nil follows the core's `startsCollapsed`.
+    @State private var userExpansion: Bool?
 
-    private var displayed: ProposalDetail? {
-        if let updated = review.detail, updated.summary.proposalId == proposal.proposalId { return updated }
-        return detail
+    private var displayed: ProposalPresentation? {
+        if let updated = review.presentation, updated.detail.summary.proposalId == proposal.proposalId { return updated }
+        return loaded
     }
-    private var isOutstanding: Bool { proposal.status == .pending || proposal.status == .conflicted }
+    private var isExpanded: Bool { userExpansion ?? !(displayed?.transcript.startsCollapsed ?? false) }
     private var title: String { proposal.status == .accepted ? "Applied changes" : "Suggestion" }
-    private var canDecide: Bool {
-        isOutstanding && !hasFollowingMessage && !review.isDeciding && !review.isClosing
-            && proposal.operationStatus == nil
+    private var offersDecisions: Bool {
+        displayed?.transcript.offersInlineDecisions == true && !review.isDeciding && !review.isClosing
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Button { isExpanded.toggle() } label: {
+                Button { userExpansion = !isExpanded } label: {
                     HStack(spacing: 6) {
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         Text(title)
@@ -41,20 +42,24 @@ struct InlineProposalSuggestion: View {
                 }.buttonStyle(.borderless).help("Full diff, source and preview")
             }
             if isExpanded {
-                if let displayed, displayed.summary.proposalId == proposal.proposalId {
-                    Text(displayed.summary.rationale).font(.callout).textSelection(.enabled)
-                    ProposalSourceNotice(detail: displayed)
-                    ForEach(displayed.files, id: \.relativePath) { file in
-                        InlineProposalFile(file: file, review: review, detail: displayed, canDecide: canDecide)
+                if let displayed {
+                    Text(displayed.detail.summary.rationale).font(.callout).textSelection(.enabled)
+                    ProposalSourceNotice(detail: displayed.detail)
+                    ForEach(displayed.detail.files, id: \.relativePath) { file in
+                        InlineProposalFile(file: file, review: review, presentation: displayed, showsDecisions: offersDecisions)
                     }
-                    if canDecide {
+                    if offersDecisions {
                         HStack {
                             Button("Refresh") { review.refresh(proposal) }
-                                .help("Check current files and recalculate non-conflicting changes")
+                                .disabled(!displayed.decisions.refresh.isAvailable)
+                                .help(displayed.decisions.refresh.help(available: "Check current files and recalculate non-conflicting changes"))
                             Spacer()
                             Button("Reject", systemImage: "xmark") { review.decide(displayed: displayed, accept: false) }
+                                .disabled(!displayed.decisions.reject.isAvailable)
+                                .help(displayed.decisions.reject.help(available: "Reject this suggestion without changing source files"))
                             Button("Accept all", systemImage: "checkmark") { review.decide(displayed: displayed, accept: true) }
-                                .buttonStyle(.borderedProminent).disabled(displayed.acceptanceDigest == nil)
+                                .buttonStyle(.borderedProminent).disabled(!displayed.decisions.acceptAll.isAvailable)
+                                .help(displayed.decisions.acceptAll.help(available: "Accept all remaining changes in this suggestion, across all files"))
                         }.controlSize(.small)
                     }
                     ProposalResolutionAction(session: session)
@@ -73,19 +78,19 @@ struct InlineProposalSuggestion: View {
         .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 7))
         .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color(nsColor: .separatorColor)))
         .padding(.vertical, 4)
-        .onChange(of: proposal.status, initial: true) { _, _ in
-            if !isOutstanding { isExpanded = false }
+        .onChange(of: displayed?.transcript.startsCollapsed) { _, collapsed in
+            // Deciding or continuing the discussion collapses the suggestion; the reader may expand it again.
+            if collapsed == true { userExpansion = nil }
         }
-        .onChange(of: hasFollowingMessage, initial: true) { _, continued in
-            if continued { isExpanded = false }
-        }
-        .task(id: "\(proposal.proposalId)/\(proposal.status)/\(isExpanded)") {
-            guard isExpanded else { return }
-            detail = nil; failure = nil
+        .task(id: "\(proposal.proposalId)/\(proposal.status)/\(String(describing: proposal.operationStatus))/\(review.presentationRevision)") {
+            // A decided version is retained evidence; it needs no second read unless its recorded state changed.
+            if let current = loaded, current.isDecided, current.detail.summary.status == proposal.status,
+               current.detail.summary.operationStatus == proposal.operationStatus { return }
+            failure = nil
             do {
-                let loaded = try await review.readInlineSuggestion(proposal)
+                let fresh = try await review.readPresentation(proposal)
                 guard !Task.isCancelled else { return }
-                detail = loaded
+                loaded = fresh
             } catch {
                 guard !Task.isCancelled else { return }
                 failure = WorkbenchErrorPresentation.describe(error)
@@ -114,8 +119,9 @@ struct ProposalSourceNotice: View {
 struct InlineProposalFile: View {
     let file: ProposalFile
     @ObservedObject var review: ProposalReviewSession
-    let detail: ProposalDetail
-    let canDecide: Bool
+    let presentation: ProposalPresentation
+    /// Whether the surface offers per-block decisions; the core's decisions say whether each can be made.
+    let showsDecisions: Bool
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 4) {
@@ -124,13 +130,14 @@ struct InlineProposalFile: View {
             ForEach(file.blocks, id: \.id) { block in
                 ProposalTextView(source: "", lines: block.rows.map(ProposalDiffLine.init), fontSize: 12)
                     .frame(height: min(180, max(56, CGFloat(block.rows.count) * 18 + 24)))
-                if canDecide {
+                if showsDecisions {
                     HStack {
                         Spacer()
                         Button("Accept", systemImage: "checkmark") {
-                            review.decide(displayed: detail, accept: true, block: (file.relativePath, block.id))
-                        }.controlSize(.small).disabled(detail.acceptanceDigest == nil || review.isDeciding || review.isClosing)
-                            .help("Accept only this changed block")
+                            review.decide(displayed: presentation, accept: true, block: (file.relativePath, block.id))
+                        }.controlSize(.small)
+                            .disabled(!presentation.decisions.acceptBlock.isAvailable || review.isDeciding || review.isClosing)
+                            .help(presentation.decisions.acceptBlock.help(available: "Accept only this changed block"))
                             .accessibilityIdentifier("accept-block-\(block.id)")
                     }
                 }

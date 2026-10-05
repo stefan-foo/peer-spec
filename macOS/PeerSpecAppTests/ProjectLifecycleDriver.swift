@@ -12,9 +12,8 @@ struct ProjectLifecycleDriver {
             try await LocationCompletionChecks.run()
             return
         }
-        let defaultLaunch = try WorkbenchLaunchConfiguration(arguments: ["PeerSpec"], fileManager: .default)
-        precondition(defaultLaunch.dataDirectory == FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".peerspec", isDirectory: true))
+        // Without an explicit directory the core chooses it; the app never computes a default.
+        precondition(try WorkbenchLaunchConfiguration(arguments: ["PeerSpec"]).dataDirectory == nil)
         let fixture = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("peer-spec-native-projects-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: fixture) }
@@ -214,21 +213,24 @@ struct ProjectLifecycleDriver {
         let messages = try await core.listMessages(conversationId: conversationID, after: 0)
         guard messages.count == 1, messages[0].id == original.id,
               try String(contentsOf: openFile, encoding: .utf8) == refreshedSource else { fatalError("project actions changed history/source") }
-        var observedEvents = 0
-        let watches = ProjectWatchSet { _ in observedEvents += 1 }
-        watches.replaceProjects([restored])
+        // The file-event source forwards every changed path below the directories it is told to watch; the core
+        // decides what a path means.
+        var observedPaths: [String] = []
+        let stream = FileEventStream { observedPaths += $0 }
+        let watchedRoot = alpha.appendingPathComponent(".specs").path
+        guard stream.replacePaths([watchedRoot]) else { fatalError("the file-event stream did not start") }
         let watchedFile = alpha.appendingPathComponent(".specs/watch-probe.txt")
         try Data("before removal".utf8).write(to: watchedFile)
-        try await waitUntil("watch event") { observedEvents > 0 }
-        watches.replaceProjects([])
-        observedEvents = 0
+        try await waitUntil("watch event") { observedPaths.contains { $0.hasSuffix("watch-probe.txt") } }
+        stream.replacePaths([])
+        observedPaths = []
         try Data("after removal".utf8).write(to: watchedFile)
         try await Task.sleep(for: .seconds(1))
-        guard observedEvents == 0 else { fatalError("removed project watch delivered a later event") }
-        watches.replaceProjects([restored])
+        guard observedPaths.isEmpty else { fatalError("a stopped file-event stream delivered a later event") }
+        stream.replacePaths([watchedRoot])
         try Data("after reopening".utf8).write(to: watchedFile)
-        try await waitUntil("watch event") { observedEvents > 0 }
-        watches.replaceProjects([])
+        try await waitUntil("watch event") { observedPaths.contains { $0.hasSuffix("watch-probe.txt") } }
+        stream.replacePaths([])
         model.alert = nil
         let sourceRoot = alpha.appendingPathComponent(".specs")
         let parkedRoot = fixture.appendingPathComponent("parked-specs")

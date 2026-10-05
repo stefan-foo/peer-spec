@@ -38,6 +38,15 @@ final class RefinementSettings: ObservableObject {
         }
     }
 
+    /// Orders discovered skills for a completion query with the core's ranking.
+    func rankSkills(_ skills: [AgentSkill], _ query: String) async throws -> [AgentSkill] {
+        try await workbench.rankSkills(skills: skills, query: query)
+    }
+
+    var skillCompletion: SkillCompletionSource {
+        SkillCompletionSource(discover: discoverSkills, rank: rankSkills)
+    }
+
     func selectModel(_ id: String, models: [AgentModel]) {
         modelID = id
         if let model = models.first(where: { $0.id == id }), !model.reasoningEfforts.contains(effort) {
@@ -86,7 +95,7 @@ struct RefinementSettingsView: View {
             }
             SkillMessageInput(text: $settings.instructions, isEnabled: settings.isLoaded && !settings.isBusy,
                               submitsOnReturn: false,
-                              send: {}, discoverSkills: settings.discoverSkills)
+                              send: {}, skills: settings.skillCompletion)
                 .accessibilityLabel("Prompt refiner instructions")
             SettingsPicker("Model", selection: Binding(get: { settings.modelID }, set: { settings.selectModel($0, models: models) })) {
                 Text("Choose a model").tag("")

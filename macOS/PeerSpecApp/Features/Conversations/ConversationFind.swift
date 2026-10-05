@@ -76,7 +76,8 @@ final class ConversationFind: ObservableObject {
                 var found: [Match] = []
                 while true {
                     try Task.checkCancellation()
-                    let page = try await session.messagesForFind(after: after)
+                    guard let messagePage = try await session.messagePageForFind(after: after) else { break }
+                    let page = messagePage.messages
                     let texts: [String]
                     if source {
                         texts = page.map(\.body)
@@ -113,7 +114,7 @@ final class ConversationFind: ObservableObject {
                             }
                         }
                     }
-                    guard page.count == 50, let last = page.last else { break }
+                    guard messagePage.hasMore, let last = page.last else { break }
                     after = last.ordinal
                     await Task.yield()
                 }

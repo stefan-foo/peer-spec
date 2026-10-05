@@ -17,7 +17,6 @@ extension EditingJobState {
         case .skipped: "Skipped"; case .needsClarification: "Needs clarification"
         }
     }
-    var needsAttention: Bool { switch self { case .failed, .recoveryRequired, .needsResubmission, .needsClarification, .rejected: true; default: false } }
 }
 
 /// Main-actor presentation of one Rust-owned specification queue; refresh never starts a provider.
@@ -58,21 +57,22 @@ final class EditingActivityPresentation: ObservableObject {
     }
     deinit { refreshTask?.cancel() }
 
-    /// Returns the waiting admission for this chat; superseded history never occupies a position.
+    /// Returns the waiting admission for this chat; the core gives only waiting jobs a queue position, so
+    /// superseded history never occupies one.
     func queuedJob(conversationID: String?) -> EditingJob? {
         guard let conversationID else { return nil }
-        return orderedQueuedJobs.first { $0.conversationId == conversationID }
+        return snapshot?.jobs.first { $0.conversationId == conversationID && $0.queuePosition != nil }
     }
 
-    /// Uses the same one-based order as Activity, including explicitly paused waiting sessions.
+    /// The one-based position the core assigned in the ordered queue, including explicitly paused waiting sessions.
     func queuePosition(conversationID: String?) -> UInt64? {
-        guard let conversationID,
-              let index = orderedQueuedJobs.firstIndex(where: { $0.conversationId == conversationID }) else { return nil }
-        return UInt64(index + 1)
+        queuedJob(conversationID: conversationID)?.queuePosition
     }
 
-    private var orderedQueuedJobs: [EditingJob] {
-        (snapshot?.jobs ?? []).filter { $0.state == .queued && $0.mode != .parallelSessions }
+    /// The waiting jobs' identifiers in the core's queue order, the basis of every reorder command.
+    private var queuedJobIDs: [String] {
+        (snapshot?.jobs ?? []).compactMap { job in job.queuePosition.map { (job.jobId, $0) } }
+            .sorted { $0.1 < $1.1 }.map { $0.0 }
     }
 
     /// Mounted composers and session rows share one read-only specification observation lifetime.
@@ -239,11 +239,10 @@ final class EditingActivityPresentation: ObservableObject {
     func nextContext(compact: Bool) {
         command { view in try await self.workbench.nextWorkerContext(specificationId: self.specificationID, revision: view.revision, compact: compact) }
     }
-    /// Only dependency-free Sequential requests can leave the queue after an explicit concurrency confirmation.
+    /// Whether the core admits Run now for the request (`can_run_now`) and no command or confirmation of this
+    /// presentation is in flight.
     func canRunNow(_ job: EditingJob) -> Bool {
-        job.state == .queued && job.mode == .sequentialSessions && job.requiresJobId == nil
-            && snapshot?.effectiveMode == .sequentialSessions && snapshot?.modeChangePending == false
-            && !isSaving && !isConfirmingRunNow
+        job.canRunNow && !isSaving && !isConfirmingRunNow
     }
 
     /// Preserves the admitted request identity and inputs; Rust validates capacity and source fences again at execution.
@@ -324,15 +323,13 @@ final class EditingActivityPresentation: ObservableObject {
         command { _ in _ = try await self.workbench.stopAgent(runId: job.run.runId); return try await self.workbench.editingActivity(specificationId: self.specificationID) }
     }
     func move(_ job: EditingJob, offset: Int) {
-        guard let snapshot else { return }
-        var order = snapshot.jobs.filter { $0.state == .queued && $0.mode != .parallelSessions }.map(\.jobId)
+        var order = queuedJobIDs
         guard let index = order.firstIndex(of: job.jobId), order.indices.contains(index + offset) else { return }
         order.swapAt(index, index + offset)
         reorder(order)
     }
     func move(_ draggedID: String, before targetID: String) {
-        guard let snapshot else { return }
-        var order = snapshot.jobs.filter { $0.state == .queued && $0.mode != .parallelSessions }.map(\.jobId)
+        var order = queuedJobIDs
         guard draggedID != targetID, let index = order.firstIndex(of: draggedID), order.contains(targetID) else { return }
         order.remove(at: index)
         guard let target = order.firstIndex(of: targetID) else { return }
@@ -377,8 +374,7 @@ struct EditingReceiptView: View {
            let job = view.jobs.filter({ $0.conversationId == conversationID && $0.state != .skipped }).max(by: { $0.submissionOrder < $1.submissionOrder }) {
             HStack {
                 Spacer(minLength: 0)
-                if job.state == .queued, job.mode != .parallelSessions,
-                   let position = activity.queuePosition(conversationID: conversationID) {
+                if let position = job.queuePosition {
                     Text("Queued · Queue position \(position)")
                         .font(.caption).foregroundStyle(.secondary)
                         .accessibilityIdentifier("editing-receipt-queue-position")
@@ -603,19 +599,21 @@ struct EditingActivityView: View {
         VStack(spacing: 0) {
             if let view = activity.snapshot {
                 header(view)
-                let blockers = view.jobs.filter { $0.mode != .parallelSessions && [.failed, .rejected, .cancelled, .needsClarification].contains($0.state) }
-                if view.effectiveMode != .parallelSessions, view.paused, let firstBlocker = blockers.first {
+                if let blocker = view.blocker, let firstBlockerID = blocker.jobIds.first {
                     HStack(spacing: 10) {
-                        Label(blockedQueueDescription(blockers), systemImage: "exclamationmark.circle")
+                        Label(blockedQueueDescription(blocker, jobs: view.jobs), systemImage: "exclamationmark.circle")
                             .font(.caption).foregroundStyle(.secondary)
                         Spacer(minLength: 8)
-                        Button("Show request") { activity.selection = firstBlocker.jobId }
+                        Button("Show request") { activity.selection = firstBlockerID }
                             .controlSize(.small)
                             .accessibilityIdentifier("show-blocked-request")
-                        Button(blockers.count == 1 ? "Skip and resume" : "Skip \(blockers.count) and resume") { activity.resume(continueAfterFailure: true) }
-                            .controlSize(.small).disabled(activity.isSaving)
-                            .help("Mark these requests as skipped and resume the queue. Requests that depend on them remain blocked.")
-                            .accessibilityIdentifier("skip-blocked-requests")
+                        // Only ended requests can be skipped; recovery and resubmission need the person's own action.
+                        if blocker.kind == .needsAttention {
+                            Button(blocker.jobIds.count == 1 ? "Skip and resume" : "Skip \(blocker.jobIds.count) and resume") { activity.resume(continueAfterFailure: true) }
+                                .controlSize(.small).disabled(activity.isSaving)
+                                .help("Mark these requests as skipped and resume the queue. Requests that depend on them remain blocked.")
+                                .accessibilityIdentifier("skip-blocked-requests")
+                        }
                     }
                     .padding(.horizontal, 16).padding(.bottom, 12)
                 }
@@ -635,7 +633,7 @@ struct EditingActivityView: View {
                             Divider()
                             List(selection: $activity.selection) {
                                 ForEach(view.jobs.sorted { $0.submissionOrder > $1.submissionOrder }, id: \.jobId) { job in
-                                    if job.state == .queued, job.mode != .parallelSessions, view.effectiveMode != .parallelSessions {
+                                    if job.queuePosition != nil, view.effectiveMode != .parallelSessions {
                                         historyRow(job, view: view)
                                             .draggable(job.jobId)
                                             .dropDestination(for: String.self) { ids, _ in
@@ -692,7 +690,7 @@ struct EditingActivityView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if view.effectiveMode != .parallelSessions, let reason = view.reason,
-                   !(view.paused && view.jobs.contains(where: { $0.mode != .parallelSessions && [.failed, .rejected, .cancelled, .needsClarification].contains($0.state) })) {
+                   view.blocker?.kind != .needsAttention {
                     Text(reason).font(.caption).foregroundStyle(.secondary)
                 }
                 if view.selectedMode == .singleWorker, view.effectiveMode == .singleWorker, let action = view.nextContextAction {
@@ -777,14 +775,27 @@ struct EditingActivityView: View {
         }
     }
 
-    private func blockedQueueDescription(_ jobs: [EditingJob]) -> String {
-        guard jobs.count == 1, let job = jobs.first else { return "\(jobs.count) requests block the queue" }
-        switch job.state {
-        case .failed: return "A failed request blocks the queue"
-        case .rejected: return "A rejected request blocks the queue"
-        case .cancelled: return "A cancelled request blocks the queue"
-        case .needsClarification: return "A request needs your answer before the queue can continue"
-        default: return "A request blocks the queue"
+    /// Words the core's typed blocker; `jobs` supplies only the state of a single blocking request for its wording.
+    private func blockedQueueDescription(_ blocker: QueueBlocker, jobs: [EditingJob]) -> String {
+        let count = blocker.jobIds.count
+        switch blocker.kind {
+        case .needsAttention:
+            guard count == 1, let job = jobs.first(where: { $0.jobId == blocker.jobIds[0] }) else {
+                return "\(count) requests block the queue"
+            }
+            switch job.state {
+            case .failed: return "A failed request blocks the queue"
+            case .rejected: return "A rejected request blocks the queue"
+            case .cancelled: return "A cancelled request blocks the queue"
+            case .needsClarification: return "A request needs your answer before the queue can continue"
+            default: return "A request blocks the queue"
+            }
+        case .recoveryRequired:
+            return count == 1 ? "A request needs recovery before the queue can continue"
+                : "\(count) requests need recovery before the queue can continue"
+        case .needsResubmission:
+            return count == 1 ? "A waiting request needs to be resubmitted before the queue can continue"
+                : "\(count) waiting requests need to be resubmitted before the queue can continue"
         }
     }
 
@@ -801,11 +812,10 @@ struct EditingActivityView: View {
             HStack {
                 if job.run.status.isActive { ProgressView().controlSize(.mini) }
                 Text(job.state.label).font(.caption.weight(.semibold))
-                    .foregroundStyle(job.state.needsAttention ? Color.orange : Color.secondary)
+                    .foregroundStyle(job.needsAttention ? Color.orange : Color.secondary)
                 Spacer(minLength: 4)
-                if job.state == .queued, job.mode != .parallelSessions,
-                   let index = view.jobs.filter({ $0.state == .queued && $0.mode != .parallelSessions }).firstIndex(where: { $0.jobId == job.jobId }) {
-                    Text("Queue position \(index + 1)").font(.caption2).foregroundStyle(.secondary)
+                if let position = job.queuePosition {
+                    Text("Queue position \(position)").font(.caption2).foregroundStyle(.secondary)
                 }
             }
             Text(job.instruction).font(.body).lineLimit(2)
@@ -818,7 +828,7 @@ struct EditingActivityView: View {
         .tag(job.jobId)
         .accessibilityIdentifier("activity-job-\(job.jobId)")
         .contextMenu {
-            if job.state == .queued, job.mode != .parallelSessions {
+            if job.queuePosition != nil {
                 Button("Remove request") { activity.remove(job) }
             }
             if job.run.status.isActive { Button("Stop this job") { activity.stop(job) } }
@@ -829,17 +839,15 @@ struct EditingActivityView: View {
 /// Header arrows move the selected queued request in execution order while chronological history stays fixed.
 private struct EditingQueueArrows: View {
     @ObservedObject var activity: EditingActivityPresentation
-    private var queue: [EditingJob] { activity.snapshot?.jobs.filter { $0.state == .queued && $0.mode != .parallelSessions } ?? [] }
-    private var selected: EditingJob? { queue.first { $0.jobId == activity.selection } }
+    /// The selected request when it is waiting in the queue; only waiting requests have a queue position.
+    private var selected: EditingJob? {
+        activity.snapshot?.jobs.first { $0.jobId == activity.selection && $0.queuePosition != nil }
+    }
 
+    /// The core states whether swapping with the neighbor keeps every prerequisite first.
     private func canMove(_ offset: Int) -> Bool {
-        let queued = queue
-        guard !activity.isSaving, activity.snapshot?.effectiveMode != .parallelSessions,
-              let index = queued.firstIndex(where: { $0.jobId == activity.selection }),
-              queued.indices.contains(index + offset) else { return false }
-        let selected = queued[index]
-        let neighbor = queued[index + offset]
-        return offset < 0 ? selected.requiresJobId != neighbor.jobId : neighbor.requiresJobId != selected.jobId
+        guard !activity.isSaving, let selected else { return false }
+        return offset < 0 ? selected.canMoveEarlier : selected.canMoveLater
     }
 
     var body: some View {
@@ -934,7 +942,7 @@ private struct EditingJobDetail: View {
                             .accessibilityIdentifier("activity-run-now")
                     }
                     if job.run.status.isActive { Button("Stop this job") { activity.stop(job) } }
-                    if job.state == .queued, job.mode != .parallelSessions { Button("Remove") { activity.remove(job) } }
+                    if job.queuePosition != nil { Button("Remove") { activity.remove(job) } }
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
         }

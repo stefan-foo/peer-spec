@@ -58,13 +58,7 @@ struct ProposalDiffResult: Sendable {
     let diagnostic: String?
 }
 
-/// A contiguous changed passage with nearby context; omitted source remains available in full review.
-struct ProposalDiffHunk: Identifiable, Sendable {
-    let id: Int
-    let rows: [ProposalDiffLine]
-}
-
-/// Requests bounded, byte-sensitive Rust proposal diffs and keeps native-only hunk presentation.
+/// Requests bounded, byte-sensitive Rust proposal diffs; hunks, placement and markup come from the core.
 enum ProposalDiff {
     /// Produces a complete line diff within the core document limit, with time-bounded matching.
     static func compute(before: String, after: String) async -> ProposalDiffResult {
@@ -77,20 +71,6 @@ enum ProposalDiff {
                 diagnostic: "The proposal diff could not be computed: \(WorkbenchErrorPresentation.describe(error))"
             )
         }
-    }
-
-    /// Keeps every addition/removal, merging overlapping three-line context windows.
-    static func hunks(rows: [ProposalDiffLine]) -> [ProposalDiffHunk] {
-        var ranges: [Range<Int>] = []
-        for index in rows.indices where rows[index].kind != .context {
-            let range = max(0, index - 3)..<min(rows.count, index + 4)
-            if let last = ranges.last, range.lowerBound <= last.upperBound {
-                ranges[ranges.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
-            } else {
-                ranges.append(range)
-            }
-        }
-        return ranges.map { ProposalDiffHunk(id: $0.lowerBound, rows: Array(rows[$0])) }
     }
 
     /// Reconstructs exact source bytes from rows for the requested side; used for regression checks and copy-safe review.
