@@ -67,6 +67,14 @@ impl ProcessTree {
         &mut self.child
     }
 
+    /// The graceful step before [`Self::kill`]. A child started without a console from a GUI
+    /// process cannot receive `CTRL_BREAK`, so the tree has no signal to send and this returns
+    /// false. The graceful step on Windows is the owner's stdin EOF or protocol shutdown; an
+    /// owner without one goes straight to [`Self::kill`] (design §5.5).
+    pub(crate) fn request_exit(&self) -> bool {
+        false
+    }
+
     /// Terminates every process in the job. Does not reap the direct child.
     pub(crate) fn kill(&self) {
         // SAFETY: the job handle is owned by this tree and live; termination affects only the

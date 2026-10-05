@@ -103,6 +103,13 @@ pub enum ChangeKind {
         operation_id: String,
         outcome: OperationOutcome,
     },
+    /// A long operation registered under an interface-chosen identifier reported progress
+    /// (fetch and branch switch; design §6, DR-18). Not tied to a commit and not versioned;
+    /// samples are rate-limited by their producer, and a later notice supersedes an earlier one.
+    OperationProgressed {
+        operation_id: String,
+        progress: OperationProgress,
+    },
     /// A specification's recovery state changed: a source operation needs or finished recovery,
     /// or its editing queue could not record why it stopped. Re-read its recovery and activity.
     RecoveryChanged { specification_id: String },
@@ -122,6 +129,20 @@ pub enum OperationOutcome {
     Failed {
         code: String,
     },
+}
+
+/// One progress sample of a running operation, as Git reported it on stderr.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct OperationProgress {
+    /// The phase as Git names it, for example `Receiving objects`. Git runs with `LC_ALL=C`, so
+    /// the name is English; interfaces may show it or map known names.
+    pub phase: String,
+    /// Units done in this phase.
+    pub completed: u64,
+    /// Units in this phase, absent while Git is still counting.
+    pub total: Option<u64>,
 }
 
 /// The sequence counter, retained window, deduplication versions and waker list of one workbench.
