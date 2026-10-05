@@ -90,4 +90,4 @@ Never built on macOS. Code exists but is untested:
 ## 6. Later (increment 5)
 
 - **T5.8 Mac session B:** signing and notarization of the macOS Tauri build, installed-app checks, Tauri macOS ledger evidence and the native regression suites.
-- Per-task macOS boxes of T1.21 (schema 12 upgrade: both macOS apps writing schema 12 release together, D18), T1.22–T1.26, T2.x and T5.x.
+- Per-task macOS boxes of T1.21 (schema 12 upgrade: both macOS apps writing schema 12 release together, D18), T1.22–T1.26, T2.x and T5.x. T5.4 (updater) moved to SPEC-013 (D40) and has no macOS box here.
