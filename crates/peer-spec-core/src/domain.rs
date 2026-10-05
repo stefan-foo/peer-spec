@@ -41,6 +41,7 @@ pub struct SpecificationRow {
 
 /// Supported presentation kinds; unsupported files remain explicit inventory entries.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DocumentKind {
     Markdown,
     Image,
@@ -50,6 +51,7 @@ pub enum DocumentKind {
 
 /// A regular file in the bounded specification inventory.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DocumentEntry {
     pub relative_path: String,
     pub title: String,
@@ -59,6 +61,7 @@ pub struct DocumentEntry {
 
 /// Exact saved UTF-8 document source and its escaped presentation, bound to a byte digest.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DocumentSnapshot {
     pub specification_id: String,
     pub relative_path: String,
@@ -71,6 +74,7 @@ pub struct DocumentSnapshot {
 
 /// A renderer location is either text with UTF-16 endpoints or a complete diagram source block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SourceSpanKind {
     Text,
     Diagram,
@@ -78,6 +82,7 @@ pub enum SourceSpanKind {
 
 /// App-generated source map; its index is valid only for this exact document revision.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SourceSpan {
     pub start_utf8: u64,
     pub end_utf8: u64,
@@ -104,6 +109,7 @@ pub struct DocumentSelection {
 
 /// A heading points to UTF-8 source coordinates and a generated presentation anchor.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct OutlineEntry {
     pub title: String,
     pub level: u32,

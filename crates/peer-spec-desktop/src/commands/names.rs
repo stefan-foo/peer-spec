@@ -18,4 +18,7 @@ pub const COMMANDS: &[&str] = &[
     "cancel_operation",
     "latest_change_sequence",
     "follow_changes",
+    "list_documents",
+    "read_document",
+    "check_frame_message",
 ];
