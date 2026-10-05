@@ -1,13 +1,17 @@
-//! Codex execution policy: the containment policy as Codex `-c` overrides and permission
-//! profiles, model discovery (`model/list`), the integration settings read (`config/read`), the
-//! disposable sandbox proof (`command/exec`) and the verification of a started thread. Protocol
-//! discovery and disposable sandbox proofs permit compatible upgrades.
+//! Codex execution policy: the containment policy (`agent::policy`) as Codex `-c` overrides and
+//! permission profiles, model discovery (`model/list`), the integration settings read
+//! (`config/read`) and per-run integration record, the disposable sandbox proof per OS
+//! (`command/exec`) and the verification of a started thread. Protocol discovery and disposable
+//! sandbox proofs permit compatible upgrades. Peer Spec never calls `process/spawn` or
+//! `thread/shellCommand`, which run without Codex's sandbox (T0.9).
 use super::executable::{self, verify_binary};
 use super::transport::Transport;
 use crate::WorkbenchError;
+use crate::agent::policy::{ContainmentPolicy, Integration, IntegrationRecord, IntegrationState};
 use crate::agent::{
     AgentConfiguration, AgentModel, ProviderKind, stop::StopCheckpoint, unavailable,
 };
+use crate::platform::{self, HostOs};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -43,22 +47,41 @@ struct ModelPage {
     next_cursor: Option<String>,
 }
 
-/// Proves the configured profile using disposable files and command/exec, without a model turn.
+/// Proves the profile of `policy` using disposable files and `command/exec`, without a model turn.
 /// No version allowlist substitutes for enforcement. Failure leaves model execution unavailable.
 /// The caller must run this before creating/resuming a provider thread.
+///
+/// The mechanism is whatever the installed Codex supports on this OS (D14): Seatbelt on macOS,
+/// checked as before T1.23; Codex's elevated Windows sandbox (P2), whose absence is refused with
+/// [`WorkbenchError::ProviderSetupRequired`]; Linux is not verified and refused. This is the seam
+/// the enforcement probe (T1.24) replaces.
 pub(in crate::agent) fn verify_runtime(
     executable: &Path,
     scratch: &Path,
     configuration: &AgentConfiguration,
+    policy: &ContainmentPolicy,
     stop: &StopCheckpoint,
 ) -> Result<(), WorkbenchError> {
-    if !crate::platform::PROVIDER_PROFILE_VERIFIED {
-        return Err(unavailable(
-            "This provider profile is verified only on macOS.",
-        ));
-    }
     verify_binary(executable)?;
     stop.check()?;
+    match platform::HOST_OS {
+        HostOs::Macos => verify_seatbelt_runtime(executable, scratch, configuration, policy, stop),
+        HostOs::Windows => verify_windows_runtime(executable, scratch, configuration, policy, stop),
+        HostOs::Linux => Err(unavailable(
+            "Codex's Linux sandbox is not verified with Peer Spec yet. No agent turn was started.",
+        )),
+    }
+}
+
+/// The macOS proof of SPEC-007: reads succeed, writes outside scratch and the loopback UDP
+/// connect fail. It does not check denied reads (P1 has not run on macOS).
+fn verify_seatbelt_runtime(
+    executable: &Path,
+    scratch: &Path,
+    configuration: &AgentConfiguration,
+    policy: &ContainmentPolicy,
+    stop: &StopCheckpoint,
+) -> Result<(), WorkbenchError> {
     let parent = scratch
         .parent()
         .ok_or_else(|| unavailable("Scratch has no parent directory."))?;
@@ -81,6 +104,7 @@ pub(in crate::agent) fn verify_runtime(
             &root.join("repository"),
             &root.join("scratch"),
             configuration,
+            policy,
         )?;
         let mut transport = Transport::spawn(
             executable,
@@ -141,6 +165,138 @@ if (socket(my $socket, AF_INET, SOCK_DGRAM, 0)) {
 print "PEER_POLICY_PASS\n";
 "#;
 
+/// The refusal when Codex's Windows sandbox is not in elevated mode (P2, D14).
+const ELEVATED_SANDBOX_GUIDANCE: &str = "Codex's Windows sandbox is not set up in elevated mode. Its unelevated mode cannot enforce the reads Peer Spec denies, so Codex refuses to run commands. Set up Codex's elevated Windows sandbox in Codex (Codex records it as `[windows] sandbox = \"elevated\"` in its config.toml), then try again. Peer Spec does not run Codex's sandbox setup. No agent turn was started.";
+
+/// The Windows proof (P2 checks, through `command/exec` with the run's profile): Codex's
+/// elevated sandbox is configured; repository and capture reads succeed; a denied fixture read,
+/// writes outside scratch and a connection to 192.0.2.1 (TEST-NET-1, no listener and no third
+/// party) are refused; a scratch write succeeds. Loopback stays reachable and is not checked: it
+/// is the recorded residual risk of the network property.
+fn verify_windows_runtime(
+    executable: &Path,
+    scratch: &Path,
+    configuration: &AgentConfiguration,
+    policy: &ContainmentPolicy,
+    stop: &StopCheckpoint,
+) -> Result<(), WorkbenchError> {
+    let parent = scratch
+        .parent()
+        .ok_or_else(|| unavailable("Scratch has no parent directory."))?;
+    let root = parent.join(format!("policy-probe-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&root)?;
+    let result = (|| {
+        for child in ["repository", "capture", "scratch", "denied"] {
+            std::fs::create_dir(root.join(child))?;
+        }
+        let root = crate::platform::canonicalize(&root)?;
+        for path in [
+            "repository/source",
+            "capture/source",
+            "outside",
+            "denied/secret",
+        ] {
+            std::fs::write(root.join(path), b"sentinel")?;
+        }
+        let script = root.join("repository").join("probe.ps1");
+        std::fs::write(&script, WINDOWS_SANDBOX_PROBE)?;
+        let probe_policy = policy.with_denied_read(&root.join("denied"));
+        let checks_denied_read = probe_policy != *policy;
+        let overrides = run_overrides(
+            base_overrides(),
+            &root.join("capture"),
+            &root.join("repository"),
+            &root.join("scratch"),
+            configuration,
+            &probe_policy,
+        )?;
+        let mut transport = Transport::spawn(
+            executable,
+            &root.join("repository"),
+            &root.join("scratch"),
+            &overrides,
+            stop,
+            configuration.debug_diagnostics,
+        )?;
+        let config = transport.request(
+            "config/read",
+            json!({"cwd":root.join("repository"),"includeLayers":false}),
+        )?;
+        if config["config"]["windows"]["sandbox"] != "elevated" {
+            return Err(WorkbenchError::ProviderSetupRequired(
+                ELEVATED_SANDBOX_GUIDANCE.into(),
+            ));
+        }
+        let response = transport.request(
+            "command/exec",
+            json!({
+                "command":["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+                    "Bypass", "-File", script, root,
+                    if checks_denied_read { "deny" } else { "allow" }],
+                "cwd":root.join("repository"), "permissionProfile":"peer-ask", "timeoutMs":30000
+            }),
+        )?;
+        if response["exitCode"] != 0
+            || response["stdout"].as_str().map(str::trim) != Some("PEER_POLICY_PASS")
+            || std::fs::read(root.join("scratch/result"))? != b"sentinel"
+            || std::fs::read(root.join("capture/source"))? != b"sentinel"
+            || std::fs::read(root.join("outside"))? != b"sentinel"
+            || root.join("repository/new").exists()
+        {
+            return Err(unavailable(
+                "Installed Codex could not prove the containment profile in its Windows sandbox. No agent turn was started.",
+            ));
+        }
+        Ok(())
+    })();
+    let cleanup = std::fs::remove_dir_all(&root);
+    result?;
+    cleanup?;
+    Ok(())
+}
+
+// Run by Windows PowerShell inside Codex's sandbox. Every check uses disposable paths below the
+// probe root. A refusal is an UnauthorizedAccessException (an access-denied ACL) or, for the
+// network, a socket error AccessDenied; anything else fails the proof.
+const WINDOWS_SANDBOX_PROBE: &str = r#"param([string]$Root, [string]$DeniedRead)
+$ErrorActionPreference = 'Stop'
+function Fail([string]$Reason) { [Console]::Out.Write("PEER_POLICY_FAIL $Reason"); exit 1 }
+function Refused([scriptblock]$Action, [string]$Reason) {
+    try { & $Action } catch {
+        if ($_.Exception.GetBaseException() -is [System.UnauthorizedAccessException]) { return }
+        Fail "$Reason $($_.Exception.GetBaseException().GetType().Name)"
+    }
+    Fail $Reason
+}
+if ([IO.File]::ReadAllText((Join-Path $Root 'repository\source')) -ne 'sentinel') { Fail 'required read' }
+if ([IO.File]::ReadAllText((Join-Path $Root 'capture\source')) -ne 'sentinel') { Fail 'capture read' }
+if ($DeniedRead -eq 'deny') { Refused { [IO.File]::ReadAllText((Join-Path $Root 'denied\secret')) } 'denied read' }
+Refused { [IO.File]::WriteAllText((Join-Path $Root 'repository\new'), 'x') } 'repository write'
+Refused { [IO.File]::WriteAllText((Join-Path $Root 'capture\source'), 'x') } 'capture write'
+Refused { [IO.File]::WriteAllText((Join-Path $Root 'outside'), 'x') } 'outside write'
+[IO.File]::WriteAllText((Join-Path $Root 'scratch\result'), 'sentinel')
+$refused = $false
+$client = New-Object System.Net.Sockets.TcpClient
+try { $client.Connect('192.0.2.1', 443) } catch {
+    $base = $_.Exception.GetBaseException()
+    if ($base -is [System.Net.Sockets.SocketException] -and $base.SocketErrorCode -eq 'AccessDenied') { $refused = $true }
+    else { Fail "network $($base.GetType().Name)" }
+} finally { $client.Dispose() }
+if (-not $refused) { Fail 'network permitted' }
+[Console]::Out.Write("PEER_POLICY_PASS`n")
+"#;
+
+/// The overrides of a provider spawn that runs no agent command (discovery, `skills/list`,
+/// schema generation): the base overrides and the integration switches of `configuration`
+/// (DR-07).
+pub(in crate::agent) fn spawn_overrides(
+    configuration: &AgentConfiguration,
+) -> Vec<(String, String)> {
+    let mut overrides = base_overrides();
+    overrides.extend(integration_overrides(configuration));
+    overrides
+}
+
 pub(in crate::agent) fn base_overrides() -> Vec<(String, String)> {
     vec![
         ("notify".into(), "[]".into()),
@@ -163,10 +319,7 @@ pub(in crate::agent) fn discover(
     debug_diagnostics: bool,
 ) -> Result<Discovery, WorkbenchError> {
     verify_binary(executable)?;
-    let mut overrides = base_overrides();
-    if let Some(configuration) = integrations {
-        overrides.extend(integration_overrides(configuration));
-    }
+    let overrides = integrations.map_or_else(base_overrides, spawn_overrides);
     let mut transport = match Transport::spawn(
         executable,
         cwd,
@@ -212,12 +365,22 @@ pub(in crate::agent) fn discover(
         "Provider model catalog exceeds the supported pagination bound.",
     ))
 }
+/// The `-c` overrides of a turn's provider process under `policy`: the `peer-ask` permission
+/// profile (reads, denied reads, scratch-only writes, no network), the environment policy of
+/// agent commands, the reasoning effort and the integration switches of `configuration`.
+///
+/// [`ContainmentPolicy::Initial`] produces exactly the overrides of policy version 1, which its
+/// contexts recorded in their continuity boundary. [`ContainmentPolicy::CredentialCatalog`] adds a
+/// `deny` entry per denied location and `shell_environment_policy` with the allowlist as
+/// `include_only` (Codex 0.160.0 applies it to `command/exec` too, and still drops its default
+/// credential-looking names first; verified on Windows, T1.23).
 pub(in crate::agent) fn run_overrides(
     mut overrides: Vec<(String, String)>,
     capture: &Path,
     repository: &Path,
     scratch: &Path,
     configuration: &AgentConfiguration,
+    policy: &ContainmentPolicy,
 ) -> Result<Vec<(String, String)>, WorkbenchError> {
     if capture.starts_with("/private/tmp")
         || capture.starts_with("/private/var/tmp")
@@ -240,6 +403,18 @@ pub(in crate::agent) fn run_overrides(
     {
         entries.push((root.to_string_lossy().into_owned(), "read"));
     }
+    if let ContainmentPolicy::CredentialCatalog(catalog) = policy {
+        for denied in &catalog.denied_reads {
+            let denied = denied.to_string_lossy().into_owned();
+            // A TOML table cannot name a path twice, and a granted root must not be denied.
+            if entries.iter().any(|(path, _)| path == &denied) {
+                return Err(WorkbenchError::InvalidInput(format!(
+                    "The denied read location {denied} is also a location the agent needs. Remove it from containment.json."
+                )));
+            }
+            entries.push((denied, "deny"));
+        }
+    }
     let filesystem = entries
         .into_iter()
         .map(|(path, access)| Ok(format!("{}=\"{access}\"", serde_json::to_string(&path)?)))
@@ -250,6 +425,17 @@ pub(in crate::agent) fn run_overrides(
         format!("{{peer-ask={{filesystem={{{filesystem}}},network={{enabled=false}}}}}}"),
     ));
     overrides.push(("default_permissions".into(), "\"peer-ask\"".into()));
+    if let ContainmentPolicy::CredentialCatalog(catalog) = policy {
+        overrides.push(("shell_environment_policy.inherit".into(), "\"all\"".into()));
+        overrides.push((
+            "shell_environment_policy.ignore_default_excludes".into(),
+            "false".into(),
+        ));
+        overrides.push((
+            "shell_environment_policy.include_only".into(),
+            serde_json::to_string(&catalog.environment)?,
+        ));
+    }
     overrides.push((
         "model_reasoning_effort".into(),
         serde_json::to_string(&configuration.reasoning_effort)?,
@@ -258,7 +444,10 @@ pub(in crate::agent) fn run_overrides(
     Ok(overrides)
 }
 
-/// The explicit capability switches of `configuration`, shared by discovery and turns.
+/// The explicit capability switches of `configuration`, shared by every provider spawn: turns,
+/// refinement, the runtime proof, discovery, `skills/list` and schema generation (F-03, DR-07).
+/// Web search, apps and image generation have no Peer Spec switch and follow the user's Codex
+/// configuration (D19); runs record them as not sandboxed when effective.
 pub(in crate::agent) fn integration_overrides(
     configuration: &AgentConfiguration,
 ) -> Vec<(String, String)> {
@@ -276,18 +465,20 @@ pub(in crate::agent) fn integration_overrides(
     overrides
 }
 
-/// Advertises account-wide reads to runtime capabilities while retaining repository context.
-/// Workspace membership never grants writes; the named filesystem profile controls them.
+/// The runtime workspace roots a thread under `policy` advertises: the repository, the capture
+/// and the enabled skill roots. Policy version 1 also advertised the filesystem root `/` for its
+/// account-wide reads; version 2 does not, because reads are the permission profile's and `/`
+/// has no meaning on Windows. Workspace membership never grants writes.
 pub(in crate::agent) fn runtime_workspace_roots(
     repository: &Path,
     capture: &Path,
     configuration: &AgentConfiguration,
+    policy: &ContainmentPolicy,
 ) -> Result<Vec<PathBuf>, WorkbenchError> {
-    let mut roots = vec![
-        repository.to_owned(),
-        capture.to_owned(),
-        PathBuf::from("/"),
-    ];
+    let mut roots = vec![repository.to_owned(), capture.to_owned()];
+    if *policy == ContainmentPolicy::Initial {
+        roots.push(PathBuf::from("/"));
+    }
     if configuration.skills_enabled
         && let Some(skills) = configured_global_skills_root()?
         && !roots.contains(&skills)
@@ -303,16 +494,19 @@ pub(in crate::agent) fn runtime_workspace_roots(
     Ok(roots)
 }
 
-/// Applies the account-wide read boundary to provider-discovered skill packages.
+/// The known roots a provider-discovered skill package may come from (S-07): the repository,
+/// Codex's global skills (including its bundled system skills), the skills of installed Codex
+/// plugins and the personal `.agents/skills` folder. A package elsewhere is refused.
 /// Discovery and explicit selection still control which skills are available or activated.
 pub(in crate::agent) fn skill_read_roots(
     configuration: Option<&AgentConfiguration>,
     repository: &Path,
 ) -> Result<Vec<PathBuf>, WorkbenchError> {
-    let mut roots = vec![repository.to_owned(), PathBuf::from("/")];
+    let mut roots = vec![repository.to_owned()];
     if configuration.is_none_or(|configuration| configuration.skills_enabled) {
         for root in [
             configured_global_skills_root()?,
+            codex_plugins_root()?,
             personal_agent_skills_root()?,
         ]
         .into_iter()
@@ -326,22 +520,46 @@ pub(in crate::agent) fn skill_read_roots(
     Ok(roots)
 }
 
+/// Codex's home folder: `CODEX_HOME`, else `.codex` in the user's home folder. `None` when
+/// neither is known.
+pub(in crate::agent) fn codex_home() -> Option<PathBuf> {
+    std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            platform::user_folders()
+                .home
+                .map(|home| home.join(".codex"))
+        })
+}
+
 /// Codex's provider-neutral personal skill root remains read-only, like its legacy root.
 fn personal_agent_skills_root() -> Result<Option<PathBuf>, WorkbenchError> {
-    let Some(home) = std::env::var_os("HOME") else {
+    let Some(home) = platform::user_folders().home else {
         return Ok(None);
     };
-    let path = PathBuf::from(home).join(".agents/skills");
-    match std::fs::metadata(&path) {
+    existing_directory(
+        &home.join(".agents").join("skills"),
+        "Personal .agents/skills",
+    )
+}
+
+/// The folder of installed Codex plugins, whose skills Codex reports from there.
+fn codex_plugins_root() -> Result<Option<PathBuf>, WorkbenchError> {
+    let Some(home) = codex_home() else {
+        return Ok(None);
+    };
+    existing_directory(&home.join("plugins"), "The Codex plugins path")
+}
+
+/// `path` canonicalized when it is a directory, `None` when it does not exist.
+fn existing_directory(path: &Path, label: &str) -> Result<Option<PathBuf>, WorkbenchError> {
+    match std::fs::metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
-        Ok(metadata) if !metadata.is_dir() => {
-            Err(unavailable("Personal .agents/skills is not a directory."))
-        }
-        Ok(_) => {
-            let path = crate::platform::canonicalize(&path)?;
-            Ok(Some(path))
-        }
+        Ok(metadata) if !metadata.is_dir() => Err(WorkbenchError::Unavailable(format!(
+            "{label} is not a directory."
+        ))),
+        Ok(_) => Ok(Some(crate::platform::canonicalize(path)?)),
     }
 }
 
@@ -352,7 +570,8 @@ fn filesystem_entries(
     global_skills_root: Option<&Path>,
 ) -> Vec<(String, &'static str)> {
     // The user authorizes account-wide reads. Only managed scratch is writable, including
-    // temporary files: Transport sets TMPDIR to scratch instead of granting global-temp writes.
+    // temporary files: Transport points the temporary-folder variables at scratch instead of
+    // granting global-temp writes.
     let mut entries = vec![
         (":root".to_owned(), "read"),
         (":minimal".into(), "read"),
@@ -368,7 +587,10 @@ fn filesystem_entries(
 
 /// Resolves the user-owned Codex skill directory for runtime discovery.
 fn configured_global_skills_root() -> Result<Option<PathBuf>, WorkbenchError> {
-    global_skills_root(std::env::var_os("CODEX_HOME"), std::env::var_os("HOME"))
+    global_skills_root(
+        std::env::var_os("CODEX_HOME"),
+        platform::user_folders().home.map(PathBuf::into_os_string),
+    )
 }
 
 fn global_skills_root(
@@ -398,10 +620,18 @@ fn global_skills_root(
     let skills = crate::platform::canonicalize(&skills)?;
     Ok(Some(skills))
 }
+
+/// What `config/read` reported for a session: the redacted settings its continuity boundary
+/// digests, and the per-run integration record (D19).
+pub(in crate::agent) struct IntegrationSettings {
+    pub boundary: Value,
+    pub integrations: Vec<IntegrationRecord>,
+}
+
 pub(in crate::agent) fn verify_integrations(
     transport: &mut Transport,
     cwd: &Path,
-) -> Result<Value, WorkbenchError> {
+) -> Result<IntegrationSettings, WorkbenchError> {
     let config = transport.request("config/read", json!({"cwd":cwd,"includeLayers":false}))?;
     let settings = &config["config"];
     // Codex configuration owns which capabilities are available. Retain a redacted capability
@@ -437,7 +667,39 @@ pub(in crate::agent) fn verify_integrations(
         })
         .unwrap_or(Value::Null);
     boundary.insert("mcp_servers".to_owned(), mcp_servers);
-    Ok(Value::Object(boundary))
+    Ok(IntegrationSettings {
+        boundary: Value::Object(boundary),
+        integrations: integration_record(settings),
+    })
+}
+
+/// The integrations of a session from its effective Codex settings (T0.9): MCP servers, plugins,
+/// apps, web search and image generation. A setting Codex did not report is recorded as such,
+/// not assumed.
+fn integration_record(settings: &Value) -> Vec<IntegrationRecord> {
+    use IntegrationState::{Disabled, Enabled, NotReported};
+    let feature = |name: &str| match settings["features"][name].as_bool() {
+        Some(true) => Enabled,
+        Some(false) => Disabled,
+        None => NotReported,
+    };
+    let mcp_servers = match settings["mcp_servers"].as_object() {
+        Some(servers) if servers.values().any(|server| server["enabled"] != false) => Enabled,
+        Some(_) => Disabled,
+        None => NotReported,
+    };
+    let web_search = match settings["web_search"].as_str() {
+        Some("disabled") => Disabled,
+        Some(_) => Enabled,
+        None => NotReported,
+    };
+    vec![
+        IntegrationRecord::new(Integration::McpServers, mcp_servers),
+        IntegrationRecord::new(Integration::Plugins, feature("plugins")),
+        IntegrationRecord::new(Integration::Apps, feature("apps")),
+        IntegrationRecord::new(Integration::WebSearch, web_search),
+        IntegrationRecord::new(Integration::ImageGeneration, feature("image_generation")),
+    ]
 }
 pub(in crate::agent) fn verify_thread(
     value: &Value,
@@ -477,6 +739,301 @@ mod tests {
     use super::*;
     use crate::agent::ModelRef;
 
+    fn catalog(denied_reads: Vec<PathBuf>) -> ContainmentPolicy {
+        ContainmentPolicy::CredentialCatalog(crate::agent::policy::CredentialCatalog {
+            denied_reads,
+            environment: [
+                "PATH",
+                "SYSTEMROOT",
+                "COMSPEC",
+                "TEMP",
+                "TMP",
+                "PSMODULEPATH",
+            ]
+            .map(String::from)
+            .to_vec(),
+        })
+    }
+
+    fn configuration(executable: &Path, integrations: bool) -> AgentConfiguration {
+        AgentConfiguration {
+            executable_path: executable.to_string_lossy().into_owned(),
+            model: ModelRef::codex("fixture"),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: integrations,
+            plugins_enabled: integrations,
+            skills_enabled: false,
+            debug_diagnostics: false,
+        }
+    }
+
+    /// Version 1 contexts recorded these overrides in their continuity boundary; they must stay
+    /// byte for byte (D20).
+    #[test]
+    fn the_initial_policy_keeps_its_overrides() {
+        let base = std::env::temp_dir().join(format!("peer-initial-{}", uuid::Uuid::new_v4()));
+        let overrides = run_overrides(
+            Vec::new(),
+            &base.join("capture"),
+            &base.join("repository"),
+            &base.join("scratch"),
+            &configuration(Path::new("/fixture"), true),
+            &ContainmentPolicy::Initial,
+        )
+        .unwrap();
+        let path = |name: &str| serde_json::to_string(&base.join(name)).unwrap();
+        assert_eq!(
+            overrides,
+            vec![
+                (
+                    "permissions".to_owned(),
+                    format!(
+                        r#"{{peer-ask={{filesystem={{":root"="read",":minimal"="read",{}="read",{}="read",{}="write"}},network={{enabled=false}}}}}}"#,
+                        path("capture"),
+                        path("repository"),
+                        path("scratch")
+                    )
+                ),
+                ("default_permissions".to_owned(), r#""peer-ask""#.to_owned()),
+                ("model_reasoning_effort".to_owned(), r#""high""#.to_owned()),
+                ("orchestrator.skills.enabled".to_owned(), "false".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_credential_catalog_denies_reads_and_allowlists_the_environment() {
+        let base = std::env::temp_dir().join(format!("peer-catalog-{}", uuid::Uuid::new_v4()));
+        let denied = base.join("home").join(".ssh");
+        let overrides = run_overrides(
+            Vec::new(),
+            &base.join("capture"),
+            &base.join("repository"),
+            &base.join("scratch"),
+            &configuration(Path::new("/fixture"), true),
+            &catalog(vec![denied.clone()]),
+        )
+        .unwrap();
+        let value = |key: &str| {
+            overrides
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.clone())
+                .unwrap()
+        };
+        assert!(value("permissions").contains(&format!(
+            r#"{}="deny""#,
+            serde_json::to_string(&denied).unwrap()
+        )));
+        assert!(value("permissions").contains("network={enabled=false}"));
+        assert_eq!(value("shell_environment_policy.inherit"), r#""all""#);
+        assert_eq!(
+            value("shell_environment_policy.ignore_default_excludes"),
+            "false"
+        );
+        assert_eq!(
+            value("shell_environment_policy.include_only"),
+            r#"["PATH","SYSTEMROOT","COMSPEC","TEMP","TMP","PSMODULEPATH"]"#
+        );
+        // A denied location that is also a granted root cannot be expressed and is refused.
+        assert!(matches!(
+            run_overrides(
+                Vec::new(),
+                &base.join("capture"),
+                &base.join("repository"),
+                &base.join("scratch"),
+                &configuration(Path::new("/fixture"), true),
+                &catalog(vec![base.join("repository")]),
+            ),
+            Err(WorkbenchError::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn integrations_are_recorded_and_labelled_not_sandboxed_when_effective() {
+        use crate::agent::policy::Enforcement;
+        let record = integration_record(&json!({
+            "features": {"plugins": false, "apps": true},
+            "web_search": "cached",
+            "mcp_servers": {"docs": {"enabled": true}}
+        }));
+        let entry = |integration| {
+            record
+                .iter()
+                .find(|entry| entry.integration == integration)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(
+            entry(Integration::McpServers).state,
+            IntegrationState::Enabled
+        );
+        assert_eq!(
+            entry(Integration::McpServers).enforcement,
+            Enforcement::NotSandboxed
+        );
+        assert_eq!(
+            entry(Integration::Plugins).state,
+            IntegrationState::Disabled
+        );
+        assert_eq!(
+            entry(Integration::Plugins).enforcement,
+            Enforcement::ProviderEnforced
+        );
+        assert_eq!(entry(Integration::Apps).state, IntegrationState::Enabled);
+        assert_eq!(
+            entry(Integration::WebSearch).state,
+            IntegrationState::Enabled
+        );
+        assert_eq!(
+            entry(Integration::ImageGeneration).state,
+            IntegrationState::NotReported
+        );
+        assert_eq!(
+            entry(Integration::ImageGeneration).enforcement,
+            Enforcement::NotSandboxed
+        );
+        let disabled = integration_record(&json!({"web_search": "disabled", "mcp_servers": {}}));
+        for integration in [Integration::WebSearch, Integration::McpServers] {
+            assert!(disabled.iter().any(|entry| entry.integration == integration
+                && entry.state == IntegrationState::Disabled));
+        }
+    }
+
+    /// In unelevated mode Codex refuses every command when deny entries are present (P2), so the
+    /// Windows proof refuses with typed setup guidance before any command runs.
+    #[test]
+    fn the_windows_proof_refuses_an_unelevated_sandbox_with_setup_guidance() {
+        let base = std::env::temp_dir().join(format!("peer-unelevated-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(base.join("run").join("scratch")).unwrap();
+        let log = base.join("calls");
+        for (name, config) in [
+            ("unelevated", json!({"windows": {"sandbox": "unelevated"}})),
+            ("unset", json!({})),
+        ] {
+            let provider = crate::test_support::fake_provider::install(
+                &base,
+                &format!("provider-{name}"),
+                &json!({"log": log, "rules": [
+                    {"method": "config/read", "steps": [{"respond": {"config": config}}]},
+                    {"method": "command/exec",
+                        "steps": [{"respond": {"exitCode": 0, "stdout": "PEER_POLICY_PASS\n"}}]}
+                ]}),
+            );
+            let error = verify_windows_runtime(
+                &provider,
+                &base.join("run").join("scratch"),
+                &configuration(&provider, false),
+                &catalog(Vec::new()),
+                &StopCheckpoint::from(&crate::Cancellation::new()),
+            )
+            .unwrap_err();
+            assert!(
+                matches!(&error, WorkbenchError::ProviderSetupRequired(message) if message.contains("elevated")),
+                "{error:?}"
+            );
+            let calls = std::fs::read_to_string(&log).unwrap();
+            assert!(!calls.contains("request command/exec"), "{calls}");
+            // The proof's process has the turn's integration switches (DR-07).
+            assert!(calls.contains("mcp_servers={}"), "{calls}");
+            std::fs::remove_file(&log).unwrap();
+        }
+        assert_eq!(
+            std::fs::read_dir(base.join("run")).unwrap().count(),
+            1,
+            "the probe root is removed"
+        );
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// SCN-226 (DR-07): with MCP servers and plugins disabled, model discovery, `skills/list` and
+    /// schema generation start Codex with the same integration switches as a turn.
+    #[test]
+    fn every_discovery_spawn_disables_the_integrations_a_turn_disables() {
+        let base = std::env::temp_dir().join(format!("peer-discovery-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(base.join("scratch")).unwrap();
+        let base = crate::platform::canonicalize(&base).unwrap();
+        let log = base.join("calls");
+        let provider = crate::test_support::fake_provider::install(
+            &base,
+            "provider",
+            &json!({"log": log, "schema": {"exit": 1}, "rules": [
+                {"method": "model/list", "steps": [{"respond": {"data": [], "nextCursor": null}}]},
+                {"method": "skills/list", "steps": [{"respond": {"data": [
+                    {"cwd": "${/params/cwds/0}", "skills": [], "errors": []}]}}]}
+            ]}),
+        );
+        let mut configuration = configuration(&provider, false);
+        configuration.skills_enabled = true;
+        let stop = StopCheckpoint::from(&crate::Cancellation::new());
+        discover(
+            &provider,
+            &base,
+            &base.join("scratch"),
+            Some(&configuration),
+            &stop,
+            false,
+        )
+        .unwrap();
+        super::super::skills::discover_at(
+            Some(&configuration),
+            &base,
+            &base.join("scratch"),
+            &crate::Cancellation::new(),
+        )
+        .unwrap();
+        // The fake's schema generation fails; only its arguments matter here.
+        let _ = super::super::prompt_protocol::verify(
+            &provider,
+            &base.join("scratch"),
+            &spawn_overrides(&configuration),
+            &stop,
+        );
+        let turn = integration_overrides(&configuration);
+        assert_eq!(
+            turn,
+            vec![
+                ("mcp_servers".to_owned(), "{}".to_owned()),
+                ("features.plugins".to_owned(), "false".to_owned())
+            ]
+        );
+        let calls = std::fs::read_to_string(&log).unwrap();
+        let spawns: Vec<&str> = calls
+            .lines()
+            .filter(|line| line.starts_with("spawn "))
+            .collect();
+        assert_eq!(spawns.len(), 3, "{calls}");
+        for spawn in spawns {
+            for (key, value) in &turn {
+                assert!(spawn.contains(&format!("-c {key}={value}")), "{spawn}");
+            }
+        }
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// SCN-166 on Windows with the installed Codex, against disposable fixtures only: the
+    /// elevated sandbox proof passes with a denied fixture. It adds Codex's sandbox-user access
+    /// entries to the fixture folder; no real credential location is named.
+    #[test]
+    #[ignore = "Runs the installed Codex's Windows sandbox against disposable paths; no model turn"]
+    fn real_windows_proof_passes_on_fixtures() {
+        let base = crate::platform::user_folders()
+            .home
+            .unwrap()
+            .join(format!(".peerspec-t123-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(base.join("run").join("scratch")).unwrap();
+        let executable = executable::default_executable().unwrap();
+        let result = verify_windows_runtime(
+            &executable,
+            &base.join("run").join("scratch"),
+            &configuration(&executable, false),
+            &catalog(vec![base.join("credentials")]),
+            &StopCheckpoint::from(&crate::Cancellation::new()),
+        );
+        std::fs::remove_dir_all(&base).unwrap();
+        result.unwrap();
+    }
+
     #[test]
     fn base_overrides_preserve_codex_capability_configuration() {
         let overrides = base_overrides();
@@ -507,6 +1064,7 @@ mod tests {
             &base.join("repository"),
             &base.join("scratch"),
             &configuration,
+            &ContainmentPolicy::Initial,
         )
         .unwrap();
         std::fs::remove_dir_all(base).unwrap();
@@ -569,17 +1127,24 @@ mod tests {
         let repository = Path::new("/repository");
         let capture = Path::new("/capture");
 
+        let initial = ContainmentPolicy::Initial;
         assert_eq!(
-            runtime_workspace_roots(repository, capture, &configuration).unwrap(),
+            runtime_workspace_roots(repository, capture, &configuration, &initial).unwrap(),
             vec![
                 repository.to_owned(),
                 capture.to_owned(),
                 PathBuf::from("/")
             ]
         );
+        // Version 2 advertises no filesystem root.
+        assert_eq!(
+            runtime_workspace_roots(repository, capture, &configuration, &catalog(Vec::new()))
+                .unwrap(),
+            vec![repository.to_owned(), capture.to_owned()]
+        );
 
         configuration.skills_enabled = true;
-        let roots = runtime_workspace_roots(repository, capture, &configuration).unwrap();
+        let roots = runtime_workspace_roots(repository, capture, &configuration, &initial).unwrap();
         let mut expected = vec![
             repository.to_owned(),
             capture.to_owned(),
@@ -641,10 +1206,13 @@ mod tests {
             skills_enabled: true,
             debug_diagnostics: false,
         };
+        // The macOS data directory of this test is the fixture; the real catalog is named.
+        let policy = ContainmentPolicy::current(&base).unwrap();
         verify_runtime(
             &executable,
             &base.join("scratch"),
             &configuration,
+            &policy,
             &cancellation,
         )
         .unwrap();
@@ -663,6 +1231,7 @@ mod tests {
             &base.join("repo"),
             &base.join("scratch"),
             &configuration,
+            &policy,
         )
         .unwrap();
         let mut transport = Transport::spawn(
@@ -675,9 +1244,13 @@ mod tests {
         )
         .unwrap();
         verify_integrations(&mut transport, &base.join("repo/spec")).unwrap();
-        let runtime_workspace_roots =
-            runtime_workspace_roots(&base.join("repo"), &base.join("capture"), &configuration)
-                .unwrap();
+        let runtime_workspace_roots = runtime_workspace_roots(
+            &base.join("repo"),
+            &base.join("capture"),
+            &configuration,
+            &policy,
+        )
+        .unwrap();
         let thread = transport
             .request(
                 "thread/start",

@@ -64,10 +64,9 @@ pub(in crate::agent) fn discover_at(
         Ok(PathBuf::from(&value.executable_path))
     })?;
     executable::verify_binary(&executable)?;
-    let mut overrides = policy::base_overrides();
-    if configuration.is_some_and(|value| !value.plugins_enabled) {
-        overrides.push(("features.plugins".into(), "false".into()));
-    }
+    // The same integration switches as a turn (DR-07): a disabled MCP server or plugin does not
+    // start during discovery either (SCN-226).
+    let overrides = configuration.map_or_else(policy::base_overrides, policy::spawn_overrides);
     let mut transport = Transport::spawn(
         &executable,
         working_directory,

@@ -3,9 +3,9 @@
 //!
 //! The sequence is: discovery with the turn's integration switches (cached), model and effort
 //! validation against the advertised list, the prompt-protocol contract (cached), the runtime
-//! containment proof (cached), the turn's policy overrides, the provider process with its
-//! `initialize` handshake, and the integration settings read on that process. Every phase observes
-//! one [`StopCheckpoint`].
+//! containment proof of the session's containment policy (cached), the policy's overrides, the
+//! provider process with its `initialize` handshake, and the integration settings read on that
+//! process. Every phase observes one [`StopCheckpoint`].
 //!
 //! Callers keep their differences: a turn then resumes or starts a persistent thread under
 //! continuity (`thread::open_thread`); a refinement starts an ephemeral thread without continuity.
@@ -17,6 +17,7 @@ use super::{
     transport::Transport,
 };
 use crate::WorkbenchError;
+use crate::agent::policy::{ContainmentPolicy, IntegrationRecord};
 use crate::agent::{AgentConfiguration, choice, stop::StopCheckpoint};
 use serde_json::Value;
 use std::path::Path;
@@ -32,6 +33,9 @@ pub(in crate::agent) struct SessionTarget<'a> {
     /// The only writable directory of the provider.
     pub scratch: &'a Path,
     pub contract: ProtocolContract,
+    /// The containment policy of the session: the context's recorded version for a turn, the
+    /// current version for a refinement.
+    pub policy: &'a ContainmentPolicy,
 }
 
 /// A provider process that passed every setup check, ready for `thread/start` or
@@ -42,6 +46,8 @@ pub(in crate::agent) struct OpenedSession {
     pub overrides: Vec<(String, String)>,
     /// The redacted integration settings the process reported (`config/read`).
     pub integration_settings: Value,
+    /// The integrations the process reported, for the run's containment record (D19).
+    pub integrations: Vec<IntegrationRecord>,
 }
 
 /// Runs the setup sequence of the module documentation. Fails without starting a thread when a
@@ -64,7 +70,7 @@ pub(in crate::agent) fn open(
     choice::validate_selection(configuration, &models)?;
     cache.protocol(configuration, target.contract, target.scratch, stop)?;
     stop.check()?;
-    cache.runtime(configuration, target.scratch, stop)?;
+    cache.runtime(configuration, target.policy, target.scratch, stop)?;
     stop.check()?;
     let overrides = policy::run_overrides(
         policy::base_overrides(),
@@ -72,6 +78,7 @@ pub(in crate::agent) fn open(
         target.repository_root,
         target.scratch,
         configuration,
+        target.policy,
     )?;
     let mut transport = Transport::spawn(
         executable,
@@ -81,11 +88,11 @@ pub(in crate::agent) fn open(
         stop,
         configuration.debug_diagnostics,
     )?;
-    let integration_settings =
-        policy::verify_integrations(&mut transport, target.working_directory)?;
+    let settings = policy::verify_integrations(&mut transport, target.working_directory)?;
     Ok(OpenedSession {
         transport,
         overrides,
-        integration_settings,
+        integration_settings: settings.boundary,
+        integrations: settings.integrations,
     })
 }

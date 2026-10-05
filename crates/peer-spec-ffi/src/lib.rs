@@ -129,6 +129,11 @@ pub enum WorkbenchError {
         code: String,
         message: String,
     },
+    /// The provider's own sandbox setup is missing; the message names it. Nothing started.
+    ProviderSetupRequired {
+        code: String,
+        message: String,
+    },
 }
 /// How a Git command failed; `Other` is the explicit unclassified case.
 #[derive(Debug, uniffi::Enum)]
@@ -260,7 +265,8 @@ impl std::fmt::Display for WorkbenchError {
             | Self::AgentCapacity { message, .. }
             | Self::SteeringTargetEnded { message, .. }
             | Self::Closed { message, .. }
-            | Self::ProjectNotTrusted { message, .. } => message,
+            | Self::ProjectNotTrusted { message, .. }
+            | Self::ProviderSetupRequired { message, .. } => message,
         };
         f.write_str(message)
     }
@@ -300,6 +306,9 @@ impl From<core::WorkbenchError> for WorkbenchError {
             }
             core::WorkbenchError::Closed(_) => Self::Closed { code, message },
             core::WorkbenchError::ProjectNotTrusted(_) => Self::ProjectNotTrusted { code, message },
+            core::WorkbenchError::ProviderSetupRequired(_) => {
+                Self::ProviderSetupRequired { code, message }
+            }
         }
     }
 }

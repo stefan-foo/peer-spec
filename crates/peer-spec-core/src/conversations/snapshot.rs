@@ -33,6 +33,9 @@ pub struct ConversationSnapshot {
     pub active_run_id: Option<String>,
     /// The conversation's newest personal run of any status, with the same filtering.
     pub latest_run_id: Option<String>,
+    /// Present when the discussion's agent context runs under an older containment policy than
+    /// a new context would (D20, SCN-258); starting a new agent context applies the newer one.
+    pub newer_containment_policy: Option<crate::agent::ContainmentPolicyNotice>,
 }
 
 /// One transcript page. `after` is the cursor that produced it: the ordinal of the message
@@ -58,11 +61,14 @@ impl Workbench {
         let editable_message_id = editable_message_id(&transaction, &conversation)?;
         let (active_run_id, latest_run_id) =
             crate::agent::personal_run_ids(&transaction, conversation_id)?;
+        let newer_containment_policy =
+            crate::agent::containment_notice(&transaction, conversation_id)?;
         Ok(ConversationSnapshot {
             conversation,
             editable_message_id,
             active_run_id,
             latest_run_id,
+            newer_containment_policy,
         })
     }
 

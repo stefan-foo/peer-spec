@@ -38,6 +38,16 @@ const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
 /// Object store layout: `objects/<first two hex digits>/<digest>`.
 const OBJECT_LAYOUT: u32 = 1;
 const DATABASE_FILE: &str = "workbench.sqlite";
+/// The data-directory files that hold the store's records (the database and its SQLite side
+/// files) and the personal provider settings. Agent commands are denied reading them (SPEC-008
+/// T1.23); a file that does not exist yet is still named.
+pub(crate) const PRIVATE_STORE_FILES: &[&str] = &[
+    DATABASE_FILE,
+    "workbench.sqlite-wal",
+    "workbench.sqlite-shm",
+    "workbench.sqlite-journal",
+    "settings.toml",
+];
 pub(crate) const OBJECTS_DIRECTORY: &str = "objects";
 /// Explicit wait for the writer lock instead of relying on the library default (C-15).
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
