@@ -864,6 +864,14 @@
     - the shell still uses the scaffold layout; restyling it waits for the projects slice merge;
     - per-OS visual checks in the real app;
     - window-inactive states, text scaling and forced colours.
+- Refinement 2026-10-05 (`2feea6b`, `0488435`, D36):
+  - **Metrics:** compact macOS-like controls at 22, 19 and 16 px; 13 px and 11 px text; 28 px toolbar items.
+  - **Components:** a shared `MenuButton`, and `SplitView` panes that can collapse.
+  - **Icons:** meaning-based names over vendored Phosphor glyphs (MIT, licence file beside them), chosen over Lucide for closeness to SF Symbols; see the Icons section of DESIGN.md.
+  - **Platform layer:** applied at startup. The alias tokens are removed.
+  - **Tests:** 76 frontend tests pass.
+  - **Real-app check:** dark mode on Windows only, and it painted only with local workarounds that are not committed (see T2.7).
+  - **Open:** light mode, hover and narrow widths in the real app; forced colours; text scaling; Linux and macOS.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -874,6 +882,12 @@
 ### T2.7 Application shell
 
 - [ ] Implemented
+- Status 2026-10-05, visual part (`7d684b2`, `2feea6b`):
+  - **Title bar:** a unified 40 px toolbar with the sidebar toggle, the app name, a clickable breadcrumb, and disabled placeholders for tools not built yet.
+  - **Windows:** the system title bar is removed; caption buttons and drag regions are drawn. Platform-scoped `core:window` capabilities are kept minimal and pinned by a test.
+  - **macOS:** an overlay title bar (unverified). **Linux:** system decorations.
+  - **BLOCKER found 2026-10-05:** on this Windows machine the CEF window paints nothing, also at the commit before this work. With the default Chrome runtime style, the browser-info request times out and a mojo Widget is rejected. With the Alloy style alone, the DOM builds but nothing paints. It paints only with `RuntimeStyle::Alloy` plus `--disable-gpu`, both applied locally and not committed. A GPU or driver problem is suspected. Earlier runs on the same day painted normally (`b4315c2`, projects slice), so check what changed: the CEF extension switches, the GPU state, or the window chrome.
+  - **Not done:** menus, detached windows, single instance, window state, refusal screens and Windows Snap layouts.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
