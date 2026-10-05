@@ -1,0 +1,160 @@
+/* Repository footer, project-row badge and the Git browser (compact, narrow sheet). */
+
+.sidebar-footer-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: 16px;
+  justify-content: center;
+}
+
+/* Local changes: the native app's orange 5 px dot. */
+.repository-changes-dot {
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  background: var(--color-warning);
+  border-radius: 50%;
+}
+
+.tree-badge {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: var(--color-text-secondary);
+}
+
+.repository-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: min(420px, calc(100vw - 2 * var(--space-6)));
+}
+
+.repository-dialog .modal-dialog-title {
+  margin-bottom: 0;
+}
+
+.repository-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.repository-project {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repository-caption {
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.repository-caption[data-changes="true"] {
+  color: var(--color-warning);
+}
+
+.repository-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repository-current {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3-5);
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-large);
+}
+
+.repository-current-head {
+  display: flex;
+  justify-content: space-between;
+}
+
+.repository-current-name {
+  overflow: hidden;
+  font-weight: var(--font-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repository-search {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--size-control-height);
+  padding: 0 var(--space-2-5);
+  font: inherit;
+  color: inherit;
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+}
+
+.repository-search:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.repository-list {
+  display: flex;
+  flex-direction: column;
+  height: 190px;
+  overflow: hidden;
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+}
+
+.repository-list > .ps-list {
+  flex: 1 1 auto;
+}
+
+.repository-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.repository-row-stack {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.repository-row-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repository-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.repository-preview-list {
+  max-height: 64px;
+  margin: 0;
+  padding: 0 0 0 var(--space-4);
+  overflow: auto;
+  font-size: var(--font-size-callout);
+}
+
+.repository-spacer {
+  flex: 1 1 auto;
+}

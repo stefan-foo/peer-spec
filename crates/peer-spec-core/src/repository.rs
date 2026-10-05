@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 /// A fresh Git view of one registered project's enclosing worktree. Revision binds mutations to
 /// its exact root identity, shared repository identity, HEAD and attached branch; absence means non-Git.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct RepositorySnapshot {
     pub root: String,
     pub common_directory: String,
@@ -38,6 +39,7 @@ pub struct RepositorySnapshot {
 
 /// One exact local or remote ref. A checked-out local branch names the worktree already owning it.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct RepositoryBranch {
     pub reference: String,
     pub name: String,
@@ -48,6 +50,7 @@ pub struct RepositoryBranch {
 /// Git's registered worktree, including missing/prunable entries and detached HEADs.
 /// Bare entries cannot be opened as source projects. A locked entry remains readable.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct RepositoryWorktree {
     pub path: String,
     pub branch: Option<String>,
@@ -60,6 +63,7 @@ pub struct RepositoryWorktree {
 /// Committed specifications on one branch, previewed before worktree creation. The commit binds
 /// the selected relative paths so a moving remote/local ref cannot change the requested checkout.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct RepositoryBranchPreview {
     pub reference: String,
     pub head: String,
