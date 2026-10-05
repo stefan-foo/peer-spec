@@ -1,8 +1,8 @@
 //! Volume facts: whether a path is on a network drive or in a cloud-synchronized folder
 //! (design §4.6).
 use crate::platform::FilesystemKind;
-use crate::platform::windows::access::wide_path;
 use crate::platform::windows::metadata::query;
+use crate::platform::windows::nt::wide_path;
 use std::fs::OpenOptions;
 use std::io;
 use std::os::windows::fs::OpenOptionsExt;
@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_PINNED, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_ATTRIBUTE_UNPINNED,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-    FileAttributeTagInfo, GetDriveTypeW, GetVolumePathNameW,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, GetDriveTypeW,
+    GetVolumePathNameW,
 };
 use windows_sys::Win32::System::SystemServices::{IO_REPARSE_TAG_CLOUD, IO_REPARSE_TAG_CLOUD_MASK};
 use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOTE;
@@ -60,7 +60,7 @@ fn carries_cloud_attributes(path: &Path) -> io::Result<bool> {
         .access_mode(FILE_READ_ATTRIBUTES)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
-    let info: FILE_ATTRIBUTE_TAG_INFO = query(&entry, FileAttributeTagInfo)?;
+    let info: FILE_ATTRIBUTE_TAG_INFO = query(&entry)?;
     Ok(is_cloud_entry(info.FileAttributes, info.ReparseTag))
 }
 

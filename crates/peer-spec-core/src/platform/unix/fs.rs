@@ -32,9 +32,8 @@ pub(crate) fn open_directory_following(path: &Path) -> io::Result<File> {
 
 /// Opens one named child of a held directory, read-only, without following a link and without
 /// blocking on a FIFO or device. `directory` also refuses a non-directory entry.
-pub(crate) fn open_child(parent: &File, name: &str, directory: bool) -> io::Result<File> {
-    let name = CString::new(name)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Invalid file name"))?;
+pub(crate) fn open_child(parent: &File, name: &OsStr, directory: bool) -> io::Result<File> {
+    let name = c_name(name)?;
     let flags = libc::O_RDONLY
         | libc::O_NOFOLLOW
         | libc::O_CLOEXEC
