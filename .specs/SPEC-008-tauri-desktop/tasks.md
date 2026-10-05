@@ -689,11 +689,18 @@
   - The runtime is chosen per target: CEF on Windows and Linux (GTK 4 on Linux), WKWebView on macOS.
   - The CEF archive is verified by size, SHA-1 and SHA-256, and builds can work offline from `PEERSPEC_CEF_ARCHIVE_DIR`.
   - Windows check: a CEF window opened and `app_info` made the round trip against a stub core.
-  - Open:
-    - the cargo gate (two build-only licences and two advisories, waiting on the user);
-    - a build against the real core;
-    - CI packages;
-    - the CEF profile under the data directory (D25) and the CEF version in About (D31).
+  - Update 2026-10-05 (`b4315c2`, gate `57b97a9`/`0d3e231`): the host builds and runs against the real core on Windows.
+    - Build: `cargo build -p peer-spec-desktop --features tauri/custom-protocol`, with the MSVC environment, CMake and Ninja, `CEF_PATH` and the reviewed SQLite variables.
+    - Runtime: the window opened and `app_info` worked against the real `Workbench`. The holder records "Peer Spec Desktop". Two instances with different data directories both started, each with its CEF profile at `<data dir>/webview/cef` (D25).
+    - `app_info` reports the web engine and the CEF and Chromium versions (D31).
+    - Review fixes:
+      - A release-profile build in development mode is refused in `build.rs`.
+      - Capabilities are narrowed to `allow-app-info`.
+      - Navigation is limited to the application origin, and new windows are denied.
+      - Arguments other than `--data-directory <absolute path>` are refused, and `args_os` is used throughout.
+    - Validation: host fmt and clippy (`--no-deps`, because the core still has its known lints), 10 host tests, and the frontend typecheck, lint, test and build all pass.
+    - Not shown: the release-profile refusal and a release build. Also untested: Linux, macOS and CI packages.
+    - Residual risk: a refused open with no explicit data directory falls back to CEF's shared profile.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
