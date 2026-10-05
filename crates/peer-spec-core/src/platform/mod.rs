@@ -18,12 +18,12 @@
 //! - `unix/`: `fs` (descriptor-relative entries, directory streams, guarded opens, links,
 //!   durability), `access` (permission bits behind [`AccessMode`]), `metadata` (link count,
 //!   timestamps, file index), `process` (process groups behind [`ProcessTree`], signal mask, exit
-//!   status) and the test-only `fixtures`.
+//!   status, Git install locations) and the test-only `fixtures`.
 //! - `macos/`: `identity` (`fgetattrlist` object identity), `fs` (`renameatx_np`, `errno`) and
 //!   `volume` (`statfs` filesystem kind).
 //! - `windows/`: `nt` (handle-relative `NtCreateFile` and NTSTATUS mapping), `names` (Windows
 //!   name rules), `fs`, `access` (owner-only DACLs behind [`AccessMode`]), `metadata`, `identity`
-//!   (`windows-v1` from `FILE_ID_INFO`), `volume`, `process` (Job objects behind [`ProcessTree`])
+//!   (`windows-v1` from `FILE_ID_INFO`), `volume`, `process` (Job objects behind [`ProcessTree`], Git for Windows install locations)
 //!   and the test-only `fixtures`.
 //!
 //! Advisory leases use the standard library's `File::try_lock` and `File::try_lock_shared`
@@ -45,20 +45,21 @@ pub(crate) use macos::{exchange, filesystem_kind, object_identity, rename_no_rep
 #[cfg(unix)]
 pub(crate) use unix::{
     ProcessTree, access_mode, create_child_directory, create_directory_with, create_file,
-    create_new_child_file, exit_signal, file_index, grants_group_or_other, is_executable,
-    link_count, modified_time, open_child, open_directory, open_directory_following, open_guarded,
-    open_refusal, read_directory, remove_child, set_access_mode, set_file_access_mode,
-    set_modified_time, status_changed_time, symlink, sync_directory, sync_directory_path,
-    unblock_child_exit_signal,
+    create_new_child_file, exit_signal, file_index, git_install_locations, grants_group_or_other,
+    is_executable, link_count, modified_time, open_child, open_directory, open_directory_following,
+    open_guarded, open_refusal, read_directory, remove_child, set_access_mode,
+    set_file_access_mode, set_modified_time, status_changed_time, symlink, sync_directory,
+    sync_directory_path, unblock_child_exit_signal,
 };
 #[cfg(windows)]
 pub(crate) use windows::{
     ProcessTree, access_mode, create_child_directory, create_directory_with, create_file,
     create_new_child_file, exchange, exit_signal, file_index, filesystem_kind,
-    grants_group_or_other, is_executable, link_count, modified_time, object_identity, open_child,
-    open_directory, open_directory_following, open_guarded, open_refusal, read_directory,
-    remove_child, rename_no_replace, set_access_mode, set_file_access_mode, set_modified_time,
-    status_changed_time, symlink, sync_directory, sync_directory_path, unblock_child_exit_signal,
+    git_install_locations, grants_group_or_other, is_executable, link_count, modified_time,
+    object_identity, open_child, open_directory, open_directory_following, open_guarded,
+    open_refusal, read_directory, remove_child, rename_no_replace, set_access_mode,
+    set_file_access_mode, set_modified_time, status_changed_time, symlink, sync_directory,
+    sync_directory_path, unblock_child_exit_signal,
 };
 
 /// Fixtures for unit tests that need OS-specific access modes, process checks or commands.
