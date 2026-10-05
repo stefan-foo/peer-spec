@@ -201,3 +201,5 @@ The [design](design.md) lists, per increment, the analysis findings and review i
 ### Authorized native integration clarification — 2026-10-06
 
 SPEC-004's originating-session and startup Activity behavior, included in the user's local branch and explicitly authorized for integration, supersedes SCN-248's retained startup pause. Retained eligible queues start only after explicit application setup; existing error and ownership holds remain. F2 and SCN-247 continue to refuse schemas below the common baseline (11) unmodified. Baseline schema 11 upgrades transactionally to 12 to add the nullable session Stop/Continue deadline; rollback preserves its version and existing records on failure. Schema 12 opens directly; versions above 12 refuse unmodified. See the integration decisions in design.md and the focused migration and scheduling tests.
+
+The pre-common local session-controls schema also numbered 11 is not a common baseline. Its absence of the common run-version/submission-receipt contracts and object-layout marker must refuse unmodified with Start fresh. A recorded common layout missing baseline contracts must report recovery-required without upgrading it.

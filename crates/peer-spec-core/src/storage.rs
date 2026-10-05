@@ -131,6 +131,33 @@ pub(crate) fn inspect(directory: &Path) -> Result<StoreGeneration, WorkbenchErro
         );
     }
     let objects = directory.join(OBJECTS_DIRECTORY);
+    if version == BASELINE_SCHEMA_VERSION {
+        // The local session-controls branch also used 11 before adopting the common baseline.
+        // Its store lacks the baseline run-version column and submission receipts. Never upgrade it
+        // just because the number matches; a recorded common layout instead indicates damage.
+        let common_baseline: bool = inspection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('agent_runs') WHERE name='version') AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='submission_receipts')", [], |row| row.get(0),
+        )?;
+        if !common_baseline {
+            return match std::fs::read_to_string(objects.join(OBJECT_LAYOUT_FILE)) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    Ok(StoreGeneration::PreBaseline)
+                }
+                Err(error) => Err(error.into()),
+                Ok(layout)
+                    if layout
+                        .trim()
+                        .parse::<u32>()
+                        .is_ok_and(|layout| layout > OBJECT_LAYOUT) =>
+                {
+                    Ok(StoreGeneration::Newer)
+                }
+                Ok(_) => Err(WorkbenchError::RecoveryRequired(
+                    "The common baseline store is missing required schema records.".into(),
+                )),
+            };
+        }
+    }
     match std::fs::read_to_string(objects.join(OBJECT_LAYOUT_FILE)) {
         Ok(layout) => match layout.trim().parse::<u32>() {
             Ok(OBJECT_LAYOUT) => Ok(StoreGeneration::Baseline {
