@@ -218,8 +218,10 @@ export class EntityCache {
     }
     const entry = this.entries.get(key);
     if (entry === undefined) {
-      // A load in flight is checked against the announced version when it is stored.
-      return false;
+      // A load in flight is checked against the announced version when it is stored. A view that
+      // reads its snapshot itself and never stores it (a discussion's transcript) holds no entry:
+      // it only subscribes, and the notice is its signal to read again.
+      return this.listeners.has(key);
     }
     if (version !== null && !isBehind(entry.version, version)) {
       return false;

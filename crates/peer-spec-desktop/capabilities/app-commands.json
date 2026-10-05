@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "app-commands",
-  "description": "The main window listens to the menu actions the host forwards (menu.rs). Listening is the only event permission any window gets; windows cannot emit.",
-  "windows": ["main"],
+  "description": "The main window and the detached discussion windows listen to the menu actions the host forwards to the focused one (menu.rs). Listening is the only event permission any window gets; windows cannot emit.",
+  "windows": ["main", "discussion-*"],
   "local": true,
   "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
 }
