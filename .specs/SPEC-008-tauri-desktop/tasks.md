@@ -98,8 +98,9 @@
 
 ### T0.4 Proof harness and evidence format
 
-- [ ] Implemented
-- [ ] Verified on Windows
+- [x] Implemented
+- [x] Verified on Windows
+- Status 2026-10-05: `evidence/README.md` defines the report layout; `scripts/proof.py <id>` runs a proof on the current host and writes `evidence/proof-<id>-<target>.md` (one report per target instead of one file per proof). The harness is a Python script, like the other repository scripts, because no `xtask` exists before T1.3. P7 and P8 run through it on this host.
 - Objective: one evidence template (date, build commit, target, versions of OS, Codex, Git and web engine, steps, result, the decision it selects) and a runnable harness per proof, as ignored integration tests or `xtask proof <name>`. Reports go to `evidence/proof-<id>.md`.
 - Traceability: REQ-060.6; design §11 increment 0.
 - Depends on: G1.
@@ -125,8 +126,9 @@
 
 ### T0.7 P8 provider executable resolution
 
-- [ ] Implemented
-- [ ] Verified on Windows
+- [x] Implemented
+- [x] Verified on Windows
+- Status 2026-10-05 (Windows, `evidence/proof-p8-windows.md`): this host has three Codex binaries: the npm package's `codex.exe` 0.144.6 (reached only through `codex`, `codex.cmd` and `codex.ps1` shims on `PATH`, none executed), the Codex desktop app's MSIX package `app/resources/codex.exe` 0.160.0, and an app-internal extracted copy 0.153.4 under `%LOCALAPPDATA%\OpenAI\Codex\bin\<hash>`. The user's `~/.codex/config.toml` was written by the newer Codex and does not load in 0.144.6. Resolution treats the MSIX package (found through `Get-AppxPackage OpenAI.Codex`) as an official installer location, so it is found before the npm layout; the extracted cache is not a source. The npm layout is resolved from `@openai/codex/package.json` `optionalDependencies` to `vendor/<triple>/bin/codex.exe`. Launching the native binary directly differs from the npm launcher only in `CODEX_MANAGED_PACKAGE_ROOT` and `CODEX_MANAGED_BY_NPM` (update messaging); the binary finds `codex-resources` and `codex-path` beside itself. T1.25 also refuses turns with update guidance when the resolved Codex cannot load the user's configuration.
 - [ ] Verified on Linux
 - [ ] Verified on macOS
 - Objective: per OS, resolve Codex without a shell from a saved path, `CODEX_INSTALL_DIR`, official installer locations, `PATH` (`.exe` only on Windows) and package layouts. On this host the npm install exposes `codex`, `codex.cmd` and `codex.ps1` shims in `%APPDATA%\npm`; locate the native `codex.exe` inside the package instead. Record whether launching the native binary directly differs from the launcher, for example in environment variables or bundled tools on `PATH`. Codex's package layout changed twice in 2026, so accept only layouts proven here, resolve from the package's own metadata, and launch the binary in place beside its helpers (DR-38).
@@ -136,8 +138,9 @@
 
 ### T0.8 P7 Git neutralisation
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on Windows
+- Status 2026-10-05 (Windows, Git 2.42.0, `evidence/proof-p7-windows.md`, passed): with the design §6 flags no repository-configured program ran for passive inspection, `switch`, worktree add and remove, or fetches over a local path, HTTP (401), `ssh://` and `git://`; only the user-level credential helper and `core.sshCommand` ran. Baselines without the flags show the fixture runs `filter.<n>.process`, fsmonitor and `uploadpack`. Findings that T1.19 must implement: (1) `remote.<name>.uploadpack` keeps its first value, so `-c` cannot override it; `fetch --upload-pack=git-upload-pack` does; (2) `fetch --all` does not pass `--upload-pack` to its per-remote child fetches, so Peer Spec must fetch remotes one by one (today `repository.rs` uses `fetch --all`); (3) `core.gitProxy` cannot be reset with `-c`, so `protocol.git.allow=never` is set for every operation; (4) a credential helper that does not read its request blocks `git-remote-https`, and killing `git` alone leaves that descendant holding the pipes, so Git cancellation must end the process tree (T1.17). Open: the Git 2.36 run (not installed on this host) before Windows is verified.
 - [ ] Verified on Linux
 - [ ] Verified on macOS
 - Objective: build a hostile repository fixture that configures every program-valued Git key (filter clean, smudge and process; textconv; `diff.external`; merge drivers; fsmonitor; hooks; credential helpers; askpass; `core.sshCommand`; `core.alternateRefsCommand`; `gpg.program`; `core.gitProxy`; `remote.<name>.uploadpack` and `receivepack`; included and `includeIf` files). Each key writes a marker file if it runs. Run passive inspection and user-started fetch with the design §6 flags under Git 2.36 and current Git (2.42 on this host), and record any markers. A key that cannot be neutralised for passive inspection triggers REQ-055.7; one that cannot be neutralised for network operations makes that operation require an explicit confirmation naming the program (D26, DR-18).
