@@ -9,7 +9,8 @@
 //!
 //! Security boundaries live in configuration: `capabilities/main.json` grants application commands
 //! to the main and discussion windows only, `capabilities/window-chrome-*.json` grant the main
-//! window the few window commands of its drawn title bar, and `tauri.conf.json` restricts application windows to
+//! window the few window commands of its drawn title bar, `capabilities/window-discussion.json`
+//! grants a discussion window its own title and close, and `tauri.conf.json` restricts application windows to
 //! packaged assets and enables Tauri's Isolation pattern (`isolation/`), so that only the main frame
 //! of an application window can produce an IPC message the host accepts. Builds with the `tauri/custom-protocol` feature load the packaged interface;
 //! without it (Tauri's development mode, whatever the Cargo profile) the window loads the
@@ -131,11 +132,13 @@ pub fn run() {
             commands::discussions::export_discussion,
             commands::discussions::preview_discussion_deletion,
             commands::discussions::delete_discussion,
+            commands::discussions::open_discussion_window,
         ])
         .register_uri_scheme_protocol(content::RENDERER_SCHEME, content::serve_renderer)
         .register_asynchronous_uri_scheme_protocol(content::ASSET_SCHEME, content::serve_asset)
         .on_window_event(|window, event| {
             window_state::on_window_event(window, event);
+            app_windows::exit_with_main_window(window, event);
             if let tauri::WindowEvent::Destroyed = event {
                 window
                     .state::<commands::changes::ChangeFeeds>()

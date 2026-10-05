@@ -131,6 +131,30 @@
   border-radius: 50%;
 }
 
+/*
+ * The detached discussion window: the thread over the whole window, under the system title bar.
+ * The window never scrolls; the transcript's content frame does.
+ */
+.discussion-window,
+.discussion-window-page {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--color-content);
+}
+
+.discussion-window-page {
+  height: auto;
+}
+
+.discussion-window-notices {
+  flex: 0 0 auto;
+  padding: var(--space-3) var(--space-5) 0;
+}
+
 /* The thread column. */
 .discussion-thread {
   display: flex;
