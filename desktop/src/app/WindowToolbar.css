@@ -1,0 +1,268 @@
+/*
+ * The unified title-bar toolbar (desktop/DESIGN.md, Window layout): 40 px, quiet borderless items
+ * with 16 px glyphs in 28 px hit areas, a hairline below, and on Windows the caption buttons at the
+ * end. The sidebar part sits on the sidebar material; the content part on the toolbar material.
+ */
+.titlebar {
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  height: var(--size-toolbar-height);
+  min-width: 0;
+  user-select: none;
+}
+
+.titlebar-sidebar {
+  padding: 0 var(--space-3);
+  background: var(--color-sidebar);
+}
+
+.shell[data-chrome="overlay"] .titlebar-sidebar {
+  justify-content: flex-end;
+  padding-left: var(--size-traffic-lights);
+}
+
+.titlebar-content {
+  background: var(--color-toolbar);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.toolbar {
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--space-3) 0 var(--space-5);
+}
+
+/* Only when the sidebar is hidden: its toggle, after the macOS window buttons. */
+.toolbar-leading {
+  display: flex;
+  flex: 0 0 auto;
+  margin-left: calc(-1 * var(--space-2));
+}
+
+.shell[data-chrome="overlay"] .toolbar-leading {
+  padding-left: calc(var(--size-traffic-lights) - var(--space-5));
+}
+
+.toolbar-app-name {
+  flex: 0 0 auto;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.toolbar-flexible-space {
+  flex: 1 1 0;
+  min-width: var(--space-3);
+}
+
+.toolbar-group {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.toolbar-split-button {
+  display: inline-flex;
+  align-items: center;
+}
+
+.toolbar-split-button > .ps-button:last-child {
+  min-width: 14px;
+  margin-left: -2px;
+}
+
+.toolbar-zoom-value {
+  min-width: 38px;
+  height: var(--size-toolbar-item);
+  margin: 0;
+  padding: 0 var(--space-1);
+  font: inherit;
+  font-size: var(--font-size-callout);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-medium);
+  cursor: default;
+}
+
+.toolbar-zoom-value:hover:not(:disabled) {
+  color: var(--color-text);
+  background: var(--color-borderless-hover);
+}
+
+.toolbar-zoom-value:disabled {
+  color: var(--color-text-disabled);
+}
+
+.toolbar-zoom-value:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+/* Breadcrumb: subheadline secondary text, tertiary icons and chevrons, the current entry primary. */
+.breadcrumb {
+  display: flex;
+  flex: 0 1 auto;
+  gap: var(--space-2-5);
+  align-items: center;
+  min-width: 0;
+}
+
+.breadcrumb-divider {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 14px;
+  margin: 0 var(--space-1);
+  background: var(--color-separator);
+}
+
+.breadcrumb-list {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.breadcrumb-item {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+}
+
+/* The current entry shrinks last, as in the native title. */
+.breadcrumb-item[data-current="true"] {
+  flex-shrink: 0.25;
+}
+
+.breadcrumb-separator {
+  display: inline-flex;
+  flex: 0 0 auto;
+  margin: 0 var(--space-1);
+  color: var(--color-text-tertiary);
+}
+
+.breadcrumb-segment {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  height: 22px;
+  margin: 0;
+  padding: 0 var(--space-2);
+  font: inherit;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-small);
+  cursor: default;
+}
+
+.breadcrumb-segment .ps-icon {
+  flex: 0 0 auto;
+  color: var(--color-text-tertiary);
+}
+
+.breadcrumb-item[data-current="true"] .breadcrumb-segment {
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text);
+}
+
+.breadcrumb-segment:hover {
+  background: var(--color-borderless-hover);
+}
+
+.breadcrumb-segment:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -1px;
+}
+
+.breadcrumb-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * Narrow windows: the least used tools leave first, instead of an overflow menu hiding arbitrary
+ * items; the location keeps the remaining room and truncates.
+ */
+@container content (width < 760px) {
+  .toolbar-group-zoom {
+    display: none;
+  }
+}
+
+@container content (width < 640px) {
+  .toolbar-group-open,
+  .toolbar-group-panels {
+    display: none;
+  }
+}
+
+@container content (width < 540px) {
+  .toolbar-group-presentation {
+    display: none;
+  }
+}
+
+/* Windows caption buttons: 46 px by the bar height, Segoe Fluent Icons glyphs at 10 px. */
+.window-controls {
+  display: flex;
+  flex: 0 0 auto;
+  align-self: stretch;
+}
+
+.window-control {
+  width: var(--size-caption-button);
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets";
+  font-size: 10px;
+  color: var(--color-text);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  cursor: default;
+  transition: background-color var(--motion-duration-short) linear;
+}
+
+.window-control:hover {
+  background: var(--color-caption-hover);
+}
+
+.window-control:active {
+  background: var(--color-caption-pressed);
+}
+
+.window-control-close:hover {
+  color: #ffffff;
+  background: var(--color-caption-close);
+}
+
+.window-control-close:active {
+  color: #ffffff;
+  background: var(--color-caption-close-pressed);
+}
+
+@media (forced-colors: active) {
+  .window-control-close:hover {
+    color: HighlightText;
+    background: Highlight;
+  }
+}

@@ -360,3 +360,14 @@ source = "crates.io; default features off, `xdg-portal` only (no GTK 3 on Linux,
 maintenance = "PolyMeilex/rfd; the native file dialog crate the Tauri dialog plugin uses; released 2026-01"
 purpose = "Native folder dialog for Add project from the desktop host (T2.8), instead of tauri-plugin-dialog, which also needs tauri-plugin-fs"
 approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "Phosphor Icons (vendored glyph geometry)"
+ecosystem = "vendored"
+version = "2.1.10"
+class = "shipped"
+license = "MIT"
+source = "registry.npmjs.org @phosphor-icons/react 2.1.10, dist/defs/<Name>.es.js; 32 glyphs (regular and fill weights) copied unmodified into desktop/src/components/icons/phosphor.ts, licence in desktop/src/components/icons/PHOSPHOR-LICENSE.txt; no package installed"
+maintenance = "phosphor-icons; widely used icon family; the npm package has had no release since 2025-05, so the geometry is vendored instead of depending on the package; vector data needs no updates"
+purpose = "Toolbar, sidebar and notice icons of the desktop interface, chosen over Lucide for closeness to SF Symbols (desktop/DESIGN.md, Icons)"
+approval = "D27 standing approval, 2026-10-05"

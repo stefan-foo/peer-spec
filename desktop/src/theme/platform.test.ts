@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 
-import { applyPlatform, detectPlatform } from "./platform";
+import { applyPlatform, detectPlatform, shortcutLabel } from "./platform";
 
 describe("detectPlatform", () => {
   it("names the supported systems from a user agent", () => {
@@ -22,5 +22,14 @@ describe("applyPlatform", () => {
     expect(root.dataset["platform"]).toBe("windows");
     expect(applyPlatform(root, "Unknown")).toBeUndefined();
     expect(root.dataset["platform"]).toBeUndefined();
+  });
+});
+
+describe("shortcutLabel", () => {
+  it("spells shortcuts with the platform's modifiers", () => {
+    expect(shortcutLabel({ key: "o", shift: true }, "windows")).toBe("Ctrl+Shift+O");
+    expect(shortcutLabel({ key: "f", alt: true }, "linux")).toBe("Ctrl+Alt+F");
+    expect(shortcutLabel({ key: "o", shift: true }, "macos")).toBe("⇧⌘O");
+    expect(shortcutLabel({ key: "f", alt: true, shift: true }, "macos")).toBe("⌥⇧⌘F");
   });
 });

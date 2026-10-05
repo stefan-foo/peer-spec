@@ -1,22 +1,29 @@
 import { type KeyboardEvent, type ReactNode, Fragment, useEffect, useId, useRef } from "react";
 
-import { IconButton } from "../../components";
+import { type ButtonVariant, type ControlSize, IconButton } from "./Button";
+import { Icon } from "./icons/Icon";
 
-/** One entry of an {@link ActionMenu}. */
+import "./MenuButton.css";
+
+/** One entry of a {@link MenuButton}. */
 export interface MenuAction {
+  /** Sentence-case label; a trailing ellipsis when the action asks for more input. */
   label: string;
   onSelect: () => void;
   disabled?: boolean;
-  /** Shown as checked (a selected sort order). */
+  /** Shown as checked (a selected sort order or appearance). */
   checked?: boolean;
   /** Draws a separator above this entry. */
   separated?: boolean;
   /** A heading shown above the first entry of a group, for example "Sort projects". */
   group?: string;
+  /** The shortcut as the platform spells it, shown at the end of the entry. */
+  shortcut?: string | undefined;
 }
 
-interface ActionMenuProps {
-  /** Accessible name of the button, for example "Actions for Peer Spec". */
+/** Props of {@link MenuButton}. */
+export interface MenuButtonProps {
+  /** Accessible name of the button, also its tooltip, for example "Actions for Peer Spec". */
   label: string;
   /** The button's glyph. */
   icon: ReactNode;
@@ -25,21 +32,31 @@ interface ActionMenuProps {
   onOpenChange: (open: boolean) => void;
   /** The button stays out of the tab order when the menu belongs to a focusable row. */
   excludeFromTabOrder?: boolean;
+  /** The button style: borderless in rows and headers (default), toolbar in the title bar. */
+  variant?: Extract<ButtonVariant, "borderless" | "toolbar">;
+  size?: ControlSize;
+  disabled?: boolean;
+  /** Which edge of the button the menu lines up with. */
+  align?: "start" | "end";
 }
 
 /**
- * A compact pop-up menu: a button and a list of actions (menu button pattern). Arrow keys move
- * between actions, Escape closes and returns focus to the button. Local to the projects feature
- * until the shared components (T2.6) provide one.
+ * A compact pop-up menu in the native style: an icon button and a list of actions (menu button
+ * pattern). Arrow keys, Home and End move between actions, Return or a click chooses, Escape or
+ * Tab closes and returns focus to the button. Checked entries are radio items.
  */
-export function ActionMenu({
+export function MenuButton({
   label,
   icon,
   actions,
   open,
   onOpenChange,
   excludeFromTabOrder,
-}: ActionMenuProps) {
+  variant = "borderless",
+  size = "small",
+  disabled,
+  align = "end",
+}: MenuButtonProps) {
   const menuId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLUListElement>(null);
@@ -96,13 +113,14 @@ export function ActionMenu({
   };
 
   return (
-    <span className="action-menu">
+    <span className="ps-menu-button">
       <IconButton
         ref={buttonRef}
-        variant="borderless"
-        size="small"
+        variant={variant}
+        size={size}
         label={label}
         icon={icon}
+        disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -119,7 +137,8 @@ export function ActionMenu({
         <ul
           ref={menuRef}
           id={menuId}
-          className="action-menu-list"
+          className="ps-menu"
+          data-align={align}
           role="menu"
           aria-label={label}
           onKeyDown={onMenuKeyDown}
@@ -127,17 +146,18 @@ export function ActionMenu({
           {actions.map((action, index) => {
             const heading = action.group !== undefined && action.group !== actions[index - 1]?.group;
             // A separator goes above the group heading when there is one.
-            const separatedClass = action.separated === true ? "action-menu-separated" : "";
+            const separatedClass = action.separated === true ? "ps-menu-separated" : "";
             return (
               <Fragment key={`${action.group ?? ""}:${action.label}`}>
                 {heading && (
-                  <li role="presentation" className={`action-menu-heading ${separatedClass}`}>
+                  <li role="presentation" className={`ps-menu-heading ${separatedClass}`}>
                     {action.group}
                   </li>
                 )}
                 <li role="none" className={heading ? undefined : separatedClass || undefined}>
                   <button
                     type="button"
+                    className="ps-menu-item"
                     role={action.checked === undefined ? "menuitem" : "menuitemradio"}
                     aria-checked={action.checked}
                     disabled={action.disabled}
@@ -148,10 +168,13 @@ export function ActionMenu({
                       action.onSelect();
                     }}
                   >
-                    <span className="action-menu-check" aria-hidden="true">
-                      {action.checked === true ? "✓" : ""}
+                    <span className="ps-menu-check" aria-hidden="true">
+                      {action.checked === true ? <Icon name="check" size={12} /> : null}
                     </span>
-                    {action.label}
+                    <span className="ps-menu-label">{action.label}</span>
+                    {action.shortcut === undefined ? null : (
+                      <span className="ps-menu-shortcut">{action.shortcut}</span>
+                    )}
                   </button>
                 </li>
               </Fragment>

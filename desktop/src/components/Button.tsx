@@ -2,11 +2,15 @@ import type { ComponentProps, ReactElement, ReactNode } from "react";
 
 import "./Button.css";
 
-/** Bordered is the default rounded button, prominent the accent-filled default action. */
-export type ButtonVariant = "bordered" | "prominent" | "borderless";
+/**
+ * Bordered is the default rounded button, prominent the accent-filled default action, borderless
+ * a quiet button that shows a fill on hover, and toolbar the borderless title-bar item (a 28 px
+ * hit area around a 16 px glyph; 24 px when small).
+ */
+export type ButtonVariant = "bordered" | "prominent" | "borderless" | "toolbar";
 
-/** Regular is the standard control height; small fits dense headers and queue rows. */
-export type ControlSize = "regular" | "small";
+/** macOS control sizes: regular 22 px, small 19 px (dense headers, rows), mini 16 px. */
+export type ControlSize = "regular" | "small" | "mini";
 
 interface ButtonOwnProps {
   variant?: ButtonVariant;
@@ -40,12 +44,15 @@ export type IconButtonProps = ButtonOwnProps &
     label: string;
     /** The glyph, decorative. */
     icon: ReactNode;
+    /** The keyboard shortcut as the platform spells it (`shortcutLabel`), added to the tooltip. */
+    shortcut?: string;
   };
 
 /** A square button that shows only an icon; `label` names it for assistive technology and hover. */
 export function IconButton({
   label,
   icon,
+  shortcut,
   variant = "bordered",
   size = "regular",
   ...rest
@@ -58,7 +65,7 @@ export function IconButton({
       data-size={size}
       data-icon-only="true"
       aria-label={label}
-      title={label}
+      title={shortcut === undefined ? label : `${label} (${shortcut})`}
       {...rest}
     >
       {icon}

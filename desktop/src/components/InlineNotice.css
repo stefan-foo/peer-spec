@@ -1,7 +1,6 @@
 /* Inline notice: 3.5 percent fill, 1 px border tinted 24 percent by severity, 6 px radius, 10 px padding. */
 .ps-notice {
   --ps-notice-accent: var(--color-error);
-  --color-notice-mark: light-dark(#ffffff, #1e1e1e);
 
   box-sizing: border-box;
   display: flex;

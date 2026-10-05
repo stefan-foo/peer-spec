@@ -7,8 +7,10 @@ export {
   type ControlSize,
   type IconButtonProps,
 } from "./Button";
+export { Icon, iconNames, type IconName, type IconProps } from "./icons/Icon";
 export { InfoButton, type InfoButtonProps } from "./InfoButton";
 export { InlineNotice, type InlineNoticeProps, type NoticeSeverity } from "./InlineNotice";
+export { MenuButton, type MenuAction, type MenuButtonProps } from "./MenuButton";
 export { ListRow, SelectableList, type ListRowProps, type SelectableListProps } from "./SelectableList";
 export { PopUpButton, type PopUpButtonProps, type PopUpOption } from "./PopUpButton";
 export { SegmentedControl, type Segment, type SegmentedControlProps } from "./SegmentedControl";

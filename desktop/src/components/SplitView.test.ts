@@ -84,6 +84,20 @@ describe("SplitView", () => {
     view.unmount();
   });
 
+  it("hides a collapsed pane and its divider, and keeps its size for when it returns", () => {
+    const sized = (collapsed: boolean): SplitPaneSpec[] =>
+      panes.map((pane) => (pane.id === "sidebar" ? { ...pane, collapsed } : pane));
+    const view = mount(h(SplitView, { orientation: "horizontal", panes: sized(false) }));
+    pressKey(query(view.container, "[role=separator]"), "ArrowRight");
+    view.rerender(h(SplitView, { orientation: "horizontal", panes: sized(true) }));
+    expect(query(view.container, "#ps-split-pane-sidebar").hidden).toBe(true);
+    expect(view.container.querySelectorAll("[role=separator]")).toHaveLength(1);
+    view.rerender(h(SplitView, { orientation: "horizontal", panes: sized(false) }));
+    expect(query(view.container, "#ps-split-pane-sidebar").hidden).toBe(false);
+    expect(query(view.container, "[role=separator]").getAttribute("aria-valuenow")).toBe("320");
+    view.unmount();
+  });
+
   it("refuses a split without exactly one flexible pane", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect(() => mount(h(SplitView, { orientation: "horizontal", panes: panes.slice(0, 1) }))).toThrow(
