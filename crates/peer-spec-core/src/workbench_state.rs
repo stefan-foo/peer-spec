@@ -17,6 +17,8 @@
 //!   ([`WriterSection::publish`]);
 //! - the [`QueueWakeups`] hold each running queue dispatcher's wake signal, raised by the commits
 //!   that can make its head eligible.
+//! - the [`ProjectWatchSet`] coalesces file-event notifications from the interface and starts the
+//!   background refreshes they call for.
 //!
 //! Poisoned locks (a panic while one was held; lanes contain such panics, design §3.2): the writer
 //! rolls back any open transaction and continues with the same connection, and the in-memory
@@ -30,7 +32,7 @@
 //! [`WriterSection::publish_catalog`]), then the change feed. No path holds a read connection, the
 //! catalog lock or the feed lock while waiting for the writer, and agent lifecycle state
 //! (`AgentRuntime::active`) is only taken after the writer, never before it. The queue wake-up
-//! registry is a leaf: it is taken last and never held while taking another lock.
+//! registry and the watch set are leaves: each is taken last and never held while taking another lock.
 //!
 //! Slow commands follow prepare → commit: inputs are gathered through the read pool or the
 //! published catalog, slow work runs with no lock, and a short `BEGIN IMMEDIATE` transaction on the
@@ -39,6 +41,7 @@ use crate::agent::scheduling::QueueWakeups;
 use crate::change_feed::{ChangeFeed, ChangeKind};
 use crate::instrumentation::{Histogram, HistogramSnapshot};
 use crate::operations::OperationRegistry;
+use crate::watch::ProjectWatchSet;
 use crate::{CatalogSnapshot, Workbench, WorkbenchError, conversations, creation, storage};
 use rusqlite::Connection;
 use std::collections::HashMap;
@@ -63,6 +66,7 @@ pub(crate) struct CoreState {
     operations: OperationRegistry,
     changes: ChangeFeed,
     queue_wakeups: QueueWakeups,
+    watch: Arc<ProjectWatchSet>,
     writer_hold: Histogram,
     directory: PathBuf,
 }
@@ -167,6 +171,7 @@ impl CoreState {
             operations: OperationRegistry::new(),
             changes: ChangeFeed::new(),
             queue_wakeups: QueueWakeups::default(),
+            watch: Arc::new(ProjectWatchSet::new()),
             writer_hold: Histogram::new(),
             directory,
         })
@@ -219,6 +224,11 @@ impl CoreState {
         &self.queue_wakeups
     }
 
+    /// The watch set that coalesces file events into background refreshes.
+    pub(crate) fn watch(&self) -> &Arc<ProjectWatchSet> {
+        &self.watch
+    }
+
     /// Borrows a read-only connection for one query.
     pub(crate) fn reads(&self) -> Result<ReadConnection<'_>, WorkbenchError> {
         self.reads.connection()
@@ -231,7 +241,6 @@ impl CoreState {
 
     /// The current published catalog with its publication generation, which `CatalogChanged`
     /// notices carry.
-    #[cfg(test)]
     pub(crate) fn published_catalog(&self) -> PublishedCatalog {
         self.catalog.current()
     }

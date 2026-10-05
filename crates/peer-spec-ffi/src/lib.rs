@@ -3,6 +3,7 @@
 // size is set by the native contract rather than by Rust call paths.
 #![allow(clippy::result_large_err)]
 mod agent;
+mod catalog_watch;
 mod changes;
 mod conversations;
 mod deletion;
