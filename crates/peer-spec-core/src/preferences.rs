@@ -428,7 +428,7 @@ mod tests {
         let second = root.join("second");
         let preferences = PresentationPreferences {
             appearance: "dark".into(),
-            external_application_path: a("/Applications/TextEdit.app").into(),
+            external_application_path: a("/Applications/TextEdit.app"),
             ..PresentationPreferences::default()
         };
         {
