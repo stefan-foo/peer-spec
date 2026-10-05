@@ -193,19 +193,25 @@ private final class DiagramZoomProbe: NSObject, WKNavigationDelegate {
     }
 }
 
-/// Injects the packaged WebKit host shim (`hosts/webkit.js`) exactly as the app does, so the renderer's
-/// `window.peerSpecHost.post` reaches the handlers a probe registers.
+/// Injects the packaged renderer protocol (`protocol.json`) and WebKit host shim (`hosts/webkit.js`) exactly
+/// as the app does, so the renderer's `window.peerSpecHost.post` reaches the handlers a probe registers.
 @MainActor
 private func installRendererHost(on configuration: WKWebViewConfiguration, rendererURL: URL) {
-    let shim = rendererURL.deletingLastPathComponent()
+    let directory = rendererURL.deletingLastPathComponent()
+    let shim = directory
         .appendingPathComponent("hosts", isDirectory: true)
         .appendingPathComponent("webkit.js", isDirectory: false)
+    let protocolFile = directory.appendingPathComponent("protocol.json", isDirectory: false)
     do {
+        let protocolJSON = try String(contentsOf: protocolFile, encoding: .utf8)
+        let definition = "Object.defineProperty(window, \"peerSpecProtocol\", { value: Object.freeze(\(protocolJSON)) });"
         let source = try String(contentsOf: shim, encoding: .utf8)
-        configuration.userContentController.addUserScript(
-            WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
-        )
+        for script in [definition, source] {
+            configuration.userContentController.addUserScript(
+                WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+            )
+        }
     } catch {
-        fatalError("renderer host shim is unavailable at \(shim.path): \(error.localizedDescription)")
+        fatalError("renderer protocol or host shim is unavailable in \(directory.path): \(error.localizedDescription)")
     }
 }

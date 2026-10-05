@@ -13,6 +13,7 @@ pub mod preferences;
 mod projects;
 mod reader;
 pub mod references;
+pub mod renderer_protocol;
 pub mod repository;
 pub mod review;
 pub mod source_diff;

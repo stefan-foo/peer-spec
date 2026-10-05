@@ -104,10 +104,11 @@ struct RenderedDocumentView: View {
 }
 
 /// Native WebKit host for the shared renderer. The renderer (`renderer/`) posts messages through
-/// `window.peerSpecHost.post(name, payload)`; this host supplies that function by injecting
-/// `hosts/webkit.js` from the packaged Renderer directory, which forwards each message to the
-/// `WKScriptMessageHandler` registered under the same name. The shim is a `WKUserScript`, so the renderer's
-/// content security policy does not apply to it.
+/// `window.peerSpecHost.post(name, payload)` and maps its scheme-neutral references through the shim's
+/// URL functions; this host supplies both by injecting `hosts/webkit.js` from the packaged Renderer
+/// directory, after a script that defines `window.peerSpecProtocol` from the bundled `protocol.json`. The
+/// shim forwards each message to the `WKScriptMessageHandler` registered under the same name. Both are
+/// `WKUserScript`s, so the renderer's content security policy does not apply to them.
 enum RendererWebKitHost {
     /// Location of the shim inside the packaged Renderer directory.
     static func shimURL(rendererURL: URL) -> URL {
@@ -116,11 +117,14 @@ enum RendererWebKitHost {
             .appendingPathComponent("webkit.js", isDirectory: false)
     }
 
-    /// Main-frame user script that defines `window.peerSpecHost` before any renderer script runs.
+    /// Main-frame user scripts, in injection order, that define `window.peerSpecProtocol` and
+    /// `window.peerSpecHost` before any renderer script runs.
     /// - Throws: The file read error when the packaged shim is missing or unreadable.
-    static func userScript(rendererURL: URL) throws -> WKUserScript {
-        let source = try String(contentsOf: shimURL(rendererURL: rendererURL), encoding: .utf8)
-        return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+    static func userScripts(rendererURL: URL, rendererProtocol: RendererProtocol) throws -> [WKUserScript] {
+        let shim = try String(contentsOf: shimURL(rendererURL: rendererURL), encoding: .utf8)
+        return [rendererProtocol.definitionScript, shim].map {
+            WKUserScript(source: $0, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        }
     }
 }
 
@@ -310,7 +314,11 @@ private struct ContainedWebReader: NSViewRepresentable {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.setURLSchemeHandler(context.coordinator.assetHandler, forURLScheme: "peerspec-asset")
         do {
-            configuration.userContentController.addUserScript(try RendererWebKitHost.userScript(rendererURL: rendererURL))
+            let rendererProtocol = try RendererProtocol.load(rendererURL: rendererURL)
+            context.coordinator.rendererProtocol = rendererProtocol
+            for script in try RendererWebKitHost.userScripts(rendererURL: rendererURL, rendererProtocol: rendererProtocol) {
+                configuration.userContentController.addUserScript(script)
+            }
         } catch {
             let message = "The renderer host bridge could not load: \(error.localizedDescription)"
             let report = onFailure
@@ -448,6 +456,9 @@ private struct ContainedWebReader: NSViewRepresentable {
         var startDiscussion: (@MainActor (RenderedSelection, RenderedDiscussionGeometry?, UInt64) -> Void)?
         var repairDiagram: (@MainActor (UInt32, String, UInt64) -> Void)?
         private var creationCapability: (generation: UInt64, enabled: Bool)?
+        /// The protocol the renderer was configured with; nil when it could not be loaded, in which case
+        /// every renderer message is rejected visibly.
+        var rendererProtocol: RendererProtocol?
         let assetHandler: ReaderAssetSchemeHandler
 
         private var rendererURL: URL?
@@ -582,117 +593,208 @@ private struct ContainedWebReader: NSViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.frameInfo.isMainFrame,
-                  message.frameInfo.request.url?.standardizedFileURL == rendererURL?.standardizedFileURL,
-                  let body = message.body as? [String: Any],
-                  let generationText = body["generation"] as? String,
-                  generationText == String(generation) else { return }
-            if message.name == "scrollOverview" {
-                guard let scrollOverview, let offset = Self.signedNumber(body["offset"]),
-                      let viewport = Self.signedNumber(body["viewport"]),
-                      let height = Self.signedNumber(body["height"]),
-                      let raw = body["markers"] as? [String: Any], raw.count <= discussionMarkers.count else { return }
+                  message.frameInfo.request.url?.standardizedFileURL == rendererURL?.standardizedFileURL else { return }
+            let name = message.name
+            guard let rendererProtocol else {
+                reject(name, reason: "the renderer protocol is not loaded")
+                return
+            }
+            guard rendererProtocol.messageNames.contains(name) else {
+                reject(name, reason: "it is not defined in the renderer protocol")
+                return
+            }
+            guard let body = message.body as? [String: Any],
+                  let generationText = body["generation"] as? String else {
+                reject(name, reason: "its payload is not an object with a generation")
+                return
+            }
+            // A message from an earlier generation is superseded, not invalid.
+            guard generationText == String(generation) else { return }
+            if case .rejected(let reason) = handle(name, body: body, limits: rendererProtocol.limits) {
+                reject(name, reason: reason)
+            }
+        }
+
+        /// What the reader did with a valid-generation renderer message.
+        private enum MessageDisposition {
+            case accepted
+            /// The message was well formed but no longer applies to the reader's current state.
+            case superseded
+            /// The message broke the protocol or the reader's invariants; the reason is shown, never silent.
+            case rejected(String)
+        }
+
+        /// Reports a rejected message (S-10): through the reader's failure path and the renderer console.
+        private func reject(_ name: String, reason: String) {
+            let description = "The reader rejected a \(name) message from the renderer: \(reason)."
+            onFailure(description)
+            guard let webView, let function = rendererProtocol?.diagnostics.rejectedMessageFunction else { return }
+            Task { @MainActor [weak self] in
+                do {
+                    _ = try await webView.callAsyncJavaScript(
+                        "return window[functionName](messageName, reason)",
+                        arguments: ["functionName": function, "messageName": name, "reason": reason],
+                        in: nil,
+                        contentWorld: .page
+                    )
+                } catch {
+                    self?.onFailure("\(description) The renderer console could not be notified: \(error.localizedDescription)")
+                }
+            }
+        }
+
+        private func handle(
+            _ name: String,
+            body: [String: Any],
+            limits: RendererProtocol.Limits
+        ) -> MessageDisposition {
+            if name == "scrollOverview" {
+                guard let scrollOverview else { return .superseded }
+                guard let offset = limits.measurement(body["offset"]),
+                      let viewport = limits.measurement(body["viewport"]),
+                      let height = limits.measurement(body["height"]),
+                      let raw = body["markers"] as? [String: Any] else {
+                    return .rejected("its scroll measurements are missing or out of range")
+                }
+                // Markers the reader no longer shows belong to an earlier state of the document.
                 let allowed = Set(discussionMarkers.map(\.id))
+                guard raw.count <= allowed.count, raw.keys.allSatisfy(allowed.contains) else { return .superseded }
                 var markers: [String: ClosedRange<CGFloat>] = [:]
                 for (id, value) in raw {
-                    guard allowed.contains(id), let bounds = value as? [String: Any],
-                          let start = Self.signedNumber(bounds["start"]),
-                          let end = Self.signedNumber(bounds["end"]),
-                          start >= 0, end >= start, end <= 1 else { return }
+                    guard let bounds = value as? [String: Any],
+                          let start = limits.measurement(bounds["start"]),
+                          let end = limits.measurement(bounds["end"]),
+                          start >= 0, end >= start, end <= 1 else {
+                        return .rejected("a discussion marker extent is missing or out of range")
+                    }
                     markers[id] = start...end
                 }
                 scrollOverview.update(owner: scrollOwner, offset: offset, viewport: viewport,
                     height: height, markers: markers,
                     acknowledging: (body["requestID"] as? String).flatMap(UUID.init(uuidString:)))
-                return
+                return .accepted
             }
-            if message.name == "contentHeight" {
-                guard let height = Self.signedNumber(body["height"]), height > 0 else { return }
+            if name == "contentHeight" {
+                guard let height = limits.measurement(body["height"]) else {
+                    return .rejected("its height is missing or out of range")
+                }
+                // An empty transcript measures zero; there is nothing to size.
+                guard height > 0 else { return .superseded }
                 contentHeightChanged(height)
-                return
+                return .accepted
             }
-            if message.name == "startDiscussion" {
-                guard let startDiscussion, let snapshot = sourceSnapshot, snapshot.revision == revision,
-                      let selection = Self.renderedSelection(body["selection"]),
+            if name == "startDiscussion" {
+                guard let startDiscussion, let snapshot = sourceSnapshot, snapshot.revision == revision else {
+                    return .superseded
+                }
+                guard let selection = Self.renderedSelection(body["selection"], limits: limits),
                       selection.startSpan <= selection.endSpan,
-                      Int(selection.endSpan) < snapshot.sourceSpans.count else { return }
+                      Int(selection.endSpan) < snapshot.sourceSpans.count else {
+                    return .rejected("its selection is invalid for the displayed document")
+                }
                 startDiscussion(selection, Self.geometry(body["geometry"]), generation)
-                return
+                return .accepted
             }
-            if message.name == "repairDiagram" {
-                guard let repairDiagram, let snapshot = sourceSnapshot, snapshot.revision == revision,
-                      let span = Self.coordinate(body["sourceSpan"], maximum: 65_535),
+            if name == "repairDiagram" {
+                guard let repairDiagram, let snapshot = sourceSnapshot, snapshot.revision == revision else {
+                    return .superseded
+                }
+                guard let span = Self.coordinate(body["sourceSpan"], maximum: limits.maximumSpanIndex),
                       Int(span) < snapshot.sourceSpans.count,
                       let error = body["error"] as? String,
                       !error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      error.utf8.count <= 4096 else { return }
+                      error.utf8.count <= limits.maximumRepairErrorBytes else {
+                    return .rejected("its diagram location or error text is invalid")
+                }
                 repairDiagram(UInt32(span), error, generation)
-                return
+                return .accepted
             }
-            if message.name == "inlineSlots" {
-                inlineFlow.receiveGeometry(body)
-                return
+            if name == "inlineSlots" {
+                return inlineFlow.receiveGeometry(body, limits: limits)
+                    ? .accepted : .rejected("its slot geometry is missing or out of range")
             }
-            if message.name == "diagramViewports" {
-                guard let reader = webView as? MagnifyingWebReader,
-                      let diagramViewports = Self.diagramViewports(body) else { return }
+            if name == "diagramViewports" {
+                guard let reader = webView as? MagnifyingWebReader else { return .superseded }
+                guard let diagramViewports = Self.diagramViewports(body, limits: limits) else {
+                    return .rejected("its diagram geometry is missing or out of range")
+                }
                 reader.updateDiagramViewports(
                     diagramViewports.diagrams,
                     viewportSize: diagramViewports.viewportSize,
                     generation: generation
                 )
-                return
+                return .accepted
             }
-            if message.name == "discussionMarker" {
+            if name == "discussionMarker" {
                 guard let markerID = body["markerID"] as? String,
-                      markerID.utf8.count <= 512,
-                      discussionMarkers.contains(where: { $0.id == markerID }) else { return }
-                let geometry = Self.geometry(body["geometry"])
-                guard let markerIDs = body["markerIDs"] as? [String],
+                      markerID.utf8.count <= limits.maximumIdentifierBytes,
+                      let markerIDs = body["markerIDs"] as? [String],
                       !markerIDs.isEmpty, markerIDs.first == markerID,
-                      markerIDs.count <= discussionMarkers.count,
                       Set(markerIDs).count == markerIDs.count,
-                      markerIDs.allSatisfy({ id in discussionMarkers.contains { $0.id == id } }) else { return }
+                      markerIDs.allSatisfy({ $0.utf8.count <= limits.maximumIdentifierBytes }) else {
+                    return .rejected("its marker or marker group is missing, empty, repeated or too long")
+                }
+                // Markers the reader no longer shows belong to an earlier state of the document.
+                guard markerIDs.count <= discussionMarkers.count,
+                      markerIDs.allSatisfy({ id in discussionMarkers.contains { $0.id == id } }) else {
+                    return .superseded
+                }
+                let geometry = Self.geometry(body["geometry"])
                 let sessions = discussionSessions.filter { markerIDs.contains($0.id) }
-                guard sessions.count == markerIDs.count, let first = sessions.first else { return }
+                guard sessions.count == markerIDs.count, let first = sessions.first else { return .superseded }
                 let choice = focusedDiscussion.flatMap { markerIDs.contains($0.id) ? $0.id : nil } ?? first.id
                 markerSelected(choice, geometry, generation)
-                return
+                return .accepted
             }
-            if message.name == "focusedDiscussionPlacement" {
-                guard let sequence = Self.coordinate(body["sequence"], maximum: 9_007_199_254_740_991),
-                      sequence > lastPlacementSequence else { return }
+            if name == "focusedDiscussionPlacement" {
+                guard let sequence = Self.coordinate(body["sequence"], maximum: limits.maximumPlacementSequence) else {
+                    return .rejected("its sequence number is missing or out of range")
+                }
+                guard sequence > lastPlacementSequence else { return .superseded }
                 lastPlacementSequence = sequence
                 guard let markerID = body["markerID"] as? String,
-                      markerID == focusedPlacementID,
-                      discussionMarkers.contains(where: { $0.id == markerID }) else { return }
-                guard let markerIDs = body["markerIDs"] as? [String],
+                      markerID.utf8.count <= limits.maximumIdentifierBytes,
+                      let markerIDs = body["markerIDs"] as? [String],
                       markerIDs.contains(markerID),
-                      markerIDs.count <= discussionMarkers.count,
                       Set(markerIDs).count == markerIDs.count,
-                      markerIDs.allSatisfy({ id in discussionMarkers.contains { $0.id == id } }) else { return }
+                      markerIDs.allSatisfy({ $0.utf8.count <= limits.maximumIdentifierBytes }) else {
+                    return .rejected("its marker or marker group is missing, repeated or too long")
+                }
+                // Markers the reader no longer shows belong to an earlier state of the document.
+                guard markerID == focusedPlacementID,
+                      discussionMarkers.contains(where: { $0.id == markerID }),
+                      markerIDs.count <= discussionMarkers.count,
+                      markerIDs.allSatisfy({ id in discussionMarkers.contains { $0.id == id } }) else {
+                    return .superseded
+                }
                 focusedBlockDiscussionIDs = markerIDs
                 hasObservedFocusedMarker = true
                 usesLiveFocusedGeometry = true
                 liveFocusedGeometry = Self.geometry(body["geometry"])
-                inlineDiscussionPlacement = Self.inlinePlacement(body["inlineGeometry"])
+                inlineDiscussionPlacement = Self.inlinePlacement(body["inlineGeometry"], limits: limits)
                 if let webView { updateInlineFlow(in: webView) }
-                return
+                return .accepted
             }
-            guard message.name == "sourceSelection" else { return }
+            guard name == "sourceSelection" else {
+                return .rejected("no handler in the reader accepts it")
+            }
             if body["selection"] is NSNull {
                 selectionChanged(nil, nil, generation)
-                return
+                return .accepted
             }
-            guard let selection = Self.renderedSelection(body["selection"]) else { return }
+            guard let selection = Self.renderedSelection(body["selection"], limits: limits) else {
+                return .rejected("its selection is missing or out of range")
+            }
             selectionChanged(selection, Self.geometry(body["geometry"]), generation)
+            return .accepted
         }
 
-        private static func renderedSelection(_ body: Any?) -> RenderedSelection? {
+        private static func renderedSelection(_ body: Any?, limits: RendererProtocol.Limits) -> RenderedSelection? {
             guard let value = body as? [String: Any],
-                  let startSpan = coordinate(value["startSpan"], maximum: 65_535),
-                  let endSpan = coordinate(value["endSpan"], maximum: 65_535),
-                  let startOffset = coordinate(value["startOffset"], maximum: 2_097_152),
-                  let endOffset = coordinate(value["endOffset"], maximum: 2_097_152) else { return nil }
+                  let startSpan = coordinate(value["startSpan"], maximum: limits.maximumSpanIndex),
+                  let endSpan = coordinate(value["endSpan"], maximum: limits.maximumSpanIndex),
+                  let startOffset = coordinate(value["startOffset"], maximum: limits.maximumTextOffset),
+                  let endOffset = coordinate(value["endOffset"], maximum: limits.maximumTextOffset) else { return nil }
             return RenderedSelection(startSpan: UInt32(startSpan), startOffset: startOffset,
                                      endSpan: UInt32(endSpan), endOffset: endOffset)
         }
@@ -706,15 +808,15 @@ private struct ContainedWebReader: NSViewRepresentable {
         }
 
         /// Presentation-only document bounds remain stable while the native scroll view moves.
-        private static func inlinePlacement(_ value: Any?) -> RenderedDiscussionPlacement? {
+        private static func inlinePlacement(_ value: Any?, limits: RendererProtocol.Limits) -> RenderedDiscussionPlacement? {
             guard let value = value as? [String: Any],
-                  let documentX = signedNumber(value["documentX"]),
-                  let documentY = signedNumber(value["documentY"]),
-                  let width = signedNumber(value["documentWidth"]),
-                  let height = signedNumber(value["documentHeight"]),
-                  let viewportWidth = signedNumber(value["viewportWidth"]),
-                  let scrollX = signedNumber(value["scrollX"]),
-                  let scrollY = signedNumber(value["scrollY"]),
+                  let documentX = limits.measurement(value["documentX"]),
+                  let documentY = limits.measurement(value["documentY"]),
+                  let width = limits.measurement(value["documentWidth"]),
+                  let height = limits.measurement(value["documentHeight"]),
+                  let viewportWidth = limits.measurement(value["viewportWidth"]),
+                  let scrollX = limits.measurement(value["scrollX"]),
+                  let scrollY = limits.measurement(value["scrollY"]),
                   width > 0, height > 0, viewportWidth > 0 else { return nil }
             return RenderedDiscussionPlacement(
                 documentX: documentX,
@@ -746,25 +848,28 @@ private struct ContainedWebReader: NSViewRepresentable {
 
         /// Decodes bounded renderer diagram geometry for native presentation controls only.
         private static func diagramViewports(
-            _ body: [String: Any]
+            _ body: [String: Any],
+            limits: RendererProtocol.Limits
         ) -> (viewportSize: CGSize, diagrams: [ReaderDiagramViewport])? {
-            guard let viewportWidth = signedNumber(body["viewportWidth"]),
-                  let viewportHeight = signedNumber(body["viewportHeight"]),
+            guard let viewportWidth = limits.measurement(body["viewportWidth"]),
+                  let viewportHeight = limits.measurement(body["viewportHeight"]),
                   viewportWidth > 0, viewportHeight > 0,
-                  let values = body["diagrams"] as? [[String: Any]], values.count <= 128 else { return nil }
+                  let values = body["diagrams"] as? [[String: Any]],
+                  values.count <= limits.maximumDiagramViewports else { return nil }
             var identifiers = Set<String>()
             var diagrams: [ReaderDiagramViewport] = []
             diagrams.reserveCapacity(values.count)
             for value in values {
                 guard let id = value["id"] as? String,
-                      !id.isEmpty, id.utf8.count <= 512,
+                      !id.isEmpty, id.utf8.count <= limits.maximumIdentifierBytes,
                       identifiers.insert(id).inserted,
-                      let x = signedNumber(value["x"]),
-                      let y = signedNumber(value["y"]),
-                      let width = signedNumber(value["width"]),
-                      let height = signedNumber(value["height"]),
-                      let scale = signedNumber(value["scale"]),
-                      width > 0, height > 0, scale >= 1, scale <= 8 else { continue }
+                      let x = limits.measurement(value["x"]),
+                      let y = limits.measurement(value["y"]),
+                      let width = limits.measurement(value["width"]),
+                      let height = limits.measurement(value["height"]),
+                      let scale = limits.measurement(value["scale"]),
+                      width > 0, height > 0,
+                      scale >= limits.minimumDiagramScale, scale <= limits.maximumDiagramScale else { continue }
                 diagrams.append(ReaderDiagramViewport(
                     id: id,
                     rect: CGRect(x: x, y: y, width: width, height: height),
@@ -772,14 +877,6 @@ private struct ContainedWebReader: NSViewRepresentable {
                 ))
             }
             return (CGSize(width: viewportWidth, height: viewportHeight), diagrams)
-        }
-
-        private static func signedNumber(_ value: Any?) -> CGFloat? {
-            guard let number = value as? NSNumber,
-                  CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-            let raw = number.doubleValue
-            guard raw.isFinite, abs(raw) <= 1_000_000 else { return nil }
-            return CGFloat(raw)
         }
 
         /// Configures renderer-only diagram presentation APIs after the native reader is attached.

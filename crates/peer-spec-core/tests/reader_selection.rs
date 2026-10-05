@@ -102,7 +102,7 @@ fn configuration_files_keep_exact_source_and_inert_content() {
         app.read_document(&spec, "README.md")
             .unwrap()
             .html
-            .contains("peerspec-document:///settings.JSON")
+            .contains("data-ps-doc=\"settings.JSON\"")
     );
     assert_eq!(
         std::fs::read(fixture.root.join("spec/settings.JSON")).unwrap(),
