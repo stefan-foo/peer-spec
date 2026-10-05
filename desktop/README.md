@@ -24,6 +24,20 @@ The React and TypeScript interface of the Tauri desktop app (SPEC-008). The Taur
 | `src/ipc/`             | Typed calls to host commands and channels                                                                                                                        |
 | `src/generated/`       | Generated bindings (T2.2)                                                                                                                                        |
 
+## Build and run on Windows
+
+From the repository root, in PowerShell 7:
+
+```powershell
+pwsh scripts/run-desktop.ps1                    # build everything and launch with .build\demo-data
+pwsh scripts/run-desktop.ps1 -DataDirectory C:\path	o\data -SkipFrontend -BuildOnly
+```
+
+The script loads the MSVC x64 environment, prepares or re-verifies CEF and the reviewed SQLite under
+`%LOCALAPPDATA%` (`peerspec-cef`, `peerspec-sqlite`), builds into the short `%LOCALAPPDATA%\peerspec-target`
+and starts the executable. It needs Visual Studio Build Tools (with CMake tools), Python 3.11.4+, Node and cargo,
+and no administrator rights. The first run takes several minutes; later runs about a minute.
+
 ## Commands
 
 Run from `desktop/`. Install with `npm ci --ignore-scripts`; new dependencies follow
