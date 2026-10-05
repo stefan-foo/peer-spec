@@ -1,0 +1,27 @@
+# Reviewed SQLite compile-time definitions (SPEC-008 T1.3), one per line, passed as -D<name>
+# (/D<name> for MSVC) on every target. The optimization level (-O2, /O2) and per-target flags
+# (-arch, -fPIC, the MSVC runtime) are set by tools/sqlite-build per toolchain.
+#
+# scripts/compile-sqlite.sh still carries its own copy for the macOS app build until a Mac
+# session moves it onto this file; sqlite-build refuses to build while the two differ.
+SQLITE_THREADSAFE=1
+SQLITE_DEFAULT_FOREIGN_KEYS=1
+SQLITE_DEFAULT_WAL_SYNCHRONOUS=2
+SQLITE_DEFAULT_DEFENSIVE=1
+SQLITE_TRUSTED_SCHEMA=0
+SQLITE_OMIT_LOAD_EXTENSION=1
+SQLITE_ENABLE_API_ARMOR
+SQLITE_ENABLE_COLUMN_METADATA
+SQLITE_ENABLE_DBSTAT_VTAB
+SQLITE_ENABLE_FTS3
+SQLITE_ENABLE_FTS3_PARENTHESIS
+SQLITE_ENABLE_FTS5
+SQLITE_ENABLE_JSON1
+SQLITE_ENABLE_MEMORY_MANAGEMENT
+SQLITE_ENABLE_RTREE
+SQLITE_ENABLE_STAT4
+SQLITE_SOUNDEX
+SQLITE_USE_URI
+HAVE_USLEEP=1
+HAVE_ISNAN
+_POSIX_THREAD_SAFE_FUNCTIONS
