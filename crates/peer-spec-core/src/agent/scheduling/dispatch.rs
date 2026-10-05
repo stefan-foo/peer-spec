@@ -576,7 +576,11 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
                     "INSERT OR REPLACE INTO editing_worker_receipts(job_id,receipt) VALUES(?1,?2)",
                     params![job.job_id, serde_json::to_string(&receipt)?],
                 )?;
-                pause_queue(&tx, id, &format!("Predecessor needs attention: {:?}", settled))?;
+                pause_queue(
+                    &tx,
+                    id,
+                    &format!("Predecessor needs attention: {:?}", settled),
+                )?;
                 tx.commit()?;
                 settle_mode_transition(&state.store, id)?;
                 return Ok(HeadClaim::Idle);
@@ -616,7 +620,11 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
     };
     if job.mode != view.effective_mode {
         tx.execute("UPDATE editing_jobs SET state='NeedsResubmission',version=version+1 WHERE id=?1 AND state!='NeedsResubmission'",[&job.job_id])?;
-        pause_queue(&tx, id, "Waiting request needs explicit resubmission for this editing mode")?;
+        pause_queue(
+            &tx,
+            id,
+            "Waiting request needs explicit resubmission for this editing mode",
+        )?;
         tx.commit()?;
         return Ok(HeadClaim::Idle);
     }
