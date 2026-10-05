@@ -217,3 +217,59 @@ fn writer_transactions_begin_immediately() {
     transaction.rollback().unwrap();
     other.execute_batch("BEGIN IMMEDIATE; ROLLBACK;").unwrap();
 }
+
+#[test]
+fn baseline_upgrade_preserves_records_and_reopens_without_reapplying() {
+    let scratch = Scratch::new("baseline-upgrade");
+    drop(scratch.open().unwrap());
+    {
+        let db = database(&scratch.0);
+        db.execute_batch("INSERT INTO projects(id,identity,path,label,roots,ordinal) VALUES('kept','fixture','/fixture','Retained project','[]',1); ALTER TABLE editing_jobs DROP COLUMN session_stop_until; PRAGMA user_version=11;").unwrap();
+    }
+    for _ in 0..2 {
+        let store = scratch.open().unwrap();
+        assert_eq!(
+            store
+                .connection
+                .query_row("SELECT label FROM projects WHERE id='kept'", [], |r| r
+                    .get::<_, String>(
+                    0
+                ))
+                .unwrap(),
+            "Retained project"
+        );
+        assert_eq!(
+            store
+                .connection
+                .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+                .unwrap(),
+            SCHEMA_VERSION
+        );
+        assert_eq!(store.connection.query_row("SELECT COUNT(*) FROM pragma_table_info('editing_jobs') WHERE name='session_stop_until'", [], |r|r.get::<_, i64>(0)).unwrap(), 1);
+    }
+}
+
+#[test]
+fn baseline_upgrade_failure_does_not_advance_schema_or_change_records() {
+    let scratch = Scratch::new("baseline-upgrade-failure");
+    drop(scratch.open().unwrap());
+    {
+        let db = database(&scratch.0);
+        db.execute_batch("INSERT INTO projects(id,identity,path,label,roots,ordinal) VALUES('kept','fixture','/fixture','Retained project','[]',1); ALTER TABLE editing_jobs RENAME TO missing_editing_jobs; PRAGMA user_version=11;").unwrap();
+    }
+    assert!(scratch.open().is_err());
+    let db = database(&scratch.0);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        11
+    );
+    assert_eq!(
+        db.query_row("SELECT label FROM projects WHERE id='kept'", [], |r| r
+            .get::<_, String>(
+            0
+        ))
+        .unwrap(),
+        "Retained project"
+    );
+}

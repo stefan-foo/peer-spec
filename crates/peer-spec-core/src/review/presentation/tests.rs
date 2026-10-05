@@ -570,8 +570,11 @@ fn a_person_message_after_the_suggestion_collapses_it_in_the_presentation() {
     assert!(presentation.transcript.has_following_person_message);
     assert!(presentation.transcript.starts_collapsed);
     assert!(!presentation.transcript.offers_inline_decisions);
-    // The reader and the review window still offer decisions.
-    assert_eq!(presentation.decisions.reject, available());
+    // Posting the human message rejects outstanding suggestions in every presentation.
+    assert_eq!(
+        presentation.decisions.reject,
+        blocked(DecisionBlocker::AlreadyDecided)
+    );
 }
 
 #[test]

@@ -47,16 +47,17 @@ Other synchronization tools (for example rclone mounts or a manually synchronize
 
 | Store state | Result |
 |---|---|
-| Directory empty, or containing only `workbench.lock`/`workbench.holder` | Create a baseline store (schema 11, object layout 1), then `PRAGMA quick_check`. |
-| `user_version` = 11 and `objects/LAYOUT` = 1 | Open. |
+| Directory empty, or containing only `workbench.lock`/`workbench.holder` | Create a baseline store (schema 12, object layout 1), then `PRAGMA quick_check`. |
+| `user_version` = 11 and `objects/LAYOUT` = 1 | Add the nullable session Stop/Continue deadline and advance to 12 in one integrity-checked transaction; retain all records. |
+| `user_version` = 12 and `objects/LAYOUT` = 1 | Open. |
 | Any other existing store with `user_version` < 11 (including 0 with tables present, and upstream schemas 7–10 with editing queues) | Refuse unmodified: **Start fresh** is offered. |
-| `user_version` > 11, or `LAYOUT` > 1 | Refuse unmodified: "created by a newer Peer Spec"; no deletion advice. |
+| `user_version` > 12, or `LAYOUT` > 1 | Refuse unmodified: "created by a newer Peer Spec"; no deletion advice. |
 
 The baseline number is 11 because upstream builds already use 9 (an early development schema) and 10 (editing coordination, `storage.rs:13` *upstream*). Reusing 9 would make the gate open a development store as a baseline. If upstream ships another schema before the baseline is implemented, the baseline takes the next unused number; it is never a number an existing build has written.
 
 **Start fresh** (after confirmation): the process still holds the lock; it renames the data directory, without replacing anything, to `<name>-archived-<UTC yyyymmdd-hhmmss>` beside it, creates a new directory, acquires its lock and creates the baseline store. The archive is never opened, modified or deleted by the app. The message names the archive path so the user can delete it. A failure during the rename leaves the original untouched and reports the error.
 
-There is no migration, upgrade transaction or pre-upgrade backup (F2). The shipped native builds already refuse older development schemas, so F2 continues current practice. After the baseline ships to pilot users, later schema changes follow the AGENTS.md upgrade rule unless the user decides otherwise.
+Pre-baseline stores are never migrated (F2). The user-authorized native integration on 2026-10-06 adds the transactional 11→12 upgrade for SPEC-004 session controls; a failed upgrade rolls back both schema and version. The shipped native builds already refuse older development schemas, so F2 continues current practice. After the baseline ships to pilot users, later schema changes follow the AGENTS.md upgrade rule unless the user decides otherwise.
 
 ### 2.4 Baseline schema 11
 
@@ -319,3 +320,7 @@ Increments 2 and 3 can overlap once the writer and journal tables of increment 1
 | Renderer move breaks native rendering | Native suites gate the move (REQ-071.5) |
 | Native features keep landing upstream while SPEC-007 is in review (editing coordination, then the proposed SPEC-005-macos-interface-alignment and SPEC-006-session-context-provider-usage) | The baseline schema number and the parity baseline are fixed at implementation time against the then-current commit (§2.3, §8); each increment rebases its "moved from Swift" list on that commit |
 | Dispatcher threads hold the shared state mutex for each dispatch transaction | Measured with the other writers under SCN-162 load (§9); dispatch work stays prepare → commit |
+
+## Native integration decisions — 2026-10-06
+
+The authorized SPEC-004 originating-session and startup Activity changes supersede the earlier paused-after-restart descriptions in this design and SCN-248. Storage opening and reads start no providers. After application setup, `start_editing_queues` explicitly activates retained eligible work and releases legacy restart/shutdown/manual pause reasons; error, prerequisite, source-recovery and live-owner holds remain. Shutdown requests cancellation without introducing a new persistent pause. Confirmed cancellation releases eligible later work. Stop/Continue retains its five-second deadline, with cancellation settlement and deadline scheduling owned by Rust and UI refreshes driven by the core change feed. The additive baseline upgrade and empty/newer/pre-baseline refusal rules are covered separately.

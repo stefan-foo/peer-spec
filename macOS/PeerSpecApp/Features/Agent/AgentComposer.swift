@@ -69,7 +69,7 @@ struct AgentComposer: View {
                 if run.status.isActive {
                     ForEach(agent.visibleQuestionSessions.filter { $0.saved.runId == run.runId },
                             id: \.saved.request.requestId) { question in
-                        AgentQuestionDiscussionForm(question: question, conversation: session, stop: { agent.stop() })
+                        AgentQuestionDiscussionForm(question: question, conversation: session, stop: { session.stopComposerRun() })
                             .disabled(session.isClosing)
                     }
                 }
@@ -128,6 +128,11 @@ struct AgentComposer: View {
                     .help("Check the same request; never resend uncertain input")
             }
             DraftRefinementFailure(refinement: session.draftRefinement)
+            if session.stoppedEditingJob != nil {
+                InlineNotice(message: "Stopped. Continue within five seconds to keep this job; otherwise the queue skips it.", severity: .information)
+                    .accessibilityIdentifier("session-stop-grace")
+            }
+            if let failure = activity.failure { InlineNotice(message: failure) }
             if let reason = session.composerSendUnavailableReason, reason != settings.failure {
                 InlineNotice(message: reason, severity: .information)
                     .accessibilityIdentifier("composer-send-unavailable")
@@ -140,8 +145,8 @@ struct AgentComposer: View {
             }
             SkillMessageInput(text: Binding(
                 get: { session.body },
-                set: { if !session.isClosing && !session.isPosting { session.body = $0 } }
-            ), isEnabled: !session.isPosting && !session.isClosing, focusRequest: session.composerFocus,
+                set: { if !session.isClosing && !session.isPosting && !session.isDequeuingForAsk { session.body = $0 } }
+            ), isEnabled: !session.isPosting && !session.isClosing && !session.isDequeuingForAsk, focusRequest: session.composerFocus,
                 send: { session.activateComposerAction() }, skills: session.skillCompletion)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel("Comment")
@@ -165,6 +170,12 @@ struct AgentComposer: View {
             }.frame(maxWidth: .infinity, alignment: .trailing).controlSize(.small)
         }
         .layoutPriority(agent.visibleQuestionSessions.contains(where: \.showsQuestionForm) ? 1 : 0)
+        .alert("Remove queued job and send Ask?", isPresented: $session.showsAskModeWarning) {
+            Button("Cancel", role: .cancel) {}
+            if session.canDequeueForAsk {
+                Button("Remove job and send", role: .destructive) { session.confirmDequeueAndSendAsk() }
+            }
+        } message: { Text(session.askModeWarning) }
         .onAppear {
             activity.beginObservingQueue(queueObserver)
             agent.observeEditingQueue(conversationID: session.saved.conversationId)
@@ -196,11 +207,15 @@ struct AgentComposer: View {
     }
     private var messageMode: some View {
         Menu {
-            Picker("Message mode", selection: $session.composerMode) {
-                ForEach(ComposerMode.allCases) { mode in
-                    Text(session.composerModeLabel(for: mode)).tag(mode)
+            ForEach(ComposerMode.allCases) { mode in
+                Button { session.selectComposerMode(mode) } label: {
+                    if session.composerMode == mode {
+                        Label(session.composerModeLabel(for: mode), systemImage: "checkmark")
+                    } else {
+                        Text(session.composerModeLabel(for: mode))
+                    }
                 }
-            }.pickerStyle(.inline)
+            }
         } label: {
             Text(session.composerModeLabel)
         }
@@ -211,24 +226,24 @@ struct AgentComposer: View {
         .accessibilityLabel("Message mode")
         .accessibilityValue(session.composerModeLabel)
         .accessibilityIdentifier("composer-mode")
-        .disabled(session.isClosing || session.hasPendingMessageSubmission)
+        .disabled(session.isClosing || session.hasPendingMessageSubmission || session.isDequeuingForAsk || activity.isSaving)
     }
     private var submitButton: some View {
         Button {
             if session.hasComposerActiveRun {
-                agent.stop()
+                session.stopComposerRun()
             } else {
                 session.activateComposerAction()
             }
         } label: {
-            Label(session.hasComposerActiveRun ? "Stop Codex" : session.showsResumeAction ? "Continue conversation" : session.composerModeLabel,
-                  systemImage: session.hasComposerActiveRun ? "stop.fill" : session.showsResumeAction ? "play.fill" : "arrow.up")
+            Label(session.hasComposerActiveRun ? "Stop Codex" : session.stoppedEditingJob != nil ? "Continue job" : session.showsResumeAction ? "Continue conversation" : session.composerModeLabel,
+                  systemImage: session.hasComposerActiveRun ? "stop.fill" : session.stoppedEditingJob != nil || session.showsResumeAction ? "play.fill" : "arrow.up")
                 .labelStyle(.iconOnly)
         }
         .buttonStyle(.borderedProminent)
         .fixedSize()
-        .disabled(session.hasComposerActiveRun ? session.isClosing : session.showsResumeAction ? !session.canResumeAgentAction : !session.canSubmitComposerMessage)
-        .help(session.hasComposerActiveRun ? "Stop the active Codex turn" : "\(session.composerSendHelp) (Enter); Shift–Enter adds a line")
+        .disabled(session.hasComposerActiveRun ? session.isClosing || activity.isSaving : session.stoppedEditingJob != nil || session.showsResumeAction ? !session.canResumeAgentAction : !session.canSubmitComposerMessage)
+        .help(session.hasComposerActiveRun ? session.composerStopHelp : session.stoppedEditingJob != nil ? "Continue this job before the five-second window ends" : "\(session.composerSendHelp) (Enter); Shift–Enter adds a line")
         .accessibilityIdentifier(session.hasComposerActiveRun ? "stop-codex" : "post-comment")
     }
 

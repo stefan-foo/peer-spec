@@ -167,6 +167,8 @@ pub struct EditingJob {
     /// Swapping with the previous or next waiting job keeps every prerequisite first.
     pub can_move_earlier: bool,
     pub can_move_later: bool,
+    /// A confirmed stopped session may continue before its durable deadline.
+    pub resume_available: bool,
 }
 impl From<core::EditingJob> for EditingJob {
     fn from(v: core::EditingJob) -> Self {
@@ -188,6 +190,7 @@ impl From<core::EditingJob> for EditingJob {
             can_run_now: v.can_run_now,
             can_move_earlier: v.can_move_earlier,
             can_move_later: v.can_move_later,
+            resume_available: v.resume_available,
         }
     }
 }
@@ -270,6 +273,46 @@ impl Workbench {
     pub fn editing_dispatch_failure(&self, specification_id: String) -> Option<String> {
         self.inner.editing_dispatch_failure(&specification_id)
     }
+    /// Explicitly removes this chat's waiting job before switching it to Ask.
+    pub async fn dequeue_editing_session(
+        &self,
+        conversation_id: String,
+        revision: i64,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(run(Lane::Mutation, move |_| {
+            inner.dequeue_editing_session(&conversation_id, revision)
+        })
+        .await?
+        .into())
+    }
+    /// Stops queue-owned execution with a five-second continuation window.
+    pub async fn stop_editing_session(
+        &self,
+        job_id: String,
+        version: i64,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(run(Lane::Mutation, move |_| {
+            inner.stop_editing_session(&job_id, version)
+        })
+        .await?
+        .into())
+    }
+    /// Continues the exact stopped job; the core rejects elapsed or uncertain cancellation.
+    pub async fn resume_editing_session(
+        &self,
+        job_id: String,
+        version: i64,
+        new_run_id: String,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(run(Lane::Mutation, move |_| {
+            inner.resume_editing_session(&job_id, version, &new_run_id)
+        })
+        .await?
+        .into())
+    }
     pub async fn editing_options(&self) -> Result<EditingOptions, WorkbenchError> {
         let inner = self.inner.clone();
         Ok(run(Lane::Interactive, move |_| inner.editing_options())
@@ -338,17 +381,10 @@ impl Workbench {
         .await?
         .into())
     }
-    pub async fn pause_editing_queue(
-        &self,
-        specification_id: String,
-        revision: i64,
-    ) -> Result<EditingActivity, WorkbenchError> {
+    /// Starts retained queues after explicit application setup; storage opening alone never starts them.
+    pub async fn start_editing_queues(&self) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(run(Lane::Mutation, move |_| {
-            inner.pause_editing_queue(&specification_id, revision)
-        })
-        .await?
-        .into())
+        run(Lane::Mutation, move |_| inner.start_editing_queues()).await
     }
     pub async fn resume_editing_queue(
         &self,

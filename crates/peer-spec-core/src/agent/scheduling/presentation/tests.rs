@@ -25,6 +25,7 @@ fn run(id: &str) -> AgentRun {
 
 fn job(id: &str, mode: EditingMode, state: EditingJobState, requires: Option<&str>) -> EditingJob {
     EditingJob {
+        resume_available: false,
         job_id: id.into(),
         conversation_id: format!("chat-{id}"),
         instruction: format!("Do {id}"),
@@ -197,10 +198,7 @@ fn a_paused_queue_names_the_ended_jobs_that_must_be_skipped() {
     let (_, blocker) = annotated(EditingMode::SequentialSessions, true, &[], jobs);
     let blocker = blocker.expect("a blocker");
     assert_eq!(blocker.kind, QueueBlockerKind::NeedsAttention);
-    assert_eq!(
-        blocker.job_ids,
-        ["failed", "rejected", "cancelled", "clarify"]
-    );
+    assert_eq!(blocker.job_ids, ["failed", "rejected", "clarify"]);
 }
 
 #[test]
@@ -345,18 +343,12 @@ fn the_activity_of_a_real_queue_agrees_with_reorder_and_run_now() {
         ]
     );
 
-    // A withdrawn request that held the queue is the blocker, and later positions close up.
+    // Withdrawal closes later positions without imposing an error hold.
     let withdrawn = &moved.jobs[1];
     app.cancel_queued_edit(&withdrawn.job_id, withdrawn.version)
         .unwrap();
     let blocked = app.editing_activity(&fixture.specification_id).unwrap();
-    assert_eq!(
-        blocked.blocker,
-        Some(QueueBlocker {
-            job_ids: vec![first.run_id.clone()],
-            kind: QueueBlockerKind::NeedsAttention
-        })
-    );
+    assert_eq!(blocked.blocker, None);
     assert_eq!(find(&blocked.jobs, &third.run_id).queue_position, Some(2));
     assert_eq!(find(&blocked.jobs, &first.run_id).queue_position, None);
 }

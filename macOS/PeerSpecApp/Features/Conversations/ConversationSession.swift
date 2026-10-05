@@ -61,9 +61,71 @@ final class ConversationSession: ObservableObject, Identifiable {
     /// Autosaved per discussion; a changed selection also seeds new composers in this workspace.
     @Published var composerMode: ComposerMode {
         didSet {
+            if composerMode != .discuss { showsAskModeWarning = false }
             if composerMode != oldValue { composerModeDidChange(composerMode) }
             scheduleSave()
         }
+    }
+    @Published var showsAskModeWarning = false
+    @Published private(set) var isDequeuingForAsk = false
+
+    var scheduledEditingJob: EditingJob? { editingActivity.sessionJob(conversationID: saved.conversationId) }
+    /// Sequential work shares this chat's personal context; Single worker has a separate binding.
+    var askConflictingEditingJob: EditingJob? {
+        scheduledEditingJob.flatMap { $0.mode == .sequentialSessions ? $0 : nil }
+    }
+    var canDequeueForAsk: Bool {
+        guard let job = askConflictingEditingJob else { return true }
+        return !job.run.status.isActive && ([.queued, .needsResubmission].contains(job.state) || job.resumeAvailable)
+    }
+    var askModeWarning: String {
+        canDequeueForAsk
+            ? "Sending in Ask removes this chat's job from the editing queue. Use a new chat to ask while keeping this job scheduled."
+            : "This chat is executing editing work or has changes to resolve. Stop its job and resolve any changes before using Ask, or use a new chat."
+    }
+
+    /// Selection changes only the next submission's behavior; scheduled work remains intact.
+    func selectComposerMode(_ mode: ComposerMode) { composerMode = mode }
+
+    /// An explicit Ask send withdraws waiting work before posting; dispatch races retain the draft.
+    func confirmDequeueAndSendAsk() {
+        guard composerMode == .discuss, !isDequeuingForAsk, canDequeueForAsk, let conversationID = saved.conversationId,
+              let snapshot = editingActivity.snapshot else { return }
+        isDequeuingForAsk = true
+        Task {
+            defer { isDequeuingForAsk = false }
+            do {
+                _ = try await workbench.dequeueEditingSession(conversationId: conversationID, revision: snapshot.revision)
+                await editingActivity.refresh()
+                guard scheduledEditingJob == nil else { throw WorkbenchError.Conflict(message: "Editing work changed. Try sending in Ask again.") }
+                showsAskModeWarning = false
+                failure = nil
+                isDequeuingForAsk = false
+                activateComposerAction()
+            } catch {
+                failure = WorkbenchErrorPresentation.describe(error)
+                await editingActivity.refresh()
+            }
+        }
+    }
+
+    var stoppedEditingJob: EditingJob? {
+        guard composerMode == .proposeChanges else { return nil }
+        return scheduledEditingJob.flatMap { $0.resumeAvailable ? $0 : nil }
+    }
+
+    /// The composer stops its originating queue job, including Single worker execution.
+    func stopComposerRun() {
+        if let job = composerEditingRun { editingActivity.stopSession(job) }
+        else { agent.stop() }
+    }
+    private var composerEditingRun: EditingJob? {
+        guard let job = scheduledEditingJob, job.run.status.isActive,
+              composerMode != .discuss || job.mode != .singleWorker else { return nil }
+        return job
+    }
+    var composerStopHelp: String {
+        composerEditingRun != nil ? "Stop this session's job; continue within five seconds or skip it" : "Stop the active Codex turn"
     }
     var composerModeDidChange: @MainActor (ComposerMode) -> Void = { _ in }
     @Published private(set) var modelSelection: InlineChatDefaults? { didSet { scheduleSave() } }
@@ -307,7 +369,8 @@ final class ConversationSession: ObservableObject, Identifiable {
     /// Send is the discussion's Stop: its own turn is running and the next message steers it instead of
     /// starting or queuing another admission.
     var hasComposerActiveRun: Bool {
-        agent.hasActiveRun && !queuesEditingSession
+        if composerEditingRun != nil { return true }
+        return agent.hasActiveRun && !queuesEditingSession
             && !(composerMode == .proposeChanges && composerState?.editingAction == .submitWork)
     }
 
@@ -469,7 +532,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     var canRequestDeletion: Bool { !isClosing && !agent.hasActiveRun }
     var actionableCommentID: String? { actionableComment?.messageID }
     var canSend: Bool {
-        !isPosting && !isClosing
+        !isPosting && !isClosing && !isDequeuingForAsk
             && !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     var showsResumeAction: Bool {
@@ -478,6 +541,8 @@ final class ConversationSession: ObservableObject, Identifiable {
             && body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     var canResumeAgentAction: Bool {
+        if stoppedEditingJob != nil { return !isClosing && !editingActivity.isSaving }
+        if isDequeuingForAsk || (composerMode == .discuss && askConflictingEditingJob != nil && !canDequeueForAsk) { return false }
         guard showsResumeAction, let target = actionableComment,
               conversation?.id == target.conversationID,
               frozenSubmission == nil, steeringRequestID == nil else { return false }
@@ -492,6 +557,7 @@ final class ConversationSession: ObservableObject, Identifiable {
         guard canSend else { return false }
         if frozenSubmission?.identity != nil { return !isAdmittingAgentAction && !agent.isStarting }
         if mode == .note { return true }
+        if mode == .discuss && askConflictingEditingJob != nil && !canDequeueForAsk { return false }
         if mode == .proposeChanges && editingActivity.snapshot == nil { return false }
         guard pendingAgentAction == nil, !isAdmittingAgentAction, !agent.isStarting,
               steeringRequestID == nil else { return false }
@@ -516,6 +582,7 @@ final class ConversationSession: ObservableObject, Identifiable {
 
     /// Required decisions stay visible beside a nonempty draft or an explicitly selected posted input.
     var composerSendUnavailableReason: String? {
+        if composerMode == .discuss, askConflictingEditingJob != nil { return askModeWarning }
         guard composerMode != .note, !hasComposerActiveRun, canSend || showsResumeAction,
               !isPosting, !isClosing, !hasPendingAgentAction else { return nil }
         if let reason = agentSettings.sendBlockedReason { return reason }
@@ -784,6 +851,10 @@ final class ConversationSession: ObservableObject, Identifiable {
     /// submission retains them and its identity, even if the picker or the active run changes later.
     func submitComposerMessage() {
         guard canSubmitComposerMessage else { return }
+        if composerMode == .discuss, askConflictingEditingJob != nil {
+            showsAskModeWarning = true
+            return
+        }
         if frozenSubmission == nil { frozenSubmission = freezeSubmission(mode: composerMode) }
         postComposerMessage()
     }
@@ -801,6 +872,15 @@ final class ConversationSession: ObservableObject, Identifiable {
 
     /// An empty Ask or Agent composer acts on the selected posted comment without adding a message.
     func activateComposerAction() {
+        if composerMode == .discuss, askConflictingEditingJob != nil {
+            guard !isDequeuingForAsk, canSubmitComposerMessage || canResumeAgentAction else { return }
+            showsAskModeWarning = true
+            return
+        }
+        if let job = stoppedEditingJob {
+            editingActivity.resumeSession(job)
+            return
+        }
         if showsResumeAction {
             guard canResumeAgentAction, let target = actionableComment else { return }
             requestAgentAction(intent: composerIntent, target: target)

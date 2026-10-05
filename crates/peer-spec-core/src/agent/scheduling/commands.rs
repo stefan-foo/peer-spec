@@ -410,15 +410,6 @@ impl Workbench {
             None,
         )
     }
-    /// Pause does not cancel or claim settlement of an already running provider/source operation.
-    pub fn pause_editing_queue(
-        &self,
-        id: &str,
-        revision: i64,
-    ) -> Result<EditingActivity, WorkbenchError> {
-        self.change_queue(id, revision, true)?;
-        self.editing_activity(id)
-    }
     /// Explicit resume skips settled failed predecessors only when requested; uncertain attempts remain held.
     pub fn resume_editing_queue(
         &self,
@@ -452,14 +443,6 @@ impl Workbench {
         self.clear_editing_dispatch_failure(id);
         self.wake_editing_queue(id)?;
         self.editing_activity(id)
-    }
-    fn change_queue(&self, id: &str, revision: i64, paused: bool) -> Result<(), WorkbenchError> {
-        let state = self.writer()?;
-        let n=state.store.connection.execute("UPDATE editing_specs SET paused=?3,reason='Queue paused',revision=revision+1 WHERE specification_id=?1 AND revision=?2",params![id,revision,paused])?;
-        if n != 1 {
-            return Err(stale());
-        }
-        publish_editing(&state, id)
     }
     /// Moves only waiting jobs and refuses prerequisite order violations under the same writer transaction.
     pub fn reorder_editing_queue(
@@ -606,22 +589,27 @@ impl Workbench {
         };
         self.editing_activity(&spec)
     }
-    /// Withdrawing waiting input preserves its posted comment and immutable execution evidence.
+    /// Withdraws waiting input and wakes eligible later work, retaining posted input and cancellation history.
+    /// Error holds and unfulfilled saved-result prerequisites remain authoritative.
     pub fn cancel_queued_edit(&self, id: &str, version: i64) -> Result<(), WorkbenchError> {
-        let state = self.writer()?;
-        let tx = state.store.connection.unchecked_transaction()?;
-        let n=tx.execute("UPDATE editing_jobs SET state='Cancelled',version=version+1 WHERE id=?1 AND version=?2 AND state IN('Queued','NeedsResubmission')",params![id,version])?;
-        if n != 1 {
-            return Err(stale());
-        }
-        let mut run = persistence::load(&tx, id)?.ok_or_else(stale)?;
-        run.status = AgentRunStatus::Stopped;
-        run.error = Some("Queued request withdrawn before dispatch.".into());
-        persistence::save(&tx, &run)?;
-        bump_revision(&tx, &run.specification_id)?;
-        tx.commit()?;
-        settle_mode_transition(&state.store, &run.specification_id)?;
-        persistence::publish_run(&state, id)
+        let specification_id = {
+            let state = self.writer()?;
+            let tx = state.store.connection.unchecked_transaction()?;
+            let n=tx.execute("UPDATE editing_jobs SET state='Cancelled',version=version+1 WHERE id=?1 AND version=?2 AND state IN('Queued','NeedsResubmission')",params![id,version])?;
+            if n != 1 {
+                return Err(stale());
+            }
+            let mut run = persistence::load(&tx, id)?.ok_or_else(stale)?;
+            run.status = AgentRunStatus::Stopped;
+            run.error = Some("Queued request withdrawn before dispatch.".into());
+            persistence::save(&tx, &run)?;
+            bump_revision(&tx, &run.specification_id)?;
+            tx.commit()?;
+            settle_mode_transition(&state.store, &run.specification_id)?;
+            persistence::publish_run(&state, id)?;
+            run.specification_id
+        };
+        self.wake_editing_queue(&specification_id)
     }
 }
 

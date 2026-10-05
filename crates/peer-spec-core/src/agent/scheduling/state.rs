@@ -20,7 +20,7 @@ CREATE TABLE editing_jobs (
  state TEXT NOT NULL DEFAULT 'Queued', input TEXT NOT NULL, digest TEXT NOT NULL,
  requires_job_id TEXT REFERENCES editing_jobs(id), diagnostic TEXT,
  created_at TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')),
- reconciliation_run_id TEXT, reconciliation_proposal_id TEXT, supersedes_job_id TEXT REFERENCES editing_jobs(id));
+ reconciliation_run_id TEXT, reconciliation_proposal_id TEXT, supersedes_job_id TEXT REFERENCES editing_jobs(id), session_stop_until REAL);
 CREATE INDEX editing_jobs_order ON editing_jobs(specification_id,ordinal);
 CREATE TABLE agent_reconciliation_requests (origin_run_id TEXT PRIMARY KEY REFERENCES agent_runs(id), proposal_id TEXT NOT NULL REFERENCES proposals(id), run_id TEXT NOT NULL UNIQUE REFERENCES agent_runs(id), outcome TEXT, provider_thread_id TEXT);
 CREATE TABLE agent_integration_receipts (run_id TEXT PRIMARY KEY REFERENCES agent_runs(id),proposal_id TEXT NOT NULL REFERENCES proposals(id),satisfied INTEGER NOT NULL CHECK(satisfied IN(0,1)));
@@ -62,11 +62,11 @@ pub(crate) fn options_at(
     value.validate()?;
     Ok((value, inherited))
 }
-/// Startup preserves pending work and pauses abandoned queues without touching live owners.
+/// Startup releases legacy launch pauses, retaining error holds and live queue ownership.
 ///
 /// Each specification is activated in its own immediate transaction (design §4.3): a queue whose
-/// specification lease is free and that holds unsettled jobs is paused with "Queue paused after
-/// restart", and a pending mode change settles when its work has. Nothing is dispatched or
+/// specification lease is free has its legacy launch pause released. A pending mode change
+/// settles when its work has. Nothing is dispatched or
 /// replayed. A failure for one specification rolls back only its activation and is returned as
 /// (specification, diagnostic); the queue is then paused with that reason when possible. Only a
 /// failure to list the queues is an error.
@@ -108,7 +108,7 @@ fn activate_specification(store: &Store, id: &str) -> Result<(), WorkbenchError>
     let _: EditingMode = decoded(selected)?;
     let _: EditingMode = decoded(effective)?;
     if let Some(_lease) = super::ownership::RunLease::acquire(&store.directory, id)? {
-        tx.execute("UPDATE editing_specs SET paused=1,reason='Queue paused after restart',revision=revision+1 WHERE specification_id=?1 AND EXISTS(SELECT 1 FROM editing_jobs WHERE specification_id=?1 AND state IN('Queued','Running','WaitingForReview','NeedsResubmission','RecoveryRequired'))",[id])?;
+        tx.execute("UPDATE editing_specs SET paused=0,reason=NULL,revision=revision+1 WHERE specification_id=?1 AND paused=1 AND (reason IS NULL OR reason IN('Queue paused','Queue restored paused','Queue paused after restart','Queue paused during shutdown'))",[id])?;
     }
     settle_mode_transition(store, id)?;
     tx.commit()?;
@@ -135,7 +135,7 @@ pub(crate) fn settle_mode_transition(store: &Store, id: &str) -> Result<(), Work
         None
     };
     let work_remains: bool = store.connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM editing_jobs j JOIN agent_runs r ON r.id=j.id WHERE j.specification_id=?1 AND (j.state IN('Queued','NeedsResubmission','RecoveryRequired','NeedsClarification') OR (j.state='Running' AND json_extract(r.snapshot,'$.status')='Queued')))
+        "SELECT EXISTS(SELECT 1 FROM editing_jobs j JOIN agent_runs r ON r.id=j.id WHERE j.specification_id=?1 AND (j.session_stop_until IS NOT NULL OR j.state IN('Queued','NeedsResubmission','RecoveryRequired','NeedsClarification') OR (j.state='Running' AND json_extract(r.snapshot,'$.status')='Queued')))
          OR EXISTS(SELECT 1 FROM conversations origin JOIN agent_runs r ON r.conversation_id=origin.id LEFT JOIN agent_admissions a ON a.run_id=r.id LEFT JOIN agent_captures c ON c.run_id=r.id WHERE origin.specification_id=?1 AND json_extract(r.snapshot,'$.status') IN('Preparing','Running','WaitingForAnswers','Applying') AND COALESCE(json_extract(a.input,'$.manifest.action.intent'),json_extract(c.manifest,'$.action.intent'))='RequestEdit')
          OR EXISTS(SELECT 1 FROM conversations origin JOIN proposals p ON p.conversation_id=origin.id WHERE origin.specification_id=?1 AND json_extract(p.status,'$') IN('Pending','Conflicted') AND NOT EXISTS(SELECT 1 FROM proposals successor WHERE successor.conversation_id=p.conversation_id AND successor.predecessor_id=p.id) AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=p.conversation_id))
          OR EXISTS(SELECT 1 FROM source_reservations WHERE specification_id=?1)",
@@ -285,7 +285,7 @@ pub(super) fn activity(
 ) -> Result<EditingActivity, WorkbenchError> {
     let (effective,selected,generation,revision,paused,reason):(String,String,i64,i64,bool,Option<String>)=state.store.connection.query_row("SELECT effective_mode,selected_mode,generation,revision,paused,reason FROM editing_specs WHERE specification_id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))?;
     let mut jobs = Vec::new();
-    let mut query=state.store.connection.prepare("SELECT id,conversation_id,mode,version,state,requires_job_id,diagnostic FROM editing_jobs WHERE specification_id=?1 AND (?2 OR state NOT IN('Applied','AlreadySatisfied','NoChanges','Skipped')) ORDER BY ordinal")?;
+    let mut query=state.store.connection.prepare("SELECT id,conversation_id,mode,version,state,requires_job_id,diagnostic FROM editing_jobs WHERE specification_id=?1 AND (?2 OR (state NOT IN('Applied','AlreadySatisfied','NoChanges','Skipped') AND (state!='Cancelled' OR session_stop_until IS NOT NULL))) ORDER BY ordinal")?;
     for row in query.query_map(params![id, include_history], |r| {
         Ok((
             r.get::<_, String>(0)?,
@@ -317,6 +317,10 @@ pub(super) fn activity(
             .optional()?
             .flatten();
         let mut job = EditingJob {
+            resume_available: state.store.connection.query_row(
+                "SELECT session_stop_until>julianday('now') FROM editing_jobs WHERE id=?1 AND session_stop_until IS NOT NULL",
+                [&job_id], |r| r.get(0),
+            ).optional()?.unwrap_or(false) && run.status == AgentRunStatus::Stopped && status == "Cancelled",
             instruction: frozen.instruction()?.to_owned(),
             submitted_at: frozen.submitted_at(&state.store)?,
             submission_order: state.store.connection.query_row(
@@ -374,6 +378,7 @@ pub(super) fn activity(
             .optional()?
             .flatten();
         let mut job = EditingJob {
+            resume_available: false,
             submitted_at: input.submitted_at(&state.store)?,
             submission_order: state.store.connection.query_row(
                 "SELECT ordinal FROM agent_runs WHERE id=?1",
