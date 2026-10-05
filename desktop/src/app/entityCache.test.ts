@@ -24,6 +24,19 @@ describe("EntityCache", () => {
     expect(calls).toBe(1);
   });
 
+  it("tells discussion lists about any discussion change, including one they hold no entry for", () => {
+    const cache = new EntityCache();
+    let lists = 0;
+    let others = 0;
+    cache.subscribe(entityKeys.conversations, () => (lists += 1));
+    cache.subscribe(entityKeys.conversation("other"), () => (others += 1));
+
+    cache.apply([notice({ ConversationChanged: { conversation_id: "new", version: 1 } })]);
+
+    expect(lists).toBe(1);
+    expect(others).toBe(0);
+  });
+
   it("ignores a notice for a version the snapshot already includes", () => {
     const cache = new EntityCache();
     cache.store(entityKeys.catalog, "v5", 5, cache.requestToken());

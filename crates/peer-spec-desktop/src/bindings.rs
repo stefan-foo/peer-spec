@@ -11,6 +11,13 @@
 //! `desktop/src/ipc/` are written by hand, because tauri-specta, which would generate them, has no
 //! release for Tauri 3.
 
+use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason};
+use peer_spec_core::conversations::{
+    Conversation, ConversationSnapshot, DiscussionCursor, DiscussionDeletionPreview,
+    DiscussionFilter, DiscussionPage, DiscussionScope, DiscussionSort, Message, MessagePage,
+    ResolutionTarget,
+};
+use peer_spec_core::discussions::DiscussionAnchor;
 use peer_spec_core::preferences::PresentationPreferences;
 use peer_spec_core::references::ReferenceTarget;
 use peer_spec_core::renderer_protocol::FrameMessage;
@@ -22,8 +29,8 @@ use peer_spec_core::storage_maintenance::{
 };
 use peer_spec_core::{
     AddProjectResult, CatalogPresentation, CatalogSnapshot, CatalogSort, CatalogVisibility,
-    CreationPlan, DocumentEntry, DocumentInventory, DocumentSnapshot, ProjectTrust,
-    WorkbenchFailure,
+    CreationPlan, DocumentEntry, DocumentInventory, DocumentSelection, DocumentSnapshot,
+    ProjectTrust, RenderedSelection, WorkbenchFailure,
 };
 use specta::Type;
 use specta::Types;
@@ -67,6 +74,24 @@ fn types() -> Types {
         .register::<ReferenceTarget>()
         .register::<CreationPlan>()
         .register::<ProjectSpecificationSelection>()
+        .register::<DiscussionScope>()
+        .register::<DiscussionFilter>()
+        .register::<DiscussionSort>()
+        .register::<DiscussionCursor>()
+        .register::<DiscussionPage>()
+        .register::<Conversation>()
+        .register::<ConversationSnapshot>()
+        .register::<Message>()
+        .register::<MessagePage>()
+        .register::<ResolutionTarget>()
+        .register::<DiscussionDeletionPreview>()
+        .register::<DiscussionAnchor>()
+        .register::<AnchorKind>()
+        .register::<AnchorResolution>()
+        .register::<AttachmentBasis>()
+        .register::<UnattachedReason>()
+        .register::<RenderedSelection>()
+        .register::<DocumentSelection>()
 }
 
 /// The generated `bindings.ts`.

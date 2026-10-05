@@ -21,6 +21,7 @@ pub const SOURCE_ANCHOR_SELECTION_BYTES: usize = 256 * 1024;
 
 /// A UTF-8 half-open byte range in the exact saved source bytes.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Utf8Range {
     start: u64,
     end: u64,
@@ -181,13 +182,26 @@ pub(crate) fn revision_digest(source: &[u8]) -> String {
 
 /// The source selected by a discussion: a passage or one complete diagram block.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum AnchorKind {
     Passage,
     WholeDiagram,
 }
 
+impl From<crate::domain::SourceSpanKind> for AnchorKind {
+    /// The anchor a resolved rendered selection makes: a diagram span anchors the whole diagram,
+    /// a text span a passage.
+    fn from(kind: crate::domain::SourceSpanKind) -> Self {
+        match kind {
+            crate::domain::SourceSpanKind::Text => Self::Passage,
+            crate::domain::SourceSpanKind::Diagram => Self::WholeDiagram,
+        }
+    }
+}
+
 /// Bounded source immediately before and after the original selection.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SourceContext {
     before: String,
     after: String,
@@ -209,6 +223,7 @@ impl SourceContext {
 /// the same evidence, callers retain this anchor and its original selection/context
 /// while handling an explicit unattached result.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SourceAnchor {
     relative_path: String,
     original_revision: String,
@@ -410,6 +425,7 @@ impl SourceAnchor {
 
 /// A conservative current attachment result that preserves the original anchor either way.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum AnchorResolution {
     Attached(AnchorAttachment),
     Unattached(UnattachedReason),
@@ -417,6 +433,7 @@ pub enum AnchorResolution {
 
 /// A separately returned current attachment; it never replaces original anchor evidence.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AnchorAttachment {
     relative_path: String,
     revision: String,
@@ -445,6 +462,7 @@ impl AnchorAttachment {
 
 /// Why a returned attachment refers to the current snapshot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum AttachmentBasis {
     SameRevision,
     UniqueChangedRevision,
@@ -452,6 +470,7 @@ pub enum AttachmentBasis {
 
 /// Explicit absence of a safe current attachment.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum UnattachedReason {
     UnverifiedFileIdentity,
     DifferentFileIdentity,

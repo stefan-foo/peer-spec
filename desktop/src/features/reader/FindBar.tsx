@@ -42,10 +42,13 @@ export function FindBar({
   target,
   focusRequest,
   onClose,
+  label = "Find in document",
 }: {
   target: FindTarget | null;
   focusRequest: number;
   onClose: () => void;
+  /** The field's name and placeholder: "Find in document", or "Find in discussion". */
+  label?: string;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
@@ -93,13 +96,13 @@ export function FindBar({
 
   const shown = result?.query === query ? result.result : null;
   return (
-    <div className="find-bar" role="search" aria-label="Find in document">
+    <div className="find-bar" role="search" aria-label={label}>
       <input
         ref={inputRef}
         type="text"
         className="find-bar-input"
-        placeholder="Find in document"
-        aria-label="Find in document"
+        placeholder={label}
+        aria-label={label}
         maxLength={maximumQueryCharacters}
         spellCheck={false}
         value={query}
