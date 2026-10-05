@@ -271,7 +271,7 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
             "fixture-thread".into(),
             rpc,
         );
-        if outcome.is_ok() {
+        if let Ok(completed) = &outcome {
             let guard = state.writer().unwrap();
             let saved = persistence::load(&guard.store.connection, &run.run_id)
                 .unwrap()
@@ -282,7 +282,7 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
                 "Terminal publication must see cleared live question metadata"
             );
             drop(guard);
-            match finish(&state, &run, outcome.as_ref().unwrap()) {
+            match finish(&state, &run, completed) {
                 Ok(()) => return Ok(()),
                 Err(error) => {
                     run.status = AgentRunStatus::Failed;
