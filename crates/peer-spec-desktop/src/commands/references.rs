@@ -58,12 +58,14 @@ enum External {
 impl External {
     fn perform(self) -> Result<(), WorkbenchError> {
         match self {
-            Self::Open(path) => tauri_plugin_opener::open_path(&path, None::<&str>).map_err(|error| {
-                WorkbenchError::Unavailable(format!(
-                    "{} could not be opened: {error}",
-                    path.display()
-                ))
-            }),
+            Self::Open(path) => {
+                tauri_plugin_opener::open_path(&path, None::<&str>).map_err(|error| {
+                    WorkbenchError::Unavailable(format!(
+                        "{} could not be opened: {error}",
+                        path.display()
+                    ))
+                })
+            }
             Self::Reveal(path) => tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|error| {
                 WorkbenchError::Unavailable(format!(
                     "{} could not be shown in the file manager: {error}",
