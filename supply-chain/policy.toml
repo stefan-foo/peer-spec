@@ -3,7 +3,10 @@
 # Components are classified before their licence is checked:
 # - shipped: compiled or bundled into a release artifact (Rust crates in the application crates,
 #   npm `dependencies` of the desktop interface, the vendored renderer libraries);
-# - build-only: toolchains, generators and test tools (npm `devDependencies`, Cargo tools);
+# - build-only: toolchains, generators and test tools (npm `devDependencies`, Cargo tools). Every
+#   npm package bundled into the application must be a `dependencies` entry of `desktop/`, even
+#   for a bundler that would also bundle `devDependencies`: the gate classifies npm packages by the
+#   lockfile's `dev` flag, so a bundled devDependency would escape the shipped allowlist;
 # - system-runtime: libraries the OS provides and the app requires but never ships.
 #
 # `deny.toml` repeats the shipped allowlist because cargo-deny reads only its own file;
