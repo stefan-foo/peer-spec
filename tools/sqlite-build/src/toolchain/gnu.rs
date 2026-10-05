@@ -22,6 +22,7 @@ pub fn compile(arch: Arch, request: &CompileRequest<'_>) -> Result<CompileRecord
     let mut gcc_args: Vec<String> = vec!["-O2".into(), "-fPIC".into()];
     gcc_args.extend(request.defines.iter().map(|define| format!("-D{define}")));
     gcc_args.extend([
+        format!("-I{}", path_text(request.include_dir)),
         "-c".into(),
         path_text(request.source),
         "-o".into(),

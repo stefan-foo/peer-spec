@@ -9,11 +9,14 @@ use crate::digest::{sha3_256_hex, sha256_hex};
 use crate::failure::Failure;
 use crate::manifest::Manifest;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// Vendored sources whose bytes matched every recorded digest and identity.
+/// Vendored sources whose bytes matched every recorded digest and identity. The verified bytes
+/// are kept so the build compiles exactly what was hashed, never a second read from disk.
 pub struct VerifiedSources {
-    pub dir: PathBuf,
+    pub source: Vec<u8>,
+    pub header: Vec<u8>,
+    pub extension_header: Vec<u8>,
     pub version: String,
     pub source_id: String,
     pub c_sha3_256: String,
@@ -25,7 +28,7 @@ pub fn verify(repo: &Path) -> Result<VerifiedSources, Failure> {
     let manifest = Manifest::read(&dir.join("SOURCE-MANIFEST.txt"))?;
     let source = read_recorded(&dir, "sqlite3.c", "SQLITE3_C_SHA256", &manifest)?;
     let header = read_recorded(&dir, "sqlite3.h", "SQLITE3_H_SHA256", &manifest)?;
-    read_recorded(&dir, "sqlite3ext.h", "SQLITE3EXT_H_SHA256", &manifest)?;
+    let extension_header = read_recorded(&dir, "sqlite3ext.h", "SQLITE3EXT_H_SHA256", &manifest)?;
 
     let expected_sha3 = manifest.require("SQLITE3_C_SHA3_256")?.to_ascii_lowercase();
     let actual_sha3 = sha3_256_hex(&source);
@@ -54,7 +57,9 @@ pub fn verify(repo: &Path) -> Result<VerifiedSources, Failure> {
         }
     }
     Ok(VerifiedSources {
-        dir,
+        source,
+        header,
+        extension_header,
         version,
         source_id,
         c_sha3_256: actual_sha3,
