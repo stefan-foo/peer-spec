@@ -21,4 +21,7 @@ pub const COMMANDS: &[&str] = &[
     "retry_open",
     "start_fresh",
     "quit_application",
+    "list_documents",
+    "read_document",
+    "check_frame_message",
 ];

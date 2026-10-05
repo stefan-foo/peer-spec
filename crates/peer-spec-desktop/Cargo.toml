@@ -16,7 +16,8 @@ path = "src/main.rs"
 
 [build-dependencies]
 serde_json.workspace = true
-tauri-build.workspace = true
+# `isolation` embeds the Isolation application (`isolation/`, the `pattern` in tauri.conf.json).
+tauri-build = { workspace = true, features = ["isolation"] }
 
 [dependencies]
 peer-spec-core = { path = "../peer-spec-core", features = ["specta"] }
@@ -24,7 +25,9 @@ rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 specta.workspace = true
-tauri.workspace = true
+# Tauri's Isolation pattern (D24): the isolation frame encrypts every IPC message of the main
+# window with a per-launch key, so no other frame can forge one (design §7.1).
+tauri = { workspace = true, features = ["isolation"] }
 tauri-plugin-single-instance.workspace = true
 
 [dev-dependencies]

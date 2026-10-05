@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import type { CatalogPresentation, ProjectRow, SpecificationRow } from "../../generated/bindings";
+import type {
+  CatalogPresentation,
+  DocumentEntry,
+  ProjectRow,
+  SpecificationRow,
+} from "../../generated/bindings";
 import { catalogTree, visibleRows } from "./treeModel";
 
 function specification(id: string, projectId: string | null): SpecificationRow {
@@ -32,7 +37,7 @@ function presentation(projects: ProjectRow[], standalone: SpecificationRow[] = [
   return { catalog_generation: 1, projects, standalone_specs: standalone, archived: [] };
 }
 
-const compact = { searching: false, expandedLists: new Set<string>(), selection: null };
+const compact = { searching: false, expandedLists: new Set<string>(), selection: null, documents: null };
 
 describe("catalogTree", () => {
   it("keeps the core's order and shows five specifications with Show more", () => {
@@ -75,6 +80,52 @@ describe("catalogTree", () => {
     expect(nodes[0]?.children.map((child) => child.row.kind)).toEqual(["specification", "notice"]);
     expect(nodes[1]?.row).toEqual({ kind: "section", title: "Opened specifications" });
     expect(nodes[1]?.children.map((child) => child.id)).toEqual(["specification:x"]);
+  });
+});
+
+describe("document rows", () => {
+  const entry = (relative_path: string): DocumentEntry => ({
+    relative_path,
+    title: relative_path,
+    kind: "Markdown",
+    size: 1,
+  });
+  it("lists the selected specification's documents in the core's order, and no other's", () => {
+    const listing = {
+      specificationId: "a-s0",
+      documents: { kind: "loaded" as const, entries: [entry("requirements.md"), entry("design.md")] },
+    };
+    const [first, second] =
+      catalogTree(presentation([project("a", 2)]), {
+        ...compact,
+        selection: { kind: "document", specificationId: "a-s0", path: "design.md" },
+        documents: listing,
+      })[0]?.children ?? [];
+    expect(
+      first?.children.map((child) => child.row.kind === "document" && child.row.document.relative_path),
+    ).toEqual(["requirements.md", "design.md"]);
+    expect(second?.children).toEqual([]);
+  });
+
+  it("shows a notice while loading, when empty and on failure", () => {
+    const loading = catalogTree(presentation([project("a", 1)]), {
+      ...compact,
+      selection: { kind: "specification", id: "a-s0" },
+      documents: { specificationId: "a-s0", documents: { kind: "loading" } },
+    })[0]?.children[0]?.children[0]?.row;
+    expect(loading).toEqual({ kind: "notice", message: "Loading files…" });
+    const empty = catalogTree(presentation([project("a", 1)]), {
+      ...compact,
+      selection: { kind: "specification", id: "a-s0" },
+      documents: { specificationId: "a-s0", documents: { kind: "loaded", entries: [] } },
+    })[0]?.children[0]?.children[0]?.row;
+    expect(empty).toEqual({ kind: "notice", message: "No supported files" });
+    const failed = catalogTree(presentation([project("a", 1)]), {
+      ...compact,
+      selection: { kind: "specification", id: "a-s0" },
+      documents: { specificationId: "a-s0", documents: { kind: "failed", message: "Unavailable." } },
+    })[0]?.children[0]?.children[0]?.row;
+    expect(failed).toEqual({ kind: "notice", message: "Unavailable." });
   });
 });
 

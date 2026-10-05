@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "application",
-  "description": "Application commands for the main window and detached discussion windows only (design §7.1). The content frame (T2.4) is never named here.",
+  "description": "Application commands for the main window and detached discussion windows only (design §7.1). The content frame (src/content) is not a window and is never named here.",
   "windows": ["main", "discussion-*"],
   "local": true,
   "permissions": [
@@ -20,6 +20,9 @@
     "allow-follow-changes",
     "allow-retry-open",
     "allow-start-fresh",
-    "allow-quit-application"
+    "allow-quit-application",
+    "allow-list-documents",
+    "allow-read-document",
+    "allow-check-frame-message"
   ]
 }
