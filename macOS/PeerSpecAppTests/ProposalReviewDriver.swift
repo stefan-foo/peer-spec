@@ -40,11 +40,13 @@ struct ProposalReviewDriver {
         for (index, argument) in CommandLine.arguments.dropFirst().prefix(2).enumerated() {
             let root = URL(fileURLWithPath: argument)
             let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path, interface: "ProposalReviewDriver")
+            let changes = WorkbenchChanges(workbench: workbench)
+            defer { changes.stop() }
             let spec = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
             guard let draft = try await workbench.listDrafts(specificationId: spec.id, afterId: "").first else {
                 fatalError("Missing fixture draft")
             }
-            let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: AgentSettings(workbench: workbench))
+            let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: AgentSettings(workbench: workbench, changes: changes))
             session.showSource = true
             await session.loadMessages(after: 0)
             guard let proposal = session.review.latestProposal, let originalMessage = session.messages.last else {
@@ -977,7 +979,7 @@ struct ProposalReviewDriver {
         let storage = root.appendingPathComponent("state").path
         let model = WorkbenchViewModel(arguments: ["ProposalReviewDriver", "--data-directory", storage])
         await model.start()
-        guard let workbench = model.workbench, let settings = model.conversations?.agentSettings else {
+        guard let workbench = model.workbench, let changes = model.changes, let settings = model.conversations?.agentSettings else {
             fatalError("Missing automatic edit settings")
         }
         guard settings.editPreferencesLoaded, !settings.automaticallyApplyEdits else {
@@ -991,7 +993,7 @@ struct ProposalReviewDriver {
         try await waitUntil { !model.isSavingPreferences }
         try await workbench.saveInlineChatDefaults(defaults: InlineChatDefaults(model: "fixture", reasoningEffort: "high"))
         // The core admits one workbench per data directory, so fresh settings read through the model's own workbench.
-        let reopenedSettings = AgentSettings(workbench: workbench)
+        let reopenedSettings = AgentSettings(workbench: workbench, changes: changes)
         await reopenedSettings.loadConfiguration()
         guard reopenedSettings.automaticallyApplyEdits else { fatalError("Other settings or restart lost approval") }
 
@@ -1074,13 +1076,17 @@ struct ProposalReviewDriver {
         workbenchWindow.makeKeyAndOrderFront(nil)
         try Data(editedFile.afterSource.utf8).write(to: source)
         try sql(database, "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.status','Completed');")
+        // The fixture writes the database directly, so the core publishes no `RunChanged`; loading the runs
+        // stands in for that notice and runs the same completion path.
+        guard let conversationID = active.saved.conversationId else { fatalError("Missing automatic edit conversation") }
+        await active.agent.load(conversationID: conversationID)
         try await waitUntil { !active.agent.hasActiveRun && model.documentSnapshot?.source == editedFile.afterSource }
         try snapshot(workbenchWindow, name: "automatic-agent-edit-reader")
         workbenchWindow.close()
         print("AUTOMATIC_EDIT_APPROVAL_SETTINGS_RESTART_TRANSCRIPT_AND_READER=PASS")
     }
 
-    /// Exercises the real completion poller while only the specification reader is mounted.
+    /// Exercises run completion while only the specification reader is mounted.
     private static func checkUnopenedCompletion(root: URL) async throws {
         let database = root.appendingPathComponent("state/workbench.sqlite")
         try sql(database, "CREATE TABLE fixture_proposals AS SELECT * FROM proposals; DELETE FROM proposals;")
@@ -1112,6 +1118,10 @@ struct ProposalReviewDriver {
             UPDATE agent_runs SET snapshot=json_set(snapshot,'$.status','Completed');
             COMMIT;
             """)
+        // The fixture writes the database directly, so the core publishes no `RunChanged`; loading the runs
+        // stands in for that notice and runs the same completion path while no editor is open.
+        guard let conversationID = session.saved.conversationId else { fatalError("Missing completion conversation") }
+        await session.agent.load(conversationID: conversationID)
         try await waitUntil { session.review.latestProposal != nil && !session.messages.isEmpty }
         try await waitUntil { labels(window).contains("Accept") && labels(window).contains("Accept all") && labels(window).contains("Resolve") }
         guard session.visibleEditorCount == 0, workspace.unreadNotificationCount == 1 else { fatalError("Completion required opening its conversation") }
@@ -1155,10 +1165,12 @@ struct ProposalReviewDriver {
 
     private static func checkPagedReview(root: URL) async throws {
         let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path, interface: "ProposalReviewDriver")
+        let changes = WorkbenchChanges(workbench: workbench)
+        defer { changes.stop() }
         let spec = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
         guard let draft = try await workbench.listDrafts(specificationId: spec.id, afterId: "").first,
               let conversationID = draft.conversationId else { fatalError("Missing history fixture") }
-        let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: AgentSettings(workbench: workbench))
+        let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: AgentSettings(workbench: workbench, changes: changes))
         await session.loadMessages(after: 0)
         await session.review.load(conversationID: conversationID, nextPage: true)
         guard session.review.proposals.count == 52,

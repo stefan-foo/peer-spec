@@ -242,6 +242,8 @@ final class WorkbenchViewModel: ObservableObject {
     @Published var sourceReveal: SourceRevealRequest?
     private var referenceNavigationID = UUID()
     private(set) var workbench: Workbench?
+    /// The one observer of the core's change feed; exists exactly while `workbench` does.
+    private(set) var changes: WorkbenchChanges?
     /// Names this interface in the data directory's holder record, which another application shows when it finds the directory in use.
     static let interfaceName = "Peer Spec for macOS"
     /// Nil when the launch arguments were invalid; that failure is then already reported through `catalogFailure`.
@@ -278,6 +280,10 @@ final class WorkbenchViewModel: ObservableObject {
     private var readingPositions: [ReaderPositionKey: CGPoint] = [:]
     private var refreshGenerations: [String: UInt64] = [:]
     private var refreshTasks: [String: Task<Void, Never>] = [:]
+    /// Reloads the published catalog after a `CatalogChanged` notice; notices that arrive during a reload cost one more.
+    private lazy var catalogRefresh = CoalescedRefresh { [weak self] in await self?.reloadCatalog() }
+    /// Newest revision the core announced for a document while it was loading, compared when the load adopts its own.
+    private var announcedDuringLoad: [DocumentKey: String] = [:]
 
     private lazy var projectWatches = ProjectWatchSet { [weak self] projectID in
         self?.refreshProjectAfterFileEvent(projectID: projectID)
@@ -372,9 +378,59 @@ final class WorkbenchViewModel: ObservableObject {
         documentTask?.cancel()
         creationPreviewTask?.cancel()
         activityRefreshTask?.cancel()
+        catalogRefresh.cancel()
         refreshTasks.values.forEach { $0.cancel() }
+        changes?.stop()
+        changes = nil
         conversations = nil
         workbench = nil
+    }
+
+    /// Starts the change-feed observer for a newly opened workbench and registers the model's own reactions:
+    /// catalog changes reload the published catalog, an announced revision of the open document raises the
+    /// changed-on-disk notice, and a resynchronization re-reads both.
+    private func observeChanges(of workbench: Workbench) -> WorkbenchChanges {
+        let observer = WorkbenchChanges(workbench: workbench)
+        observer.failureDidOccur = { [weak self] error in
+            self?.alert = WorkbenchAlert(title: "Live updates are interrupted", error: error)
+        }
+        observer.observe(owner: self, ChangeHandlers(
+            catalog: { [weak self] in self?.catalogRefresh.request() },
+            document: { [weak self] specificationID, relativePath, revision in
+                self?.documentRevisionWasAnnounced(
+                    DocumentKey(specificationID: specificationID, relativePath: relativePath), revision: revision)
+            },
+            resync: { [weak self] in self?.resynchronize() }
+        ))
+        changes = observer
+        return observer
+    }
+
+    private func resynchronize() {
+        catalogRefresh.request()
+        guard let specificationID = selectedSpecification?.id else { return }
+        Task { await reconcileOpenDocuments(specificationID: specificationID) }
+    }
+
+    /// The core announced the saved revision of a document. The open document is compared at once, or when its
+    /// load in progress adopts its own revision, so a change committed during the load is never lost.
+    private func documentRevisionWasAnnounced(_ key: DocumentKey, revision: String) {
+        guard let specification = selectedSpecification, let path = selectedDocumentPath,
+              key == DocumentKey(specificationID: specification.id, relativePath: path) else { return }
+        if isLoadingDocument {
+            announcedDuringLoad[key] = revision
+        } else if let displayed = documentSnapshot?.revision ?? selectedAsset?.revision {
+            documentChangedOnDisk = revision != displayed
+        }
+    }
+
+    /// Applies the revision announced while the document was loading, now that the load has adopted its own.
+    private func compareAnnouncedRevisionAfterLoad() {
+        defer { announcedDuringLoad.removeAll() }
+        guard let specification = selectedSpecification, let path = selectedDocumentPath,
+              let announced = announcedDuringLoad[DocumentKey(specificationID: specification.id, relativePath: path)],
+              let displayed = documentSnapshot?.revision ?? selectedAsset?.revision else { return }
+        documentChangedOnDisk = announced != displayed
     }
 
     private func openWorkbench(startingFresh: Bool) async {
@@ -419,9 +475,11 @@ final class WorkbenchViewModel: ObservableObject {
             isInlineChatRailExpanded = preferences.inlineChatRailExpanded
             manualProjectOrder = preferences.manualProjectOrder
             preferencesLoaded = true
+            // The cursor is read before the first snapshot below, so no later change is missed.
+            let changes = observeChanges(of: startedWorkbench)
             workbench = startedWorkbench
             try await repositories.loadSelections(workbench: startedWorkbench)
-            conversations = ConversationWorkspace(workbench: startedWorkbench) { [weak self] specificationID, relativePaths in
+            conversations = ConversationWorkspace(workbench: startedWorkbench, changes: changes) { [weak self] specificationID, relativePaths in
                 self?.reloadAcceptedSource(specificationID: specificationID, relativePaths: relativePaths)
             } didDelete: { [weak self] session in
                 guard let self else { return }
@@ -1473,6 +1531,7 @@ final class WorkbenchViewModel: ObservableObject {
             documentSnapshot = nil
             selectedAsset = nil
         }
+        announcedDuringLoad.removeAll()
         documentChangedOnDisk = false
         documentFailure = nil
         isLoadingDocument = true
@@ -1526,6 +1585,7 @@ final class WorkbenchViewModel: ObservableObject {
                     sourceReveal = nil
                 }
                 isLoadingDocument = false
+                compareAnnouncedRevisionAfterLoad()
             }
         }
     }

@@ -277,10 +277,12 @@ struct ConversationSessionDriver {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("peer-skills-installed-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let workbench = try await Workbench(dataDirectory: directory.path, interface: "ConversationSessionDriver")
+        let changes = WorkbenchChanges(workbench: workbench)
+        defer { changes.stop() }
         let specification = try await workbench.openSpecification(
             path: FileManager.default.currentDirectoryPath + "/.specs/SPEC-001-local-macos-workbench")
         let draft = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
-        let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: AgentSettings(workbench: workbench))
+        let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: AgentSettings(workbench: workbench, changes: changes))
         let host = ReaderDiscussionOverlay(frame: NSRect(x: 0, y: 0, width: 900, height: 650))
         let window = NSWindow(contentRect: NSRect(x: 160, y: 180, width: 900, height: 650),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -435,8 +437,10 @@ struct ConversationSessionDriver {
         try Data("# Choices\n".utf8).write(to: root.appendingPathComponent("spec/README.md"))
         let directory = root.appendingPathComponent("state").path
         let workbench = try await Workbench(dataDirectory: directory, interface: "ConversationSessionDriver")
+        let changes = WorkbenchChanges(workbench: workbench)
+        defer { changes.stop() }
         let spec = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
-        let settings = AgentSettings(workbench: workbench)
+        let settings = AgentSettings(workbench: workbench, changes: changes)
         await settings.loadConfiguration()
         settings.modelID = "first-model"
         settings.reasoningEffort = "high"
@@ -510,7 +514,7 @@ struct ConversationSessionDriver {
             guard await first.prepareToClose() else { fatalError("quit must flush the selected mode") }
             // The core admits one workbench per data directory, so a restart is simulated by a new workspace that
             // reloads only the persisted discussions through the same core.
-            let workspace = ConversationWorkspace(workbench: workbench)
+            let workspace = ConversationWorkspace(workbench: workbench, changes: changes)
             workspace.agentSettings.modelID = "changed-startup-default"
             workspace.agentSettings.reasoningEffort = "medium"
             await workspace.load(specificationID: spec.id)
@@ -686,7 +690,9 @@ struct ConversationSessionDriver {
         let root = base.appendingPathComponent("peer-agent-send-\(UUID().uuidString)")
         defer { if !retainUIFixture { try? FileManager.default.removeItem(at: root) } }
         let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path, interface: "ConversationSessionDriver")
-        let settings = AgentSettings(workbench: workbench)
+        let changes = WorkbenchChanges(workbench: workbench)
+        defer { changes.stop() }
+        let settings = AgentSettings(workbench: workbench, changes: changes)
         settings.discover()
         try await waitUntil { !settings.isDiscovering }
         guard settings.setup?.available == true, let providerModel = settings.setup?.models.first else {
@@ -887,6 +893,9 @@ struct ConversationSessionDriver {
                 await session.editingActivity.refresh()
                 guard session.editingActivity.snapshot?.jobs.count == 1 else { fatalError("Empty worker Send must not repeat the previous submission") }
                 try runSQLite(database: database, statement: "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.status','Completed') WHERE id='\(personalRunID)';")
+                // The fixture writes the database directly, so the core publishes no `RunChanged`; loading the
+                // conversation's runs stands in for that notice.
+                await session.agent.load(conversationID: conversation.id)
                 session.composerMode = .discuss
                 session.body = "Another immediate Ask"
                 try await waitUntil { !session.agent.hasActiveRun }
@@ -899,9 +908,9 @@ struct ConversationSessionDriver {
             }
             guard await session.prepareToClose() else { fatalError("Agent send fixture must flush its retained draft") }
         }
-        try await checkQueuedSessionComposer(workbench: workbench, root: root, window: window, providerModel: providerModel)
+        try await checkQueuedSessionComposer(workbench: workbench, changes: changes, root: root, window: window, providerModel: providerModel)
         if retainUIFixture {
-            let workspace = ConversationWorkspace(workbench: workbench)
+            let workspace = ConversationWorkspace(workbench: workbench, changes: changes)
             await workspace.agentSettings.loadConfiguration()
             workspace.agentSettings.discover()
             try await waitUntil { !workspace.agentSettings.isDiscovering && workspace.agentSettings.setup != nil }
@@ -1042,8 +1051,8 @@ struct ConversationSessionDriver {
 
     /// Queued inputs share one chat position in both ordered modes; Ask and save failures retain independent intent.
     @MainActor
-    private static func checkQueuedSessionComposer(workbench: Workbench, root: URL, window: NSWindow, providerModel: AgentModel) async throws {
-        let workspace = ConversationWorkspace(workbench: workbench)
+    private static func checkQueuedSessionComposer(workbench: Workbench, changes: WorkbenchChanges, root: URL, window: NSWindow, providerModel: AgentModel) async throws {
+        let workspace = ConversationWorkspace(workbench: workbench, changes: changes)
         await workspace.agentSettings.loadConfiguration()
         workspace.agentSettings.discover()
         try await waitUntil { !workspace.agentSettings.isDiscovering && workspace.agentSettings.setup != nil }
@@ -1171,6 +1180,10 @@ struct ConversationSessionDriver {
             // is real; this starts no provider and verifies presentation, not source settlement.
             try runSQLite(database: root.appendingPathComponent("state/workbench.sqlite").path, statement:
                 "BEGIN; UPDATE agent_runs SET snapshot=json_set(snapshot,'$.status','Completed') WHERE id='\(fastJob.jobId)'; UPDATE editing_jobs SET state='NoChanges',version=version+1 WHERE id='\(fastJob.jobId)'; UPDATE editing_specs SET revision=revision+1 WHERE specification_id='\(specification.id)'; COMMIT;")
+            // The fixture writes the database directly, so the core publishes no notice; reading Activity here
+            // stands in for the `EditingChanged` notice a real commit would publish.
+            await activity.refresh()
+            first.agent.observeEditingQueue(conversationID: firstConversation)
             try await QueuedSessionBadgeChecks.expectPositions(in: window, queuedRows: [:], unqueuedRows: [first.id, second.id], rowTitles: [first.id: first.title, second.id: second.title])
             try await waitUntil { first.agent.outcome(for: fastJob.run) != nil && completionCount == 1 }
             first.agent.observeEditingQueue(conversationID: firstConversation)
@@ -1192,9 +1205,11 @@ struct ConversationSessionDriver {
         defer { try? FileManager.default.removeItem(at: root) }
         try Data("# Modes\n".utf8).write(to: root.appendingPathComponent("spec/README.md"))
         let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path, interface: "ConversationSessionDriver")
+        let changes = WorkbenchChanges(workbench: workbench)
+        defer { changes.stop() }
         let spec = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
         let snapshot = try await workbench.readDocument(operationId: UUID().uuidString, specificationId: spec.id, relativePath: "README.md")
-        let workspace = ConversationWorkspace(workbench: workbench)
+        let workspace = ConversationWorkspace(workbench: workbench, changes: changes)
         guard let firstID = await workspace.newGlobalDiscussion(specificationID: spec.id),
               let first = workspace.sessions[firstID], first.composerMode == .note else {
             fatalError("the first new discussion must use Comment before a mode is selected")
@@ -1223,7 +1238,7 @@ struct ConversationSessionDriver {
         first.body = "A retained discussion"
         guard await first.prepareToClose() else { fatalError("mode fixture must save its retained draft") }
         first.cancelClose()
-        let restoredWorkspace = ConversationWorkspace(workbench: workbench)
+        let restoredWorkspace = ConversationWorkspace(workbench: workbench, changes: changes)
         guard let selectionID = await restoredWorkspace.newGlobalDiscussion(specificationID: spec.id),
               let selection = restoredWorkspace.sessions[selectionID] else { fatalError("selection fixture unavailable") }
         selection.composerMode = .discuss
@@ -1251,6 +1266,8 @@ struct ConversationSessionDriver {
         try Data("# Discussion ordering\n\nReview discussions from newest to oldest.\n".utf8)
             .write(to: root.appendingPathComponent("spec/README.md"))
         let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path, interface: "ConversationSessionDriver")
+        let changes = WorkbenchChanges(workbench: workbench)
+        defer { changes.stop() }
         let specification = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
         var created: [String] = []
         for index in 1...52 {
@@ -1260,7 +1277,7 @@ struct ConversationSessionDriver {
             _ = try await workbench.submitMessage(draftId: saved.id, draftRevision: saved.revision, submissionId: UUID().uuidString)
             created.append(draft.id)
         }
-        let workspace = ConversationWorkspace(workbench: workbench)
+        let workspace = ConversationWorkspace(workbench: workbench, changes: changes)
         await workspace.load(specificationID: specification.id)
         guard workspace.draftIDs[specification.id] == Array(created.reversed().prefix(50)),
               workspace.selectedDraftIDs[specification.id] == created.last else {
@@ -1306,7 +1323,7 @@ struct ConversationSessionDriver {
         }
         // The core admits one workbench per data directory, so a restart is simulated by a new workspace that
         // reloads only the persisted discussions through the same core.
-        let reopened = ConversationWorkspace(workbench: workbench)
+        let reopened = ConversationWorkspace(workbench: workbench, changes: changes)
         await reopened.load(specificationID: specification.id)
         guard reopened.draftIDs[specification.id]?.prefix(2) == [answered.id, older.id] else {
             fatalError("restart must retain latest-message order")
@@ -1339,6 +1356,8 @@ struct ConversationSessionDriver {
         try Data("# Bulk resolution\n\nReview this passage.\n".utf8).write(to: specURL.appendingPathComponent("README.md"))
         let state = root.appendingPathComponent("state")
         let workbench = try await Workbench(dataDirectory: state.path, interface: "ConversationSessionDriver")
+        let changes = WorkbenchChanges(workbench: workbench)
+        defer { changes.stop() }
         _ = try await workbench.addProject(operationId: UUID().uuidString, path: repo.path, label: "Bulk resolution validation")
         let specification = try await workbench.openSpecification(path: specURL.path)
         let snapshot = try await workbench.readDocument(operationId: UUID().uuidString, specificationId: specification.id, relativePath: "README.md")
@@ -1371,7 +1390,7 @@ struct ConversationSessionDriver {
             print("BULK_RESOLUTION_UI_FIXTURE=\(metadata.path)")
             return
         }
-        let workspace = ConversationWorkspace(workbench: workbench)
+        let workspace = ConversationWorkspace(workbench: workbench, changes: changes)
         await workspace.load(specificationID: specification.id)
         await workspace.loadDiscussionSummaries(specificationID: specification.id)
         guard workspace.hasMoreDrafts[specification.id] == true,
@@ -1510,6 +1529,8 @@ struct ConversationSessionDriver {
         try Data("# Native chat\n\nA **formatted** block with Café 🚀.\n".utf8).write(to: fixture.appendingPathComponent("spec/README.md"))
         try Data("# Another document\n".utf8).write(to: fixture.appendingPathComponent("spec/other.md"))
         let workbench = try await Workbench(dataDirectory: fixture.appendingPathComponent("state").path, interface: "ConversationSessionDriver")
+        let changes = WorkbenchChanges(workbench: workbench)
+        defer { changes.stop() }
         checkQuestionLiveness(workbench: workbench)
         try await DiscussionDeletionChecks.run()
         checkSkillCompletion()
@@ -1520,9 +1541,9 @@ struct ConversationSessionDriver {
         try await checkComposerPreferences()
         try await checkNewDiscussionMode()
         let specification = try await workbench.openSpecification(path: fixture.appendingPathComponent("spec").path)
-        try await checkEmptyDraftLifecycle(workbench: workbench, specificationID: specification.id)
+        try await checkEmptyDraftLifecycle(workbench: workbench, changes: changes, specificationID: specification.id)
         let draft = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
-        let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: AgentSettings(workbench: workbench))
+        let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: AgentSettings(workbench: workbench, changes: changes))
         checkTranscriptInvalidation(session: session)
         let invalidSkillMention = "[$missing](</missing/SKILL.md#peer-skill=invalid>)"
         session.body = invalidSkillMention
@@ -1715,13 +1736,13 @@ struct ConversationSessionDriver {
         guard stored.body == session.body, stored.conversationId == session.saved.conversationId else {
             fatalError("restart must retain the native draft and conversation binding")
         }
-        let workspace = ConversationWorkspace(workbench: reopened)
+        let workspace = ConversationWorkspace(workbench: reopened, changes: changes)
         await workspace.load(specificationID: specification.id)
         guard workspace.sessions[draft.id]?.body == stored.body else {
             fatalError("restart discovery must recover the existing composer identity")
         }
         for _ in 0..<10 {
-            let concurrentWorkspace = ConversationWorkspace(workbench: reopened)
+            let concurrentWorkspace = ConversationWorkspace(workbench: reopened, changes: changes)
             async let initialLoad: Void = concurrentWorkspace.load(specificationID: specification.id)
             let newID = await concurrentWorkspace.newGlobalDiscussion(specificationID: specification.id)
             await initialLoad
@@ -1792,7 +1813,7 @@ struct ConversationSessionDriver {
         )
         var deletionSourceChanges = 0
         var deletedSessionIDs: Set<String> = []
-        let deletionWorkspace = ConversationWorkspace(workbench: reopened) { _, _ in
+        let deletionWorkspace = ConversationWorkspace(workbench: reopened, changes: changes) { _, _ in
             deletionSourceChanges += 1
         } didDelete: { deletedSession in
             deletedSessionIDs.insert(deletedSession.id)
@@ -2337,9 +2358,9 @@ struct ConversationSessionDriver {
     }
 
     @MainActor
-    private static func checkEmptyDraftLifecycle(workbench: Workbench, specificationID: String) async throws {
+    private static func checkEmptyDraftLifecycle(workbench: Workbench, changes: WorkbenchChanges, specificationID: String) async throws {
         // The core admits one workbench per data directory, so durable state is read back through the same core.
-        let workspace = ConversationWorkspace(workbench: workbench)
+        let workspace = ConversationWorkspace(workbench: workbench, changes: changes)
         let snapshot = try await workbench.readDocument(operationId: UUID().uuidString, specificationId: specificationID, relativePath: "README.md")
         guard let globalID = await workspace.newGlobalDiscussion(specificationID: specificationID),
               let inlineID = await workspace.newDiscussion(snapshot: snapshot, range: NSRange(location: 2, length: 6)),

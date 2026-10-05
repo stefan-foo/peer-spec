@@ -149,6 +149,9 @@ final class ConversationSession: ObservableObject, Identifiable {
     @Published private(set) var steeringFailure: String?
     @Published private(set) var steeringRequestID: String?
     private var steeringTask: Task<Void, Never>?
+    private var steeringRunID: String?
+    private lazy var steeringRefresh = CoalescedRefresh { [weak self] in await self?.refreshSteering() }
+    private lazy var conversationRefresh = CoalescedRefresh { [weak self] in await self?.reconcileConversation() }
     private var agentActionTask: Task<Void, Never>?
     private var pendingReattachment: (id: String, anchorVersion: Int64)?
     private var loadGeneration: UInt64 = 0
@@ -178,7 +181,7 @@ final class ConversationSession: ObservableObject, Identifiable {
         self.workbench = workbench
         self.agentSettings = agentSettings
         editingActivity = agentSettings.editingActivity(for: draft.specificationId)
-        agent = AgentRunPresentation(workbench: workbench)
+        agent = AgentRunPresentation(workbench: workbench, changes: agentSettings.changes)
         agent.editingActivity = editingActivity
         review = ProposalReviewSession(workbench: workbench, sourceDidChange: sourceDidChange,
                                       decisionDidFinish: { [weak agentSettings] specificationID in
@@ -193,6 +196,11 @@ final class ConversationSession: ObservableObject, Identifiable {
         self.modelSelection = draft.composerPreferences.model
         self.automaticallyApplyEdits = draft.composerPreferences.automaticallyApplyEdits
         self.savedComposerPreferences = draft.composerPreferences
+        agentSettings.changes.observe(owner: self, ChangeHandlers(
+            conversation: { [weak self] conversationID in self?.conversationNoticeArrived(conversationID) },
+            steering: { [weak self] runID in self?.steeringNoticeArrived(runID) },
+            resync: { [weak self] in self?.resynchronize() }
+        ))
         Task { await editingActivity.refresh() }
     }
 
@@ -297,9 +305,11 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
 
     /// Delivers to the turn observed at Send, even if that turn ends while the comment is saved.
+    /// The receipt then follows `SteeringChanged` notices for that run until it is delivered or rejected.
     private func deliverSteering(message: Message, runID: String) {
         let requestID = UUID().uuidString
         steeringRequestID = requestID
+        steeringRunID = runID
         steeringComment = message
         steeringFailure = nil
         steering = nil
@@ -308,7 +318,8 @@ final class ConversationSession: ObservableObject, Identifiable {
             do {
                 steering = try await workbench.steerAgent(runId: runID, requestId: requestID,
                     messageId: message.id, expectedMessageVersion: message.version)
-                await pollSteering(requestID: requestID)
+                // Notices for this run were ignored while the request was being admitted.
+                steeringRefresh.request()
             } catch {
                 steeringFailure = "Steering delivery was not confirmed: \(WorkbenchErrorPresentation.describe(error))"
             }
@@ -317,37 +328,69 @@ final class ConversationSession: ObservableObject, Identifiable {
 
     /// Checks the retained request without sending the comment again or starting a new turn.
     func reconcileSteering() {
-        guard let requestID = steeringRequestID, steeringTask == nil, !isClosing else { return }
-        steeringTask = Task {
-            defer { steeringTask = nil }
-            await pollSteering(requestID: requestID)
+        guard steeringRequestID != nil, steeringTask == nil, !isClosing else { return }
+        steeringRefresh.request()
+    }
+
+    private func steeringNoticeArrived(_ runID: String) {
+        guard runID == steeringRunID, steeringTask == nil, !isClosing else { return }
+        steeringRefresh.request()
+    }
+
+    /// Reads the retained receipt. A failed read is shown and leaves later notices, and the Check control,
+    /// able to read again; it never ends the observation of the request.
+    private func refreshSteering() async {
+        guard let requestID = steeringRequestID, !isClosing else { return }
+        do {
+            let current = try await workbench.agentSteering(requestId: requestID)
+            guard steeringRequestID == requestID else { return }
+            guard let current else {
+                steeringFailure = "No steering receipt is available. The comment has not been resent."
+                return
+            }
+            steering = current
+            steeringFailure = nil
+            switch current.status {
+            case .delivered, .rejected:
+                steeringRequestID = nil
+                steeringRunID = nil
+            case .uncertain, .queued, .sending:
+                break
+            }
+        } catch {
+            guard steeringRequestID == requestID, !WorkbenchErrorPresentation.isCancellation(error) else { return }
+            steeringFailure = "Steering status is unavailable: \(WorkbenchErrorPresentation.describe(error))"
         }
     }
 
-    private func pollSteering(requestID: String) async {
+    /// A visible discussion follows other actors' changes: new messages reload the transcript, and resolution,
+    /// title or read-state changes update the shown conversation. Hidden sessions load when they are opened.
+    private func conversationNoticeArrived(_ conversationID: String) {
+        guard conversationID == saved.conversationId, visibleEditorCount > 0, !isClosing, !isDeleted else { return }
+        conversationRefresh.request()
+    }
+
+    private func reconcileConversation() async {
+        guard visibleEditorCount > 0, !isClosing, !isDeleted, !isPosting,
+              let conversationID = saved.conversationId else { return }
         do {
-            while !Task.isCancelled && !isClosing {
-                guard let current = try await workbench.agentSteering(requestId: requestID) else {
-                    steeringFailure = "No steering receipt is available. The comment has not been resent."
-                    return
-                }
-                steering = current
-                steeringFailure = nil
-                switch current.status {
-                case .delivered, .rejected:
-                    steeringRequestID = nil
-                    return
-                case .uncertain:
-                    return
-                case .queued, .sending:
-                    try await Task.sleep(for: .milliseconds(500))
-                }
+            let current = try await workbench.readConversation(conversationId: conversationID)
+            guard !isDeleted, !isPosting, let shown = conversation, shown != current else { return }
+            if current.messageVersion > shown.messageVersion {
+                await loadMessages(after: pageAfter)
+            } else {
+                applyResolutionReceipt(current)
             }
-        } catch is CancellationError {
-            // Closing cancels observation, not the durable core request.
         } catch {
-            steeringFailure = "Steering status is unavailable: \(WorkbenchErrorPresentation.describe(error))"
+            guard !isDeleted, !WorkbenchErrorPresentation.isCancellation(error) else { return }
+            failure = "Discussion could not refresh: \(WorkbenchErrorPresentation.describe(error))"
         }
+    }
+
+    /// Notices were missed, so the receipt and the discussion may both have changed.
+    private func resynchronize() {
+        steeringRefresh.request()
+        conversationRefresh.request()
     }
 
     var hasActionableComment: Bool { actionableComment != nil }
@@ -579,6 +622,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     /// Permanently retires this editor after a confirmed deletion; late view callbacks cannot autosave it.
     func completeDeletion() {
         isDeleted = true
+        agentSettings.changes.stopObserving(owner: self)
         beginClosing()
         saveTask?.cancel()
         loadGeneration &+= 1

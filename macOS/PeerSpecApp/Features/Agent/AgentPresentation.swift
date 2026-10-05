@@ -17,11 +17,13 @@ struct AgentActionOutcome {
 @MainActor
 final class AgentSettings: ObservableObject {
     private let workbench: Workbench
+    /// The application's change feed, shared with the activity and run presentations this object creates.
+    let changes: WorkbenchChanges
     private var editingActivities: [String: EditingActivityPresentation] = [:]
 
     func editingActivity(for specificationID: String) -> EditingActivityPresentation {
         if let saved = editingActivities[specificationID] { return saved }
-        let activity = EditingActivityPresentation(workbench: workbench, specificationID: specificationID)
+        let activity = EditingActivityPresentation(workbench: workbench, changes: changes, specificationID: specificationID)
         activity.sourceDidChange = sourceDidChange
         activity.openOrigin = openEditingOrigin
         activity.models = setup?.models ?? []
@@ -61,7 +63,10 @@ final class AgentSettings: ObservableObject {
 
     var openEditingOrigin: @MainActor (String) async throws -> Void = { _ in throw WorkbenchError.unavailable("Originating chat is unavailable.") }
     var sourceDidChange: @MainActor (String, Set<String>) -> Void = { _, _ in }
-    init(workbench: Workbench) { self.workbench = workbench }
+    init(workbench: Workbench, changes: WorkbenchChanges) {
+        self.workbench = workbench
+        self.changes = changes
+    }
 
     /// Creates an independent settings draft without contacting the provider.
     func makePromptSettings() -> PromptSettings { PromptSettings(workbench: workbench) }
@@ -313,7 +318,8 @@ final class AgentSettings: ObservableObject {
     }
 }
 
-/// Owns one conversation's run snapshots and bounded polling task independently of navigation.
+/// Owns one conversation's run snapshots independently of navigation. Run changes arrive as core change
+/// notices; each re-reads the named run, so no timer drives progress and a failed read never stops updates.
 @MainActor
 final class AgentRunPresentation: ObservableObject {
     private let workbench: Workbench
@@ -326,16 +332,25 @@ final class AgentRunPresentation: ObservableObject {
     var didComplete: (@MainActor (AgentRun, AgentActionOutcome) -> Void)?
     private var observedRunIDs: Set<String> = []
     private var loadingOutcomeIDs: Set<String> = []
-    private var pollTask: Task<Void, Never>?
     private var questionSessions: [String: AgentQuestionSession] = [:]
+    private var conversationID: String?
+    /// Runs a change notice named since the last read, drained one at a time so reads never overtake each other.
+    private var staleRunIDs: Set<String> = []
+    private lazy var runRefresh = CoalescedRefresh { [weak self] in
+        guard let self else { return }
+        while let runID = staleRunIDs.popFirst() { await refreshRun(runID) }
+    }
 
-    init(workbench: Workbench) { self.workbench = workbench }
-
-    deinit { pollTask?.cancel() }
+    init(workbench: Workbench, changes: WorkbenchChanges) {
+        self.workbench = workbench
+        changes.observe(owner: self, ChangeHandlers(
+            run: { [weak self] runID in self?.runDidChange(runID) },
+            resync: { [weak self] in self?.resynchronize() }
+        ))
+    }
 
     var editingActivity: EditingActivityPresentation?
     var activeRun: AgentRun? { runs.first { $0.status.isActive && !isWorkerRun($0.runId) } }
-    private var pendingRun: AgentRun? { runs.first { $0.status.isActive } }
     private func isWorkerRun(_ id: String) -> Bool { editingActivity?.snapshot?.jobs.contains { ($0.run.runId == id || $0.jobId == id) && $0.mode == .singleWorker } == true }
 
     var latestRun: AgentRun? { runs.first { !isWorkerRun($0.runId) } }
@@ -344,7 +359,7 @@ final class AgentRunPresentation: ObservableObject {
     func outcome(for run: AgentRun) -> AgentActionOutcome? { actionOutcomes[run.runId] }
     func clearFailure() { failure = nil }
 
-    /// Queue revisions expose admission and settlement transitions. Only active turns need streaming polls.
+    /// Queue revisions expose admission and settlement transitions; run notices then keep each turn current.
     func observeEditingQueue(conversationID: String?) {
         guard let conversationID, let jobs = editingActivity?.snapshot?.jobs else { return }
         for job in jobs where job.conversationId == conversationID {
@@ -357,16 +372,17 @@ final class AgentRunPresentation: ObservableObject {
                 Task { [weak self] in await self?.loadActionOutcome(for: job.run) }
             }
         }
-        ensurePolling()
     }
 
     func load(conversationID: String) async {
+        self.conversationID = conversationID
         do {
             await editingActivity?.refresh()
             runs = try await workbench.listAgentRuns(conversationId: conversationID)
             observedRunIDs.formUnion(runs.filter { $0.status.isActive }.map(\.runId))
             failure = nil
-            ensurePolling()
+            // A notice for one of these runs may have been handled before the list was read.
+            for run in runs where run.status.isActive || run.status == .queued { scheduleRefresh(of: run.runId) }
             if let latestRun, latestRun.status == .completed || latestRun.status == .failed {
                 await loadActionOutcome(for: latestRun)
             }
@@ -401,7 +417,6 @@ final class AgentRunPresentation: ObservableObject {
             merge(run)
             await editingActivity?.refresh()
             failure = nil
-            ensurePolling()
             if run.status == .completed { await loadActionOutcome(for: run) }
             return .admitted
         } catch {
@@ -486,30 +501,35 @@ final class AgentRunPresentation: ObservableObject {
         }
     }
 
-    private func ensurePolling() {
-        guard pendingRun != nil, pollTask == nil else { return }
-        pollTask = Task { [weak self] in
-            defer { self?.pollTask = nil }
-            while !Task.isCancelled {
-                guard let self, let run = self.pendingRun else { return }
-                do {
-                    try await Task.sleep(for: .milliseconds(300))
-                    let refreshed = try await self.workbench.agentRun(runId: run.runId)
-                    self.merge(refreshed)
-                    await self.loadQuestion(for: refreshed)
-                    if !refreshed.status.isActive {
-                        await self.editingActivity?.refresh()
-                        await self.loadActionOutcome(for: refreshed)
-                        self.runs = try await self.workbench.listAgentRuns(conversationId: refreshed.conversationId)
-                        if self.pendingRun == nil { return }
-                    }
-                } catch is CancellationError {
-                    return
-                } catch {
-                    self.failure = WorkbenchErrorPresentation.describe(error)
-                    return
-                }
-            }
+    /// A notice names a run only when its snapshot changed; runs this conversation does not show are ignored.
+    private func runDidChange(_ runID: String) {
+        guard runs.contains(where: { $0.runId == runID }) else { return }
+        scheduleRefresh(of: runID)
+    }
+
+    /// Notices were missed, so every run of the conversation may have changed.
+    private func resynchronize() {
+        guard let conversationID else { return }
+        Task { await load(conversationID: conversationID) }
+    }
+
+    private func scheduleRefresh(of runID: String) {
+        staleRunIDs.insert(runID)
+        runRefresh.request()
+    }
+
+    /// Re-reads one run and its retained questions. A failed read is shown and the next notice reads again.
+    private func refreshRun(_ runID: String) async {
+        do {
+            let refreshed = try await workbench.agentRun(runId: runID)
+            merge(refreshed)
+            await loadQuestion(for: refreshed)
+            guard !refreshed.status.isActive, refreshed.status != .queued else { return }
+            await editingActivity?.refresh()
+            await loadActionOutcome(for: refreshed)
+            runs = try await workbench.listAgentRuns(conversationId: refreshed.conversationId)
+        } catch {
+            failure = WorkbenchErrorPresentation.describe(error)
         }
     }
 
@@ -518,6 +538,8 @@ final class AgentRunPresentation: ObservableObject {
             runs[index] = run
         } else {
             runs.insert(run, at: 0)
+            // The notice that announced a newer snapshot may have been handled before this run was shown.
+            if run.status.isActive || run.status == .queued { scheduleRefresh(of: run.runId) }
         }
         for session in questionSessions.values where session.saved.runId == run.runId {
             session.update(run: run)

@@ -31,15 +31,12 @@ final class EditingActivityPresentation: ObservableObject {
     @Published private(set) var isConfirmingRunNow = false
     @Published var selection: String?
     @Published var models: [AgentModel] = []
-    private var pollTask: Task<Void, Never>?
-    private var queuePollTask: Task<Void, Never>?
+    @Published private(set) var dispatchFailure: String?
     private var queueObservers: Set<UUID> = []
     private var refreshTask: Task<Void, Never>?
+    private var isRefreshRepeated = false
     @Published var isPresented = false {
-        didSet {
-            if !isPresented { pollTask?.cancel() }
-            nativePopover?.updatePresentation()
-        }
+        didSet { nativePopover?.updatePresentation() }
     }
     @Published var presentationSize = CGSize(width: 720, height: 520)
     weak var toolbarAnchor: NSButton?
@@ -53,11 +50,12 @@ final class EditingActivityPresentation: ObservableObject {
     private var reviews: [String: ProposalReviewSession] = [:]
 
 
-    init(workbench: Workbench, specificationID: String) {
+    init(workbench: Workbench, changes: WorkbenchChanges, specificationID: String) {
         self.workbench = workbench
         self.specificationID = specificationID
+        observeChanges(changes)
     }
-    deinit { pollTask?.cancel(); queuePollTask?.cancel(); refreshTask?.cancel() }
+    deinit { refreshTask?.cancel() }
 
     /// Returns the waiting admission for this chat; superseded history never occupies a position.
     func queuedJob(conversationID: String?) -> EditingJob? {
@@ -79,12 +77,12 @@ final class EditingActivityPresentation: ObservableObject {
     /// Mounted composers and session rows share one read-only specification observation lifetime.
     func beginObservingQueue(_ observer: UUID) {
         queueObservers.insert(observer)
-        ensureQueuePolling()
+        // Run and steering notices were ignored while nothing displayed them.
+        requestRefresh()
     }
 
     func endObservingQueue(_ observer: UUID) {
         queueObservers.remove(observer)
-        if queueObservers.isEmpty { queuePollTask?.cancel() }
     }
 
     /// Reuses one native popover across SwiftUI toolbar replacements; unmounted buttons cannot take ownership.
@@ -101,54 +99,63 @@ final class EditingActivityPresentation: ObservableObject {
         toolbarAnchor = nil
     }
 
+    /// Reads the queue and, while shown, its questions and update receipts. A request made during a read repeats
+    /// the read once, so the state shown is never older than the last notice. A failed read is shown; the next
+    /// notice reads again.
     func refresh() async {
-        if let refreshTask { await refreshTask.value; return }
+        if let refreshTask {
+            isRefreshRepeated = true
+            await refreshTask.value
+            return
+        }
         let task = Task<Void, Never> { [weak self] in
-            guard let self else { return }
-            await refreshSnapshot()
+            repeat {
+                guard let self else { return }
+                isRefreshRepeated = false
+                await refreshSnapshot()
+            } while self?.isRefreshRepeated == true
+            self?.refreshTask = nil
         }
         refreshTask = task
         await task.value
-        refreshTask = nil
     }
 
     private func refreshSnapshot() async {
         do {
             snapshot = try await workbench.editingActivity(specificationId: specificationID)
+            // Memory only: why the dispatcher stopped without recording a pause, until the queue is resumed.
+            dispatchFailure = workbench.editingDispatchFailure(specificationId: specificationID)
             failure = nil
             if isVisible { await refreshQuestions() }
-            ensurePolling()
-            ensureQueuePolling()
         }
         catch { failure = WorkbenchErrorPresentation.describe(error) }
     }
 
-    private var hasChangingQueue: Bool {
-        snapshot.map { $0.modeChangePending || $0.jobs.contains { $0.state == .queued || $0.run.status.isActive } } ?? false
+    /// Registers for the notices that change what Activity shows. Reading Activity never dispatches work: the
+    /// core's dispatchers own that, and these handlers only re-read.
+    private func observeChanges(_ changes: WorkbenchChanges) {
+        changes.observe(owner: self, ChangeHandlers(
+            run: { [weak self] runID in self?.runDidChange(runID) },
+            steering: { [weak self] runID in self?.runDidChange(runID) },
+            editing: { [weak self] id in self?.requestRefresh(ifSpecification: id) },
+            recovery: { [weak self] id in self?.requestRefresh(ifSpecification: id) },
+            resync: { [weak self] in self?.requestRefresh() }
+        ))
     }
 
-    private func ensureQueuePolling() {
-        guard queuePollTask == nil, !queueObservers.isEmpty, hasChangingQueue else { return }
-        queuePollTask = Task { [weak self] in
-            defer {
-                self?.queuePollTask = nil
-                if Task.isCancelled { self?.ensureQueuePolling() }
-            }
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                guard let self, !queueObservers.isEmpty, hasChangingQueue else { return }
-                // The open dropdown already owns a full refresh. Hidden queues read one indexed scalar.
-                guard !isVisible || pollTask == nil || pollTask?.isCancelled == true else { continue }
-                do {
-                    let revision = try await workbench.editingQueueRevision(specificationId: specificationID)
-                    if snapshot?.revision != revision { await refresh() }
-                } catch {
-                    failure = WorkbenchErrorPresentation.describe(error)
-                    return
-                }
-            }
-        }
+    private func requestRefresh(ifSpecification id: String? = nil) {
+        guard id == nil || id == specificationID else { return }
+        Task { await refresh() }
     }
+
+    /// Run and steering progress matters to a shown job only while something displays it: the open dropdown or
+    /// a mounted composer. Queue-level changes arrive as `editing` notices and always refresh.
+    private func runDidChange(_ runID: String) {
+        guard isVisible || !queueObservers.isEmpty,
+              snapshot?.jobs.contains(where: { $0.run.runId == runID }) == true else { return }
+        requestRefresh()
+    }
+
     private func refreshQuestions() async {
         guard let snapshot else { return }
         do {
@@ -246,29 +253,11 @@ final class EditingActivityPresentation: ObservableObject {
                     // An acknowledgement may fail after admission; reconcile identity before exposing another action.
                     do {
                         self.snapshot = try await self.workbench.editingActivity(specificationId: self.specificationID)
-                        self.ensurePolling()
                     } catch {
                         throw WorkbenchError.unavailable("\(WorkbenchErrorPresentation.describe(operationError)) Activity could not be refreshed: \(WorkbenchErrorPresentation.describe(error))")
                     }
                     throw operationError
                 }
-            }
-        }
-    }
-    private func ensurePolling() {
-        guard pollTask == nil, isVisible, let snapshot,
-              snapshot.jobs.contains(where: { $0.run.status.isActive || (!snapshot.paused && $0.state == .queued) }) else { return }
-        pollTask = Task { [weak self] in
-            defer {
-                self?.pollTask = nil
-                self?.ensurePolling()
-            }
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                guard let self else { return }
-                guard self.isVisible else { return }
-                await self.refresh()
-                guard let current = self.snapshot, current.jobs.contains(where: { $0.run.status.isActive || (!current.paused && $0.state == .queued) }) else { return }
             }
         }
     }
@@ -336,7 +325,12 @@ final class EditingActivityPresentation: ObservableObject {
         guard let snapshot, !isSaving else { return }
         isSaving = true
         Task { defer { isSaving = false }
-            do { self.snapshot = try await operation(snapshot); failure = nil; ensurePolling(); ensureQueuePolling(); didSucceed() }
+            do {
+                self.snapshot = try await operation(snapshot)
+                dispatchFailure = workbench.editingDispatchFailure(specificationId: specificationID)
+                failure = nil
+                didSucceed()
+            }
             catch { failure = WorkbenchErrorPresentation.describe(error) }
         }
     }
@@ -651,6 +645,15 @@ struct EditingActivityView: View {
             if let failure = activity.failure {
                 Divider()
                 InlineNotice(message: failure).padding(12)
+            }
+            if let stopped = activity.dispatchFailure {
+                Divider()
+                InlineNotice(
+                    message: "\(stopped)\nResume the queue to continue.",
+                    title: "The queue stopped dispatching work", severity: .warning
+                )
+                .padding(12)
+                .accessibilityIdentifier("activity-dispatch-failure")
             }
         }
         .frame(minWidth: 640, minHeight: 420)
