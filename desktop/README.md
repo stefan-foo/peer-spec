@@ -38,4 +38,7 @@ Run from `desktop/`. Install with `npm ci --ignore-scripts`; new dependencies fo
 | `npm run dev`       | Development server on `127.0.0.1:5173`, used by debug host builds only |
 
 The Tauri CLI finds the host through `TAURI_APP_PATH`, for example
-`TAURI_APP_PATH=../crates/peer-spec-desktop npm run tauri -- build` from `desktop/`.
+`TAURI_APP_PATH=../crates/peer-spec-desktop npm run tauri -- build` from `desktop/`. On Windows and
+Linux the host runs Tauri's CEF runtime and builds only against the pinned CEF distribution: run
+`python tools/cef-fetch/cef_fetch.py prepare` first and build with the `CEF_PATH` it prints
+([tools/cef-fetch](../tools/cef-fetch/README.md)).
