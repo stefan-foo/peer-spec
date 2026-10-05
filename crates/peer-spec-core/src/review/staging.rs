@@ -6,7 +6,6 @@ use super::{source_changes::Journal, types::*};
 use crate::journal::{Observation, StepKind, Steps};
 use crate::platform::{self, AccessMode};
 use crate::{Cancellation, WorkbenchError, files};
-use std::ffi::CString;
 use std::fs::File;
 
 const CONTAINER: &str = ".peer-spec";
@@ -31,21 +30,20 @@ pub(super) fn create(
         Some(&path),
         &Observation::default(),
     )?;
-    let container_name = c".peer-spec";
     // The fixed single-component name is relative to the held source-root descriptor.
     if let Err(error) =
-        platform::create_child_directory(root, container_name, AccessMode::OWNER_ONLY_DIRECTORY)
+        platform::create_child_directory(root, CONTAINER.as_ref(), AccessMode::OWNER_ONLY_DIRECTORY)
         && error.kind() != std::io::ErrorKind::AlreadyExists
     {
         return Err(error.into());
     }
     let container = files::open_child(root, CONTAINER, true)?;
-    root.sync_all()?;
+    platform::sync_directory(root)?;
     // A validated UUID is one component below the no-follow container descriptor.
-    platform::create_child_directory(&container, &name, AccessMode::OWNER_ONLY_DIRECTORY)?;
+    platform::create_child_directory(&container, name.as_ref(), AccessMode::OWNER_ONLY_DIRECTORY)?;
     let directory = files::open_child(&container, &operation.id, true)?;
-    directory.sync_all()?;
-    container.sync_all()?;
+    platform::sync_directory(&directory)?;
+    platform::sync_directory(&container)?;
     journal.record(
         &operation.id,
         StepKind::StagingCreated,
@@ -110,12 +108,12 @@ fn open_existing(root: &File, operation: &SourceOperation) -> Result<Option<File
     Ok(Some(directory))
 }
 
-fn operation_name(operation: &SourceOperation) -> Result<CString, WorkbenchError> {
+/// The operation's staging directory name: its ID, which must be a UUID.
+fn operation_name(operation: &SourceOperation) -> Result<&str, WorkbenchError> {
     uuid::Uuid::parse_str(&operation.id).map_err(|_| {
         WorkbenchError::RecoveryRequired("Invalid source operation identity.".into())
     })?;
-    CString::new(operation.id.as_str())
-        .map_err(|_| WorkbenchError::RecoveryRequired("Invalid source operation identity.".into()))
+    Ok(operation.id.as_str())
 }
 
 /// Whether a settled operation still has to remove its staging: it settled `Applied`, `Failed` or
@@ -200,7 +198,7 @@ fn reclaim(operation: &SourceOperation, steps: &Steps, root: &File) -> Result<()
     let directory = match files::open_child(&container, &operation.id, true) {
         Ok(directory) => directory,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            container.sync_all()?;
+            platform::sync_directory(&container)?;
             return Ok(());
         }
         Err(error) => return Err(error.into()),
@@ -251,7 +249,7 @@ fn reclaim(operation: &SourceOperation, steps: &Steps, root: &File) -> Result<()
             })?;
         let file = files::open_child(&directory, name, false)?;
         let metadata = file.metadata()?;
-        if !metadata.is_file() || platform::link_count(&metadata) != 1 {
+        if !metadata.is_file() || platform::link_count(&file)? != 1 {
             return Err(WorkbenchError::Conflict(format!(
                 "Staging entry \"{name}\" is not a private ordinary file; it is retained."
             )));
@@ -269,14 +267,14 @@ fn reclaim(operation: &SourceOperation, steps: &Steps, root: &File) -> Result<()
         }
         files::remove_entry(&directory, name, false)?;
     }
-    directory.sync_all()?;
+    platform::sync_directory(&directory)?;
     if files::identity(&files::open_child(&container, &operation.id, true)?)? != identity {
         return Err(WorkbenchError::Conflict(
             "The private staging directory changed; its contents are retained.".into(),
         ));
     }
     files::remove_entry(&container, &operation.id, true)?;
-    container.sync_all()?;
+    platform::sync_directory(&container)?;
     Ok(())
 }
 

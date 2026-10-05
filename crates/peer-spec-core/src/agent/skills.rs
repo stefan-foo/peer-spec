@@ -2,13 +2,13 @@
 use super::{
     AgentConfiguration, persistence, policy, repository::RepositoryContext, transport::Transport,
 };
-use crate::platform::{self, AccessMode};
+use crate::platform::{self, AccessMode, FileCreation};
 use crate::skill_mentions::{self, SkillMention};
 use crate::{Cancellation, Workbench, WorkbenchError, files};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -504,15 +504,15 @@ pub(super) fn capture_mentions(
                 if let Some(parent) = target.parent() {
                     fs::create_dir_all(parent)?;
                 }
-                let mut output = platform::create_with(
-                    OpenOptions::new().write(true).create_new(true),
+                let mut output = platform::create_file(
+                    &target,
+                    FileCreation::New,
                     if file.executable {
                         AccessMode::OWNER_READ_EXECUTE
                     } else {
                         AccessMode::OWNER_READ
                     },
-                )
-                .open(&target)?;
+                )?;
                 output.write_all(&file.bytes)?;
                 output.sync_all()?;
             }
@@ -844,6 +844,7 @@ mod tests {
         ));
     }
 
+    #[cfg_attr(not(unix), ignore = "no executable bit on Windows (T1.2)")]
     #[test]
     fn symlinked_package_root_is_supported_but_resource_mode_changes_affect_digest() {
         let fixture = Fixture::new();
@@ -858,8 +859,9 @@ mod tests {
                 .unwrap()
                 .digest
         );
-        crate::platform::fixtures::set_mode(fixture.root.join("source/references/rules.md"), 0o700)
-            .unwrap();
+        crate::platform::fixtures::make_executable(
+            &fixture.root.join("source/references/rules.md"),
+        );
         assert_ne!(
             original,
             read_package(Path::new(&skill.path), &Cancellation::new())
@@ -868,6 +870,7 @@ mod tests {
         );
     }
 
+    #[cfg_attr(not(unix), ignore = "provider profile is macOS-only (T1.23)")]
     #[test]
     fn capture_preserves_resources_and_original_provider_path_while_rewriting_selection() {
         let fixture = Fixture::new();
@@ -887,7 +890,7 @@ mod tests {
         let response = json!({"id":2,"result":{"data":[{"cwd":spec,"skills":[{"name":skill.name,"description":skill.description,"path":skill.path,"scope":skill.scope,"enabled":true}],"errors":[]}]}});
         let executable = fixture.root.join("provider");
         fs::write(&executable, format!("#!/bin/sh\nread -r first\nprintf '%s\\n' '{{\"id\":1,\"result\":{{}}}}'\nread -r initialized\nread -r request\nprintf '%s\\n' '{}'\nread -r eof\n", response)).unwrap();
-        crate::platform::fixtures::set_mode(&executable, 0o700).unwrap();
+        crate::platform::fixtures::make_executable(&executable);
         let configuration = AgentConfiguration {
             executable_path: executable.to_string_lossy().into_owned(),
             model: "unused".into(),
@@ -1023,6 +1026,7 @@ mod tests {
         assert!(rewrite_mentions(&source, "No selected comment").is_err());
     }
 
+    #[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
     #[test]
     fn catalog_and_submission_follow_runtime_read_roots() {
         let fixture = Fixture::new();
@@ -1114,7 +1118,7 @@ mod tests {
             ),
         )
         .unwrap();
-        crate::platform::fixtures::set_mode(&wrapper, 0o700).unwrap();
+        crate::platform::fixtures::make_executable(&wrapper);
         let app = Workbench::new(fixture.root.join("state").to_str().unwrap()).unwrap();
         let specification = app
             .open_specification(project.join("spec").to_str().unwrap())

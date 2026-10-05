@@ -26,7 +26,6 @@ use crate::{
     Cancellation, ChangeKind, CoreState, WorkbenchError, WriterSection, files, storage::Store,
 };
 use rusqlite::params;
-use std::ffi::CString;
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
@@ -126,7 +125,7 @@ pub(super) fn apply(
             &files::relative_path(&replacement.relative_path)?,
             false,
         )?;
-        if platform::link_count(&source.metadata()?) != 1 {
+        if platform::link_count(&source)? != 1 {
             return Err(WorkbenchError::Conflict(
                 "Hard-linked source cannot be replaced by this proposal workflow.".into(),
             ));
@@ -257,14 +256,16 @@ fn apply_prepared(
                 ..Observation::default()
             },
         )?;
-        let stage_name = CString::new(exchange.stage_name.as_str())
-            .map_err(|_| WorkbenchError::InvalidInput("Invalid staging name.".into()))?;
+        if exchange.stage_name.contains('\0') {
+            return Err(WorkbenchError::InvalidInput("Invalid staging name.".into()));
+        }
         // The exclusive create refuses collisions with the private name.
-        let mut stage = platform::create_new_child_file(&staging, &stage_name, mode)?;
+        let mut stage =
+            platform::create_new_child_file(&staging, exchange.stage_name.as_ref(), mode)?;
         stage.write_all(&bytes)?;
         platform::set_file_access_mode(&stage, mode)?;
         stage.sync_all()?;
-        staging.sync_all()?;
+        platform::sync_directory(&staging)?;
         journal.record(
             &operation.id,
             StepKind::Staged,
@@ -348,8 +349,8 @@ fn swap(
         &Observation::default(),
     )?;
     exchange_names(parent, name, staging, &exchange.stage_name)?;
-    parent.sync_all()?;
-    staging.sync_all()?;
+    platform::sync_directory(parent)?;
+    platform::sync_directory(staging)?;
     let target = files::identity(&files::open_child(parent, name, false)?)?;
     let displaced = files::identity(&files::open_child(staging, &exchange.stage_name, false)?)?;
     journal.record(
@@ -429,12 +430,14 @@ fn exchange_names(
     staging: &File,
     stage: &str,
 ) -> Result<(), WorkbenchError> {
-    let source = CString::new(source)
-        .map_err(|_| WorkbenchError::InvalidInput("Invalid source name.".into()))?;
-    let stage = CString::new(stage)
-        .map_err(|_| WorkbenchError::InvalidInput("Invalid stage name.".into()))?;
+    if source.contains('\0') {
+        return Err(WorkbenchError::InvalidInput("Invalid source name.".into()));
+    }
+    if stage.contains('\0') {
+        return Err(WorkbenchError::InvalidInput("Invalid stage name.".into()));
+    }
     // Both single-component names are relative to held, verified directory descriptors.
-    platform::exchange(parent, &source, staging, &stage)?;
+    platform::exchange(parent, source.as_ref(), staging, stage.as_ref())?;
     Ok(())
 }
 

@@ -130,6 +130,7 @@ mod tests {
         std::fs::remove_dir_all(base).unwrap();
     }
 
+    #[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
     #[test]
     fn non_git_project_uses_registered_root_and_independent_folder_uses_itself() {
         let base =

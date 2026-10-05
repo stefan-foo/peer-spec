@@ -24,7 +24,6 @@ use crate::journal::{Observation, StepKind, Steps, Writer};
 use crate::platform::{self, AccessMode};
 use crate::{Cancellation, CoreState, catalog, domain::*, files, storage::Store};
 use rusqlite::{OptionalExtension, params};
-use std::ffi::CString;
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -121,10 +120,11 @@ pub(crate) fn preview(
 }
 
 fn mkdir(parent: &File, name: &str) -> Result<(), WorkbenchError> {
-    let name = CString::new(name)
-        .map_err(|_| WorkbenchError::InvalidInput("Invalid folder name.".into()))?;
-    platform::create_child_directory(parent, &name, AccessMode::SHARED_DIRECTORY)?;
-    parent.sync_all()?;
+    if name.contains('\0') {
+        return Err(WorkbenchError::InvalidInput("Invalid folder name.".into()));
+    }
+    platform::create_child_directory(parent, name.as_ref(), AccessMode::SHARED_DIRECTORY)?;
+    platform::sync_directory(parent)?;
     Ok(())
 }
 
@@ -345,13 +345,12 @@ fn build(
         Some(&readme_path),
         &Observation::default(),
     )?;
-    let readme = CString::new(README)
-        .map_err(|_| WorkbenchError::InvalidInput("Invalid initial document name.".into()))?;
     // Exclusively creates a fixed ordinary filename in the owned staging directory.
-    let mut file = platform::create_new_child_file(&stage, &readme, AccessMode::SHARED_FILE)?;
+    let mut file =
+        platform::create_new_child_file(&stage, README.as_ref(), AccessMode::SHARED_FILE)?;
     file.write_all(&initial_readme(&record.title))?;
     file.sync_all()?;
-    stage.sync_all()?;
+    platform::sync_directory(&stage)?;
     writer.record(
         &record.id,
         StepKind::Staged,
@@ -362,6 +361,9 @@ fn build(
             ..Observation::default()
         },
     )?;
+    // Close the README before the stage moves: Windows refuses to rename a directory while a
+    // file inside it is open.
+    drop(file);
     verify_parents(project, expected, &recorded)?;
     publish(writer, &parent, record, &stage_identity)?;
     verify_parents(project, expected, &recorded)?;
@@ -376,11 +378,14 @@ fn publish(
     record: &CreationRecord,
     stage_identity: &str,
 ) -> Result<(), WorkbenchError> {
-    let from = CString::new(record.stage_name()?)
-        .map_err(|_| WorkbenchError::InvalidInput("Invalid stage name.".into()))?;
+    let from = record.stage_name()?;
+    if from.contains('\0') {
+        return Err(WorkbenchError::InvalidInput("Invalid stage name.".into()));
+    }
     let folder = file_name(&record.target)?;
-    let to = CString::new(folder.as_str())
-        .map_err(|_| WorkbenchError::InvalidInput("Invalid destination.".into()))?;
+    if folder.contains('\0') {
+        return Err(WorkbenchError::InvalidInput("Invalid destination.".into()));
+    }
     writer.record(
         &record.id,
         StepKind::PublishIntent,
@@ -388,10 +393,12 @@ fn publish(
         &Observation::default(),
     )?;
     // Both single-component names use the verified parent; publication refuses replacement.
-    platform::rename_no_replace(parent, &from, parent, &to).map_err(|error| {
-        WorkbenchError::Conflict(format!("The exclusive destination move failed: {error}."))
-    })?;
-    parent.sync_all()?;
+    platform::rename_no_replace(parent, from.as_ref(), parent, folder.as_ref()).map_err(
+        |error| {
+            WorkbenchError::Conflict(format!("The exclusive destination move failed: {error}."))
+        },
+    )?;
+    platform::sync_directory(parent)?;
     let destination = files::open_child(parent, &folder, true)?;
     let identity = files::identity(&destination)?;
     writer.record(
@@ -699,9 +706,9 @@ fn remove_stage(
             files::remove_entry(&stage, name, false)?;
         }
     }
-    stage.sync_all()?;
+    platform::sync_directory(&stage)?;
     files::remove_entry(&parent, &record.stage_name()?, true)?;
-    parent.sync_all()?;
+    platform::sync_directory(&parent)?;
     Ok(())
 }
 

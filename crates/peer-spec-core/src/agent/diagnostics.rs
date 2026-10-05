@@ -1,8 +1,8 @@
 //! Bounded local startup evidence. Protocol payloads, credentials and tool output are never copied.
 use crate::WorkbenchError;
-use crate::platform::{self, AccessMode};
+use crate::platform::{self, AccessMode, FileCreation};
 use serde_json::{Value, json};
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -28,11 +28,7 @@ impl StartupTrace {
             });
         }
         let path = scratch.join(format!("provider-startup-{}.jsonl", uuid::Uuid::new_v4()));
-        let file = platform::create_with(
-            OpenOptions::new().write(true).create_new(true),
-            AccessMode::OWNER_READ_WRITE,
-        )
-        .open(path)?;
+        let file = platform::create_file(&path, FileCreation::New, AccessMode::OWNER_READ_WRITE)?;
         let mut trace = Self {
             file: Some(file),
             started: Instant::now(),
@@ -257,7 +253,10 @@ mod tests {
             .unwrap()
             .unwrap()
             .path();
-        assert_eq!(crate::platform::fixtures::mode(&path), 0o600);
+        assert_eq!(
+            crate::platform::fixtures::access_mode(&path),
+            AccessMode::OWNER_READ_WRITE
+        );
         let bytes = std::fs::read_to_string(path).unwrap();
         assert!(bytes.len() < LIMIT + 100);
         assert_eq!(bytes.matches("trace_truncated").count(), 1);
