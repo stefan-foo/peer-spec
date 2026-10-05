@@ -15,7 +15,9 @@ CREATE TABLE proposals (
             specification_id TEXT NOT NULL REFERENCES specifications(id),
             run_id TEXT NOT NULL REFERENCES agent_runs(id),
             predecessor_id TEXT REFERENCES proposals(id),
-            evidence TEXT NOT NULL, status TEXT NOT NULL
+            evidence TEXT NOT NULL, status TEXT NOT NULL,
+            -- Encoding of group_digest and base_revision (crate::digest); the baseline has only 2.
+            digest_version INTEGER NOT NULL CHECK(digest_version=2)
         );
         CREATE INDEX proposals_conversation ON proposals(conversation_id,ordinal);
         CREATE TABLE agent_result_receipts (
@@ -39,23 +41,24 @@ CREATE TABLE proposals (
 pub(super) fn load(connection: &Connection, id: &str) -> Result<Proposal, WorkbenchError> {
     let record = connection
         .query_row(
-            "SELECT ordinal,evidence,status FROM proposals WHERE id=?1",
+            "SELECT ordinal,evidence,status,digest_version FROM proposals WHERE id=?1",
             [id],
             |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
                 ))
             },
         )
         .optional()?
         .ok_or_else(|| WorkbenchError::Unavailable("The proposal is not retained.".into()))?;
     let mut proposal: Proposal = serde_json::from_str(&record.1)?;
-    if proposal.summary.proposal_id != id
-        || group_digest(&proposal)? != proposal.summary.group_digest
-        || files::digest(&serde_json::to_vec(&proposal.inventory)?)
-            != proposal.summary.base_revision
+    if record.3 != crate::digest::DIGEST_VERSION
+        || proposal.summary.proposal_id != id
+        || group_digest(&proposal) != proposal.summary.group_digest
+        || base_revision(&proposal.inventory) != proposal.summary.base_revision
     {
         return Err(WorkbenchError::RecoveryRequired(
             "Proposal evidence failed its immutable digest check.".into(),
@@ -103,6 +106,30 @@ pub(super) fn operation(
         .optional()?
         .map(|text| serde_json::from_str(&text).map_err(Into::into))
         .transpose()
+}
+
+/// One operation record by its identity.
+pub(super) fn operation_by_id(
+    connection: &Connection,
+    operation_id: &str,
+) -> Result<SourceOperation, WorkbenchError> {
+    let journal: String = connection
+        .query_row(
+            "SELECT journal FROM source_operations WHERE id=?1",
+            [operation_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| {
+            WorkbenchError::RecoveryRequired(
+                "A source reservation lost its operation record.".into(),
+            )
+        })?;
+    serde_json::from_str(&journal).map_err(|error| {
+        WorkbenchError::RecoveryRequired(format!(
+            "The source operation record is unreadable: {error}"
+        ))
+    })
 }
 
 pub(super) fn save_operation(

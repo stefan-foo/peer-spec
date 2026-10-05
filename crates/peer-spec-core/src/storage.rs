@@ -19,7 +19,7 @@ use crate::domain::*;
 use crate::files;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::collections::HashSet;
-use std::io::Read;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -54,12 +54,16 @@ CREATE TABLE captured_assets (
     id TEXT PRIMARY KEY, digest TEXT NOT NULL, mime_type TEXT NOT NULL
 );
 CREATE INDEX captured_assets_digest ON captured_assets(digest);
+-- One specification creation. target and stage are project-relative; parents is the previewed
+-- plan [(relative path, identity or null when it was absent)]. Filesystem progress is journaled
+-- in operation_steps. Only a 'preparing' creation fences its project.
 CREATE TABLE creation_operations (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
-    target TEXT NOT NULL, stage TEXT NOT NULL, stage_identity TEXT,
-    state TEXT NOT NULL, parents TEXT NOT NULL,
-    title TEXT, readme_digest TEXT
-);";
+    target TEXT NOT NULL, stage TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('preparing','complete','failed','abandoned')),
+    parents TEXT NOT NULL, title TEXT NOT NULL, readme_digest TEXT NOT NULL, diagnostic TEXT
+);
+CREATE INDEX creation_operations_project ON creation_operations(project_id,state);";
 
 // Activity is independent of file time and does not include reading or unposted draft saves.
 const ACTIVITY_TRIGGERS: &str = "
@@ -173,6 +177,7 @@ fn is_creation_entry(name: &str) -> bool {
 fn create_baseline(connection: &Connection) -> Result<(), WorkbenchError> {
     let transaction = connection.unchecked_transaction()?;
     transaction.execute_batch(SCHEMA)?;
+    transaction.execute_batch(crate::journal::SCHEMA)?;
     transaction.execute_batch(crate::conversations::SCHEMA)?;
     transaction.execute_batch(crate::discussions::SCHEMA)?;
     crate::agent::install_schema(&transaction)?;
@@ -264,14 +269,14 @@ impl Store {
             )?;
         }
         crate::conversations::repair_placeholder_titles(&connection)?;
-        let store = Self {
+        // Recovery of runs, operations and queues runs in `Workbench::from_store`, each record
+        // isolated, so that one bad record never refuses the store (design §4.3).
+        Ok(Self {
             connection,
             objects: Arc::new(ObjectStore::new(directory.clone())),
             directory,
             _ownership: ownership,
-        };
-        crate::agent::recover(&store)?;
-        Ok(store)
+        })
     }
     pub fn catalog(&self) -> Result<CatalogSnapshot, WorkbenchError> {
         let mut catalog = self.retained_catalog()?;
@@ -441,57 +446,6 @@ pub(crate) fn spec_identity(connection: &Connection, id: &str) -> Result<String,
         .ok_or_else(|| {
             WorkbenchError::Unavailable("The specification is no longer registered.".into())
         })
-}
-
-/// Reads a deliberately captured image: the record through `connection`, then the object bytes
-/// with no connection held. Document rendering no longer creates captured assets; it references
-/// live specification files instead (REQ-052.1).
-pub(crate) fn captured_asset(
-    connection: impl std::ops::Deref<Target = Connection>,
-    directory: &Path,
-    id: &str,
-) -> Result<AssetData, WorkbenchError> {
-    let record = connection
-        .query_row(
-            "SELECT digest,mime_type FROM captured_assets WHERE id=?",
-            [id],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-        )
-        .optional()?;
-    drop(connection);
-    let (digest, mime_type) = record.ok_or_else(|| {
-        WorkbenchError::Unavailable(
-            "This image is not part of the captured reader resources.".into(),
-        )
-    })?;
-    let path = object_path(directory, &digest)?;
-    if !matches!(
-        mime_type.as_str(),
-        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
-    ) {
-        return Err(WorkbenchError::RecoveryRequired(
-            "A captured asset has an invalid media type.".into(),
-        ));
-    }
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)?
-        .take(files::ASSET_LIMIT + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > files::ASSET_LIMIT {
-        return Err(WorkbenchError::RecoveryRequired(
-            "A captured image exceeds its permitted size.".into(),
-        ));
-    }
-    if files::digest(&bytes) != digest {
-        return Err(WorkbenchError::RecoveryRequired(
-            "The captured image failed verification.".into(),
-        ));
-    }
-    Ok(AssetData {
-        bytes,
-        mime_type,
-        revision: digest,
-    })
 }
 
 /// Outcome of [`Store::checkpoint_wal`]: `complete` is false when a reader kept frames in the log.

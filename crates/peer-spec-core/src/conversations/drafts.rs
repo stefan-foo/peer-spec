@@ -89,11 +89,12 @@ pub(crate) fn save_transient_draft(
         )?;
         if let Some(inline) = &transient.inline {
             transaction.execute(
-                "INSERT INTO discussion_anchors(draft_id,source_revision,original_evidence) VALUES(?1,?2,?3)",
+                "INSERT INTO discussion_anchors(draft_id,source_revision,original_evidence,evidence_digest,digest_version) VALUES(?1,?2,?3,?4,2)",
                 params![
                     transient.draft.id,
                     inline.anchor.original_revision(),
-                    inline.anchor.encode()?
+                    inline.anchor.encode()?,
+                    inline.anchor.evidence_digest()
                 ],
             )?;
         }
@@ -230,12 +231,18 @@ pub(crate) fn transient_inline_anchor(
 ) -> Result<Option<TransientInlineAnchor>, WorkbenchError> {
     let stored = connection
         .query_row(
-            "SELECT source_revision,original_evidence FROM discussion_anchors WHERE draft_id=?1",
+            "SELECT source_revision,original_evidence,evidence_digest FROM discussion_anchors WHERE draft_id=?1",
             [draft.id.as_str()],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
         )
         .optional()?;
-    let Some((revision, evidence)) = stored else {
+    let Some((revision, evidence, digest)) = stored else {
         if draft.scope == DiscussionScope::Inline {
             return Err(WorkbenchError::RecoveryRequired(
                 "Inline draft has no original evidence.".into(),
@@ -244,6 +251,6 @@ pub(crate) fn transient_inline_anchor(
         return Ok(None);
     };
     let source = crate::discussions::retained_source(&store.directory, &revision)?;
-    let anchor = SourceAnchor::decode(&evidence, &source)?;
+    let anchor = SourceAnchor::decode(&evidence, &digest, &source)?;
     Ok(Some(TransientInlineAnchor { anchor, source }))
 }

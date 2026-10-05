@@ -190,7 +190,7 @@
 
 ### T3.1 Journaled proposal application
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: `operation_steps` intent rows committed before every filesystem step (reserve, staging directory, each stage file, each swap, settle) and completion rows after, append-only.
 - Affected areas: `review/source_changes.rs`, `review.rs`, `storage.rs`.
@@ -200,7 +200,7 @@
 
 ### T3.2 Recovery classification and resolve actions
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: classify unsettled operations by observation (§4.2); no swap → `Failed` and release; all swapped → verify and `Applied`; partial → blocker with Complete, Revert, Abandon (keep files), each journaled; unobservable → Abandon only. `resolve_source_operation(op, action)`. Evidence keeps affected files only; retention and preview failures are appended to the diagnostic.
 - Affected areas: `review/source_changes.rs`, recovery in `lib.rs`, FFI.
@@ -210,7 +210,7 @@
 
 ### T3.3 Creation journals and discard
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: specification creation uses the same journal with project-relative paths; recovery classifies abandoned, publish-or-remove and registered; `discard_creation(op)`; failed creation never blocks later creation or project removal.
 - Affected areas: `creation.rs`, FFI.
@@ -220,7 +220,7 @@
 
 ### T3.4 Startup isolation
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: recovery of each source operation, creation journal, agent run and each specification's queue activation runs independently; failures become `RecoveryChanged` blockers and never abort `Workbench::new`. Queues stay paused after restart; interrupted jobs become `RecoveryRequired`.
 - Affected areas: `lib.rs` startup, `agent.rs` recovery, `agent/scheduling` activation.
@@ -230,7 +230,7 @@
 
 ### T3.5 Digest v2
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: `digest-v2` explicit length-prefixed encoding with a version tag for proposal groups, base revisions and anchor checks; `digest_version` = 2 stored.
 - Affected areas: `review.rs`, `anchors.rs`, `agent/output.rs`.
