@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tauri::{PhysicalPosition, PhysicalSize, Window, WindowEvent};
+use tauri::{AppHandle, Manager as _, PhysicalPosition, PhysicalSize, Window, WindowEvent};
 
 use crate::app_windows::MAIN;
 use crate::state::LaunchedWorkbench;
@@ -156,8 +156,6 @@ fn current_area(window: &Window) -> Option<Area> {
 /// Follows the main window's moves and resizes, and saves its geometry when it is asked to close.
 /// Other windows and the data directory of a refused launch are ignored.
 pub(crate) fn on_window_event(window: &Window, event: &WindowEvent) {
-    use tauri::Manager as _;
-
     if window.label() != MAIN {
         return;
     }
@@ -171,26 +169,40 @@ pub(crate) fn on_window_event(window: &Window, event: &WindowEvent) {
                 tracker.remember(area);
             }
         }
-        WindowEvent::CloseRequested { .. } => {
-            let Some(data_directory) = window.state::<LaunchedWorkbench>().opened_data_directory()
-            else {
-                return;
-            };
-            let Some(area) = tracker.restored().or_else(|| current_area(window)) else {
-                return;
-            };
-            let state = WindowState {
-                x: area.x,
-                y: area.y,
-                width: area.width,
-                height: area.height,
-                maximized: window.is_maximized().unwrap_or(false),
-            };
-            if let Err(error) = save(&data_directory, state) {
-                eprintln!("Peer Spec could not save the window state: {error}");
-            }
-        }
+        WindowEvent::CloseRequested { .. } => save_geometry(window),
         _ => {}
+    }
+}
+
+/// Saves the main window's geometry when the application is asked to exit while the window is
+/// still open: menu Quit and `quit_application` (`AppHandle::exit`) and Cmd+Q close no window
+/// first. After the main window has closed (and saved on `CloseRequested`) it no longer exists,
+/// so nothing is written twice.
+pub(crate) fn on_exit_requested(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN) {
+        save_geometry(&window.as_ref().window());
+    }
+}
+
+/// Writes the main window's last restored rectangle and maximized state for the opened data
+/// directory; nothing for a refused launch.
+fn save_geometry(window: &Window) {
+    let Some(data_directory) = window.state::<LaunchedWorkbench>().opened_data_directory() else {
+        return;
+    };
+    let tracker = window.state::<WindowStateTracker>();
+    let Some(area) = tracker.restored().or_else(|| current_area(window)) else {
+        return;
+    };
+    let state = WindowState {
+        x: area.x,
+        y: area.y,
+        width: area.width,
+        height: area.height,
+        maximized: window.is_maximized().unwrap_or(false),
+    };
+    if let Err(error) = save(&data_directory, state) {
+        eprintln!("Peer Spec could not save the window state: {error}");
     }
 }
 

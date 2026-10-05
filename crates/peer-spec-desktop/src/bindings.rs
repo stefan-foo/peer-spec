@@ -15,7 +15,7 @@ use peer_spec_core::preferences::PresentationPreferences;
 use peer_spec_core::renderer_protocol::FrameMessage;
 use peer_spec_core::{
     AddProjectResult, CatalogPresentation, CatalogSnapshot, CatalogSort, CatalogVisibility,
-    DocumentEntry, DocumentSnapshot, WorkbenchFailure,
+    DocumentEntry, DocumentInventory, DocumentSnapshot, WorkbenchFailure,
 };
 use specta::Type;
 use specta::Types;
@@ -45,6 +45,7 @@ fn types() -> Types {
         .register::<FreshStarted>()
         .register::<ChangeFeedEvent>()
         .register::<DocumentEntry>()
+        .register::<DocumentInventory>()
         .register::<DocumentSnapshot>()
         .register::<ImageDocument>()
         .register::<FrameMessage>()

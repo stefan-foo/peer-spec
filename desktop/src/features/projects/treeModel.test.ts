@@ -90,10 +90,14 @@ describe("document rows", () => {
     kind: "Markdown",
     size: 1,
   });
-  it("lists the selected specification's documents in the core's order, and no other's", () => {
+  it("lists the selected specification's documents in the core's order, then its skipped entries, and no other's", () => {
     const listing = {
       specificationId: "a-s0",
-      documents: { kind: "loaded" as const, entries: [entry("requirements.md"), entry("design.md")] },
+      documents: {
+        kind: "loaded" as const,
+        entries: [entry("requirements.md"), entry("design.md")],
+        warnings: ["notes/Locked.md: access is denied"],
+      },
     };
     const [first, second] =
       catalogTree(presentation([project("a", 2)]), {
@@ -102,8 +106,14 @@ describe("document rows", () => {
         documents: listing,
       })[0]?.children ?? [];
     expect(
-      first?.children.map((child) => child.row.kind === "document" && child.row.document.relative_path),
-    ).toEqual(["requirements.md", "design.md"]);
+      first?.children.map((child) =>
+        child.row.kind === "document" ? child.row.document.relative_path : child.row,
+      ),
+    ).toEqual([
+      "requirements.md",
+      "design.md",
+      { kind: "notice", message: "notes/Locked.md: access is denied" },
+    ]);
     expect(second?.children).toEqual([]);
   });
 
@@ -117,7 +127,7 @@ describe("document rows", () => {
     const empty = catalogTree(presentation([project("a", 1)]), {
       ...compact,
       selection: { kind: "specification", id: "a-s0" },
-      documents: { specificationId: "a-s0", documents: { kind: "loaded", entries: [] } },
+      documents: { specificationId: "a-s0", documents: { kind: "loaded", entries: [], warnings: [] } },
     })[0]?.children[0]?.children[0]?.row;
     expect(empty).toEqual({ kind: "notice", message: "No supported files" });
     const failed = catalogTree(presentation([project("a", 1)]), {

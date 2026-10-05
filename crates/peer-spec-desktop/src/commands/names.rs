@@ -22,6 +22,7 @@ pub const COMMANDS: &[&str] = &[
     "start_fresh",
     "quit_application",
     "list_documents",
+    "document_inventory",
     "read_document",
     "describe_image",
     "check_frame_message",

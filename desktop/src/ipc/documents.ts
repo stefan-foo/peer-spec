@@ -1,9 +1,19 @@
-import type { DocumentEntry, DocumentSnapshot, ImageDocument } from "../generated/bindings";
+import type {
+  DocumentEntry,
+  DocumentInventory,
+  DocumentSnapshot,
+  ImageDocument,
+} from "../generated/bindings";
 import { call } from "./host";
 
 /** `list_documents`: the files of a specification's inventory, in the core's order. */
 export function listDocuments(specificationId: string): Promise<DocumentEntry[]> {
   return call("list_documents", { specification_id: specificationId });
+}
+
+/** `document_inventory`: the inventory's files and a warning naming each entry it skipped. */
+export function documentInventory(specificationId: string): Promise<DocumentInventory> {
+  return call("document_inventory", { specification_id: specificationId });
 }
 
 /** `read_document`: a saved document rendered by the core, with its revision and source map. */

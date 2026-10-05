@@ -63,8 +63,10 @@ pub(crate) fn create_main(app: &App) -> tauri::Result<()> {
         .disable_drag_drop_handler();
     let window = with_application_chrome(builder).build()?;
     if let Some(area) = restored {
-        window.set_size(PhysicalSize::new(area.width, area.height))?;
+        // Position first: moving onto a monitor with another scale factor rescales the window,
+        // so the saved physical size is applied once the window is on its monitor.
         window.set_position(PhysicalPosition::new(area.x, area.y))?;
+        window.set_size(PhysicalSize::new(area.width, area.height))?;
     }
     if saved.is_some_and(|state| state.maximized) {
         window.maximize()?;
