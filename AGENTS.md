@@ -20,7 +20,7 @@ Peer Spec is a native desktop application for authoring and reviewing implementa
 
 ## Commands
 
-All current scripts require an Apple Silicon Mac (Rust 1.98.1 from `rust-toolchain.toml`, Swift 6, Python 3.11+, macOS Command Line Tools). Builds run offline from the checked-in locks and `vendor/`.
+The macOS rows require an Apple Silicon Mac (Rust 1.98.1 from `rust-toolchain.toml`, Swift 6, Python 3.11+, macOS Command Line Tools); builds run offline from the checked-in locks and `vendor/`. The Windows rows need PowerShell 7, Visual Studio Build Tools (MSVC x64 and its CMake tools), Python 3.11.4+, Node and Rust.
 
 | Host | Purpose | Command |
 |---|---|---|
@@ -29,8 +29,10 @@ All current scripts require an Apple Silicon Mac (Rust 1.98.1 from `rust-toolcha
 | macOS | Focused Rust tests (args forwarded to `cargo test`; serial by default) | `./scripts/test-core.sh -p peer-spec-core <test-filter>` |
 | macOS | Native suite for one area (needs a prior `build-app.sh`) | `./scripts/test-native-<area>.sh [--<mode>-only]` |
 | macOS | APFS remount identity check (deliberate only) | `python3 scripts/test-identity-remount.py` |
+| Windows | Build and run the Tauri desktop app (prepares CEF and the reviewed SQLite under `%LOCALAPPDATA%`, reuses them when they verify; disposable state in `.build\demo-data`; `-DataDirectory`, `-SkipFrontend`, `-BuildOnly`) | `pwsh scripts/run-desktop.ps1` |
+| Windows | Core tests (MSVC environment loaded, then the reviewed SQLite env) | `cargo run -q --release --locked --manifest-path tools/sqlite-build/Cargo.toml -- build --target x86_64-pc-windows-msvc --out $env:LOCALAPPDATA\peerspec-sqlite --format powershell \| Invoke-Expression; cargo test -p peer-spec-core` |
 
-On a non-macOS host these scripts cannot run (`test-core.sh` forces `aarch64-apple-darwin`, and the core uses Darwin APIs). Do not work around the target or stub platform code to make them run; report validation as not run and give the macOS command. Platform scripts for other hosts will be added to this table when they exist.
+On a non-macOS host the macOS scripts cannot run (`test-core.sh` forces `aarch64-apple-darwin`, and the core uses Darwin APIs). Do not work around the target or stub platform code to make them run; report validation as not run and give the macOS command. Windows core tests are not yet validated; run them from a developer prompt (`vcvars64.bat`).
 
 ## Repository map
 
