@@ -2,39 +2,38 @@
 //! are unchanged, and discovery uses the turn's integration switches. A disposable JSONL provider
 //! records every process start and request; no model service is contacted.
 use super::*;
+use crate::test_support::fake_provider;
+use std::path::Path;
 
-const PROVIDER: &str = r#"#!/usr/bin/python3
-import json, os, sys
-log = LOG
-with open(log, 'a') as f:
-    f.write('spawn ' + ' '.join(sys.argv[1:]) + '\n')
-if len(sys.argv) > 2 and sys.argv[2] == 'generate-json-schema':
-    out = os.path.join(sys.argv[sys.argv.index('--out') + 1], 'v2')
-    os.makedirs(out)
-    schema = {'properties': {'additionalContext': {'additionalProperties': {'$ref': '#/definitions/AdditionalContextEntry'}}},
-        'definitions': {'AdditionalContextEntry': {'properties': {'value': {'type': 'string'}, 'kind': {'$ref': '#/definitions/AdditionalContextKind'}}},
-            'AdditionalContextKind': {'enum': ['untrusted', 'application']}}}
-    with open(os.path.join(out, 'TurnStartParams.json'), 'w') as f:
-        json.dump(schema, f)
-    sys.exit(0)
-for line in sys.stdin:
-    request = json.loads(line)
-    if 'id' not in request:
-        continue
-    with open(log, 'a') as f:
-        f.write('request ' + request['method'] + '\n')
-    result = {}
-    if request['method'] == 'model/list':
-        result = {'data': [{'model': 'fixture', 'displayName': 'Fixture', 'description': '',
-            'supportedReasoningEfforts': [{'reasoningEffort': 'high'}], 'defaultReasoningEffort': 'high', 'hidden': False}],
-            'nextCursor': None}
-    elif request['method'] == 'command/exec':
-        root = request['params']['command'][5]
-        with open(os.path.join(root, 'scratch', 'result'), 'w') as f:
-            f.write('sentinel')
-        result = {'exitCode': 0, 'stdout': 'PEER_POLICY_PASS\n'}
-    print(json.dumps({'id': request['id'], 'result': result}), flush=True)
-"#;
+/// Records each start and request in `log`; answers `model/list` with one model, generates a
+/// minimal `TurnStartParams` schema and passes the runtime probe by writing its scratch sentinel.
+fn provider_script(log: &Path) -> serde_json::Value {
+    serde_json::json!({
+        "log": log,
+        "schema": {
+            "files": {"TurnStartParams.json": {
+                "properties": {"additionalContext": {"additionalProperties": {"$ref": "#/definitions/AdditionalContextEntry"}}},
+                "definitions": {
+                    "AdditionalContextEntry": {"properties": {"value": {"type": "string"}, "kind": {"$ref": "#/definitions/AdditionalContextKind"}}},
+                    "AdditionalContextKind": {"enum": ["untrusted", "application"]}
+                }
+            }},
+            "exit": 0
+        },
+        "rules": [
+            {"method": "model/list", "steps": [{"respond": {
+                "data": [{"model": "fixture", "displayName": "Fixture", "description": "",
+                    "supportedReasoningEfforts": [{"reasoningEffort": "high"}],
+                    "defaultReasoningEffort": "high", "hidden": false}],
+                "nextCursor": null
+            }}]},
+            {"method": "command/exec", "steps": [
+                {"write": {"path": "${/params/command/5}/scratch/result", "contents": "sentinel"}},
+                {"respond": {"exitCode": 0, "stdout": "PEER_POLICY_PASS\n"}}
+            ]}
+        ]
+    })
+}
 
 struct Fixture {
     root: std::path::PathBuf,
@@ -47,7 +46,7 @@ impl Fixture {
             std::env::temp_dir().join(format!("peer-provider-cache-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(root.join("work/scratch")).unwrap();
         let root = crate::platform::canonicalize(&root).unwrap();
-        let executable = root.join("provider");
+        let executable = root.join(format!("provider{}", std::env::consts::EXE_SUFFIX));
         let log = root.join("calls");
         let fixture = Self {
             root,
@@ -59,10 +58,9 @@ impl Fixture {
     }
     /// Writes the provider; `marker` changes its bytes (a replaced executable).
     fn write_provider(&self, marker: &str) {
-        let script = PROVIDER.replace("LOG", &serde_json::to_string(&self.log).unwrap())
-            + &format!("# {marker}\n");
-        std::fs::write(&self.executable, script).unwrap();
-        crate::platform::fixtures::make_executable(&self.executable);
+        let installed = fake_provider::install(&self.root, "provider", &provider_script(&self.log));
+        assert_eq!(installed, self.executable);
+        fake_provider::change_bytes(&self.executable, marker);
     }
     fn configuration(&self) -> AgentConfiguration {
         AgentConfiguration {
@@ -163,7 +161,6 @@ fn discovery_runs_once_for_consecutive_turns_with_the_turn_integration_switches(
     assert_eq!(fixture.calls("request model/list").len(), 3);
 }
 
-#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn compatibility_checks_run_once_while_executable_and_configuration_are_unchanged() {
     let fixture = Fixture::new();

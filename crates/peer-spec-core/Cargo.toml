@@ -24,6 +24,16 @@ specta = { workspace = true, optional = true }
 [features]
 specta = ["dep:specta"]
 
+# Scripted JSONL app-server stand-in for this crate's tests (SPEC-008 T1.18); nothing ships it. A
+# binary target of this package so `cargo test -p peer-spec-core` builds it next to the test
+# binaries, where `test_support::fake_provider` finds it, with no extra dependency or build step.
+[[bin]]
+name = "fake-codex"
+path = "../../tools/fake-codex/main.rs"
+test = false
+doc = false
+bench = false
+
 # OS bindings are used only inside `src/platform/` (ADR-006).
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

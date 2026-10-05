@@ -420,15 +420,15 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    #[cfg_attr(not(unix), ignore = "POSIX-absolute string fixtures (T1.18)")]
     #[test]
     fn preferences_are_isolated_durable_and_reject_invalid_data() {
+        let a = crate::test_support::absolute;
         let root = std::env::temp_dir().join(format!("peer-preferences-{}", uuid::Uuid::new_v4()));
         let first = root.join("first");
         let second = root.join("second");
         let preferences = PresentationPreferences {
             appearance: "dark".into(),
-            external_application_path: "/Applications/TextEdit.app".into(),
+            external_application_path: a("/Applications/TextEdit.app").into(),
             ..PresentationPreferences::default()
         };
         {
