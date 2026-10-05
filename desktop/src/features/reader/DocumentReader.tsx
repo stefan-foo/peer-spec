@@ -9,6 +9,7 @@ import type {
   RenderedSelection,
   SpecificationRow,
 } from "../../generated/bindings";
+import { readDraftAnchor, startInlineDiscussionDraft } from "../../ipc/composer";
 import { reattachDiscussion, resolveRenderedSelection } from "../../ipc/discussions";
 import { describeImage, listDocuments, readDocument } from "../../ipc/documents";
 import { describeFailure } from "../../ipc/host";
@@ -162,15 +163,21 @@ export function DocumentReader({
     return result?.kind === "image" ? { document: key, markup: result.markup } : null;
   }, [result, document.kind, key]);
 
-  // The discussions of this document: a marker on each block an inline discussion is attached to,
-  // and, while one is being reattached, the control that picks its new block (T3.1).
+  // The discussions of this document: a marker on each block an inline discussion (or an unposted
+  // one) is attached to, and the control on each block that starts a discussion there (T3.2) or,
+  // while one is being reattached, picks its new block (T3.1).
   const discussions = useDiscussions();
   const {
     anchors,
+    drafts,
     reattach,
     inline,
+    inlineDraft,
     openInline,
     closeInline,
+    openInlineDraft,
+    closeInlineDraft,
+    beginInlineDraft,
     cancelReattach,
     reveal: revealRequest,
   } = discussions;
@@ -178,19 +185,23 @@ export function DocumentReader({
   useEffect(() => {
     if (inline !== null && inline.path !== path) closeInline();
   }, [inline, path, closeInline]);
+  useEffect(() => {
+    if (inlineDraft !== null && inlineDraft.path !== path) closeInlineDraft();
+  }, [inlineDraft, path, closeInlineDraft]);
   const [reattachFailure, setReattachFailure] = useState<string | null>(null);
+  const [startFailure, setStartFailure] = useState<string | null>(null);
   const shownRevision = result?.kind === "text" ? result.snapshot.revision : null;
   const shownSpans = result?.kind === "text" ? result.snapshot.source_spans : null;
   const markers = useMemo(
     () =>
       shownRevision === null || shownSpans === null
         ? {}
-        : discussionMarkers(anchors.anchors, {
+        : discussionMarkers([...anchors.anchors, ...drafts.anchors], {
             relativePath: path,
             revision: shownRevision,
             spans: shownSpans,
           }),
-    [anchors.anchors, path, shownRevision, shownSpans],
+    [anchors.anchors, drafts.anchors, path, shownRevision, shownSpans],
   );
   const reattaching = reattach?.specificationId === specification.id ? reattach : null;
   const reload = anchors.reload;
@@ -217,11 +228,40 @@ export function DocumentReader({
     },
     [reattaching, shownRevision, specification.id, path, cancelReattach, reload],
   );
-  // The open card's discussion, when this document has its block.
-  const cardId =
+  // A block's control starts a discussion on it: the core captures the exact passage and the
+  // composer opens in a card there. Nothing is saved until the person writes.
+  const startNewDiscussion = useCallback(
+    (selection: RenderedSelection) => {
+      if (shownRevision === null) return;
+      const start = async () => {
+        const range = await resolveRenderedSelection(specification.id, path, shownRevision, selection);
+        const draft = await startInlineDiscussionDraft(
+          specification.id,
+          crypto.randomUUID(),
+          path,
+          shownRevision,
+          range,
+        );
+        const anchor = await readDraftAnchor(draft.id);
+        setStartFailure(null);
+        beginInlineDraft(draft, anchor, path);
+      };
+      start().catch((error: unknown) => {
+        setStartFailure(describeFailure(error));
+      });
+    },
+    [shownRevision, specification.id, path, beginInlineDraft],
+  );
+  // The open card's discussion (or unposted discussion), when this document has its block.
+  const cardConversationId =
     inline !== null && inline.path === path && inline.conversationId in markers
       ? inline.conversationId
       : null;
+  const cardDraft =
+    inlineDraft !== null && inlineDraft.path === path && inlineDraft.draftId in markers
+      ? drafts.drafts.find((draft) => draft.id === inlineDraft.draftId)
+      : undefined;
+  const cardId = cardConversationId ?? cardDraft?.id ?? null;
   const surfaceDiscussions = useMemo<ContentDiscussions>(
     () => ({
       markers,
@@ -235,24 +275,47 @@ export function DocumentReader({
       onMarker: (ids) => {
         const first = ids[0];
         if (first === undefined) return;
-        if (cardId !== null && ids.includes(cardId)) closeInline();
-        else openInline(first, path);
+        if (cardId !== null && ids.includes(cardId)) {
+          closeInline();
+          closeInlineDraft();
+        } else if (drafts.anchors.has(first)) {
+          openInlineDraft(first, path);
+        } else {
+          openInline(first, path);
+        }
       },
-      onStart: reattaching === null ? null : startReattachment,
+      onStart: shownRevision === null ? null : reattaching === null ? startNewDiscussion : startReattachment,
       card:
-        cardId === null ? null : (
-          <InlineDiscussionCard conversationId={cardId} path={path} onOpenDocument={onOpenDocument} />
+        cardDraft !== undefined ? (
+          <InlineDiscussionCard
+            subject={{ kind: "draft", draft: cardDraft }}
+            path={path}
+            onOpenDocument={onOpenDocument}
+          />
+        ) : cardConversationId === null ? null : (
+          <InlineDiscussionCard
+            subject={{ kind: "conversation", conversationId: cardConversationId }}
+            path={path}
+            onOpenDocument={onOpenDocument}
+          />
         ),
     }),
     [
       markers,
       cardId,
+      cardDraft,
+      cardConversationId,
+      drafts.anchors,
       path,
       revealRequest,
       discussions.revealed,
       openInline,
       closeInline,
+      openInlineDraft,
+      closeInlineDraft,
+      shownRevision,
       reattaching,
+      startNewDiscussion,
       startReattachment,
       onOpenDocument,
     ],
@@ -293,6 +356,16 @@ export function DocumentReader({
         >
           Hover the block this discussion belongs to and choose its discussion control. The messages and the
           original passage stay as they are.
+        </InlineNotice>
+      )}
+      {startFailure !== null && (
+        <InlineNotice
+          title="Couldn't start the discussion"
+          onDismiss={() => {
+            setStartFailure(null);
+          }}
+        >
+          {startFailure}
         </InlineNotice>
       )}
       {reattachFailure !== null && (

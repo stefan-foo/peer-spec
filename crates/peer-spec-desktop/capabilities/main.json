@@ -54,6 +54,25 @@
     "allow-export-discussion",
     "allow-preview-discussion-deletion",
     "allow-delete-discussion",
-    "allow-open-discussion-window"
+    "allow-open-discussion-window",
+    "allow-start-chat-draft",
+    "allow-start-reply-draft",
+    "allow-start-inline-discussion-draft",
+    "allow-read-draft",
+    "allow-list-drafts",
+    "allow-read-draft-anchor",
+    "allow-save-draft",
+    "allow-save-composer-preferences",
+    "allow-composer-state",
+    "allow-composer-state-for-draft",
+    "allow-submit-and-act",
+    "allow-submission-receipt",
+    "allow-refine-prompt",
+    "allow-agent-configuration",
+    "allow-discover-agent",
+    "allow-discover-skills",
+    "allow-validate-skill-mentions",
+    "allow-rank-skills",
+    "allow-locate-skill-mentions"
   ]
 }

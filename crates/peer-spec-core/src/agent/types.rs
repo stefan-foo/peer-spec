@@ -21,6 +21,7 @@ pub struct AgentAction {
 
 /// Explicit personal provider selection, persisted independently of discussion drafts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentConfiguration {
     pub executable_path: String,
     /// The default model; its provider runs turns that do not choose another (D22).
@@ -47,6 +48,7 @@ fn enabled_by_default() -> bool {
 /// One supported model of one provider and its exact advertised reasoning choices. Models of
 /// every registered provider share one selector (SCN-235).
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentModel {
     pub provider: ProviderKind,
     pub id: String,
@@ -70,6 +72,7 @@ impl AgentModel {
 }
 /// Explicit setup result; absence or verification failure never starts a turn.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentSetup {
     pub executable_path: String,
     pub available: bool,

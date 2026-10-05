@@ -20,6 +20,7 @@ use serde_json::Value;
 /// A registered agent provider. Its wire and persisted form is the variant name (`"Codex"`); its
 /// [`id`](Self::id) is the lowercase prefix of a provider message's stored author.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ProviderKind {
     Codex,
     /// A scripted in-process provider for core tests (SCN-235, SCN-252). It cannot compact
@@ -98,6 +99,7 @@ pub(super) fn listed_models() -> Vec<AgentModel> {
 /// One model of one provider: what a choice, a configuration, a run and a worker override name.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ModelRef {
     pub provider: ProviderKind,
     pub model_id: String,

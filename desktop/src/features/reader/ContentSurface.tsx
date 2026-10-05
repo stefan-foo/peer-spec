@@ -33,9 +33,9 @@ export interface AnchorReveal {
 
 /**
  * What a content surface shows of discussions: the markers on the blocks of the shown document,
- * which discussion is open, a passage to bring into view, and whether blocks offer to start (here:
- * reattach) a discussion. The markers' placement is the shared renderer's; the app only says
- * which source span each discussion is on.
+ * which discussion is open, a passage to bring into view, and whether blocks offer to start a
+ * discussion (or, while one is reattached, to pick its new block). The markers' placement is the
+ * shared renderer's; the app only says which source span each discussion is on.
  */
 export interface ContentDiscussions {
   /** Marker id (a discussion id) to the index of the source span it is on. */
@@ -422,8 +422,23 @@ export function ContentSurface({
           .call("focusDiscussionMarker", { markerID: focused, generationID: channel.generation })
           .catch(() => undefined);
       },
+      startOnFocusedBlock: () => {
+        const channel = channelRef.current;
+        if (channel === null || focused === null) return;
+        const unavailable = "This source block is not available for a new discussion.";
+        channel
+          .call("startDiscussionOnFocusedBlock", { markerID: focused, generationID: channel.generation })
+          .then(
+            (started) => {
+              if (started !== true) report({ kind: "failed", message: unavailable });
+            },
+            (error: unknown) => {
+              report({ kind: "failed", message: `A new discussion could not start: ${String(error)}` });
+            },
+          );
+      },
     }),
-    [placement, focused],
+    [placement, focused, report],
   );
 
   const zoomDiagram = (diagramId: string, factor: number) => {
