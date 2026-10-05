@@ -342,6 +342,22 @@ mod tests {
         }
     }
 
+    /// Neither document loads Mermaid: the renderer loads it on first use, for a document with a
+    /// diagram (SPEC-008 T2.5), so the protocol must still serve the path the renderer names.
+    #[test]
+    fn the_renderer_loads_mermaid_on_demand_from_a_served_path() {
+        const MERMAID: &str = "vendor/mermaid.js";
+        for html in [
+            include_str!("../../../../renderer/index.html"),
+            include_str!("../../../../renderer/hosts/tauri.html"),
+        ] {
+            assert!(!html.contains(MERMAID));
+        }
+        assert!(include_str!("../../../../renderer/renderer.js")
+            .contains(&format!("const mermaidScriptPath = \"{MERMAID}\";")));
+        assert_eq!(renderer_file(MERMAID).status(), StatusCode::OK);
+    }
+
     #[test]
     fn the_renderer_serves_nothing_else() {
         for path in [
