@@ -3,12 +3,12 @@ use super::{
     AgentAction, AgentActionIntent, AgentCaptureState, AgentConfiguration,
     repository::RepositoryContext, review_comments,
 };
+use crate::platform::{self, AccessMode};
 use crate::{Cancellation, WorkbenchError, WriterSection, files};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// One fully copied capture becomes provider input only after its manifest transaction commits.
@@ -717,7 +717,7 @@ pub(super) fn build(
     let scratch = run_root.join("scratch");
     fs::create_dir(&directory)?;
     fs::create_dir(&scratch)?;
-    fs::set_permissions(&run_root, fs::Permissions::from_mode(0o700))?;
+    platform::set_access_mode(&run_root, AccessMode::OWNER_ONLY_DIRECTORY)?;
     let directory = directory.canonicalize()?;
     let scratch = scratch.canonicalize()?;
     let mut sources = Vec::new();
@@ -1059,11 +1059,11 @@ pub(super) fn prepare(
     }
 }
 pub(super) fn write_captured(path: &Path, bytes: &[u8]) -> Result<(), WorkbenchError> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o400)
-        .open(path)?;
+    let mut file = platform::create_with(
+        OpenOptions::new().write(true).create_new(true),
+        AccessMode::OWNER_READ,
+    )
+    .open(path)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     Ok(())

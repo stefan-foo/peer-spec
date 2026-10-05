@@ -17,6 +17,7 @@ pub mod heading_anchor;
 mod instrumentation;
 mod journal;
 mod operations;
+mod platform;
 pub mod preferences;
 mod projects;
 mod reader;

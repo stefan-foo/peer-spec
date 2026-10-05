@@ -21,12 +21,12 @@
 //! | neither stage nor own destination exists | `abandoned` |
 //! | anything else, or the project cannot be observed | `failed`, Discard offered |
 use crate::journal::{Observation, StepKind, Steps, Writer};
+use crate::platform::{self, AccessMode};
 use crate::{Cancellation, CoreState, catalog, domain::*, files, storage::Store};
 use rusqlite::{OptionalExtension, params};
 use std::ffi::CString;
 use std::fs::File;
 use std::io::Write;
-use std::os::fd::{AsRawFd, FromRawFd};
 use std::path::{Path, PathBuf};
 
 const README: &str = "README.md";
@@ -123,10 +123,7 @@ pub(crate) fn preview(
 fn mkdir(parent: &File, name: &str) -> Result<(), WorkbenchError> {
     let name = CString::new(name)
         .map_err(|_| WorkbenchError::InvalidInput("Invalid folder name.".into()))?;
-    // SAFETY: the held parent descriptor anchors this single child; mkdirat fails on any collision.
-    if unsafe { libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o755) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
+    platform::create_child_directory(parent, &name, AccessMode::SHARED_DIRECTORY)?;
     parent.sync_all()?;
     Ok(())
 }
@@ -350,19 +347,8 @@ fn build(
     )?;
     let readme = CString::new(README)
         .map_err(|_| WorkbenchError::InvalidInput("Invalid initial document name.".into()))?;
-    // SAFETY: openat exclusively creates a fixed ordinary filename in the owned staging directory.
-    let fd = unsafe {
-        libc::openat(
-            stage.as_raw_fd(),
-            readme.as_ptr(),
-            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            0o644,
-        )
-    };
-    if fd < 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    let mut file = unsafe { File::from_raw_fd(fd) };
+    // Exclusively creates a fixed ordinary filename in the owned staging directory.
+    let mut file = platform::create_new_child_file(&stage, &readme, AccessMode::SHARED_FILE)?;
     file.write_all(&initial_readme(&record.title))?;
     file.sync_all()?;
     stage.sync_all()?;
@@ -395,53 +381,31 @@ fn publish(
     let folder = file_name(&record.target)?;
     let to = CString::new(folder.as_str())
         .map_err(|_| WorkbenchError::InvalidInput("Invalid destination.".into()))?;
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (&from, &to, parent);
-        return Err(WorkbenchError::InvalidInput(
-            "Exclusive directory publication needs this platform's verified implementation.".into(),
+    writer.record(
+        &record.id,
+        StepKind::PublishIntent,
+        Some(&record.target),
+        &Observation::default(),
+    )?;
+    // Both single-component names use the verified parent; publication refuses replacement.
+    platform::rename_no_replace(parent, &from, parent, &to).map_err(|error| {
+        WorkbenchError::Conflict(format!("The exclusive destination move failed: {error}."))
+    })?;
+    parent.sync_all()?;
+    let destination = files::open_child(parent, &folder, true)?;
+    let identity = files::identity(&destination)?;
+    writer.record(
+        &record.id,
+        StepKind::Published,
+        Some(&record.target),
+        &Observation::identity(identity.clone()),
+    )?;
+    if identity != stage_identity {
+        return Err(WorkbenchError::Conflict(
+            "The new folder changed before registration.".into(),
         ));
     }
-    #[cfg(target_os = "macos")]
-    {
-        writer.record(
-            &record.id,
-            StepKind::PublishIntent,
-            Some(&record.target),
-            &Observation::default(),
-        )?;
-        // SAFETY: both single-component names use the verified parent; publication refuses replacement.
-        let result = unsafe {
-            libc::renameatx_np(
-                parent.as_raw_fd(),
-                from.as_ptr(),
-                parent.as_raw_fd(),
-                to.as_ptr(),
-                libc::RENAME_EXCL,
-            )
-        };
-        if result != 0 {
-            return Err(WorkbenchError::Conflict(format!(
-                "The exclusive destination move failed: {}.",
-                std::io::Error::last_os_error()
-            )));
-        }
-        parent.sync_all()?;
-        let destination = files::open_child(parent, &folder, true)?;
-        let identity = files::identity(&destination)?;
-        writer.record(
-            &record.id,
-            StepKind::Published,
-            Some(&record.target),
-            &Observation::identity(identity.clone()),
-        )?;
-        if identity != stage_identity {
-            return Err(WorkbenchError::Conflict(
-                "The new folder changed before registration.".into(),
-            ));
-        }
-        Ok(())
-    }
+    Ok(())
 }
 
 fn initial_readme(title: &str) -> Vec<u8> {

@@ -6,12 +6,11 @@
 //! temporary-files lease, and objects by the object store's sweep fence and grace period. Only
 //! the orphan captured-asset rows, the page reclamation and the log checkpoint are short writer
 //! sections.
+use crate::platform::{self, AccessMode, LockMode, OpenGuard, OpenRefusal};
 use crate::{Cancellation, CoreState, Workbench, WorkbenchError};
 use rusqlite::Connection;
 use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -70,13 +69,10 @@ pub(crate) struct TemporaryFilesLease {
 }
 impl TemporaryFilesLease {
     fn acquire(directory: &Path, exclusive: bool) -> Result<Option<Self>, WorkbenchError> {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        platform::create_with(&mut options, AccessMode::OWNER_READ_WRITE);
+        let file = platform::guard_open(&mut options, OpenGuard::NoFollow)
             .open(directory.join("temporary-files.lock"))?;
         if !file.metadata()?.is_file() {
             return Err(WorkbenchError::RecoveryRequired(
@@ -84,18 +80,14 @@ impl TemporaryFilesLease {
             ));
         }
         let mode = if exclusive {
-            libc::LOCK_EX
+            LockMode::Exclusive
         } else {
-            libc::LOCK_SH
+            LockMode::Shared
         };
-        // SAFETY: this guard owns the live descriptor throughout the advisory lock's lifetime.
-        // Closing the descriptor releases the lock; O_CLOEXEC prevents provider inheritance.
-        if unsafe { libc::flock(file.as_raw_fd(), mode | libc::LOCK_NB) } != 0 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() == std::io::ErrorKind::WouldBlock {
-                return Ok(None);
-            }
-            return Err(error.into());
+        // This guard owns the open file throughout the advisory lock's lifetime. Closing it
+        // releases the lock; the no-follow guard also prevents provider inheritance.
+        if !platform::try_lock(&file, mode)? {
+            return Ok(None);
         }
         Ok(Some(Self { _file: file }))
     }
@@ -528,15 +520,16 @@ fn remove_directory(path: &Path) -> Result<(), WorkbenchError> {
 
 /// Streams a directory tree's file lengths without following links. Only depth is bounded.
 fn measure(path: &Path, depth: usize, cancellation: &Cancellation) -> Result<u64, WorkbenchError> {
-    let file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(path)
+    let file = match platform::guard_open(
+        OpenOptions::new().read(true),
+        OpenGuard::NoFollowNonBlocking,
+    )
+    .open(path)
     {
         Ok(file) => file,
         Err(error)
             if error.kind() == std::io::ErrorKind::NotFound
-                || error.raw_os_error() == Some(libc::ELOOP) =>
+                || platform::open_refusal(&error) == Some(OpenRefusal::Link) =>
         {
             return Ok(0);
         }
@@ -569,7 +562,7 @@ fn measure_opened(
             Ok(child) => child,
             Err(error)
                 if error.kind() == std::io::ErrorKind::NotFound
-                    || error.raw_os_error() == Some(libc::ELOOP) =>
+                    || platform::open_refusal(&error) == Some(OpenRefusal::Link) =>
             {
                 continue;
             }

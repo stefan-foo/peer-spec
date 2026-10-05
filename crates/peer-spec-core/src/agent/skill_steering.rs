@@ -84,7 +84,6 @@ mod tests {
     use super::*;
     use crate::agent::{AgentConfiguration, AgentSteering, AgentSteeringStatus, capture};
     use crate::review::test_support::ProposalFixture;
-    use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -101,7 +100,7 @@ mod tests {
             ),
         )
         .unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        crate::platform::fixtures::set_mode(&executable, 0o700).unwrap();
         let configuration = AgentConfiguration {
             executable_path: executable.to_string_lossy().into_owned(),
             model: "fixture".into(),

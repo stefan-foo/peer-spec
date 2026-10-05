@@ -1013,7 +1013,7 @@ mod tests {
                 .is_err()
             );
         }
-        std::os::unix::fs::symlink(
+        crate::platform::symlink(
             fixture.root.join("spec/README.md"),
             scratch.join("proposals/link.md"),
         )

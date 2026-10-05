@@ -21,6 +21,7 @@
 //! the whole specification (REQ-049.6). Displaced files remain private until verified cleanup.
 use super::{persistence, preview, staging, types::*};
 use crate::journal::{Observation, StepKind, Steps};
+use crate::platform;
 use crate::{
     Cancellation, ChangeKind, CoreState, WorkbenchError, WriterSection, files, storage::Store,
 };
@@ -28,8 +29,6 @@ use rusqlite::params;
 use std::ffi::CString;
 use std::fs::File;
 use std::io::Write;
-use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 
 /// Where source-operation steps record their journal; see [`crate::journal::Writer`].
@@ -127,7 +126,7 @@ pub(super) fn apply(
             &files::relative_path(&replacement.relative_path)?,
             false,
         )?;
-        if source.metadata()?.nlink() != 1 {
+        if platform::link_count(&source.metadata()?) != 1 {
             return Err(WorkbenchError::Conflict(
                 "Hard-linked source cannot be replaced by this proposal workflow.".into(),
             ));
@@ -247,7 +246,7 @@ fn apply_prepared(
             ));
         }
         let source = files::open_child(&parent, &name, false)?;
-        let mode = source.metadata()?.permissions().mode() & 0o777;
+        let mode = platform::access_mode(&source.metadata()?);
         let bytes = persistence::object(journal.directory(), &replacement.after_digest)?;
         journal.record(
             &operation.id,
@@ -260,22 +259,10 @@ fn apply_prepared(
         )?;
         let stage_name = CString::new(exchange.stage_name.as_str())
             .map_err(|_| WorkbenchError::InvalidInput("Invalid staging name.".into()))?;
-        // SAFETY: the held staging descriptor and NUL-terminated private name remain live. O_EXCL
-        // refuses collisions; a successful descriptor has exactly one File owner.
-        let fd = unsafe {
-            libc::openat(
-                staging.as_raw_fd(),
-                stage_name.as_ptr(),
-                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-                mode,
-            )
-        };
-        if fd < 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        let mut stage = unsafe { File::from_raw_fd(fd) };
+        // The exclusive create refuses collisions with the private name.
+        let mut stage = platform::create_new_child_file(&staging, &stage_name, mode)?;
         stage.write_all(&bytes)?;
-        stage.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        platform::set_file_access_mode(&stage, mode)?;
         stage.sync_all()?;
         staging.sync_all()?;
         journal.record(
@@ -435,7 +422,7 @@ fn staged_identity(steps: &Steps, exchange: &Exchange) -> Result<String, Workben
         })
 }
 
-/// macOS atomic exchange preserves both names and their bytes, including an external race.
+/// The atomic exchange preserves both names and their bytes, including an external race.
 fn exchange_names(
     parent: &File,
     source: &str,
@@ -446,31 +433,8 @@ fn exchange_names(
         .map_err(|_| WorkbenchError::InvalidInput("Invalid source name.".into()))?;
     let stage = CString::new(stage)
         .map_err(|_| WorkbenchError::InvalidInput("Invalid stage name.".into()))?;
-    #[cfg(target_os = "macos")]
-    // SAFETY: both single-component names are relative to held, verified directory descriptors.
-    let result = unsafe {
-        libc::renameatx_np(
-            parent.as_raw_fd(),
-            source.as_ptr(),
-            staging.as_raw_fd(),
-            stage.as_ptr(),
-            libc::RENAME_SWAP,
-        )
-    };
-    #[cfg(target_os = "linux")]
-    // SAFETY: same descriptor/name ownership as the macOS exchange operation.
-    let result = unsafe {
-        libc::renameat2(
-            parent.as_raw_fd(),
-            source.as_ptr(),
-            staging.as_raw_fd(),
-            stage.as_ptr(),
-            libc::RENAME_EXCHANGE,
-        )
-    };
-    if result != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
+    // Both single-component names are relative to held, verified directory descriptors.
+    platform::exchange(parent, &source, staging, &stage)?;
     Ok(())
 }
 

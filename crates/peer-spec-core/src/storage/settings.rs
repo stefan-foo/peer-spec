@@ -1,9 +1,9 @@
 //! Crash-consistent, owner-only replacement for small, core-owned personal settings files.
 
 use crate::WorkbenchError;
+use crate::platform::{self, AccessMode};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// Replaces one settings file only after its complete new contents reach stable storage.
@@ -19,11 +19,11 @@ pub(crate) fn write_personal_settings(
     bytes: &[u8],
 ) -> Result<(), WorkbenchError> {
     let staged_path = directory.join(format!(".{filename}.{}.tmp", uuid::Uuid::new_v4()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&staged_path)?;
+    let mut file = platform::create_with(
+        OpenOptions::new().write(true).create_new(true),
+        AccessMode::OWNER_READ_WRITE,
+    )
+    .open(&staged_path)?;
     let mut staged = StagedFile::new(staged_path);
 
     file.write_all(bytes)?;
@@ -65,7 +65,7 @@ impl Drop for StagedFile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::platform::fixtures;
 
     fn fixture_directory(label: &str) -> PathBuf {
         let directory =
@@ -78,24 +78,13 @@ mod tests {
     fn replaces_existing_contents_owner_only() {
         let directory = fixture_directory("replace");
         std::fs::write(directory.join("settings.json"), b"old").unwrap();
-        std::fs::set_permissions(
-            directory.join("settings.json"),
-            std::fs::Permissions::from_mode(0o644),
-        )
-        .unwrap();
+        fixtures::set_mode(directory.join("settings.json"), 0o644).unwrap();
 
         write_personal_settings(&directory, "settings.json", b"new").unwrap();
 
         let target = directory.join("settings.json");
         assert_eq!(std::fs::read(target).unwrap(), b"new");
-        assert_eq!(
-            std::fs::metadata(directory.join("settings.json"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
-        );
+        assert_eq!(fixtures::mode(&directory.join("settings.json")), 0o600);
         assert!(std::fs::read_dir(&directory).unwrap().all(|entry| {
             !entry
                 .unwrap()

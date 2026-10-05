@@ -1,12 +1,11 @@
-//! macOS/POSIX file capabilities. Descendants are opened relative to held directory descriptors.
+//! Source file capabilities. Descendants are opened relative to held directory descriptors.
 pub(crate) mod identity;
+use crate::platform::{self, OpenRefusal};
 use crate::{cancellation::Cancellation, domain::*};
 use sha2::{Digest, Sha256};
-use std::ffi::{CStr, CString};
-use std::fs::{File, Metadata, OpenOptions};
+use std::ffi::CString;
+use std::fs::{File, Metadata};
 use std::io::Read;
-use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
 pub(crate) const TEXT_LIMIT: u64 = 2 * 1024 * 1024;
@@ -24,16 +23,6 @@ pub(crate) struct VerifiedFile {
     pub bytes: Vec<u8>,
     pub identity: String,
 }
-/// A directory stream owns its duplicated POSIX descriptor until it closes.
-struct DirectoryStream(*mut libc::DIR);
-impl Drop for DirectoryStream {
-    fn drop(&mut self) {
-        unsafe {
-            libc::closedir(self.0);
-        }
-    }
-}
-
 pub(crate) fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -71,11 +60,7 @@ pub(crate) fn open_root(path: &Path, expected: Option<&str>) -> Result<File, Wor
     let expected = expected
         .map(identity::RecordedIdentity::require_stable)
         .transpose()?;
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(path)
-        .map_err(source_error)?;
+    let file = platform::open_directory(path).map_err(source_error)?;
     let actual_identity = identity(&file)?;
     if expected.is_some_and(|id| actual_identity != id.to_string()) {
         return Err(WorkbenchError::Conflict(
@@ -98,20 +83,7 @@ pub(crate) fn open_child(
     name: &str,
     directory: bool,
 ) -> Result<File, std::io::Error> {
-    let name = CString::new(name)
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "Invalid file name"))?;
-    let flags = libc::O_RDONLY
-        | libc::O_NOFOLLOW
-        | libc::O_CLOEXEC
-        | libc::O_NONBLOCK
-        | if directory { libc::O_DIRECTORY } else { 0 };
-    // SAFETY: parent stays open, name is NUL terminated, and a successful fresh descriptor is owned once.
-    let fd = unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) };
-    if fd < 0 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(unsafe { File::from_raw_fd(fd) })
-    }
+    platform::open_child(parent, name, directory)
 }
 /// Removes one named entry of a held directory: a file, or an empty directory when `directory`.
 /// Never recursive; a non-empty directory or a changed entry type fails.
@@ -122,18 +94,7 @@ pub(crate) fn remove_entry(
 ) -> Result<(), WorkbenchError> {
     let name = CString::new(name)
         .map_err(|_| WorkbenchError::InvalidInput("Invalid file name.".into()))?;
-    // SAFETY: the held parent descriptor anchors this single NUL-terminated name; unlinkat with
-    // AT_REMOVEDIR removes only an empty directory.
-    if unsafe {
-        libc::unlinkat(
-            parent.as_raw_fd(),
-            name.as_ptr(),
-            if directory { libc::AT_REMOVEDIR } else { 0 },
-        )
-    } != 0
-    {
-        return Err(std::io::Error::last_os_error().into());
-    }
+    platform::remove_child(parent, &name, directory)?;
     Ok(())
 }
 pub(crate) fn open_relative(
@@ -161,47 +122,18 @@ pub(crate) fn names_with_cancellation(
     directory: &File,
     cancellation: &Cancellation,
 ) -> Result<Vec<String>, WorkbenchError> {
-    // SAFETY: fdopendir takes ownership only on success. The stream guard closes that duplicate.
-    let fd = unsafe { libc::dup(directory.as_raw_fd()) };
-    if fd < 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    let pointer = unsafe { libc::fdopendir(fd) };
-    if pointer.is_null() {
-        unsafe { libc::close(fd) };
-        return Err(std::io::Error::last_os_error().into());
-    }
-    let stream = DirectoryStream(pointer);
-    unsafe {
-        libc::rewinddir(stream.0);
-    }
+    let mut entries = platform::read_directory(directory)?;
     let mut result = Vec::new();
     loop {
         cancellation.check()?;
-        #[cfg(target_os = "macos")]
-        unsafe {
-            *libc::__error() = 0;
-        }
-        #[cfg(target_os = "linux")]
-        unsafe {
-            *libc::__errno_location() = 0;
-        }
-        // SAFETY: stream remains live; readdir's entry is copied before the next call.
-        let entry = unsafe { libc::readdir(stream.0) };
-        if entry.is_null() {
-            let error = std::io::Error::last_os_error();
-            if error.raw_os_error() != Some(0) {
-                return Err(error.into());
-            }
+        let Some(name) = entries.next_name()? else {
             break;
-        }
-        let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }
-            .to_str()
-            .map_err(|_| {
-                WorkbenchError::InvalidEncoding("A directory entry is not Unicode.".into())
-            })?;
+        };
+        let name = name.into_string().map_err(|_| {
+            WorkbenchError::InvalidEncoding("A directory entry is not Unicode.".into())
+        })?;
         if name != "." && name != ".." {
-            result.push(name.to_owned())
+            result.push(name)
         }
         if result.len() > 10_000 {
             return Err(WorkbenchError::Limit(
@@ -302,7 +234,7 @@ fn walk(
         }
         let child = match open_child(dir, &name, false) {
             Ok(f) => f,
-            Err(e) if e.raw_os_error() == Some(libc::ELOOP) => continue,
+            Err(e) if platform::open_refusal(&e) == Some(OpenRefusal::Link) => continue,
             Err(e) => return Err(source_error(e)),
         };
         let metadata = child.metadata()?;
@@ -353,7 +285,7 @@ pub(crate) fn inspect_candidate_with_cancellation(
     }
     let mut result = CandidateMetadata {
         has_markdown: false,
-        modified_at: dir.metadata()?.mtime(),
+        modified_at: platform::modified_time(&dir.metadata()?).seconds,
     };
     for name in names_with_cancellation(dir, cancellation)? {
         cancellation.check()?;
@@ -368,7 +300,12 @@ pub(crate) fn inspect_candidate_with_cancellation(
         }
         let child = match open_child(dir, &name, false) {
             Ok(f) => f,
-            Err(e) if matches!(e.raw_os_error(), Some(libc::ELOOP) | Some(libc::ENOENT)) => {
+            Err(e)
+                if matches!(
+                    platform::open_refusal(&e),
+                    Some(OpenRefusal::Link | OpenRefusal::NotFound)
+                ) =>
+            {
                 continue;
             }
             Err(e) => return Err(e.into()),
@@ -380,7 +317,9 @@ pub(crate) fn inspect_candidate_with_cancellation(
             result.has_markdown |= child.has_markdown;
             result.modified_at = result.modified_at.max(child.modified_at);
         } else if metadata.is_file() {
-            result.modified_at = result.modified_at.max(metadata.mtime());
+            result.modified_at = result
+                .modified_at
+                .max(platform::modified_time(&metadata).seconds);
             result.has_markdown |= matches!(kind(&name), DocumentKind::Markdown);
         }
     }
@@ -434,11 +373,9 @@ pub(crate) fn read_verified_file_with_cancellation(
     if bytes.len() as u64 > limit
         || before_identity != current_identity
         || after.len() != current.len()
-        || after.mtime() != current.mtime()
-        || after.mtime_nsec() != current.mtime_nsec()
+        || platform::modified_time(&after) != platform::modified_time(&current)
         || before.len() != after.len()
-        || before.mtime() != after.mtime()
-        || before.mtime_nsec() != after.mtime_nsec()
+        || platform::modified_time(&before) != platform::modified_time(&after)
         || after.len() != bytes.len() as u64
     {
         return Err(WorkbenchError::Conflict(

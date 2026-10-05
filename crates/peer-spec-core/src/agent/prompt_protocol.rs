@@ -2,9 +2,9 @@
 use super::stop::StopCheckpoint;
 use super::transport::unavailable;
 use crate::WorkbenchError;
+use crate::platform;
 use serde_json::Value;
 use std::io::Read;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -39,7 +39,8 @@ fn verify_contract(
     let directory = scratch.join(format!("prompt-protocol-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&directory)?;
     let result = (|| {
-        let mut child = Command::new(executable)
+        let mut command = Command::new(executable);
+        command
             .args([
                 "app-server",
                 "generate-json-schema",
@@ -50,9 +51,8 @@ fn verify_contract(
             .current_dir(scratch)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()?;
+            .stderr(Stdio::null());
+        let mut child = platform::own_process_group(&mut command).spawn()?;
         let deadline = Instant::now() + Duration::from_secs(30);
         let status = loop {
             match child.try_wait() {
@@ -69,9 +69,9 @@ fn verify_contract(
             std::thread::sleep(Duration::from_millis(20));
         };
         if status.is_err() {
-            // SAFETY: process_group(0) places this owned child and any wrapper descendants
-            // in a separate group whose ID is the live child's PID. No parent process is targeted.
-            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+            // The owned child and any wrapper descendants are in a separate group whose ID is
+            // the live child's PID. No parent process is targeted.
+            platform::kill_process_group(&child);
             let _ = child.wait();
         }
         if !status?.success() {

@@ -1,7 +1,7 @@
 //! Disposable real-store checks protect cleanup boundaries, retained review and restart behavior.
 use super::*;
+use crate::platform::symlink;
 use crate::{agent::AgentRunStatus, review::test_support::ProposalFixture};
-use std::os::unix::fs::symlink;
 use std::time::Duration;
 
 fn row(usage: &StorageUsage, category: StorageCategory) -> &StorageUsageRow {
