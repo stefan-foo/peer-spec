@@ -411,6 +411,8 @@ impl Workbench {
         .map(Into::into)
         .collect())
     }
+    /// Requests a stop and returns at once; the returned run may still be active until its worker
+    /// records the outcome (observe `RunChanged`).
     pub async fn stop_agent(&self, run_id: String) -> Result<AgentRun, WorkbenchError> {
         let inner = self.inner.clone();
         Ok(run(Lane::Control, move |_| inner.stop_agent(&run_id))
@@ -422,6 +424,8 @@ impl Workbench {
         let inner = self.inner.clone();
         run(Lane::Interactive, move |_| inner.has_active_agents()).await
     }
+    /// Stops every agent and pauses queues with unsettled work, returning at once; `close` joins
+    /// the stopped workers within a bound.
     pub async fn stop_all_agents(&self) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
         run(Lane::Control, move |_| inner.stop_all_agents()).await

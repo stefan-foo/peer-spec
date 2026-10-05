@@ -87,6 +87,7 @@ impl Workbench {
         cancellation: &Cancellation,
     ) -> Result<String, WorkbenchError> {
         let _temporary_files = self.temporary_files_lease()?;
+        let _in_flight = self.agents.begin_refinement();
         cancellation.check()?;
         validate_text(draft, "Draft")?;
         // Prepared without the writer: rows from the published catalog and the read pool, then
@@ -132,6 +133,7 @@ impl Workbench {
         std::fs::create_dir_all(directory.join("scratch"))?;
         std::fs::create_dir(directory.join("capture"))?;
         let result = provider::execute(
+            self.core.provider_cache(),
             &configuration,
             &repository,
             &directory.canonicalize()?,

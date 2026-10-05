@@ -1,10 +1,11 @@
 //! Durable specification editing queues. Submission owns input; dispatch owns fresh source and provider capacity.
 //! Mode selections preserve existing work; presentation never infers approval or replays uncertain turns.
 use super::{
-    AgentActionIntent, AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus, capture,
-    continuity, ownership, persistence,
+    AgentActionIntent, AgentCaptureState, AgentChoice, AgentConfiguration, AgentRun,
+    AgentRunStatus, CapturedRequest, TurnPreparation, capture, continuity, ownership, persistence,
 };
 use crate::{Cancellation, ChangeKind, Workbench, WorkbenchError, WriterSection, storage::Store};
+pub(super) use commands::{Enqueued, QueuedRequest};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

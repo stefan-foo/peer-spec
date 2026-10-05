@@ -1,7 +1,9 @@
 //! Bounded JSONL transport owns its child, reader and process group; it never exposes a listener.
-use crate::{Cancellation, WorkbenchError};
+use super::stop::StopCheckpoint;
+use crate::WorkbenchError;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::VecDeque;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -14,6 +16,9 @@ use process::ProviderProcess;
 // A late response belongs to this request, never to an automatically retried launch.
 const SETUP_TIMEOUT: Duration = Duration::from_secs(30);
 const THREAD_SETUP_TIMEOUT: Duration = Duration::from_secs(300);
+/// Frames processed after a deadline passed before the deadline is enforced anyway. Larger than
+/// the reader's queue, so every frame received before the deadline is processed first.
+pub(super) const LATE_FRAME_BOUND: usize = 1024;
 fn setup_timeout(method: &str) -> Duration {
     match method {
         "thread/start" | "thread/resume" => THREAD_SETUP_TIMEOUT,
@@ -32,13 +37,17 @@ pub(super) struct Frame {
 }
 /// Correlates bounded JSON-RPC requests and owns one provider process through setup and turns.
 /// Process teardown also runs when setup, tracing or initialization fails.
+///
+/// Every synchronous request observes the run's [`StopCheckpoint`] between receive waits, so a
+/// stop (in-memory or durable) interrupts each setup phase that waits on this transport.
 pub(super) struct Transport {
     process: ProviderProcess,
     next_id: u64,
-    cancellation: Cancellation,
+    stop: StopCheckpoint,
     trace: super::diagnostics::StartupTrace,
     turn_submitted: bool,
-    last_request_rejected: bool,
+    /// Frames already taken from the reader and returned by the next receives, in order.
+    held: VecDeque<Frame>,
 }
 impl Transport {
     pub fn spawn(
@@ -46,9 +55,10 @@ impl Transport {
         cwd: &Path,
         scratch: &Path,
         overrides: &[(String, String)],
-        cancellation: &Cancellation,
+        stop: &StopCheckpoint,
         debug_diagnostics: bool,
     ) -> Result<Self, WorkbenchError> {
+        stop.check()?;
         let mut trace = super::diagnostics::StartupTrace::new(scratch, debug_diagnostics)?;
         trace.record(
             "spawn_requested",
@@ -58,10 +68,10 @@ impl Transport {
         let mut transport = Self {
             process,
             next_id: 1,
-            cancellation: cancellation.clone(),
+            stop: stop.clone(),
             trace,
             turn_submitted: false,
-            last_request_rejected: false,
+            held: VecDeque::new(),
         };
         transport
             .trace
@@ -73,13 +83,7 @@ impl Transport {
     pub fn send(&mut self, value: &impl Serialize) -> Result<(), WorkbenchError> {
         self.process.send(value)
     }
-    /// True only when the last synchronous request received an explicit JSON-RPC rejection.
-    /// A send error, timeout, cancellation or disconnect never establishes rejected delivery.
-    pub fn last_request_rejected(&self) -> bool {
-        self.last_request_rejected
-    }
     pub fn begin_request(&mut self, method: &str, params: Value) -> Result<u64, WorkbenchError> {
-        self.last_request_rejected = false;
         let id = self.next_id;
         self.next_id += 1;
         if matches!(method, "thread/start" | "thread/resume") {
@@ -109,39 +113,40 @@ impl Transport {
         }
         Ok(id)
     }
+    /// Sends one setup request and waits for its response within the phase's deadline, observing
+    /// the stop checkpoint between waits. Fails without retrying on rejection, timeout, stop or
+    /// disconnect.
     pub fn request(&mut self, method: &str, params: Value) -> Result<Value, WorkbenchError> {
         self.request_with_timeout(method, params, setup_timeout(method))
     }
+    /// [`Self::request`] with an explicit deadline.
+    ///
+    /// The deadline is judged only when no received provider frame is waiting (C-07): a response
+    /// that arrived while this worker was busy is still processed after the deadline passed, and
+    /// the request times out only once the frames already received are exhausted.
     fn request_with_timeout(
         &mut self,
         method: &str,
         params: Value,
         timeout: Duration,
     ) -> Result<Value, WorkbenchError> {
-        self.request_checked_with_timeout(method, params, timeout, &|| Ok(()))
-    }
-    pub fn request_checked(
-        &mut self,
-        method: &str,
-        params: Value,
-        checkpoint: &dyn Fn() -> Result<(), WorkbenchError>,
-    ) -> Result<Value, WorkbenchError> {
-        self.request_checked_with_timeout(method, params, setup_timeout(method), checkpoint)
-    }
-    fn request_checked_with_timeout(
-        &mut self,
-        method: &str,
-        params: Value,
-        timeout: Duration,
-        checkpoint: &dyn Fn() -> Result<(), WorkbenchError>,
-    ) -> Result<Value, WorkbenchError> {
-        checkpoint()?;
+        self.stop.check()?;
         let id = self.begin_request(method, params)?;
-        let deadline = Instant::now() + timeout;
+        self.await_response(id, method, Instant::now() + timeout, timeout)
+    }
+    /// Waits for the response to request `id`; see [`Self::request_with_timeout`].
+    fn await_response(
+        &mut self,
+        id: u64,
+        method: &str,
+        deadline: Instant,
+        timeout: Duration,
+    ) -> Result<Value, WorkbenchError> {
         let mut next_progress = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
+        let mut drained_after_deadline = 0_usize;
+        loop {
             let checkpoint_started = Instant::now();
-            if let Err(error) = self.cancellation.check().and_then(|_| checkpoint()) {
+            if let Err(error) = self.stop.check() {
                 self.trace
                     .record("request_interrupted", json!({"id":id,"method":method}))?;
                 return Err(error);
@@ -153,26 +158,41 @@ impl Transport {
                     json!({"id":id,"method":method,"duration_ms":checkpoint_ms}),
                 )?;
             }
-            if Instant::now() >= next_progress {
+            let now = Instant::now();
+            if now >= next_progress {
                 self.trace
                     .record("request_waiting", json!({"id":id,"method":method}))?;
-                next_progress = Instant::now() + Duration::from_secs(10);
+                next_progress = now + Duration::from_secs(10);
             }
-            if let Some(frame) = self.receive(Duration::from_millis(100))? {
-                if frame.id == Some(json!(id)) && frame.method.is_none() {
-                    if let Some(error) = frame.error.as_ref() {
-                        self.last_request_rejected = true;
-                        return Err(rpc_rejection(method, error));
-                    }
-                    return frame
-                        .result
-                        .ok_or_else(|| unavailable("Provider response has no result."));
+            // Past the deadline the wait is zero: only frames that already arrived are drained,
+            // bounded so that a provider streaming unrelated frames cannot extend the deadline.
+            let wait = deadline
+                .saturating_duration_since(now)
+                .min(Duration::from_millis(100));
+            if wait.is_zero() {
+                drained_after_deadline += 1;
+                if drained_after_deadline > LATE_FRAME_BOUND {
+                    break;
                 }
-                if frame.id.is_some() && frame.method.is_some() {
-                    return Err(unavailable(
-                        "Provider requested an unsupported operation during setup.",
-                    ));
+            }
+            let Some(frame) = self.receive(wait)? else {
+                if Instant::now() >= deadline {
+                    break;
                 }
+                continue;
+            };
+            if frame.id == Some(json!(id)) && frame.method.is_none() {
+                if let Some(error) = frame.error.as_ref() {
+                    return Err(rpc_rejection(method, error));
+                }
+                return frame
+                    .result
+                    .ok_or_else(|| unavailable("Provider response has no result."));
+            }
+            if frame.id.is_some() && frame.method.is_some() {
+                return Err(unavailable(
+                    "Provider requested an unsupported operation during setup.",
+                ));
             }
         }
         self.trace.record(
@@ -184,8 +204,14 @@ impl Transport {
             timeout.as_secs()
         )))
     }
+    /// Returns the next received frame, waiting at most `wait` (zero only takes a frame that has
+    /// already arrived).
     pub fn receive(&mut self, wait: Duration) -> Result<Option<Frame>, WorkbenchError> {
-        match self.process.receiver.recv_timeout(wait) {
+        let received = match self.held.pop_front() {
+            Some(frame) => Ok(Ok(frame)),
+            None => self.process.receiver.recv_timeout(wait),
+        };
+        match received {
             Ok(Ok(frame)) => {
                 // Deltas and tool output are high-volume and irrelevant to startup diagnosis.
                 if !self.turn_submitted
@@ -219,6 +245,20 @@ impl Transport {
     pub fn terminate(&mut self) {
         self.process.terminate();
     }
+    /// Test support: waits until `count` frames have arrived and holds them, so a test can judge a
+    /// deadline while those frames are already received but not yet processed.
+    #[cfg(test)]
+    pub(super) fn hold_received(&mut self, count: usize, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        while self.held.len() < count {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match self.process.receiver.recv_timeout(remaining) {
+                Ok(Ok(frame)) => self.held.push_back(frame),
+                Ok(Err(message)) => panic!("provider fixture failed: {message}"),
+                Err(error) => panic!("provider fixture sent too few frames: {error}"),
+            }
+        }
+    }
 }
 /// Describes an explicit provider rejection using safe protocol metadata, never arbitrary payload text.
 /// Unlike a timeout/disconnect, this response establishes that the RPC was rejected.
@@ -237,6 +277,7 @@ pub(super) fn unavailable(message: &str) -> WorkbenchError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Cancellation;
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
@@ -257,12 +298,15 @@ mod tests {
             Self { directory }
         }
         fn spawn(&self, cancellation: &Cancellation) -> Transport {
+            self.spawn_with(&cancellation.into())
+        }
+        fn spawn_with(&self, stop: &StopCheckpoint) -> Transport {
             Transport::spawn(
                 &self.directory.join("provider"),
                 &self.directory,
                 &self.directory,
                 &[],
-                cancellation,
+                stop,
                 false,
             )
             .unwrap()
@@ -292,11 +336,9 @@ read -r until_closed
         .unwrap();
         let mut transport = provider.spawn(&Cancellation::new());
         let error = transport.request("thread/resume", json!({})).unwrap_err();
-        assert!(transport.last_request_rejected());
         assert!(error.to_string().contains("-32602"));
         assert!(!error.to_string().contains("SECRET"));
         transport.begin_request("thread/resume", json!({})).unwrap();
-        assert!(!transport.last_request_rejected());
     }
 
     #[test]
@@ -367,27 +409,50 @@ for line in sys.stdin:
     }
 
     #[test]
-    fn durable_cancellation_checkpoint_interrupts_thread_setup() {
+    fn durable_stop_interrupts_thread_setup_within_one_second() {
+        let fixture = crate::review::test_support::ProposalFixture::new();
+        let app = fixture.app();
+        fixture.database().execute(
+            "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES(?1,?2,?3,'fixture-owner')",
+            rusqlite::params![fixture.run_id, fixture.conversation_id, fixture.specification_id],
+        ).unwrap();
         let provider = DelayedProvider::new(31);
+        let stop = StopCheckpoint::for_run(app.core.clone(), &fixture.run_id, &Cancellation::new());
+        let mut transport = provider.spawn_with(&stop);
+        let database = fixture.database();
+        let requested = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            database
+                .execute("UPDATE agent_reservations SET cancel_requested=1", [])
+                .unwrap();
+            Instant::now()
+        });
+        let error = transport.request("thread/resume", json!({})).unwrap_err();
+        let observed = Instant::now();
+        let requested = requested.join().unwrap();
+        assert!(matches!(error, WorkbenchError::Cancelled(_)), "{error}");
+        assert!(observed.duration_since(requested) <= Duration::from_secs(1));
+        assert!(stop.cancellation().is_cancelled());
+    }
+
+    #[test]
+    fn a_buffered_late_response_is_not_a_missed_deadline() {
+        let provider = DelayedProvider::new(0);
         let mut transport = provider.spawn(&Cancellation::new());
-        let count = std::cell::Cell::new(0);
-        let started = Instant::now();
-        let error = transport
-            .request_checked("thread/resume", json!({}), &|| {
-                count.set(count.get() + 1);
-                if count.get() > 2 {
-                    {
-                        let token = Cancellation::new();
-                        token.cancel();
-                        token.check()
-                    }
-                } else {
-                    Ok(())
-                }
-            })
-            .unwrap_err();
-        assert!(error.to_string().contains("cancelled"));
-        assert!(started.elapsed() < Duration::from_secs(1));
+        let id = transport.begin_request("config/read", json!({})).unwrap();
+        // The response and a notification arrive while the worker is busy, after its deadline.
+        transport.hold_received(2, Duration::from_secs(5));
+        let deadline = Instant::now() - Duration::from_secs(1);
+        assert_eq!(
+            transport
+                .await_response(id, "config/read", deadline, Duration::from_secs(30))
+                .unwrap(),
+            json!({"ready":true})
+        );
+        assert_eq!(
+            transport.next_id, 3,
+            "a late response must not cause a retry"
+        );
     }
 
     #[test]

@@ -24,6 +24,7 @@ for line in sys.stdin:
     if method == 'config/read': result = {'config': {'features': {}, 'web_search': 'disabled'}}
     elif method == 'skills/list': result = {'data': []}
     elif method in ['thread/start', 'thread/resume']:
+        if mode == 'stall': continue
         if method == 'thread/resume' and mode == 'reject':
             print(json.dumps({'id':request['id'], 'error':{'code':-1, 'message':'unavailable'}}), flush=True)
             continue
@@ -53,7 +54,7 @@ for line in sys.stdin:
             &capture.repository.working_directory,
             &capture.scratch,
             &[],
-            &Cancellation::new(),
+            &(&Cancellation::new()).into(),
             false,
         )
         .unwrap()
@@ -121,14 +122,16 @@ fn establish(
     provider: &Provider,
 ) -> Result<Value, WorkbenchError> {
     let mut transport = provider.spawn(capture);
+    let settings =
+        policy::verify_integrations(&mut transport, &capture.repository.working_directory)?;
     open_thread(
         &app.core,
         run,
         &configuration(),
         capture,
         &[],
+        &settings,
         &mut transport,
-        &Cancellation::new(),
     )
 }
 
@@ -396,4 +399,85 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
             .is_err()
     );
     assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+/// Opens a thread on `provider` and stops the setup 200 ms into `thread/start` or
+/// `thread/resume`.
+fn stopped_during_thread_setup(
+    app: &Workbench,
+    run: &AgentRun,
+    capture: &Capture,
+    provider: &Provider,
+) -> WorkbenchError {
+    let cancellation = Cancellation::new();
+    let mut transport = Transport::spawn(
+        &provider.path,
+        &capture.repository.working_directory,
+        &capture.scratch,
+        &[],
+        &(&cancellation).into(),
+        false,
+    )
+    .unwrap();
+    let settings =
+        policy::verify_integrations(&mut transport, &capture.repository.working_directory).unwrap();
+    let stopper = cancellation.clone();
+    let stop = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        stopper.cancel();
+    });
+    let error = open_thread(
+        &app.core,
+        run,
+        &configuration(),
+        capture,
+        &[],
+        &settings,
+        &mut transport,
+    )
+    .unwrap_err();
+    stop.join().unwrap();
+    error
+}
+
+/// SCN-170 (C-09): a stop during `thread/start` or `thread/resume` clears the continuity fence,
+/// so the next turn in the discussion continues its context instead of requiring a new one.
+#[test]
+fn stop_during_thread_setup_lets_the_next_turn_continue_the_context() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    bind_context(&app, &run);
+    let capture = captured(&app, &run);
+
+    // A first turn stopped during thread/start leaves no fence; a new thread starts next.
+    let stalled = Provider::new(&fixture.root, "stall");
+    let error = stopped_during_thread_setup(&app, &run, &capture, &stalled);
+    assert!(matches!(error, WorkbenchError::Cancelled(_)), "{error}");
+    assert!(continuity::load(&app.writer().unwrap().store.connection, &run).is_ok());
+    let provider = Provider::new(&fixture.root, "ok");
+    let started = next(&app, &run);
+    let started_capture = captured(&app, &started);
+    let first = establish(&app, &started, &started_capture, &provider).unwrap();
+    continuity::pending(&app.writer().unwrap().store.connection, &started).unwrap();
+    continuity::acknowledged(
+        &app.writer().unwrap().store.connection,
+        &started,
+        &started_capture,
+    )
+    .unwrap();
+
+    // A later turn stopped during thread/resume keeps the bound thread resumable.
+    let stopped = next(&app, &run);
+    let stopped_capture = captured(&app, &stopped);
+    let error = stopped_during_thread_setup(&app, &stopped, &stopped_capture, &stalled);
+    assert!(matches!(error, WorkbenchError::Cancelled(_)), "{error}");
+    assert!(
+        continuity::load(&app.writer().unwrap().store.connection, &stopped).is_ok(),
+        "a stopped resume must not require a new context"
+    );
+    let again = next(&app, &run);
+    let again_capture = captured(&app, &again);
+    let resumed = establish(&app, &again, &again_capture, &provider).unwrap();
+    assert_eq!(first["thread"]["id"], resumed["thread"]["id"]);
 }

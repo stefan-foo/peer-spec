@@ -1,14 +1,22 @@
 //! Product-owned Codex conversations, live repository access and immutable specification/discussion captures.
 //! Native views submit explicit commands; navigation and stored message text never invoke a provider.
+//!
+//! Turn lifecycle (REQ-054, design §5): admission resolves and freezes per-turn choices
+//! ([`choice`]), one worker thread per admitted run owns its provider session (`runner`), stops
+//! are signals that return at once (the worker settles the run), and `Workbench::close` joins
+//! workers with a bound before it releases the data directory.
 mod capture;
+mod choice;
 mod continuity;
 mod diagnostics;
+mod opening;
 mod output;
 mod ownership;
 mod persistence;
 mod policy;
 mod prompt_protocol;
 pub mod prompts;
+mod provider_cache;
 mod questions;
 mod reconciliation;
 pub mod refinement;
@@ -16,22 +24,32 @@ pub(crate) mod repository;
 mod review_comments;
 mod runner;
 pub mod scheduling;
+mod shutdown;
 mod skill_steering;
 pub mod skills;
 pub(crate) mod steering;
+mod stop;
+mod submission;
 mod text_edits;
 mod transport;
 mod types;
 use crate::execution::recover_lock;
-use crate::{Cancellation, Workbench, WorkbenchError};
+use crate::{Cancellation, Workbench, WorkbenchError, WriterSection};
+pub use choice::{AgentChoice, AgentIntegrations};
 pub(crate) use ownership::RunLease;
 pub(crate) use persistence::recover;
-use rusqlite::{OptionalExtension, params};
-use std::collections::HashMap;
+pub(crate) use provider_cache::ProviderCache;
+use rusqlite::{Connection, OptionalExtension, params};
+pub use shutdown::{
+    ShutdownDraft, ShutdownOperation, ShutdownPreparation, ShutdownQueue, ShutdownRun,
+    ShutdownSourceOperation,
+};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+pub use submission::{SubmitAction, SubmitMode, SubmitReceipt, SubmitRequest, TurnStartReason};
 pub use types::*;
 
 /// Provider turns that may run at once, across personal and specification-worker sessions.
@@ -39,22 +57,31 @@ const AGENT_CAPACITY: i64 = 4;
 /// How long [`AgentRuntime`]'s drop waits for cancelled workers before it reports that it is
 /// still waiting; see its `Drop`.
 const SHUTDOWN_REPORT_AFTER: Duration = Duration::from_secs(5);
+/// How long [`Workbench::close`] waits for stopped workers and dispatchers before it refuses to
+/// release storage that a worker could still write.
+const CLOSE_WAIT: Duration = Duration::from_secs(10);
 
 pub(crate) fn install_schema(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
     connection.execute_batch(persistence::SCHEMA)?;
     connection.execute_batch(questions::SCHEMA)?;
     connection.execute_batch(continuity::SCHEMA)?;
     connection.execute_batch(steering::SCHEMA)?;
+    connection.execute_batch(submission::SCHEMA)?;
     Ok(())
 }
 
 /// Owns bounded live processes independently of presentation. Drop cancels and joins every worker.
 ///
 /// The `active` map is recovered after a panic poisoned it: its entries are revalidated on use
-/// (finished workers are removed before capacity checks).
+/// (finished workers are removed before capacity checks). Stopped workers stay in the map until
+/// they finish; [`Workbench::wait_for_agents_to_stop`] and admission remove finished ones.
+///
+/// `in_flight` counts submissions and prompt refinements that are running now, for shutdown
+/// preparation (they replace the interface's own "posting" and "admitting" flags).
 #[derive(Default)]
 pub(crate) struct AgentRuntime {
     active: Mutex<HashMap<String, ActiveRun>>,
+    in_flight: Mutex<InFlight>,
 }
 /// One worker exclusively owns its provider transport; commands are bounded and run-bound.
 struct ActiveRun {
@@ -64,6 +91,55 @@ struct ActiveRun {
     cancellation: Cancellation,
     commands: mpsc::SyncSender<runner::Command>,
     worker: JoinHandle<Result<(), WorkbenchError>>,
+}
+/// Commands that are running now and would be interrupted by closing.
+#[derive(Default)]
+struct InFlight {
+    submissions: HashSet<String>,
+    refinements: usize,
+}
+/// Removes its in-flight entry when the command returns, also by unwinding.
+pub(crate) struct InFlightGuard<'a> {
+    runtime: &'a AgentRuntime,
+    submission: Option<String>,
+}
+impl AgentRuntime {
+    /// Records a running prompt refinement until the guard drops.
+    pub(crate) fn begin_refinement(&self) -> InFlightGuard<'_> {
+        recover_lock(&self.in_flight).refinements += 1;
+        InFlightGuard {
+            runtime: self,
+            submission: None,
+        }
+    }
+    /// Records a running submission until the guard drops.
+    fn begin_submission(&self, submission_id: &str) -> InFlightGuard<'_> {
+        recover_lock(&self.in_flight)
+            .submissions
+            .insert(submission_id.to_owned());
+        InFlightGuard {
+            runtime: self,
+            submission: Some(submission_id.to_owned()),
+        }
+    }
+    /// The running submissions and the number of running refinements.
+    fn in_flight(&self) -> (Vec<String>, usize) {
+        let in_flight = recover_lock(&self.in_flight);
+        let mut submissions: Vec<String> = in_flight.submissions.iter().cloned().collect();
+        submissions.sort();
+        (submissions, in_flight.refinements)
+    }
+}
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        let mut in_flight = recover_lock(&self.runtime.in_flight);
+        match &self.submission {
+            Some(id) => {
+                in_flight.submissions.remove(id);
+            }
+            None => in_flight.refinements = in_flight.refinements.saturating_sub(1),
+        }
+    }
 }
 impl Drop for AgentRuntime {
     /// Cancels every live worker and joins it, also after a panic poisoned the map.
@@ -101,6 +177,62 @@ impl Drop for AgentRuntime {
         }
     }
 }
+
+/// One admission request for a provider turn (Ask, Parallel sessions edit, worker handoff, or a
+/// queued job at dispatch).
+struct CapturedRequest<'a> {
+    pub conversation_id: &'a str,
+    pub run_id: &'a str,
+    pub expected_message_version: i64,
+    pub refinement_proposal_id: Option<&'a str>,
+    pub action: (AgentActionIntent, &'a str),
+    /// The frozen input of a queued job being dispatched; `None` freezes a new admission.
+    pub queued: Option<capture::FrozenInput>,
+    pub run_now_version: Option<i64>,
+}
+
+/// The inputs of a new admission read without the writer: the capture context (repository walk,
+/// templates) and the choice inputs (Settings defaults, cached discovery). Their errors surface
+/// only if the admission needs them, so an identical retry still replays its stored run.
+struct TurnPreparation {
+    context: Result<capture::AdmissionContext, WorkbenchError>,
+    choice: Result<choice::PreparedChoice, WorkbenchError>,
+}
+impl TurnPreparation {
+    fn prepare(
+        core: &crate::CoreState,
+        context: Result<capture::AdmissionContext, WorkbenchError>,
+        explicit: Option<AgentChoice>,
+    ) -> Self {
+        let working_directory = context
+            .as_ref()
+            .ok()
+            .map(|context| context.working_directory().to_owned());
+        let choice = choice::PreparedChoice::prepare(core, explicit, working_directory.as_deref());
+        Self { context, choice }
+    }
+}
+
+/// The outcome of [`Workbench::admit_captured`] inside the caller's transaction.
+enum Admitted {
+    /// The run identity was already admitted with the same request; nothing was written.
+    Existing(Box<AgentRun>),
+    /// A new run was written; start it with [`Workbench::launch`] after the commit.
+    Pending(Box<PendingStart>),
+}
+/// A committed admission whose worker has not started yet.
+struct PendingStart {
+    run: AgentRun,
+    frozen: capture::FrozenInput,
+    lease: ownership::RunLease,
+    editing_worker: bool,
+}
+impl PendingStart {
+    fn run(&self) -> &AgentRun {
+        &self.run
+    }
+}
+
 impl Workbench {
     /// Reads the saved personal selection without discovering or starting a provider process.
     pub fn agent_configuration(&self) -> Result<Option<AgentConfiguration>, WorkbenchError> {
@@ -113,20 +245,17 @@ impl Workbench {
     }
 
     /// [`Self::discover_agent`] with caller-owned cancellation. A cancelled discovery returns
-    /// [`WorkbenchError::Cancelled`] instead of an unavailable setup.
+    /// [`WorkbenchError::Cancelled`] instead of an unavailable setup. Discovery uses the saved
+    /// integration switches (F-03) and its result is cached for later turns.
     pub fn discover_agent_with_cancellation(
         &self,
         cancellation: &Cancellation,
     ) -> Result<AgentSetup, WorkbenchError> {
         cancellation.check()?;
         let _temporary_files = self.temporary_files_lease()?;
-        let (mut configuration, directory) = {
-            let state = self.writer()?;
-            (
-                persistence::configuration(&state.store)?,
-                state.store.directory.join("agent-setup"),
-            )
-        };
+        let mut configuration =
+            persistence::configuration_at(self.core.directory(), || self.core.reads())?;
+        let directory = self.core.directory().join("agent-setup");
         std::fs::create_dir_all(&directory)?;
         let directory = directory.canonicalize()?;
         let executable = policy::configured_executable(
@@ -141,14 +270,24 @@ impl Workbench {
             &executable,
             &directory,
             &directory,
-            cancellation,
+            configuration.as_ref(),
+            &cancellation.into(),
             configuration.as_ref().is_some_and(|c| c.debug_diagnostics),
         );
         if cancellation.is_cancelled() {
             return Err(Cancellation::cancelled());
         }
         let (available, diagnostic, models) = match discovery {
-            Ok(result) => (true, None, result.models),
+            Ok(result) => {
+                if let Some(configuration) = &configuration {
+                    self.core.provider_cache().record_discovery(
+                        configuration,
+                        &directory,
+                        &result.models,
+                    )?;
+                }
+                (true, None, result.models)
+            }
             Err(error) => (false, Some(error.to_string()), Vec::new()),
         };
         Ok(AgentSetup {
@@ -159,27 +298,38 @@ impl Workbench {
             configuration,
         })
     }
-    /// Validates explicit selection against actual discovery before storing it. Active runs keep their capture.
+    /// Validates explicit selection against actual discovery before storing it. Active runs keep
+    /// their capture. This Settings command is the only writer of `settings.toml`; turns never
+    /// write it (A-03).
     pub fn configure_agent(&self, configuration: AgentConfiguration) -> Result<(), WorkbenchError> {
         let _temporary_files = self.temporary_files_lease()?;
-        let directory = { self.writer()?.store.directory.join("agent-setup") };
+        let directory = self.core.directory().join("agent-setup");
         std::fs::create_dir_all(&directory)?;
         let directory = directory.canonicalize()?;
         let discovery = policy::discover(
             Path::new(&configuration.executable_path),
             &directory,
             &directory,
-            &Cancellation::new(),
+            Some(&configuration),
+            &(&Cancellation::new()).into(),
             configuration.debug_diagnostics,
         )?;
         policy::validate_selection(&configuration, &discovery.models)?;
         persistence::save_configuration(&self.writer()?.store, &configuration)?;
+        self.core.provider_cache().record_discovery(
+            &configuration,
+            &directory,
+            &discovery.models,
+        )?;
         Ok(())
     }
     /// Admits an explicit action from a posted human comment and the displayed conversation revision.
     /// Returns Preparing/Pending after freezing its input; owned source capture continues off-lock.
     /// Ordered requests coalesce a waiting session and refresh its authorized context at dispatch.
     /// Other actions freeze their posted versions; an admitted UUID retry retains its original outcome.
+    ///
+    /// The provider choice is the discussion's saved composer model, else the Settings defaults;
+    /// see [`Self::begin_agent_action_with_choice`].
     pub fn begin_agent_action(
         &self,
         conversation_id: &str,
@@ -188,6 +338,31 @@ impl Workbench {
         trigger_message_id: &str,
         intent: AgentActionIntent,
         refinement_proposal_id: Option<&str>,
+    ) -> Result<AgentRun, WorkbenchError> {
+        self.begin_agent_action_with_choice(
+            conversation_id,
+            run_id,
+            expected_message_version,
+            trigger_message_id,
+            intent,
+            refinement_proposal_id,
+            None,
+        )
+    }
+
+    /// [`Self::begin_agent_action`] with an explicit per-turn [`AgentChoice`], resolved and frozen
+    /// in the admission (REQ-054.2; precedence in the `choice` module). A retry of an admitted
+    /// identity returns the stored run and never changes its frozen choice.
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_agent_action_with_choice(
+        &self,
+        conversation_id: &str,
+        run_id: &str,
+        expected_message_version: i64,
+        trigger_message_id: &str,
+        intent: AgentActionIntent,
+        refinement_proposal_id: Option<&str>,
+        choice: Option<AgentChoice>,
     ) -> Result<AgentRun, WorkbenchError> {
         crate::conversations::valid_id(trigger_message_id)?;
         if let Some(id) = refinement_proposal_id {
@@ -221,23 +396,27 @@ impl Workbench {
                 .effective_mode
                 != scheduling::EditingMode::ParallelSessions
         {
-            return self.enqueue_editing_action(
+            return self.enqueue_editing_action_with_choice(
                 conversation_id,
                 run_id,
                 expected_message_version,
                 trigger_message_id,
                 refinement_proposal_id,
                 None,
+                choice,
             );
         }
         self.begin_captured_action(
-            conversation_id,
-            run_id,
-            expected_message_version,
-            refinement_proposal_id,
-            (intent, trigger_message_id),
-            None,
-            None,
+            CapturedRequest {
+                conversation_id,
+                run_id,
+                expected_message_version,
+                refinement_proposal_id,
+                action: (intent, trigger_message_id),
+                queued: None,
+                run_now_version: None,
+            },
+            choice,
         )
     }
 
@@ -249,40 +428,66 @@ impl Workbench {
         Ok(capture::identity(&state, &run)?.action)
     }
 
+    /// Admits one provider turn in its own transaction and starts its worker.
     fn begin_captured_action(
         &self,
-        conversation_id: &str,
-        run_id: &str,
-        expected_message_version: i64,
-        refinement_proposal_id: Option<&str>,
-        action_request: (AgentActionIntent, &str),
-        queued: Option<capture::FrozenInput>,
-        run_now_version: Option<i64>,
+        request: CapturedRequest<'_>,
+        choice: Option<AgentChoice>,
     ) -> Result<AgentRun, WorkbenchError> {
-        crate::conversations::valid_id(run_id)?;
-        // Prepare without the writer: a new capture's repository walk and template files.
-        // Errors surface only if this admission needs them, so identical retries still replay.
-        let admission = if queued.is_none() {
-            capture::AdmissionContext::prepare(&self.core, conversation_id)
-        } else {
-            Err(WorkbenchError::RecoveryRequired(
-                "A queued admission has no fresh capture context.".into(),
-            ))
-        };
+        crate::conversations::valid_id(request.run_id)?;
+        // Prepare without the writer: a new capture's repository walk, templates and choices.
+        let preparation = request.queued.is_none().then(|| {
+            TurnPreparation::prepare(
+                &self.core,
+                capture::AdmissionContext::prepare(&self.core, request.conversation_id),
+                choice,
+            )
+        });
         let state = self.writer()?;
         persistence::recover_published(&state)?;
         let transaction = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
         )?;
-        crate::conversations::deletion::require_live(&transaction, conversation_id)?;
-        if let Some(version) = run_now_version {
-            scheduling::claim_parallel_dispatch(&state, run_id, version)?;
+        match self.admit_captured(&state, &transaction, request, preparation)? {
+            Admitted::Existing(run) => Ok(*run),
+            Admitted::Pending(pending) => {
+                transaction.commit()?;
+                persistence::publish_run(&state, &pending.run.run_id)?;
+                self.launch(state, *pending)
+            }
         }
-        if let Some(run) = persistence::load(&transaction, run_id)?
+    }
+
+    /// Writes one provider admission inside the caller's open `BEGIN IMMEDIATE` transaction on
+    /// `state`'s writer: capacity and discussion fences, the frozen input (with the resolved
+    /// per-turn choice) and the reservation. Commits nothing; the caller commits and then calls
+    /// [`Self::launch`] for [`Admitted::Pending`]. `preparation` is required for a new admission
+    /// and unused for a queued dispatch.
+    fn admit_captured(
+        &self,
+        state: &WriterSection<'_>,
+        transaction: &Connection,
+        request: CapturedRequest<'_>,
+        preparation: Option<TurnPreparation>,
+    ) -> Result<Admitted, WorkbenchError> {
+        let CapturedRequest {
+            conversation_id,
+            run_id,
+            expected_message_version,
+            refinement_proposal_id,
+            action: action_request,
+            queued,
+            run_now_version,
+        } = request;
+        crate::conversations::deletion::require_live(transaction, conversation_id)?;
+        if let Some(version) = run_now_version {
+            scheduling::claim_parallel_dispatch(state, run_id, version)?;
+        }
+        if let Some(run) = persistence::load(transaction, run_id)?
             && run.status != AgentRunStatus::Queued
         {
-            let identity = capture::identity(&state, &run)?;
+            let identity = capture::identity(state, &run)?;
             if (
                 identity.action.intent,
                 identity.action.trigger_message_id.as_str(),
@@ -295,7 +500,7 @@ impl Workbench {
                     "This agent request identity belongs to another captured submission.".into(),
                 ));
             }
-            return Ok(run);
+            return Ok(Admitted::Existing(Box::new(run)));
         }
         let editing_worker: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE id=?1 AND mode='SingleWorker')",
@@ -303,7 +508,7 @@ impl Workbench {
             |r| r.get(0),
         )?;
         let admitted_conversation =
-            crate::conversations::required_conversation(&transaction, conversation_id)?;
+            crate::conversations::required_conversation(transaction, conversation_id)?;
         // A Git checkout that is changing this specification's folder refuses new turns.
         let admitted_path: String = transaction.query_row(
             "SELECT path FROM specifications WHERE id=?1",
@@ -315,7 +520,7 @@ impl Workbench {
             .require_unreserved(std::path::Path::new(&admitted_path))?;
         if action_request.0 == AgentActionIntent::RequestEdit {
             let conversation = &admitted_conversation;
-            scheduling::generation(&state, &conversation.specification_id)?;
+            scheduling::generation(state, &conversation.specification_id)?;
             if queued.is_none() {
                 scheduling::require_editing_admission(
                     &state.store,
@@ -348,40 +553,53 @@ impl Workbench {
                 "This discussion already has an active agent turn.".into(),
             ));
         }
-        let mut active = recover_lock(&self.agents.active);
-        active.retain(|_, run| !run.worker.is_finished());
-        if active.values().any(|run| {
-            run.conversation_id == conversation_id && run.editing_worker == editing_worker
-        }) {
-            return Err(WorkbenchError::Conflict("This discussion already has an active agent turn. Stop or finish it before another Ask.".into()));
+        {
+            // Lock order: writer, then the lifecycle map. Admissions serialize on the writer, and
+            // the reservation written below fences capacity once committed.
+            let mut active = recover_lock(&self.agents.active);
+            active.retain(|_, run| !run.worker.is_finished());
+            if active.values().any(|run| {
+                run.conversation_id == conversation_id && run.editing_worker == editing_worker
+            }) {
+                return Err(WorkbenchError::Conflict("This discussion already has an active agent turn. Stop or finish it before another Ask.".into()));
+            }
+            if active.len() as i64 >= AGENT_CAPACITY {
+                return Err(capacity_reached());
+            }
         }
-        if active.len() as i64 >= AGENT_CAPACITY {
-            return Err(capacity_reached());
-        }
-        let configuration = match &queued {
-            Some(input) => input.configuration.clone(),
-            None => persistence::configuration(&state.store)?.ok_or_else(|| {
-                transport::unavailable("Configure Codex and select a model before Ask.")
-            })?,
-        };
-        let frozen = match queued {
-            Some(mut input) => {
-                scheduling::require_dispatch(&state, run_id)?;
-                input.refresh_queued_session(&state)?;
+        let queued_dispatch = queued.is_some();
+        let frozen = match (queued, preparation) {
+            (Some(mut input), _) => {
+                scheduling::require_dispatch(state, run_id)?;
+                input.refresh_queued_session(state)?;
                 input
             }
-            None => capture::freeze_prepared(
-                &state,
-                conversation_id,
-                expected_message_version,
-                &configuration,
-                refinement_proposal_id,
-                action_request,
-                admission,
-            )?,
+            (None, Some(TurnPreparation { context, choice })) => {
+                let saved = crate::conversations::preferences::for_conversation(
+                    transaction,
+                    conversation_id,
+                )?
+                .model;
+                let configuration = choice?.resolve(saved.as_ref(), None)?;
+                capture::freeze_prepared(
+                    state,
+                    conversation_id,
+                    expected_message_version,
+                    &configuration,
+                    refinement_proposal_id,
+                    action_request,
+                    context,
+                )?
+            }
+            (None, None) => {
+                return Err(WorkbenchError::RecoveryRequired(
+                    "A new agent admission has no prepared context.".into(),
+                ));
+            }
         };
+        let configuration = frozen.configuration.clone();
         let context_id =
-            if let Some(context) = scheduling::worker_context(&state, run_id, &configuration)? {
+            if let Some(context) = scheduling::worker_context(state, run_id, &configuration)? {
                 context
             } else {
                 transaction
@@ -399,12 +617,10 @@ impl Workbench {
                 params![conversation_id, context_id],
             )?;
         }
-        let conversation =
-            crate::conversations::required_conversation(&transaction, conversation_id)?;
-        let mut run = AgentRun {
+        let run = AgentRun {
             run_id: run_id.into(),
             conversation_id: conversation_id.into(),
-            specification_id: conversation.specification_id.clone(),
+            specification_id: admitted_conversation.specification_id.clone(),
             captured_message_version: expected_message_version,
             context_id,
             status: AgentRunStatus::Preparing,
@@ -422,17 +638,43 @@ impl Workbench {
             params![run_id, conversation_id, serde_json::to_string(&run)?],
         )?;
         let input = serde_json::to_string(&frozen)?;
-        transaction.execute(
-            "INSERT OR IGNORE INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3)",
-            params![run_id, input, crate::files::digest(input.as_bytes())],
-        )?;
-        transaction.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,editing_worker) VALUES(?1,?2,?3,?4,?5)",params![run_id,conversation_id,conversation.specification_id,lease.token,editing_worker])?;
-        transaction.commit()?;
-        // The committed reservation now fences capacity and the discussion; the worker thread is
-        // started without the writer or the lifecycle lock (lock order: writer, then active).
-        drop(active);
-        persistence::publish_run(&state, run_id)?;
+        let digest = crate::files::digest(input.as_bytes());
+        if queued_dispatch {
+            // The input refreshed at dispatch (session context, worker selection) is what runs, so
+            // it replaces the queued admission; recovery and receipts read what actually ran.
+            transaction.execute(
+                "INSERT INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3) ON CONFLICT(run_id) DO UPDATE SET input=excluded.input,digest=excluded.digest",
+                params![run_id, input, digest],
+            )?;
+        } else {
+            transaction.execute(
+                "INSERT OR IGNORE INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3)",
+                params![run_id, input, digest],
+            )?;
+        }
+        transaction.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,editing_worker) VALUES(?1,?2,?3,?4,?5)",params![run_id,conversation_id,admitted_conversation.specification_id,lease.token,editing_worker])?;
+        Ok(Admitted::Pending(Box::new(PendingStart {
+            run,
+            frozen,
+            lease,
+            editing_worker,
+        })))
+    }
+
+    /// Starts the worker of a committed admission. Takes the writer section of the commit so the
+    /// caller publishes first; the worker thread starts without the writer or the lifecycle lock.
+    fn launch(
+        &self,
+        state: WriterSection<'_>,
+        pending: PendingStart,
+    ) -> Result<AgentRun, WorkbenchError> {
         drop(state);
+        let PendingStart {
+            mut run,
+            frozen,
+            lease,
+            editing_worker,
+        } = pending;
         let storage_directory = self.core.directory().to_path_buf();
         let cancellation = Cancellation::new();
         let (commands, receiver) = mpsc::sync_channel(4);
@@ -464,15 +706,15 @@ impl Workbench {
                 let state = self.writer()?;
                 persistence::save(&state.store.connection, &run)?;
                 scheduling::settle_mode_transition(&state.store, &run.specification_id)?;
-                persistence::publish_run(&state, run_id)?;
+                persistence::publish_run(&state, &run.run_id)?;
                 return Ok(run);
             }
         };
         recover_lock(&self.agents.active).insert(
-            run_id.into(),
+            run.run_id.clone(),
             ActiveRun {
-                conversation_id: conversation_id.into(),
-                specification_id: conversation.specification_id,
+                conversation_id: run.conversation_id.clone(),
+                specification_id: run.specification_id.clone(),
                 editing_worker,
                 cancellation,
                 commands,
@@ -481,6 +723,18 @@ impl Workbench {
         );
         Ok(run)
     }
+
+    /// Wakes the worker of `run_id` to claim newly committed steering. The `Queued` row is the
+    /// durable request: when the bounded channel is full or the worker has ended, the worker's
+    /// fallback re-check (or its terminal settlement) handles the row, so a failed send loses
+    /// nothing.
+    fn wake_steering(&self, run_id: &str) {
+        if let Some(run) = recover_lock(&self.agents.active).get(run_id) {
+            // See above: the durable row, not this wake-up, carries the request.
+            let _ = run.commands.try_send(runner::Command::Steering);
+        }
+    }
+
     /// Reads optional admission state after any current admission writer finishes. Absence is valid;
     /// storage errors propagate. This does not reserve the UUID against a future submission.
     pub fn find_agent_run(&self, run_id: &str) -> Result<Option<AgentRun>, WorkbenchError> {
@@ -507,8 +761,9 @@ impl Workbench {
             .map(|item| Ok(serde_json::from_str(&item?)?))
             .collect()
     }
-    /// Requests durable cancellation. Locally owned workers are joined; a foreign owner remains
-    /// active in the returned snapshot until it confirms its terminal outcome.
+    /// Requests cancellation: commits the durable stop flag and cancels the local worker's token,
+    /// then returns without waiting (control lane, T4.6). The returned snapshot may still be
+    /// active; the worker records `Stopped` (or the outcome it reached) and publishes `RunChanged`.
     pub fn stop_agent(&self, run_id: &str) -> Result<AgentRun, WorkbenchError> {
         {
             let state = self.writer()?;
@@ -518,14 +773,8 @@ impl Workbench {
                 [run_id],
             )?;
         }
-        let active = recover_lock(&self.agents.active).remove(run_id);
-        if let Some(active) = active {
+        if let Some(active) = recover_lock(&self.agents.active).get(run_id) {
             active.cancellation.cancel();
-            active.worker.join().map_err(|_| {
-                transport::unavailable(
-                    "Provider worker stopped unexpectedly; restart to reconcile its retained run.",
-                )
-            })??;
         }
         self.agent_run(run_id)
     }
@@ -539,10 +788,13 @@ impl Workbench {
         )?)
     }
 
-    /// Requests cancellation across instances and joins local workers. Returns an error while
-    /// a foreign owner is still stopping; success confirms that no durable reservation remains.
+    /// Stops every agent for shutdown, without waiting (control lane, T4.6): signals the queue
+    /// dispatchers to stop, commits the durable stop flag on every reservation, pauses every queue
+    /// that holds unsettled jobs with "Queue paused during shutdown" (paused, not cancelled; it
+    /// stays paused after restart until Resume, SCN-248) and cancels every local worker's token.
+    /// [`Self::wait_for_agents_to_stop`] or [`Self::close`] then joins them with a bound.
     pub fn stop_all_agents(&self) -> Result<(), WorkbenchError> {
-        self.scheduling.stop_and_join()?;
+        self.scheduling.stop();
         {
             let state = self.writer()?;
             persistence::recover_published(&state)?;
@@ -560,31 +812,83 @@ impl Workbench {
                 scheduling::publish_editing(&state, &specification_id)?;
             }
         }
-        let active = recover_lock(&self.agents.active)
-            .drain()
-            .map(|(_, run)| run)
-            .collect::<Vec<_>>();
-        for run in &active {
+        for run in recover_lock(&self.agents.active).values() {
             run.cancellation.cancel();
-        }
-        for run in active {
-            run.worker
-                .join()
-                .map_err(|_| transport::unavailable("Provider worker stopped unexpectedly."))??;
-        }
-        let state = self.writer()?;
-        let remaining: bool = state.store.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM agent_reservations)",
-            [],
-            |row| row.get(0),
-        )?;
-        if remaining {
-            return Err(WorkbenchError::Conflict(
-                "Another workbench instance is still stopping its agent turn.".into(),
-            ));
         }
         Ok(())
     }
+
+    /// Joins stopped queue dispatchers and finished provider workers until none remains and no
+    /// durable reservation is left, or until `timeout` passes. Returns whether everything stopped.
+    /// Never cancels anything itself; call [`Self::stop_all_agents`] (or `stop_agent`) first. Runs
+    /// outside the control lane.
+    pub fn wait_for_agents_to_stop(&self, timeout: Duration) -> Result<bool, WorkbenchError> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let dispatchers_stopped = self.scheduling.join_finished()?;
+            let finished: Vec<ActiveRun> = {
+                let mut active = recover_lock(&self.agents.active);
+                let ids: Vec<String> = active
+                    .iter()
+                    .filter(|(_, run)| run.worker.is_finished())
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                ids.iter().filter_map(|id| active.remove(id)).collect()
+            };
+            for run in finished {
+                // A finished worker recorded its outcome or left its reservation for recovery.
+                if run.worker.join().is_err() {
+                    eprintln!("Peer Spec: a provider worker stopped unexpectedly.");
+                }
+            }
+            let workers_stopped = recover_lock(&self.agents.active).is_empty();
+            if dispatchers_stopped && workers_stopped {
+                let reserved: bool = self.writer()?.store.connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM agent_reservations)",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if !reserved {
+                    return Ok(true);
+                }
+            }
+            if Instant::now() >= deadline {
+                return Ok(false);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Closes this workbench deterministically (T4.6): stops every agent and queue dispatcher,
+    /// joins them within a bound, then releases storage and the data-directory lock even if other
+    /// references to this workbench remain. Pending change waits resolve with
+    /// [`WorkbenchError::Closed`], and every later command fails with it. Call after
+    /// [`Self::prepare_shutdown`] and the user's confirmation. Idempotent.
+    ///
+    /// Fails with [`WorkbenchError::Unavailable`] and keeps storage open while a worker is still
+    /// stopping after the bound, because releasing the lock then could let a still-running writer
+    /// race a new owner; the caller may close again.
+    pub fn close(&self) -> Result<(), WorkbenchError> {
+        if self.core.is_closed() {
+            return Ok(());
+        }
+        let deadline = Instant::now() + CLOSE_WAIT;
+        self.stop_all_agents()?;
+        // A dispatcher that was admitting its head when it was signalled can still start that
+        // turn after the first stop; stop again once every dispatcher has exited.
+        while !self.scheduling.join_finished()? && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.stop_all_agents()?;
+        if !self.wait_for_agents_to_stop(deadline.saturating_duration_since(Instant::now()))? {
+            return Err(WorkbenchError::Unavailable(
+                "Agent turns are still stopping. Local data stays open; try closing again.".into(),
+            ));
+        }
+        self.core.close();
+        Ok(())
+    }
+
     /// Explicitly resets provider continuity while retaining the local discussion and every previous run.
     pub fn reset_agent_context(&self, conversation_id: &str) -> Result<(), WorkbenchError> {
         let state = self.writer()?;
@@ -657,21 +961,14 @@ fn prepare_run(
     commands: mpsc::Receiver<runner::Command>,
 ) -> Result<(), WorkbenchError> {
     let configuration = frozen.configuration.clone();
-    let checkpoint = || {
-        cancellation.check()?;
-        // A committed stop request is visible to readers; the writer is not needed to observe it.
-        let reads = state
-            .reads()
-            .map_err(|_| transport::unavailable("Workbench storage is unavailable."))?;
-        if persistence::cancellation_requested(&reads, &run.run_id)? {
-            cancellation.cancel();
-        }
-        cancellation.check()
-    };
+    // One checkpoint for the capture phase: the token every call, the durable flag at most once
+    // per interval through the read pool.
+    let stop = stop::StopCheckpoint::for_run(state.clone(), &run.run_id, &cancellation);
+    let checkpoint = || stop.check();
     let prepared = (|| {
         capture::discard_pending(&directory, &run.run_id)?;
         let capture = capture::build(&directory, &run.run_id, frozen, &cancellation, &checkpoint)?;
-        checkpoint()?;
+        stop.check_now()?;
         let state = state
             .writer()
             .map_err(|_| transport::unavailable("Workbench storage is unavailable."))?;
@@ -757,3 +1054,7 @@ fn prepare_run(
     drop(lease);
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "agent/turn_tests.rs"]
+mod turn_tests;

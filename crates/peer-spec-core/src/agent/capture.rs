@@ -236,6 +236,14 @@ impl FrozenInput {
     pub(super) fn dispatch_generation(&mut self, generation: i64) {
         self.manifest.editing_generation = generation;
     }
+    /// Freezes a Single worker job's model and effort at dispatch (REQ-054.2): the
+    /// specification's worker override, when set, replaces the choice resolved at admission.
+    pub(super) fn apply_worker_selection(&mut self, options: &super::scheduling::EditingOptions) {
+        if let (Some(model), Some(reasoning)) = (&options.worker_model, &options.worker_reasoning) {
+            self.configuration.model.clone_from(model);
+            self.configuration.reasoning_effort.clone_from(reasoning);
+        }
+    }
     pub(super) fn include_worker_checkpoint(&mut self, checkpoint: Vec<serde_json::Value>) {
         self.manifest.worker_checkpoint = checkpoint;
     }
@@ -437,13 +445,22 @@ impl AdmissionContext {
         core: &crate::CoreState,
         conversation_id: &str,
     ) -> Result<Self, WorkbenchError> {
-        let (specification_id, project) = {
+        let specification_id = {
             let reads = core.reads()?;
-            let specification_id =
-                crate::conversations::required_conversation(&reads, conversation_id)?
-                    .specification_id;
-            let project = RepositoryContext::registered_project(&reads, &specification_id)?;
-            (specification_id, project)
+            crate::conversations::required_conversation(&reads, conversation_id)?.specification_id
+        };
+        Self::prepare_for_specification(core, &specification_id)
+    }
+
+    /// [`Self::prepare`] for a discussion that its submission creates, by specification.
+    pub(super) fn prepare_for_specification(
+        core: &crate::CoreState,
+        specification_id: &str,
+    ) -> Result<Self, WorkbenchError> {
+        let specification_id = specification_id.to_owned();
+        let project = {
+            let reads = core.reads()?;
+            RepositoryContext::registered_project(&reads, &specification_id)?
         };
         let path = crate::specification(&core.catalog(), &specification_id)?.path;
         Ok(Self {
@@ -453,6 +470,11 @@ impl AdmissionContext {
             path,
             project,
         })
+    }
+
+    /// The provider working directory of the prepared repository context.
+    pub(super) fn working_directory(&self) -> &Path {
+        &self.repository.working_directory
     }
 
     /// Requires that the specification and its project locator did not change since preparation.

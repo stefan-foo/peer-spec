@@ -1,6 +1,13 @@
 //! One worker owns one provider turn, matches every event to it and commits attributed terminal output.
+//!
+//! The worker observes stops through one [`StopCheckpoint`] for the whole run: every setup phase
+//! (discovery, prompt protocol, runtime proof, process start, integration settings, thread
+//! start or resume, compaction) and the turn loop check it (REQ-054.3).
 use super::{
     capture::Capture,
+    opening::{self, SessionTarget},
+    provider_cache::ProtocolContract,
+    stop::StopCheckpoint,
     transport::{Transport, unavailable},
     *,
 };
@@ -8,7 +15,6 @@ use crate::{CoreState, WorkbenchError};
 #[cfg(test)]
 use rusqlite::params;
 use serde_json::{Value, json};
-use std::path::Path;
 use std::sync::{Arc, mpsc};
 #[cfg(test)]
 use std::time::{Duration, Instant};
@@ -19,10 +25,14 @@ use session::drive_turn;
 
 /// Control commands are delivered only to their owning worker; cancellation has a separate signal.
 pub(super) enum Command {
+    /// An admitted answer to a live question, identified by its durable admission.
     Answers {
         request_id: String,
         admission_id: String,
     },
+    /// A steering request was committed as `Queued`; claim it now instead of at the fallback
+    /// re-check. The durable row stays the source of truth (recovery, receipts).
+    Steering,
 }
 pub(super) fn execute(
     state: Arc<CoreState>,
@@ -32,20 +42,14 @@ pub(super) fn execute(
     cancellation: Cancellation,
     commands: mpsc::Receiver<Command>,
 ) -> Result<(), WorkbenchError> {
-    let outcome = turn(
-        &state,
-        &mut run,
-        &configuration,
-        &capture,
-        &cancellation,
-        &commands,
-    );
+    let stop = StopCheckpoint::for_run(state.clone(), &run.run_id, &cancellation);
+    let outcome = turn(&state, &mut run, &configuration, &capture, &stop, &commands);
     run.question_request = None;
     let outcome = outcome
         .and_then(|output| finish(&state, &run, &output))
         .and_then(|_| super::reconciliation::execute(&state, &run, &cancellation));
     if let Err(error) = outcome {
-        let cancellation_error = check_cancelled(&state, &run, &cancellation).err();
+        let cancellation_error = stop.check_now().err();
         run.status = if cancellation.check().is_err() {
             AgentRunStatus::Stopped
         } else {
@@ -85,7 +89,7 @@ fn turn(
     run: &mut AgentRun,
     configuration: &AgentConfiguration,
     capture: &Capture,
-    cancellation: &Cancellation,
+    stop: &StopCheckpoint,
     commands: &mpsc::Receiver<Command>,
 ) -> Result<output::CompletedOutput, WorkbenchError> {
     if configuration.debug_diagnostics {
@@ -117,81 +121,50 @@ fn turn(
         )?;
         context_file.flush()?;
     }
-    check_cancelled(state, run, cancellation)?;
-    let discovery = policy::discover(
-        Path::new(&configuration.executable_path),
-        &capture.repository.working_directory,
-        &capture.scratch,
-        cancellation,
-        configuration.debug_diagnostics,
+    stop.check()?;
+    let opened = opening::open(
+        state.provider_cache(),
+        &SessionTarget {
+            configuration,
+            working_directory: &capture.repository.working_directory,
+            repository_root: &capture.repository.root,
+            capture: &capture.directory,
+            scratch: &capture.scratch,
+            contract: if capture.skill_inputs.is_empty() {
+                ProtocolContract::Context
+            } else {
+                ProtocolContract::Skills
+            },
+        },
+        stop,
     )?;
-    check_cancelled(state, run, cancellation)?;
-    policy::validate_selection(configuration, &discovery.models)?;
-    let verify_protocol = if capture.skill_inputs.is_empty() {
-        super::prompt_protocol::verify
-    } else {
-        super::prompt_protocol::verify_skills
-    };
-    verify_protocol(
-        Path::new(&configuration.executable_path),
-        &capture.scratch,
-        cancellation,
-    )?;
-    policy::verify_runtime(
-        Path::new(&configuration.executable_path),
-        &capture.scratch,
-        configuration,
-        cancellation,
-    )?;
-    let overrides = policy::run_overrides(
-        discovery.overrides,
-        &capture.directory,
-        &capture.repository.root,
-        &capture.scratch,
-        configuration,
-    )?;
-    let mut transport = Transport::spawn(
-        Path::new(&configuration.executable_path),
-        &capture.repository.working_directory,
-        &capture.scratch,
-        &overrides,
-        cancellation,
-        configuration.debug_diagnostics,
-    )?;
-
+    let mut transport = opened.transport;
     capture.repository.verify()?;
-    check_cancelled(state, run, cancellation)?;
+    stop.check()?;
     let response = open_thread(
         state,
         run,
         configuration,
         capture,
-        &overrides,
+        &opened.overrides,
+        &opened.integration_settings,
         &mut transport,
-        cancellation,
     )?;
     let thread_id = response["thread"]["id"]
         .as_str()
         .ok_or_else(continuity::refused)?
         .to_owned();
-    context::maintain(
-        state,
-        run,
-        capture,
-        &thread_id,
-        &mut transport,
-        cancellation,
-    )?;
+    context::maintain(state, run, capture, &thread_id, &mut transport, stop)?;
     run.effective_model = response["model"].as_str().map(str::to_owned);
     run.effective_reasoning_effort = response["reasoningEffort"].as_str().map(str::to_owned);
-    check_cancelled(state, run, cancellation)?;
+    stop.check()?;
     if !capture.skill_inputs.is_empty() {
         skills::validate_mentions(
             &capture.skill_selection_source,
             configuration,
             &capture.repository,
             &capture.scratch,
-            cancellation,
+            stop.cancellation(),
         )?;
     }
     let prompt = capture.turn_prompt()?;
@@ -211,26 +184,29 @@ fn turn(
             "clientUserMessageId":run.run_id,"outputSchema":if capture.is_reconciliation()?{output::reconciliation_schema()}else{output::schema()}}),
     )?;
     drive_turn(
-        state,
-        run,
-        capture,
-        cancellation,
-        commands,
-        transport,
-        thread_id,
-        start_id,
+        state, run, capture, stop, commands, transport, thread_id, start_id,
     )
 }
 
 /// Establishes continuity before any user turn; never substitutes start for a rejected resume.
+///
+/// The continuity fence set before `thread/start` or `thread/resume` is cleared whenever that
+/// request fails before a response was processed: an explicit rejection, a stop, a timeout or a
+/// disconnect (C-09, SCN-170). No user message was submitted, so the next turn may resume the
+/// bound thread (or start one) again. A response that arrived but fails verification keeps the
+/// fence, because the provider may then hold an unverified thread. Only an unacknowledged
+/// `turn/start` (in the turn loop) and an uncertain compaction keep their fences.
+///
+/// `integration_settings` are the redacted settings read on `transport`; their digest is recorded
+/// in the requested boundary for audit and is not compared on resume.
 fn open_thread(
     state: &Arc<CoreState>,
     run: &AgentRun,
     configuration: &AgentConfiguration,
     capture: &Capture,
     overrides: &[(String, String)],
+    integration_settings: &Value,
     transport: &mut Transport,
-    cancellation: &Cancellation,
 ) -> Result<Value, WorkbenchError> {
     let continuation = {
         let state = state
@@ -239,9 +215,9 @@ fn open_thread(
         continuity::load(&state.store.connection, run)?
     };
     let mut requested = continuity::requested(configuration, capture, overrides)?;
-    let settings = policy::verify_integrations(transport, &capture.repository.working_directory)?;
-    requested["effectiveSettingsDigest"] =
-        json!(crate::files::digest(&serde_json::to_vec(&settings)?));
+    requested["effectiveSettingsDigest"] = json!(crate::files::digest(&serde_json::to_vec(
+        integration_settings
+    )?));
     if let Some(boundary) = &continuation.boundary {
         boundary
             .verify_requested(&requested)
@@ -278,17 +254,13 @@ fn open_thread(
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         continuity::pending(&state.store.connection, run)?;
     }
-    let response = match transport.request_checked(method, params, &|| {
-        check_cancelled(state, run, cancellation)
-    }) {
+    let response = match transport.request(method, params) {
         Ok(response) => response,
         Err(error) => {
-            if transport.last_request_rejected() {
-                let guard = state
-                    .writer()
-                    .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-                continuity::clear_pending(&guard.store.connection, run)?;
-            }
+            let guard = state
+                .writer()
+                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            continuity::clear_pending(&guard.store.connection, run)?;
             return Err(error);
         }
     };
@@ -333,23 +305,6 @@ fn open_thread(
     Ok(response)
 }
 
-/// Durable remote cancellation is observed between bounded transport/preparation operations.
-fn check_cancelled(
-    state: &Arc<CoreState>,
-    run: &AgentRun,
-    cancellation: &Cancellation,
-) -> Result<(), WorkbenchError> {
-    cancellation.check()?;
-    // A committed stop request is visible through the read pool; polling never takes the writer.
-    let reads = state
-        .reads()
-        .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-    if persistence::cancellation_requested(&reads, &run.run_id)? {
-        cancellation.cancel();
-    }
-    cancellation.check()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -366,14 +321,15 @@ mod tests {
         let database = fixture.database();
         database.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES(?1,?2,?3,?4)", params![run.run_id,run.conversation_id,run.specification_id,uuid::Uuid::new_v4().to_string()]).unwrap();
         let cancellation = Cancellation::new();
-        check_cancelled(&app.core, &run, &cancellation).unwrap();
+        let stop = StopCheckpoint::for_run(app.core.clone(), &run.run_id, &cancellation);
+        stop.check().unwrap();
         database
             .execute(
                 "UPDATE agent_reservations SET cancel_requested=1 WHERE run_id=?1",
                 [&run.run_id],
             )
             .unwrap();
-        assert!(check_cancelled(&app.core, &run, &cancellation).is_err());
+        assert!(stop.check_now().is_err());
         assert!(cancellation.check().is_err());
         let result = serde_json::from_value::<output::CompletedOutput>(
             json!({"answer":"Late synthetic answer", "proposal":null}),
@@ -408,6 +364,29 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+
+    /// The durable flag is read at most once per interval in the turn loop, but every stop is
+    /// observed within one second.
+    #[test]
+    fn durable_stop_reads_are_throttled_and_observed_within_one_second() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let database = fixture.database();
+        database.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES(?1,?2,?3,'owner')", params![fixture.run_id,fixture.conversation_id,fixture.specification_id]).unwrap();
+        let stop = StopCheckpoint::for_run(app.core.clone(), &fixture.run_id, &Cancellation::new());
+        stop.check().unwrap();
+        database
+            .execute("UPDATE agent_reservations SET cancel_requested=1", [])
+            .unwrap();
+        let requested = Instant::now();
+        // Within the interval the committed flag is not read yet.
+        assert!(stop.check().is_ok());
+        while stop.check().is_ok() {
+            assert!(requested.elapsed() <= Duration::from_secs(1));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(requested.elapsed() <= Duration::from_secs(1));
     }
 }
 

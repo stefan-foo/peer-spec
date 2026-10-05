@@ -8,9 +8,9 @@
 //! | Lane | Threads, queue | Requests |
 //! |---|---|---|
 //! | [`Lane::Interactive`] | 4, 64 | Reads: catalog, documents, assets, document revisions, selections, discussions, drafts and messages, proposals and their previews and diffs, agent runs, questions and steering, editing activity and revisions, settings, references, creation previews |
-//! | [`Lane::Mutation`] | 2, 32 | Drafts, posts, corrections, resolutions, renames, settings saves, proposal decisions, editing-queue commands, agent admission (`begin_agent_action`, steering, answers), specification registration and creation, project removal |
-//! | [`Lane::External`] | 2, 16 | Git (snapshot, preview, fetch, switch, worktree open, add and delete), scans (add or refresh a project, set roots, standalone refresh), location completion, storage usage and cleanup, provider discovery and configuration, skill discovery and validation, prompt refinement, opening a data directory |
-//! | [`Lane::Control`] | 1, never full | `stop_agent`, `stop_all_agents`, operation cancellation, `cancel_queued_edit`, shutdown preparation |
+//! | [`Lane::Mutation`] | 2, 32 | Drafts, posts, corrections, resolutions, renames, settings saves, proposal decisions, editing-queue commands, agent admission (`submit_and_act`, `begin_agent_action`, steering, answers), specification registration and creation, project removal |
+//! | [`Lane::External`] | 2, 16 | Git (snapshot, preview, fetch, switch, worktree open, add and delete), scans (add or refresh a project, set roots, standalone refresh), location completion, storage usage and cleanup, provider discovery and configuration, skill discovery and validation, prompt refinement, opening and closing a data directory (`close` joins stopped workers) |
+//! | [`Lane::Control`] | 1, never full | `stop_agent`, `stop_all_agents` (both signal and return), operation cancellation, `cancel_queued_edit`, shutdown preparation (`prepare_shutdown`) |
 //!
 //! Admission: a bounded lane whose queue is full makes the caller wait asynchronously, with its
 //! waker registered on the lane, until a queued job starts or the admission bound (2 s) passes.
