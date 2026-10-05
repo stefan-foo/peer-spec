@@ -115,12 +115,16 @@ impl From<core::DiscussionPage> for DiscussionPage {
 
 /// A conversation with the message a person may still correct and its personal runs: the newest in
 /// progress and the newest of any status. A Single worker's runs are never either.
+///
+/// `newer_containment_policy` is present when the discussion's agent context runs under an older
+/// containment policy than a new context would (D20); starting a new agent context applies it.
 #[derive(uniffi::Record)]
 pub struct ConversationSnapshot {
     pub conversation: Conversation,
     pub editable_message_id: Option<String>,
     pub active_run_id: Option<String>,
     pub latest_run_id: Option<String>,
+    pub newer_containment_policy: Option<crate::agent::ContainmentPolicyNotice>,
 }
 impl From<core::ConversationSnapshot> for ConversationSnapshot {
     fn from(value: core::ConversationSnapshot) -> Self {
@@ -129,6 +133,7 @@ impl From<core::ConversationSnapshot> for ConversationSnapshot {
             editable_message_id: value.editable_message_id,
             active_run_id: value.active_run_id,
             latest_run_id: value.latest_run_id,
+            newer_containment_policy: value.newer_containment_policy.map(Into::into),
         }
     }
 }

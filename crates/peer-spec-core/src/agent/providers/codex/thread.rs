@@ -1,5 +1,6 @@
-//! A Codex turn: the provider context file, session opening, `thread/start` or `thread/resume`
-//! with its continuity boundary, compaction and `turn/start`, then the turn loop (`session`).
+//! A Codex turn: the context's containment policy, the provider context file, session opening and
+//! the run's containment record, `thread/start` or `thread/resume` with its continuity boundary,
+//! compaction and `turn/start`, then the turn loop (`session`).
 use super::{
     boundary::{self, Boundary},
     compaction,
@@ -9,12 +10,14 @@ use super::{
     session::drive_turn,
     transport::Transport,
 };
+use crate::agent::policy::{ContainmentPolicy, RunContainment};
 use crate::agent::{capture::Capture, runner::Command, stop::StopCheckpoint, unavailable, *};
 use crate::{CoreState, WorkbenchError};
 use serde_json::{Value, json};
 use std::sync::{Arc, mpsc};
 
-/// Runs one admitted Codex turn of `run` to its completed output.
+/// Runs one admitted Codex turn of `run` to its completed output, under the containment policy
+/// version its context recorded (a new context: the current version; D20).
 pub(in crate::agent) fn turn(
     state: &Arc<CoreState>,
     run: &mut AgentRun,
@@ -23,6 +26,13 @@ pub(in crate::agent) fn turn(
     stop: &StopCheckpoint,
     commands: &mpsc::Receiver<Command>,
 ) -> Result<output::CompletedOutput, WorkbenchError> {
+    let policy = {
+        let guard = state
+            .writer()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let version = continuity::policy_version(&guard.store.connection, &run.context_id)?;
+        ContainmentPolicy::for_version(version, state.directory())?
+    };
     if configuration.debug_diagnostics {
         // Keep the exact app-supplied input separate from transport metadata. This contains
         // references to the retained capture, not credentials or provider-generated context.
@@ -44,7 +54,7 @@ pub(in crate::agent) fn turn(
                 "context_id":run.context_id, "configuration":configuration,
                 "repository":capture.repository, "capture_directory":capture.directory,
                 "capture_digest":capture.digest, "scratch":capture.scratch,
-                "developer_instructions":continuity::INSTRUCTIONS, "prepared_prompt":capture.prompt,
+                "developer_instructions":continuity::instructions(&policy), "prepared_prompt":capture.prompt,
                 "submission_evidence":"The matching transport request_sent event for turn/start records submission."
             }),
         )?;
@@ -64,9 +74,20 @@ pub(in crate::agent) fn turn(
             } else {
                 ProtocolContract::Skills
             },
+            policy: &policy,
         },
         stop,
     )?;
+    {
+        let guard = state
+            .writer()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        persistence::record_containment(
+            &guard.store.connection,
+            &run.run_id,
+            &RunContainment::new(&policy, opened.integrations.clone()),
+        )?;
+    }
     let mut transport = opened.transport;
     capture.repository.verify()?;
     stop.check()?;
@@ -77,6 +98,7 @@ pub(in crate::agent) fn turn(
         capture,
         &opened.overrides,
         &opened.integration_settings,
+        &policy,
         &mut transport,
     )?;
     let thread_id = response["thread"]["id"]
@@ -127,7 +149,9 @@ pub(in crate::agent) fn turn(
 /// `turn/start` (in the turn loop) and an uncertain compaction keep their fences.
 ///
 /// `integration_settings` are the redacted settings read on `transport`; their digest is recorded
-/// in the requested boundary for audit and is not compared on resume.
+/// in the requested boundary for audit and is not compared on resume. `policy` is the context's
+/// containment policy, whose instructions and overrides the boundary holds.
+#[allow(clippy::too_many_arguments)]
 fn open_thread(
     state: &Arc<CoreState>,
     run: &AgentRun,
@@ -135,6 +159,7 @@ fn open_thread(
     capture: &Capture,
     overrides: &[(String, String)],
     integration_settings: &Value,
+    policy: &ContainmentPolicy,
     transport: &mut Transport,
 ) -> Result<Value, WorkbenchError> {
     let continuation = {
@@ -143,7 +168,7 @@ fn open_thread(
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         continuity::load(&state.store.connection, run)?
     };
-    let mut requested = boundary::requested(configuration, capture, overrides)?;
+    let mut requested = boundary::requested(configuration, capture, overrides, policy)?;
     requested["effectiveSettingsDigest"] = json!(crate::files::digest(&serde_json::to_vec(
         integration_settings
     )?));
@@ -164,9 +189,10 @@ fn open_thread(
         &capture.repository.root,
         &capture.directory,
         configuration,
+        policy,
     )?;
     let mut params = json!({"cwd":capture.repository.working_directory,"model":configuration.model.model_id,
-        "approvalPolicy":"never","permissions":"peer-ask","developerInstructions":continuity::INSTRUCTIONS,
+        "approvalPolicy":"never","permissions":"peer-ask","developerInstructions":continuity::instructions(policy),
         "runtimeWorkspaceRoots":runtime_workspace_roots});
     let method = if let Some(id) = &continuation.thread_id {
         params["threadId"] = json!(id);
@@ -193,7 +219,7 @@ fn open_thread(
             return Err(error);
         }
     };
-    let boundary = Boundary::from_response(requested, &response, configuration, capture)
+    let boundary = Boundary::from_response(requested, &response, configuration, capture, policy)
         .map_err(|_| continuity::refused())?;
     capture
         .repository

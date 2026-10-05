@@ -465,6 +465,18 @@ impl Workbench {
                 .map(Into::into),
         )
     }
+    /// What contained the run's provider session; `None` before it opened (see the core).
+    pub async fn agent_run_containment(
+        &self,
+        run_id: String,
+    ) -> Result<Option<RunContainment>, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(run(Lane::Interactive, move |_| {
+            inner.agent_run_containment(&run_id)
+        })
+        .await?
+        .map(Into::into))
+    }
     pub async fn agent_run(&self, run_id: String) -> Result<AgentRun, WorkbenchError> {
         let inner = self.inner.clone();
         Ok(run(Lane::Interactive, move |_| inner.agent_run(&run_id))
@@ -635,5 +647,163 @@ impl Workbench {
         .into_iter()
         .map(Into::into)
         .collect())
+    }
+}
+
+/// The containment policy version of an existing agent context and the newer version a new
+/// context would get (D20).
+#[derive(uniffi::Record)]
+pub struct ContainmentPolicyNotice {
+    pub context_version: i64,
+    pub current_version: i64,
+}
+impl From<core::ContainmentPolicyNotice> for ContainmentPolicyNotice {
+    fn from(value: core::ContainmentPolicyNotice) -> Self {
+        Self {
+            context_version: value.context_version,
+            current_version: value.current_version,
+        }
+    }
+}
+
+/// A property of the containment policy for agent commands.
+#[derive(uniffi::Enum)]
+pub enum ContainmentProperty {
+    DeniedReads,
+    ScratchOnlyWrites,
+    NoNetwork,
+    EnvironmentAllowlist,
+}
+impl From<core::ContainmentProperty> for ContainmentProperty {
+    fn from(value: core::ContainmentProperty) -> Self {
+        match value {
+            core::ContainmentProperty::DeniedReads => Self::DeniedReads,
+            core::ContainmentProperty::ScratchOnlyWrites => Self::ScratchOnlyWrites,
+            core::ContainmentProperty::NoNetwork => Self::NoNetwork,
+            core::ContainmentProperty::EnvironmentAllowlist => Self::EnvironmentAllowlist,
+        }
+    }
+}
+
+/// What enforces a property or an integration.
+#[derive(uniffi::Enum)]
+pub enum Enforcement {
+    OsEnforced,
+    ProviderEnforced,
+    Partial,
+    Unverified,
+    NotSandboxed,
+}
+impl From<core::Enforcement> for Enforcement {
+    fn from(value: core::Enforcement) -> Self {
+        match value {
+            core::Enforcement::OsEnforced => Self::OsEnforced,
+            core::Enforcement::ProviderEnforced => Self::ProviderEnforced,
+            core::Enforcement::Partial => Self::Partial,
+            core::Enforcement::Unverified => Self::Unverified,
+            core::Enforcement::NotSandboxed => Self::NotSandboxed,
+        }
+    }
+}
+
+/// The documented gap of a partial property.
+#[derive(uniffi::Enum)]
+pub enum ResidualRisk {
+    LoopbackReachable,
+}
+impl From<core::ResidualRisk> for ResidualRisk {
+    fn from(value: core::ResidualRisk) -> Self {
+        match value {
+            core::ResidualRisk::LoopbackReachable => Self::LoopbackReachable,
+        }
+    }
+}
+
+/// One property and its label for a run.
+#[derive(uniffi::Record)]
+pub struct PropertyRecord {
+    pub property: ContainmentProperty,
+    pub enforcement: Enforcement,
+    pub residual_risk: Option<ResidualRisk>,
+}
+impl From<core::PropertyRecord> for PropertyRecord {
+    fn from(value: core::PropertyRecord) -> Self {
+        Self {
+            property: value.property.into(),
+            enforcement: value.enforcement.into(),
+            residual_risk: value.residual_risk.map(Into::into),
+        }
+    }
+}
+
+/// An integration that runs outside the command sandbox.
+#[derive(uniffi::Enum)]
+pub enum Integration {
+    McpServers,
+    Plugins,
+    Apps,
+    WebSearch,
+    ImageGeneration,
+}
+impl From<core::Integration> for Integration {
+    fn from(value: core::Integration) -> Self {
+        match value {
+            core::Integration::McpServers => Self::McpServers,
+            core::Integration::Plugins => Self::Plugins,
+            core::Integration::Apps => Self::Apps,
+            core::Integration::WebSearch => Self::WebSearch,
+            core::Integration::ImageGeneration => Self::ImageGeneration,
+        }
+    }
+}
+
+/// An integration's effective state as the provider reported it.
+#[derive(uniffi::Enum)]
+pub enum IntegrationState {
+    Enabled,
+    Disabled,
+    NotReported,
+}
+impl From<core::IntegrationState> for IntegrationState {
+    fn from(value: core::IntegrationState) -> Self {
+        match value {
+            core::IntegrationState::Enabled => Self::Enabled,
+            core::IntegrationState::Disabled => Self::Disabled,
+            core::IntegrationState::NotReported => Self::NotReported,
+        }
+    }
+}
+
+/// One integration of a run and its label.
+#[derive(uniffi::Record)]
+pub struct IntegrationRecord {
+    pub integration: Integration,
+    pub state: IntegrationState,
+    pub enforcement: Enforcement,
+}
+impl From<core::IntegrationRecord> for IntegrationRecord {
+    fn from(value: core::IntegrationRecord) -> Self {
+        Self {
+            integration: value.integration.into(),
+            state: value.state.into(),
+            enforcement: value.enforcement.into(),
+        }
+    }
+}
+
+/// What contained one run's provider session (D19, REQ-053.3).
+#[derive(uniffi::Record)]
+pub struct RunContainment {
+    pub policy_version: i64,
+    pub properties: Vec<PropertyRecord>,
+    pub integrations: Vec<IntegrationRecord>,
+}
+impl From<core::RunContainment> for RunContainment {
+    fn from(value: core::RunContainment) -> Self {
+        Self {
+            policy_version: value.policy_version,
+            properties: value.properties.into_iter().map(Into::into).collect(),
+            integrations: value.integrations.into_iter().map(Into::into).collect(),
+        }
     }
 }

@@ -161,7 +161,7 @@ fn discovery_runs_once_for_consecutive_turns_with_the_turn_integration_switches(
     assert_eq!(fixture.calls("request model/list").len(), 3);
 }
 
-#[cfg_attr(not(unix), ignore = "provider profile is macOS-only (T1.23)")]
+#[cfg_attr(not(unix), ignore = "the fake cannot write the Windows probe's files")]
 #[test]
 fn compatibility_checks_run_once_while_executable_and_configuration_are_unchanged() {
     let fixture = Fixture::new();
@@ -178,7 +178,12 @@ fn compatibility_checks_run_once_while_executable_and_configuration_are_unchange
             )
             .unwrap();
         cache
-            .runtime(&configuration, &fixture.scratch(), &stop)
+            .runtime(
+                &configuration,
+                &crate::agent::policy::ContainmentPolicy::Initial,
+                &fixture.scratch(),
+                &stop,
+            )
             .unwrap();
     }
     assert_eq!(

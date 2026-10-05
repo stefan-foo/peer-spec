@@ -137,6 +137,7 @@ impl Workbench {
             ProviderKind::Codex => providers::codex::refinement::execute(
                 self.core.provider_cache(),
                 &configuration,
+                &super::policy::ContainmentPolicy::current(self.core.directory())?,
                 &repository,
                 &crate::platform::canonicalize(&directory)?,
                 &settings.instructions,

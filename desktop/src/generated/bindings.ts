@@ -201,6 +201,17 @@ export type ChosenFolder = {
 	name: string | null,
 };
 
+/**
+ *  Shown on an existing agent context that runs under an older policy version than new contexts
+ *  get (D20, SCN-258). Starting a new agent context applies the current version.
+ */
+export type ContainmentPolicyNotice = {
+	/**  The version the context recorded and keeps resuming under. */
+	context_version: number,
+	/**  The version a new context records. */
+	current_version: number,
+};
+
 /**  Stable conversation identity and independent message/resolution concurrency tokens. */
 export type Conversation = {
 	scope: DiscussionScope,
@@ -228,6 +239,11 @@ export type ConversationSnapshot = {
 	active_run_id: string | null,
 	/**  The conversation's newest personal run of any status, with the same filtering. */
 	latest_run_id: string | null,
+	/**
+	 *  Present when the discussion's agent context runs under an older containment policy than
+	 *  a new context would (D20, SCN-258); starting a new agent context applies the newer one.
+	 */
+	newer_containment_policy: ContainmentPolicyNotice | null,
 };
 
 /**  A creation preview names every new directory before the explicit create command. */
