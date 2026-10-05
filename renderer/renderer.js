@@ -175,15 +175,33 @@
   // Mermaid scopes the rules it generates to the diagram's SVG id. Any other rule in a diagram `<style>`
   // element (an unscoped selector, `@import`, `@font-face`, `@media` or another at-rule) could restyle the
   // document, so only id-scoped style rules are kept, and the element is removed when the SVG has no id
-  // (S-05). `@keyframes` stay: they style nothing unless a kept, scoped rule names them.
+  // (S-05). `@keyframes` stay: they style nothing unless a kept, scoped rule names them. A sibling combinator
+  // (`+`, `~`) applied to the compound that names the SVG would select document content beside it, so it is
+  // not kept either; after a descendant or child combinator every match lies inside the SVG.
   function scopeDiagramStyles(svg) {
     const styles = svg.querySelectorAll("style");
     if (styles.length === 0) return;
     const scope = svg.id ? "#" + CSS.escape(svg.id) : null;
     const scoped = selector => {
       const part = selector.trim();
-      return scope !== null && part.startsWith(scope)
-        && (part.length === scope.length || /^[\s>+~.:[]/.test(part.slice(scope.length)));
+      if (scope === null || !part.startsWith(scope)) return false;
+      if (part.length > scope.length && !/^[\s>+~.:[]/.test(part.slice(scope.length))) return false;
+      // The end of the compound that starts with the SVG's id: the first combinator outside brackets and strings.
+      let depth = 0;
+      let index = scope.length;
+      for (; index < part.length; index++) {
+        const character = part[index];
+        if (character === "\\") index++;
+        else if (character === "\"" || character === "'") {
+          for (index++; index < part.length && part[index] !== character; index++) {
+            if (part[index] === "\\") index++;
+          }
+        } else if (character === "[" || character === "(") depth++;
+        else if (character === "]" || character === ")") depth--;
+        else if (depth === 0 && /[\s>+~]/.test(character)) break;
+      }
+      const combinator = part.slice(index).trimStart().charAt(0);
+      return combinator !== "+" && combinator !== "~";
     };
     styles.forEach(style => {
       if (scope === null) {
