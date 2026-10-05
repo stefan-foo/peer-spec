@@ -4,7 +4,7 @@ use super::{
     AgentActionIntent, AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus, capture,
     continuity, ownership, persistence,
 };
-use crate::{Cancellation, State, Workbench, WorkbenchError, storage::Store};
+use crate::{Cancellation, Workbench, WorkbenchError, WriterSection, storage::Store};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

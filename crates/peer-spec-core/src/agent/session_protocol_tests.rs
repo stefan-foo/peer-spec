@@ -39,7 +39,7 @@ fn streamed_answer_case(stop: bool) {
         debug_diagnostics: false,
     };
     let capture = {
-        let guard = app.state().unwrap();
+        let guard = app.writer().unwrap();
         capture::prepare(
             &guard,
             &run.conversation_id,
@@ -100,7 +100,7 @@ for line in sys.stdin:
     )
     .unwrap();
     {
-        let guard = app.state().unwrap();
+        let guard = app.writer().unwrap();
         continuity::pending(&guard.store.connection, &run).unwrap();
     }
     let rpc = transport
@@ -108,7 +108,7 @@ for line in sys.stdin:
         .unwrap();
     let initial_messages = app.list_messages(&run.conversation_id, 0).unwrap().len();
     let (_sender, receiver) = mpsc::sync_channel(1);
-    let state = app.state.clone();
+    let state = app.core.clone();
     let worker_state = state.clone();
     let cancel = cancellation.clone();
     let worker = std::thread::spawn(move || {
@@ -210,7 +210,7 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
         debug_diagnostics: false,
     };
     let capture = {
-        let guard = app.state().unwrap();
+        let guard = app.writer().unwrap();
         capture::prepare(
             &guard,
             &run.conversation_id,
@@ -284,7 +284,7 @@ for line in sys.stdin:
     )
     .unwrap();
     {
-        let guard = app.state().unwrap();
+        let guard = app.writer().unwrap();
         continuity::pending(&guard.store.connection, &run).unwrap();
     }
     let rpc = transport
@@ -294,7 +294,7 @@ for line in sys.stdin:
         )
         .unwrap();
     let (sender, receiver) = mpsc::sync_channel(4);
-    let state = app.state.clone();
+    let state = app.core.clone();
     let cancel = cancellation.clone();
     let worker_run = run.clone();
     let worker = std::thread::spawn(move || {
@@ -310,7 +310,7 @@ for line in sys.stdin:
             rpc,
         );
         if outcome.is_ok() {
-            let guard = state.lock().unwrap();
+            let guard = state.writer().unwrap();
             let saved = persistence::load(&guard.store.connection, &run.run_id)
                 .unwrap()
                 .unwrap();

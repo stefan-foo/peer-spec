@@ -3,7 +3,7 @@
 //! proposal authority. Human messages never enter this parser.
 mod preview;
 use super::{AgentRun, AgentRunStatus, persistence, transport::unavailable};
-use crate::{State, WorkbenchError, files, review::ProposedEdit};
+use crate::{CoreState, WorkbenchError, files, review::ProposedEdit};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -307,196 +307,218 @@ struct PriorProposal {
     proposal_id: String,
 }
 
-/// Caller holds the workbench mutex. Answer/evidence publication shares one transaction. Captured
-/// automatic approval then uses the checked source journal; exact replays never reapply source.
+/// Prepares a result's proposal without the writer: verifies the captured context, materializes
+/// compact or staged edits from the run's files and installs the proposal objects.
+fn prepare_proposal(
+    core: &CoreState,
+    run: &AgentRun,
+    proposal: &Suggestion,
+) -> Result<crate::review::PreparedProposal, WorkbenchError> {
+    let (manifest, digest) = core.reads()?.query_row(
+        "SELECT manifest,digest FROM agent_captures WHERE run_id=?1",
+        [&run.run_id],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )?;
+    if files::digest(manifest.as_bytes()) != digest || digest != run.capture.digest()? {
+        return Err(unavailable(
+            "The result's captured context failed verification.",
+        ));
+    }
+    let context: OutputContext = serde_json::from_str(&manifest)?;
+    if context
+        .selected_refinement_proposal_id
+        .as_ref()
+        .is_some_and(|selected| proposal.predecessor_id.as_ref() != Some(selected))
+    {
+        return Err(WorkbenchError::Conflict(
+            "The result must refine the exact selected proposal version.".into(),
+        ));
+    }
+    if proposal.predecessor_id.as_ref().is_some_and(|id| {
+        context.selected_refinement_proposal_id.as_ref() != Some(id)
+            && !context
+                .prior_proposals
+                .iter()
+                .any(|prior| &prior.proposal_id == id)
+    }) {
+        return Err(WorkbenchError::Conflict(
+            "The proposed predecessor was not captured in this discussion turn.".into(),
+        ));
+    }
+    let directory = core.directory();
+    let mut materialized_bytes = 0usize;
+    let edits = proposal
+        .edits
+        .iter()
+        .map(|edit| {
+            let after_source = match (&edit.after_source, &edit.replacements, &edit.staged_file) {
+                (Some(source), None, None) => source.clone(),
+                (None, Some(replacements), None) => super::text_edits::materialize(
+                    directory,
+                    &run.run_id,
+                    &edit.relative_path,
+                    &edit.expected_revision,
+                    replacements,
+                )?,
+                (None, None, Some(staged)) => {
+                    super::text_edits::read_staged(directory, &run.run_id, staged)?
+                }
+                _ => {
+                    return Err(unavailable(
+                        "Choose exactly one edit representation per file.",
+                    ));
+                }
+            };
+            materialized_bytes += after_source.len();
+            if materialized_bytes > PROPOSAL_LIMIT {
+                return Err(unavailable("Materialized proposal text exceeds 4 MiB."));
+            }
+            Ok(ProposedEdit {
+                relative_path: edit.relative_path.clone(),
+                expected_revision: edit.expected_revision.clone(),
+                after_source,
+            })
+        })
+        .collect::<Result<Vec<_>, WorkbenchError>>()?;
+    crate::review::prepare_publication(
+        core,
+        &run.run_id,
+        &context.proposal_id,
+        proposal.predecessor_id.clone(),
+        &proposal.rationale,
+        edits,
+        false,
+    )
+}
+
+/// Commits a completed result. Answer and evidence publication share one short transaction;
+/// the proposal's files are read and its objects installed beforehand without the writer, and a
+/// preparation error surfaces only where publication needs it, so exact replays still succeed.
+/// Captured automatic approval then uses the checked source journal without the writer; exact
+/// replays never reapply source.
 pub(super) fn commit(
-    state: &State,
+    core: &CoreState,
     run: &AgentRun,
     output: &CompletedOutput,
 ) -> Result<(), WorkbenchError> {
     let digest = files::digest(&serde_json::to_vec(output)?);
-    let transaction = rusqlite::Transaction::new_unchecked(
-        &state.store.connection,
-        rusqlite::TransactionBehavior::Immediate,
-    )?;
-    let prior: Option<String> = transaction
-        .query_row(
-            "SELECT digest FROM agent_result_receipts WHERE run_id=?1",
-            [&run.run_id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if let Some(prior) = prior {
-        if prior != digest {
-            return Err(WorkbenchError::Conflict(
-                "This run already retains a different completed result.".into(),
-            ));
-        }
-        return Ok(());
-    }
-    if persistence::cancellation_requested(&transaction, &run.run_id)? {
-        return Err(WorkbenchError::Conflict(
-            "The run was stopped before its terminal result committed.".into(),
-        ));
-    }
-    let saved = persistence::load(&transaction, &run.run_id)?
-        .ok_or_else(|| unavailable("The result has no admitted provider run."))?;
-    if !saved.status.is_active()
-        || saved.status == AgentRunStatus::WaitingForAnswers
-        || saved.question_request.is_some()
-    {
-        return Err(WorkbenchError::Conflict(
-            "Only the admitted live run can commit a new terminal result.".into(),
-        ));
-    }
-    if saved.conversation_id != run.conversation_id
-        || saved.specification_id != run.specification_id
-        || saved.capture != run.capture
-    {
-        return Err(WorkbenchError::Conflict(
-            "The completed result differs from its admitted origin.".into(),
-        ));
-    }
-    let mut identity = super::capture::identity(state, &saved)?;
-    if let Some(evidence) = &identity.reconciliation {
-        let decision = output.reconciliation_decision.as_ref().ok_or_else(|| {
-            unavailable("Reconciliation requires an explicit compatibility decision.")
-        })?;
-        if output.proposal.as_ref().is_some_and(|p| {
-            p.edits
-                .iter()
-                .any(|e| !evidence.eligible_paths.contains(&e.relative_path))
-        }) {
-            return Err(WorkbenchError::Conflict(
-                "Reconciliation cannot expand the original affected-file scope.".into(),
-            ));
-        }
-        if *decision != ReconciliationDecision::Compatible {
-            identity.automatically_apply_edits = false;
-        }
-        transaction.execute(
-            "UPDATE agent_reconciliation_requests SET outcome=?2 WHERE run_id=?1",
-            params![run.run_id, serde_json::to_string(decision)?],
+    let prepared = output
+        .proposal
+        .as_ref()
+        .map(|proposal| prepare_proposal(core, run, proposal))
+        .transpose();
+    let (mut completed, identity, proposal_id) = {
+        let state = core.writer()?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
         )?;
-    }
-    if output.proposal.is_some() && identity.action.intent != super::AgentActionIntent::RequestEdit
-    {
-        return Err(WorkbenchError::Conflict(
-            "Only a Request edit action can publish proposed source changes.".into(),
-        ));
-    }
-    let mut completed = run.clone();
-    completed.status = AgentRunStatus::Completed;
-    completed.provisional_text = output.answer.clone();
-    completed.error = None;
-    completed.question_request = None;
-    // Keep cancellation and provider capacity through automatic source admission.
-    if identity.automatically_apply_edits {
-        completed.status = AgentRunStatus::Applying;
-    }
-    persistence::save(&transaction, &completed)?;
-    let proposal_id = if let Some(proposal) = &output.proposal {
-        let (manifest, digest) = transaction.query_row(
-            "SELECT manifest,digest FROM agent_captures WHERE run_id=?1",
-            [&run.run_id],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-        )?;
-        if files::digest(manifest.as_bytes()) != digest || digest != run.capture.digest()? {
-            return Err(unavailable(
-                "The result's captured context failed verification.",
+        let prior: Option<String> = transaction
+            .query_row(
+                "SELECT digest FROM agent_result_receipts WHERE run_id=?1",
+                [&run.run_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(prior) = prior {
+            if prior != digest {
+                return Err(WorkbenchError::Conflict(
+                    "This run already retains a different completed result.".into(),
+                ));
+            }
+            return Ok(());
+        }
+        if persistence::cancellation_requested(&transaction, &run.run_id)? {
+            return Err(WorkbenchError::Conflict(
+                "The run was stopped before its terminal result committed.".into(),
             ));
         }
-        let context: OutputContext = serde_json::from_str(&manifest)?;
-        if context
-            .selected_refinement_proposal_id
-            .as_ref()
-            .is_some_and(|selected| proposal.predecessor_id.as_ref() != Some(selected))
+        let saved = persistence::load(&transaction, &run.run_id)?
+            .ok_or_else(|| unavailable("The result has no admitted provider run."))?;
+        if !saved.status.is_active()
+            || saved.status == AgentRunStatus::WaitingForAnswers
+            || saved.question_request.is_some()
         {
             return Err(WorkbenchError::Conflict(
-                "The result must refine the exact selected proposal version.".into(),
+                "Only the admitted live run can commit a new terminal result.".into(),
             ));
         }
-        if proposal.predecessor_id.as_ref().is_some_and(|id| {
-            context.selected_refinement_proposal_id.as_ref() != Some(id)
-                && !context
-                    .prior_proposals
-                    .iter()
-                    .any(|prior| &prior.proposal_id == id)
-        }) {
+        if saved.conversation_id != run.conversation_id
+            || saved.specification_id != run.specification_id
+            || saved.capture != run.capture
+        {
             return Err(WorkbenchError::Conflict(
-                "The proposed predecessor was not captured in this discussion turn.".into(),
+                "The completed result differs from its admitted origin.".into(),
             ));
         }
-        let mut materialized_bytes = 0usize;
-        crate::review::publish(
-            state,
+        let mut identity = super::capture::identity(&state, &saved)?;
+        if let Some(evidence) = &identity.reconciliation {
+            let decision = output.reconciliation_decision.as_ref().ok_or_else(|| {
+                unavailable("Reconciliation requires an explicit compatibility decision.")
+            })?;
+            if output.proposal.as_ref().is_some_and(|p| {
+                p.edits
+                    .iter()
+                    .any(|e| !evidence.eligible_paths.contains(&e.relative_path))
+            }) {
+                return Err(WorkbenchError::Conflict(
+                    "Reconciliation cannot expand the original affected-file scope.".into(),
+                ));
+            }
+            if *decision != ReconciliationDecision::Compatible {
+                identity.automatically_apply_edits = false;
+            }
+            transaction.execute(
+                "UPDATE agent_reconciliation_requests SET outcome=?2 WHERE run_id=?1",
+                params![run.run_id, serde_json::to_string(decision)?],
+            )?;
+        }
+        if output.proposal.is_some()
+            && identity.action.intent != super::AgentActionIntent::RequestEdit
+        {
+            return Err(WorkbenchError::Conflict(
+                "Only a Request edit action can publish proposed source changes.".into(),
+            ));
+        }
+        let mut completed = run.clone();
+        completed.status = AgentRunStatus::Completed;
+        completed.provisional_text = output.answer.clone();
+        completed.error = None;
+        completed.question_request = None;
+        // Keep cancellation and provider capacity through automatic source admission.
+        if identity.automatically_apply_edits {
+            completed.status = AgentRunStatus::Applying;
+        }
+        persistence::save(&transaction, &completed)?;
+        let proposal_id = match prepared? {
+            Some(prepared) => Some(crate::review::publish_prepared(&state.store, prepared)?),
+            None => None,
+        };
+        crate::conversations::append_agent_message(
+            &transaction,
+            &run.conversation_id,
             &run.run_id,
-            &context.proposal_id,
-            proposal.predecessor_id.clone(),
-            &proposal.rationale,
-            proposal
-                .edits
-                .iter()
-                .map(|edit| {
-                    let after_source =
-                        match (&edit.after_source, &edit.replacements, &edit.staged_file) {
-                            (Some(source), None, None) => source.clone(),
-                            (None, Some(replacements), None) => super::text_edits::materialize(
-                                state,
-                                &run.run_id,
-                                &edit.relative_path,
-                                &edit.expected_revision,
-                                replacements,
-                            )?,
-                            (None, None, Some(staged)) => {
-                                super::text_edits::read_staged(state, &run.run_id, staged)?
-                            }
-                            _ => {
-                                return Err(unavailable(
-                                    "Choose exactly one edit representation per file.",
-                                ));
-                            }
-                        };
-                    materialized_bytes += after_source.len();
-                    if materialized_bytes > PROPOSAL_LIMIT {
-                        return Err(unavailable("Materialized proposal text exceeds 4 MiB."));
-                    }
-                    Ok(ProposedEdit {
-                        relative_path: edit.relative_path.clone(),
-                        expected_revision: edit.expected_revision.clone(),
-                        after_source,
-                    })
-                })
-                .collect::<Result<Vec<_>, WorkbenchError>>()?,
+            &output.answer,
+            &format!("codex:{}", run.requested_model),
         )?;
-        Some(context.proposal_id)
-    } else {
-        None
+        transaction.execute(
+            "INSERT INTO agent_result_receipts(run_id,digest,proposal_id) VALUES(?1,?2,?3)",
+            params![run.run_id, digest, &proposal_id],
+        )?;
+        transaction.commit()?;
+        (completed, identity, proposal_id)
     };
-    crate::conversations::append_agent_message(
-        &transaction,
-        &run.conversation_id,
-        &run.run_id,
-        &output.answer,
-        &format!("codex:{}", run.requested_model),
-    )?;
-    transaction.execute(
-        "INSERT INTO agent_result_receipts(run_id,digest,proposal_id) VALUES(?1,?2,?3)",
-        params![run.run_id, digest, &proposal_id],
-    )?;
-    transaction.commit()?;
     if identity.automatically_apply_edits {
         completed.status = AgentRunStatus::Completed;
+        let mut receipt = None;
         if let Some(proposal_id) = proposal_id {
             match crate::review::apply_agent_proposal_with_policy(
-                state,
+                core,
                 &proposal_id,
                 Some(&run.run_id),
                 identity.conflict_policy,
             ) {
-                Ok(satisfied) => {
-                    state.store.connection.execute("INSERT INTO agent_integration_receipts(run_id,proposal_id,satisfied) VALUES(?1,?2,?3)", params![run.run_id,proposal_id,satisfied])?;
-                }
+                Ok(satisfied) => receipt = Some((proposal_id, satisfied)),
                 Err(error) => {
                     completed.status = AgentRunStatus::Failed;
                     completed.error = Some(format!(
@@ -504,6 +526,10 @@ pub(super) fn commit(
                     ));
                 }
             }
+        }
+        let state = core.writer()?;
+        if let Some((proposal_id, satisfied)) = receipt {
+            state.store.connection.execute("INSERT INTO agent_integration_receipts(run_id,proposal_id,satisfied) VALUES(?1,?2,?3)", params![run.run_id,proposal_id,satisfied])?;
         }
         persistence::save(&state.store.connection, &completed)?;
     }
@@ -519,7 +545,7 @@ mod tests {
     fn active(fixture: &ProposalFixture, app: &Workbench) -> AgentRun {
         let mut run = app.agent_run(&fixture.run_id).unwrap();
         run.status = AgentRunStatus::Running;
-        persistence::save(&app.state().unwrap().store.connection, &run).unwrap();
+        persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
         run
     }
     fn begin_action(
@@ -553,7 +579,7 @@ mod tests {
 
     fn automatic_run(fixture: &ProposalFixture, app: &Workbench, enabled: bool) -> AgentRun {
         let mut run = active(fixture, app);
-        let state = app.state().unwrap();
+        let state = app.writer().unwrap();
         let manifest: String = state
             .store
             .connection
@@ -589,7 +615,7 @@ mod tests {
         app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences::default())
             .unwrap();
         let output = proposed(&fixture);
-        commit(&app.state().unwrap(), &run, &output).unwrap();
+        commit(&app.core, &run, &output).unwrap();
         let summary = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
         assert_eq!(summary.status, crate::review::ProposalStatus::Accepted);
         assert_eq!(
@@ -610,7 +636,7 @@ mod tests {
         .unwrap();
         drop(app);
         let app = fixture.app();
-        commit(&app.state().unwrap(), &run, &output).unwrap();
+        commit(&app.core, &run, &output).unwrap();
         assert_eq!(
             std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
             "# Later human change\n"
@@ -644,7 +670,7 @@ mod tests {
         let human_source = "# Human edit\r\nCafé 🚀\r\n";
         std::fs::write(fixture.root.join("spec/README.md"), human_source).unwrap();
         let output = proposed(&fixture);
-        commit(&app.state().unwrap(), &run, &output).unwrap();
+        commit(&app.core, &run, &output).unwrap();
         let failed = app.agent_run(&run.run_id).unwrap();
         assert_eq!(failed.status, AgentRunStatus::Failed);
         assert!(
@@ -666,7 +692,7 @@ mod tests {
             std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
             "enabled: false\n"
         );
-        commit(&app.state().unwrap(), &run, &output).unwrap();
+        commit(&app.core, &run, &output).unwrap();
         assert_eq!(
             app.agent_run(&run.run_id).unwrap().status,
             AgentRunStatus::Failed
@@ -682,7 +708,7 @@ mod tests {
             automatically_apply: true,
         })
         .unwrap();
-        commit(&app.state().unwrap(), &run, &proposed(&fixture)).unwrap();
+        commit(&app.core, &run, &proposed(&fixture)).unwrap();
         assert_eq!(
             app.agent_run_proposal(&run.run_id).unwrap().unwrap().status,
             crate::review::ProposalStatus::Pending
@@ -699,14 +725,7 @@ mod tests {
             "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,cancel_requested) VALUES(?1,?2,?3,'test',1)",
             params![stopped.run_id, stopped.conversation_id, stopped.specification_id]
         ).unwrap();
-        assert!(
-            commit(
-                &stopped_app.state().unwrap(),
-                &stopped,
-                &proposed(&stopped_fixture)
-            )
-            .is_err()
-        );
+        assert!(commit(&stopped_app.core, &stopped, &proposed(&stopped_fixture)).is_err());
         assert!(
             stopped_app
                 .list_proposals(&stopped.conversation_id, 0)
@@ -726,7 +745,7 @@ mod tests {
             let app = fixture.app();
             let mut run = automatic_run(&fixture, &app, true);
             {
-                let state = app.state().unwrap();
+                let state = app.writer().unwrap();
                 let manifest: String = state
                     .store
                     .connection
@@ -751,7 +770,7 @@ mod tests {
                 run.capture = super::super::AgentCaptureState::Ready { digest };
                 persistence::save(&state.store.connection, &run).unwrap();
             }
-            assert!(commit(&app.state().unwrap(), &run, &proposed(&fixture)).is_err());
+            assert!(commit(&app.core, &run, &proposed(&fixture)).is_err());
             assert!(
                 app.list_proposals(&run.conversation_id, 0)
                     .unwrap()
@@ -764,7 +783,7 @@ mod tests {
             );
             let answer =
                 CompletedOutput::parse(r#"{"answer":"Answer only","proposal":null}"#).unwrap();
-            commit(&app.state().unwrap(), &run, &answer).unwrap();
+            commit(&app.core, &run, &answer).unwrap();
             assert_eq!(
                 app.agent_run(&run.run_id).unwrap().status,
                 AgentRunStatus::Completed
@@ -783,7 +802,7 @@ mod tests {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         let run = automatic_run(&fixture, &app, true);
-        commit(&app.state().unwrap(), &run, &proposed(&fixture)).unwrap();
+        commit(&app.core, &run, &proposed(&fixture)).unwrap();
         println!("NATIVE_PROPOSAL_FIXTURE={}", fixture.root.display());
         drop(app);
         std::mem::forget(fixture);
@@ -816,12 +835,12 @@ mod tests {
             super::super::AgentCaptureState::Ready { .. }
         ));
         assert!(
-            persistence::admission(&app.state().unwrap().store.connection, &run.run_id).is_ok()
+            persistence::admission(&app.writer().unwrap().store.connection, &run.run_id).is_ok()
         );
         // Only final output is synthetic; admission, capture and publication are real.
         run.status = AgentRunStatus::Running;
-        persistence::save(&app.state().unwrap().store.connection, &run).unwrap();
-        commit(&app.state().unwrap(), &run, &proposed(&fixture)).unwrap();
+        persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
+        commit(&app.core, &run, &proposed(&fixture)).unwrap();
         let proposal = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
         assert_eq!(proposal.status, crate::review::ProposalStatus::Pending);
         let activity = app.editing_activity(&fixture.specification_id).unwrap();
@@ -936,7 +955,7 @@ mod tests {
             value["proposal"]["edits"][0]["staged_file"]["relative_path"] = json!(path);
             assert!(
                 commit(
-                    &app.state().unwrap(),
+                    &app.core,
                     &run,
                     &CompletedOutput::parse(&value.to_string()).unwrap()
                 )
@@ -951,7 +970,7 @@ mod tests {
         value["proposal"]["edits"][0]["staged_file"]["relative_path"] = json!("proposals/link.md");
         assert!(
             commit(
-                &app.state().unwrap(),
+                &app.core,
                 &run,
                 &CompletedOutput::parse(&value.to_string()).unwrap()
             )
@@ -962,7 +981,7 @@ mod tests {
         std::fs::write(scratch.join("proposals/result.md"), "changed after digest").unwrap();
         assert!(
             commit(
-                &app.state().unwrap(),
+                &app.core,
                 &run,
                 &CompletedOutput::parse(&value.to_string()).unwrap()
             )
@@ -970,10 +989,10 @@ mod tests {
         );
         std::fs::write(scratch.join("proposals/result.md"), after).unwrap();
         let output = CompletedOutput::parse(&value.to_string()).unwrap();
-        commit(&app.state().unwrap(), &run, &output).unwrap();
+        commit(&app.core, &run, &output).unwrap();
         let summary = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
         std::fs::remove_dir_all(scratch).unwrap();
-        commit(&app.state().unwrap(), &run, &output).unwrap();
+        commit(&app.core, &run, &output).unwrap();
         let proposal = app.read_proposal(&summary.proposal_id).unwrap();
         assert_eq!(proposal.files[0].after_source, after);
         assert!(
@@ -999,7 +1018,7 @@ mod tests {
                 "replacements":[{"before":"# Original", "after":"# Revised"}]}]}});
         value["proposal"]["edits"][0]["replacements"][0]["before"] = json!("absent");
         let invalid = CompletedOutput::parse(&value.to_string()).unwrap();
-        assert!(commit(&app.state().unwrap(), &run, &invalid).is_err());
+        assert!(commit(&app.core, &run, &invalid).is_err());
         assert_eq!(
             app.agent_run(&run.run_id).unwrap().status,
             AgentRunStatus::Running
@@ -1012,8 +1031,8 @@ mod tests {
         );
         value["proposal"]["edits"][0]["replacements"][0]["before"] = json!("# Original");
         let output = CompletedOutput::parse(&value.to_string()).unwrap();
-        commit(&app.state().unwrap(), &run, &output).unwrap();
-        commit(&app.state().unwrap(), &run, &output).unwrap();
+        commit(&app.core, &run, &output).unwrap();
+        commit(&app.core, &run, &output).unwrap();
         let summary = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
         let proposal = app.read_proposal(&summary.proposal_id).unwrap();
         assert_eq!(proposal.files[0].before_source, original);
@@ -1037,7 +1056,7 @@ mod tests {
         let app = fixture.app();
         let run = active(&fixture, &app);
         let output = proposed(&fixture);
-        commit(&app.state().unwrap(), &run, &output).unwrap();
+        commit(&app.core, &run, &output).unwrap();
         assert_eq!(
             app.agent_run(&run.run_id).unwrap().status,
             AgentRunStatus::Completed
@@ -1065,7 +1084,7 @@ mod tests {
             std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
             "enabled: false\n"
         );
-        commit(&app.state().unwrap(), &run, &output).unwrap();
+        commit(&app.core, &run, &output).unwrap();
         assert_eq!(
             app.list_messages(&fixture.conversation_id, 0)
                 .unwrap()
@@ -1083,7 +1102,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            commit(&app.state().unwrap(), &run, &changed),
+            commit(&app.core, &run, &changed),
             Err(WorkbenchError::Conflict(_))
         ));
     }
@@ -1096,7 +1115,7 @@ mod tests {
         let mut output = proposed(&fixture);
         output.proposal.as_mut().unwrap().edits[0].expected_revision = "stale-digest".into();
         assert!(matches!(
-            commit(&app.state().unwrap(), &run, &output),
+            commit(&app.core, &run, &output),
             Err(WorkbenchError::Conflict(_))
         ));
         assert_eq!(
@@ -1118,7 +1137,7 @@ mod tests {
         let database = fixture.database();
         database.execute_batch("CREATE TRIGGER fail_result_receipt BEFORE INSERT ON agent_result_receipts BEGIN SELECT RAISE(ABORT,'injected result failure'); END;").unwrap();
         assert!(matches!(
-            commit(&app.state().unwrap(), &run, &output),
+            commit(&app.core, &run, &output),
             Err(WorkbenchError::Storage(_))
         ));
         assert_eq!(
@@ -1139,7 +1158,7 @@ mod tests {
         database
             .execute_batch("DROP TRIGGER fail_result_receipt;")
             .unwrap();
-        commit(&app.state().unwrap(), &run, &output).unwrap();
+        commit(&app.core, &run, &output).unwrap();
         assert_eq!(
             app.agent_run(&run.run_id).unwrap().status,
             AgentRunStatus::Completed
@@ -1154,7 +1173,7 @@ mod tests {
         let mut output = proposed(&fixture);
         output.proposal.as_mut().unwrap().predecessor_id = Some(uuid::Uuid::new_v4().to_string());
         assert!(matches!(
-            commit(&app.state().unwrap(), &run, &output),
+            commit(&app.core, &run, &output),
             Err(WorkbenchError::Conflict(_))
         ));
         assert_eq!(
@@ -1189,7 +1208,7 @@ mod tests {
                 std::fs::write(path, "# Changed during capture\n").unwrap()
             }))
         });
-        let state = app.state().unwrap();
+        let state = app.writer().unwrap();
         assert!(matches!(
             super::super::capture::prepare(
                 &state,
@@ -1417,7 +1436,7 @@ mod tests {
             let other = fixture.propose(&app);
             let mut run = active(&fixture, &app);
             // This capture intentionally excludes the selected ID from the bounded recent list.
-            let state = app.state().unwrap();
+            let state = app.writer().unwrap();
             let manifest: String = state
                 .store
                 .connection
@@ -1443,13 +1462,15 @@ mod tests {
                 )
                 .unwrap();
             persistence::save(&state.store.connection, &run).unwrap();
+            drop(state);
             let mut output = proposed(&fixture);
             for predecessor in [None, Some(other.summary.proposal_id)] {
                 output.proposal.as_mut().unwrap().predecessor_id = predecessor;
                 assert!(matches!(
-                    commit(&state, &run, &output),
+                    commit(&app.core, &run, &output),
                     Err(WorkbenchError::Conflict(_))
                 ));
+                let state = app.writer().unwrap();
                 assert_eq!(
                     persistence::load(&state.store.connection, &run.run_id)
                         .unwrap()
@@ -1475,9 +1496,8 @@ mod tests {
                 output.proposal.as_mut().unwrap().predecessor_id =
                     Some(selected.summary.proposal_id.clone());
             }
-            commit(&state, &run, &output).unwrap();
-            commit(&state, &run, &output).unwrap();
-            drop(state);
+            commit(&app.core, &run, &output).unwrap();
+            commit(&app.core, &run, &output).unwrap();
             assert_eq!(
                 app.list_messages(&fixture.conversation_id, 0)
                     .unwrap()

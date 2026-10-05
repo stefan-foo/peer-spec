@@ -69,17 +69,17 @@ impl Workbench {
                 "Use a file path followed by a positive line number.".into(),
             )
         })?;
-        let (origin, context, catalog) = {
-            let state = self.state()?;
-            let origin = crate::specification(&state, specification_id)?;
-            files::open_root(
-                Path::new(&origin.path),
-                Some(&state.store.spec_identity(specification_id)?),
-            )?;
-            let context =
-                RepositoryContext::resolve(&state, specification_id, Path::new(&origin.path))?;
-            (origin, context, state.catalog.clone())
+        let catalog = self.core.catalog();
+        let origin = crate::specification(&catalog, specification_id)?;
+        let (identity, project) = {
+            let reads = self.core.reads()?;
+            (
+                crate::storage::spec_identity(&reads, specification_id)?,
+                RepositoryContext::registered_project(&reads, specification_id)?,
+            )
         };
+        files::open_root(Path::new(&origin.path), Some(&identity))?;
+        let context = RepositoryContext::resolve(project, Path::new(&origin.path))?;
         context.verify()?;
         let root = files::open_root(&context.root, None)?;
         let path = Path::new(cited_path);

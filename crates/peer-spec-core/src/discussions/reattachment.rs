@@ -36,17 +36,21 @@ impl Workbench {
         current_path: Option<&str>,
     ) -> Result<Option<DiscussionAnchor>, WorkbenchError> {
         let (specification_id, original, active, source, version) = {
-            let state = self.state()?;
+            let state = self.writer()?;
             let conversation = required_conversation(&state.store.connection, conversation_id)?;
             if conversation.scope == DiscussionScope::Global {
                 return Ok(None);
             }
-            let original = original_anchor(&state.store, conversation_id)?;
+            let original = original_anchor(
+                &state.store.connection,
+                &state.store.directory,
+                conversation_id,
+            )?;
             let latest = latest_reattachment(&state.store, conversation_id)?;
             let (active, version) = latest
                 .map(|event| (event.anchor, event.version))
                 .unwrap_or((original.clone(), 1));
-            let source = retained_source(&state.store, active.original_revision())?;
+            let source = retained_source(&state.store.directory, active.original_revision())?;
             (
                 conversation.specification_id,
                 original,
@@ -75,7 +79,7 @@ impl Workbench {
     ) -> Result<DiscussionAnchor, WorkbenchError> {
         valid_id(request_id)?;
         let specification_id = {
-            let state = self.state()?;
+            let state = self.writer()?;
             let conversation = required_conversation(&state.store.connection, conversation_id)?;
             if conversation.scope != DiscussionScope::Inline {
                 return Err(WorkbenchError::Conflict(
@@ -83,7 +87,8 @@ impl Workbench {
                 ));
             }
             if let Some(event) = read_event(&state.store, "WHERE request_id=?1", request_id)? {
-                let bytes = retained_source(&state.store, event.anchor.original_revision())?;
+                let bytes =
+                    retained_source(&state.store.directory, event.anchor.original_revision())?;
                 let range = crate::anchors::utf16_range_to_utf8(&bytes, request.selection)
                     .map_err(crate::anchor_error)?;
                 if event.conversation_id != conversation_id
@@ -116,8 +121,12 @@ impl Workbench {
             .map_err(crate::anchor_error)?;
         let anchor = SourceAnchor::capture_utf16(&snapshot, request.selection, request.kind)
             .map_err(crate::anchor_error)?;
+        // Retain the evidence object before the writer; an unused object expires in maintenance.
+        self.core
+            .objects()
+            .install(request.expected_revision, snapshot.source())?;
         {
-            let state = self.state()?;
+            let state = self.writer()?;
             // Source capture releases the state lock; reconcile a concurrent identical request.
             if let Some(event) = read_event(&state.store, "WHERE request_id=?1", request_id)? {
                 if event.conversation_id != conversation_id
@@ -149,9 +158,6 @@ impl Workbench {
             let version = current.checked_add(1).ok_or_else(|| {
                 WorkbenchError::Limit("The attachment version is exhausted.".into())
             })?;
-            state
-                .store
-                .install_object(request.expected_revision, snapshot.source())?;
             transaction.execute("INSERT INTO discussion_reattachments(request_id,conversation_id,version,source_revision,evidence,actor) VALUES(?1,?2,?3,?4,?5,'local-human')",params![request_id,conversation_id,version,request.expected_revision,anchor.encode()?])?;
             transaction.commit()?;
         }
@@ -165,7 +171,7 @@ impl Workbench {
         conversation_id: &str,
         after_version: i64,
     ) -> Result<Vec<DiscussionReattachment>, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         required_conversation(&state.store.connection, conversation_id)?;
         let mut query = state.store.connection.prepare("SELECT request_id FROM discussion_reattachments WHERE conversation_id=?1 AND version>?2 ORDER BY version LIMIT 50")?;
         let ids = query
@@ -184,11 +190,12 @@ impl Workbench {
 }
 
 pub(crate) fn original_anchor(
-    store: &Store,
+    connection: &rusqlite::Connection,
+    directory: &std::path::Path,
     conversation_id: &str,
 ) -> Result<SourceAnchor, WorkbenchError> {
-    let (revision,evidence): (String,String) = store.connection.query_row("SELECT a.source_revision,a.original_evidence FROM conversation_anchors c JOIN discussion_anchors a ON a.draft_id=c.draft_id WHERE c.conversation_id=?1",[conversation_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||WorkbenchError::RecoveryRequired("Inline conversation has no original evidence.".into()))?;
-    SourceAnchor::decode(&evidence, &retained_source(store, &revision)?)
+    let (revision,evidence): (String,String) = connection.query_row("SELECT a.source_revision,a.original_evidence FROM conversation_anchors c JOIN discussion_anchors a ON a.draft_id=c.draft_id WHERE c.conversation_id=?1",[conversation_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||WorkbenchError::RecoveryRequired("Inline conversation has no original evidence.".into()))?;
+    SourceAnchor::decode(&evidence, &retained_source(directory, &revision)?)
 }
 fn latest_reattachment(
     store: &Store,
@@ -212,7 +219,10 @@ fn read_event(
                 request_id,
                 conversation_id,
                 version,
-                anchor: SourceAnchor::decode(&evidence, &retained_source(store, &revision)?)?,
+                anchor: SourceAnchor::decode(
+                    &evidence,
+                    &retained_source(&store.directory, &revision)?,
+                )?,
                 actor,
                 recorded_at,
             })

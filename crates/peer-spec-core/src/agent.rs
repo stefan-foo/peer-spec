@@ -69,14 +69,14 @@ impl Drop for AgentRuntime {
 impl Workbench {
     /// Reads the saved personal selection without discovering or starting a provider process.
     pub fn agent_configuration(&self) -> Result<Option<AgentConfiguration>, WorkbenchError> {
-        persistence::configuration(&self.state()?.store)
+        persistence::configuration(&self.writer()?.store)
     }
 
     /// Explicit setup discovers supported models without starting a model turn.
     pub fn discover_agent(&self) -> Result<AgentSetup, WorkbenchError> {
         let _temporary_files = self.temporary_files_lease()?;
         let (mut configuration, directory) = {
-            let state = self.state()?;
+            let state = self.writer()?;
             (
                 persistence::configuration(&state.store)?,
                 state.store.directory.join("agent-setup"),
@@ -114,7 +114,7 @@ impl Workbench {
     /// Validates explicit selection against actual discovery before storing it. Active runs keep their capture.
     pub fn configure_agent(&self, configuration: AgentConfiguration) -> Result<(), WorkbenchError> {
         let _temporary_files = self.temporary_files_lease()?;
-        let directory = { self.state()?.store.directory.join("agent-setup") };
+        let directory = { self.writer()?.store.directory.join("agent-setup") };
         std::fs::create_dir_all(&directory)?;
         let directory = directory.canonicalize()?;
         let discovery = policy::discover(
@@ -125,7 +125,7 @@ impl Workbench {
             configuration.debug_diagnostics,
         )?;
         policy::validate_selection(&configuration, &discovery.models)?;
-        persistence::save_configuration(&self.state()?.store, &configuration)?;
+        persistence::save_configuration(&self.writer()?.store, &configuration)?;
         Ok(())
     }
     /// Admits an explicit action from a posted human comment and the displayed conversation revision.
@@ -151,7 +151,7 @@ impl Workbench {
             }
         }
         {
-            let state = self.state()?;
+            let state = self.writer()?;
             if let Some(run) = persistence::load(&state.store.connection, run_id)? {
                 let identity = capture::identity(&state, &run)?;
                 if run.conversation_id != conversation_id
@@ -195,7 +195,7 @@ impl Workbench {
 
     /// Reads explicit action attribution without starting a provider.
     pub fn agent_action(&self, run_id: &str) -> Result<AgentAction, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         let run = persistence::load(&state.store.connection, run_id)?
             .ok_or_else(|| transport::unavailable("Agent run is unavailable."))?;
         Ok(capture::identity(&state, &run)?.action)
@@ -212,7 +212,16 @@ impl Workbench {
         run_now_version: Option<i64>,
     ) -> Result<AgentRun, WorkbenchError> {
         crate::conversations::valid_id(run_id)?;
-        let state = self.state()?;
+        // Prepare without the writer: a new capture's repository walk and template files.
+        // Errors surface only if this admission needs them, so identical retries still replay.
+        let admission = if queued.is_none() {
+            capture::AdmissionContext::prepare(&self.core, conversation_id)
+        } else {
+            Err(WorkbenchError::RecoveryRequired(
+                "A queued admission has no fresh capture context.".into(),
+            ))
+        };
+        let state = self.writer()?;
         persistence::recover(&state.store)?;
         let transaction = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
@@ -245,9 +254,19 @@ impl Workbench {
             [run_id],
             |r| r.get(0),
         )?;
+        let admitted_conversation =
+            crate::conversations::required_conversation(&transaction, conversation_id)?;
+        // A Git checkout that is changing this specification's folder refuses new turns.
+        let admitted_path: String = transaction.query_row(
+            "SELECT path FROM specifications WHERE id=?1",
+            [&admitted_conversation.specification_id],
+            |row| row.get(0),
+        )?;
+        state
+            .checkouts
+            .require_unreserved(std::path::Path::new(&admitted_path))?;
         if action_request.0 == AgentActionIntent::RequestEdit {
-            let conversation =
-                crate::conversations::required_conversation(&transaction, conversation_id)?;
+            let conversation = &admitted_conversation;
             scheduling::generation(&state, &conversation.specification_id)?;
             if queued.is_none() {
                 scheduling::require_editing_admission(
@@ -311,13 +330,14 @@ impl Workbench {
                 input.refresh_queued_session(&state)?;
                 input
             }
-            None => capture::freeze(
+            None => capture::freeze_prepared(
                 &state,
                 conversation_id,
                 expected_message_version,
                 &configuration,
                 refinement_proposal_id,
                 action_request,
+                admission,
             )?,
         };
         let context_id =
@@ -368,10 +388,14 @@ impl Workbench {
         )?;
         transaction.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,editing_worker) VALUES(?1,?2,?3,?4,?5)",params![run_id,conversation_id,conversation.specification_id,lease.token,editing_worker])?;
         transaction.commit()?;
-        let storage_directory = state.store.directory.clone();
+        // The committed reservation now fences capacity and the discussion; the worker thread is
+        // started without the writer or the lifecycle lock (lock order: writer, then active).
+        drop(active);
+        drop(state);
+        let storage_directory = self.core.directory().to_path_buf();
         let cancellation = Cancellation::new();
         let (commands, receiver) = mpsc::sync_channel(4);
-        let worker_state = self.state.clone();
+        let worker_state = self.core.clone();
         let worker_run = run.clone();
         let worker_cancel = cancellation.clone();
         #[cfg(test)]
@@ -396,29 +420,34 @@ impl Workbench {
             Err(error) => {
                 run.status = AgentRunStatus::Failed;
                 run.error = Some(format!("The Codex worker could not start: {error}"));
+                let state = self.writer()?;
                 persistence::save(&state.store.connection, &run)?;
                 scheduling::settle_mode_transition(&state.store, &run.specification_id)?;
                 return Ok(run);
             }
         };
-        active.insert(
-            run_id.into(),
-            ActiveRun {
-                conversation_id: conversation_id.into(),
-                specification_id: conversation.specification_id,
-                editing_worker,
-                cancellation,
-                commands,
-                worker,
-            },
-        );
+        self.agents
+            .active
+            .lock()
+            .map_err(|_| transport::unavailable("Agent lifecycle state is unavailable."))?
+            .insert(
+                run_id.into(),
+                ActiveRun {
+                    conversation_id: conversation_id.into(),
+                    specification_id: conversation.specification_id,
+                    editing_worker,
+                    cancellation,
+                    commands,
+                    worker,
+                },
+            );
         Ok(run)
     }
     /// Reads optional admission state after any current admission writer finishes. Absence is valid;
     /// storage errors propagate. This does not reserve the UUID against a future submission.
     pub fn find_agent_run(&self, run_id: &str) -> Result<Option<AgentRun>, WorkbenchError> {
         crate::conversations::valid_id(run_id)?;
-        let state = self.state()?;
+        let state = self.writer()?;
         // The writer fence covers separate Workbench instances as well as this instance's mutex.
         let transaction = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
@@ -428,11 +457,11 @@ impl Workbench {
     }
 
     pub fn agent_run(&self, run_id: &str) -> Result<AgentRun, WorkbenchError> {
-        persistence::load(&self.state()?.store.connection, run_id)?
+        persistence::load(&self.writer()?.store.connection, run_id)?
             .ok_or_else(|| transport::unavailable("Agent run is unavailable."))
     }
     pub fn list_agent_runs(&self, conversation_id: &str) -> Result<Vec<AgentRun>, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         crate::conversations::required_conversation(&state.store.connection, conversation_id)?;
         let mut query=state.store.connection.prepare("SELECT snapshot FROM agent_runs WHERE conversation_id=?1 ORDER BY ordinal DESC LIMIT 100")?;
         query
@@ -444,7 +473,7 @@ impl Workbench {
     /// active in the returned snapshot until it confirms its terminal outcome.
     pub fn stop_agent(&self, run_id: &str) -> Result<AgentRun, WorkbenchError> {
         {
-            let state = self.state()?;
+            let state = self.writer()?;
             persistence::recover(&state.store)?;
             state.store.connection.execute(
                 "UPDATE agent_reservations SET cancel_requested=1 WHERE run_id=?1",
@@ -471,7 +500,7 @@ impl Workbench {
     /// Reports durable provider reservations across personal and specification-worker sessions.
     /// This read neither requests cancellation nor recovers or changes retained run state.
     pub fn has_active_agents(&self) -> Result<bool, WorkbenchError> {
-        Ok(self.state()?.store.connection.query_row(
+        Ok(self.writer()?.store.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM agent_reservations)",
             [],
             |row| row.get(0),
@@ -483,7 +512,7 @@ impl Workbench {
     pub fn stop_all_agents(&self) -> Result<(), WorkbenchError> {
         self.scheduling.stop_and_join()?;
         {
-            let state = self.state()?;
+            let state = self.writer()?;
             persistence::recover(&state.store)?;
             state
                 .store
@@ -508,7 +537,7 @@ impl Workbench {
                 .join()
                 .map_err(|_| transport::unavailable("Provider worker stopped unexpectedly."))??;
         }
-        let state = self.state()?;
+        let state = self.writer()?;
         let remaining: bool = state.store.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM agent_reservations)",
             [],
@@ -523,7 +552,7 @@ impl Workbench {
     }
     /// Explicitly resets provider continuity while retaining the local discussion and every previous run.
     pub fn reset_agent_context(&self, conversation_id: &str) -> Result<(), WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         let transaction = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
@@ -581,7 +610,7 @@ impl Workbench {
 
 /// Owns the OS lease from durable admission through preparation and the provider's terminal result.
 fn prepare_run(
-    state: std::sync::Arc<Mutex<crate::State>>,
+    state: std::sync::Arc<crate::CoreState>,
     mut run: AgentRun,
     frozen: capture::FrozenInput,
     directory: std::path::PathBuf,
@@ -592,10 +621,11 @@ fn prepare_run(
     let configuration = frozen.configuration.clone();
     let checkpoint = || {
         cancellation.check()?;
-        let state = state
-            .lock()
+        // A committed stop request is visible to readers; the writer is not needed to observe it.
+        let reads = state
+            .reads()
             .map_err(|_| transport::unavailable("Workbench storage is unavailable."))?;
-        if persistence::cancellation_requested(&state.store.connection, &run.run_id)? {
+        if persistence::cancellation_requested(&reads, &run.run_id)? {
             cancellation.cancel();
         }
         cancellation.check()
@@ -605,7 +635,7 @@ fn prepare_run(
         let capture = capture::build(&directory, &run.run_id, frozen, &cancellation, &checkpoint)?;
         checkpoint()?;
         let state = state
-            .lock()
+            .writer()
             .map_err(|_| transport::unavailable("Workbench storage is unavailable."))?;
         let transaction = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
@@ -646,7 +676,7 @@ fn prepare_run(
             // Re-read before cleanup: a commit with an uncertain result may already be Ready.
             let cleanup = {
                 let state = state
-                    .lock()
+                    .writer()
                     .map_err(|_| transport::unavailable("Workbench storage is unavailable."))?;
                 run = persistence::load(&state.store.connection, &run.run_id)?
                     .ok_or_else(|| transport::unavailable("Admitted run is unavailable."))?;
@@ -658,7 +688,7 @@ fn prepare_run(
                 }
             };
             let state = state
-                .lock()
+                .writer()
                 .map_err(|_| transport::unavailable("Workbench storage is unavailable."))?;
             let transaction = rusqlite::Transaction::new_unchecked(
                 &state.store.connection,

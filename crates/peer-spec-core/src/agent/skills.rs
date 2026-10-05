@@ -112,7 +112,7 @@ impl Workbench {
         }
         cancellation.check()?;
         let (configuration, scratch) = {
-            let state = self.state()?;
+            let state = self.writer()?;
             (
                 persistence::configuration(&state.store)?,
                 state.store.directory.join("skill-discovery/global"),
@@ -197,24 +197,25 @@ impl Workbench {
         ),
         WorkbenchError,
     > {
-        let state = self.state()?;
-        let specification = crate::specification(&state, specification_id)?;
-        files::open_root(
-            Path::new(&specification.path),
-            Some(&state.store.spec_identity(specification_id)?),
-        )?;
-        let repository =
-            RepositoryContext::resolve(&state, specification_id, Path::new(&specification.path))?;
+        // Rows come from the published catalog and the read pool; the folder checks and the
+        // repository walk run with no lock or connection held.
+        let catalog = self.core.catalog();
+        let specification = crate::specification(&catalog, specification_id)?;
+        let (identity, project) = {
+            let reads = self.core.reads()?;
+            (
+                crate::storage::spec_identity(&reads, specification_id)?,
+                RepositoryContext::registered_project(&reads, specification_id)?,
+            )
+        };
+        let configuration =
+            persistence::configuration_at(self.core.directory(), || self.core.reads())?;
+        files::open_root(Path::new(&specification.path), Some(&identity))?;
+        let repository = RepositoryContext::resolve(project, Path::new(&specification.path))?;
         let project_name = specification
             .project_id
             .as_ref()
-            .and_then(|id| {
-                state
-                    .catalog
-                    .projects
-                    .iter()
-                    .find(|project| &project.id == id)
-            })
+            .and_then(|id| catalog.projects.iter().find(|project| &project.id == id))
             .map(|project| project.label.clone())
             .unwrap_or_else(|| {
                 repository
@@ -224,9 +225,9 @@ impl Workbench {
                     .unwrap_or_else(|| "Project".into())
             });
         Ok((
-            persistence::configuration(&state.store)?,
+            configuration,
             repository,
-            state.store.directory.join("skill-discovery"),
+            self.core.directory().join("skill-discovery"),
             project_name,
         ))
     }
@@ -1002,8 +1003,12 @@ mod tests {
         fs::write(spec.join("README.md"), "# Specification").unwrap();
         let app = Workbench::new(fixture.root.join("state").to_str().unwrap()).unwrap();
         let specification = app.open_specification(spec.to_str().unwrap()).unwrap();
-        let repository =
-            RepositoryContext::resolve(&app.state().unwrap(), &specification.id, &spec).unwrap();
+        let repository = RepositoryContext::resolve_registered(
+            &app.writer().unwrap().store.connection,
+            &specification.id,
+            &spec,
+        )
+        .unwrap();
         let response = json!({"id":2,"result":{"data":[{"cwd":spec,"skills":[{"name":skill.name,"description":skill.description,"path":skill.path,"scope":skill.scope,"enabled":true}],"errors":[]}]}});
         let executable = fixture.root.join("provider");
         fs::write(&executable, format!("#!/bin/sh\nread -r first\nprintf '%s\\n' '{{\"id\":1,\"result\":{{}}}}'\nread -r initialized\nread -r request\nprintf '%s\\n' '{}'\nread -r eof\n", response)).unwrap();
@@ -1239,8 +1244,8 @@ mod tests {
         let specification = app
             .open_specification(project.join("spec").to_str().unwrap())
             .unwrap();
-        let repository = RepositoryContext::resolve(
-            &app.state().unwrap(),
+        let repository = RepositoryContext::resolve_registered(
+            &app.writer().unwrap().store.connection,
             &specification.id,
             &project.join("spec"),
         )

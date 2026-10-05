@@ -63,7 +63,42 @@ impl Workbench {
         for id in [run_id, request_id, message_id] {
             crate::conversations::valid_id(id)?;
         }
-        let state = self.state()?;
+        // Prepared without the writer: the template file and, when it needs paths, the run's
+        // repository walk. The admission transaction below requires the same specification.
+        let templates = super::prompts::load(self.core.directory())?;
+        let prepared_repository = if templates.steer.contains("{{repository_path}}")
+            || templates.steer.contains("{{specification_path}}")
+        {
+            let located = {
+                let reads = self.core.reads()?;
+                match persistence::load(&reads, run_id)? {
+                    Some(run) => Some((
+                        run.specification_id.clone(),
+                        super::repository::RepositoryContext::registered_project(
+                            &reads,
+                            &run.specification_id,
+                        )?,
+                    )),
+                    None => None,
+                }
+            };
+            match located {
+                Some((specification_id, project)) => {
+                    let spec = crate::specification(&self.core.catalog(), &specification_id)?;
+                    Some((
+                        specification_id,
+                        super::repository::RepositoryContext::resolve(
+                            project,
+                            std::path::Path::new(&spec.path),
+                        )?,
+                    ))
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
+        let state = self.writer()?;
         let db = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
@@ -116,16 +151,21 @@ impl Workbench {
                 "A turn supports at most 100 steering requests.".into(),
             ));
         }
-        let templates = super::prompts::load(&state.store.directory)?;
         let body = if templates.steer.contains("{{repository_path}}")
             || templates.steer.contains("{{specification_path}}")
         {
-            let spec = crate::specification(&state, &run.specification_id)?;
-            let repository = super::repository::RepositoryContext::resolve(
-                &state,
-                &spec.id,
-                std::path::Path::new(&spec.path),
-            )?;
+            let repository = match &prepared_repository {
+                Some((specification_id, repository))
+                    if specification_id == &run.specification_id =>
+                {
+                    repository
+                }
+                _ => {
+                    return Err(WorkbenchError::Conflict(
+                        "The turn changed while steering was prepared. Try again.".into(),
+                    ));
+                }
+            };
             super::prompts::render(
                 &templates.steer,
                 &body,
@@ -147,7 +187,7 @@ impl Workbench {
         &self,
         request_id: &str,
     ) -> Result<Option<AgentSteering>, WorkbenchError> {
-        load(&self.state()?.store.connection, request_id)
+        load(&self.writer()?.store.connection, request_id)
     }
 }
 
@@ -240,7 +280,7 @@ mod tests {
         let mut run = app.agent_run(&fixture.run_id).unwrap();
         run.status = AgentRunStatus::Running;
         {
-            let guard = app.state().unwrap();
+            let guard = app.writer().unwrap();
             persistence::save(&guard.store.connection, &run).unwrap();
             register(&guard.store.connection, &run, "thread", "turn").unwrap();
         }
@@ -261,14 +301,14 @@ mod tests {
         let sending = uuid::Uuid::new_v4().to_string();
         app.steer_agent(&run.run_id, &sending, &message.id, message.version)
             .unwrap();
-        let claimed = claim(&app.state().unwrap().store.connection, &run.run_id)
+        let claimed = claim(&app.writer().unwrap().store.connection, &run.run_id)
             .unwrap()
             .unwrap();
         assert_eq!(claimed.receipt.request_id, sending);
         app.steer_agent(&run.run_id, &queued, &message.id, message.version)
             .unwrap();
         run.status = AgentRunStatus::Interrupted;
-        persistence::save(&app.state().unwrap().store.connection, &run).unwrap();
+        persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
         assert_eq!(
             app.agent_steering(&sending).unwrap().unwrap().status,
             AgentSteeringStatus::Uncertain
@@ -284,7 +324,7 @@ mod tests {
             AgentSteeringStatus::Uncertain
         );
         assert!(
-            claim(&app.state().unwrap().store.connection, &run.run_id)
+            claim(&app.writer().unwrap().store.connection, &run.run_id)
                 .unwrap()
                 .is_none()
         );
@@ -297,7 +337,7 @@ mod tests {
         let mut run = app.agent_run(&fixture.run_id).unwrap();
         run.status = AgentRunStatus::Running;
         {
-            let state = app.state().unwrap();
+            let state = app.writer().unwrap();
             persistence::save(&state.store.connection, &run).unwrap();
             register(&state.store.connection, &run, "thread", "turn").unwrap();
         }
@@ -320,13 +360,13 @@ mod tests {
         .unwrap();
         app.steer_agent(&run.run_id, &request, &selected.id, selected.version)
             .unwrap();
-        let delivery = claim(&app.state().unwrap().store.connection, &run.run_id)
+        let delivery = claim(&app.writer().unwrap().store.connection, &run.run_id)
             .unwrap()
             .unwrap();
         assert_eq!(delivery.body, format!("Frozen {} suffix", selected.body));
         assert_eq!(delivery.receipt.message_version, selected.version);
         assert!(
-            claim(&app.state().unwrap().store.connection, &run.run_id)
+            claim(&app.writer().unwrap().store.connection, &run.run_id)
                 .unwrap()
                 .is_none()
         );

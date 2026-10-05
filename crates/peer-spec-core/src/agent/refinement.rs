@@ -59,7 +59,7 @@ impl PromptRefinementSettings {
 impl Workbench {
     /// Reads local settings without contacting the provider. Only an absent file uses defaults.
     pub fn prompt_refinement_settings(&self) -> Result<PromptRefinementSettings, WorkbenchError> {
-        load(&self.state()?.store.directory)
+        load(&self.writer()?.store.directory)
     }
 
     /// Validates and atomically saves global preferences; active refinements keep their captured settings.
@@ -72,7 +72,7 @@ impl Workbench {
             version: 1,
             settings,
         })?;
-        let state = self.state()?;
+        let state = self.writer()?;
         let directory = &state.store.directory;
         crate::storage::write_personal_settings(directory, FILE_NAME, &bytes)
     }
@@ -89,31 +89,33 @@ impl Workbench {
         let _temporary_files = self.temporary_files_lease()?;
         cancellation.check()?;
         validate_text(draft, "Draft")?;
+        // Prepared without the writer: rows from the published catalog and the read pool, then
+        // settings files, the folder check and the repository walk with nothing held.
         let (settings, mut configuration, repository, directory) = {
-            let state = self.state()?;
-            let settings = load(&state.store.directory)?;
-            let configuration = persistence::configuration(&state.store)?.ok_or_else(|| {
-                WorkbenchError::Unavailable(
-                    "Configure Codex in Settings before refining a prompt.".into(),
+            let settings = load(self.core.directory())?;
+            let configuration =
+                persistence::configuration_at(self.core.directory(), || self.core.reads())?
+                    .ok_or_else(|| {
+                        WorkbenchError::Unavailable(
+                            "Configure Codex in Settings before refining a prompt.".into(),
+                        )
+                    })?;
+            let specification = crate::specification(&self.core.catalog(), specification_id)?;
+            let (identity, project) = {
+                let reads = self.core.reads()?;
+                (
+                    crate::storage::spec_identity(&reads, specification_id)?,
+                    RepositoryContext::registered_project(&reads, specification_id)?,
                 )
-            })?;
-            let specification = crate::specification(&state, specification_id)?;
-            crate::files::open_root(
-                Path::new(&specification.path),
-                Some(&state.store.spec_identity(specification_id)?),
-            )?;
-            let repository = RepositoryContext::resolve(
-                &state,
-                specification_id,
-                Path::new(&specification.path),
-            )?;
+            };
+            crate::files::open_root(Path::new(&specification.path), Some(&identity))?;
+            let repository = RepositoryContext::resolve(project, Path::new(&specification.path))?;
             (
                 settings,
                 configuration,
                 repository,
-                state
-                    .store
-                    .directory
+                self.core
+                    .directory()
                     .join("prompt-refinements")
                     .join(uuid::Uuid::new_v4().to_string()),
             )

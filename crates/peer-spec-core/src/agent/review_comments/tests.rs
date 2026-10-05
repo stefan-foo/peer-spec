@@ -24,7 +24,7 @@ fn post(app: &Workbench, specification: &str, body: &str) -> String {
 }
 
 fn snapshot(app: &Workbench, specification: &str) -> Snapshot {
-    freeze(&app.state().unwrap().store.connection, specification).unwrap()
+    freeze(&app.writer().unwrap().store.connection, specification).unwrap()
 }
 
 fn configuration() -> AgentConfiguration {
@@ -140,7 +140,7 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
         .unwrap()
         .unwrap();
     let frozen = capture::freeze(
-        &app.state().unwrap(),
+        &app.writer().unwrap(),
         &fixture.conversation_id,
         1,
         &configuration(),
@@ -190,7 +190,7 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
     assert_eq!(index["discussions"].as_array().unwrap().len(), 2);
     app.set_conversation_resolved(&note, 1, 0, true).unwrap();
     let fresh = capture::freeze(
-        &app.state().unwrap(),
+        &app.writer().unwrap(),
         &fixture.conversation_id,
         1,
         &configuration(),
@@ -248,7 +248,7 @@ fn inline_actions_keep_their_existing_scope() {
         .unwrap()
         .unwrap();
     let frozen = capture::freeze(
-        &app.state().unwrap(),
+        &app.writer().unwrap(),
         &fixture.conversation_id,
         1,
         &configuration(),
@@ -278,7 +278,7 @@ fn lookup_limits_never_export_a_partial_set_or_block_an_unrelated_capture() {
         .unwrap()
         .unwrap();
     let input = capture::freeze(
-        &app.state().unwrap(),
+        &app.writer().unwrap(),
         &fixture.conversation_id,
         1,
         &configuration(),
@@ -364,7 +364,7 @@ fn cross_thread_capture_retains_versions_without_locking_edits_and_deletion_repo
         .unwrap()
         .unwrap();
     let input = capture::freeze(
-        &app.state().unwrap(),
+        &app.writer().unwrap(),
         &fixture.conversation_id,
         1,
         &configuration(),

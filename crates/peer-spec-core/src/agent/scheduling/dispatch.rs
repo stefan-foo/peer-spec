@@ -43,7 +43,7 @@ impl Workbench {
         if tasks.contains_key(id) {
             return Ok(());
         }
-        let state = self.state.clone();
+        let core = self.core.clone();
         let agents = self.agents.clone();
         let data_directory = self.data_directory.clone();
         let spec = id.to_owned();
@@ -52,11 +52,8 @@ impl Workbench {
         let thread = std::thread::Builder::new()
             .name("peer-editing-queue".into())
             .spawn(move || {
-                let app = Workbench { state, agents, scheduling: SchedulingRuntime::default(), data_directory };
-                let directory = match app.state() {
-                    Ok(state) => state.store.directory.clone(),
-                    Err(_) => return,
-                };
+                let app = Workbench { core, agents, scheduling: SchedulingRuntime::default(), data_directory };
+                let directory = app.core.directory().to_path_buf();
                 let _lease = match super::ownership::RunLease::acquire(&directory, &spec) {
                     Ok(Some(lease)) => lease,
                     _ => return,
@@ -66,7 +63,7 @@ impl Workbench {
                         Ok(true) => std::thread::sleep(std::time::Duration::from_millis(150)),
                         Ok(false) => return,
                         Err(error) => {
-                            if let Ok(state) = app.state() {
+                            if let Ok(state) = app.writer() {
                                 if let Ok(generation) = generation(&state, &spec) {
                                     let _ = state.store.connection.execute(
                                         "UPDATE editing_specs SET paused=1,reason=?2,revision=revision+1 WHERE specification_id=?1 AND generation=?3",
@@ -90,7 +87,7 @@ impl Workbench {
     }
     pub(super) fn dispatch_editing_head(&self, id: &str) -> Result<bool, WorkbenchError> {
         let next = {
-            let state = self.state()?;
+            let state = self.writer()?;
             generation(&state, id)?;
             persistence::recover(&state.store)?;
             settle_mode_transition(&state.store, id)?;
@@ -221,7 +218,7 @@ impl Workbench {
             }
             require_available(&state, id)?;
             crate::conversations::deletion::require_live(&tx, &job.conversation_id)?;
-            crate::review::require_no_reservation(&state.store, id)?;
+            crate::review::require_no_reservation(&state.store.connection, id)?;
             let (count,busy):(i64,bool)=tx.query_row("SELECT (SELECT COUNT(*) FROM agent_reservations),EXISTS(SELECT 1 FROM agent_reservations r JOIN agent_admissions a ON a.run_id=r.run_id WHERE (r.conversation_id=?1 AND r.editing_worker=CASE WHEN (SELECT mode FROM editing_jobs WHERE id=?3)='SingleWorker' THEN 1 ELSE 0 END) OR (r.specification_id=?2 AND json_extract(a.input,'$.manifest.action.intent')='RequestEdit'))",params![job.conversation_id,id,job.job_id],|r|Ok((r.get(0)?,r.get(1)?)))?;
             if count >= 4 || busy {
                 tx.commit()?;
@@ -267,7 +264,7 @@ impl Workbench {
                 Some(frozen),
                 None,
             ) {
-                let state = self.state()?;
+                let state = self.writer()?;
                 // Capacity may change after the short claim transaction. An unstarted admission remains retryable.
                 if persistence::load(&state.store.connection, &job.job_id)?
                     .is_some_and(|r| r.status == AgentRunStatus::Queued)

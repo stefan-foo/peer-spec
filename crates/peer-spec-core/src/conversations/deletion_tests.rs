@@ -204,7 +204,7 @@ fn discussion_deletion_removes_live_data_without_source_or_provenance_loss_and_n
         );
         assert!(
             append_agent_message(
-                &reopened.state().unwrap().store.connection,
+                &reopened.writer().unwrap().store.connection,
                 &fixture.conversation_id,
                 &id(),
                 "Late provider callback",

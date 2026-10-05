@@ -97,7 +97,7 @@ impl ProposalFixture {
                 digest: files::digest(manifest.as_bytes()),
             },
         };
-        let state = app.state().unwrap();
+        let state = app.writer().unwrap();
         state
             .store
             .connection

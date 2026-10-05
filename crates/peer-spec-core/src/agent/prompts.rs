@@ -51,7 +51,7 @@ struct PromptFile {
 impl Workbench {
     /// Loads personal templates. Only an absent file selects built-in defaults.
     pub fn agent_prompt_settings(&self) -> Result<AgentPromptSettings, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         let directory = &state.store.directory;
         Ok(AgentPromptSettings {
             templates: load(directory)?,
@@ -70,7 +70,7 @@ impl Workbench {
             version: 1,
             templates,
         })?;
-        let state = self.state()?;
+        let state = self.writer()?;
         let directory = &state.store.directory;
         crate::storage::write_personal_settings(directory, FILE_NAME, &body)
     }

@@ -14,13 +14,13 @@ impl Workbench {
         let source = self
             .repository_snapshot(project_id, cancellation)?
             .ok_or_else(non_git)?;
-        let state = self.state()?;
-        removable_worktree(&source, path, &state.store.directory, cancellation)
+        removable_worktree(&source, path, self.core.directory(), cancellation)
     }
 
     /// Removes only a clean, unlocked linked worktree after confirmation. Never forces removal or
-    /// deletes branches. Serializes admission against agents, source recovery and spec creation;
-    /// retained projects close and source availability changes only after Git reports success.
+    /// deletes branches. A short admission transaction rechecks agents, source recovery and spec
+    /// creation and reserves the worktree path; Git runs without the writer, and retained projects
+    /// close and source availability changes only after Git reports success.
     pub fn delete_repository_worktree(
         &self,
         project_id: &str,
@@ -30,79 +30,94 @@ impl Workbench {
         expected_worktree_revision: &str,
         cancellation: &Cancellation,
     ) -> Result<CatalogSnapshot, WorkbenchError> {
-        let mut state = self.state()?;
-        let row = project(&state, project_id)?;
-        let transaction = rusqlite::Transaction::new_unchecked(
-            &state.store.connection,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        projects::require_generation(&state.store, project_id, expected_generation)?;
-        files::open_root(
-            Path::new(&row.path),
-            Some(&state.store.project_identity(project_id)?),
-        )?;
+        let row = project(&self.core.catalog(), project_id)?;
+        let identity = storage::project_identity(&*self.core.reads()?, project_id)?;
+        files::open_root(Path::new(&row.path), Some(&identity))?;
         let source = require_snapshot(Path::new(&row.path), expected_revision, cancellation)?;
-        let target = removable_worktree(&source, path, &state.store.directory, cancellation)?;
+        let target = removable_worktree(&source, path, self.core.directory(), cancellation)?;
         if target.revision != expected_worktree_revision {
             return Err(WorkbenchError::Conflict(
                 "The worktree changed after confirmation. Refresh and review it again.".into(),
             ));
         }
-        let retained = state.store.retained_catalog()?;
-        let affected = retained
-            .projects
-            .iter()
-            .filter(|p| Path::new(&p.path).starts_with(path))
-            .collect::<Vec<_>>();
-        let specifications = retained
-            .projects
-            .iter()
-            .flat_map(|p| &p.specifications)
-            .chain(&retained.standalone_specs)
-            .filter(|s| Path::new(&s.path).starts_with(path))
-            .map(|s| s.id.clone())
-            .collect::<Vec<_>>();
-        self.require_no_agent_for_specifications(&specifications, &state.store)?;
-        for id in &specifications {
-            crate::review::require_no_reservation(&state.store, id)?;
-        }
-        for p in &affected {
-            crate::creation::require_no_pending(&state.store, &p.id)?;
-        }
-        cancellation.check()?;
-        // Even an interrupted filesystem mutation invalidates in-flight catalog scans.
-        for p in &affected {
-            transaction.execute(
-                "UPDATE projects SET catalog_generation=?1 WHERE id=?2",
-                params![projects::next_generation(p.catalog_generation)?, p.id],
+        let (affected, specifications, reservation) = {
+            let mut state = self.writer()?;
+            let transaction = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
             )?;
-        }
+            projects::require_generation(&state.store, project_id, expected_generation)?;
+            state.checkouts.require_unreserved(Path::new(path))?;
+            let retained = state.store.retained_catalog()?;
+            let affected = retained
+                .projects
+                .iter()
+                .filter(|p| Path::new(&p.path).starts_with(path))
+                .map(|p| (p.id.clone(), p.catalog_generation))
+                .collect::<Vec<_>>();
+            let specifications = retained
+                .projects
+                .iter()
+                .flat_map(|p| &p.specifications)
+                .chain(&retained.standalone_specs)
+                .filter(|s| Path::new(&s.path).starts_with(path))
+                .map(|s| s.id.clone())
+                .collect::<Vec<_>>();
+            self.require_no_agent_for_specifications(&specifications, &state.store)?;
+            for id in &specifications {
+                crate::review::require_no_reservation(&state.store.connection, id)?;
+            }
+            for (id, _) in &affected {
+                crate::creation::require_no_pending(&state.store, id)?;
+            }
+            cancellation.check()?;
+            // Even an interrupted filesystem mutation invalidates in-flight catalog scans.
+            for (id, generation) in &affected {
+                transaction.execute(
+                    "UPDATE projects SET catalog_generation=?1 WHERE id=?2",
+                    params![projects::next_generation(*generation)?, id],
+                )?;
+            }
+            transaction.commit()?;
+            state
+                .creation_previews
+                .retain(|_, p| !affected.iter().any(|(id, _)| id == &p.project_id));
+            state.publish_catalog()?;
+            // Still under the same writer section, so the path checked above is free.
+            let reservation = state.reserve_checkout(Path::new(path))?;
+            (affected, specifications, reservation)
+        };
         let result = process::run(
             Path::new(&source.root),
             &["worktree".into(), "remove".into(), "--".into(), path.into()],
             cancellation,
             true,
         );
-        if result.is_ok() {
-            for p in &affected {
-                transaction.execute("UPDATE projects SET opened=0 WHERE id=?1", [&p.id])?;
+        let mut state = self.writer()?;
+        let reconciled = (|| {
+            if result.is_ok() {
+                let transaction = state.store.connection.unchecked_transaction()?;
+                for (id, _) in &affected {
+                    transaction.execute("UPDATE projects SET opened=0 WHERE id=?1", [id])?;
+                }
+                for id in &specifications {
+                    transaction
+                        .execute("UPDATE specifications SET available=0 WHERE id=?1", [id])?;
+                }
+                transaction.commit()?;
             }
-            for id in &specifications {
-                transaction.execute("UPDATE specifications SET available=0 WHERE id=?1", [id])?;
-            }
-        }
-        transaction.commit().map_err(|e| WorkbenchError::RecoveryRequired(format!(
+            Ok::<_, WorkbenchError>(())
+        })();
+        reservation.release(&mut state);
+        reconciled.map_err(|e| WorkbenchError::RecoveryRequired(format!(
             "Git removal was attempted for {path}, but catalog reconciliation failed. Restart and refresh the repository. {e}")))?;
-        state
-            .creation_previews
-            .retain(|_, p| !affected.iter().any(|row| row.id == p.project_id));
-        reload(&mut state)?;
+        state.publish_catalog()?;
         result.map_err(|e| {
             WorkbenchError::Conflict(format!(
                 "Could not finish deleting worktree {path}. Refresh its status before retrying. {e}"
             ))
         })?;
-        Ok(state.catalog.clone())
+        Ok((*state.catalog()).clone())
     }
 }
 

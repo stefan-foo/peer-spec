@@ -82,7 +82,7 @@ impl Workbench {
     ) -> Result<Draft, WorkbenchError> {
         valid_id(draft_id)?;
         {
-            let state = self.state()?;
+            let state = self.writer()?;
             crate::conversations::deletion::require_draft_identity(
                 &state.store.connection,
                 draft_id,
@@ -109,7 +109,7 @@ impl Workbench {
                         "This draft is already an unanchored chat.".into(),
                     ));
                 };
-                let bytes = retained_source(&state.store, &revision)?;
+                let bytes = retained_source(&state.store.directory, &revision)?;
                 let anchor = SourceAnchor::decode(&evidence, &bytes)?;
                 let range = crate::anchors::utf16_range_to_utf8(&bytes, selection)
                     .map_err(crate::anchor_error)?;
@@ -156,7 +156,7 @@ impl Workbench {
             .map_err(crate::anchor_error)?;
         let anchor =
             SourceAnchor::capture_utf16(&snapshot, selection, kind).map_err(crate::anchor_error)?;
-        let mut state = self.state()?;
+        let mut state = self.writer()?;
         crate::conversations::deletion::require_draft_identity(&state.store.connection, draft_id)?;
         let durable: bool = state.store.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM drafts WHERE id=?1)",
@@ -204,7 +204,7 @@ impl Workbench {
             return self.read_conversation_anchor(&conversation_id, current_path);
         }
         let (specification_id, anchor, source) = {
-            let state = self.state()?;
+            let state = self.writer()?;
             if let Some(transient) = state.transient_drafts.get(draft_id) {
                 let Some(inline) = &transient.inline else {
                     return Ok(None);
@@ -228,7 +228,7 @@ impl Workbench {
                     }
                     return Ok(None);
                 };
-                let source = retained_source(&state.store, &revision)?;
+                let source = retained_source(&state.store.directory, &revision)?;
                 (
                     draft.specification_id,
                     SourceAnchor::decode(&evidence, &source)?,
@@ -282,8 +282,9 @@ impl Workbench {
     }
 }
 
+/// Reads a retained source object of the data directory `directory`; needs no lock.
 pub(crate) fn retained_source(
-    store: &crate::storage::Store,
+    directory: &std::path::Path,
     revision: &str,
 ) -> Result<Vec<u8>, WorkbenchError> {
     if revision.len() != 64 || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -292,7 +293,7 @@ pub(crate) fn retained_source(
         ));
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(crate::storage::object_path(&store.directory, revision)?)?
+    std::fs::File::open(crate::storage::object_path(directory, revision)?)?
         .take(files::TEXT_LIMIT + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > files::TEXT_LIMIT || files::digest(&bytes) != revision {

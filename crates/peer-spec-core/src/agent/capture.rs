@@ -3,7 +3,7 @@ use super::{
     AgentAction, AgentActionIntent, AgentCaptureState, AgentConfiguration,
     repository::RepositoryContext, review_comments,
 };
-use crate::{Cancellation, State, WorkbenchError, files};
+use crate::{Cancellation, WorkbenchError, WriterSection, files};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
@@ -144,7 +144,7 @@ pub(super) struct ReconciliationEvidence {
 impl FrozenInput {
     pub(super) fn reconcile(
         &mut self,
-        state: &State,
+        state: &WriterSection<'_>,
         run: &super::AgentRun,
         proposal_id: &str,
     ) -> Result<(), WorkbenchError> {
@@ -190,7 +190,10 @@ impl FrozenInput {
         Ok(())
     }
     /// Refreshes only explicitly authorized session context; authority/settings remain immutable.
-    pub(super) fn refresh_queued_session(&mut self, state: &State) -> Result<(), WorkbenchError> {
+    pub(super) fn refresh_queued_session(
+        &mut self,
+        state: &WriterSection<'_>,
+    ) -> Result<(), WorkbenchError> {
         if !self.manifest.queued_session_context {
             return Ok(());
         }
@@ -371,7 +374,7 @@ impl FrozenInput {
     }
 }
 pub(super) fn identity(
-    state: &State,
+    state: &WriterSection<'_>,
     run: &super::AgentRun,
 ) -> Result<CaptureIdentity, WorkbenchError> {
     if run.capture == AgentCaptureState::Pending {
@@ -416,14 +419,94 @@ fn capture_messages(
     Ok(messages)
 }
 
-/// Caller holds the admission transaction. This inspects bounded rows and locators, never source inventory.
+/// File-system inputs of a new capture, prepared before the admission transaction (REQ-050.1):
+/// the specification's repository walk and the prompt templates. The admission transaction
+/// requires the same specification, folder and project locator before it uses them.
+pub(super) struct AdmissionContext {
+    specification_id: String,
+    path: String,
+    project: super::repository::ProjectLocator,
+    repository: RepositoryContext,
+    templates: super::prompts::AgentPromptTemplates,
+}
+
+impl AdmissionContext {
+    /// Reads the conversation's specification through the read pool and the published catalog,
+    /// then walks the repository and loads templates with no lock or connection held.
+    pub(super) fn prepare(
+        core: &crate::CoreState,
+        conversation_id: &str,
+    ) -> Result<Self, WorkbenchError> {
+        let (specification_id, project) = {
+            let reads = core.reads()?;
+            let specification_id =
+                crate::conversations::required_conversation(&reads, conversation_id)?
+                    .specification_id;
+            let project = RepositoryContext::registered_project(&reads, &specification_id)?;
+            (specification_id, project)
+        };
+        let path = crate::specification(&core.catalog(), &specification_id)?.path;
+        Ok(Self {
+            repository: RepositoryContext::resolve(project.clone(), Path::new(&path))?,
+            templates: super::prompts::load(core.directory())?,
+            specification_id,
+            path,
+            project,
+        })
+    }
+
+    /// Requires that the specification and its project locator did not change since preparation.
+    fn require_current(
+        &self,
+        connection: &rusqlite::Connection,
+        spec: &crate::SpecificationRow,
+    ) -> Result<(), WorkbenchError> {
+        if self.specification_id != spec.id
+            || self.path != spec.path
+            || RepositoryContext::registered_project(connection, &spec.id)? != self.project
+        {
+            return Err(WorkbenchError::Conflict(
+                "The specification location changed while the request was prepared. Submit again."
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Test convenience: prepares the admission context while the caller holds the writer.
+#[cfg(test)]
 pub(super) fn freeze(
-    state: &State,
+    state: &WriterSection<'_>,
     conversation_id: &str,
     message_version: i64,
     configuration: &AgentConfiguration,
     refinement_proposal_id: Option<&str>,
     action_request: (AgentActionIntent, &str),
+) -> Result<FrozenInput, WorkbenchError> {
+    let admission = AdmissionContext::prepare(state.core(), conversation_id);
+    freeze_prepared(
+        state,
+        conversation_id,
+        message_version,
+        configuration,
+        refinement_proposal_id,
+        action_request,
+        admission,
+    )
+}
+
+/// Caller holds the admission transaction. This inspects bounded rows and locators, never source
+/// inventory; the repository walk and templates come from `admission`, prepared without the
+/// writer and revalidated here. A preparation error surfaces where the walk used to run.
+pub(super) fn freeze_prepared(
+    state: &WriterSection<'_>,
+    conversation_id: &str,
+    message_version: i64,
+    configuration: &AgentConfiguration,
+    refinement_proposal_id: Option<&str>,
+    action_request: (AgentActionIntent, &str),
+    admission: Result<AdmissionContext, WorkbenchError>,
 ) -> Result<FrozenInput, WorkbenchError> {
     let conversation =
         crate::conversations::required_conversation(&state.store.connection, conversation_id)?;
@@ -456,7 +539,7 @@ pub(super) fn freeze(
             "Reopen this project before starting a new Codex turn.".into(),
         ));
     }
-    let spec = crate::specification(state, &conversation.specification_id)?;
+    let spec = crate::specification(&state.catalog(), &conversation.specification_id)?;
     let expected = state.store.spec_identity(&spec.id)?;
     let messages = capture_messages(&state.store.connection, conversation_id)?;
     let (intent, trigger_id) = action_request;
@@ -474,8 +557,13 @@ pub(super) fn freeze(
         trigger_message_version: trigger.version,
     };
     let inline_evidence=state.store.connection.query_row("SELECT a.original_evidence FROM conversation_anchors c JOIN discussion_anchors a ON a.draft_id=c.draft_id WHERE c.conversation_id=?1",[conversation_id],|r|r.get::<_,String>(0)).optional()?;
-    let repository = RepositoryContext::resolve(state, &spec.id, Path::new(&spec.path))?;
-    let templates = super::prompts::load(&state.store.directory)?;
+    let admission = admission?;
+    admission.require_current(&state.store.connection, &spec)?;
+    let AdmissionContext {
+        repository,
+        templates,
+        ..
+    } = admission;
     let template = match action.intent {
         AgentActionIntent::Answer | AgentActionIntent::PrepareWorkerRequest => &templates.ask,
         AgentActionIntent::RequestEdit => &templates.request_edit,
@@ -907,7 +995,7 @@ pub(super) fn discard_pending(directory: &Path, run_id: &str) -> Result<(), Work
 
 #[cfg(test)]
 pub(super) fn prepare(
-    state: &State,
+    state: &WriterSection<'_>,
     conversation_id: &str,
     message_version: i64,
     run_id: &str,
@@ -1001,7 +1089,7 @@ mod prompt_tests {
             .unwrap()
             .message_version;
         let input = freeze(
-            &app.state().unwrap(),
+            &app.writer().unwrap(),
             &fixture.conversation_id,
             version,
             &configuration,
@@ -1073,7 +1161,7 @@ mod prompt_tests {
             .unwrap();
         let capture = || {
             freeze(
-                &app.state().unwrap(),
+                &app.writer().unwrap(),
                 &fixture.conversation_id,
                 1,
                 &configuration,
@@ -1107,13 +1195,13 @@ mod prompt_tests {
         app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences::default())
             .unwrap();
         assert!(!capture().identity().automatically_apply_edits);
-        app.state().unwrap().store.connection.execute(
+        app.writer().unwrap().store.connection.execute(
             r#"UPDATE conversations SET composer_preferences='{"mode":"agent","model":null,"automatically_apply_edits":"yes"}' WHERE id=?1"#,
             [&fixture.conversation_id],
         ).unwrap();
         assert!(
             freeze(
-                &app.state().unwrap(),
+                &app.writer().unwrap(),
                 &fixture.conversation_id,
                 1,
                 &configuration,
@@ -1146,7 +1234,7 @@ mod prompt_tests {
             .unwrap()
             .unwrap();
         let frozen = freeze(
-            &app.state().unwrap(),
+            &app.writer().unwrap(),
             &fixture.conversation_id,
             1,
             &configuration,
@@ -1188,7 +1276,7 @@ mod prompt_tests {
         std::fs::write(fixture.root.join("state/agent-edits.json"), "{}").unwrap();
         assert!(
             freeze(
-                &app.state().unwrap(),
+                &app.writer().unwrap(),
                 &fixture.conversation_id,
                 1,
                 &configuration,
@@ -1232,7 +1320,7 @@ mod prompt_tests {
             debug_diagnostics: false,
         };
         let frozen = {
-            let state = app.state().unwrap();
+            let state = app.writer().unwrap();
             freeze(
                 &state,
                 &fixture.conversation_id,

@@ -65,7 +65,7 @@ impl Workbench {
         preferences: ComposerPreferences,
     ) -> Result<(), WorkbenchError> {
         preferences.validate()?;
-        let mut state = self.state()?;
+        let mut state = self.writer()?;
         let transaction = state.store.connection.unchecked_transaction()?;
         deletion::require_draft_identity(&transaction, draft_id)?;
         let draft = match state.transient_drafts.get(draft_id) {

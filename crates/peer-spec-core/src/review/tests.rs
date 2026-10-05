@@ -457,7 +457,7 @@ fn seed_native_proposal_history_fixture() {
         fixture.propose(&app);
     }
     {
-        let state = app.state().unwrap();
+        let state = app.writer().unwrap();
         let transaction = state.store.connection.unchecked_transaction().unwrap();
         crate::conversations::append_agent_message(
             &transaction,
