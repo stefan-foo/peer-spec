@@ -34,6 +34,10 @@ fn every_error_variant_has_its_stable_code() {
             "steering_target_ended",
         ),
         (WorkbenchError::Closed(text()), "closed"),
+        (
+            WorkbenchError::ProjectNotTrusted(text()),
+            "project_not_trusted",
+        ),
     ];
     for (error, code) in cases {
         assert_eq!(error.code(), code, "{error:?}");

@@ -405,6 +405,11 @@ export function CatalogTree({
                 <Icon name="project" size={14} />
               </span>
               <span className="tree-label">{project.label}</span>
+              {project.trust === "Untrusted" && (
+                <span className="tree-trust-badge" title="Not trusted: agents and network Git are turned off">
+                  Untrusted
+                </span>
+              )}
               {projectBadge?.(project)}
               {busy && (
                 <span className="tree-progress" role="status" aria-label={`Working on ${project.label}`}>

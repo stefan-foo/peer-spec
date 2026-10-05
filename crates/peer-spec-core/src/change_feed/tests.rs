@@ -76,7 +76,11 @@ fn catalog_notices_carry_the_generation_a_refetch_returns() {
     let app = projects.app();
     let start = app.latest_change_sequence();
     let project = app
-        .add_project(&projects.path("project"), "Project")
+        .add_project(
+            &projects.path("project"),
+            "Project",
+            crate::ProjectTrust::Trusted,
+        )
         .unwrap()
         .project_id;
     projects.write("project/specs/Second/README.md", b"# Second\n");

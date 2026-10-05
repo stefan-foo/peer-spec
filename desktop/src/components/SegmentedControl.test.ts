@@ -37,6 +37,25 @@ describe("SegmentedControl", () => {
     view.unmount();
   });
 
+  it("leaves an unanswered choice unchecked but reachable from the first enabled segment", () => {
+    function Unanswered(): ReactElement {
+      const [value, setValue] = useState<"read" | "source" | "raw" | null>(null);
+      return h(SegmentedControl<"read" | "source" | "raw">, {
+        label: "Answer",
+        segments,
+        value,
+        onChange: setValue,
+      });
+    }
+    const view = mount(h(Unanswered));
+    const radios = [...view.container.querySelectorAll("[role=radio]")];
+    expect(radios.map((radio) => radio.getAttribute("tabindex"))).toEqual(["0", "-1", "-1"]);
+    expect(checked(view.container)).toEqual([]);
+    click(query(view.container, "[role=radio]:nth-child(2)"));
+    expect(checked(view.container)).toEqual(["Source"]);
+    view.unmount();
+  });
+
   it("selects and focuses the next enabled segment with the arrow keys, wrapping and skipping disabled ones", () => {
     const view = mount(h(Harness));
     const first = query(view.container, "[role=radio]");

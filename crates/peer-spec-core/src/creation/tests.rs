@@ -22,9 +22,13 @@ impl Fixture {
     }
 
     fn project(&self, app: &Workbench) -> String {
-        app.add_project(self.root.join("project").to_str().unwrap(), "Project")
-            .unwrap()
-            .project_id
+        app.add_project(
+            self.root.join("project").to_str().unwrap(),
+            "Project",
+            crate::ProjectTrust::Trusted,
+        )
+        .unwrap()
+        .project_id
     }
 
     fn create(

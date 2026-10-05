@@ -156,6 +156,7 @@ fn row(id: &str, path: &str, roots: &[&str]) -> ProjectRow {
         specifications: Vec::new(),
         warnings: Vec::new(),
         catalog_generation: 1,
+        trust: crate::ProjectTrust::Trusted,
     }
 }
 
@@ -431,7 +432,11 @@ fn a_due_batch_refreshes_the_project_and_reports_changed_open_documents() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let added = app
-        .add_project(&fixture.path("project"), "Project")
+        .add_project(
+            &fixture.path("project"),
+            "Project",
+            crate::ProjectTrust::Trusted,
+        )
         .unwrap();
     let specification_id = added.catalog.projects[0].specifications[0].id.clone();
     let displayed = app
@@ -556,7 +561,11 @@ fn events_noted_before_a_configuration_change_are_dropped() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let added = app
-        .add_project(&fixture.path("project"), "Project")
+        .add_project(
+            &fixture.path("project"),
+            "Project",
+            crate::ProjectTrust::Trusted,
+        )
         .unwrap();
     let owner = project_owner(&added.project_id);
     let event = [fixture.path("project/specs/First/README.md")];
@@ -591,7 +600,11 @@ fn a_rename_does_not_discard_pending_events() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let added = app
-        .add_project(&fixture.path("project"), "Project")
+        .add_project(
+            &fixture.path("project"),
+            "Project",
+            crate::ProjectTrust::Trusted,
+        )
         .unwrap();
     let started = Instant::now();
     app.core
@@ -618,8 +631,12 @@ fn a_rename_does_not_discard_pending_events() {
 fn unrelated_and_relative_event_paths_are_handled_explicitly() {
     let fixture = Fixture::new();
     let app = fixture.app();
-    app.add_project(&fixture.path("project"), "Project")
-        .unwrap();
+    app.add_project(
+        &fixture.path("project"),
+        "Project",
+        crate::ProjectTrust::Trusted,
+    )
+    .unwrap();
     let started = Instant::now();
     // An absolute path outside every source is ignored.
     app.core
@@ -657,7 +674,11 @@ fn watch_roots_name_the_deepest_existing_directory_of_each_root() {
     let app = fixture.app();
     // New projects discover `.specs` and `specs`; only `specs` exists.
     let added = app
-        .add_project(&fixture.path("project"), "Project")
+        .add_project(
+            &fixture.path("project"),
+            "Project",
+            crate::ProjectTrust::Trusted,
+        )
         .unwrap();
     app.open_specification(&fixture.path("solo/Spec")).unwrap();
     let roots = app.watch_roots();
@@ -687,7 +708,11 @@ fn watch_roots_name_the_deepest_existing_directory_of_each_root() {
 /// A project with one open document whose displayed revision is current, and a running source.
 fn watched_project(fixture: &Fixture, app: &Workbench) -> String {
     let added = app
-        .add_project(&fixture.path("project"), "Project")
+        .add_project(
+            &fixture.path("project"),
+            "Project",
+            crate::ProjectTrust::Trusted,
+        )
         .unwrap();
     let specification_id = added.catalog.projects[0].specifications[0].id.clone();
     let revision = app

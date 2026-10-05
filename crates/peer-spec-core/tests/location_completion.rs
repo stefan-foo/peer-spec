@@ -38,7 +38,11 @@ impl Fixture {
         symlink(root.join("outside"), root.join("project/docs/team-link"));
         let app = Workbench::new(root.join("state").to_str().unwrap()).unwrap();
         let project_id = app
-            .add_project(root.join("project").to_str().unwrap(), "Completion")
+            .add_project(
+                root.join("project").to_str().unwrap(),
+                "Completion",
+                peer_spec_core::ProjectTrust::Trusted,
+            )
             .unwrap()
             .project_id;
         Self {

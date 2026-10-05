@@ -21,6 +21,21 @@ pub struct ProjectRow {
     pub warnings: Vec<String>,
     /// Monotonic lifecycle revision; mutations must name the displayed generation.
     pub catalog_generation: u64,
+    /// Whether agents and network Git may run for this project's specifications (D39).
+    pub trust: ProjectTrust,
+}
+
+/// The user's answer to "Do you trust the files in this folder?" for one project (D39).
+///
+/// The core owns it and enforces it where agent runs, refinement, editing jobs and user-started
+/// network Git operations start; interfaces only ask and display. An untrusted project stays
+/// readable: reading, rendering and passive Git inspection are unaffected. Stored as the variant
+/// name in `projects.trust`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ProjectTrust {
+    Trusted,
+    Untrusted,
 }
 
 /// A catalog identity that survives temporary source unavailability.
@@ -269,6 +284,9 @@ pub enum WorkbenchError {
     SteeringTargetEnded(String),
     /// The workbench was closed by `Workbench::close`; it accepts no further commands.
     Closed(String),
+    /// The specification's project is not trusted, so agents and network Git are refused for it
+    /// (D39). Nothing started; trusting the project allows the request.
+    ProjectNotTrusted(String),
 }
 
 /// How a Git command failed. `Other` is the explicit unclassified case, used when Git's
@@ -324,6 +342,7 @@ impl WorkbenchError {
     /// | `agent_capacity` | [`Self::AgentCapacity`] |
     /// | `steering_target_ended` | [`Self::SteeringTargetEnded`] |
     /// | `closed` | [`Self::Closed`] |
+    /// | `project_not_trusted` | [`Self::ProjectNotTrusted`] |
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidInput(_) => "invalid_input",
@@ -344,6 +363,7 @@ impl WorkbenchError {
             Self::AgentCapacity(_) => "agent_capacity",
             Self::SteeringTargetEnded(_) => "steering_target_ended",
             Self::Closed(_) => "closed",
+            Self::ProjectNotTrusted(_) => "project_not_trusted",
         }
     }
 }
@@ -377,6 +397,7 @@ impl WorkbenchError {
             Self::AgentCapacity(s) => Self::AgentCapacity(append(s)),
             Self::SteeringTargetEnded(s) => Self::SteeringTargetEnded(append(s)),
             Self::Closed(s) => Self::Closed(append(s)),
+            Self::ProjectNotTrusted(s) => Self::ProjectNotTrusted(append(s)),
         }
     }
 }
@@ -413,6 +434,7 @@ impl std::fmt::Display for WorkbenchError {
             Self::AgentCapacity(s) => ("Limit reached", s),
             Self::SteeringTargetEnded(s) => ("Agent turn ended", s),
             Self::Closed(s) => ("Workbench closed", s),
+            Self::ProjectNotTrusted(s) => ("Project not trusted", s),
         };
         write!(f, "{kind}: {detail}")
     }

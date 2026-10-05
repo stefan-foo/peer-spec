@@ -20,7 +20,7 @@ struct ProjectOrderingDriver {
                 try FileManager.default.createDirectory(at: spec, withIntermediateDirectories: true)
                 try Data("# \(label) specification\n\nRetained reader content.\n".utf8)
                     .write(to: spec.appendingPathComponent("README.md"))
-                ids.append(try await setup.addProject(operationId: UUID().uuidString, path: project.path, label: label).projectId)
+                ids.append(try await setup.addProject(operationId: UUID().uuidString, path: project.path, label: label, trust: .trusted).projectId)
             }
             let standalone = fixture.appendingPathComponent("Standalone")
             try FileManager.default.createDirectory(at: standalone, withIntermediateDirectories: true)

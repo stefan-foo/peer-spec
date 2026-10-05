@@ -26,7 +26,7 @@ struct ReaderDiscussionRailDriver {
         // One workbench may hold a data directory, so seed it in a scope that ends before the model opens it.
         let spec = try await { () async throws -> SpecificationRow in
             let seeding = try await Workbench(dataDirectory: state.path, interface: "ReaderDiscussionRailDriver setup")
-            _ = try await seeding.addProject(operationId: UUID().uuidString, path: root.appendingPathComponent("project").path, label: "Reader review")
+            _ = try await seeding.addProject(operationId: UUID().uuidString, path: root.appendingPathComponent("project").path, label: "Reader review", trust: .trusted)
             return try await seeding.openSpecification(path: specURL.path)
         }()
         let model = WorkbenchViewModel(arguments: ["reader-rail-check", "--data-directory", state.path])
