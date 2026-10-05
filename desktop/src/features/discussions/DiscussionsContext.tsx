@@ -21,6 +21,13 @@ export interface RevealRequest {
   serial: number;
 }
 
+/** The inline discussion whose card is open at its block in a document. */
+export interface OpenInline {
+  conversationId: string;
+  /** The document the card hangs in. */
+  path: string;
+}
+
 /** What the discussions panel, the reader's markers and the toolbar share. */
 export interface DiscussionsState {
   /** The specification whose discussions are shown, or `null` when none is selected. */
@@ -38,6 +45,14 @@ export interface DiscussionsState {
   openDiscussion: (id: string, scope: DiscussionScope) => void;
   /** The inline discussions of the specification with their current attachment. */
   anchors: SpecificationAnchors;
+  /** The inline discussion whose card is open in the reader, or `null`. The pane's selection is separate. */
+  inline: OpenInline | null;
+  /** Opens the card of an inline discussion at its block; another open card is replaced. */
+  openInline: (conversationId: string, path: string) => void;
+  closeInline: () => void;
+  /** The width the person gave the inline card, kept for the window's lifetime; `null` is the default. */
+  inlineCardWidth: number | null;
+  setInlineCardWidth: (width: number) => void;
   reattach: ReattachRequest | null;
   beginReattach: (request: ReattachRequest) => void;
   cancelReattach: () => void;
@@ -52,8 +67,9 @@ const DiscussionsContext = createContext<DiscussionsState | null>(null);
 
 /**
  * Presentation state of the discussions of the shown specification: whether the panel is open, the
- * list's scope and status filter, the open discussion, a pending reattachment and a request to
- * reveal a passage. It stays in memory for the window's lifetime, so navigation keeps what was
+ * list's scope and status filter, the open discussion, the inline card open in the reader (a
+ * discussion of its own, apart from the pane's), a pending reattachment and a request to reveal a
+ * passage. It stays in memory for the window's lifetime, so navigation keeps what was
  * chosen. It reads the specification's inline anchors once for the list and the reader's markers.
  * `openDocument` selects a document in the app, for Show in document.
  */
@@ -72,6 +88,8 @@ export function DiscussionsProvider({
   const [selection, setSelection] = useState<{ specificationId: string; id: string } | null>(null);
   const [reattach, setReattach] = useState<ReattachRequest | null>(null);
   const [reveal, setReveal] = useState<RevealRequest | null>(null);
+  const [openCard, setOpenCard] = useState<(OpenInline & { specificationId: string }) | null>(null);
+  const [inlineCardWidth, setInlineCardWidth] = useState<number | null>(null);
   const revealSerial = useRef(0);
   const anchors = useSpecificationAnchors(specificationId);
 
@@ -92,6 +110,22 @@ export function DiscussionsProvider({
     },
     [specificationId],
   );
+  const inline = useMemo<OpenInline | null>(
+    () =>
+      openCard !== null && openCard.specificationId === specificationId
+        ? { conversationId: openCard.conversationId, path: openCard.path }
+        : null,
+    [openCard, specificationId],
+  );
+  const openInline = useCallback(
+    (conversationId: string, path: string) => {
+      if (specificationId !== null) setOpenCard({ specificationId, conversationId, path });
+    },
+    [specificationId],
+  );
+  const closeInline = useCallback(() => {
+    setOpenCard(null);
+  }, []);
   const beginReattach = useCallback((request: ReattachRequest) => {
     setReattach(request);
   }, []);
@@ -104,6 +138,7 @@ export function DiscussionsProvider({
       const attachment = anchor === undefined ? undefined : attachmentOf(anchor);
       if (specificationId === null || attachment?.kind !== "attached") return;
       openDocument(specificationId, attachment.path);
+      setOpenCard({ specificationId, conversationId, path: attachment.path });
       setReveal({ conversationId, path: attachment.path, serial: ++revealSerial.current });
     },
     [anchors.anchors, specificationId, openDocument],
@@ -125,6 +160,11 @@ export function DiscussionsProvider({
       select,
       openDiscussion,
       anchors,
+      inline,
+      openInline,
+      closeInline,
+      inlineCardWidth,
+      setInlineCardWidth,
       reattach,
       beginReattach,
       cancelReattach,
@@ -141,6 +181,10 @@ export function DiscussionsProvider({
       select,
       openDiscussion,
       anchors,
+      inline,
+      openInline,
+      closeInline,
+      inlineCardWidth,
       reattach,
       beginReattach,
       cancelReattach,
