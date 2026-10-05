@@ -80,8 +80,10 @@ impl Transport {
         transport.send(&json!({"method":"initialized"}))?;
         Ok(transport)
     }
+    /// Writes one frame to the provider within the input deadline; a stop during the wait
+    /// interrupts it (see [`ProviderProcess::send`]).
     pub fn send(&mut self, value: &impl Serialize) -> Result<(), WorkbenchError> {
-        self.process.send(value)
+        self.process.send(value, self.stop.cancellation())
     }
     pub fn begin_request(&mut self, method: &str, params: Value) -> Result<u64, WorkbenchError> {
         let id = self.next_id;
@@ -242,8 +244,17 @@ impl Transport {
             }
         }
     }
+    /// Tears the provider down within bounded waits (see [`ProviderProcess::terminate`]) and
+    /// traces any part of the teardown that had to be detached.
     pub fn terminate(&mut self) {
         self.process.terminate();
+        let detached = std::mem::take(&mut self.process.teardown_incomplete);
+        if !detached.is_empty() {
+            // Teardown runs on failure paths too; a trace write error cannot change its outcome.
+            let _ = self
+                .trace
+                .record("teardown_incomplete", json!({"detached": detached}));
+        }
     }
     /// Test support: waits until `count` frames have arrived and holds them, so a test can judge a
     /// deadline while those frames are already received but not yet processed.
@@ -278,31 +289,54 @@ pub(super) fn unavailable(message: &str) -> WorkbenchError {
 mod tests {
     use super::*;
     use crate::Cancellation;
-    use crate::platform::fixtures;
+    use crate::test_support::fake_provider;
     use std::path::PathBuf;
 
     /// A disposable JSONL child delays setup responses without contacting a model service.
     struct DelayedProvider {
         directory: PathBuf,
+        executable: PathBuf,
     }
     impl DelayedProvider {
+        /// Answers the first request (`initialize`), then the first request after
+        /// `initialized` after `delay_seconds` with a progress notification and
+        /// `{"ready":true}`. Later requests are read and never answered.
         fn new(delay_seconds: u64) -> Self {
+            Self::with_requests(json!([
+                {"sleep_ms": delay_seconds * 1000},
+                {"emit": {"method": "startup/progress", "params": {}}},
+                {"respond": {"ready": true}}
+            ]))
+        }
+        /// Answers the first request, skips `initialized`, then runs `steps` for the next
+        /// request, whatever its method.
+        fn with_requests(steps: Value) -> Self {
             let directory =
                 std::env::temp_dir().join(format!("peer-transport-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir(&directory).unwrap();
-            let executable = directory.join("provider");
-            std::fs::write(&executable, format!(
-                "#!/bin/sh\nread -r request\nprintf '%s\\n' '{{\"id\":1,\"result\":{{}}}}'\nread -r initialized\nread -r request\nsleep {delay_seconds}\nprintf '%s\\n' '{{\"method\":\"startup/progress\",\"params\":{{}}}}' '{{\"id\":2,\"result\":{{\"ready\":true}}}}'\nread -r until_closed\n"
-            )).unwrap();
-            fixtures::make_executable(&executable);
-            Self { directory }
+            let mut start = vec![
+                json!({"read": "frame"}),
+                json!({"respond": {}}),
+                json!({"read": true}),
+                json!({"read": "frame"}),
+            ];
+            start.extend(steps.as_array().unwrap().iter().cloned());
+            let executable = fake_provider::install(
+                &directory,
+                "provider",
+                &json!({"start": start, "default": []}),
+            );
+            Self {
+                directory,
+                executable,
+            }
         }
         fn spawn(&self, cancellation: &Cancellation) -> Transport {
             self.spawn_with(&cancellation.into())
         }
         fn spawn_with(&self, stop: &StopCheckpoint) -> Transport {
             Transport::spawn(
-                &self.directory.join("provider"),
+                &self.executable,
                 &self.directory,
                 &self.directory,
                 &[],
@@ -318,23 +352,11 @@ mod tests {
         }
     }
 
-    #[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
     #[test]
     fn explicit_rejection_is_distinct_from_the_next_unacknowledged_request() {
-        let provider = DelayedProvider::new(0);
-        std::fs::write(
-            provider.directory.join("provider"),
-            r#"#!/bin/sh
-read -r request
-printf '%s\n' '{"id":1,"result":{}}'
-read -r initialized
-read -r request
-printf '%s\n' '{"id":2,"error":{"code":-32602,"message":"SECRET"}}'
-read -r request
-read -r until_closed
-"#,
-        )
-        .unwrap();
+        let provider = DelayedProvider::with_requests(
+            json!([{"error": {"code": -32602, "message": "SECRET"}}]),
+        );
         let mut transport = provider.spawn(&Cancellation::new());
         let error = transport.request("thread/resume", json!({})).unwrap_err();
         assert!(error.to_string().contains("-32602"));
@@ -345,23 +367,10 @@ read -r until_closed
     #[cfg(unix)] // Unix-only: Windows has no signal masks to inherit.
     #[test]
     fn provider_unblocks_child_exit_signal_without_changing_parent_mask() {
+        use crate::platform::fixtures;
         // A dedicated thread contains the simulated Dispatch signal mask, even on panic.
         std::thread::spawn(|| {
-            let provider = DelayedProvider::new(0);
-            std::fs::write(
-                provider.directory.join("provider"),
-                r#"#!/opt/homebrew/bin/python3
-import json, signal, sys
-for line in sys.stdin:
-    request = json.loads(line)
-    if 'id' in request:
-        mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
-        print(json.dumps({'id': request['id'], 'result': {
-            'child_exit_blocked': signal.SIGCHLD in mask,
-            'user_signal_blocked': signal.SIGUSR1 in mask}}), flush=True)
-"#,
-            )
-            .unwrap();
+            let provider = DelayedProvider::with_requests(json!([{"respond_signal_mask": true}]));
             // The blocked signals affect only this disposable test thread.
             fixtures::block_child_exit_and_user_signals();
             let mut transport = provider.spawn(&Cancellation::new());
@@ -377,7 +386,6 @@ for line in sys.stdin:
         .unwrap();
     }
 
-    #[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
     #[test]
     fn deadlines_are_phase_specific_and_setup_timeout_names_each_phase() {
         assert_eq!(setup_timeout("initialize"), Duration::from_secs(30));
@@ -396,7 +404,6 @@ for line in sys.stdin:
         }
     }
 
-    #[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
     #[test]
     fn durable_stop_interrupts_thread_setup_within_one_second() {
         let fixture = crate::review::test_support::ProposalFixture::new();
@@ -424,7 +431,6 @@ for line in sys.stdin:
         assert!(stop.cancellation().is_cancelled());
     }
 
-    #[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
     #[test]
     fn a_buffered_late_response_is_not_a_missed_deadline() {
         let provider = DelayedProvider::new(0);
@@ -445,7 +451,6 @@ for line in sys.stdin:
         );
     }
 
-    #[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
     #[test]
     fn setup_response_after_thirty_seconds_completes_without_resubmission() {
         let provider = DelayedProvider::new(31);
@@ -457,7 +462,6 @@ for line in sys.stdin:
         assert_eq!(transport.next_id, 3);
     }
 
-    #[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
     #[test]
     fn stalled_setup_identifies_the_operation_and_remains_cancellable() {
         let provider = DelayedProvider::new(31);

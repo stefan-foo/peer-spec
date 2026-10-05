@@ -1174,7 +1174,6 @@ mod tests {
 
     /// C-07: an acknowledgement that arrived while the worker was busy past the 30 s deadline is
     /// processed before the deadline is judged, so the turn completes instead of failing.
-    #[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
     #[test]
     fn a_buffered_turn_start_acknowledgement_is_not_a_missed_deadline() {
         let fixture = ProposalFixture::new();
@@ -1204,27 +1203,23 @@ mod tests {
             digest: capture.digest.clone(),
         };
         run.status = AgentRunStatus::Running;
-        let executable = fixture.root.join("late-ack-provider.py");
-        std::fs::write(
-            &executable,
-            r#"#!/usr/bin/python3
-import json, sys
-thread = 'fixture-thread'; turn = 'fixture-turn'
-def emit(value): print(json.dumps(value), flush=True)
-for line in sys.stdin:
-    request = json.loads(line)
-    if request.get('method') == 'initialize':
-        emit({'id': request['id'], 'result': {}})
-    elif request.get('method') == 'turn/start':
-        emit({'id': request['id'], 'result': {'turn': {'id': turn}}})
-        item = {'id': 'final', 'type': 'agentMessage', 'phase': 'final_answer',
-            'text': json.dumps({'answer': 'Acknowledged late', 'proposal': None})}
-        emit({'method': 'item/completed', 'params': {'threadId': thread, 'turnId': turn, 'item': item}})
-        emit({'method': 'turn/completed', 'params': {'threadId': thread, 'turn': {'id': turn, 'status': 'completed'}}})
-"#,
-        )
-        .unwrap();
-        crate::platform::fixtures::make_executable(&executable);
+        let item = json!({"id": "final", "type": "agentMessage", "phase": "final_answer",
+            "text": json!({"answer": "Acknowledged late", "proposal": null}).to_string()});
+        let executable = crate::test_support::fake_provider::install(
+            &fixture.root,
+            "late-ack-provider",
+            &json!({"rules": [
+                {"method": "initialize", "steps": [{"respond": {}}]},
+                {"method": "turn/start", "steps": [
+                    {"respond": {"turn": {"id": "fixture-turn"}}},
+                    {"emit": {"method": "item/completed", "params": {
+                        "threadId": "fixture-thread", "turnId": "fixture-turn", "item": item}}},
+                    {"emit": {"method": "turn/completed", "params": {
+                        "threadId": "fixture-thread",
+                        "turn": {"id": "fixture-turn", "status": "completed"}}}}
+                ]}
+            ], "default": []}),
+        );
         let stop = StopCheckpoint::from(&Cancellation::new());
         let mut transport = Transport::spawn(
             &executable,

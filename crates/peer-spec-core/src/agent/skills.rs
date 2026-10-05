@@ -889,10 +889,15 @@ mod tests {
             &spec,
         )
         .unwrap();
-        let response = json!({"id":2,"result":{"data":[{"cwd":spec,"skills":[{"name":skill.name,"description":skill.description,"path":skill.path,"scope":skill.scope,"enabled":true}],"errors":[]}]}});
-        let executable = fixture.root.join("provider");
-        fs::write(&executable, format!("#!/bin/sh\nread -r first\nprintf '%s\\n' '{{\"id\":1,\"result\":{{}}}}'\nread -r initialized\nread -r request\nprintf '%s\\n' '{}'\nread -r eof\n", response)).unwrap();
-        crate::platform::fixtures::make_executable(&executable);
+        let result = json!({"data":[{"cwd":spec,"skills":[{"name":skill.name,"description":skill.description,"path":skill.path,"scope":skill.scope,"enabled":true}],"errors":[]}]});
+        let executable = crate::test_support::fake_provider::install(
+            &fixture.root,
+            "provider",
+            &json!({
+                "rules": [{"method": "initialize", "steps": [{"respond": {}}]}],
+                "default": [{"respond": result}]
+            }),
+        );
         let configuration = AgentConfiguration {
             executable_path: executable.to_string_lossy().into_owned(),
             model: "unused".into(),
