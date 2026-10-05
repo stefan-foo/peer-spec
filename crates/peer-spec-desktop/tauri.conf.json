@@ -18,7 +18,8 @@
         "options": { "dir": "isolation" }
       },
       "csp": {
-        "default-src": "'self' http://peerspec-renderer.localhost peerspec-renderer://localhost",
+        "default-src": "'self'",
+        "frame-src": "http://peerspec-renderer.localhost peerspec-renderer://localhost",
         "script-src": "'self'",
         "style-src": "'self'",
         "img-src": "'self'",
@@ -29,7 +30,8 @@
         "form-action": "'none'"
       },
       "devCsp": {
-        "default-src": "'self' http://peerspec-renderer.localhost peerspec-renderer://localhost",
+        "default-src": "'self'",
+        "frame-src": "http://peerspec-renderer.localhost peerspec-renderer://localhost",
         "script-src": "'self' 'unsafe-inline' http://127.0.0.1:5173",
         "style-src": "'self' 'unsafe-inline' http://127.0.0.1:5173",
         "img-src": "'self' http://127.0.0.1:5173",

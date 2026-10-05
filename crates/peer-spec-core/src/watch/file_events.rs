@@ -4,7 +4,9 @@
 //! **What is watched.** The directories of [`Workbench::watch_roots`], each recursively. Every
 //! catalog publication wakes a follower thread that resolves the roots again and watches or
 //! unwatches only the difference, so the source follows projects, discovery roots and standalone
-//! specifications as they are added, changed and removed.
+//! specifications as they are added, changed and removed. A root that is removed, recreated or
+//! renamed (seen as an event on the root or an ancestor, an error naming it, or a root that is no
+//! longer a directory at the next resolution) is forgotten and watched again while still wanted.
 //!
 //! **What is reported.** Each change event is passed, as absolute paths, to the same entry that
 //! interface-owned sources use (`ProjectWatchSet::note_file_events`), so debounce, the maximum
@@ -23,12 +25,14 @@
 //! Dependencies: the parent module (root resolution and failure reporting) and `notify`, which
 //! is the only place the core touches a platform event API.
 use super::{report_failure, resolve_watch_roots};
+use crate::execution::recover_lock;
 use crate::{CoreState, WorkbenchError};
+use notify::event::ModifyKind;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 /// Identifies the source in the operation id of a failure notice (`file-watch:events`).
 const SOURCE_LABEL: &str = "events";
@@ -46,15 +50,17 @@ impl FileEventSource {
     /// later and is reported as a failed `file-watch:events` operation.
     pub(super) fn start(core: &Arc<CoreState>) -> Result<Self, WorkbenchError> {
         let handler_core = Arc::downgrade(core);
+        let roots = Arc::new(Mutex::new(RootChanges::default()));
+        let handler_roots = roots.clone();
         let watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
-            deliver(&handler_core, event);
+            deliver(&handler_core, &handler_roots, event);
         })
         .map_err(|error| io_error("The file-event watcher could not be created", &error))?;
         let (roots_changed, wakes) = channel();
         let follower_core = Arc::downgrade(core);
         std::thread::Builder::new()
             .name("peer-spec-file-events".into())
-            .spawn(move || follow_roots(watcher, follower_core, wakes))
+            .spawn(move || follow_roots(watcher, follower_core, roots, wakes))
             .map_err(|error| io_error("The file-event thread could not be started", &error))?;
         // The first wake makes the follower watch the roots that exist now.
         roots_changed
@@ -75,11 +81,57 @@ fn io_error(context: &str, error: &dyn std::fmt::Display) -> WorkbenchError {
     WorkbenchError::Io(format!("{context}: {error}"))
 }
 
-/// Runs on the platform's callback thread: records one event batch, or the loss of events.
-fn deliver(core: &Weak<CoreState>, event: notify::Result<Event>) {
+/// The roots the follower last resolved and the roots whose platform watch may no longer be
+/// live, shared by the callback thread and the follower. Neither thread holds the lock while it
+/// calls the watcher, because a platform watcher may wait for its callback thread.
+#[derive(Default)]
+struct RootChanges {
+    wanted: BTreeSet<PathBuf>,
+    /// Roots that were removed, recreated or renamed (or an ancestor was), or that the watcher
+    /// reported an error for. The follower unwatches them and watches them again if wanted.
+    stale: BTreeSet<PathBuf>,
+}
+
+impl RootChanges {
+    /// Marks every wanted root that is one of `paths` or lies below one of them. Returns whether
+    /// any root was marked.
+    fn mark_stale(&mut self, paths: &[PathBuf]) -> bool {
+        let affected: Vec<PathBuf> = self
+            .wanted
+            .iter()
+            .filter(|root| paths.iter().any(|path| root.starts_with(path)))
+            .cloned()
+            .collect();
+        let marked = !affected.is_empty();
+        self.stale.extend(affected);
+        marked
+    }
+}
+
+/// Whether an event can remove, recreate or rename a directory (and so a root's platform watch).
+/// Content modifications are excluded: Windows reports them for a directory whose children
+/// change, and re-watching a root on each of them would lose events.
+fn changes_directory_entries(kind: &EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+    )
+}
+
+/// Runs on the platform's callback thread: records one event batch, or the loss of events. An
+/// event or error that touches a watch root also asks the follower to watch that root again.
+fn deliver(core: &Weak<CoreState>, roots: &Mutex<RootChanges>, event: notify::Result<Event>) {
     let Some(core) = core.upgrade() else {
         return;
     };
+    let root_paths = match &event {
+        Ok(event) if changes_directory_entries(&event.kind) => event.paths.as_slice(),
+        Ok(_) => &[],
+        Err(error) => error.paths.as_slice(),
+    };
+    if !root_paths.is_empty() && recover_lock(roots).mark_stale(root_paths) {
+        core.watch().watch_roots_changed();
+    }
     let paths: Vec<String> = match event {
         Ok(event) if matches!(event.kind, EventKind::Access(_)) => return,
         Ok(event) => event
@@ -108,7 +160,12 @@ fn deliver(core: &Weak<CoreState>, event: notify::Result<Event>) {
 }
 
 /// The follower thread: keeps `watcher` on the current watch roots, once per wake.
-fn follow_roots(mut watcher: RecommendedWatcher, core: Weak<CoreState>, wakes: Receiver<()>) {
+fn follow_roots(
+    mut watcher: RecommendedWatcher,
+    core: Weak<CoreState>,
+    roots: Arc<Mutex<RootChanges>>,
+    wakes: Receiver<()>,
+) {
     let mut watched = BTreeSet::<PathBuf>::new();
     while wakes.recv().is_ok() {
         // One resolution covers every publication that arrived meanwhile.
@@ -124,7 +181,24 @@ fn follow_roots(mut watcher: RecommendedWatcher, core: Weak<CoreState>, wakes: R
                 .flat_map(|root| root.paths)
                 .map(PathBuf::from)
                 .collect();
-        for gone in watched.difference(&wanted).cloned().collect::<Vec<_>>() {
+        let stale = {
+            let mut roots = recover_lock(&roots);
+            roots.wanted = wanted.clone();
+            std::mem::take(&mut roots.stale)
+        };
+        // A root that was deleted (some platforms drop its watch silently) or recreated keeps no
+        // live platform watch, so it is forgotten and, while still wanted, watched again below.
+        let lost: Vec<PathBuf> = watched
+            .iter()
+            .filter(|root| stale.contains(*root) || !root.is_dir())
+            .cloned()
+            .collect();
+        for gone in watched
+            .difference(&wanted)
+            .cloned()
+            .chain(lost)
+            .collect::<Vec<_>>()
+        {
             // A directory that no longer exists has lost its platform watch with it, so an
             // unwatch error here has nothing left to undo.
             let _ = watcher.unwatch(&gone);

@@ -22,6 +22,7 @@
     "allow-start-fresh",
     "allow-quit-application",
     "allow-list-documents",
+    "allow-document-inventory",
     "allow-read-document",
     "allow-describe-image",
     "allow-check-frame-message"
