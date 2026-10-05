@@ -180,7 +180,7 @@ fn parse_configuration(source: &str) -> Result<AgentConfiguration, WorkbenchErro
         },
     })
 }
-pub(super) fn load(connection: &Connection, id: &str) -> Result<Option<AgentRun>, WorkbenchError> {
+pub(crate) fn load(connection: &Connection, id: &str) -> Result<Option<AgentRun>, WorkbenchError> {
     connection
         .query_row("SELECT snapshot FROM agent_runs WHERE id=?1", [id], |r| {
             r.get::<_, String>(0)

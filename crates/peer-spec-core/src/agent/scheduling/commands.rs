@@ -370,10 +370,7 @@ impl Workbench {
             )?;
             tx.execute("INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,'Waiting session updated without changing its queue position')",params![id,run_id])?;
         }
-        tx.execute(
-            "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1",
-            [id],
-        )?;
+        bump_revision(&tx, id)?;
         let position: i64 = tx.query_row(
                 "SELECT COUNT(*) FROM editing_jobs WHERE specification_id=?1 AND state IN('Queued','NeedsResubmission') AND ordinal<=?2",
                 params![id, ordinal],
@@ -437,7 +434,13 @@ impl Workbench {
                 rusqlite::TransactionBehavior::Immediate,
             )?;
             if continue_after_failure {
-                tx.execute("UPDATE editing_jobs SET state='Skipped',version=version+1 WHERE specification_id=?1 AND state IN('Failed','Rejected','Cancelled','NeedsClarification')",[id])?;
+                tx.execute(
+                    &format!(
+                        "UPDATE editing_jobs SET state='Skipped',version=version+1 WHERE specification_id=?1 AND {}",
+                        super::presentation::HOLDS_QUEUE_UNTIL_SKIPPED
+                    ),
+                    [id],
+                )?;
             }
             let n=tx.execute("UPDATE editing_specs SET paused=0,reason=NULL,revision=revision+1 WHERE specification_id=?1 AND revision=?2",params![id,revision])?;
             if n != 1 {
@@ -615,10 +618,7 @@ impl Workbench {
         run.status = AgentRunStatus::Stopped;
         run.error = Some("Queued request withdrawn before dispatch.".into());
         persistence::save(&tx, &run)?;
-        tx.execute(
-            "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1",
-            [&run.specification_id],
-        )?;
+        bump_revision(&tx, &run.specification_id)?;
         tx.commit()?;
         settle_mode_transition(&state.store, &run.specification_id)?;
         persistence::publish_run(&state, id)

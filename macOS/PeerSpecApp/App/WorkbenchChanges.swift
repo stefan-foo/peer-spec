@@ -71,9 +71,9 @@ final class WorkbenchChanges {
     /// Reads the feed's newest sequence before returning, so every change committed after this call reaches
     /// the observers, then waits for changes until `stop()`.
     ///
-    /// The loop never ends on an error: a failed wait is shown once and retried after a short pause, because
-    /// the views must keep receiving updates. It ends only when stopped or when this observer is released,
-    /// and it holds the observer weakly while it waits.
+    /// A failed wait is shown once and retried after a short pause, because the views must keep receiving
+    /// updates. The loop ends when stopped, when this observer is released, or when the workbench is closed,
+    /// which no retry can undo. It holds the observer weakly while it waits.
     init(workbench: Workbench) {
         let start = workbench.latestChangeSequence()
         loop = Task { [weak self] in
@@ -90,6 +90,11 @@ final class WorkbenchChanges {
                         deliver(notice.kind)
                     }
                 } catch {
+                    // A closed workbench never delivers changes again: report it once and stop waiting.
+                    if WorkbenchErrorPresentation.present(error).code == WorkbenchErrorPresentation.Code.closed.rawValue {
+                        if !Task.isCancelled, let self, consecutiveFailures == 0 { failureDidOccur(error) }
+                        return
+                    }
                     guard !Task.isCancelled, let pause = self?.pauseAfterFailure(error) else { return }
                     do { try await Task.sleep(for: pause) } catch { return }
                 }

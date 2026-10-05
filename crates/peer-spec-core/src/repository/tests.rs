@@ -1153,6 +1153,15 @@ fn git_diagnostics_are_classified_without_guessing() {
             Conflict,
         ),
         ("fatal: invalid reference: nowhere", Other),
+        // Local permission and configuration failures are not credentials or network problems.
+        (
+            "fatal: could not create work tree dir 'checkout': Permission denied",
+            Other,
+        ),
+        (
+            "warning: unable to access '/Users/a/.gitconfig': Permission denied\nfatal: unknown error occurred while reading the configuration files",
+            Other,
+        ),
         ("", Other),
     ];
     for (diagnostics, expected) in cases {

@@ -14,9 +14,11 @@
 //! turn in progress). A reply draft of a posted discussion answers as its discussion.
 //!
 //! **No process starts.** Provider readiness comes from the discovery cache
-//! ([`ProviderCache::known_models`](super::provider_cache::ProviderCache::known_models)): the
-//! entry for the current executable and configuration counts wherever it was discovered, Settings
-//! discovery included. When none is cached the model cannot be judged here, so there is no
+//! ([`ProviderCache::advertised_models`](super::provider_cache::ProviderCache::advertised_models)
+//! for the specification's working directory, which a project-level Codex configuration can make
+//! differ, else [`ProviderCache::known_models`](super::provider_cache::ProviderCache::known_models)
+//! for the current executable and configuration wherever it was discovered, Settings discovery
+//! included). When none is cached the model cannot be judged here, so there is no
 //! provider-model reason and the admission, which validates against a discovery it runs itself,
 //! decides. Whether a discovery is running or Settings are being saved is interface state the
 //! core does not know; the interface shows those itself.
@@ -27,6 +29,7 @@
 //! the matching typed error, never the other way round.
 use super::{
     AgentConfiguration, AgentModel, choice, persistence, policy,
+    repository::RepositoryContext,
     scheduling::{EditingMode, options_at},
 };
 use crate::{
@@ -218,6 +221,7 @@ fn provider_reason(
 
 /// The rows the composer rules read, in one consistent read.
 struct Rows {
+    specification_id: String,
     preferences: ComposerPreferences,
     selected_mode: EditingMode,
     effective_mode: EditingMode,
@@ -269,6 +273,7 @@ fn read_rows(
     };
     let options = options_at(connection, Some(specification_id))?.0;
     Ok(Rows {
+        specification_id: specification_id.to_owned(),
         preferences,
         selected_mode: decode(selected)?,
         effective_mode: decode(effective)?,
@@ -289,7 +294,7 @@ impl Workbench {
     /// # Errors
     ///
     /// [`WorkbenchError::InvalidInput`] for an unknown conversation, and the errors of reading
-    /// the saved provider settings.
+    /// the saved provider settings or resolving the specification's working directory.
     pub fn composer_state(&self, conversation_id: &str) -> Result<ComposerState, WorkbenchError> {
         let rows = {
             let reads = self.core.reads()?;
@@ -312,7 +317,7 @@ impl Workbench {
     /// # Errors
     ///
     /// [`WorkbenchError::InvalidInput`] for an unknown or deleted draft, and the errors of reading
-    /// the saved provider settings.
+    /// the saved provider settings or resolving the specification's working directory.
     pub fn composer_state_for_draft(
         &self,
         draft_id: &str,
@@ -336,7 +341,7 @@ impl Workbench {
     }
 
     fn compose_rows(&self, rows: Rows) -> Result<ComposerState, WorkbenchError> {
-        let provider = self.provider_facts()?;
+        let provider = self.provider_facts(&rows.specification_id)?;
         Ok(compose(&ComposerFacts {
             preferences: rows.preferences,
             selected_mode: rows.selected_mode,
@@ -348,8 +353,11 @@ impl Workbench {
         }))
     }
 
-    /// The saved provider settings and what the discovery cache knows of the configured provider.
-    fn provider_facts(&self) -> Result<Provider, WorkbenchError> {
+    /// The saved provider settings and what the discovery cache knows of the configured provider:
+    /// the discovery from the specification's working directory, which is what its admission
+    /// validates against (a project-level Codex configuration can change the models), else any
+    /// discovery for the same executable and configuration.
+    fn provider_facts(&self, specification_id: &str) -> Result<Provider, WorkbenchError> {
         let Some(configuration) =
             persistence::configuration_at(self.core.directory(), || self.core.reads())?
         else {
@@ -358,15 +366,36 @@ impl Workbench {
         let readiness = match policy::verify_binary(Path::new(&configuration.executable_path)) {
             Err(WorkbenchError::Unavailable(detail)) => Readiness::Unavailable(detail),
             Err(error) => return Err(error),
-            Ok(()) => match self.core.provider_cache().known_models(&configuration) {
-                Some(models) => Readiness::Discovered(models),
-                None => Readiness::Undiscovered,
-            },
+            Ok(()) => {
+                let cache = self.core.provider_cache();
+                let working_directory = self.working_directory(specification_id)?;
+                match cache
+                    .advertised_models(&configuration, &working_directory)
+                    .or_else(|| cache.known_models(&configuration))
+                {
+                    Some(models) => Readiness::Discovered(models),
+                    None => Readiness::Undiscovered,
+                }
+            }
         };
         Ok(Provider::Configured {
             configuration,
             readiness,
         })
+    }
+
+    /// The provider working directory of a specification: its canonical folder, resolved the way
+    /// an admission resolves it.
+    fn working_directory(
+        &self,
+        specification_id: &str,
+    ) -> Result<std::path::PathBuf, WorkbenchError> {
+        let project = {
+            let reads = self.core.reads()?;
+            RepositoryContext::registered_project(&reads, specification_id)?
+        };
+        let path = crate::specification(&self.core.catalog(), specification_id)?.path;
+        Ok(RepositoryContext::resolve(project, Path::new(&path))?.working_directory)
     }
 }
 

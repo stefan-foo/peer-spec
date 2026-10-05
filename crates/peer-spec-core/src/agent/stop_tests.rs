@@ -129,3 +129,33 @@ fn durable_stop_is_observed_during_every_setup_phase_within_one_second() {
             .map(drop)
     });
 }
+
+#[test]
+fn an_unreadable_stop_flag_is_retried_and_a_later_stop_is_still_observed() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let database = fixture.database();
+    database
+        .execute("DELETE FROM agent_reservations", [])
+        .unwrap();
+    database.execute(
+        "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES(?1,?2,?3,'fixture-owner')",
+        rusqlite::params![fixture.run_id, fixture.conversation_id, fixture.specification_id],
+    ).unwrap();
+    let stop = StopCheckpoint::for_run(app.core.clone(), &fixture.run_id, &Cancellation::new());
+    database
+        .execute_batch("ALTER TABLE agent_reservations RENAME TO hidden_reservations;")
+        .unwrap();
+    assert!(
+        stop.check().is_ok(),
+        "a failed read is retried, not taken for a stop"
+    );
+    database
+        .execute_batch(
+            "ALTER TABLE hidden_reservations RENAME TO agent_reservations;
+             UPDATE agent_reservations SET cancel_requested=1;",
+        )
+        .unwrap();
+    std::thread::sleep(DURABLE_INTERVAL);
+    assert!(matches!(stop.check(), Err(WorkbenchError::Cancelled(_))));
+}

@@ -527,18 +527,6 @@ final class AgentRunPresentation: ObservableObject {
         return savedAll
     }
 
-    func stopAll() async {
-        guard hasActiveRun else { return }
-        do {
-            try await workbench.stopAllAgents()
-            for index in runs.indices where runs[index].status.isActive {
-                runs[index] = try await workbench.agentRun(runId: runs[index].runId)
-            }
-        } catch {
-            failure = WorkbenchErrorPresentation.describe(error)
-        }
-    }
-
     /// A notice names a run only when its snapshot changed; runs this conversation does not show are ignored.
     private func runDidChange(_ runID: String) {
         guard runs.contains(where: { $0.runId == runID }) else { return }

@@ -112,6 +112,13 @@ impl Workbench {
                     },
                 ));
             }
+            storage::StoreGeneration::Unrelated => {
+                return Err(WorkbenchError::StoreRefused(
+                    StoreRefusal::NotADataDirectory {
+                        path: path.to_string_lossy().into_owned(),
+                    },
+                ));
+            }
             storage::StoreGeneration::Empty | storage::StoreGeneration::Baseline { .. } => {
                 return Err(WorkbenchError::Conflict(format!(
                     "The data directory {} no longer needs a fresh start. Open it normally.",

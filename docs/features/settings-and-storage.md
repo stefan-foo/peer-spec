@@ -27,6 +27,7 @@ Peer Spec chooses its data directory in this order: the `--data-directory` argum
 - **Refused locations.** Network shares and folders inside iCloud Drive or other cloud-storage roots (`~/Library/CloudStorage`, `~/Library/Mobile Documents`) are refused with an explanation naming the path. A folder that is not writable is refused the same way, with **Retry**.
 - **Unsupported synchronization.** Other tools cannot be detected: rclone mounts and manually synchronized or copied data folders are unsupported. Do not sync a data directory.
 - **Start fresh.** A store created before the schema 11 baseline cannot be opened and is left unmodified. **Start fresh…** asks for confirmation, then renames the directory to a dated archive beside it (`<name>-archived-<UTC date and time>`) and creates a new store. Nothing is deleted and specification files are unaffected. A dismissible notice names the archive so you can delete it yourself; Peer Spec never does.
+- **Not a data folder.** A folder that contains other files and no Peer Spec data is refused without Start fresh. Its files and permissions are left as they are; choose an empty folder or an existing data folder instead.
 - **Newer version.** A store created by a newer Peer Spec is refused unmodified, with no suggestion to delete it. Open it with that version or a later one.
 - **Other refusals.** A SQLite library that differs from the reviewed one is refused naming the difference.
 

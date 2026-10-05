@@ -696,6 +696,10 @@ pub(crate) enum AutomaticApplication {
     /// An affected file was edited by the user, so the proposal waits for review instead. The
     /// string explains why; the proposal is `Conflicted` and no file was changed.
     LeftForReview(String),
+    /// Application stopped on a failure that is not an edit conflict (for example a full disk or
+    /// a permission error). As with [`Self::LeftForReview`] no file was changed and the proposal
+    /// waits for review, but the string is a fault the run reports.
+    StoppedOnError(String),
 }
 
 /// Applies only the current verified candidate under the original request's captured conflict
@@ -818,9 +822,13 @@ fn apply_agent_candidate(
     prepared.select(core.objects(), None)?;
     match source_changes::apply(core, &prepared, &row.path) {
         Ok(source_changes::Application::Applied) => Ok(AutomaticApplication::Applied),
-        // Settled `Failed`: nothing changed and the reservation is released.
-        Ok(source_changes::Application::Failed(error)) => {
+        // Settled `Failed`: nothing changed and the reservation is released. A conflict is an
+        // expected edit of an affected file; any other error is a fault the run must report.
+        Ok(source_changes::Application::Failed(error @ WorkbenchError::Conflict(_))) => {
             Ok(AutomaticApplication::LeftForReview(error.to_string()))
+        }
+        Ok(source_changes::Application::Failed(error)) => {
+            Ok(AutomaticApplication::StoppedOnError(error.to_string()))
         }
         Err(error) => {
             let retry = may_retry

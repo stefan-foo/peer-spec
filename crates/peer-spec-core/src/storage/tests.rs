@@ -90,7 +90,10 @@ fn interrupted_creation_before_the_layout_record_is_completed() {
 fn older_unknown_and_newer_contents_are_classified_without_writes() {
     let unknown = Scratch::new("unknown");
     std::fs::write(unknown.0.join("notes.txt"), b"user file").unwrap();
-    assert_eq!(inspect(&unknown.0).unwrap(), StoreGeneration::PreBaseline);
+    assert_eq!(inspect(&unknown.0).unwrap(), StoreGeneration::Unrelated);
+    // An interrupted creation's empty database among other files does not make it a store.
+    drop(database(&unknown.0));
+    assert_eq!(inspect(&unknown.0).unwrap(), StoreGeneration::Unrelated);
 
     let unversioned = Scratch::new("unversioned");
     database(&unversioned.0)

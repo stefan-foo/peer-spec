@@ -40,7 +40,7 @@ use crate::{Cancellation, Workbench, WorkbenchError, WriterSection};
 pub use choice::{AgentChoice, AgentIntegrations};
 pub use composer::{ComposerSelection, ComposerState, EditingAction, SendUnavailableReason};
 pub(crate) use ownership::RunLease;
-pub(crate) use persistence::recover;
+pub(crate) use persistence::{load as load_run, recover};
 pub(crate) use provider_cache::ProviderCache;
 pub use run_summaries::AgentRunSummary;
 pub(crate) use run_summaries::{ACTIVE_RUN, WORKER_RUN, personal_run_ids};

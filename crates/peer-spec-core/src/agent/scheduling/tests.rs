@@ -758,6 +758,45 @@ fn scheduling_clean_merge_preserves_current_changes_and_identical_results_make_n
 }
 
 #[test]
+fn automatic_application_reports_a_filesystem_fault_apart_from_an_edit_conflict() {
+    use crate::journal::{Phase, StepKind, faults};
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let proposal = fixture.propose(&app);
+    let specification = fixture.root.join("spec");
+    // The staging directory cannot be created: a permission fault, not an edit of an affected file.
+    let locked = specification.clone();
+    let fault = faults::arm_action(
+        app.data_directory(),
+        StepKind::StagingIntent,
+        Phase::AfterRecord,
+        1,
+        move || std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap(),
+    );
+    let outcome = crate::review::apply_agent_proposal_with_policy(
+        &app.core,
+        &proposal.summary.proposal_id,
+        None,
+        ConflictPolicy::CleanMerge,
+    );
+    std::fs::set_permissions(&specification, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(fault.fired());
+    assert!(
+        matches!(
+            outcome,
+            Ok(crate::review::AutomaticApplication::StoppedOnError(_))
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(specification.join("README.md")).unwrap(),
+        "# Original\r\nCafé 🚀\r\n",
+        "no file changed"
+    );
+}
+
+#[test]
 fn scheduling_only_bounded_correspondence_failures_authorize_reconciliation() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
