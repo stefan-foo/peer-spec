@@ -346,7 +346,7 @@
 
 ### T5.4 Proposal presentation, skill mentions and anchor grammar
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: `proposal_presentation(proposal_id)`; `skill_mentions::{encode, decode, rank}`; one anchor/slug grammar with limits in Unicode scalar values consumed unchanged by Swift and the renderer.
 - Traceability: REQ-047.1, 047.6.
@@ -354,7 +354,7 @@
 
 ### T5.5 Editing activity, composer state and worker runs
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: `EditingActivity` per-job `queue_position`, `needs_attention`, `can_run_now`, `can_move_earlier`/`can_move_later` and typed `blocker`; `composer_state(conversation)` with editing action label, queued flag and typed send-unavailable reason; run summaries carry `is_worker_run`, conversation snapshot carries active and latest run IDs.
 - Traceability: REQ-047.1; design §6.

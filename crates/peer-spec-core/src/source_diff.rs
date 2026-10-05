@@ -32,10 +32,23 @@ pub struct ProposalDiffRow {
     pub line_ending: ProposalDiffLineEnding,
 }
 
+/// A contiguous changed passage with nearby context; omitted source stays available in the
+/// complete rows. `id` is the index of its first row in the complete rows.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct ProposalDiffHunk {
+    pub id: u64,
+    pub rows: Vec<ProposalDiffRow>,
+}
+
+/// Context rows kept before and after every change in a hunk.
+pub const HUNK_CONTEXT_ROWS: usize = 3;
+
 /// A bounded proposal comparison or an explicit reason exact source views must be used.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ProposalDiffOutput {
     pub rows: Option<Vec<ProposalDiffRow>>,
+    /// The changed passages of `rows` with three rows of context, merged where they overlap.
+    pub hunks: Option<Vec<ProposalDiffHunk>>,
     pub diagnostic: Option<String>,
 }
 
@@ -53,7 +66,7 @@ fn proposal_diff_with_deadline(before: &str, after: &str, deadline: Instant) -> 
         );
     }
 
-    let rows = line_diff_with_deadline(before, after, deadline)
+    let rows: Vec<ProposalDiffRow> = line_diff_with_deadline(before, after, deadline)
         .iter_all_changes()
         .map(|change| {
             let (source, line_ending) = split_line(change.value());
@@ -72,9 +85,35 @@ fn proposal_diff_with_deadline(before: &str, after: &str, deadline: Instant) -> 
         })
         .collect();
     ProposalDiffOutput {
+        hunks: Some(hunks(&rows)),
         rows: Some(rows),
         diagnostic: None,
     }
+}
+
+/// Groups the changed rows of a complete comparison into hunks: every added or removed row
+/// with [`HUNK_CONTEXT_ROWS`] context rows on each side, overlapping or touching windows merged,
+/// so every edit appears exactly once and no context row twice. Unchanged content yields none.
+pub fn hunks(rows: &[ProposalDiffRow]) -> Vec<ProposalDiffHunk> {
+    let mut windows: Vec<std::ops::Range<usize>> = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        if row.kind == ProposalDiffRowKind::Context {
+            continue;
+        }
+        let window = index.saturating_sub(HUNK_CONTEXT_ROWS)
+            ..(index + HUNK_CONTEXT_ROWS + 1).min(rows.len());
+        match windows.last_mut() {
+            Some(last) if window.start <= last.end => last.end = last.end.max(window.end),
+            _ => windows.push(window),
+        }
+    }
+    windows
+        .into_iter()
+        .map(|window| ProposalDiffHunk {
+            id: window.start as u64,
+            rows: rows[window].to_vec(),
+        })
+        .collect()
 }
 
 /// Uses the same line algorithm for bounded correspondence checks with a caller-owned deadline.
@@ -102,6 +141,7 @@ fn split_line(line: &str) -> (&str, ProposalDiffLineEnding) {
 fn refused(diagnostic: &str) -> ProposalDiffOutput {
     ProposalDiffOutput {
         rows: None,
+        hunks: None,
         diagnostic: Some(diagnostic.into()),
     }
 }
@@ -149,6 +189,64 @@ mod tests {
         assert_eq!(changes[1].after_line_number, Some(30));
         assert_eq!(changes[2].before_line_number, Some(5_500));
         assert_eq!(changes[3].after_line_number, Some(5_500));
+    }
+
+    #[test]
+    fn hunks_start_near_changes_keep_every_edit_and_never_repeat_context() {
+        let before = (1..=6_000)
+            .map(|i| format!("line {i}\n"))
+            .collect::<String>();
+        let after = before
+            .replace("line 30\n", "revised 30\n")
+            .replace("line 5500\n", "revised 5500\n");
+        let output = proposal_diff(&before, &after);
+        let rows = output.rows.expect("large diff");
+        let hunks = output.hunks.expect("hunks of a complete diff");
+        assert_eq!(hunks.len(), 2);
+        assert_eq!(hunks[0].rows[0].before_line_number, Some(27));
+        assert_eq!(hunks[1].rows[0].before_line_number, Some(5_497));
+        let changed: Vec<_> = hunks
+            .iter()
+            .flat_map(|hunk| &hunk.rows)
+            .filter(|row| row.kind != ProposalDiffRowKind::Context)
+            .collect();
+        let expected: Vec<_> = rows
+            .iter()
+            .filter(|row| row.kind != ProposalDiffRowKind::Context)
+            .collect();
+        assert_eq!(changed, expected);
+        let lines: Vec<_> = hunks
+            .iter()
+            .flat_map(|hunk| &hunk.rows)
+            .filter_map(|row| row.before_line_number)
+            .collect();
+        let distinct: std::collections::HashSet<_> = lines.iter().collect();
+        assert_eq!(distinct.len(), lines.len());
+        assert_eq!(hunks[0].id, 26);
+    }
+
+    #[test]
+    fn hunks_merge_overlapping_windows_and_ignore_unchanged_content() {
+        let context = |number: u64| ProposalDiffRow {
+            kind: ProposalDiffRowKind::Context,
+            before_line_number: Some(number),
+            after_line_number: Some(number),
+            source: format!("line {number}"),
+            line_ending: ProposalDiffLineEnding::Lf,
+        };
+        assert!(hunks(&(1..=20).map(context).collect::<Vec<_>>()).is_empty());
+        assert!(hunks(&[]).is_empty());
+        let mut rows: Vec<_> = (1..=20).map(context).collect();
+        rows[4].kind = ProposalDiffRowKind::Removed;
+        rows[10].kind = ProposalDiffRowKind::Added;
+        // Windows 1..8 and 7..14 overlap by one row, so they merge into one hunk.
+        let merged = hunks(&rows);
+        assert_eq!(merged.len(), 1);
+        assert_eq!((merged[0].id, merged[0].rows.len()), (1, 13));
+        rows[10].kind = ProposalDiffRowKind::Context;
+        rows[15].kind = ProposalDiffRowKind::Added;
+        // Windows 1..8 and 12..19 do not touch.
+        assert_eq!(hunks(&rows).len(), 2);
     }
 
     #[test]

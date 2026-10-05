@@ -335,10 +335,26 @@ impl From<peer_spec_core::source_diff::ProposalDiffRow> for ProposalDiffRow {
     }
 }
 
+/// A changed passage of a complete diff with its context rows; `id` is the index of its first row.
+#[derive(uniffi::Record)]
+pub struct ProposalHunk {
+    pub id: u64,
+    pub rows: Vec<ProposalDiffRow>,
+}
+impl From<peer_spec_core::source_diff::ProposalDiffHunk> for ProposalHunk {
+    fn from(value: peer_spec_core::source_diff::ProposalDiffHunk) -> Self {
+        Self {
+            id: value.id,
+            rows: value.rows.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 /// A bounded proposal diff or an explicit reason to show exact source instead.
 #[derive(uniffi::Record)]
 pub struct ProposalDiffOutput {
     pub rows: Option<Vec<ProposalDiffRow>>,
+    pub hunks: Option<Vec<ProposalHunk>>,
     pub diagnostic: Option<String>,
 }
 impl From<peer_spec_core::source_diff::ProposalDiffOutput> for ProposalDiffOutput {
@@ -347,6 +363,9 @@ impl From<peer_spec_core::source_diff::ProposalDiffOutput> for ProposalDiffOutpu
             rows: value
                 .rows
                 .map(|rows| rows.into_iter().map(Into::into).collect()),
+            hunks: value
+                .hunks
+                .map(|hunks| hunks.into_iter().map(Into::into).collect()),
             diagnostic: value.diagnostic,
         }
     }

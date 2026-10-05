@@ -113,17 +113,22 @@ impl From<core::DiscussionPage> for DiscussionPage {
     }
 }
 
-/// A conversation with the message a person may still correct.
+/// A conversation with the message a person may still correct and its personal runs: the newest in
+/// progress and the newest of any status. A Single worker's runs are never either.
 #[derive(uniffi::Record)]
 pub struct ConversationSnapshot {
     pub conversation: Conversation,
     pub editable_message_id: Option<String>,
+    pub active_run_id: Option<String>,
+    pub latest_run_id: Option<String>,
 }
 impl From<core::ConversationSnapshot> for ConversationSnapshot {
     fn from(value: core::ConversationSnapshot) -> Self {
         Self {
             conversation: value.conversation.into(),
             editable_message_id: value.editable_message_id,
+            active_run_id: value.active_run_id,
+            latest_run_id: value.latest_run_id,
         }
     }
 }
@@ -318,4 +323,16 @@ impl Workbench {
         })
         .await
     }
+}
+
+/// Validates a heading anchor against the core's one grammar (`h-<offset>` or `md-<slug>`, slug
+/// limits in Unicode scalar values) and returns it unchanged. The native outline request and any
+/// anchor handed to the renderer must pass through here; no interface keeps its own rule.
+#[uniffi::export]
+pub async fn validate_heading_anchor(anchor: String) -> Result<String, WorkbenchError> {
+    run(Lane::Interactive, move |_| {
+        peer_spec_core::heading_anchor::HeadingAnchor::parse(&anchor)
+            .map(|parsed| parsed.to_string())
+    })
+    .await
 }

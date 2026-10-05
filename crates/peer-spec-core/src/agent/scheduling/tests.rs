@@ -3,7 +3,7 @@ use super::*;
 use crate::agent::output::{self, action_tests};
 use crate::review::test_support::ProposalFixture;
 
-fn restart_in_mode(fixture: &ProposalFixture, mode: EditingMode) -> Workbench {
+pub(super) fn restart_in_mode(fixture: &ProposalFixture, mode: EditingMode) -> Workbench {
     let app = fixture.app();
     action_tests::configure(fixture);
     let activity = app.editing_activity(&fixture.specification_id).unwrap();
@@ -15,7 +15,7 @@ fn restart_in_mode(fixture: &ProposalFixture, mode: EditingMode) -> Workbench {
     drop(app);
     fixture.app()
 }
-fn enqueue(app: &Workbench, conversation: &str, dependency: Option<&str>) -> AgentRun {
+pub(super) fn enqueue(app: &Workbench, conversation: &str, dependency: Option<&str>) -> AgentRun {
     let message = app.latest_human_message(conversation).unwrap().unwrap();
     app.enqueue_editing_action(
         conversation,
@@ -27,7 +27,7 @@ fn enqueue(app: &Workbench, conversation: &str, dependency: Option<&str>) -> Age
     )
     .unwrap()
 }
-fn new_conversation(app: &Workbench, spec: &str, text: &str) -> String {
+pub(super) fn new_conversation(app: &Workbench, spec: &str, text: &str) -> String {
     let draft = app
         .start_chat_draft(spec, &uuid::Uuid::new_v4().to_string())
         .unwrap();

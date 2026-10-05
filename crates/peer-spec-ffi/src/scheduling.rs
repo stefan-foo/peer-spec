@@ -159,6 +159,14 @@ pub struct EditingJob {
     pub diagnostic: Option<String>,
     pub run: AgentRun,
     pub proposal_id: Option<String>,
+    /// One-based place among the waiting jobs of the ordered queue; absent for other jobs.
+    pub queue_position: Option<u64>,
+    pub needs_attention: bool,
+    /// Run now is admissible by the core's claim rule (capacity and source fences are checked again).
+    pub can_run_now: bool,
+    /// Swapping with the previous or next waiting job keeps every prerequisite first.
+    pub can_move_earlier: bool,
+    pub can_move_later: bool,
 }
 impl From<core::EditingJob> for EditingJob {
     fn from(v: core::EditingJob) -> Self {
@@ -175,6 +183,44 @@ impl From<core::EditingJob> for EditingJob {
             diagnostic: v.diagnostic,
             run: v.run.into(),
             proposal_id: v.proposal_id,
+            queue_position: v.queue_position,
+            needs_attention: v.needs_attention,
+            can_run_now: v.can_run_now,
+            can_move_earlier: v.can_move_earlier,
+            can_move_later: v.can_move_later,
+        }
+    }
+}
+/// Why a paused ordered queue does not continue.
+#[derive(uniffi::Enum)]
+pub enum QueueBlockerKind {
+    /// Failed, Rejected, Cancelled or NeedsClarification jobs; skipping them resumes the queue.
+    NeedsAttention,
+    /// A source operation needs the user's resolution; it cannot be skipped.
+    RecoveryRequired,
+    /// Waiting requests of another editing mode need explicit resubmission.
+    NeedsResubmission,
+}
+impl From<core::QueueBlockerKind> for QueueBlockerKind {
+    fn from(value: core::QueueBlockerKind) -> Self {
+        match value {
+            core::QueueBlockerKind::NeedsAttention => Self::NeedsAttention,
+            core::QueueBlockerKind::RecoveryRequired => Self::RecoveryRequired,
+            core::QueueBlockerKind::NeedsResubmission => Self::NeedsResubmission,
+        }
+    }
+}
+/// The jobs that hold a paused ordered queue, and why.
+#[derive(uniffi::Record)]
+pub struct QueueBlocker {
+    pub job_ids: Vec<String>,
+    pub kind: QueueBlockerKind,
+}
+impl From<core::QueueBlocker> for QueueBlocker {
+    fn from(value: core::QueueBlocker) -> Self {
+        Self {
+            job_ids: value.job_ids,
+            kind: value.kind.into(),
         }
     }
 }
@@ -192,6 +238,8 @@ pub struct EditingActivity {
     pub options: EditingOptions,
     pub uses_app_default: bool,
     pub jobs: Vec<EditingJob>,
+    /// Why a paused ordered queue does not continue; absent otherwise.
+    pub blocker: Option<QueueBlocker>,
     pub context_events: Vec<String>,
     pub next_context_action: Option<String>,
 }
@@ -209,6 +257,7 @@ impl From<core::EditingActivity> for EditingActivity {
             options: v.options.into(),
             uses_app_default: v.uses_app_default,
             jobs: v.jobs.into_iter().map(Into::into).collect(),
+            blocker: v.blocker.map(Into::into),
             context_events: v.context_events,
             next_context_action: v.next_context_action,
         }
