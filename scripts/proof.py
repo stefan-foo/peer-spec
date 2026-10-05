@@ -60,11 +60,13 @@ class Report:
 
     def render(self) -> str:
         head = subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        # The harness itself must match the commit; other people's uncommitted work elsewhere in the
-        # checkout does not affect what ran, so it is counted, not treated as a dirty build.
+        # The harness bytes must match the commit (compared by blob id, so a staged mode-only change
+        # does not count); other people's uncommitted work elsewhere in the checkout does not affect
+        # what ran, so it is counted, not treated as a dirty build.
         harness = Path(__file__).resolve().relative_to(REPO_ROOT).as_posix()
-        harness_dirty = subprocess.run(["git", "-C", str(REPO_ROOT), "status", "--porcelain", "--", harness],
-                                       capture_output=True, text=True).stdout.strip()
+        committed = subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", f"HEAD:{harness}"], capture_output=True, text=True).stdout.strip()
+        running = subprocess.run(["git", "-C", str(REPO_ROOT), "hash-object", "--", harness], capture_output=True, text=True).stdout.strip()
+        harness_dirty = not committed or committed != running
         others = len(subprocess.run(["git", "-C", str(REPO_ROOT), "status", "--porcelain"], capture_output=True, text=True).stdout.splitlines())
         dirty = (f" (UNCOMMITTED CHANGES in `{harness}`)" if harness_dirty else
                  f" (`{harness}` matches this commit; {others} other uncommitted path(s) in the checkout)" if others else "")
