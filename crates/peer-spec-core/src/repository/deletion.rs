@@ -100,7 +100,7 @@ impl Workbench {
         let result = git
             .at(
                 Path::new(&source.root),
-                GitAccess::UserCommand,
+                GitAccess::UserCommand(super::UserOperation::WorktreeDeletion),
                 cancellation,
             )
             .and_then(|repository| {

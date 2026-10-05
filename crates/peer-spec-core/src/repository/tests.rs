@@ -556,6 +556,7 @@ fn repository_switch_reconciles_inventory_and_invalidates_previews() {
             &old.revision,
             "refs/heads/feature/review",
             None,
+            &test_operation(),
             &Cancellation::new(),
         )
         .unwrap();
@@ -597,6 +598,7 @@ fn repository_dirty_refusal_and_stale_revision_preserve_source() {
                 &old.revision,
                 "refs/heads/feature/review",
                 None,
+                &test_operation(),
                 &Cancellation::new()
             )
             .is_err()
@@ -615,6 +617,7 @@ fn repository_dirty_refusal_and_stale_revision_preserve_source() {
             &old.revision,
             "refs/heads/main",
             None,
+            &test_operation(),
             &Cancellation::new()
         ),
         Err(WorkbenchError::Conflict(_))
@@ -652,6 +655,7 @@ fn repository_checked_out_branch_refuses_reuse_and_explicit_detached_copy_works(
                 &f.snapshot().revision,
                 "refs/heads/feature/review",
                 None,
+                &test_operation(),
                 &Cancellation::new()
             )
             .is_err()
@@ -953,7 +957,7 @@ fn repository_fetch_and_remote_tracking_checkout_do_not_change_the_original_feat
     git(&f.repo, &["branch", "-D", "feature/review"]);
     let fetched = f
         .app()
-        .fetch_repository_branches(&f.project_id, &Cancellation::new())
+        .fetch_repository_branches(&f.project_id, &test_operation(), &Cancellation::new())
         .unwrap();
     assert_eq!(fetched.branch.as_deref(), Some("main"));
     assert!(
@@ -994,6 +998,7 @@ fn repository_pending_creation_blocks_checkout_and_cancelled_commands_do_not_cre
             &before.revision,
             "refs/heads/feature/review",
             None,
+            &test_operation(),
             &Cancellation::new()
         ),
         Err(WorkbenchError::RecoveryRequired(_))
@@ -1085,6 +1090,7 @@ fn checkout_reservation_refuses_agent_admission_and_is_released_after_git_fails(
                 &before.revision,
                 "refs/heads/feature/review",
                 None,
+                &test_operation(),
                 &Cancellation::new(),
             )
         });
@@ -1147,7 +1153,7 @@ fn fetch_from_an_unreachable_remote_is_a_network_failure() {
     );
     let error = f
         .app()
-        .fetch_repository_branches(&f.project_id, &Cancellation::new())
+        .fetch_repository_branches(&f.project_id, &test_operation(), &Cancellation::new())
         .unwrap_err();
     assert!(
         matches!(
@@ -1258,9 +1264,136 @@ fn switch_cancels_scans_under_its_checkout_root() {
             &old.revision,
             "refs/heads/feature/review",
             None,
+            &test_operation(),
             &Cancellation::new(),
         )
         .unwrap();
     assert!(nested.is_cancelled());
     assert!(!sibling.is_cancelled());
+}
+
+/// The identifier a user Git command is registered under in these tests.
+fn test_operation() -> OperationId {
+    OperationId::new("test-operation").unwrap()
+}
+
+/// The progress notices published so far for `operation`.
+fn progress_notices(app: &Workbench, operation: &OperationId) -> Vec<OperationProgress> {
+    crate::execution::tests::block_on(app.wait_for_changes(0, std::time::Duration::ZERO))
+        .unwrap()
+        .into_iter()
+        .filter_map(|notice| match notice.kind {
+            ChangeKind::OperationProgressed {
+                operation_id,
+                progress,
+            } if operation_id == operation.as_str() => Some(progress),
+            _ => None,
+        })
+        .collect()
+}
+
+/// DR-18: a fetch publishes Git's `--progress` output as progress notices of its operation, and
+/// the progress lines stay out of the result.
+#[test]
+fn fetch_publishes_git_progress_for_its_operation() {
+    let f = Fixture::new();
+    // A remote with objects the repository lacks, so the fetch transfers (and reports) them.
+    let remote = f.base.join("remote");
+    std::fs::create_dir_all(&remote).unwrap();
+    git(&remote, &["init", "--initial-branch=main"]);
+    for index in 0..20 {
+        std::fs::write(remote.join(format!("{index}.md")), format!("# {index}\n")).unwrap();
+    }
+    git(&remote, &["add", "."]);
+    git(&remote, &["commit", "-m", "Remote"]);
+    git(
+        &f.repo,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    let operation = test_operation();
+    let fetched = f
+        .app()
+        .fetch_repository_branches(&f.project_id, &operation, &Cancellation::new())
+        .unwrap();
+    assert!(
+        fetched
+            .branches
+            .iter()
+            .any(|b| b.reference == "refs/remotes/origin/main")
+    );
+    let progress = progress_notices(f.app(), &operation);
+    assert!(
+        progress
+            .iter()
+            .any(|p| p.total.is_some_and(|total| p.completed == total)),
+        "a finished phase is always reported: {progress:?}"
+    );
+}
+
+/// REQ-055.2–055.3, REQ-060.5: a fetch that hangs on its remote is not ended by a time limit;
+/// the user's cancel stops Git, the result is an interruption that names the fetch and
+/// reports the lock file present in the repository, and the lock file is left in place.
+/// The remote is a listener that never answers, so the fetch waits until it is stopped.
+#[test]
+fn cancelling_a_hanging_fetch_interrupts_git_and_reports_leftover_locks() {
+    let f = Fixture::new();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    git(
+        &f.repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            &format!("http://127.0.0.1:{port}/repository.git"),
+        ],
+    );
+    // Stands in for the index lock of an earlier Git that was killed while writing.
+    let lock = f.repo.join(".git").join("index.lock");
+    std::fs::write(&lock, "").unwrap();
+    let cancellation = Cancellation::new();
+    // Cancels once Git's request reached the remote and has waited a while, holding the
+    // connection open without answering.
+    let cancel = {
+        let cancellation = cancellation.clone();
+        std::thread::spawn(move || {
+            // Bounded, so a fetch that fails before connecting fails the test instead of
+            // hanging it.
+            listener.set_nonblocking(true).unwrap();
+            let waiting = std::time::Instant::now();
+            let connection = loop {
+                match listener.accept() {
+                    Ok((connection, _)) => break Some(connection),
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && waiting.elapsed() < std::time::Duration::from_secs(60) =>
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    Err(_) => break None,
+                }
+            };
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let stopping = std::time::Instant::now();
+            cancellation.cancel();
+            (connection, stopping)
+        })
+    };
+    let error = f
+        .app()
+        .fetch_repository_branches(&f.project_id, &test_operation(), &cancellation)
+        .unwrap_err();
+    let (connection, stopping) = cancel.join().unwrap();
+    assert!(stopping.elapsed() < std::time::Duration::from_secs(15));
+    let WorkbenchError::GitFailed {
+        kind: crate::GitFailureKind::Interrupted,
+        detail,
+    } = &error
+    else {
+        panic!("{error:?}");
+    };
+    assert!(detail.starts_with("Fetch was cancelled"), "{detail}");
+    assert!(detail.contains(&lock.display().to_string()), "{detail}");
+    assert!(lock.exists(), "lock files are reported, never deleted");
+    drop(connection);
 }
