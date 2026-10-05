@@ -14,13 +14,11 @@ pub async fn storage_usage(
     launched: State<'_, LaunchedWorkbench>,
     operation_id: String,
 ) -> Result<StorageUsage, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    let job_workbench = workbench.clone();
     run_operation(
-        &workbench,
+        workbench(&launched)?,
         Lane::External,
         operation_id,
-        move |cancellation| job_workbench.storage_usage(&cancellation),
+        move |workbench, cancellation| workbench.storage_usage(&cancellation),
     )
     .await
 }
@@ -32,13 +30,11 @@ pub async fn clear_temporary_storage(
     launched: State<'_, LaunchedWorkbench>,
     operation_id: String,
 ) -> Result<StorageCleanupResult, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    let job_workbench = workbench.clone();
     run_operation(
-        &workbench,
+        workbench(&launched)?,
         Lane::External,
         operation_id,
-        move |cancellation| job_workbench.clear_temporary_storage(&cancellation),
+        move |workbench, cancellation| workbench.clear_temporary_storage(&cancellation),
     )
     .await
 }
