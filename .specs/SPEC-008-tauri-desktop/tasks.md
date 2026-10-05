@@ -606,16 +606,15 @@
 
 ### T1.20 Git operations: progress, cancellation and reservations
 
-- [ ] Implemented
-- Status 2026-10-05: partial (Git runner done; startup lock reporting open).
+- [x] Implemented
+- Status 2026-10-05: implemented (merged `bacc886`). D38 drops startup lock detection and keeps the operation in the error text, as in the native app.
   - **Limits:** inspection and worktree deletion keep the 30 s limit. Fetch, switch and worktree creation have none and stop only on the operation's cancel. A stop sends `ProcessTree::request_exit` (SIGTERM to the group on Unix; nothing on Windows, which has no graceful signal for a console-less child), waits up to 5 s, then kills the tree.
   - **Errors (R-09):** user-command failures name the operation ("Fetch failed. …", "Branch switch was cancelled, …"). The operation is in `detail` only; `GitFailed` has no typed operation field.
   - **Locks (R-10):** after a stopped user command, `repository/locks.rs` reads `.git` and `commondir` without running Git and reports `index.lock` and `HEAD.lock` of every worktree, `packed-refs.lock` and `refs/**/*.lock`, with guidance. Nothing is deleted.
   - **Progress (DR-18):** fetch and switch pass `--progress`. Progress lines are parsed out of stderr (kept out of diagnostics), rate-limited (new phase, finished phase, or 500 ms) and published as the new `ChangeKind::OperationProgressed { operation_id, progress: OperationProgress { phase, completed, total } }`. `fetch_repository_branches` and `switch_repository_branch` take the `OperationId`. `git worktree add` has no `--progress`, so creation reports none. FFI enum and record added; Swift ignores the case until T1.27.
   - **Windows tests (Git 2.42):** `repository::` 37 passed, 3 ignored. New: `cancelling_a_hanging_fetch_interrupts_git_and_reports_leftover_locks` (real Git against a remote that never answers), `fetch_publishes_git_progress_for_its_operation`, and `repository::process::tests` (user commands outlast a shortened inspection limit; a cancelled command in a linked worktree reports index and ref locks; progress parsing). `wire::` and `change_feed::` passed. Clippy adds no lints, and the macOS-target type-check of the core and FFI is clean.
   - **Open:**
-    - Startup lock detection (D26) is implemented as `locks::leftover` but not reported: every channel to interfaces (a `RecoveryBlockerKind` variant, a `RepositorySnapshot` field or a new query) is an FFI contract change that needs a decision.
-    - `desktop/src/generated/bindings.ts` is not regenerated (the drift test needs the CEF desktop build).
+    - `desktop/src/generated/bindings.ts` regenerated in `0da385b`; desktop host tests (25) and the interface checks pass.
     - Swift build, Linux and macOS runs (`./scripts/test-core.sh -p peer-spec-core repository::`).
 - [ ] Verified on Windows
 - [ ] Verified on Linux
