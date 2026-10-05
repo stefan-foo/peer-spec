@@ -909,6 +909,13 @@
 - Traceability: REQ-056.3, 056.5, REQ-059.4; SCN-174, SCN-236; S-05, S-06, T-06, B-04, P-11.
 - Tests: SCN-174 and SCN-236 per engine; `test-native-reader.sh`, `test-native-transcript.sh` and `test-diagram-zoom.sh` in a Mac session.
 - Depends on: T2.4, G4 (bundler).
+- Status 2026-10-05: hardening done in the shared renderer; engine tests, transcript surface and bundle recipe open.
+  - **Mermaid on demand:** `index.html` and `hosts/tauri.html` no longer load `vendor/mermaid.js`; `renderer.js` adds it on the first diagram (failed loads show on the diagram and retry). The host test checks the path is still served.
+  - **Configuration (SCN-174, REQ-056.3):** rejected before Mermaid loads: `%%{init}%%`, `%%{initialize}%%` (previously missed) and `%%{config}%%` anywhere in the text, and front matter with anything but a one-line `title` or `displayMode`.
+  - **Diagram `<style>` (S-05):** the design's "removed or scoped" policy. Rules not scoped to the SVG's id and at-rules other than `@keyframes` are dropped; a style in an SVG without an id is removed. Mermaid already namespaces its own rules, so real diagrams keep all 64 rules.
+  - **Attribute allowlist (S-06):** `ALLOW_DATA_ATTR` is off; content keeps only `data-ps-source` and the protocol's reference attributes (URI-safe, values checked by the existing hook). `data-peer-spec-*` and `data-discussion-marker-id` are stripped.
+  - **Validation:** Vitest `sharedRenderer.test.ts` (happy-dom: loading and configuration rejection). DOMPurify does not sanitize under happy-dom and constructed style sheets have no rules there, so S-05/S-06 were checked once in headless Edge (Chromium) with a scratch harness over the real files and the real Mermaid: no Mermaid before a diagram, four configured diagrams rejected without loading Mermaid, renderer-owned and unknown data attributes and `onclick` stripped with references kept, crafted unscoped/`@import`/`@font-face`/`@media` rules dropped, body style unchanged. Host: `cargo test -p peer-spec-desktop` (33 passed); `cargo test -p peer-spec-core --lib renderer_protocol` (9 passed, protocol unchanged). The app built and started; a document with and without a diagram was not shown on screen because opening one needs input.
+  - **Open:** a committed real-engine renderer test (WebView2/CEF, WebKitGTK, WebKit; SCN-236 per engine); transcripts in one content surface (no conversation view yet); `tools/renderer-bundle/` (needs bundler approval, G4); macOS: `test-native-reader.sh`, `test-native-transcript.sh`, `test-diagram-zoom.sh` (mac-session.md §1 step 3).
 
 ### T2.6 Design system
 
