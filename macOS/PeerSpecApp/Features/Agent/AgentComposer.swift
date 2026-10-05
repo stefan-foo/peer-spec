@@ -38,6 +38,10 @@ struct AgentComposer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 6 : 8) {
             EditingReceiptView(activity: session.editingActivity, conversationID: session.saved.conversationId)
+            if let conversationID = session.saved.conversationId {
+                RecoveryBlockerList(recovery: settings.recovery, scope: .discussion(conversationID),
+                                    showActivity: { activity.show() }, padding: 0)
+            }
             if let failure = settings.failure, failure != session.failure {
                 InlineNotice(message: failure)
             }

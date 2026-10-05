@@ -19,6 +19,8 @@ final class AgentSettings: ObservableObject {
     private let workbench: Workbench
     /// The application's change feed, shared with the activity and run presentations this object creates.
     let changes: WorkbenchChanges
+    /// The window's recovery blockers, shared by every specification, project and discussion surface that shows them.
+    let recovery: RecoveryBlockers
     private var editingActivities: [String: EditingActivityPresentation] = [:]
 
     func editingActivity(for specificationID: String) -> EditingActivityPresentation {
@@ -66,6 +68,7 @@ final class AgentSettings: ObservableObject {
     init(workbench: Workbench, changes: WorkbenchChanges) {
         self.workbench = workbench
         self.changes = changes
+        recovery = RecoveryBlockers(workbench: workbench, changes: changes)
     }
 
     /// Creates an independent settings draft without contacting the provider.
@@ -438,6 +441,23 @@ final class AgentRunPresentation: ObservableObject {
         }
     }
 
+    /// Shows the turn a committed submission started. The core already admitted it, so this only reads it; a failed
+    /// read is shown and the run's own change notices keep the presentation current once it is listed.
+    func adopt(runID: String) async {
+        do {
+            let run = try await workbench.agentRun(runId: runID)
+            observedRunIDs.insert(run.runId)
+            merge(run)
+            failure = nil
+            if run.status == .completed { await loadActionOutcome(for: run) }
+        } catch {
+            failure = WorkbenchErrorPresentation.describe(error)
+        }
+        await editingActivity?.refresh()
+    }
+
+    /// Requests the stop and returns at once: the core settles the run on its worker and announces the outcome
+    /// as a run change, which updates `runs`.
     func stop() {
         guard let run = activeRun else { return }
         Task {

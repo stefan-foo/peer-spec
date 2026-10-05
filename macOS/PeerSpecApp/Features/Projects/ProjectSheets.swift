@@ -240,6 +240,9 @@ struct NewSpecificationSheet: View {
                 InlineNotice(message: failure)
                     .accessibilityIdentifier("new-specification-error")
             }
+            if let recovery = model.recoveryBlockers {
+                RecoveryBlockerList(recovery: recovery, scope: .project(model.creationDraft.projectID), padding: 0)
+            }
 
             HStack {
                 Spacer()
