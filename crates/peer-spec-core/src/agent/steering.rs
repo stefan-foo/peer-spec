@@ -12,7 +12,15 @@ CREATE TABLE agent_steering (
  run_id TEXT NOT NULL REFERENCES agent_runs(id), message_id TEXT NOT NULL, message_version INTEGER NOT NULL,
  body TEXT NOT NULL, thread_id TEXT NOT NULL, turn_id TEXT NOT NULL,
  status TEXT NOT NULL CHECK(status IN ('Queued','Sending','Delivered','Rejected','Uncertain')), detail TEXT);
-CREATE INDEX agent_steering_run ON agent_steering(run_id, status, ordinal);";
+CREATE INDEX agent_steering_run ON agent_steering(run_id, status, ordinal);
+-- SteeringChanged notices carry the run's steering_version: each admitted request and each
+-- committed status change advances it.
+CREATE TRIGGER agent_steering_admitted AFTER INSERT ON agent_steering BEGIN
+ UPDATE agent_runs SET steering_version=steering_version+1 WHERE id=NEW.run_id;
+END;
+CREATE TRIGGER agent_steering_changed AFTER UPDATE OF status,detail ON agent_steering BEGIN
+ UPDATE agent_runs SET steering_version=steering_version+1 WHERE id=NEW.run_id;
+END;";
 
 /// Exact input captured at admission. Provider IDs are never taken from native selection state.
 pub(super) struct Delivery {
@@ -179,6 +187,7 @@ impl Workbench {
         let result = load(&db, request_id)?
             .ok_or_else(|| WorkbenchError::Storage("Steering receipt was not retained.".into()))?;
         db.commit()?;
+        persistence::publish_run(&state, run_id)?;
         Ok(result)
     }
 

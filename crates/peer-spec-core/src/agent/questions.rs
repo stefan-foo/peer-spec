@@ -15,7 +15,21 @@ CREATE TABLE agent_question_drafts (
         run_id TEXT NOT NULL REFERENCES agent_runs(id), request_id TEXT NOT NULL,
         request TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0 CHECK(revision>=0),
         answers TEXT NOT NULL, resolved INTEGER NOT NULL DEFAULT 0 CHECK(resolved IN (0,1)),
-        UNIQUE(run_id,request_id));";
+        UNIQUE(run_id,request_id));
+-- A run's clarification requests, drafts and answers are part of the state RunChanged notices
+-- announce, so their committed changes advance the run's version as snapshot writes do.
+CREATE TRIGGER agent_question_recorded AFTER INSERT ON agent_question_drafts BEGIN
+        UPDATE agent_runs SET version=version+1 WHERE id=NEW.run_id;
+END;
+CREATE TRIGGER agent_question_changed AFTER UPDATE ON agent_question_drafts BEGIN
+        UPDATE agent_runs SET version=version+1 WHERE id=NEW.run_id;
+END;
+CREATE TRIGGER agent_answer_admitted AFTER INSERT ON agent_answers BEGIN
+        UPDATE agent_runs SET version=version+1 WHERE id=NEW.run_id;
+END;
+CREATE TRIGGER agent_answer_delivery AFTER UPDATE OF delivery ON agent_answers BEGIN
+        UPDATE agent_runs SET version=version+1 WHERE id=NEW.run_id;
+END;";
 
 /// Publishes metadata with the WaitingForAnswers snapshot in the caller's transaction.
 pub(super) fn record(connection: &Connection, run: &AgentRun) -> Result<(), WorkbenchError> {
@@ -357,6 +371,7 @@ impl Workbench {
         }
         let saved = load(&transaction, run_id, request_id)?;
         transaction.commit()?;
+        persistence::publish_run(&state, run_id)?;
         Ok(saved)
     }
 
@@ -432,6 +447,8 @@ impl Workbench {
                 .map_err(|_| WorkbenchError::Conflict("This response could not be queued. Your input is retained; recheck the live request.".into()))?;
         }
         transaction.commit()?;
+        drop(active);
+        persistence::publish_run(&state, run_id)?;
         Ok(())
     }
 }

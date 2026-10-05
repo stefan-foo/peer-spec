@@ -159,7 +159,14 @@ impl Workbench {
                 WorkbenchError::Limit("The attachment version is exhausted.".into())
             })?;
             transaction.execute("INSERT INTO discussion_reattachments(request_id,conversation_id,version,source_revision,evidence,actor) VALUES(?1,?2,?3,?4,?5,'local-human')",params![request_id,conversation_id,version,request.expected_revision,anchor.encode()?])?;
+            // The attachment lives beside the discussion row; advance the discussion's change
+            // version so that its notice is not taken for an already published one.
+            transaction.execute(
+                "UPDATE conversations SET version=version+1 WHERE id=?1",
+                [conversation_id],
+            )?;
             transaction.commit()?;
+            crate::conversations::publish_changed(&state, conversation_id)?;
         }
         self.read_conversation_anchor(conversation_id, None)?
             .ok_or_else(|| WorkbenchError::RecoveryRequired("Inline anchor is missing.".into()))

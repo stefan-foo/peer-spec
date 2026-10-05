@@ -1,0 +1,160 @@
+//! Change notices for the native app's long-poll; see `core::change_feed`. Mapping only: the core
+//! owns publication, sequencing, retention, resynchronization and the wait itself.
+use crate::{Workbench, WorkbenchError};
+use peer_spec_core as core;
+use std::time::Duration;
+
+/// One published change, numbered in publication order. Handle notices in `sequence` order and
+/// pass the last handled `sequence` to the next `wait_for_changes`.
+#[derive(uniffi::Record)]
+pub struct ChangeNotice {
+    pub sequence: u64,
+    pub kind: ChangeKind,
+}
+
+/// What changed; re-read the named state. Versions are committed values that a re-read returns at
+/// least.
+#[derive(uniffi::Enum)]
+pub enum ChangeKind {
+    CatalogChanged {
+        generation: u64,
+    },
+    DocumentChanged {
+        specification_id: String,
+        relative_path: String,
+        revision: String,
+    },
+    ConversationChanged {
+        conversation_id: String,
+        version: u64,
+    },
+    RunChanged {
+        run_id: String,
+        version: u64,
+    },
+    SteeringChanged {
+        run_id: String,
+        version: u64,
+    },
+    /// `revision` is the value `editing_queue_revision` returns.
+    EditingChanged {
+        specification_id: String,
+        revision: u64,
+    },
+    OperationSettled {
+        operation_id: String,
+        outcome: OperationOutcome,
+    },
+    RecoveryChanged {
+        specification_id: String,
+    },
+    /// Notices were missed; re-read every visible snapshot, then continue from this notice's
+    /// sequence.
+    Resync,
+}
+
+/// How a long operation registered under an interface-chosen identifier settled.
+#[derive(uniffi::Enum)]
+pub enum OperationOutcome {
+    Succeeded,
+    Cancelled,
+    /// `code` is the stable `WorkbenchError` code.
+    Failed {
+        code: String,
+    },
+}
+
+impl From<core::ChangeNotice> for ChangeNotice {
+    fn from(notice: core::ChangeNotice) -> Self {
+        Self {
+            sequence: notice.sequence,
+            kind: notice.kind.into(),
+        }
+    }
+}
+
+impl From<core::ChangeKind> for ChangeKind {
+    fn from(kind: core::ChangeKind) -> Self {
+        match kind {
+            core::ChangeKind::CatalogChanged { generation } => Self::CatalogChanged { generation },
+            core::ChangeKind::DocumentChanged {
+                specification_id,
+                relative_path,
+                revision,
+            } => Self::DocumentChanged {
+                specification_id,
+                relative_path,
+                revision,
+            },
+            core::ChangeKind::ConversationChanged {
+                conversation_id,
+                version,
+            } => Self::ConversationChanged {
+                conversation_id,
+                version,
+            },
+            core::ChangeKind::RunChanged { run_id, version } => {
+                Self::RunChanged { run_id, version }
+            }
+            core::ChangeKind::SteeringChanged { run_id, version } => {
+                Self::SteeringChanged { run_id, version }
+            }
+            core::ChangeKind::EditingChanged {
+                specification_id,
+                revision,
+            } => Self::EditingChanged {
+                specification_id,
+                revision,
+            },
+            core::ChangeKind::OperationSettled {
+                operation_id,
+                outcome,
+            } => Self::OperationSettled {
+                operation_id,
+                outcome: outcome.into(),
+            },
+            core::ChangeKind::RecoveryChanged { specification_id } => {
+                Self::RecoveryChanged { specification_id }
+            }
+            core::ChangeKind::Resync => Self::Resync,
+        }
+    }
+}
+
+impl From<core::OperationOutcome> for OperationOutcome {
+    fn from(outcome: core::OperationOutcome) -> Self {
+        match outcome {
+            core::OperationOutcome::Succeeded => Self::Succeeded,
+            core::OperationOutcome::Cancelled => Self::Cancelled,
+            core::OperationOutcome::Failed { code } => Self::Failed { code },
+        }
+    }
+}
+
+#[uniffi::export]
+impl Workbench {
+    /// Long-polls for the change notices published after `after_sequence` (the last handled
+    /// sequence; start from `latest_change_sequence`). Returns available notices at once, or one
+    /// `Resync` when notices were missed; otherwise completes on the next notice, or with an empty
+    /// list after `timeout_ms` (at most 600,000). Occupies no core worker or thread while waiting,
+    /// so callers loop on it instead of polling.
+    pub async fn wait_for_changes(
+        &self,
+        after_sequence: u64,
+        timeout_ms: u64,
+    ) -> Result<Vec<ChangeNotice>, WorkbenchError> {
+        Ok(self
+            .inner
+            .wait_for_changes(after_sequence, Duration::from_millis(timeout_ms))
+            .await?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
+    /// The sequence of the newest change notice (0 before the first). Read it before loading the
+    /// visible snapshots, then wait after it.
+    pub fn latest_change_sequence(&self) -> u64 {
+        self.inner.latest_change_sequence()
+    }
+}

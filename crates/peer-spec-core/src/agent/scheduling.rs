@@ -4,11 +4,11 @@ use super::{
     AgentActionIntent, AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus, capture,
     continuity, ownership, persistence,
 };
-use crate::{Cancellation, Workbench, WorkbenchError, WriterSection, storage::Store};
+use crate::{Cancellation, ChangeKind, Workbench, WorkbenchError, WriterSection, storage::Store};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
 mod commands;
@@ -17,8 +17,10 @@ mod dispatch;
 mod state;
 mod types;
 pub(super) use context::worker_context;
-pub(crate) use dispatch::SchedulingRuntime;
-pub(crate) use state::{SCHEMA, activate, require_source_authority, settle_mode_transition};
+pub(crate) use dispatch::{QueueWakeups, SchedulingRuntime};
+pub(crate) use state::{
+    SCHEMA, activate, publish_editing, require_source_authority, settle_mode_transition,
+};
 use state::{activity, settlement, source_receipt};
 pub(super) use state::{
     claim_parallel_dispatch, generation, options, origin_job_receipts, require_available,

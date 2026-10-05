@@ -63,15 +63,15 @@ pub(super) fn execute(
         .writer()
         .map_err(|_| unavailable("Workbench storage is unavailable."))?;
     scheduling::settle_mode_transition(&state.store, &run.specification_id)?;
-    Ok(())
+    persistence::publish_run(&state, &run.run_id)
 }
 
-/// One short writer section per persisted run snapshot.
+/// One short writer section per persisted run snapshot, published after its commit.
 fn persist(state: &Arc<CoreState>, run: &AgentRun) -> Result<(), WorkbenchError> {
     let state = state
         .writer()
         .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-    persistence::save(&state.store.connection, run)
+    persistence::save_published(&state, run)
 }
 fn finish(
     state: &Arc<CoreState>,
@@ -326,6 +326,7 @@ fn open_thread(
                     &run.conversation_id,
                     name,
                 )?;
+                crate::conversations::publish_changed(&state, &run.conversation_id)?;
             }
         }
     }

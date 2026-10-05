@@ -2290,3 +2290,239 @@ fn seed_native_editing_fixture() {
     println!("NATIVE_EDITING_FIXTURE={}", fixture.root.display());
     std::mem::forget(fixture);
 }
+
+/// Bound for a dispatcher wake-up in the tests below. It is shorter than the dispatcher's
+/// fallback re-check under test (60 s), so meeting it proves a commit woke the dispatcher.
+const WAKE_BOUND: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Waits on the change feed (no polling) until a notice after `after` matches, up to
+/// [`WAKE_BOUND`]. Returns whether one arrived.
+fn await_notice(app: &Workbench, after: u64, matches: impl Fn(&ChangeKind) -> bool) -> bool {
+    let deadline = std::time::Instant::now() + WAKE_BOUND;
+    let mut cursor = after;
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        let notices =
+            crate::execution::tests::block_on(app.wait_for_changes(cursor, remaining)).unwrap();
+        if notices.iter().any(|notice| matches(&notice.kind)) {
+            return true;
+        }
+        if let Some(last) = notices.last() {
+            cursor = last.sequence;
+        }
+    }
+}
+
+fn run_changed(run_id: &str) -> impl Fn(&ChangeKind) -> bool + '_ {
+    move |kind| matches!(kind, ChangeKind::RunChanged { run_id: id, .. } if id == run_id)
+}
+
+/// REQ-050.10, SCN-246: a dispatcher waiting for its running head is woken by the commit that
+/// settles that run and starts the next job, without a fixed-interval re-check.
+#[test]
+fn scheduling_dispatcher_starts_the_next_job_when_the_running_one_settles() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let first = enqueue(&app, &fixture.conversation_id, None);
+    let second_chat = new_conversation(&app, &fixture.specification_id, "The next request");
+    let second = enqueue(&app, &second_chat, None);
+    unpause_without_dispatch(&app, &fixture.specification_id);
+    // The first job was dispatched and its provider turn is still running.
+    let mut running = first.clone();
+    running.status = AgentRunStatus::Running;
+    {
+        let state = app.writer().unwrap();
+        state
+            .store
+            .connection
+            .execute(
+                "UPDATE editing_jobs SET state='Running' WHERE id=?1",
+                [&first.run_id],
+            )
+            .unwrap();
+        persistence::save(&state.store.connection, &running).unwrap();
+    }
+    app.wake_editing_queue(&fixture.specification_id).unwrap();
+    assert!(
+        app.core
+            .queue_wakeups()
+            .await_waiting(&fixture.specification_id, WAKE_BOUND)
+    );
+    assert_eq!(
+        app.agent_run(&second.run_id).unwrap().status,
+        AgentRunStatus::Queued
+    );
+    let after = app.latest_change_sequence();
+    // The run worker's terminal save: committed, then published under the same writer section.
+    running.status = AgentRunStatus::Completed;
+    persistence::save_published(&app.writer().unwrap(), &running).unwrap();
+    assert!(
+        await_notice(&app, after, run_changed(&second.run_id)),
+        "the next job was not started after the running job settled"
+    );
+    assert_ne!(
+        app.agent_run(&second.run_id).unwrap().status,
+        AgentRunStatus::Queued
+    );
+    assert_eq!(
+        fixture
+            .database()
+            .query_row(
+                "SELECT state FROM editing_jobs WHERE id=?1",
+                [&first.run_id],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+        "NoChanges"
+    );
+}
+
+/// Failure-path obligation (T2.5): a dispatcher waiting for provider capacity is woken when a turn
+/// of another specification ends and releases its reservation.
+#[test]
+fn scheduling_dispatcher_wakes_when_another_specification_releases_capacity() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let job = enqueue(&app, &fixture.conversation_id, None);
+    unpause_without_dispatch(&app, &fixture.specification_id);
+    let other = fixture.root.join("capacity-holder");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("README.md"), "# Capacity holder\n").unwrap();
+    let other = app.open_specification(other.to_str().unwrap()).unwrap().id;
+    // Personal turns of the other specification hold all four provider reservations.
+    let mut holders = Vec::new();
+    for index in 0..4 {
+        let conversation = new_conversation(&app, &other, &format!("Personal ask {index}"));
+        let mut holder = job.clone();
+        holder.run_id = uuid::Uuid::new_v4().to_string();
+        holder.conversation_id = conversation;
+        holder.specification_id = other.clone();
+        holder.status = AgentRunStatus::Running;
+        let state = app.writer().unwrap();
+        state
+            .store
+            .connection
+            .execute(
+                "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
+                params![
+                    holder.run_id,
+                    holder.conversation_id,
+                    serde_json::to_string(&holder).unwrap()
+                ],
+            )
+            .unwrap();
+        state.store.connection.execute(
+            "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES(?1,?2,?3,'capacity-test')",
+            params![holder.run_id, holder.conversation_id, other],
+        ).unwrap();
+        holders.push(holder);
+    }
+    app.wake_editing_queue(&fixture.specification_id).unwrap();
+    assert!(
+        app.core
+            .queue_wakeups()
+            .await_waiting(&fixture.specification_id, WAKE_BOUND)
+    );
+    assert_eq!(
+        app.agent_run(&job.run_id).unwrap().status,
+        AgentRunStatus::Queued
+    );
+    let after = app.latest_change_sequence();
+    let mut finished = holders.pop().unwrap();
+    finished.status = AgentRunStatus::Completed;
+    persistence::save_published(&app.writer().unwrap(), &finished).unwrap();
+    assert!(
+        await_notice(&app, after, run_changed(&job.run_id)),
+        "the queued job was not started after capacity was released"
+    );
+    assert_ne!(
+        app.agent_run(&job.run_id).unwrap().status,
+        AgentRunStatus::Queued
+    );
+}
+
+/// REQ-050.10, SCN-246: reading activity or the queue revision, and raising every wake signal,
+/// start no dispatcher; a queue paused after restart stays paused until Resume.
+#[test]
+fn scheduling_reads_and_wake_signals_start_no_dispatch() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let job = enqueue(&app, &fixture.conversation_id, None);
+    drop(app);
+    let app = fixture.app();
+    let activity = app.editing_activity(&fixture.specification_id).unwrap();
+    assert!(activity.paused);
+    app.editing_queue_revision(&fixture.specification_id)
+        .unwrap();
+    app.editing_activity_for_conversation(&fixture.conversation_id)
+        .unwrap();
+    app.core.queue_wakeups().raise_all();
+    app.core.queue_wakeups().raise(&fixture.specification_id);
+    assert!(
+        app.scheduling.dispatchers() == 0,
+        "a read or a wake signal started a dispatcher"
+    );
+    unpause_without_dispatch(&app, &fixture.specification_id);
+    app.editing_activity(&fixture.specification_id).unwrap();
+    app.editing_queue_revision(&fixture.specification_id)
+        .unwrap();
+    app.core.queue_wakeups().raise_all();
+    assert!(app.scheduling.dispatchers() == 0);
+    assert_eq!(
+        app.agent_run(&job.run_id).unwrap().status,
+        AgentRunStatus::Queued
+    );
+}
+
+/// A dispatcher whose dispatch fails and whose pause cannot be recorded reports
+/// `RecoveryChanged` for its specification and keeps the failure as a diagnostic; nothing is
+/// dropped silently.
+#[test]
+fn scheduling_failed_pause_write_is_reported_as_recovery_changed() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    enqueue(&app, &fixture.conversation_id, None);
+    unpause_without_dispatch(&app, &fixture.specification_id);
+    {
+        // The head can no longer be dispatched: its specification became unavailable.
+        let mut state = app.writer().unwrap();
+        state
+            .store
+            .connection
+            .execute(
+                "UPDATE specifications SET available=0 WHERE id=?1",
+                [&fixture.specification_id],
+            )
+            .unwrap();
+        state.publish_catalog().unwrap();
+        state
+            .store
+            .connection
+            .execute_batch(
+                "CREATE TEMP TRIGGER refuse_pause BEFORE UPDATE OF paused ON editing_specs WHEN NEW.paused=1 BEGIN SELECT RAISE(ABORT,'Injected pause failure'); END;",
+            )
+            .unwrap();
+    }
+    let after = app.latest_change_sequence();
+    app.wake_editing_queue(&fixture.specification_id).unwrap();
+    let specification = fixture.specification_id.clone();
+    assert!(await_notice(&app, after, move |kind| matches!(
+        kind,
+        ChangeKind::RecoveryChanged { specification_id } if *specification_id == specification
+    )));
+    let diagnostic = app
+        .editing_dispatch_failure(&fixture.specification_id)
+        .unwrap();
+    assert!(
+        diagnostic.contains("Injected pause failure"),
+        "{diagnostic}"
+    );
+    assert!(
+        !app.editing_activity(&fixture.specification_id)
+            .unwrap()
+            .paused
+    );
+}
