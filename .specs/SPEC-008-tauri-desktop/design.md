@@ -17,12 +17,12 @@ The user approved this design together with the [design review](design-review.md
 | Policy | Versioned policy; existing contexts resume under their recorded version. Integrations keep today's switches and defaults. Credential catalog plus environment allowlist. Mechanisms follow the installed Codex per OS. | D14, D19–D21, DR-04–DR-07 |
 | Provider seam | Closed `ProviderKind` enum with a test-only fake variant; Codex code under `agent/providers/codex/`. | D22, DR-09 |
 | Linux packaging | `.deb` only; download-link update notices. | D23, DR-10 |
-| Content surface | Sandboxed iframe plus Tauri's Isolation pattern and host-side message validation, proven by P5 per engine; separate webview where P5 fails. `style-src 'unsafe-inline'`. Both renderer message directions versioned in `protocol.json`; one asset URL grammar. | D24, DR-17, DR-36 |
+| Content surface | Sandboxed iframe plus Tauri's Isolation pattern and host-side message validation, checked by P5 per engine (D37: bridge-absence check); separate webview where the bridge is reachable. `style-src 'unsafe-inline'`. Both renderer message directions versioned in `protocol.json`; one asset URL grammar. | D24, DR-17, DR-36 |
 | File events | Core-owned `notify` source on all three OSes. | D25, DR-16 |
 | UI state | Reading positions per session; WebView data and window state under the data directory; single instance keyed by data directory. | D25, DR-20, DR-22 |
 | Git | In-memory reservations plus startup lock detection; confirmation naming any non-neutralisable program before a network operation; progress through a new `ChangeKind` variant. | D26, DR-18 |
 | Cloud files | Own reads never open non-local data; race accepted; Git and agents documented with a project warning. | D26, DR-24 |
-| Bindings | tauri-specta, pinned, `specta` derives behind an optional core feature. | D27, DR-34 |
+| Bindings | `specta` derives behind an optional core feature. tauri-specta has no Tauri 3 release, so `specta-typescript` generates the bindings and the call wrappers are hand-written (§2, T2.2 deviation). | D27, DR-34, D29 |
 | Other findings | DR-11–DR-15, DR-19, DR-21, DR-23, DR-25–DR-33, DR-35, DR-37, DR-38 as written in the review and traced in the tasks. | Review |
 
 ## 1. Overview
@@ -58,15 +58,18 @@ crates/
   peer-spec-core/        existing; one internal platform/ module (macos, windows, linux, shared unix) is the only
                          place with cfg(target_os), libc or std::os imports (ADR-006); domain modules call it
   peer-spec-ffi/         existing UniFFI adapter (mapping only after SPEC-007)
-  peer-spec-desktop/     new Tauri 2 host crate: commands, change-feed channels, protocols, capabilities
+  peer-spec-desktop/     new Tauri 3 host crate (alpha, pinned exactly; D29): commands, change-feed channels,
+                         protocols, capabilities, web engine selection (CEF on Windows and Linux, system WebKit on macOS)
 desktop/                 new Vite + React + TypeScript interface
   src/features/          projects, reader, conversations, agent, review, repository, settings
-  src/components/        shared controls built on React Aria Components
+  src/components/        shared controls on native elements, and the icon set (`icons/`)
+  src/ipc/               hand-written typed call wrappers; the only code that imports `@tauri-apps/api`
   src/theme/             design tokens and per-OS theme layer
-  src/generated/         TypeScript bindings generated from Rust DTOs (tauri-specta)
+  src/generated/         TypeScript types generated from Rust DTOs (`specta`, `specta-typescript`)
 renderer/                shared renderer (moved by SPEC-007)
 tools/renderer-bundle/   lockfile + recipe that rebuilds vendored Mermaid/DOMPurify/highlight.js
 tools/fake-codex/        portable fake provider binary for tests
+tools/cef-fetch/         pinned CEF binary distribution: archive hashes, fetch and verification (D29)
 xtask/                   cross-platform build driver (SQLite, licences, notices, SBOM, packaging)
 .github/workflows/       CI matrix (extends the SPEC-007 macOS job)
 ```
@@ -265,21 +268,25 @@ All Git work uses the Git CLI, resolved per OS (`git.exe` from Git for Windows, 
 
 ### 7.1 Host crate
 
-`peer-spec-desktop` contains: application setup; one `#[tauri::command]` wrapper per core operation submitting to core lanes; the change-feed channel; the renderer and asset protocols (serving retained asset bytes by resource ID, never JSON-encoded); window management for main and detached discussion windows; and capabilities. Only the main and discussion windows hold application-command capabilities. Because Tauri scopes capabilities to windows and webviews, not frames, the app enables Tauri's Isolation pattern and the host validates every IPC message; P5 proves per engine that the content frame cannot invoke commands, and where it can, content moves to a separate webview without IPC (D24, DR-36). Plugins: dialog, opener (restricted to the core's external-open decisions), clipboard, single-instance, window-state, updater.
+`peer-spec-desktop` contains: application setup; one `#[tauri::command]` wrapper per core operation submitting to core lanes; the change-feed channel; the renderer and asset protocols (serving retained asset bytes by resource ID, never JSON-encoded); window management for main and detached discussion windows; and capabilities. Only the main and discussion windows hold application-command capabilities. Because Tauri scopes capabilities to windows and webviews, not frames, the app enables Tauri's Isolation pattern and the host validates every IPC message. P5 checks per engine that the content frame has no usable Tauri bridge. It does not actively probe command calls, and the residual risk is accepted (D24, D37, DR-36). Where the bridge is reachable, content moves to a separate webview without IPC. The host selects the web engine per target (D29): Tauri's CEF runtime (`tauri-runtime-cef`, embedded Chromium) on Windows and Linux, the system WKWebView through wry on macOS. Windows and Linux therefore ship one engine, and Peer Spec patches it (D31). The CEF profile lives under `<data directory>/webview/cef`, and Chromium extensions are disabled. About and diagnostics show the engine, the pinned Chromium and CEF versions and the renderer sandbox state (D31, D35). The planned plugins are dialog, opener (restricted to the core's external-open decisions), clipboard, single-instance, window-state and updater; the tasks track which are in use. The folder dialog uses the system dialog, and on Linux the XDG portal only (T2.2).
+
+Tauri 3 is alpha and APIs can change between alphas, so upgrades are taken deliberately and each re-checks the D34 gate findings (D29, D34). Known alpha risks are accepted: idle CPU use on Linux CEF and installers about 170 MB larger (D29).
+
+**Typed commands (T2.2, D28).** The core's serde format is the wire format: snake_case fields, externally tagged enums and snake_case command arguments. The optional core feature `specta` adds type derives; `specta-typescript` generates `desktop/src/generated/bindings.ts`, and a host test fails when it is stale. tauri-specta (D27) has no Tauri 3 release, so the call wrappers in `desktop/src/ipc` are hand-written over the generated types. This is revisited when tauri-specta supports Tauri 3.
 
 ### 7.2 Interface architecture
 
-- React 18+ with strict TypeScript; feature folders mirror the native app's features.
+- React 18+ with strict TypeScript; features reach the core only through `src/ipc/`; feature folders mirror the native app's features.
 - **Data:** a small versioned entity cache keyed by core IDs. Commands return snapshots. `ChangeNotice` invalidates or refetches, and `Resync` refetches visible data. There is no TypeScript copy of domain rules.
 - **Activity:** an Activity popover per specification with the native contents: mode header and pending switch, Pause and Resume, the request list with positions and reorder, detail with inline changes, questions, revise, Run now with its warning, Skip and resume, and worker context actions. A specification's agent mode lives in Settings → Agent edits. Queue position, blockers, Run now and move eligibility, and composer send gating come from the core fields that SPEC-007 §6 adds; the interface only renders them. `EditingChanged` notices replace the native 1 s revision polling.
 - **Presentation state:** local component state and narrow stores for selection, panels, overlay geometry and in-flight drafts. Drafts persist through core `save_draft` with request IDs.
-- **Controls:** React Aria Components for the tree (with drag ordering), menus, dialogs, popovers, tabs and comboboxes; CodeMirror 6 read-only for source view and search; TanStack Virtual for long lists and transcripts, with find, selection and reading position preserved.
+- **Controls:** React Aria Components for the tree (with drag ordering), menus, dialogs, popovers, tabs and comboboxes; CodeMirror 6 read-only for source view and search; TanStack Virtual for long lists and transcripts, with find, selection and reading position preserved. The shared controls so far are built on native elements (`desktop/src/components/`); adopting React Aria Components remains open and is tracked by the tasks.
 - **Design system:** tokens for color, type, spacing, radii and motion; a per-OS theme layer (font stack, window chrome, menu placement, focus ring); light, dark and system appearance; reduced motion honored.
 - **OS conventions:** native menu bar on macOS and window menus on Windows/Linux; Cmd/Ctrl shortcut mapping from one keymap; native file dialogs; OS external-open conventions.
 
 ### 7.3 Content surface (REV-21)
 
-The shared renderer runs in an iframe with `sandbox="allow-scripts"` (no `allow-same-origin`, so the frame has an opaque origin). The iframe document is loaded from the renderer protocol, not `srcdoc`, and the protocol response carries the CSP header. Because `'self'` behaves differently for opaque-origin frames across engines, the policy names explicit origins:
+The shared renderer runs in an iframe with `sandbox="allow-scripts"` (no `allow-same-origin`, so the frame has an opaque origin). The iframe document is loaded from the renderer protocol, not `srcdoc`, and the protocol response carries the CSP header. Because `'self'` behaves differently for opaque-origin frames across engines, the policy names explicit origins. The sandboxed frame and the strict CSP stay even where the engine's own renderer sandbox is off (D35):
 
 ```text
 default-src 'none'; script-src <renderer-origin>; style-src <renderer-origin> 'unsafe-inline';
@@ -289,10 +296,12 @@ frame-src 'none'; form-action 'none'; base-uri 'none'
 
 | Engine | Renderer origin | Asset origin |
 |---|---|---|
-| WebView2 (Windows) | `http://peerspec-renderer.localhost` | `http://peerspec-asset.localhost` |
-| WebKitGTK (Linux), WKWebView (macOS Tauri) | `peerspec-renderer://localhost` | `peerspec-asset://localhost` |
+| CEF (Windows, Linux) | Open until P5 (T0.10) | Open until P5 (T0.10) |
+| WKWebView (macOS Tauri) | `peerspec-renderer://localhost` | `peerspec-asset://localhost` |
 
-**Proof P5 (increment 0)** checks, per engine: scripts, styles and fonts load from the explicit origin inside the opaque-origin frame; inline script, remote fonts and remote images are blocked and reported (SCN-236); `postMessage` to the host works and the frame cannot reach Tauri commands; IME composition and screen-reader access on WebKitGTK. A failure on WebKitGTK that cannot be fixed triggers the D1 Electron fallback review.
+The CEF origins are not yet recorded. The earlier WebView2 (`http://peerspec-*.localhost`) and WebKitGTK (`peerspec-*://localhost`) values no longer apply (D29). T0.10 records the working CEF pair, and the host shim maps scheme-neutral references to it.
+
+**Proof P5 (increment 0, T0.10)** checks on CEF (Windows and Linux) and WKWebView (macOS): scripts, styles and fonts load from the explicit origin inside the opaque-origin frame; inline script, remote fonts and remote images are blocked and reported (SCN-236); `postMessage` to the host works; and the content frame has no Tauri bridge (`window.__TAURI__`, `__TAURI_INTERNALS__`, `__TAURI_IPC__` and the `ipc:` channel are absent or unusable), together with Isolation and host-side validation (D37, D24). IME composition and screen-reader access are checked on Linux CEF. T0.11 checks the Linux renderer sandbox: the `.deb` must provide a working one, through the setuid `chrome-sandbox` or user namespaces (D35). On Windows, Tauri's CEF runtime currently runs Chromium renderers without Chromium's sandbox. This is accepted as an alpha risk, diagnostics show the state, and the sandbox is switched on once the runtime supports it (D35). A failure on any engine is recorded and worked around within Tauri; there is no Electron fallback (D37).
 
 Renderer changes in SPEC-008: the host shim maps scheme-neutral references to the origins above; Mermaid loads only when a diagram is present; front-matter `config` is rejected like `%%{init}%%`; `<style>` elements in diagram SVG are removed or scoped (S-05, now Low); DOMPurify uses an attribute allowlist and forbids renderer-owned attributes in content (S-06, defence in depth). The outer React layer positions discussion cards, proposal controls and diagram controls from iframe geometry messages; overlays are ordinary DOM. Transcripts render all messages of a conversation in one content surface (no per-message web view).
 
@@ -302,7 +311,7 @@ The core's `resolve_reference` returns `OpenInEditor{path, line}`, `RevealOnly{p
 
 ### 7.5 Accessibility and input
 
-Every action has a keyboard path. Focus is visible, and ARIA roles come from React Aria. Screen-reader checks run with Narrator, Orca and VoiceOver. IME composition is handled in composers. Display scaling is checked at 100/150/200 % on Windows, and both Wayland and X11 are checked on Ubuntu (SCN-230).
+Every action has a keyboard path. Focus is visible, and ARIA roles come from React Aria. Screen-reader checks run with Narrator, Orca and VoiceOver. IME composition is handled in composers. Display scaling is checked at 100/150/200 % on Windows, and Linux CEF runs on X11 or XWayland only (D29), so Ubuntu is checked in an X11 session and under XWayland (SCN-230).
 
 ## 8. Native macOS app maintenance (REQ-061)
 
@@ -317,7 +326,7 @@ Every action has a keyboard path. Focus is visible, and ARIA roles come from Rea
 
 ### 9.1 Build driver
 
-`cargo xtask` (Rust, so no extra runtime is needed on any OS) replaces the macOS-only scripts for shared steps: SQLite compilation with the reviewed flags and per-target output, SQLite source verification, licence inventory from `.crate` archives, notices, SBOM, renderer manifest verification and packaging. `scripts/build-app.sh` calls the same xtask steps for the native app. `.gitattributes` adds `* text=auto eol=lf` (vendor stays `-text`). The SQLite startup assertion is SPEC-007's, applied on every target.
+`cargo xtask` (Rust, so no extra runtime is needed on any OS) replaces the macOS-only scripts for shared steps: SQLite compilation with the reviewed flags and per-target output, SQLite source verification, licence inventory from `.crate` archives, notices, SBOM, renderer manifest verification and packaging. CEF preparation is a separate step in `tools/cef-fetch`: it downloads the pinned binary distribution, verifies its archive hashes and prints the `CEF_PATH` that builds need. Builds run offline from the recorded artifact (D29). On Windows, `scripts/run-desktop.ps1` prepares or re-verifies CEF and the reviewed SQLite under `%LOCALAPPDATA%`. `scripts/build-app.sh` calls the same xtask steps for the native app. `.gitattributes` adds `* text=auto eol=lf` (vendor stays `-text`). The SQLite startup assertion is SPEC-007's, applied on every target.
 
 ### 9.2 Dependency gate (ADR-005; REV-13)
 
@@ -326,26 +335,29 @@ Components are classified before the licence check:
 | Class | Examples | Rule |
 |---|---|---|
 | Shipped | Rust crates and npm packages compiled or bundled into an artifact; vendored renderer libraries | Allowlist: MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, Unicode-3.0, CC0-1.0; MPL-2.0 and EPL-2.0 for listed unmodified components. Anything else, including GPL, AGPL, LGPL, SSPL, BUSL and non-commercial licences, fails CI. |
-| System runtime | WebKitGTK, GTK and their libraries on Linux (dynamically linked, provided by the OS package manager, declared as `.deb` dependencies); the WebView2 runtime on Windows (provided by the OS) | Not shipped. Listed in a separate notices section with licence and source. Included in the legal review. A component in this class that the build tries to bundle fails CI. |
-| Build only | Toolchains, xtask helpers, test tools | Gate applies (licence, source, pin, advisories); not listed in product notices. |
+| System runtime | GTK4 and its libraries on Linux (dynamically linked, provided by the OS package manager, declared as `.deb` dependencies); the system WebKit on macOS (provided by the OS) | Not shipped. Listed in a separate notices section with licence and source. Included in the legal review. A component in this class that the build tries to bundle fails CI. |
+| CEF distribution | The pinned CEF binary archive (Chromium, CEF and their notices) that Windows and Linux builds ship (D29) | Exact version and verified archive hashes; offline builds from a recorded artifact; BSD-3-Clause CEF notices and the Chromium credits file in product notices. Not a system runtime: it is bundled. |
+| Build only | Toolchains, xtask helpers, test tools, the CEF download tool | Gate applies (licence, source, pin, advisories); not listed in product notices. |
 
-- `cargo-deny` for licences, banned sources, duplicate checks and RustSec advisories, with OSV queries retained.
+- `cargo-deny` for licences, banned sources, duplicate checks and RustSec advisories, with OSV queries retained. Accepted Tauri 3 findings (build-only `bzip2-1.0.6` and `CDLA-Permissive-2.0`, RUSTSEC-2025-0057, RUSTSEC-2024-0370) are recorded in `deny.toml` and `supply-chain/approvals.toml` and re-checked on every Tauri upgrade (D34). MPL-2.0 is allowed for unmodified registry dependencies, with the source location in the notices (D30).
 - npm: committed lockfile, `npm ci --ignore-scripts`, registry signature verification, licence check from the lockfile, exact versions.
-- CycloneDX SBOM per release for shipped components, with system runtimes listed as external dependencies. Notices are generated per target from the actual package set.
-- MPL/EPL components (UniFFI, elkjs inside Mermaid) are recorded as replaceable: UniFFI disappears if the native app is retired, and Mermaid can be bundled without ELK layout.
+- CycloneDX SBOM per release for shipped components, with system runtimes listed as external dependencies and the CEF distribution as a shipped component. Notices are generated per target from the actual package set.
+- MPL/EPL components (UniFFI, elkjs inside Mermaid, and the MPL packages that come in through Tauri and Vite, D30) are recorded as replaceable: UniFFI disappears if the native app is retired, and Mermaid can be bundled without ELK layout.
 - Legal review of the final inventory, including the system-runtime class, before the first public release is a user-owned release prerequisite.
 
 ### 9.3 Packaging, signing and updates (REV-20, REV-28)
 
 | Target | Packages | Signing | Updates |
 |---|---|---|---|
-| Windows 11 x64 | NSIS per-user installer | Authenticode via Azure Trusted Signing or an OV certificate (user procures) | Tauri updater |
+| Windows 11 x64 | NSIS per-user installer, carrying the CEF files (about 170 MB larger, D29) | Authenticode via Azure Trusted Signing or an OV certificate (user procures) | Tauri updater |
 | macOS 14+ arm64 | `.app` in `.dmg` | Developer ID + notarization (user procures Apple Developer Program) | Tauri updater |
-| Ubuntu 24.04 x64 | `.deb` only; declares WebKitGTK/GTK dependencies (D23) | GPG-signed checksums | In-app notification with a download link |
+| Ubuntu 24.04 x64 | `.deb` only; carries the CEF files and declares GTK4 dependencies, not WebKitGTK (D23, D29); must provide a working renderer sandbox (D35) | GPG-signed checksums | In-app notification with a download link |
 
 The Tauri updater verifies each update artifact's signature against the public key embedded in the app before installing; signature checking cannot be disabled. The update manifest itself is not signed, so it is fetched over HTTPS only from the pinned release origin (GitHub Releases for the pilot), with `requireSignedVersion` enabled and downgrades refused (DR-37). An update installs only after the quit flow (DR-21). Its integrity rests on TLS and on the artifact signature. The updater private key is stored outside the repository. Users can see and postpone updates and can disable update checks (SCN-232). Uninstall and update keep `~/.peerspec`. Release notices are available with the installed app. No telemetry; the diagnostics export is generated locally with redaction tests.
 
-Settings and the documentation disclose network traffic the app does not control: model and tool traffic by the agent provider, and the system web engine's own traffic (REQ-058.5, SCN-233).
+Because Peer Spec ships Chromium, each release tracks CEF and Chromium security releases. A high- or critical-severity fix ships within 14 days of the upstream CEF build that contains it, the in-app update path (T5.4) is required for the pilot, and About and diagnostics show the pinned CEF version (D31).
+
+Settings and the documentation disclose network traffic the app does not control: model and tool traffic by the agent provider, and the web engine's own traffic (the shipped Chromium on Windows and Linux, the system WebKit on macOS) (REQ-058.5, SCN-233).
 
 ### 9.4 CI
 
@@ -356,8 +368,8 @@ GitHub Actions on `windows-2025`, `ubuntu-24.04` and `macos-14`:
 | gate | fmt, clippy `-D warnings`, cargo-deny, npm licence/signature checks, component classification, notices/SBOM generation |
 | core | `cargo test --locked` on all three OSes, using the fake provider and an isolated Git environment |
 | native | UniFFI generation and SwiftPM release build of the native app (macOS; from SPEC-007) |
-| desktop | Tauri build on all three OSes; component tests (Vitest); WebDriver end-to-end tests through tauri-driver on Windows and Linux |
-| renderer | Renderer tests on WebView2/Chromium, WebKitGTK and WebKit |
+| desktop | Tauri build on all three OSes, with CEF prepared by `tools/cef-fetch` on Windows and Linux; component tests (Vitest); end-to-end tests on Windows and Linux (the driver for CEF is open; the earlier tauri-driver plan assumed WebView2 and WebKitGTK) |
+| renderer | Renderer tests on CEF (Windows and Linux) and WebKit (macOS) |
 | proofs (manual/self-hosted) | Identity matrix, containment probe with a real Codex, cloud placeholders, Git neutralisation, installed-package and signing checks |
 
 Tests use `tools/fake-codex` instead of shebang scripts. Git tests isolate `HOME`, `GIT_CONFIG_NOSYSTEM` and `GIT_*`. Fault hooks are process-global (from SPEC-007).
@@ -372,7 +384,7 @@ Prerequisites (D17): SPEC-007 exit item C1 passes before increment-1 code merges
 
 | Increment | Outcome | Exit evidence |
 |---|---|---|
-| 0. Proofs and gates (D17) | P1 deny-within-read (Linux, then macOS in an early Mac session; selects the per-OS policy); P2 Codex Windows sandbox; P5 renderer CSP, isolation, IME and accessibility per engine; P7 Git neutralisation; P8 executable resolution; Codex tool-class inventory; Linux `.deb` contents. Also the dependency gate with component classes, the CI skeleton on three OSes and `.gitattributes`. | Each proof passes, applies its pre-agreed fallback, or returns a named decision to the user. |
+| 0. Proofs and gates (D17) | P1 deny-within-read (Linux, then macOS in an early Mac session; selects the per-OS policy); P2 Codex Windows sandbox; P5 renderer CSP, bridge absence, IME and accessibility on CEF and WKWebView; P7 Git neutralisation; P8 executable resolution; Codex tool-class inventory; Linux `.deb` contents including the renderer sandbox (D35). Also the dependency gate with component classes, the CI skeleton on three OSes and `.gitattributes`. | Each proof passes, applies its pre-agreed fallback, or returns a named decision to the user. |
 | 1. Portable core | Existing macOS calls moved behind `platform/` with no behavior change (ADR-006), then the reviewed SQLite build per target, platform modules for files, durability, Windows application steps, processes, run and queue leases, the file-event source, Git and provider policy; P3, P4 and P6 as acceptance proofs; schema 12; provider seam; enforcement matrix and probe; REQ-073 guarantees | Core tests and proofs on all three OSes; Mac session A |
 | 2. Tauri read workbench | Catalog, reader, source, find, zoom, repository inspection, external opening, settings | Ledger reading entries on three OSes |
 | 3. Discussions and agents | Conversations, composers, questions, steering, refinement, skills, notifications, matrix display | Ledger agent entries on three OSes |
@@ -399,7 +411,11 @@ Tauri work (increments 2–4) can start on macOS and Linux before Windows file s
 | Codex Windows sandbox fails the policy | P2 early; Windows release decision returns to the user (D5) |
 | Provider-enforced properties leak (Claude Code file tools, integrations) | Probe per tool class; matrix labels; documented residual risk; tool classes removed when unenforceable |
 | Linux identity cannot be made persistent on some filesystems | P3 matrix; those filesystems stay read-only; ext4 required |
-| WebKitGTK rendering, CSP, IME or accessibility problems | P5; Electron fallback keeps the React interface and command types |
+| CEF alpha instability, idle CPU on Linux, X11/XWayland only, installer growth | Accepted (D29); exact pin, deliberate upgrades, re-checked gate findings (D34) |
+| Unsandboxed CEF renderers on Windows | Accepted (D35); strict CSP and sandboxed frame stay; sandbox state in diagnostics; switched on when supported |
+| Chromium security fixes lag | 14-day rule and required update path (D31) |
+| Content frame reaches the Tauri bridge on an engine | P5 bridge-absence check, Isolation and host validation; residual risk accepted; separate webview where reachable (D24, D37) |
+| CEF rendering, CSP, IME or accessibility problems | P5; recorded and worked around within Tauri; no Electron fallback (D37) |
 | Windows application leaves a missing-target window | Journaled 4a/4b rows, POSIX renames, crash tests, explicit resolve actions |
 | Git neutralisation incomplete | P7 hostile fixture; explicit-refresh fallback (REQ-055.7) |
 | Cloud placeholder hydrates despite flags | P6; such files are refused before any data read |
