@@ -12,6 +12,7 @@
 //! release for Tauri 3.
 
 use peer_spec_core::preferences::PresentationPreferences;
+use peer_spec_core::references::ReferenceTarget;
 use peer_spec_core::renderer_protocol::FrameMessage;
 use peer_spec_core::{
     AddProjectResult, CatalogPresentation, CatalogSnapshot, CatalogSort, CatalogVisibility,
@@ -49,6 +50,7 @@ fn types() -> Types {
         .register::<DocumentSnapshot>()
         .register::<ImageDocument>()
         .register::<FrameMessage>()
+        .register::<ReferenceTarget>()
 }
 
 /// The generated `bindings.ts`.

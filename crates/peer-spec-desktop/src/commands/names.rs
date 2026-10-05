@@ -26,4 +26,5 @@ pub const COMMANDS: &[&str] = &[
     "read_document",
     "describe_image",
     "check_frame_message",
+    "open_reference",
 ];
