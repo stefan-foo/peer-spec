@@ -652,11 +652,12 @@
   - provider-carrying model and context references (`agent_contexts`, `agent_continuity`, `editing_specs.worker_provider_thread_id`, `agent_reconciliation_requests`);
   - the Windows journal step kinds;
   - the probe cache, if persisted;
-  - the policy version recorded per agent context (discussion continuity and Single worker), so existing contexts resume under it (D20).
+  - the policy version recorded per agent context (discussion continuity and Single worker), so existing contexts resume under it (D20);
+  - **project trust (D39, REQ-053.10):** a per-project trust state; the upgrade marks every existing project trusted. The core sets it through add project (a required trust answer) and a separate trust/untrust call, exposes it in the catalog view, and refuses agent runs, refinement, editing jobs and user-started network Git operations (fetch, switch, worktree creation) of an untrusted project with a typed refusal, checked where those operations start (not in interfaces). FFI and desktop commands carry it; the Tauri add-project dialog asks and the project menu offers Trust/Stop trusting (T2.8); the native app adopts it in T1.27.
 
   Also: a `settings.toml` parser that tolerates the old format (integration switches keep their values, D19); and the release note that older builds cannot open schema 12 and that both macOS apps writing it release together.
-- Traceability: AGENTS.md invariants; design §12; DR-03, DR-04.
-- Tests: an upgrade of a populated schema 11 store preserves its data; an older build refuses the upgraded store; an existing context keeps resuming after the upgrade (SCN-258).
+- Traceability: AGENTS.md invariants; design §12; DR-03, DR-04; D39, REQ-053.10, SCN-259, SCN-260.
+- Tests: an upgrade of a populated schema 11 store preserves its data; an older build refuses the upgraded store; an existing context keeps resuming after the upgrade (SCN-258); existing projects are trusted after the upgrade (SCN-260); an untrusted project refuses an agent run and a fetch without starting a process, while reading works (SCN-259).
 - Depends on: T1.1.
 
 ### T1.22 Provider seam
@@ -742,7 +743,7 @@
 
 - [ ] Implemented
 - [ ] Verified on macOS
-- Objective: the native app adopts the core file-event source in place of FSEvents (D25), the integration labels and the newer-policy notice, the matrix and weakest label in run details and Settings, the new reference-opening results, the `ModelRef` selector, and Git progress and cancel where the FFI changed. Run the macOS parts of P1 (if still open), P6 and P8. This lands together with T1.23 and T1.24, so native behaviour never changes without its UI (DR-04).
+- Objective: the native app adopts the core file-event source in place of FSEvents (D25), project trust (D39: the add-project sheet asks whether the folder is trusted, the project menu offers Trust/Stop trusting, and refusals for untrusted projects are shown; lands with the schema 12 release), the integration labels and the newer-policy notice, the matrix and weakest label in run details and Settings, the new reference-opening results, the `ModelRef` selector, and Git progress and cancel where the FFI changed. Run the macOS parts of P1 (if still open), P6 and P8. This lands together with T1.23 and T1.24, so native behaviour never changes without its UI (DR-04).
 - Traceability: REQ-061.1, 061.2; design §8; DR-04.
 - Tests: `build-app.sh`; `test-native-proposals.sh`, `test-native-conversations.sh`, `test-native-external-files.sh`, `test-native-repositories.sh` and `test-native-errors.sh`; manual policy checks recorded.
 - Depends on: T1.20, T1.22–T1.26. Mac session.
@@ -992,7 +993,7 @@
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
-- Objective: the project tree with sorting, manual drag ordering, archive, search and filters from `catalog_view`. Add, rename and remove projects; location completion; roots; specification creation and repair; repository membership; warnings and unavailable entries.
+- Objective: the project tree with sorting, manual drag ordering, archive, search and filters from `catalog_view`. Project trust (D39, after T1.21): the add-project dialog asks whether the folder is trusted, untrusted projects show a badge, and the project menu offers Trust/Stop trusting. Add, rename and remove projects; location completion; roots; specification creation and repair; repository membership; warnings and unavailable entries.
 - Traceability: REQ-046.4; SCN-153; ledger projects-and-catalog rows.
 - Tests: tauri-driver E2E on Windows and Linux; a manual record on macOS (DR-31).
 - Depends on: T2.3, T2.7.
