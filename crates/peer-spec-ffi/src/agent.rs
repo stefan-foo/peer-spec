@@ -44,11 +44,67 @@ impl From<core::AgentAction> for AgentAction {
     }
 }
 
+/// A registered agent provider (SPEC-008 D22). Release builds register Codex only.
+#[derive(uniffi::Enum, Clone, Copy)]
+pub enum ProviderKind {
+    Codex,
+}
+impl From<ProviderKind> for core::ProviderKind {
+    fn from(value: ProviderKind) -> Self {
+        match value {
+            ProviderKind::Codex => Self::Codex,
+        }
+    }
+}
+impl From<core::ProviderKind> for ProviderKind {
+    fn from(value: core::ProviderKind) -> Self {
+        match value {
+            core::ProviderKind::Codex => Self::Codex,
+        }
+    }
+}
+/// One model of one provider.
+#[derive(uniffi::Record)]
+pub struct ModelRef {
+    pub provider: ProviderKind,
+    pub model_id: String,
+}
+impl From<ModelRef> for core::ModelRef {
+    fn from(v: ModelRef) -> Self {
+        Self {
+            provider: v.provider.into(),
+            model_id: v.model_id,
+        }
+    }
+}
+impl From<core::ModelRef> for ModelRef {
+    fn from(v: core::ModelRef) -> Self {
+        Self {
+            provider: v.provider.into(),
+            model_id: v.model_id,
+        }
+    }
+}
+/// Whether a provider can perform a worker-context maintenance action.
+#[derive(uniffi::Enum)]
+pub enum Capability {
+    Available,
+    Unavailable,
+}
+impl From<core::Capability> for Capability {
+    fn from(value: core::Capability) -> Self {
+        match value {
+            core::Capability::Available => Self::Available,
+            core::Capability::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
 /// Persisted personal choices captured independently for each submitted turn.
 #[derive(uniffi::Record)]
 pub struct AgentConfiguration {
     pub executable_path: String,
-    pub model: String,
+    pub model: ModelRef,
     pub reasoning_effort: String,
     pub mcp_servers_enabled: bool,
     pub plugins_enabled: bool,
@@ -59,7 +115,7 @@ impl From<AgentConfiguration> for core::AgentConfiguration {
     fn from(v: AgentConfiguration) -> Self {
         Self {
             executable_path: v.executable_path,
-            model: v.model,
+            model: v.model.into(),
             reasoning_effort: v.reasoning_effort,
             mcp_servers_enabled: v.mcp_servers_enabled,
             plugins_enabled: v.plugins_enabled,
@@ -72,7 +128,7 @@ impl From<core::AgentConfiguration> for AgentConfiguration {
     fn from(v: core::AgentConfiguration) -> Self {
         Self {
             executable_path: v.executable_path,
-            model: v.model,
+            model: v.model.into(),
             reasoning_effort: v.reasoning_effort,
             mcp_servers_enabled: v.mcp_servers_enabled,
             plugins_enabled: v.plugins_enabled,
@@ -84,6 +140,7 @@ impl From<core::AgentConfiguration> for AgentConfiguration {
 /// Actual advertised model choices, never a guessed hard-coded shortlist.
 #[derive(uniffi::Record)]
 pub struct AgentModel {
+    pub provider: ProviderKind,
     pub id: String,
     pub display_name: String,
     pub description: String,
@@ -93,6 +150,7 @@ pub struct AgentModel {
 impl From<core::AgentModel> for AgentModel {
     fn from(v: core::AgentModel) -> Self {
         Self {
+            provider: v.provider.into(),
             id: v.id,
             display_name: v.display_name,
             description: v.description,
@@ -293,9 +351,9 @@ pub struct AgentRun {
     pub captured_message_version: i64,
     pub context_id: String,
     pub status: AgentRunStatus,
-    pub requested_model: String,
+    pub requested_model: ModelRef,
     pub requested_reasoning_effort: String,
-    pub effective_model: Option<String>,
+    pub effective_model: Option<ModelRef>,
     pub effective_reasoning_effort: Option<String>,
     pub provisional_text: String,
     pub error: Option<String>,
@@ -326,9 +384,9 @@ impl From<core::AgentRun> for AgentRun {
             captured_message_version: v.captured_message_version,
             context_id: v.context_id,
             status: v.status.into(),
-            requested_model: v.requested_model,
+            requested_model: v.requested_model.into(),
             requested_reasoning_effort: v.requested_reasoning_effort,
-            effective_model: v.effective_model,
+            effective_model: v.effective_model.map(Into::into),
             effective_reasoning_effort: v.effective_reasoning_effort,
             provisional_text: v.provisional_text,
             error: v.error,

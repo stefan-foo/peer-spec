@@ -787,7 +787,7 @@ struct ConversationSessionDriver {
         for mode in [EditingMode.parallelSessions, .sequentialSessions, .singleWorker] {
             var options = try await workbench.editingOptions()
             options.defaultMode = mode
-            options.workerModel = "unavailable-worker-model"
+            options.workerModel = .codex("unavailable-worker-model")
             options.workerReasoning = "high"
             try await workbench.saveEditingOptions(options: options)
             let directory = root.appendingPathComponent(mode.label)
@@ -835,13 +835,13 @@ struct ConversationSessionDriver {
                 // The core applies the specification's worker override to a worker submission and reports its
                 // choice; the discussion's own saved choice takes precedence over it.
                 guard session.composerState?.editingAction == .submitWork,
-                      session.composerState?.selection?.model == "unavailable-worker-model" else {
+                      session.composerState?.selection?.model.modelId == "unavailable-worker-model" else {
                     fatalError("Submit work must report the worker override as its choice until the chat picks its own model")
                 }
                 session.selectModel(providerModel.id)
                 session.selectReasoningEffort(providerModel.defaultReasoningEffort)
                 try await settleComposer(session)
-                guard session.composerState?.selection?.model == providerModel.id,
+                guard session.composerState?.selection?.model.modelId == providerModel.id,
                       session.canSubmitComposerMessage == (session.composerState?.sendUnavailable?.blockingMessage == nil) else {
                     fatalError("A chat's own valid model must take precedence over the worker override")
                 }
@@ -879,7 +879,7 @@ struct ConversationSessionDriver {
             // of the unavailable-model regression above.
             if mode == .singleWorker, let snapshot = session.editingActivity.snapshot {
                 var options = snapshot.options
-                options.workerModel = providerModel.id
+                options.workerModel = .codex(providerModel.id)
                 options.workerReasoning = providerModel.defaultReasoningEffort
                 _ = try await workbench.saveSpecificationEditingOptions(specificationId: specification.id, options: options,
                                                                        revision: snapshot.revision)
@@ -2080,7 +2080,7 @@ struct ConversationSessionDriver {
         guard let notificationConversation = blockDraft.conversation else { fatalError("notification discussion was not posted") }
         var notificationRun = AgentRun(runId: UUID().uuidString, conversationId: notificationConversation.id,
             specificationId: modelSpecification.id, capturedMessageVersion: notificationConversation.messageVersion,
-            contextId: UUID().uuidString, status: .running, requestedModel: "fixture", requestedReasoningEffort: "high",
+            contextId: UUID().uuidString, status: .running, requestedModel: .codex("fixture"), requestedReasoningEffort: "high",
             effectiveModel: nil, effectiveReasoningEffort: nil, provisionalText: "", error: nil,
             questionRequest: nil, capture: .pending)
         let answerOutcome = AgentActionOutcome(action: AgentAction(intent: .answer,
@@ -2180,7 +2180,7 @@ struct ConversationSessionDriver {
                 questions: [question], isBlocking: blocking, isAsyncMessage: false)
             var run = AgentRun(runId: UUID().uuidString, conversationId: "fixture",
                 specificationId: "fixture", capturedMessageVersion: 1, contextId: "fixture",
-                status: blocking ? .waitingForAnswers : .running, requestedModel: "fixture",
+                status: blocking ? .waitingForAnswers : .running, requestedModel: .codex("fixture"),
                 requestedReasoningEffort: "high", effectiveModel: nil, effectiveReasoningEffort: nil,
                 provisionalText: "", error: nil, questionRequest: nil, capture: .pending)
             var draft = AgentQuestionDraft(runId: run.runId, request: request, revision: 0,
@@ -2237,7 +2237,7 @@ struct ConversationSessionDriver {
             questions: questions, isBlocking: true, isAsyncMessage: false)
         let run = AgentRun(runId: UUID().uuidString, conversationId: "fixture", specificationId: "fixture",
             capturedMessageVersion: 1, contextId: "fixture", status: .waitingForAnswers,
-            requestedModel: "fixture", requestedReasoningEffort: "high", effectiveModel: nil,
+            requestedModel: .codex("fixture"), requestedReasoningEffort: "high", effectiveModel: nil,
             effectiveReasoningEffort: nil, provisionalText: "", error: nil, questionRequest: nil, capture: .pending)
         let draft = AgentQuestionDraft(runId: run.runId, request: request, revision: 0,
             answers: [], submitted: false, isLive: true, delivery: nil, answerMessageId: nil)
@@ -2275,7 +2275,7 @@ struct ConversationSessionDriver {
                 questions: [question], isBlocking: true, isAsyncMessage: false)
             let run = AgentRun(runId: UUID().uuidString, conversationId: "layout",
                 specificationId: "layout", capturedMessageVersion: 1, contextId: "layout",
-                status: .waitingForAnswers, requestedModel: "fixture", requestedReasoningEffort: "high",
+                status: .waitingForAnswers, requestedModel: .codex("fixture"), requestedReasoningEffort: "high",
                 effectiveModel: nil, effectiveReasoningEffort: nil, provisionalText: "", error: nil,
                 questionRequest: nil, capture: .pending)
             let draft = AgentQuestionDraft(runId: run.runId, request: request, revision: 0,

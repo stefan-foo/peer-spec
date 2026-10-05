@@ -59,6 +59,11 @@ impl Workbench {
         activity(&state, id, true)
     }
     /// Applies only to the next explicit worker submission; this command starts no provider.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkbenchError::Unavailable`] for Compact when the worker's provider cannot compact its
+    /// context ([`EditingActivity::compact_context`]); Fresh context is always accepted.
     pub fn next_worker_context(
         &self,
         id: &str,
@@ -67,6 +72,17 @@ impl Workbench {
     ) -> Result<EditingActivity, WorkbenchError> {
         {
             let state = self.writer()?;
+            if compact {
+                let options = options(&state.store, Some(id))?.0;
+                if let Some(provider) = super::state::worker_provider(&state.store, &options)?
+                    && provider.compact_context() == Capability::Unavailable
+                {
+                    return Err(super::super::unavailable(&format!(
+                        "{} cannot compact its context. Choose Fresh context instead.",
+                        provider.display_name()
+                    )));
+                }
+            }
             let changed=state.store.connection.execute("UPDATE editing_specs SET next_context_action=?3,revision=revision+1 WHERE specification_id=?1 AND revision=?2",params![id,revision,if compact{"Compact"}else{"Fresh"}])?;
             if changed != 1 {
                 return Err(stale());
@@ -286,7 +302,7 @@ impl Workbench {
             &selected_options.worker_reasoning,
         ) {
             (EditingMode::SingleWorker, Some(model), Some(reasoning)) => {
-                Some((model.as_str(), reasoning.as_str()))
+                Some((model, reasoning.as_str()))
             }
             _ => None,
         };

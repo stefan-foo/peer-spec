@@ -1,0 +1,246 @@
+//! A Codex turn: the provider context file, session opening, `thread/start` or `thread/resume`
+//! with its continuity boundary, compaction and `turn/start`, then the turn loop (`session`).
+use super::{
+    boundary::{self, Boundary},
+    compaction,
+    opening::{self, SessionTarget},
+    policy,
+    provider_cache::ProtocolContract,
+    session::drive_turn,
+    transport::Transport,
+};
+use crate::agent::{capture::Capture, runner::Command, stop::StopCheckpoint, unavailable, *};
+use crate::{CoreState, WorkbenchError};
+use serde_json::{Value, json};
+use std::sync::{Arc, mpsc};
+
+/// Runs one admitted Codex turn of `run` to its completed output.
+pub(in crate::agent) fn turn(
+    state: &Arc<CoreState>,
+    run: &mut AgentRun,
+    configuration: &AgentConfiguration,
+    capture: &Capture,
+    stop: &StopCheckpoint,
+    commands: &mpsc::Receiver<Command>,
+) -> Result<output::CompletedOutput, WorkbenchError> {
+    if configuration.debug_diagnostics {
+        // Keep the exact app-supplied input separate from transport metadata. This contains
+        // references to the retained capture, not credentials or provider-generated context.
+        use crate::platform::{self, AccessMode, FileCreation};
+        use std::io::Write;
+        let mut context_file = platform::create_file(
+            &capture
+                .directory
+                .parent()
+                .ok_or_else(|| unavailable("Capture parent unavailable."))?
+                .join("provider-context.json"),
+            FileCreation::New,
+            AccessMode::OWNER_READ_WRITE,
+        )?;
+        serde_json::to_writer_pretty(
+            &mut context_file,
+            &json!({
+                "version":1, "run_id":run.run_id, "conversation_id":run.conversation_id,
+                "context_id":run.context_id, "configuration":configuration,
+                "repository":capture.repository, "capture_directory":capture.directory,
+                "capture_digest":capture.digest, "scratch":capture.scratch,
+                "developer_instructions":continuity::INSTRUCTIONS, "prepared_prompt":capture.prompt,
+                "submission_evidence":"The matching transport request_sent event for turn/start records submission."
+            }),
+        )?;
+        context_file.flush()?;
+    }
+    stop.check()?;
+    let opened = opening::open(
+        state.provider_cache(),
+        &SessionTarget {
+            configuration,
+            working_directory: &capture.repository.working_directory,
+            repository_root: &capture.repository.root,
+            capture: &capture.directory,
+            scratch: &capture.scratch,
+            contract: if capture.skill_inputs.is_empty() {
+                ProtocolContract::Context
+            } else {
+                ProtocolContract::Skills
+            },
+        },
+        stop,
+    )?;
+    let mut transport = opened.transport;
+    capture.repository.verify()?;
+    stop.check()?;
+    let response = open_thread(
+        state,
+        run,
+        configuration,
+        capture,
+        &opened.overrides,
+        &opened.integration_settings,
+        &mut transport,
+    )?;
+    let thread_id = response["thread"]["id"]
+        .as_str()
+        .ok_or_else(continuity::refused)?
+        .to_owned();
+    compaction::maintain(state, run, capture, &thread_id, &mut transport, stop)?;
+    run.effective_model = response["model"].as_str().map(ModelRef::codex);
+    run.effective_reasoning_effort = response["reasoningEffort"].as_str().map(str::to_owned);
+    stop.check()?;
+    if !capture.skill_inputs.is_empty() {
+        skills::validate_mentions(
+            &capture.skill_selection_source,
+            configuration,
+            &capture.repository,
+            &capture.scratch,
+            stop.cancellation(),
+        )?;
+    }
+    let prompt = capture.turn_prompt()?;
+    let mut input = vec![json!({"type":"text","text":prompt})];
+    input.extend(capture.skill_inputs.iter().cloned());
+    let additional_context = capture.additional_context()?;
+    {
+        let guard = state
+            .writer()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        continuity::pending(&guard.store.connection, run)?;
+    }
+    let start_id = transport.begin_request(
+        "turn/start",
+        json!({"threadId":thread_id,"model":configuration.model.model_id,"effort":configuration.reasoning_effort,
+            "input":input,"additionalContext":additional_context,
+            "clientUserMessageId":run.run_id,"outputSchema":if capture.is_reconciliation()?{output::reconciliation_schema()}else{output::schema()}}),
+    )?;
+    drive_turn(
+        state, run, capture, stop, commands, transport, thread_id, start_id,
+    )
+}
+
+/// Establishes continuity before any user turn; never substitutes start for a rejected resume.
+///
+/// The continuity fence set before `thread/start` or `thread/resume` is cleared whenever that
+/// request fails before a response was processed: an explicit rejection, a stop, a timeout or a
+/// disconnect (C-09, SCN-170). No user message was submitted, so the next turn may resume the
+/// bound thread (or start one) again. A response that arrived but fails verification keeps the
+/// fence, because the provider may then hold an unverified thread. Only an unacknowledged
+/// `turn/start` (in the turn loop) and an uncertain compaction keep their fences.
+///
+/// `integration_settings` are the redacted settings read on `transport`; their digest is recorded
+/// in the requested boundary for audit and is not compared on resume.
+fn open_thread(
+    state: &Arc<CoreState>,
+    run: &AgentRun,
+    configuration: &AgentConfiguration,
+    capture: &Capture,
+    overrides: &[(String, String)],
+    integration_settings: &Value,
+    transport: &mut Transport,
+) -> Result<Value, WorkbenchError> {
+    let continuation = {
+        let state = state
+            .writer()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        continuity::load(&state.store.connection, run)?
+    };
+    let mut requested = boundary::requested(configuration, capture, overrides)?;
+    requested["effectiveSettingsDigest"] = json!(crate::files::digest(&serde_json::to_vec(
+        integration_settings
+    )?));
+    let previous: Option<Boundary> = continuation
+        .boundary
+        .map(serde_json::from_value)
+        .transpose()?;
+    if let Some(boundary) = &previous {
+        boundary
+            .verify_requested(&requested)
+            .map_err(|_| continuity::refused())?;
+    }
+    capture.write_turn_context(
+        &continuation.sent_messages,
+        continuation.thread_id.is_some() && previous.as_ref().is_some_and(|b| b.input_version == 1),
+    )?;
+    let runtime_workspace_roots = policy::runtime_workspace_roots(
+        &capture.repository.root,
+        &capture.directory,
+        configuration,
+    )?;
+    let mut params = json!({"cwd":capture.repository.working_directory,"model":configuration.model.model_id,
+        "approvalPolicy":"never","permissions":"peer-ask","developerInstructions":continuity::INSTRUCTIONS,
+        "runtimeWorkspaceRoots":runtime_workspace_roots});
+    let method = if let Some(id) = &continuation.thread_id {
+        params["threadId"] = json!(id);
+        params["excludeTurns"] = json!(true);
+        "thread/resume"
+    } else {
+        params["allowProviderModelFallback"] = json!(false);
+        params["ephemeral"] = json!(false);
+        "thread/start"
+    };
+    {
+        let state = state
+            .writer()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        continuity::pending(&state.store.connection, run)?;
+    }
+    let response = match transport.request(method, params) {
+        Ok(response) => response,
+        Err(error) => {
+            let guard = state
+                .writer()
+                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            continuity::clear_pending(&guard.store.connection, run)?;
+            return Err(error);
+        }
+    };
+    let boundary = Boundary::from_response(requested, &response, configuration, capture)
+        .map_err(|_| continuity::refused())?;
+    capture
+        .repository
+        .verify()
+        .map_err(|_| continuity::refused())?;
+    let thread_id = response["thread"]["id"]
+        .as_str()
+        .ok_or_else(continuity::refused)?
+        .to_owned();
+    if continuation
+        .thread_id
+        .as_ref()
+        .is_some_and(|id| id != &thread_id)
+        || previous
+            .as_ref()
+            .is_some_and(|previous| previous.effective_boundary() != boundary.effective_boundary())
+    {
+        return Err(continuity::refused());
+    }
+    {
+        let state = state
+            .writer()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        continuity::bind(
+            &state.store.connection,
+            run,
+            &thread_id,
+            &serde_json::to_value(&boundary)?,
+        )?;
+        if let Some(name) = response["thread"]["name"].as_str()
+            && continuity::owns_discussion(&state.store.connection, run)?
+        {
+            crate::conversations::adopt_provider_title(
+                &state.store.connection,
+                &run.conversation_id,
+                name,
+            )?;
+            crate::conversations::publish_changed(&state, &run.conversation_id)?;
+        }
+    }
+    Ok(response)
+}
+
+#[cfg(test)]
+#[path = "continuity_tests.rs"]
+mod continuity_tests;
+
+#[cfg(test)]
+#[path = "session_protocol_tests.rs"]
+mod session_protocol_tests;

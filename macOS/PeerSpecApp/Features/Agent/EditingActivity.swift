@@ -889,7 +889,7 @@ private struct EditingJobDetail: View {
                 }
                 Text(job.submittedAt.map { ConversationSession.messageTimestamp($0).detail } ?? "Time unavailable")
                     .font(.caption).foregroundStyle(.secondary)
-                Text("\(job.mode.label) · \(job.run.requestedModel) · \(job.run.requestedReasoningEffort)")
+                Text("\(job.mode.label) · \(job.run.requestedModel.modelId) · \(job.run.requestedReasoningEffort)")
                     .font(.caption).foregroundStyle(.secondary)
                 Divider()
                 Text("Submitted instruction").font(.subheadline.weight(.semibold))
@@ -1010,7 +1010,7 @@ struct EditingOptionsForm: View {
         if let policy { value.conflictPolicy = policy }
         if let fresh { value.freshContext = fresh }
         if let model {
-            value.workerModel = model.isEmpty ? nil : model
+            value.workerModel = model.isEmpty ? nil : .codex(model)
             value.workerReasoning = model.isEmpty ? nil : models.first(where: { $0.id == model })?.defaultReasoningEffort
         }
         return value
@@ -1045,12 +1045,12 @@ struct EditingOptionsForm: View {
                         if let custom = options.idleContextMinutes, custom != 10 && custom != 60 { Text("\(custom) minutes").tag(custom) }
                     }
                 }
-                SettingsPicker("Worker model", selection: Binding(get: { options.workerModel ?? "" }, set: { save(changed(model: $0)) })) {
+                SettingsPicker("Worker model", selection: Binding(get: { options.workerModel?.modelId ?? "" }, set: { save(changed(model: $0)) })) {
                     Text("Use app default").tag("")
                     ForEach(models, id: \.id) { Text($0.displayName).tag($0.id) }
-                    if let saved = options.workerModel, !models.contains(where: { $0.id == saved }) { Text("Unavailable: \(saved)").tag(saved) }
+                    if let saved = options.workerModel?.modelId, !models.contains(where: { $0.id == saved }) { Text("Unavailable: \(saved)").tag(saved) }
                 }
-                if let model = options.workerModel, let selected = models.first(where: { $0.id == model }) {
+                if let model = options.workerModel?.modelId, let selected = models.first(where: { $0.id == model }) {
                     SettingsPicker("Worker reasoning", selection: Binding(get: { options.workerReasoning ?? selected.defaultReasoningEffort }, set: { var value = options; value.workerReasoning = $0; save(value) })) {
                         ForEach(selected.reasoningEfforts, id: \.self) { Text($0.capitalized).tag($0) }
                     }

@@ -24,7 +24,7 @@ final class RefinementSettings: ObservableObject {
         do {
             let value = try await workbench.promptRefinementSettings()
             instructions = value.instructions
-            modelID = value.model?.model ?? ""
+            modelID = value.model?.model.modelId ?? ""
             effort = value.model?.reasoningEffort ?? ""
             isLoaded = true
             failure = nil
@@ -64,7 +64,7 @@ final class RefinementSettings: ObservableObject {
                 throw WorkbenchError.invalidInput("Choose a model and reasoning effort for refinement.")
             }
             try await workbench.savePromptRefinementSettings(settings: PromptRefinementSettings(
-                instructions: instructions, model: InlineChatDefaults(model: modelID, reasoningEffort: effort)))
+                instructions: instructions, model: InlineChatDefaults(model: .codex(modelID), reasoningEffort: effort)))
             failure = nil
             return true
         } catch {

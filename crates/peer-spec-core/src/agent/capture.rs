@@ -1091,7 +1091,7 @@ mod prompt_tests {
             .unwrap();
         let configuration = AgentConfiguration {
             executable_path: "/unused".into(),
-            model: "fixture".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
             reasoning_effort: "high".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,
@@ -1166,7 +1166,7 @@ mod prompt_tests {
         let app = fixture.app();
         let configuration = AgentConfiguration {
             executable_path: "/unused".into(),
-            model: "fixture".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
             reasoning_effort: "high".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,
@@ -1240,7 +1240,7 @@ mod prompt_tests {
         .unwrap();
         let configuration = AgentConfiguration {
             executable_path: "/unused".into(),
-            model: "fixture".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
             reasoning_effort: "high".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,
@@ -1330,7 +1330,7 @@ mod prompt_tests {
         .unwrap();
         let configuration = AgentConfiguration {
             executable_path: "/unused".into(),
-            model: "fixture".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
             reasoning_effort: "high".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,
@@ -1437,7 +1437,7 @@ mod inventory_tests {
             .unwrap();
         let configuration = AgentConfiguration {
             executable_path: "/unused".into(),
-            model: "fixture".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
             reasoning_effort: "high".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,

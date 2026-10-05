@@ -31,7 +31,7 @@ impl From<core::ComposerPreferences> for ComposerPreferences {
             model: value
                 .model
                 .map(|model| crate::preferences::InlineChatDefaults {
-                    model: model.model,
+                    model: model.model.into(),
                     reasoning_effort: model.reasoning_effort,
                 }),
         }
@@ -58,7 +58,7 @@ impl Workbench {
                     },
                     model: preferences.model.map(|model| {
                         peer_spec_core::preferences::InlineChatDefaults {
-                            model: model.model,
+                            model: model.model.into(),
                             reasoning_effort: model.reasoning_effort,
                         }
                     }),

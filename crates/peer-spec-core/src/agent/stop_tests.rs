@@ -2,7 +2,10 @@
 //! F-05). Each phase runs against a disposable JSONL provider that stalls in that phase; no model
 //! service is contacted.
 use super::*;
-use crate::agent::{AgentConfiguration, policy, prompt_protocol, transport::Transport};
+use crate::agent::{
+    AgentConfiguration,
+    providers::codex::{policy, prompt_protocol, transport::Transport},
+};
 use crate::review::test_support::ProposalFixture;
 use std::path::{Path, PathBuf};
 
@@ -31,7 +34,7 @@ fn stalled_provider(directory: &Path, stall: &str) -> PathBuf {
 fn configuration(executable: &Path) -> AgentConfiguration {
     AgentConfiguration {
         executable_path: executable.to_string_lossy().into_owned(),
-        model: "fixture".into(),
+        model: crate::agent::ModelRef::codex("fixture"),
         reasoning_effort: "high".into(),
         mcp_servers_enabled: true,
         plugins_enabled: true,
