@@ -9,6 +9,7 @@
 //! - `paths`: canonical absolute paths without the verbatim prefix;
 //! - `volume`: network-drive detection;
 //! - `process`: Job objects behind `ProcessTree`;
+//! - `programs`: Codex search locations and native-program checks;
 //! - `fixtures` (tests only).
 mod access;
 mod fs;
@@ -18,6 +19,7 @@ mod names;
 mod nt;
 mod paths;
 mod process;
+mod programs;
 mod volume;
 
 #[cfg(test)]
@@ -40,5 +42,8 @@ pub(crate) use metadata::{link_count, modified_time, name_case, path_stat};
 pub(crate) use paths::{canonicalize, reported_path};
 pub(crate) use process::{
     ProcessTree, exit_signal, git_install_locations, unblock_child_exit_signal,
+};
+pub(crate) use programs::{
+    NATIVE_TARGET_TRIPLE, codex_fallback, codex_locations, codex_relocation, native_program_refusal,
 };
 pub(crate) use volume::{filesystem_kind, is_cloud_synced};
