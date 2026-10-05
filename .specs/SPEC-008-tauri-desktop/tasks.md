@@ -149,26 +149,23 @@
 ### T0.8 P7 Git neutralisation
 
 - [x] Implemented
-- [ ] Verified on Windows
-- Review 2026-10-05 of `3e2953a`: not verified, because several claims are still vacuous or untested.
-  - The textconv, `diff.*` and merge-driver controls fire through diff and merge, which no phase-3 operation runs.
-  - The fixture that should test dotted driver names is broken.
-  - Nothing tests a driver name containing `=`.
-  - Escapes the review confirmed: `includeIf` scoped to a branch or worktree escapes driver enumeration during `worktree add`; fetch reaches `core.alternateRefsCommand`; passive `status` runs a submodule's own clean filter.
-  - Untested: recursing fetch, and the URL-scoped global credential helpers that the G2 re-add drops.
-  - The 2.36 run is open. A follow-up worker is rebuilding the harness.
-- Experiments 2026-10-05 (Git 2.42, scratch fixtures, not yet in the harness) confirm the review:
-  - A driver name containing `=` can be selected (`filter=a=b`). `-c` cannot reset it; `GIT_CONFIG_KEY_n` can.
-  - `includeIf` with `onbranch:` or `gitdir:**/worktrees/**` escapes enumeration during `worktree add`.
-  - Fetch into a `clone --shared` repository runs `core.alternateRefsCommand`. `-c core.alternateRefsCommand=` stops it but prints `cannot spawn` on stderr.
-  - Passive `status` runs a submodule's own clean filter.
-  - A recursing fetch runs a submodule's `uploadpack`.
-  - The G2 re-add drops URL-scoped and included global helpers.
-  - Dotted driver names are selectable unquoted; names with spaces cannot be selected.
-  - Peer Spec runs no diff, merge or log, so textconv, `diff.*` and merge drivers are not reached.
-  - The system config of Git for Windows defines `filter.lfs` with `required=true`.
-- Correction 2026-10-05: an independent review of the harness found the first report's pass largely vacuous. Its baselines proved only `filter.<n>.process`, fsmonitor and `uploadpack` able to run (a process filter masks clean, smudge and textconv); the URL-scoped credential key lacked the port; signed commits, `ext::` remotes, `url.<base>.insteadOf`, submodules, racily-clean status and dotted driver names were not exercised; and several rows accepted a run in which nothing happened. The harness has since been rebuilt with a positive control per key; the Status below is from that rebuilt harness and the superseded report is replaced.
-- Status 2026-10-05 (Windows, Git 2.42.0.windows.2, `evidence/proof-p7-windows.md`, rebuilt harness): the proof passes in three phases — a marker self-test (every marker records itself), a positive control per program-valued key proving the exact marker runs WITHOUT the §6 flags in an isolated fixture (`filter.<n>.process` gets its own fixture as it masks clean/smudge/textconv), and a neutralisation phase running every operation Peer Spec actually issues (status with both untracked-file modes, `for-each-ref` incl. `--contains`, ls-tree, rev-parse incl. `--verify X^{commit}`, symbolic-ref, worktree list/add/remove, switch `--track -c`/`--no-track -c`/plain, check-ref-format, per-remote fetch) under the §6 flags. Proven: with the §6 flags no repository-configured program ran for any of those operations; for network operations only the user-level and system credential/ssh markers ran (the `--system` path is exercised with `GIT_CONFIG_SYSTEM`, without `GIT_CONFIG_NOSYSTEM`). Positive controls fired for clean, smudge, process, textconv, `diff.external`, `diff.<n>.command`, merge driver, fsmonitor, hooks, generic credential helper, URL-scoped helper (port included), askpass, `core.sshCommand`, `GIT_SSH`, `core.gitProxy` (needs `protocol.git.allow=always`), `ext::` and `url.insteadOf`→`ext::` (need `protocol.ext.allow=always`), `remote.<n>.uploadpack`, `gpg.program`, `gpg.ssh.program`, and an `include.path` driver. New findings T1.19 must implement, beyond the carried-over ones: (a) driver-name parsing is section = first segment, driver = everything between first and last dot, enumerated with `git config -z --name-only --get-regexp`; a driver name containing `=` cannot be expressed through `-c key=value` and must go through `GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` (or be treated as non-neutralisable → REQ-055.7); (b) SUBMODULE: the §6 overrides are computed from the superproject config only, so a recursing `switch` runs a submodule's own filters and a recursing fetch runs its `uploadpack` — T1.19 must set `--no-recurse-submodules` with `submodule.recurse=false`/`fetch.recurseSubmodules=false` (proven to stop them); (c) an empty `credential.helper=` resets URL-scoped helpers too, so re-adding only user-level/system helpers is sufficient. Carried-over findings that remain true: `remote.<n>.uploadpack` keeps its first value so `-c` cannot override it (use `--upload-pack=git-upload-pack` per fetch); `fetch --all` drops `--upload-pack` on its child fetches so Peer Spec must fetch remotes one by one (today `repository.rs` uses `fetch --all`); `core.gitProxy` cannot be reset with `-c` so `protocol.git.allow=never` is set for every operation; a credential helper that does not read its request blocks `git-remote-https` and killing `git` alone orphans that descendant, so cancellation must end the whole process tree (prototyped here with a Windows Job Object / POSIX process group; T1.17). Not exercised (not claimed neutralised): `core.alternateRefsCommand` (consulted only during a ref advertise the harness could not drive) and `core.pager` (Git starts no pager over a pipe and Peer Spec always pipes); both are still defensively reset/`cat` by the §6 flags. `core.editor` and `remote.<n>.receivepack` are not reached by any Peer Spec operation (no interactive commit, no push). gpg keys fire only for signing/verifying, which Peer Spec never does, so no Peer Spec operation reaches them. Open: the Git 2.36 run (not installed on this host) before Windows verification is considered complete for the minimum supported version. Command: `python scripts/proof.py p7`.
+- [ ] Verified on Windows (waits for the Git 2.36 run)
+- Status 2026-10-05: `python scripts/proof.py p7` passed on Windows with Git 2.42.0.windows.2. Evidence: `evidence/proof-p7-windows.md`, harness `a069db3`, scope D32/D33. It replaces the earlier withdrawn and reviewed runs.
+  - **Method:** every kept protection has a control that makes its program fire without the policy, on its own fixture and on one hostile fixture, plus a run under the policy in which no repository program runs.
+  - **Protections proven this way:**
+    - hooks;
+    - fsmonitor;
+    - repository clean, smudge and process filters, including dotted, `=`-named (reset through `GIT_CONFIG_KEY_n`) and `include.path` drivers;
+    - `remote.<n>.uploadpack`, and a submodule's `uploadpack` in a recursing fetch;
+    - `core.gitProxy` with `git://`, and `ext::` (also through `insteadOf`), even when the repository sets `protocol.*.allow=always`.
+  - **Coverage:** all 21 operations in `repository.rs` and `repository/deletion.rs`.
+  - **System drivers:** a system-scope driver like LFS still runs, as D32 intends.
+  - **Passive inspection:** it makes no network connection. A repository's `protocol.<name>.allow=always` overrides `protocol.allow=never`, so each per-protocol key is also reset.
+  - **Correction to an earlier finding:** `fetch --all` drops `--upload-pack` only with two or more remotes. The no-`--all` rule stays.
+  - **Not reached by any Peer Spec operation:** diff, textconv and `diff.external`, merge drivers, gpg, the editor, `receivepack` and the pager.
+  - **Accepted per D32:** a submodule's filters during status, `includeIf` for another branch or worktree, repository `http.*`, and `core.alternateRefsCommand`. Also accepted: `switch` recursing into submodules when the repository sets `submodule.recurse=true`, and a repository-local driver that reuses a global driver's name, such as `filter.lfs`, being reset for that repository.
+  - **Open:** the Git 2.36 run. `%PROGRAMDATA%\Git\config` was not exercised because it is absent on this host.
+  - **Process trees:** `run_tree` creates the child suspended and assigns it to a Job Object before resuming it. T1.17 should resume with `ResumeThread` rather than the undocumented `NtResumeProcess`.
 - [ ] Verified on Linux
 - [ ] Verified on macOS
 - Objective: build a hostile repository fixture that configures every program-valued Git key (filter clean, smudge and process; textconv; `diff.external`; merge drivers; fsmonitor; hooks; credential helpers; askpass; `core.sshCommand`; `core.alternateRefsCommand`; `gpg.program`; `core.gitProxy`; `remote.<name>.uploadpack` and `receivepack`; included and `includeIf` files). Each key writes a marker file if it runs. Run passive inspection and user-started fetch with the design §6 flags under Git 2.36 and current Git (2.42 on this host), and record any markers. A key that cannot be neutralised for passive inspection triggers REQ-055.7; one that cannot be neutralised for network operations makes that operation require an explicit confirmation naming the program (D26, DR-18).
@@ -477,6 +474,16 @@
   - Drivers are neutralised from `git config --name-only --get-regexp`.
   - Passive inspection adds `protocol.allow=never`, an empty `credential.helper`, an empty `core.askPass` and `core.sshCommand=false`.
   - Network operations use Git's normal credential resolution (G2 revised, D33); passive inspection keeps `protocol.allow=never` and no prompts.
+  - Final flag list from P7 (`a069db3`). Where it differs, it supersedes the bullets above:
+    - **Every invocation:** an environment allowlist with `GIT_TERMINAL_PROMPT=0`, `GIT_PAGER=cat` and `LC_ALL=C`, plus `-c core.hooksPath=<empty app dir> -c core.fsmonitor=false -c core.pager=cat -c protocol.ext.allow=never -c protocol.git.allow=never`.
+    - **Driver resets:** for each driver that `git config -z --show-scope --name-only --get-regexp '^(filter|diff|merge)\.'` reports with scope `local` or `worktree`, pass:
+      - `-c filter.<n>.clean= -c filter.<n>.smudge= -c filter.<n>.process= -c filter.<n>.required=false`;
+      - `-c diff.<n>.textconv= -c diff.<n>.command=`;
+      - `-c merge.<n>.driver=`.
+
+      The section is the first segment and the name runs up to the last dot. A name containing `=` goes through `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`.
+    - **Passive inspection:** `git --no-optional-locks` (before the subcommand), `-c protocol.allow=never`, and `-c protocol.<name>.allow=never` for `file`, `http`, `https`, `ssh` and every configured `protocol.*.allow` key, plus `GCM_INTERACTIVE=never`.
+    - **Fetch:** one remote per call, as `fetch --upload-pack=git-upload-pack --no-recurse-submodules <remote> --prune --no-tags`.
   - The T0.8 result is applied (REQ-055.7 if required).
   - T0.8 findings (P7, `3e2953a`) are binding here. Design §6 is being revised elsewhere and should absorb them:
     - Driver names are parsed as the first segment for the section and everything up to the last dot for the name, never `split(".")[1]`.
