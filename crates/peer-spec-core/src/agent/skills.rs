@@ -1,6 +1,7 @@
 //! Codex owns discovery; this module binds explicit Markdown selections to verified package bytes.
 use super::{
-    AgentConfiguration, persistence, policy, repository::RepositoryContext, transport::Transport,
+    AgentConfiguration, executable, persistence, policy, repository::RepositoryContext,
+    transport::Transport,
 };
 use crate::platform::{self, AccessMode, FileCreation};
 use crate::skill_mentions::{self, SkillMention};
@@ -259,10 +260,10 @@ fn discover_at(
     }
     fs::create_dir_all(scratch)?;
     let scratch = platform::canonicalize(scratch)?;
-    let executable = configuration
-        .map(|value| PathBuf::from(&value.executable_path))
-        .unwrap_or_else(policy::default_executable);
-    policy::verify_binary(&executable)?;
+    let executable = configuration.map_or_else(executable::default_executable, |value| {
+        Ok(PathBuf::from(&value.executable_path))
+    })?;
+    executable::verify_binary(&executable)?;
     let mut overrides = policy::base_overrides();
     if configuration.is_some_and(|value| !value.plugins_enabled) {
         overrides.push(("features.plugins".into(), "false".into()));
@@ -1115,8 +1116,8 @@ mod tests {
         fs::write(project.join("spec/README.md"), "# Test specification").unwrap();
         let project_skill = fixture.skill("repo/.agents/skills/shared", "shared-test", "repo");
         let personal_skill = fixture.skill("home/.codex/skills/shared", "shared-test", "user");
-        let executable = policy::default_executable();
-        policy::verify_binary(&executable).unwrap();
+        let executable = executable::default_executable().unwrap();
+        executable::verify_binary(&executable).unwrap();
         let wrapper = fixture.root.join("provider");
         let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
         fs::write(

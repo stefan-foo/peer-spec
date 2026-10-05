@@ -210,7 +210,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("peer-protocol-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
         verify_skills(
-            &super::super::policy::default_executable(),
+            &super::super::executable::default_executable().unwrap(),
             &root,
             &(&crate::Cancellation::new()).into(),
         )
