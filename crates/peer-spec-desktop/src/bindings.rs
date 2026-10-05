@@ -13,6 +13,9 @@
 
 use peer_spec_core::preferences::PresentationPreferences;
 use peer_spec_core::renderer_protocol::FrameMessage;
+use peer_spec_core::storage_maintenance::{
+    StorageCategory, StorageCleanupResult, StorageUsage, StorageUsageRow,
+};
 use peer_spec_core::{
     AddProjectResult, CatalogPresentation, CatalogSnapshot, CatalogSort, CatalogVisibility,
     DocumentEntry, DocumentSnapshot, WorkbenchFailure,
@@ -48,6 +51,10 @@ fn types() -> Types {
         .register::<DocumentSnapshot>()
         .register::<ImageDocument>()
         .register::<FrameMessage>()
+        .register::<StorageUsage>()
+        .register::<StorageUsageRow>()
+        .register::<StorageCategory>()
+        .register::<StorageCleanupResult>()
 }
 
 /// The generated `bindings.ts`.

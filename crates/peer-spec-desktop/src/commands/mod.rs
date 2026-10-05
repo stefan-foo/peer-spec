@@ -31,6 +31,7 @@ pub(crate) mod operations;
 pub(crate) mod preferences;
 pub(crate) mod projects;
 pub(crate) mod startup;
+pub(crate) mod storage;
 
 // `COMMANDS`, the list of every application command, shared with `build.rs`.
 include!("names.rs");
