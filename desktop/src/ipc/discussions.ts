@@ -146,3 +146,11 @@ export function deleteDiscussion(conversationId: string, expectedRevisionToken: 
     expected_revision_token: expectedRevisionToken,
   });
 }
+
+/**
+ * `open_discussion_window`: shows the discussion in its own window, or brings its window forward
+ * when it is open. The core refuses a discussion that does not exist or was deleted.
+ */
+export function openDiscussionWindow(conversationId: string): Promise<void> {
+  return call("open_discussion_window", { conversation_id: conversationId });
+}

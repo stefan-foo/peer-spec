@@ -1,6 +1,6 @@
 //! Discussions: the list of a specification's global or inline discussions, a transcript's
 //! messages, anchors and reattachment, and the actions on a discussion (read state, rename,
-//! resolve, edit a message, copy, delete). The core owns ordering, filters, unread state, paging,
+//! resolve, edit a message, copy, delete) and opening one in its own window. The core owns ordering, filters, unread state, paging,
 //! the editable message, attachment and every concurrency check; these commands only forward its
 //! calls on the lane the native app's FFI uses. Starting a discussion, composing and sending are
 //! not here (T3.2).
@@ -12,10 +12,13 @@ use peer_spec_core::conversations::{
     ResolutionTarget,
 };
 use peer_spec_core::discussions::{DiscussionAnchor, ReattachmentRequest};
-use peer_spec_core::{DocumentSelection, Lane, RenderedSelection, WorkbenchFailure};
-use tauri::State;
+use peer_spec_core::{
+    DocumentSelection, Lane, RenderedSelection, WorkbenchError, WorkbenchFailure,
+};
+use tauri::{AppHandle, Runtime, State};
 
-use super::{submit, workbench};
+use super::{failure, submit, workbench};
+use crate::app_windows;
 use crate::state::LaunchedWorkbench;
 
 /// One page of the posted discussions of `specification_id` in `scope`, already filtered and
@@ -254,6 +257,28 @@ pub async fn delete_discussion(
         workbench.delete_discussion(&conversation_id, &expected_revision_token)
     })
     .await
+}
+
+/// Opens the discussion in its own window, or brings its window forward when it is open. The
+/// core confirms that the discussion exists (a deleted one is refused) and names it; the window
+/// then follows the discussion itself, through the same commands and change feed as the pane.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn open_discussion_window<R: Runtime>(
+    app: AppHandle<R>,
+    launched: State<'_, LaunchedWorkbench>,
+    conversation_id: String,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    let snapshot = submit(Lane::Interactive, move |_| {
+        workbench.conversation_snapshot(&conversation_id)
+    })
+    .await?;
+    let conversation = snapshot.conversation;
+    app_windows::open_discussion(&app, &conversation.id, &conversation.title).map_err(|error| {
+        failure(WorkbenchError::Unavailable(format!(
+            "The discussion window could not be opened: {error}"
+        )))
+    })
 }
 
 #[cfg(test)]

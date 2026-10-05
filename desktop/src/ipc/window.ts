@@ -28,3 +28,12 @@ export async function closeWindow(): Promise<void> {
 export async function isWindowMaximized(): Promise<boolean> {
   return hasHost() ? getCurrentWindow().isMaximized() : false;
 }
+
+/**
+ * Sets the window's title. The host grants this, and closing, to the detached discussion windows,
+ * which keep the system title bar and show their discussion's title in it
+ * (`capabilities/window-discussion.json`).
+ */
+export async function setWindowTitle(title: string): Promise<void> {
+  if (hasHost()) await getCurrentWindow().setTitle(title);
+}

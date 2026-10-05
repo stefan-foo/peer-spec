@@ -54,4 +54,5 @@ pub const COMMANDS: &[&str] = &[
     "export_discussion",
     "preview_discussion_deletion",
     "delete_discussion",
+    "open_discussion_window",
 ];

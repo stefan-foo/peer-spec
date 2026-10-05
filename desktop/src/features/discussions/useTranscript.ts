@@ -4,7 +4,7 @@ import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
 import type { ConversationSnapshot, Message } from "../../generated/bindings";
 import { conversationSnapshot, messagePage } from "../../ipc/discussions";
-import { describeFailure } from "../../ipc/host";
+import { describeFailure, failureCode } from "../../ipc/host";
 
 /** One discussion read in full: its snapshot and every posted message in submission order. */
 export interface Transcript {
@@ -18,6 +18,11 @@ export interface TranscriptState {
   transcript: Transcript | null;
   loading: boolean;
   failure: string | null;
+  /**
+   * Whether the core reports the discussion as deleted: a deleted discussion refuses every read
+   * with a conflict (it cannot be restored), so there is nothing left to show.
+   */
+  gone: boolean;
   reload: () => void;
 }
 
@@ -47,6 +52,7 @@ export function useTranscript(conversationId: string | null): TranscriptState {
     reloads: number;
     transcript: Transcript | null;
     failure: string | null;
+    gone: boolean;
   } | null>(null);
   const [reloads, setReloads] = useState(0);
   const reload = useCallback(() => {
@@ -90,6 +96,7 @@ export function useTranscript(conversationId: string | null): TranscriptState {
                 : transcript.messages,
           },
           failure: null,
+          gone: false,
         }));
       },
       (error: unknown) => {
@@ -99,6 +106,7 @@ export function useTranscript(conversationId: string | null): TranscriptState {
           reloads,
           transcript: previous?.id === conversationId ? previous.transcript : null,
           failure: describeFailure(error),
+          gone: failureCode(error) === "conflict",
         }));
       },
     );
@@ -108,7 +116,13 @@ export function useTranscript(conversationId: string | null): TranscriptState {
   }, [ready, conversationId, reloads]);
 
   if (conversationId === null || state?.id !== conversationId) {
-    return { transcript: null, loading: conversationId !== null, failure: null, reload };
+    return { transcript: null, loading: conversationId !== null, failure: null, gone: false, reload };
   }
-  return { transcript: state.transcript, loading: state.reloads !== reloads, failure: state.failure, reload };
+  return {
+    transcript: state.transcript,
+    loading: state.reloads !== reloads,
+    failure: state.failure,
+    gone: state.gone,
+    reload,
+  };
 }
