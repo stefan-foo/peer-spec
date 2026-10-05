@@ -57,6 +57,14 @@ pub struct DocumentEntry {
     pub size: u64,
 }
 
+/// The documents of a specification and a warning naming each entry that was skipped.
+/// Additive: not yet carried by the FFI or the wire format.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DocumentInventory {
+    pub entries: Vec<DocumentEntry>,
+    pub warnings: Vec<String>,
+}
+
 /// Exact saved UTF-8 document source and its escaped presentation, bound to a byte digest.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DocumentSnapshot {
