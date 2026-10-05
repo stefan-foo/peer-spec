@@ -283,7 +283,7 @@
 
 - [x] Implemented
 - Status 2026-10-05 (`6be34e3`, merged in `e02d2e9`):
-  - **Normalization:** `platform::canonicalize` strips `\?\` and `\?\UNC\` except where the plain spelling is not equivalent. It is used at every canonicalize site. `platform::reported_path` reads Git's printed paths.
+  - **Normalization:** `platform::canonicalize` strips `\\?\` and `\\?\UNC\` except where the plain spelling is not equivalent. It is used at every canonicalize site. `platform::reported_path` reads Git's printed paths.
   - **Git:** worktrees are matched by canonical location and identity (SCN-229 test). The `ls-tree` pathspec uses `/` with `--literal-pathspecs`.
   - **Provider paths:** cwd, `runtimeWorkspaceRoots` and permission-profile paths are built from canonical paths.
   - **Test fixtures:** `tests/agent_runs.rs` keeps its data directory in `%TEMP%`. The `tests/references.rs` workbench now drops before cleanup and never panics in `Drop`.
