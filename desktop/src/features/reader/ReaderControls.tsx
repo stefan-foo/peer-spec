@@ -31,10 +31,11 @@ export interface ReaderControls {
   /** Opens the reader's find bar, or focuses it when it is open. */
   openFind: () => void;
   /**
-   * Lets another view (the discussion transcript) take the find request first: `handler` returns
-   * whether it handled it. Pass `null` to remove it.
+   * Lets another view (a discussion transcript) take the find request first: `handler` returns
+   * whether it handled it. Several views may register; the first that handles it wins. Call the
+   * returned function to remove the handler.
    */
-  setFindOverride: (handler: (() => boolean) | null) => void;
+  addFindOverride: (handler: () => boolean) => () => void;
   closeFind: () => void;
   /** Where each document view was scrolled to, for this window's lifetime. */
   positions: ReadingPositions;
@@ -104,12 +105,15 @@ export function ReaderControlsProvider({
   // A document with text, rendered or as source, can be searched; an image or a file that cannot be
   // previewed has none.
   const canFind = document?.kind === "Markdown" || document?.kind === "SourceText";
-  const findOverride = useRef<(() => boolean) | null>(null);
-  const setFindOverride = useCallback((handler: (() => boolean) | null) => {
-    findOverride.current = handler;
+  const findOverrides = useRef(new Set<() => boolean>());
+  const addFindOverride = useCallback((handler: () => boolean) => {
+    findOverrides.current.add(handler);
+    return () => {
+      findOverrides.current.delete(handler);
+    };
   }, []);
   const openFind = useCallback(() => {
-    if (findOverride.current?.() === true) return;
+    if ([...findOverrides.current].some((handler) => handler())) return;
     if (canFind) setFind((current) => ({ open: true, focusRequest: current.focusRequest + 1 }));
   }, [canFind]);
   const closeFind = useCallback(() => {
@@ -134,7 +138,7 @@ export function ReaderControlsProvider({
       zoomActual,
       find,
       openFind,
-      setFindOverride,
+      addFindOverride,
       closeFind,
       positions,
     }),
@@ -150,7 +154,7 @@ export function ReaderControlsProvider({
       zoomActual,
       find,
       openFind,
-      setFindOverride,
+      addFindOverride,
       closeFind,
       positions,
     ],
