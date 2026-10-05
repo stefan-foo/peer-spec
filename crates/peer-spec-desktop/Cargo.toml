@@ -1,0 +1,36 @@
+[package]
+name = "peer-spec-desktop"
+version = "0.1.0"
+description = "Peer Spec desktop application: Tauri 3 host for the in-process core (SPEC-008 ADR-001)"
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "peer_spec_desktop"
+
+[[bin]]
+name = "peer-spec-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+serde_json.workspace = true
+tauri-build.workspace = true
+
+[dependencies]
+peer-spec-core = { path = "../peer-spec-core" }
+serde.workspace = true
+tauri.workspace = true
+
+# Web engine per target (D29). Windows and Linux run embedded Chromium through CEF (GTK 4 on
+# Linux); macOS runs the system WebKit through wry. Each target links only its own runtime, so
+# Linux builds carry neither GTK 3 nor WebKitGTK.
+[target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
+# Named directly so build.rs receives the CEF directory it built against (`links` metadata) and
+# can check it against tools/cef-fetch/cef-archives.json.
+cef-dll-sys.workspace = true
+tauri-runtime-cef.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tauri-runtime-wry.workspace = true

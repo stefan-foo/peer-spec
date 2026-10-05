@@ -1,0 +1,69 @@
+{
+  "$schema": "https://schema.tauri.app/config/3.0.0-alpha.4",
+  "productName": "Peer Spec",
+  "mainBinaryName": "peer-spec-desktop",
+  "identifier": "local.peerspec.desktop",
+  "build": {
+    "frontendDist": "../../desktop/dist",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self'",
+        "img-src": "'self'",
+        "font-src": "'self'",
+        "connect-src": "ipc: http://ipc.localhost",
+        "frame-src": "'none'",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "form-action": "'none'"
+      },
+      "devCsp": {
+        "default-src": "'self'",
+        "script-src": "'self' 'unsafe-inline' http://127.0.0.1:5173",
+        "style-src": "'self' 'unsafe-inline' http://127.0.0.1:5173",
+        "img-src": "'self' http://127.0.0.1:5173",
+        "font-src": "'self' http://127.0.0.1:5173",
+        "connect-src": "ipc: http://ipc.localhost ws://127.0.0.1:5173 http://127.0.0.1:5173",
+        "frame-src": "'none'",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "form-action": "'none'"
+      },
+      "capabilities": [
+        "application"
+      ]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis",
+      "deb",
+      "app",
+      "dmg"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "14.0"
+    }
+  }
+}
