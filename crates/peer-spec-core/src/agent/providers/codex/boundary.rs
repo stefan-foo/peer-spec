@@ -6,15 +6,19 @@ use crate::WorkbenchError;
 use crate::agent::{
     AgentConfiguration,
     capture::Capture,
-    continuity::{INSTRUCTIONS, refused},
+    continuity::{instructions, refused},
+    policy::ContainmentPolicy,
     unavailable,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Only per-action capture and scratch locators vary; all policy roles, instructions and identities remain fixed.
+///
+/// Records written before SPEC-008 T1.23 also hold digests of the provider-reported instruction
+/// files. They were never compared and are no longer read or written (A-10, F-07); serde ignores
+/// them in old records.
 #[derive(Serialize, Deserialize, PartialEq)]
 pub(in crate::agent) struct Boundary {
     requested: Value,
@@ -22,12 +26,14 @@ pub(in crate::agent) struct Boundary {
     pub input_version: u32,
     effective: Value,
     instruction_sources: Vec<String>,
-    instructions: BTreeMap<String, String>,
 }
+/// The requested boundary of a thread under `policy`: its configuration, repository, stable
+/// overrides and developer instructions. A context resumes only while these are unchanged.
 pub(in crate::agent) fn requested(
     configuration: &AgentConfiguration,
     capture: &Capture,
     overrides: &[(String, String)],
+    policy: &ContainmentPolicy,
 ) -> Result<Value, WorkbenchError> {
     // Construct policy with symbolic per-action locations rather than rewriting arbitrary strings.
     let mut stable = overrides.to_vec();
@@ -38,6 +44,7 @@ pub(in crate::agent) fn requested(
         &capture.repository.root,
         Path::new("/peer-scratch"),
         configuration,
+        policy,
     )?;
     stable.extend(
         normalized
@@ -53,7 +60,7 @@ pub(in crate::agent) fn requested(
         .remove("debug_diagnostics");
     Ok(
         json!({"version":1,"configuration":configuration,"repository":capture.repository,
-        "overrides":stable,"developerInstructions":INSTRUCTIONS}),
+        "overrides":stable,"developerInstructions":instructions(policy)}),
     )
 }
 
@@ -76,6 +83,7 @@ impl Boundary {
         response: &Value,
         configuration: &AgentConfiguration,
         capture: &Capture,
+        policy: &ContainmentPolicy,
     ) -> Result<Self, WorkbenchError> {
         policy::verify_thread(
             response,
@@ -86,6 +94,7 @@ impl Boundary {
             &capture.repository.root,
             &capture.directory,
             configuration,
+            policy,
         )?;
         let thread = &response["thread"];
         if thread["id"].as_str().is_none_or(str::is_empty)
@@ -111,40 +120,9 @@ impl Boundary {
             input_version: 1,
             effective: json!({"modelProvider":response["modelProvider"],"permissionProfile":response["activePermissionProfile"],
                 "approvalsReviewer":response["approvalsReviewer"],"environmentId":thread["environments"][0]["environmentId"]}),
-            instructions: instruction_digests(sources.iter().map(String::as_str))?,
             instruction_sources: sources,
         })
     }
-}
-
-/// Hash only provider-reported instruction sources; discovery/merging and precedence remain provider-owned.
-fn instruction_digests<'a>(
-    paths: impl Iterator<Item = &'a str>,
-) -> Result<BTreeMap<String, String>, WorkbenchError> {
-    let mut result = BTreeMap::new();
-    for path in paths {
-        if result.len() >= 128 || !Path::new(path).is_absolute() {
-            return Err(refused());
-        }
-        // A replaced instruction source must not block setup by becoming a FIFO or device.
-        use crate::platform::{self, OpenGuard};
-        let file = platform::open_guarded(
-            std::fs::OpenOptions::new().read(true),
-            Path::new(path),
-            OpenGuard::NonBlocking,
-        )?;
-        if !file.metadata()?.is_file() || result.contains_key(path) {
-            return Err(refused());
-        }
-        use std::io::Read;
-        let mut bytes = Vec::new();
-        file.take(2 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
-        if bytes.len() > 2 * 1024 * 1024 {
-            return Err(refused());
-        }
-        result.insert(path.to_owned(), crate::files::digest(&bytes));
-    }
-    Ok(result)
 }
 
 /// Old records retain full settings. Compare only the stable security boundary on resume.

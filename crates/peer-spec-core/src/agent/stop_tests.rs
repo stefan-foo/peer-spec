@@ -26,7 +26,8 @@ fn stalled_provider(directory: &Path, stall: &str) -> PathBuf {
                 {"method": stall, "steps": [{"stall": true}]},
                 {"method": "model/list", "steps": [{"respond": {"data": [], "nextCursor": null}}]}
             ],
-            "default": [{"respond": {"config": {}}}]
+            // Codex's Windows sandbox is elevated, so the Windows runtime proof reaches its command.
+            "default": [{"respond": {"config": {"windows": {"sandbox": "elevated"}}}}]
         }),
     )
 }
@@ -118,7 +119,6 @@ fn durable_stop_is_observed_during_every_transport_setup_phase_within_one_second
     });
 }
 
-#[cfg_attr(not(unix), ignore = "provider profile is macOS-only (T1.23)")]
 #[test]
 fn durable_stop_is_observed_during_every_provider_check_within_one_second() {
     let fixture = ProposalFixture::new();
@@ -131,12 +131,18 @@ fn durable_stop_is_observed_during_every_provider_check_within_one_second() {
 
     let schema = stalled_provider(&directory, "schema");
     assert_stop_observed(&fixture, "prompt protocol", |stop| {
-        prompt_protocol::verify(&schema, &scratch, stop)
+        prompt_protocol::verify(&schema, &scratch, &[], stop)
     });
 
     let runtime = stalled_provider(&directory, "command/exec");
     assert_stop_observed(&fixture, "runtime proof", |stop| {
-        policy::verify_runtime(&runtime, &scratch, &configuration(&runtime), stop)
+        policy::verify_runtime(
+            &runtime,
+            &scratch,
+            &configuration(&runtime),
+            &crate::agent::policy::ContainmentPolicy::Initial,
+            stop,
+        )
     });
 }
 
