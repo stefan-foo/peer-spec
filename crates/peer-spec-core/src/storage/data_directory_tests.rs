@@ -225,6 +225,86 @@ fn concurrent_opens_admit_exactly_one_workbench() {
 }
 
 #[test]
+fn an_opener_during_start_fresh_takes_neither_directory() {
+    let scratch = Scratch::new("start-fresh-race");
+    let directory = scratch.0.join("data");
+    let held = DataDirectory::acquire_for_start_fresh(&directory, "Start fresh").unwrap();
+    let archived = held.archive(UNIX_EPOCH).unwrap();
+    assert!(!directory.exists());
+    if platform::HELD_DIRECTORY_RENAME == HeldDirectoryRename::AfterClosingHandles {
+        // The sibling lock refuses the opener before it creates or locks anything.
+        assert!(matches!(
+            refusal(DataDirectory::acquire(&directory, "second")),
+            StoreRefusal::InUse { .. }
+        ));
+        assert!(!directory.exists());
+    }
+    let replacement = archived.acquire_replacement("Start fresh").unwrap();
+    drop(archived);
+    assert!(matches!(
+        refusal(DataDirectory::acquire(&directory, "second")),
+        StoreRefusal::InUse { holder: Some(holder), .. } if holder.interface == "Start fresh"
+    ));
+    drop(replacement);
+    drop(DataDirectory::acquire(&directory, "second").unwrap());
+}
+
+#[test]
+fn a_failed_archive_rename_leaves_the_directory_in_place() {
+    let scratch = Scratch::new("archive-blocked");
+    let directory = scratch.0.join("data");
+    let held = DataDirectory::acquire_for_start_fresh(&directory, "test").unwrap();
+    // An entry with the archive's name already exists, so the no-replace rename is refused.
+    let blocking = scratch
+        .0
+        .join(archive_name(OsStr::new("data"), UNIX_EPOCH).unwrap());
+    std::fs::create_dir(&blocking).unwrap();
+    let Err(WorkbenchError::Io(message)) = held.archive(UNIX_EPOCH) else {
+        panic!("the archive rename must fail");
+    };
+    assert!(message.contains("left unchanged"), "{message}");
+    assert!(directory.join(LOCK_FILE).exists());
+    assert_eq!(std::fs::read_dir(&blocking).unwrap().count(), 0);
+    // The failed attempt released everything: the directory opens normally.
+    drop(DataDirectory::acquire(&directory, "test").unwrap());
+}
+
+#[test]
+fn archiving_needs_a_start_fresh_acquisition_where_handles_must_close() {
+    let scratch = Scratch::new("archive-plain");
+    let directory = scratch.0.join("data");
+    let held = DataDirectory::acquire(&directory, "test").unwrap();
+    let result = held.archive(UNIX_EPOCH);
+    match platform::HELD_DIRECTORY_RENAME {
+        HeldDirectoryRename::WhileOpen => assert!(result.is_ok()),
+        HeldDirectoryRename::AfterClosingHandles => {
+            assert!(matches!(result, Err(WorkbenchError::Conflict(_))));
+            assert!(directory.join(LOCK_FILE).exists());
+        }
+    }
+}
+
+/// Runs only where OneDrive is configured, as on the Windows development host.
+#[test]
+fn a_directory_inside_a_configured_onedrive_root_is_refused() {
+    let Some(root) = std::env::var_os("OneDrive").filter(|root| !root.is_empty()) else {
+        return;
+    };
+    let root = PathBuf::from(root);
+    if !root.is_dir() {
+        return;
+    }
+    let target = root.join(format!("peer-data-{}", uuid::Uuid::new_v4()));
+    assert_eq!(
+        refusal(DataDirectory::acquire_with_home(&target, "test", None)),
+        StoreRefusal::CloudProviderRoot {
+            path: target.to_string_lossy().into_owned()
+        }
+    );
+    assert!(!target.exists());
+}
+
+#[test]
 fn utc_fields_follow_the_gregorian_calendar() {
     assert_eq!(utc_fields(0), (1970, 1, 1, 0, 0, 0));
     assert_eq!(utc_fields(951_782_400), (2000, 2, 29, 0, 0, 0));
