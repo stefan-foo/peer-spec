@@ -22,6 +22,7 @@ pub fn compile(arch: Arch, request: &CompileRequest<'_>) -> Result<CompileRecord
     };
     let mut args: Vec<String> = ["/nologo", "/c", "/O2", runtime].map(String::from).to_vec();
     args.extend(request.defines.iter().map(|define| format!("/D{define}")));
+    args.push(format!("/I{}", path_text(request.include_dir)));
     args.push(format!("/Fo{}", path_text(&object)));
     args.push(path_text(request.source));
 
@@ -150,19 +151,21 @@ fn load_vcvars(arch: Arch) -> Result<Environment, Failure> {
         format!("{host}_{wanted}")
     };
     // `cmd /s /c "<line>"` strips only the outer quotes, so the quoted script path survives.
+    // `/u` makes `cmd` write its built-in output (`set`) as UTF-16LE, so non-ASCII paths in the
+    // environment survive the capture.
     let line = format!("\"\"{}\" {argument} >nul && set\"", vcvarsall.display());
     let output = Command::new("cmd.exe")
-        .args(["/d", "/s", "/c"])
+        .args(["/u", "/d", "/s", "/c"])
         .raw_arg(&line)
         .output()
         .map_err(|error| Failure::Toolchain(format!("cannot run vcvarsall.bat: {error}")))?;
     if !output.status.success() {
         return Err(Failure::Toolchain(format!(
             "vcvarsall.bat {argument} failed: {}",
-            String::from_utf8_lossy(&output.stdout).trim()
+            decode_utf16le(&output.stdout)?.trim()
         )));
     }
-    let variables: Vec<(String, String)> = String::from_utf8_lossy(&output.stdout)
+    let variables: Vec<(String, String)> = decode_utf16le(&output.stdout)?
         .lines()
         .filter_map(|line| line.split_once('='))
         .filter(|(key, _)| !key.is_empty())
@@ -178,6 +181,21 @@ fn load_vcvars(arch: Arch) -> Result<Environment, Failure> {
     }
     Ok(Environment {
         variables: Some(variables),
+    })
+}
+
+/// Decodes `cmd /u` output; unpaired surrogates are refused rather than replaced, because a
+/// replaced character would put a wrong path into the compiler's environment.
+#[cfg(windows)]
+fn decode_utf16le(bytes: &[u8]) -> Result<String, Failure> {
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect();
+    String::from_utf16(&units).map_err(|_| {
+        Failure::Toolchain("the vcvarsall.bat environment is not valid UTF-16 text".into())
     })
 }
 

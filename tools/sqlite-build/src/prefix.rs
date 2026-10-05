@@ -15,7 +15,9 @@ use std::path::{Path, PathBuf};
 
 pub const BUILD_MANIFEST: &str = "BUILD-MANIFEST.txt";
 
-/// Symbols whose presence would mean loadable extensions were compiled in.
+/// Symbols whose presence would mean loadable extensions were compiled in. The check is a byte
+/// substring search of the whole archive, so it is stricter than an export check (a mention in a
+/// string or debug record also fails) and fails closed.
 const FORBIDDEN_SYMBOLS: [&str; 2] = ["sqlite3_load_extension", "sqlite3_enable_load_extension"];
 
 /// Builds `sources` with `options` for `target` into `prefix`.
@@ -32,9 +34,21 @@ pub fn build(
     for dir in [&include_dir, &lib_dir.join("pkgconfig"), &work_dir] {
         fs::create_dir_all(dir).map_err(|error| Failure::io(dir, error))?;
     }
+    // pkg-config cannot quote a prefix with whitespace; refuse before touching the output.
+    let pkg_config = pkg_config_file(prefix, &sources.version)?;
     let archive = lib_dir.join(target.archive_name());
     for stale in [prefix.join(BUILD_MANIFEST), archive.clone()] {
         remove_if_present(&stale)?;
+    }
+
+    // Compile the copies written here: they are the bytes `vendored::verify` hashed.
+    let source = work_dir.join("sqlite3.c");
+    for (path, bytes) in [
+        (&source, &sources.source),
+        (&include_dir.join("sqlite3.h"), &sources.header),
+        (&include_dir.join("sqlite3ext.h"), &sources.extension_header),
+    ] {
+        fs::write(path, bytes).map_err(|error| Failure::io(path, error))?;
     }
 
     eprintln!(
@@ -47,7 +61,8 @@ pub fn build(
         target,
         runtime,
         defines: &options.defines,
-        source: &sources.dir.join("sqlite3.c"),
+        source: &source,
+        include_dir: &include_dir,
         work_dir: &work_dir,
         archive: &archive,
     })?;
@@ -61,11 +76,6 @@ pub fn build(
             )));
         }
     }
-    for header in ["sqlite3.h", "sqlite3ext.h"] {
-        let to = include_dir.join(header);
-        fs::copy(sources.dir.join(header), &to).map_err(|error| Failure::io(&to, error))?;
-    }
-    let pkg_config = pkg_config_file(prefix, &sources.version);
     // libsqlite3-sys probes `<SQLITE3_LIB_DIR>/pkgconfig` first, so the file there keeps a
     // system SQLite from winning that probe; `lib/sqlite3.pc` mirrors the macOS layout.
     for path in [
@@ -93,6 +103,7 @@ pub fn build(
             ("SQLITE3_ARCHIVE", target.archive_name().to_string()),
             ("SQLITE3_ARCHIVE_SHA256", archive_sha256.clone()),
             ("SQLITE3_OPTIONS_SOURCE", OPTIONS_FILE.to_string()),
+            ("SQLITE3_OPTIONS", options.defines.join(" ")),
             ("SQLITE3_COMPILER", record.compiler_identity),
             ("SQLITE3_LIB_DIR", path_text(&lib_dir)),
             ("SQLITE3_INCLUDE_DIR", path_text(&include_dir)),
@@ -116,9 +127,15 @@ fn remove_if_present(path: &PathBuf) -> Result<(), Failure> {
     }
 }
 
-fn pkg_config_file(prefix: &Path, version: &str) -> String {
+fn pkg_config_file(prefix: &Path, version: &str) -> Result<String, Failure> {
     let prefix = path_text(prefix).replace('\\', "/");
-    format!(
+    if prefix.contains(char::is_whitespace) {
+        return Err(Failure::Refused(format!(
+            "the prefix {prefix} contains whitespace, which sqlite3.pc cannot express; \
+             choose an --out without spaces"
+        )));
+    }
+    Ok(format!(
         "prefix={prefix}\n\
          exec_prefix=${{prefix}}\n\
          libdir=${{prefix}}/lib\n\
@@ -129,5 +146,17 @@ fn pkg_config_file(prefix: &Path, version: &str) -> String {
          Version: {version}\n\
          Libs: -L${{libdir}} -lsqlite3\n\
          Cflags: -I${{includedir}}\n"
-    )
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pkg_config_refuses_a_prefix_with_whitespace() {
+        assert!(pkg_config_file(Path::new("/tmp/with space"), "3.0").is_err());
+        let text = pkg_config_file(Path::new("/tmp/ok"), "3.0").expect("renders");
+        assert!(text.starts_with("prefix=/tmp/ok\n"));
+    }
 }
