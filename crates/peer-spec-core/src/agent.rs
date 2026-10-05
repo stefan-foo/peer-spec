@@ -10,6 +10,7 @@ mod choice;
 mod composer;
 mod continuity;
 mod diagnostics;
+mod executable;
 mod opening;
 mod output;
 mod ownership;
@@ -272,11 +273,11 @@ impl Workbench {
         let directory = self.core.directory().join("agent-setup");
         std::fs::create_dir_all(&directory)?;
         let directory = crate::platform::canonicalize(&directory)?;
-        let executable = policy::configured_executable(
+        let executable = executable::configured_executable(
             configuration
                 .as_ref()
                 .map(|c| Path::new(&c.executable_path)),
-        );
+        )?;
         if let Some(configuration) = &mut configuration {
             configuration.executable_path = executable.to_string_lossy().into_owned();
         }

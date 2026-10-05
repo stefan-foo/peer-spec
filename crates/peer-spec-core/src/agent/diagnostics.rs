@@ -163,7 +163,7 @@ mod tests {
         let repository = std::env::var_os("PEER_SPEC_PROBE_REPOSITORY")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| cwd.clone());
-        let executable = policy::default_executable();
+        let executable = super::super::executable::default_executable().unwrap();
         let configuration = AgentConfiguration {
             executable_path: executable.to_str().unwrap().into(),
             model: "gpt-5.6-luna".into(),

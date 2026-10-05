@@ -8,7 +8,14 @@ Provider model discovery begins at app startup, while agent turns still require 
 
 ## Codex executable discovery
 
-Codex executable discovery checks the app process’s `PATH`, `$CODEX_INSTALL_DIR/codex`, `~/.local/bin/codex`, `/opt/homebrew/bin/codex`, `/usr/local/bin/codex`, the Codex app bundle, and finally the ChatGPT app bundle. Both bundles support the current `Contents/Resources/codex-cli/bin/codex` entrypoint and the legacy `Contents/Resources/codex` location. Candidates must be absolute executable files. Saved paths take precedence; a missing saved app-bundle binary first follows the relocated entrypoint in the same app before searching other installations during setup. Custom paths remain authoritative, including when unavailable. Discovery updates the setup selection; the normal configure action persists it.
+Codex executable discovery runs without a shell, in a fixed order: the saved path, `$CODEX_INSTALL_DIR/codex`, the official installer locations, the app process’s `PATH`, package-manager locations, then the npm package layout.
+
+- **macOS:** the official locations are `~/.local/bin/codex`, the Codex app bundle and then the ChatGPT app bundle. Both bundles support the current `Contents/Resources/codex-cli/bin/codex` entrypoint and the legacy `Contents/Resources/codex` location. The package-manager locations are `/opt/homebrew/bin/codex` and `/usr/local/bin/codex`. Candidates must be absolute executable files.
+- **Windows:** the official location is the Codex desktop app’s package (`app\resources\codex.exe`), newest installed version first. Only `codex.exe` counts on `PATH`. For an npm install (`%APPDATA%\npm` or `NPM_CONFIG_PREFIX`), the native `codex.exe` is found through the `@openai/codex` package’s own metadata. The `codex.cmd`, `codex.bat`, `codex.ps1` and extensionless npm launchers are never run or read, and a saved path naming one is refused. A candidate must be a native executable for the computer’s architecture.
+
+Saved paths take precedence. A missing saved app-bundle binary first follows the relocated entrypoint in the same app; a saved path inside a Codex desktop app package that an update replaced is searched again. Other custom paths remain authoritative, including when unavailable. Discovery updates the setup selection; the normal configure action persists it.
+
+When the selected Codex cannot load your Codex configuration (for example a `config.toml` written by a newer Codex), discovery and agent turns are refused with guidance to update Codex or choose a newer executable; a newer installation further down the order is not used automatically. Focused validation: `./scripts/test-core.sh -p peer-spec-core agent::executable` (macOS) or `cargo test -p peer-spec-core --lib -- agent::executable platform::windows::programs` (Windows).
 
 ## Agent file access
 

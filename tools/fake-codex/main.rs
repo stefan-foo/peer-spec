@@ -8,6 +8,7 @@
 //!
 //! - `fake-codex sleep <seconds>`: sleeps and exits 0. A portable long-running child.
 //! - `fake-codex app-server generate-json-schema ... --out <dir>`: the `schema` section below.
+//! - `fake-codex features list`: the `features` section below.
 //! - Anything else (the transport passes `app-server --stdio -c ...`): the JSONL server.
 //!
 //! # Script
@@ -19,6 +20,9 @@
 //! - `requests`: a file that gets every received line verbatim.
 //! - `schema`: `{"steps": [...], "files": {"<name>": <json>}, "exit": <code>}` for schema
 //!   generation; files are written under `<out>/v2`. Without it, schema generation exits 1.
+//! - `features`: `{"exit": <code>, "empty_configuration_exit": <code>}` for `features list`, which
+//!   exits `empty_configuration_exit` when `$CODEX_HOME/config.toml` is an empty file and `exit`
+//!   otherwise (both default 0), like a Codex that cannot load the user's configuration.
 //! - `start`: steps run before stdin is read (early events, stalls, never reading stdin).
 //! - `rules`: `[{"method": "<m>", "reply": <bool>, "id": <json>, "when": [...], "steps": [...]}]`.
 //!   The first rule that matches a received frame runs. `method` matches requests and
@@ -71,6 +75,9 @@ fn main() {
         input: Input::default(),
     };
     server.append_log(&format!("spawn {}", arguments.join(" ")));
+    if arguments.first().map(String::as_str) == Some("features") {
+        std::process::exit(features_exit(&script["features"]));
+    }
     if arguments
         .iter()
         .any(|argument| argument == "generate-json-schema")
@@ -95,6 +102,19 @@ fn main() {
         }
     }
     server.run_steps(&script["eof"], &Value::Null);
+}
+
+/// The exit code of `features list`; see the `features` script key.
+fn features_exit(features: &Value) -> i32 {
+    let empty_configuration = std::env::var_os("CODEX_HOME")
+        .and_then(|home| std::fs::metadata(Path::new(&home).join("config.toml")).ok())
+        .is_some_and(|metadata| metadata.is_file() && metadata.len() == 0);
+    let key = if empty_configuration {
+        "empty_configuration_exit"
+    } else {
+        "exit"
+    };
+    features[key].as_i64().unwrap_or(0) as i32
 }
 
 fn load_script() -> Value {
