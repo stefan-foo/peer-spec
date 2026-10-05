@@ -17,6 +17,9 @@
     "allow-choose-project-folder",
     "allow-cancel-operation",
     "allow-latest-change-sequence",
-    "allow-follow-changes"
+    "allow-follow-changes",
+    "allow-retry-open",
+    "allow-start-fresh",
+    "allow-quit-application"
   ]
 }

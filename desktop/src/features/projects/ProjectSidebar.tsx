@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { commandShortcutLabel, useAppCommand } from "../../app/appCommands";
 import { useWorkbenchData } from "../../app/workbenchData";
 import { Button, Icon, IconButton, InlineNotice, type MenuAction, MenuButton } from "../../components";
 import type { AddProjectResult, ProjectRow, SpecificationRow } from "../../generated/bindings";
@@ -17,7 +18,6 @@ import { catalogSortFrom, projectSortOptions, specificationSortOptions } from ".
 import { RenameDialog } from "./RenameDialog";
 import { SpecificationArchiveDialog } from "./SpecificationArchiveDialog";
 import { type CatalogSelection, type TreeNode, catalogTree } from "./treeModel";
-import { currentPlatform, shortcutLabel } from "../../theme/platform";
 import { useCatalog } from "./useCatalog";
 
 import "./projects.css";
@@ -28,9 +28,9 @@ export type SelectedEntry =
   // `project` is the specification's project, or `null` for an opened (standalone) specification.
   | { kind: "specification"; specification: SpecificationRow; project: ProjectRow | null };
 
-const addProjectShortcut = shortcutLabel({ key: "o", shift: true }, currentPlatform);
-const searchShortcut = shortcutLabel({ key: "f", alt: true }, currentPlatform);
-const refreshShortcut = shortcutLabel({ key: "r" }, currentPlatform);
+const addProjectShortcut = commandShortcutLabel("add_project");
+const searchShortcut = commandShortcutLabel("search_projects");
+const refreshShortcut = commandShortcutLabel("refresh_project");
 
 interface ProjectSidebarProps {
   selection: CatalogSelection | null;
@@ -269,32 +269,22 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
     setSearchVisible(false);
   };
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      const command = event.ctrlKey || event.metaKey;
-      if (!command || !ready) {
-        return;
-      }
-      const key = event.key.toLowerCase();
-      if (event.shiftKey && !event.altKey && key === "o") {
-        setDialog({ kind: "add" });
-      } else if (event.altKey && !event.shiftKey && key === "f") {
-        showSearch();
-      } else if (!event.shiftKey && !event.altKey && key === "r") {
-        // Also keeps the web view from reloading the interface.
-        if (selectedProject !== undefined) {
-          void refresh(selectedProject);
-        }
-      } else {
-        return;
-      }
-      event.preventDefault();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [ready, selectedProject, refresh, showSearch]);
+  // The keymap (Ctrl+Shift+O, Ctrl+Alt+F, Ctrl+R; Cmd on macOS) and the host menu run these.
+  useAppCommand("add_project", () => {
+    if (ready) {
+      setDialog({ kind: "add" });
+    }
+  });
+  useAppCommand("search_projects", () => {
+    if (ready) {
+      showSearch();
+    }
+  });
+  useAppCommand("refresh_project", () => {
+    if (ready && selectedProject !== undefined) {
+      void refresh(selectedProject);
+    }
+  });
 
   const isExpanded = useCallback(
     (node: TreeNode) => {
