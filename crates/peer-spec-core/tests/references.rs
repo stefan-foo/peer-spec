@@ -130,8 +130,7 @@ fn citations_reject_ambiguity_missing_lines_escapes_and_symlinks() {
         assert!(f.resolve(citation).is_err(), "{citation}");
     }
     std::fs::write(f.root.join("outside.md"), "outside\n").unwrap();
-    std::os::unix::fs::symlink(f.root.join("outside.md"), f.root.join("repo/src/linked.md"))
-        .unwrap();
+    symlink(f.root.join("outside.md"), f.root.join("repo/src/linked.md"));
     assert!(f.resolve("src/linked.md:1").is_err());
     std::fs::write(f.root.join("repo/src/binary.rs"), b"text\0binary").unwrap();
     assert!(matches!(
@@ -182,4 +181,17 @@ fn stored_messages_render_clickable_citations_without_loading_targets() {
     assert!(!html.contains("<img"));
     assert!(!html.contains("#L5"));
     assert_eq!(page[0].body, body);
+}
+
+/// Creates a symbolic link at `link` to `target` (a directory link on Windows when the target
+/// is a directory; Windows needs Developer Mode or the symbolic-link privilege).
+fn symlink(target: impl AsRef<std::path::Path>, link: impl AsRef<std::path::Path>) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    if target.as_ref().is_dir() {
+        std::os::windows::fs::symlink_dir(target, link).unwrap();
+    } else {
+        std::os::windows::fs::symlink_file(target, link).unwrap();
+    }
 }

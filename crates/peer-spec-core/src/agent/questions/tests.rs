@@ -149,6 +149,8 @@ impl Drop for Fixture {
                 .wait_for_agents_to_stop(std::time::Duration::from_secs(10))
                 .unwrap()
         );
+        // Close the workbench first: Windows cannot remove files that are still open.
+        self.app = None;
         std::fs::remove_dir_all(&self.root).unwrap();
     }
 }

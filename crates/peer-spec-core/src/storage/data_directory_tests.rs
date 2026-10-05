@@ -1,6 +1,6 @@
 use super::*;
 use crate::Workbench;
-use std::os::unix::fs::PermissionsExt;
+use crate::platform::fixtures;
 
 /// A disposable directory removed on drop; permissions are restored first so cleanup succeeds.
 struct Scratch(PathBuf);
@@ -16,13 +16,13 @@ impl Scratch {
 }
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+        let _ = platform::set_access_mode(&self.0, AccessMode::OWNER_ONLY_DIRECTORY);
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
-fn mode(path: &Path) -> u32 {
-    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+fn mode(path: &Path) -> AccessMode {
+    fixtures::access_mode(path)
 }
 
 fn refusal(result: Result<impl Sized, WorkbenchError>) -> StoreRefusal {
@@ -33,6 +33,7 @@ fn refusal(result: Result<impl Sized, WorkbenchError>) -> StoreRefusal {
     }
 }
 
+#[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
 #[test]
 fn resolution_prefers_explicit_then_environment_then_home() {
     let home = Path::new("/Users/example");
@@ -121,10 +122,10 @@ fn unwritable_override_is_refused_naming_the_path() {
     let scratch = Scratch::new("unwritable");
     let parent = scratch.0.join("read-only");
     std::fs::create_dir(&parent).unwrap();
-    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o500)).unwrap();
+    platform::set_access_mode(&parent, AccessMode::OWNER_READ_EXECUTE).unwrap();
     let target = parent.join("data");
     let refused = refusal(DataDirectory::acquire(&target, "test"));
-    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
+    platform::set_access_mode(&parent, AccessMode::OWNER_ONLY_DIRECTORY).unwrap();
     assert!(
         matches!(&refused, StoreRefusal::NotWritable { path, .. } if *path == target.to_string_lossy()),
         "{refused:?}"
@@ -137,16 +138,19 @@ fn directory_and_ownership_records_are_owner_only() {
     let scratch = Scratch::new("modes");
     let created = scratch.0.join("nested/data");
     let held = DataDirectory::acquire(&created, "test").unwrap();
-    assert_eq!(mode(&created), 0o700);
-    assert_eq!(mode(&created.join(LOCK_FILE)), 0o600);
-    assert_eq!(mode(&created.join(HOLDER_FILE)), 0o600);
+    assert_eq!(mode(&created), AccessMode::OWNER_ONLY_DIRECTORY);
+    assert_eq!(mode(&created.join(LOCK_FILE)), AccessMode::OWNER_READ_WRITE);
+    assert_eq!(
+        mode(&created.join(HOLDER_FILE)),
+        AccessMode::OWNER_READ_WRITE
+    );
     drop(held);
 
     let existing = scratch.0.join("existing");
     std::fs::create_dir(&existing).unwrap();
-    std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o755)).unwrap();
+    platform::set_access_mode(&existing, AccessMode::SHARED_DIRECTORY).unwrap();
     let _held = DataDirectory::acquire(&existing, "test").unwrap();
-    assert_eq!(mode(&existing), 0o700);
+    assert_eq!(mode(&existing), AccessMode::OWNER_ONLY_DIRECTORY);
 }
 
 #[test]
@@ -156,7 +160,10 @@ fn settings_written_through_the_workbench_are_owner_only() {
     let app = Workbench::new(directory.to_str().unwrap()).unwrap();
     app.save_presentation_preferences(crate::preferences::PresentationPreferences::default())
         .unwrap();
-    assert_eq!(mode(&directory.join("presentation.json")), 0o600);
+    assert_eq!(
+        mode(&directory.join("presentation.json")),
+        AccessMode::OWNER_READ_WRITE
+    );
 }
 
 #[test]

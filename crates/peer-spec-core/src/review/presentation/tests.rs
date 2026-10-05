@@ -546,6 +546,7 @@ fn presentation_of_a_real_proposal_places_it_and_offers_its_decisions() {
     assert!(transcript.offers_inline_decisions);
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn a_person_message_after_the_suggestion_collapses_it_in_the_presentation() {
     let fixture = Fixture::new();

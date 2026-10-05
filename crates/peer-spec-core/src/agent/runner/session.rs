@@ -1174,6 +1174,7 @@ mod tests {
 
     /// C-07: an acknowledgement that arrived while the worker was busy past the 30 s deadline is
     /// processed before the deadline is judged, so the turn completes instead of failing.
+    #[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
     #[test]
     fn a_buffered_turn_start_acknowledgement_is_not_a_missed_deadline() {
         let fixture = ProposalFixture::new();
@@ -1223,7 +1224,7 @@ for line in sys.stdin:
 "#,
         )
         .unwrap();
-        crate::platform::fixtures::set_mode(&executable, 0o700).unwrap();
+        crate::platform::fixtures::make_executable(&executable);
         let stop = StopCheckpoint::from(&Cancellation::new());
         let mut transport = Transport::spawn(
             &executable,

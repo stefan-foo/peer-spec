@@ -72,9 +72,10 @@ impl Transport {
             turn_submitted: false,
             held: VecDeque::new(),
         };
-        transport
-            .trace
-            .record("spawned", json!({"pid":transport.process.child.id()}))?;
+        transport.trace.record(
+            "spawned",
+            json!({"pid":transport.process.tree.child().id()}),
+        )?;
         transport.request("initialize", json!({"clientInfo":{"name":"peer_spec","version":"0.1"},"capabilities":{"experimentalApi":true}}))?;
         transport.send(&json!({"method":"initialized"}))?;
         Ok(transport)
@@ -228,7 +229,7 @@ impl Transport {
             }
             Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                let status = self.process.child.try_wait()?;
+                let status = self.process.tree.child_mut().try_wait()?;
                 let code = status.and_then(|status| status.code());
                 let signal = status.and_then(|status| crate::platform::exit_signal(&status));
                 self.trace.record(
@@ -293,7 +294,7 @@ mod tests {
             std::fs::write(&executable, format!(
                 "#!/bin/sh\nread -r request\nprintf '%s\\n' '{{\"id\":1,\"result\":{{}}}}'\nread -r initialized\nread -r request\nsleep {delay_seconds}\nprintf '%s\\n' '{{\"method\":\"startup/progress\",\"params\":{{}}}}' '{{\"id\":2,\"result\":{{\"ready\":true}}}}'\nread -r until_closed\n"
             )).unwrap();
-            fixtures::set_mode(&executable, 0o700).unwrap();
+            fixtures::make_executable(&executable);
             Self { directory }
         }
         fn spawn(&self, cancellation: &Cancellation) -> Transport {
@@ -317,6 +318,7 @@ mod tests {
         }
     }
 
+    #[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
     #[test]
     fn explicit_rejection_is_distinct_from_the_next_unacknowledged_request() {
         let provider = DelayedProvider::new(0);
@@ -340,6 +342,7 @@ read -r until_closed
         transport.begin_request("thread/resume", json!({})).unwrap();
     }
 
+    #[cfg(unix)] // Unix-only: Windows has no signal masks to inherit.
     #[test]
     fn provider_unblocks_child_exit_signal_without_changing_parent_mask() {
         // A dedicated thread contains the simulated Dispatch signal mask, even on panic.
@@ -374,6 +377,7 @@ for line in sys.stdin:
         .unwrap();
     }
 
+    #[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
     #[test]
     fn deadlines_are_phase_specific_and_setup_timeout_names_each_phase() {
         assert_eq!(setup_timeout("initialize"), Duration::from_secs(30));
@@ -392,6 +396,7 @@ for line in sys.stdin:
         }
     }
 
+    #[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
     #[test]
     fn durable_stop_interrupts_thread_setup_within_one_second() {
         let fixture = crate::review::test_support::ProposalFixture::new();
@@ -419,6 +424,7 @@ for line in sys.stdin:
         assert!(stop.cancellation().is_cancelled());
     }
 
+    #[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
     #[test]
     fn a_buffered_late_response_is_not_a_missed_deadline() {
         let provider = DelayedProvider::new(0);
@@ -439,6 +445,7 @@ for line in sys.stdin:
         );
     }
 
+    #[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
     #[test]
     fn setup_response_after_thirty_seconds_completes_without_resubmission() {
         let provider = DelayedProvider::new(31);
@@ -450,6 +457,7 @@ for line in sys.stdin:
         assert_eq!(transport.next_id, 3);
     }
 
+    #[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
     #[test]
     fn stalled_setup_identifies_the_operation_and_remains_cancellable() {
         let provider = DelayedProvider::new(31);

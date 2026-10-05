@@ -224,8 +224,7 @@ pub(super) fn target_inventory(
         .iter()
         .map(|replacement| {
             let relative = files::relative_path(&replacement.relative_path)?;
-            if platform::link_count(&files::open_relative(root, &relative, false)?.metadata()?) != 1
-            {
+            if platform::link_count(&files::open_relative(root, &relative, false)?)? != 1 {
                 return Err(WorkbenchError::Conflict(format!(
                     "{} is hard-linked and cannot be replaced by this proposal workflow.",
                     replacement.relative_path

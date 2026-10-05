@@ -13,6 +13,7 @@ fn accept_preview(
     )
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn different_documents_accept_independently_without_warnings_even_after_preview() {
     for reverse in [false, true] {
@@ -57,6 +58,7 @@ fn different_documents_accept_independently_without_warnings_even_after_preview(
     }
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn unrelated_edits_additions_and_removals_leave_the_reviewed_preview_valid() {
     for change in ["edit", "add", "remove"] {
@@ -91,6 +93,7 @@ fn unrelated_edits_additions_and_removals_leave_the_reviewed_preview_valid() {
     }
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn same_file_suggestions_relocate_after_acceptance_and_retain_original_evidence() {
     let fixture = Fixture::new();
@@ -147,6 +150,7 @@ fn same_file_suggestions_relocate_after_acceptance_and_retain_original_evidence(
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn changed_target_requires_review_and_rechecks_preview_before_any_group_write() {
     let fixture = Fixture::new();
@@ -206,6 +210,7 @@ fn overlap_missing_binary_and_linked_targets_never_write_any_file() {
     }
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn relocated_application_recovers_exact_current_bytes_after_finalization_failure() {
     let fixture = Fixture::new();

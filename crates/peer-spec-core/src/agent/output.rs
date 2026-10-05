@@ -656,6 +656,7 @@ mod tests {
         run
     }
 
+    #[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
     #[test]
     fn automatic_edits_apply_all_files_and_replays_never_rewrite_source() {
         let fixture = ProposalFixture::new();
@@ -981,6 +982,7 @@ mod tests {
         assert!(CompletedOutput::parse(&" ".repeat(FINAL_LIMIT + 1)).is_err());
     }
 
+    #[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
     #[test]
     fn staged_command_results_are_digest_bound_and_retained_before_acceptance() {
         let fixture = ProposalFixture::new();
@@ -1058,6 +1060,7 @@ mod tests {
         );
     }
 
+    #[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
     #[test]
     fn compact_edits_commit_exact_review_and_require_acceptance() {
         let fixture = ProposalFixture::new();

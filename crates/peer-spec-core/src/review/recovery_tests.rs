@@ -183,6 +183,7 @@ fn assert_staging_removed(fixture: &Fixture) {
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn a_crash_at_every_journaled_step_is_classified_after_restart() {
     for (kind, phase, occurrence, expected) in CRASH_POINTS {
@@ -265,6 +266,7 @@ fn a_crash_at_every_journaled_step_is_classified_after_restart() {
     }
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn complete_installs_the_remaining_file_and_settles_applied() {
     let fixture = Fixture::new();
@@ -294,6 +296,7 @@ fn complete_installs_the_remaining_file_and_settles_applied() {
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn revert_swaps_installed_files_back_and_settles_reverted() {
     let fixture = Fixture::new();
@@ -329,6 +332,7 @@ fn revert_swaps_installed_files_back_and_settles_reverted() {
     assert_eq!(read(&fixture, "rules.yaml"), REVISED_RULES);
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn abandon_keeps_every_file_and_releases_the_specification() {
     let fixture = Fixture::new();
@@ -363,6 +367,7 @@ fn abandon_keeps_every_file_and_releases_the_specification() {
     ));
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn changed_files_refuse_complete_and_revert_and_keep_the_blocker() {
     let fixture = Fixture::new();
@@ -398,6 +403,7 @@ fn changed_files_refuse_complete_and_revert_and_keep_the_blocker() {
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn unobservable_staging_offers_abandon_only() {
     let fixture = Fixture::new();
@@ -447,6 +453,7 @@ fn unobservable_staging_offers_abandon_only() {
     assert_eq!(read(&fixture, "README.md"), REVISED_README);
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn an_unreadable_proposal_record_opens_with_a_blocker() {
     let fixture = Fixture::new();
@@ -474,6 +481,7 @@ fn an_unreadable_proposal_record_opens_with_a_blocker() {
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn a_target_changed_during_application_settles_failed_and_releases_at_once() {
     let fixture = Fixture::new();

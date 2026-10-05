@@ -7,10 +7,16 @@
 literals are ignored. `use` statements, attributes and `cfg!`/`cfg_attr!` calls are joined across
 lines before matching, so rustfmt wrapping and grouped imports cannot hide a violation.
 
-`src/` and `tests/` are both scanned. Test files may use these constructs only where an entry in
-ALLOWLIST below names the file, the exact line text (a multi-line statement is its whitespace
-collapsed text) and why it builds a platform fixture. Stale allowlist entries also fail, so the
-list cannot outgrow its uses.
+`src/` and `tests/` are both scanned. Test files have two exceptions:
+
+- A test that exercises behaviour only Unix provides may be gated, on the single line directly
+  above its `#[test]`, with exactly `#[cfg_attr(not(unix), ignore = "<reason>")]` or
+  `#[cfg(unix)] // <reason>` (the latter only when the test does not compile elsewhere). The gates
+  are counted in the summary so they stay visible.
+- An entry in ALLOWLIST below names the file, the exact line text (a multi-line statement is its
+  whitespace-collapsed text) and why it builds a platform fixture. Integration tests under `tests/`
+  cannot reach the crate's private `platform::fixtures`, so their small symlink and permission
+  helpers are listed here. Stale allowlist entries also fail, so the list cannot outgrow its uses.
 
 Usage: python3 scripts/check-platform-boundary.py   (Python 3.11+, standard library only)
 """
@@ -52,39 +58,41 @@ RAW_STRING = re.compile(r'b?r(#*)"')
 CHAR_LITERAL = re.compile(r"b?'(?:\\[^']*|[^\\'])'")
 EXTERN_BEFORE_ABI = re.compile(r"\bextern\s*$")
 
-FIXTURE_PERMISSIONS = "use std::os::unix::fs::PermissionsExt;"
-FIXTURE_REASON = "sets Unix permission bits on disposable provider scripts and fixture files"
-UNIX_FIXTURE_REASON = "Unix fixture; ported in T1.8/T1.18"
+SYMLINK_REASON = "integration-test symlink helper (no access to the crate's platform fixtures)"
+PERMISSION_REASON = "integration-test permission fixture (no access to the crate's platform fixtures)"
+
+# A Unix-only test gate on the line directly above `#[test]`: ignored elsewhere with a reason, or
+# compiled only on Unix with a reason.
+TEST_GATE = re.compile(
+    r'^#\[cfg_attr\(not\(unix\), ignore = "[^"]{8,}"\)\]$'
+    r"|^#\[cfg\(unix\)\] // \S.{7,}$"
+)
 
 # (path relative to crates/peer-spec-core, exact line text) -> reason. Test files only.
 ALLOWLIST: dict[tuple[str, str], str] = {
-    ("src/agent/continuity_tests.rs", FIXTURE_PERMISSIONS): FIXTURE_REASON,
-    ("src/agent/provider_cache_tests.rs", FIXTURE_PERMISSIONS): FIXTURE_REASON,
-    ("src/agent/refinement/provider/tests.rs", FIXTURE_PERMISSIONS): FIXTURE_REASON,
-    ("src/agent/review_comments/tests.rs", FIXTURE_PERMISSIONS): FIXTURE_REASON,
-    ("src/agent/scheduling/tests.rs", FIXTURE_PERMISSIONS): FIXTURE_REASON,
-    ("src/agent/session_protocol_tests.rs", FIXTURE_PERMISSIONS): FIXTURE_REASON,
-    ("src/agent/stop_tests.rs", FIXTURE_PERMISSIONS): FIXTURE_REASON,
-    ("src/storage/data_directory_tests.rs", FIXTURE_PERMISSIONS): FIXTURE_REASON,
-    ("src/storage_maintenance/tests.rs", FIXTURE_PERMISSIONS): FIXTURE_REASON,
-    ("tests/baseline_store.rs", FIXTURE_PERMISSIONS): UNIX_FIXTURE_REASON,
-    (
-        "tests/location_completion.rs",
-        'std::os::unix::fs::symlink(root.join("outside"), root.join("project/docs/team-link"))',
-    ): UNIX_FIXTURE_REASON,
-    (
-        "tests/project_locator.rs",
-        "std::os::unix::fs::symlink(&original_project, &alias).unwrap();",
-    ): UNIX_FIXTURE_REASON,
-    (
-        "tests/references.rs",
-        'std::os::unix::fs::symlink(f.root.join("outside.md"), f.root.join("repo/src/linked.md"))',
-    ): UNIX_FIXTURE_REASON,
-    ("tests/workbench_flows.rs", "std::os::unix::fs::symlink("): UNIX_FIXTURE_REASON,
-    (
-        "tests/workbench_flows.rs",
-        'std::os::unix::fs::symlink(fixture.path("project"), fixture.path("alias")).unwrap();',
-    ): UNIX_FIXTURE_REASON,
+    ('tests/baseline_store.rs', '#[cfg(unix)] // Permission-bit fixtures; Windows tests skip those steps.'): PERMISSION_REASON,
+    ('tests/baseline_store.rs', 'use std::os::unix::fs::PermissionsExt;'): PERMISSION_REASON,
+    ('tests/baseline_store.rs', '#[cfg(unix)]'): PERMISSION_REASON,
+    ('tests/location_completion.rs', '#[cfg(unix)]'): SYMLINK_REASON,
+    ('tests/location_completion.rs', 'std::os::unix::fs::symlink(target, link).unwrap();'): SYMLINK_REASON,
+    ('tests/location_completion.rs', '#[cfg(windows)]'): SYMLINK_REASON,
+    ('tests/location_completion.rs', 'std::os::windows::fs::symlink_dir(target, link).unwrap();'): SYMLINK_REASON,
+    ('tests/location_completion.rs', 'std::os::windows::fs::symlink_file(target, link).unwrap();'): SYMLINK_REASON,
+    ('tests/project_locator.rs', '#[cfg(unix)]'): SYMLINK_REASON,
+    ('tests/project_locator.rs', 'std::os::unix::fs::symlink(target, link).unwrap();'): SYMLINK_REASON,
+    ('tests/project_locator.rs', '#[cfg(windows)]'): SYMLINK_REASON,
+    ('tests/project_locator.rs', 'std::os::windows::fs::symlink_dir(target, link).unwrap();'): SYMLINK_REASON,
+    ('tests/project_locator.rs', 'std::os::windows::fs::symlink_file(target, link).unwrap();'): SYMLINK_REASON,
+    ('tests/references.rs', '#[cfg(unix)]'): SYMLINK_REASON,
+    ('tests/references.rs', 'std::os::unix::fs::symlink(target, link).unwrap();'): SYMLINK_REASON,
+    ('tests/references.rs', '#[cfg(windows)]'): SYMLINK_REASON,
+    ('tests/references.rs', 'std::os::windows::fs::symlink_dir(target, link).unwrap();'): SYMLINK_REASON,
+    ('tests/references.rs', 'std::os::windows::fs::symlink_file(target, link).unwrap();'): SYMLINK_REASON,
+    ('tests/workbench_flows.rs', '#[cfg(unix)]'): SYMLINK_REASON,
+    ('tests/workbench_flows.rs', 'std::os::unix::fs::symlink(target, link).unwrap();'): SYMLINK_REASON,
+    ('tests/workbench_flows.rs', '#[cfg(windows)]'): SYMLINK_REASON,
+    ('tests/workbench_flows.rs', 'std::os::windows::fs::symlink_dir(target, link).unwrap();'): SYMLINK_REASON,
+    ('tests/workbench_flows.rs', 'std::os::windows::fs::symlink_file(target, link).unwrap();'): SYMLINK_REASON,
 }
 
 
@@ -224,25 +232,42 @@ def scan_file(text: str) -> list[tuple[int, str]]:
     return sorted(findings)
 
 
+def is_test_gate(original_lines: list[str], number: int, key_text: str) -> bool:
+    """Whether line `number` is a Unix-only test gate directly above `#[test]`."""
+    if not TEST_GATE.match(key_text):
+        return False
+    following = next((line.strip() for line in original_lines[number:] if line.strip()), "")
+    return following == "#[test]"
+
+
 def check(
     core: Path, allowlist: dict[tuple[str, str], str]
-) -> tuple[list[str], set[tuple[str, str]]]:
-    """Scan `core` (a peer-spec-core-shaped directory); return violations and used allowlist keys."""
+) -> tuple[list[str], set[tuple[str, str]], int]:
+    """Scan `core` (a peer-spec-core-shaped directory).
+
+    Returns the violations, the allowlist keys used and the number of Unix-only test gates.
+    """
     violations: list[str] = []
     used: set[tuple[str, str]] = set()
+    gates = 0
     for directory in SCANNED_DIRECTORIES:
         root = core / directory
         for path in sorted(root.rglob("*.rs")) if root.is_dir() else []:
             relative = path.relative_to(core).as_posix()
             if relative.startswith(PLATFORM_PREFIX):
                 continue
-            for number, key_text in scan_file(path.read_text(encoding="utf-8")):
+            text = path.read_text(encoding="utf-8")
+            original_lines = text.splitlines()
+            for number, key_text in scan_file(text):
                 key = (relative, key_text)
-                if is_test_file(relative) and key in allowlist:
+                # `#[test]` only exists in test code, so a gate is accepted in inline test modules too.
+                if is_test_gate(original_lines, number, key_text):
+                    gates += 1
+                elif is_test_file(relative) and key in allowlist:
                     used.add(key)
                 else:
                     violations.append(f"{relative}:{number}: {key_text}")
-    return violations, used
+    return violations, used, gates
 
 
 def main() -> int:
@@ -253,7 +278,7 @@ def main() -> int:
         if not is_test_file(key[0]):
             print(f"error: allowlist entry {key[0]} is not a test file", file=sys.stderr)
             return 2
-    violations, used = check(CORE, ALLOWLIST)
+    violations, used, gates = check(CORE, ALLOWLIST)
     stale = sorted(set(ALLOWLIST) - used)
     if violations:
         print(
@@ -269,7 +294,10 @@ def main() -> int:
             print(f"  {relative}: {line}", file=sys.stderr)
     if violations or stale:
         return 1
-    print(f"Platform boundary holds ({len(used)} allowlisted test fixture lines).")
+    print(
+        f"Platform boundary holds ({len(used)} allowlisted test fixture lines, "
+        f"{gates} Unix-only test gates)."
+    )
     return 0
 
 
