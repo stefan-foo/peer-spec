@@ -60,6 +60,7 @@ pub fn run() {
             commands::projects::refresh_project,
             commands::projects::rename_project,
             commands::projects::remove_project,
+            commands::projects::rename_specification,
             commands::folders::choose_project_folder,
             commands::operations::cancel_operation,
             commands::changes::latest_change_sequence,

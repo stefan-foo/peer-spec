@@ -9,8 +9,18 @@ The React and TypeScript interface of the Tauri desktop app (SPEC-008). The Taur
   from the core; the interface renders what commands return (REQ-045.3).
 - Features reach the core only through `src/ipc/`. Nothing else imports `@tauri-apps/api`; ESLint
   enforces this.
-- `src/generated/` (tauri-specta bindings, T2.2) is generated from the Rust definitions and never
-  edited by hand.
+- `src/generated/bindings.ts` holds the TypeScript types of every command argument and result,
+  generated from the Rust definitions (`specta` derives, exported by
+  `crates/peer-spec-desktop/src/bindings.rs`) and never edited by hand. A host test fails when it is
+  out of date; regenerate it with
+  `PEER_SPEC_UPDATE_DESKTOP_BINDINGS=1 cargo test -p peer-spec-desktop bindings` (with the build
+  environment of `scripts/run-desktop.ps1`). tauri-specta (D27) has no release for Tauri 3, so the
+  typed call wrappers in `src/ipc/` are written by hand over these types; each names its Rust command
+  and passes snake_case arguments (D28).
+- Data: each window reads `latest_change_sequence`, loads its snapshots, then follows changes over a
+  Tauri channel (`src/app/workbenchData.tsx`). `src/app/entityCache.ts` keeps snapshots by core
+  identity and version and tells subscribers when a notice makes theirs stale; `Resync` makes every
+  snapshot stale.
 - Labels, menus and messages use sentence case.
 
 ## Layout
@@ -54,7 +64,10 @@ Run from `desktop/`. Install with `npm ci --ignore-scripts`; new dependencies fo
 Tauri decides development mode by the `tauri/custom-protocol` feature, not by the Cargo profile.
 Build the host with `--features tauri/custom-protocol` after `npm run build` to load the packaged
 `dist/`; a build without it loads the development server, and `build.rs` refuses such a build in the
-release profile. CEF keeps its profile under `<data directory>/webview/cef`.
+release profile. CEF keeps its profile under `<data directory>/webview/cef`. The host starts Chromium with
+`--disable-extensions` and `--disable-component-extensions-with-background-pages`, so no browser
+extension runs in the app, including extensions registered on the machine for Chrome (for example a
+PDF reader's); a fresh profile has no `Default/Extensions` folder.
 
 The Tauri CLI finds the host through `TAURI_APP_PATH`, for example
 `TAURI_APP_PATH=../crates/peer-spec-desktop npm run tauri -- build` from `desktop/`. On Windows and

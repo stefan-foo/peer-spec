@@ -13,6 +13,7 @@ pub const COMMANDS: &[&str] = &[
     "refresh_project",
     "rename_project",
     "remove_project",
+    "rename_specification",
     "choose_project_folder",
     "cancel_operation",
     "latest_change_sequence",

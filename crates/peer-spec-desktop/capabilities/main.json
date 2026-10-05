@@ -13,6 +13,7 @@
     "allow-refresh-project",
     "allow-rename-project",
     "allow-remove-project",
+    "allow-rename-specification",
     "allow-choose-project-folder",
     "allow-cancel-operation",
     "allow-latest-change-sequence",

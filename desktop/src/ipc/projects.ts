@@ -25,6 +25,11 @@ export function removeProject(projectId: string, expectedGeneration: number): Pr
   return call("remove_project", { project_id: projectId, expected_generation: expectedGeneration });
 }
 
+/** `rename_specification`: saves an explicit specification name; the folder is not renamed. */
+export function renameSpecification(specificationId: string, title: string): Promise<CatalogSnapshot> {
+  return call("rename_specification", { specification_id: specificationId, title });
+}
+
 /** `choose_project_folder`: the native folder dialog; `null` when the user cancelled. */
 export function chooseProjectFolder(): Promise<ChosenFolder | null> {
   return call("choose_project_folder");

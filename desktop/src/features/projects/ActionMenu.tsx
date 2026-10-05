@@ -1,4 +1,6 @@
-import { type KeyboardEvent, Fragment, useEffect, useId, useRef } from "react";
+import { type KeyboardEvent, type ReactNode, Fragment, useEffect, useId, useRef } from "react";
+
+import { IconButton } from "../../components";
 
 /** One entry of an {@link ActionMenu}. */
 export interface MenuAction {
@@ -16,8 +18,8 @@ export interface MenuAction {
 interface ActionMenuProps {
   /** Accessible name of the button, for example "Actions for Peer Spec". */
   label: string;
-  /** Visible button content. */
-  icon: string;
+  /** The button's glyph. */
+  icon: ReactNode;
   actions: readonly MenuAction[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -95,12 +97,12 @@ export function ActionMenu({
 
   return (
     <span className="action-menu">
-      <button
+      <IconButton
         ref={buttonRef}
-        type="button"
-        className="action-menu-button"
-        aria-label={label}
-        title={label}
+        variant="borderless"
+        size="small"
+        label={label}
+        icon={icon}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -112,9 +114,7 @@ export function ActionMenu({
         onKeyDown={(event) => {
           event.stopPropagation();
         }}
-      >
-        {icon}
-      </button>
+      />
       {open && (
         <ul
           ref={menuRef}
@@ -124,34 +124,39 @@ export function ActionMenu({
           aria-label={label}
           onKeyDown={onMenuKeyDown}
         >
-          {actions.map((action, index) => (
-            <Fragment key={`${action.group ?? ""}:${action.label}`}>
-              {action.group !== undefined && action.group !== actions[index - 1]?.group && (
-                <li role="presentation" className="action-menu-heading">
-                  {action.group}
+          {actions.map((action, index) => {
+            const heading = action.group !== undefined && action.group !== actions[index - 1]?.group;
+            // A separator goes above the group heading when there is one.
+            const separatedClass = action.separated === true ? "action-menu-separated" : "";
+            return (
+              <Fragment key={`${action.group ?? ""}:${action.label}`}>
+                {heading && (
+                  <li role="presentation" className={`action-menu-heading ${separatedClass}`}>
+                    {action.group}
+                  </li>
+                )}
+                <li role="none" className={heading ? undefined : separatedClass || undefined}>
+                  <button
+                    type="button"
+                    role={action.checked === undefined ? "menuitem" : "menuitemradio"}
+                    aria-checked={action.checked}
+                    disabled={action.disabled}
+                    tabIndex={-1}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      close();
+                      action.onSelect();
+                    }}
+                  >
+                    <span className="action-menu-check" aria-hidden="true">
+                      {action.checked === true ? "✓" : ""}
+                    </span>
+                    {action.label}
+                  </button>
                 </li>
-              )}
-              <li role="none" className={action.separated === true ? "action-menu-separated" : undefined}>
-                <button
-                  type="button"
-                  role={action.checked === undefined ? "menuitem" : "menuitemradio"}
-                  aria-checked={action.checked}
-                  disabled={action.disabled}
-                  tabIndex={-1}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    close();
-                    action.onSelect();
-                  }}
-                >
-                  <span className="action-menu-check" aria-hidden="true">
-                    {action.checked === true ? "✓" : ""}
-                  </span>
-                  {action.label}
-                </button>
-              </li>
-            </Fragment>
-          ))}
+              </Fragment>
+            );
+          })}
         </ul>
       )}
     </span>
