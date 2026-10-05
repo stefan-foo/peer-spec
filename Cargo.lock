@@ -3336,7 +3336,7 @@ dependencies = [
  "unicode-casefold",
  "unicode-normalization",
  "uuid",
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
