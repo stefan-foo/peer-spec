@@ -1,13 +1,28 @@
 //! Unix permission bits behind [`AccessMode`].
-use crate::platform::AccessMode;
+use crate::platform::{AccessMode, FileCreation};
 use std::fs::{DirBuilder, File, Metadata, OpenOptions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
-/// The access a file created by this open receives.
-pub(crate) fn create_with(options: &mut OpenOptions, mode: AccessMode) -> &mut OpenOptions {
-    options.mode(mode.0)
+/// Creates or opens a private file by path, as `creation` describes; a newly created file gets
+/// `mode`. An existing file keeps its permission bits.
+pub(crate) fn create_file(
+    path: &Path,
+    creation: FileCreation,
+    mode: AccessMode,
+) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    match creation {
+        FileCreation::New => options.write(true).create_new(true),
+        FileCreation::Lease => options
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC),
+    };
+    options.mode(mode.0).open(path)
 }
 
 /// The access directories created by this builder receive.
@@ -25,9 +40,9 @@ pub(crate) fn is_executable(metadata: &Metadata) -> bool {
     metadata.permissions().mode() & 0o111 != 0
 }
 
-/// Whether anyone other than the owner has any access to the entry.
-pub(crate) fn grants_group_or_other(metadata: &Metadata) -> bool {
-    metadata.permissions().mode() & 0o077 != 0
+/// Whether anyone other than the owner has any access to the entry at `path`, following links.
+pub(crate) fn grants_group_or_other(path: &Path) -> io::Result<bool> {
+    Ok(std::fs::metadata(path)?.permissions().mode() & 0o077 != 0)
 }
 
 /// Replaces the access of the entry at `path`, following links.

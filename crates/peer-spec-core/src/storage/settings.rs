@@ -1,8 +1,7 @@
 //! Crash-consistent, owner-only replacement for small, core-owned personal settings files.
 
 use crate::WorkbenchError;
-use crate::platform::{self, AccessMode};
-use std::fs::{File, OpenOptions};
+use crate::platform::{self, AccessMode, FileCreation};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -19,18 +18,18 @@ pub(crate) fn write_personal_settings(
     bytes: &[u8],
 ) -> Result<(), WorkbenchError> {
     let staged_path = directory.join(format!(".{filename}.{}.tmp", uuid::Uuid::new_v4()));
-    let mut file = platform::create_with(
-        OpenOptions::new().write(true).create_new(true),
+    let mut file = platform::create_file(
+        &staged_path,
+        FileCreation::New,
         AccessMode::OWNER_READ_WRITE,
-    )
-    .open(&staged_path)?;
+    )?;
     let mut staged = StagedFile::new(staged_path);
 
     file.write_all(bytes)?;
     file.sync_all()?;
     std::fs::rename(staged.path(), directory.join(filename))?;
     staged.disarm();
-    File::open(directory)?.sync_all()?;
+    platform::sync_directory_path(directory)?;
     Ok(())
 }
 
@@ -78,13 +77,17 @@ mod tests {
     fn replaces_existing_contents_owner_only() {
         let directory = fixture_directory("replace");
         std::fs::write(directory.join("settings.json"), b"old").unwrap();
-        fixtures::set_mode(directory.join("settings.json"), 0o644).unwrap();
+        platform::set_access_mode(&directory.join("settings.json"), AccessMode::SHARED_FILE)
+            .unwrap();
 
         write_personal_settings(&directory, "settings.json", b"new").unwrap();
 
         let target = directory.join("settings.json");
         assert_eq!(std::fs::read(target).unwrap(), b"new");
-        assert_eq!(fixtures::mode(&directory.join("settings.json")), 0o600);
+        assert_eq!(
+            fixtures::access_mode(&directory.join("settings.json")),
+            AccessMode::OWNER_READ_WRITE
+        );
         assert!(std::fs::read_dir(&directory).unwrap().all(|entry| {
             !entry
                 .unwrap()

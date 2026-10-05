@@ -92,12 +92,11 @@ impl Workbench {
 }
 
 pub(super) fn load(directory: &Path) -> Result<AgentPromptTemplates, WorkbenchError> {
-    let file = match platform::guard_open(
+    let file = match platform::open_guarded(
         OpenOptions::new().read(true),
+        &directory.join(FILE_NAME),
         OpenGuard::NoFollowNonBlocking,
-    )
-    .open(directory.join(FILE_NAME))
-    {
+    ) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(AgentPromptTemplates::default());
@@ -268,7 +267,10 @@ mod tests {
             isolated.agent_prompt_settings().unwrap().templates,
             AgentPromptTemplates::default()
         );
-        assert_eq!(fixtures::mode(&first.join(FILE_NAME)), 0o600);
+        assert_eq!(
+            fixtures::access_mode(&first.join(FILE_NAME)),
+            crate::platform::AccessMode::OWNER_READ_WRITE
+        );
         let before = std::fs::read(first.join(FILE_NAME)).unwrap();
         assert!(
             app.save_agent_prompt_templates(AgentPromptTemplates {

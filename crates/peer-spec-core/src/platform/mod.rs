@@ -1,31 +1,42 @@
 //! The core's only operating-system layer (ADR-006, design §2).
 //!
 //! Domain modules call the narrow function set re-exported here and never use `libc`,
-//! `std::os::*` or `cfg(target_os)` themselves; `scripts/check-platform-boundary.py` enforces
-//! that. Submodules hold one implementation per operating system, modelled on the standard
-//! library's `sys`: `unix` for what the Unix targets share and `macos` for Darwin-only calls.
-//! Only macOS is implemented: on other targets the missing functions are compile errors, never
-//! runtime stubs. Linux and Windows arrive as their own submodules (SPEC-008 T1.6, T1.8, T1.9).
+//! `windows-sys`, `std::os::*` or `cfg(target_os)` themselves; `scripts/check-platform-boundary.py`
+//! enforces that. Submodules hold one implementation per operating system, modelled on the
+//! standard library's `sys`: `unix` for what the Unix targets share, `macos` for Darwin-only calls
+//! and `windows` for Windows. Each OS module is self-contained: Windows code does not reuse Unix
+//! code, so each file reads as one platform's behaviour. A target without a module fails to
+//! compile; a primitive a module cannot provide yet returns [`Unavailable`] at run time, never a
+//! silent success. Linux arrives as its own submodule (SPEC-008 T1.6).
 //!
 //! Dependency direction: domain modules depend on this module, never the reverse; it depends
-//! only on `std` and `libc`, never on domain types, so every error is an `std::io::Error` or a
-//! neutral type below that the caller maps to its own `WorkbenchError` message.
+//! only on `std` and the OS binding crates, never on domain types, so every error is an
+//! `std::io::Error` or a neutral type below that the caller maps to its own `WorkbenchError`.
 //!
 //! Layout. This file owns the neutral types and the re-exported function set; each OS directory
-//! is split by concern so later targets follow the same shape:
-//! - `unix/`: `fs` (descriptor-relative entries, directory streams, open guards, links),
-//!   `access` (permission bits behind [`AccessMode`]), `metadata` (link count, timestamps, file
-//!   index), `lock` (`flock` leases), `process` (process groups, signal mask, exit status) and
-//!   the test-only `fixtures`.
+//! is split by concern so every target follows the same shape:
+//! - `unix/`: `fs` (descriptor-relative entries, directory streams, guarded opens, links,
+//!   durability), `access` (permission bits behind [`AccessMode`]), `metadata` (link count,
+//!   timestamps, file index), `process` (process groups behind [`ProcessTree`], signal mask, exit
+//!   status) and the test-only `fixtures`.
 //! - `macos/`: `identity` (`fgetattrlist` object identity), `fs` (`renameatx_np`, `errno`) and
 //!   `volume` (`statfs` filesystem kind).
+//! - `windows/`: `nt` (handle-relative `NtCreateFile` and NTSTATUS mapping), `names` (Windows
+//!   name rules), `fs`, `access` (owner-only DACLs behind [`AccessMode`]), `metadata`, `identity`
+//!   (`windows-v1` from `FILE_ID_INFO`), `volume`, `process` (Job objects behind [`ProcessTree`])
+//!   and the test-only `fixtures`.
+//!
+//! Advisory leases use the standard library's `File::try_lock` and `File::try_lock_shared`
+//! (`flock` on Apple targets, `LockFileEx` on Windows), so no lock primitive lives here.
 
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(unix)]
 mod unix;
+#[cfg(windows)]
+mod windows;
 
-/// The current target's OS-specific submodule, for calls the shared `unix` code delegates.
+/// The current Unix target's OS-specific submodule, for calls the shared `unix` code delegates.
 #[cfg(target_os = "macos")]
 use macos as os;
 
@@ -33,16 +44,28 @@ use macos as os;
 pub(crate) use macos::{exchange, filesystem_kind, object_identity, rename_no_replace};
 #[cfg(unix)]
 pub(crate) use unix::{
-    access_mode, create_child_directory, create_directory_with, create_new_child_file, create_with,
-    exit_signal, file_index, grants_group_or_other, guard_open, is_executable, kill_process_group,
-    link_count, modified_time, open_child, open_directory, open_refusal, own_process_group,
-    read_directory, remove_child, set_access_mode, set_file_access_mode, status_changed_time,
-    symlink, try_lock, unblock_child_exit_signal,
+    ProcessTree, access_mode, create_child_directory, create_directory_with, create_file,
+    create_new_child_file, exit_signal, file_index, grants_group_or_other, is_executable,
+    link_count, modified_time, open_child, open_directory, open_directory_following, open_guarded,
+    open_refusal, read_directory, remove_child, set_access_mode, set_file_access_mode,
+    set_modified_time, status_changed_time, symlink, sync_directory, sync_directory_path,
+    unblock_child_exit_signal,
+};
+#[cfg(windows)]
+pub(crate) use windows::{
+    ProcessTree, access_mode, create_child_directory, create_directory_with, create_file,
+    create_new_child_file, exchange, exit_signal, file_index, filesystem_kind,
+    grants_group_or_other, is_executable, link_count, modified_time, object_identity, open_child,
+    open_directory, open_directory_following, open_guarded, open_refusal, read_directory,
+    remove_child, rename_no_replace, set_access_mode, set_file_access_mode, set_modified_time,
+    status_changed_time, symlink, sync_directory, sync_directory_path, unblock_child_exit_signal,
 };
 
-/// Fixtures for unit tests that need OS-specific file modes, signal masks or process checks.
+/// Fixtures for unit tests that need OS-specific access modes, process checks or commands.
 #[cfg(all(test, unix))]
 pub(crate) use unix::fixtures;
+#[cfg(all(test, windows))]
+pub(crate) use windows::fixtures;
 
 /// Whether the provider's runtime profile has been verified on this operating system.
 pub(crate) const PROVIDER_PROFILE_VERIFIED: bool = cfg!(target_os = "macos");
@@ -50,12 +73,49 @@ pub(crate) const PROVIDER_PROFILE_VERIFIED: bool = cfg!(target_os = "macos");
 /// Why an open that refuses links failed, for the cases domain code treats as expected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum OpenRefusal {
-    /// The final component is a symbolic link and the open refused to follow it.
+    /// The final component is a link (on Windows: a name-surrogate or other refused reparse
+    /// point) and the open refused to follow it.
     Link,
     /// The entry does not exist.
     NotFound,
     /// A directory was required but the entry is something else.
     NotADirectory,
+}
+
+/// A primitive this operating system's module cannot provide yet. It travels inside an
+/// `std::io::Error` of kind `Unsupported`; [`unavailable_reason`] recovers it so the domain can
+/// report `WorkbenchError::Unavailable` with the reason instead of a generic I/O failure.
+#[derive(Debug)]
+pub(crate) struct Unavailable(pub &'static str);
+
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Unavailable {}
+
+impl Unavailable {
+    /// Wraps this reason in an `std::io::Error` of kind `Unsupported`.
+    #[cfg_attr(
+        not(windows),
+        expect(
+            dead_code,
+            reason = "only the Windows module has unavailable primitives"
+        )
+    )]
+    pub(crate) fn into_error(self) -> std::io::Error {
+        std::io::Error::new(std::io::ErrorKind::Unsupported, self)
+    }
+}
+
+/// The reason carried by an error built from [`Unavailable`], if `error` is one.
+pub(crate) fn unavailable_reason(error: &std::io::Error) -> Option<&'static str> {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<Unavailable>())
+        .map(|unavailable| unavailable.0)
 }
 
 /// A filesystem timestamp with the precision the OS reports, compared exactly.
@@ -74,18 +134,25 @@ impl Timestamp {
     }
 }
 
-/// The OS's index of a file on its device. Valid only while the file exists: it is reused after
+/// The OS's index of a file on its volume. Valid only while the file exists: it is reused after
 /// deletion and is not a durable identity (see [`object_identity`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct FileIndex {
+    /// The device (Unix `st_dev`) or volume serial number (Windows).
     pub device: u64,
-    pub inode: u64,
+    /// The inode (Unix) or 128-bit file ID (Windows `FILE_ID_INFO`).
+    pub file: u128,
 }
 
 /// Access granted on a file or directory that Peer Spec creates or carries over.
 ///
-/// On Unix the value is the permission bits (`0o777` mask); the named constants are the only
-/// modes the core assigns. Values read from an existing file are opaque and only re-applied.
+/// The value is Unix permission bits (`0o777` mask); the named constants are the only modes the
+/// core assigns. Values read from an existing file are opaque and only re-applied.
+///
+/// Windows has no permission bits. A mode without group or other bits is an owner-only mode and
+/// maps to a protected DACL that grants only the current user (owner read, write and execute
+/// bits select the rights). Any other mode means "the access the parent directory grants": the
+/// entry keeps the DACL it inherits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct AccessMode(u32);
 
@@ -102,24 +169,36 @@ impl AccessMode {
     pub(crate) const SHARED_FILE: Self = Self(0o644);
     /// An ordinary user folder: owner writes, everyone lists and enters (`0o755`).
     pub(crate) const SHARED_DIRECTORY: Self = Self(0o755);
+
+    /// Whether only the owner has any access.
+    #[cfg_attr(
+        not(windows),
+        expect(dead_code, reason = "Unix applies the permission bits directly")
+    )]
+    fn is_owner_only(self) -> bool {
+        self.0 & 0o077 == 0
+    }
+}
+
+/// How [`create_file`] opens a private file by path.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FileCreation {
+    /// Write-only; the file must not exist yet.
+    New,
+    /// A lease file: read and write, created when missing and never truncated. A final link is
+    /// refused and the handle is not inherited by child processes, so a provider never keeps a
+    /// lease alive.
+    Lease,
 }
 
 /// How an open treats links and special files at its final path component.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum OpenGuard {
-    /// Refuse a symbolic link (see [`OpenRefusal::Link`]); not inherited by child processes.
-    NoFollow,
-    /// As [`Self::NoFollow`], and a FIFO or device never blocks the open.
+    /// Refuse a symbolic link (see [`OpenRefusal::Link`]), and a FIFO or device never blocks the
+    /// open. Not inherited by child processes.
     NoFollowNonBlocking,
     /// Follow links, but a FIFO or device never blocks the open.
     NonBlocking,
-}
-
-/// Advisory lock modes for leases held through an open file.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum LockMode {
-    Exclusive,
-    Shared,
 }
 
 /// Where a filesystem keeps its data, for refusing unsupported data-directory locations.
@@ -131,11 +210,24 @@ pub(crate) enum FilesystemKind {
     Network,
 }
 
-/// A durable object identity: the volume's UUID and the file's persistent 64-bit object ID.
+/// A durable object identity read from an open file, in the shape its platform provides.
+///
+/// Each variant is produced only by its own platform module; the domain formats every variant
+/// so recorded identities parse on any target, and comparisons match only the same format.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct VolumeObjectId {
-    pub volume: [u8; 16],
-    pub file_id: u64,
+pub(crate) enum ObjectIdentity {
+    /// `macos-v1`: the volume's UUID and the file's persistent 64-bit object ID.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "constructed only by the macOS module and tests")
+    )]
+    Macos { volume: [u8; 16], file_id: u64 },
+    /// `windows-v1`: the volume serial number and 128-bit file ID of the opened handle.
+    #[cfg_attr(
+        not(windows),
+        allow(dead_code, reason = "constructed only by the Windows module and tests")
+    )]
+    Windows { volume_serial: u64, file_id: u128 },
 }
 
 /// Why [`object_identity`] could not return a durable identity.
@@ -143,6 +235,7 @@ pub(crate) struct VolumeObjectId {
 pub(crate) enum IdentityUnavailable {
     /// The OS query itself failed.
     Query(std::io::Error),
-    /// The volume answered but does not provide a valid persistent identity.
-    Unsupported,
+    /// The volume answered but does not provide a valid persistent identity; the reason names
+    /// what is missing.
+    Unsupported(&'static str),
 }

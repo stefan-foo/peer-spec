@@ -577,6 +577,7 @@ pub(super) fn verify_thread(
 mod tests {
     use super::*;
 
+    #[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
     #[test]
     fn executable_discovery_matches_meter_paths_and_order() {
         assert_eq!(
@@ -605,6 +606,7 @@ mod tests {
         );
     }
 
+    #[cfg_attr(not(unix), ignore = "Windows has no executable bit (T1.25)")]
     #[test]
     fn executable_discovery_skips_invalid_candidates_and_preserves_custom_selection() {
         let root = std::env::temp_dir().join(format!("peer-executable-{}", uuid::Uuid::new_v4()));
@@ -612,9 +614,8 @@ mod tests {
         let plain = root.join("plain");
         let executable = root.join("codex");
         std::fs::write(&plain, "fixture").unwrap();
-        crate::platform::fixtures::set_mode(&plain, 0o600).unwrap();
         std::fs::write(&executable, "#!/bin/sh\nexit 0\n").unwrap();
-        crate::platform::fixtures::set_mode(&executable, 0o700).unwrap();
+        crate::platform::fixtures::make_executable(&executable);
         let candidates = vec![
             root.join("missing"),
             root.clone(),

@@ -6,9 +6,9 @@
 
 use super::settings::write_personal_settings;
 use crate::domain::{DataDirectoryHolder, StoreRefusal, WorkbenchError};
-use crate::platform::{self, AccessMode, FilesystemKind, OpenGuard};
-use std::ffi::{CString, OsStr, OsString};
-use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
+use crate::platform::{self, AccessMode, FileCreation, FilesystemKind};
+use std::ffi::{OsStr, OsString};
+use std::fs::{DirBuilder, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -51,12 +51,12 @@ impl DataDirectory {
         require_absolute(path)?;
         refuse_location(path, home)?;
         create_owner_only(path)?;
-        let mut options = OpenOptions::new();
-        options.read(true).write(true).create(true).truncate(false);
-        platform::create_with(&mut options, AccessMode::OWNER_READ_WRITE);
-        let lock = platform::guard_open(&mut options, OpenGuard::NoFollow)
-            .open(path.join(LOCK_FILE))
-            .map_err(|error| not_writable(path, &error))?;
+        let lock = platform::create_file(
+            &path.join(LOCK_FILE),
+            FileCreation::Lease,
+            AccessMode::OWNER_READ_WRITE,
+        )
+        .map_err(|error| not_writable(path, &error))?;
         match lock.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => {
@@ -105,17 +105,21 @@ impl DataDirectory {
         };
         let archived_name = archive_name(name, now)?;
         let archived = parent.join(&archived_name);
-        let parent_directory = File::open(parent)?;
-        let from = CString::new(name.as_encoded_bytes()).map_err(|_| {
-            WorkbenchError::InvalidInput("The data directory name contains a NUL byte.".into())
-        })?;
-        let to = CString::new(archived_name.as_encoded_bytes()).map_err(|_| {
-            WorkbenchError::InvalidInput("The archive name contains a NUL byte.".into())
-        })?;
+        let parent_directory = platform::open_directory_following(parent)?;
+        if name.as_encoded_bytes().contains(&0) {
+            return Err(WorkbenchError::InvalidInput(
+                "The data directory name contains a NUL byte.".into(),
+            ));
+        }
+        if archived_name.as_encoded_bytes().contains(&0) {
+            return Err(WorkbenchError::InvalidInput(
+                "The archive name contains a NUL byte.".into(),
+            ));
+        }
         // Both names are single components resolved against the same open parent directory,
         // which outlives the call; the rename refuses to replace an existing entry.
         if let Err(error) =
-            platform::rename_no_replace(&parent_directory, &from, &parent_directory, &to)
+            platform::rename_no_replace(&parent_directory, name, &parent_directory, &archived_name)
         {
             return Err(WorkbenchError::Io(format!(
                 "The data directory {} could not be archived as {}: {error}. It was left unchanged.",
@@ -123,7 +127,7 @@ impl DataDirectory {
                 display(&archived),
             )));
         }
-        parent_directory.sync_all()?;
+        platform::sync_directory(&parent_directory)?;
         Ok(archived)
     }
 }
@@ -294,7 +298,7 @@ fn create_owner_only(path: &Path) -> Result<(), WorkbenchError> {
             reason: "it is not a directory".into(),
         }));
     }
-    if platform::grants_group_or_other(&metadata)
+    if platform::grants_group_or_other(path).map_err(|error| not_writable(path, &error))?
         && !super::DirectoryContents::read(path)
             .map_err(|error| not_writable(path, &error))?
             .is_unrelated()

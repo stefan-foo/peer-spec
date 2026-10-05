@@ -1,4 +1,5 @@
 //! Catalog discovery and filtering. Only configured roots are enumerated; queries use cached values.
+use crate::platform::OpenRefusal;
 use crate::{cancellation::Cancellation, domain::*, files, storage::Store};
 use rusqlite::params;
 use std::path::Path;
@@ -226,7 +227,14 @@ pub(crate) fn observe_project(
             }
             let child = match files::open_child(&directory, &name, true) {
                 Ok(child) => child,
-                Err(error) if crate::platform::open_refusal(&error).is_some() => {
+                Err(error)
+                    if matches!(
+                        crate::platform::open_refusal(&error),
+                        Some(
+                            OpenRefusal::Link | OpenRefusal::NotFound | OpenRefusal::NotADirectory
+                        )
+                    ) =>
+                {
                     continue;
                 }
                 Err(error) => {

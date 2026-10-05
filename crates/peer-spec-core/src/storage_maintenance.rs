@@ -6,11 +6,11 @@
 //! temporary-files lease, and objects by the object store's sweep fence and grace period. Only
 //! the orphan captured-asset rows, the page reclamation and the log checkpoint are short writer
 //! sections.
-use crate::platform::{self, AccessMode, LockMode, OpenGuard, OpenRefusal};
+use crate::platform::{self, AccessMode, FileCreation, OpenGuard, OpenRefusal};
 use crate::{Cancellation, CoreState, Workbench, WorkbenchError};
 use rusqlite::Connection;
 use std::collections::HashSet;
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -69,25 +69,28 @@ pub(crate) struct TemporaryFilesLease {
 }
 impl TemporaryFilesLease {
     fn acquire(directory: &Path, exclusive: bool) -> Result<Option<Self>, WorkbenchError> {
-        let mut options = OpenOptions::new();
-        options.read(true).write(true).create(true).truncate(false);
-        platform::create_with(&mut options, AccessMode::OWNER_READ_WRITE);
-        let file = platform::guard_open(&mut options, OpenGuard::NoFollow)
-            .open(directory.join("temporary-files.lock"))?;
+        let file = platform::create_file(
+            &directory.join("temporary-files.lock"),
+            FileCreation::Lease,
+            AccessMode::OWNER_READ_WRITE,
+        )?;
         if !file.metadata()?.is_file() {
             return Err(WorkbenchError::RecoveryRequired(
                 "The temporary storage lease is not a regular file.".into(),
             ));
         }
-        let mode = if exclusive {
-            LockMode::Exclusive
-        } else {
-            LockMode::Shared
-        };
         // This guard owns the open file throughout the advisory lock's lifetime. Closing it
-        // releases the lock; the no-follow guard also prevents provider inheritance.
-        if !platform::try_lock(&file, mode)? {
-            return Ok(None);
+        // releases the lock; the lease handle is never inherited by provider processes
+        // (close-on-exec on Unix, non-inheritable handles on Windows).
+        let locked = if exclusive {
+            file.try_lock()
+        } else {
+            file.try_lock_shared()
+        };
+        match locked {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(error)) => return Err(error.into()),
         }
         Ok(Some(Self { _file: file }))
     }
@@ -513,19 +516,19 @@ fn remove_directory(path: &Path) -> Result<(), WorkbenchError> {
         Err(error) => return Err(error.into()),
         Ok(_) => require_directory(path)?,
     }
-    // Rust's Unix remove_dir_all does not follow symlinks, including links inside scratch.
+    // Rust's remove_dir_all does not follow symbolic links (nor, on Windows, junctions),
+    // including links inside scratch.
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
 
 /// Streams a directory tree's file lengths without following links. Only depth is bounded.
 fn measure(path: &Path, depth: usize, cancellation: &Cancellation) -> Result<u64, WorkbenchError> {
-    let file = match platform::guard_open(
+    let file = match platform::open_guarded(
         OpenOptions::new().read(true),
+        path,
         OpenGuard::NoFollowNonBlocking,
-    )
-    .open(path)
-    {
+    ) {
         Ok(file) => file,
         Err(error)
             if error.kind() == std::io::ErrorKind::NotFound

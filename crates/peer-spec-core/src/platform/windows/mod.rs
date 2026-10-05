@@ -1,0 +1,37 @@
+//! Windows implementation, grouped by concern and independent of the Unix modules:
+//! - `nt`: handle-relative `NtCreateFile` opens, NTSTATUS mapping, the reparse-point policy and
+//!   the bounded sharing-violation retry;
+//! - `names`: single-component and creatable-name rules;
+//! - `fs`: entries of held directories, enumeration, guarded opens, renames and durability;
+//! - `access`: owner-only DACLs behind `AccessMode`;
+//! - `metadata`: link count, timestamps and file index from handles;
+//! - `identity`: `windows-v1` identities and volume admission;
+//! - `volume`: network-drive detection;
+//! - `process`: Job objects behind `ProcessTree`;
+//! - `fixtures` (tests only).
+mod access;
+mod fs;
+mod identity;
+mod metadata;
+mod names;
+mod nt;
+mod process;
+mod volume;
+
+#[cfg(test)]
+pub(crate) mod fixtures;
+
+pub(crate) use access::{
+    access_mode, create_directory_with, grants_group_or_other, is_executable, set_access_mode,
+    set_file_access_mode,
+};
+pub(crate) use fs::{
+    create_child_directory, create_file, create_new_child_file, exchange, open_child,
+    open_directory, open_directory_following, open_guarded, open_refusal, read_directory,
+    remove_child, rename_no_replace, set_modified_time, symlink, sync_directory,
+    sync_directory_path,
+};
+pub(crate) use identity::object_identity;
+pub(crate) use metadata::{file_index, link_count, modified_time, status_changed_time};
+pub(crate) use process::{ProcessTree, exit_signal, unblock_child_exit_signal};
+pub(crate) use volume::filesystem_kind;
