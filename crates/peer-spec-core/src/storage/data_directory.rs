@@ -398,7 +398,7 @@ fn refuse_location(path: &Path, home: Option<&Path>) -> Result<(), WorkbenchErro
         WorkbenchError::InvalidInput(format!("Invalid data directory {}.", display(path)))
     })?;
     let canonical_existing =
-        std::fs::canonicalize(existing).map_err(|error| not_writable(path, &error))?;
+        platform::canonicalize(existing).map_err(|error| not_writable(path, &error))?;
     let canonical = canonical_existing.join(remainder);
     let cloud_root = WorkbenchError::StoreRefused(StoreRefusal::CloudProviderRoot {
         path: display(path),
@@ -406,7 +406,7 @@ fn refuse_location(path: &Path, home: Option<&Path>) -> Result<(), WorkbenchErro
     // Without a known home directory there is no known cloud root to compare against.
     if let Some(home) = home {
         // A home that does not exist cannot be canonicalized; its spelling is then the root.
-        let home = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_owned());
+        let home = platform::canonicalize(home).unwrap_or_else(|_| home.to_owned());
         if is_in_cloud_provider_root(&canonical, &home) {
             return Err(cloud_root);
         }

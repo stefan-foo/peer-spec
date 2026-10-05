@@ -136,7 +136,7 @@ impl Workbench {
             self.core.provider_cache(),
             &configuration,
             &repository,
-            &directory.canonicalize()?,
+            &crate::platform::canonicalize(&directory)?,
             &settings.instructions,
             draft,
             cancellation,

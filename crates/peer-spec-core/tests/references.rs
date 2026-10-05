@@ -1,11 +1,25 @@
 //! Clicked message citations resolve against real repository files without source mutation.
 use peer_spec_core::{Cancellation, Workbench, WorkbenchError, references::ReferenceTarget};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 struct Fixture {
     root: PathBuf,
     app: Workbench,
     spec: String,
+    /// Declared last: fields drop in order, so the workbench closes its files before the folder
+    /// is removed (Windows cannot remove files that are still open).
+    _cleanup: RemoveOnDrop,
+}
+
+/// Removes the fixture folder. A failure is reported, never raised: a panic while a failing
+/// test unwinds would abort the whole test binary.
+struct RemoveOnDrop(PathBuf);
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_dir_all(&self.0) {
+            eprintln!("could not remove {}: {error}", self.0.display());
+        }
+    }
 }
 impl Fixture {
     fn new() -> Self {
@@ -29,16 +43,16 @@ impl Fixture {
             .open_specification(root.join("repo/specs/change").to_str().unwrap())
             .unwrap()
             .id;
-        Self { root, app, spec }
+        Self {
+            _cleanup: RemoveOnDrop(root.clone()),
+            root,
+            app,
+            spec,
+        }
     }
     fn resolve(&self, reference: &str) -> Result<ReferenceTarget, WorkbenchError> {
         self.app
             .resolve_reference(&self.spec, reference, &Cancellation::new())
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.root).unwrap();
     }
 }
 
@@ -74,20 +88,9 @@ fn citations_reveal_spec_source_and_open_repository_code() {
     assert!(
         matches!(f.resolve("payload-contract.md:2").unwrap(), ReferenceTarget::Specification { relative_path, .. } if relative_path == "details/payload-contract.md")
     );
-    for citation in [
-        "src/app.rs:2".to_owned(),
-        "../../src/app.rs:2".to_owned(),
-        format!(
-            "{}:2",
-            f.root
-                .join("repo/src/app.rs")
-                .canonicalize()
-                .unwrap()
-                .display()
-        ),
-    ] {
+    for citation in ["src/app.rs:2", "../../src/app.rs:2"] {
         assert!(
-            matches!(f.resolve(&citation).unwrap(), ReferenceTarget::External { path, line: 2 } if path.ends_with("/repo/src/app.rs"))
+            matches!(f.resolve(citation).unwrap(), ReferenceTarget::External { path, line: 2 } if Path::new(&path).ends_with("repo/src/app.rs"))
         );
     }
     let explicit_spec = f.root.join("repo/.build/review");
@@ -101,6 +104,21 @@ fn citations_reveal_spec_source_and_open_repository_code() {
     assert!(
         matches!(f.app.resolve_reference(&explicit_id, "README.md:1", &Cancellation::new()).unwrap(),
         ReferenceTarget::Specification { specification_id, .. } if specification_id == explicit_id)
+    );
+}
+
+#[cfg_attr(not(unix), ignore = "drive paths contain ':' (citation grammar)")]
+#[test]
+fn absolute_citations_open_repository_code() {
+    let f = Fixture::new();
+    let citation = format!(
+        "{}:2",
+        std::fs::canonicalize(f.root.join("repo/src/app.rs"))
+            .unwrap()
+            .display()
+    );
+    assert!(
+        matches!(f.resolve(&citation).unwrap(), ReferenceTarget::External { path, line: 2 } if Path::new(&path).ends_with("repo/src/app.rs"))
     );
 }
 

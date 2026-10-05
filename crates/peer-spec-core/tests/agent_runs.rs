@@ -7,7 +7,11 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 struct Fixture {
+    /// The specification (and, for repository acceptance, its repository) under test.
     root: PathBuf,
+    /// The data directory. It lives in the temporary folder, because a data directory inside a
+    /// cloud-synchronized folder (such as a repository under OneDrive) is refused.
+    state: PathBuf,
     /// Absent only while `restart` releases the data directory.
     app: Option<Workbench>,
     specification_id: String,
@@ -23,13 +27,15 @@ impl Fixture {
             "# Captured specification\n\nThe fixture sentinel is APRICOT-791.\n",
         )
         .unwrap();
-        let app = Workbench::new(root.join("state").to_str().unwrap()).unwrap();
+        let state = temporary_state();
+        let app = Workbench::new(state.to_str().unwrap()).unwrap();
         let specification_id = app
             .open_specification(root.join("spec").to_str().unwrap())
             .unwrap()
             .id;
         Self {
             root,
+            state,
             app: Some(app),
             specification_id,
         }
@@ -41,7 +47,7 @@ impl Fixture {
     /// admits one workbench at a time.
     fn restart(&mut self) {
         self.app = None;
-        self.app = Some(Workbench::new(self.root.join("state").to_str().unwrap()).unwrap());
+        self.app = Some(Workbench::new(self.state.to_str().unwrap()).unwrap());
     }
     fn submit(&self, conversation: Option<&str>, body: &str) -> String {
         let draft = match conversation {
@@ -61,7 +67,7 @@ impl Fixture {
             .conversation_id
     }
     fn inject_configuration(&self) {
-        let db = rusqlite::Connection::open(self.root.join("state/workbench.sqlite")).unwrap();
+        let db = rusqlite::Connection::open(self.state.join("workbench.sqlite")).unwrap();
         db.execute(
             "INSERT INTO agent_settings(id,configuration) VALUES(1,?1)",
             [serde_json::to_string(&AgentConfiguration {
@@ -115,8 +121,15 @@ impl Drop for Fixture {
         if let Some(app) = &self.app {
             let _ = app.stop_all_agents();
         }
+        // The workbench closes its files first: Windows cannot remove open files.
+        self.app = None;
         let _ = std::fs::remove_dir_all(&self.root);
+        let _ = std::fs::remove_dir_all(&self.state);
     }
+}
+/// A fresh data directory path in the temporary folder.
+fn temporary_state() -> PathBuf {
+    std::env::temp_dir().join(format!("peer-agent-state-{}", id()))
 }
 fn id() -> String {
     uuid::Uuid::new_v4().to_string()
@@ -136,8 +149,8 @@ fn unavailable_provider_retains_exact_capture_and_idempotent_run_without_an_answ
     assert_eq!(f.app().list_messages(&conversation, 0).unwrap().len(), 1);
     assert!(
         std::fs::read_to_string(
-            f.root
-                .join("state/agent-runs")
+            f.state
+                .join("agent-runs")
                 .join(&run_id)
                 .join("capture/specification/README.md")
         )
@@ -159,7 +172,7 @@ fn restart_marks_unfinished_run_interrupted_without_starting_provider() {
     f.begin_answer(&conversation, &run_id, 1).unwrap();
     let mut run = f.await_run(&run_id);
     run.status = AgentRunStatus::Running;
-    let db = rusqlite::Connection::open(f.root.join("state/workbench.sqlite")).unwrap();
+    let db = rusqlite::Connection::open(f.state.join("workbench.sqlite")).unwrap();
     db.execute(
         "UPDATE agent_runs SET snapshot=?2 WHERE id=?1",
         rusqlite::params![run_id, serde_json::to_string(&run).unwrap()],
@@ -196,7 +209,7 @@ fn failed_capture_retains_admission_and_only_a_new_request_captures_current_byte
     assert_eq!(failed.status, AgentRunStatus::Failed);
     assert_eq!(failed.capture, AgentCaptureState::Pending);
     assert!(failed.effective_model.is_none());
-    let run_root = f.root.join("state/agent-runs").join(&run_id);
+    let run_root = f.state.join("agent-runs").join(&run_id);
     assert!(!run_root.exists(), "partial captures must be removed");
     std::fs::remove_file(oversized_path).unwrap();
     std::fs::write(f.root.join("spec/README.md"), "# Repaired source\n").unwrap();
@@ -210,7 +223,7 @@ fn failed_capture_retains_admission_and_only_a_new_request_captures_current_byte
     let fresh = f.await_run(&new_id);
     assert_eq!(fresh.status, AgentRunStatus::Failed);
     assert!(matches!(fresh.capture, AgentCaptureState::Ready { .. }));
-    let run_root = f.root.join("state/agent-runs").join(new_id);
+    let run_root = f.state.join("agent-runs").join(new_id);
     assert_eq!(
         std::fs::read_to_string(run_root.join("capture/specification/README.md")).unwrap(),
         "# Repaired source\n"
@@ -225,7 +238,7 @@ fn failed_admission_rolls_back_capture_and_context_then_reconciles_same_request(
     f.inject_configuration();
     let conversation = f.submit(None, "Inspect after storage recovers");
     let run_id = id();
-    let db = rusqlite::Connection::open(f.root.join("state/workbench.sqlite")).unwrap();
+    let db = rusqlite::Connection::open(f.state.join("workbench.sqlite")).unwrap();
     db.execute_batch(
         "CREATE TRIGGER reject_agent_run BEFORE INSERT ON agent_runs
          BEGIN SELECT RAISE(ABORT, 'injected run admission failure'); END;",
@@ -247,7 +260,7 @@ fn failed_admission_rolls_back_capture_and_context_then_reconciles_same_request(
             "{table} must commit only with the admitted run"
         );
     }
-    let run_root = f.root.join("state/agent-runs").join(&run_id);
+    let run_root = f.state.join("agent-runs").join(&run_id);
     assert!(
         !run_root.exists(),
         "source copying follows committed admission"
@@ -325,7 +338,7 @@ fn real_codex_ask_and_followup_keep_conversation_capture_and_authorship() {
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[1].actor, "codex:gpt-6-astra");
     assert!(messages[1].body.contains("APRICOT-791"));
-    let db = rusqlite::Connection::open(f.root.join("state/workbench.sqlite")).unwrap();
+    let db = rusqlite::Connection::open(f.state.join("workbench.sqlite")).unwrap();
     let provider: String = db
         .query_row(
             "SELECT provider_thread_id FROM agent_contexts WHERE conversation_id=?1",
@@ -378,8 +391,8 @@ fn real_codex_ask_and_followup_keep_conversation_capture_and_authorship() {
     assert_eq!(resumed, provider);
     let input: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(
-            f.root
-                .join("state/agent-runs")
+            f.state
+                .join("agent-runs")
                 .join(&second)
                 .join("capture/turn-context.json"),
         )
@@ -936,13 +949,15 @@ fn real_global_refinement_reads_unresolved_comments_on_demand() {
     let before = "# Specification\n\nThe colour is blue.\n";
     std::fs::write(root.join("spec/README.md"), before).unwrap();
     std::fs::write(root.join("spec/rules.yaml"), "enabled: false\n").unwrap();
-    let app = Workbench::new(root.join("state").to_str().unwrap()).unwrap();
+    let state = temporary_state();
+    let app = Workbench::new(state.to_str().unwrap()).unwrap();
     let specification_id = app
         .open_specification(root.join("spec").to_str().unwrap())
         .unwrap()
         .id;
     let f = Fixture {
         root,
+        state,
         app: Some(app),
         specification_id,
     };
@@ -1064,11 +1079,7 @@ fn real_global_refinement_reads_unresolved_comments_on_demand() {
     }
     assert_eq!(f.app().read_conversation(&note).unwrap().message_version, 2);
     assert!(f.app().read_conversation(&resolved).unwrap().resolved);
-    let capture = f
-        .root
-        .join("state/agent-runs")
-        .join(&run_id)
-        .join("capture");
+    let capture = f.state.join("agent-runs").join(&run_id).join("capture");
     let context = std::fs::read_to_string(capture.join("turn-context.json")).unwrap();
     assert!(!context.contains("replace the word blue"));
     assert!(!context.contains("change enabled: false"));

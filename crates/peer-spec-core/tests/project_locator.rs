@@ -11,12 +11,14 @@ impl Fixture {
         let root = std::env::temp_dir().join(format!("peer-spec-locator-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
         Self {
-            root: std::fs::canonicalize(root).unwrap(),
+            root: canonical(root),
         }
     }
 
+    /// The native path of a `/`-separated fixture path, as the core reports paths.
     fn path(&self, name: &str) -> PathBuf {
-        self.root.join(name)
+        name.split('/')
+            .fold(self.root.clone(), |path, name| path.join(name))
     }
 
     fn write(&self, name: &str, bytes: &[u8]) {
@@ -38,6 +40,16 @@ impl Drop for Fixture {
 
 fn text(path: &Path) -> &str {
     path.to_str().unwrap()
+}
+
+/// The canonical spelling the core reports for an existing fixture folder: `realpath`, without
+/// the Windows verbatim prefix (temporary fixture folders always have an ordinary spelling).
+fn canonical(path: impl AsRef<Path>) -> PathBuf {
+    let path = std::fs::canonicalize(path).unwrap();
+    match path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
+        Some(ordinary) => PathBuf::from(ordinary),
+        None => path,
+    }
 }
 
 #[test]
@@ -85,7 +97,7 @@ fn reopening_a_moved_project_repairs_locators_without_transferring_identity() {
     assert_eq!(moved.specifications[0].id, specification_id);
     assert_eq!(
         moved.specifications[0].path,
-        text(&moved_project.join("specs/Original"))
+        text(&fixture.path("renamed-project/specs/Original"))
     );
     assert!(moved.specifications[0].available);
     assert_eq!(

@@ -46,7 +46,7 @@ impl Fixture {
         let root =
             std::env::temp_dir().join(format!("peer-provider-cache-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(root.join("work/scratch")).unwrap();
-        let root = root.canonicalize().unwrap();
+        let root = crate::platform::canonicalize(&root).unwrap();
         let executable = root.join("provider");
         let log = root.join("calls");
         let fixture = Self {

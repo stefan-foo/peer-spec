@@ -17,14 +17,22 @@
 //! is split by concern so every target follows the same shape:
 //! - `unix/`: `fs` (descriptor-relative entries, directory streams, guarded opens, links,
 //!   durability), `access` (permission bits behind [`AccessMode`]), `metadata` (link count,
-//!   timestamps, file index), `process` (process groups behind [`ProcessTree`], signal mask, exit
-//!   status, Git install locations) and the test-only `fixtures`.
+//!   timestamps, file index), `paths` (canonical absolute paths), `process` (process groups behind
+//!   [`ProcessTree`], signal mask, exit status, Git install locations) and the test-only
+//!   `fixtures`.
 //! - `macos/`: `identity` (`fgetattrlist` object identity), `fs` (`renameatx_np`, `errno`) and
-//!   `volume` (`statfs` filesystem kind).
+//!   `volume` (`statfs` filesystem kind, `_PC_CASE_SENSITIVE`).
 //! - `windows/`: `nt` (handle-relative `NtCreateFile` and NTSTATUS mapping), `names` (Windows
-//!   name rules), `fs`, `access` (owner-only DACLs behind [`AccessMode`]), `metadata`, `identity`
-//!   (`windows-v1` from `FILE_ID_INFO`), `volume`, `process` (Job objects behind [`ProcessTree`], Git for Windows install locations)
-//!   and the test-only `fixtures`.
+//!   name rules), `fs`, `access` (owner-only DACLs behind [`AccessMode`]), `metadata` (including
+//!   per-directory case sensitivity), `identity` (`windows-v1` from `FILE_ID_INFO`), `paths`
+//!   (verbatim-prefix removal), `volume`, `process` (Job objects behind [`ProcessTree`], Git for
+//!   Windows install locations) and the test-only `fixtures`.
+//!
+//! Absolute paths. Every absolute path the core persists, compares or hands to Git or a provider
+//! comes from [`canonicalize`] (or, for a path another program printed, [`reported_path`]), which
+//! returns one spelling per OS: on Windows the verbatim `\\?\` and `\\?\UNC\` prefixes that
+//! `std::fs::canonicalize` adds are removed whenever the shorter spelling names the same entry
+//! (SPEC-008 design §6, REQ-055.5).
 //!
 //! Advisory leases use the standard library's `File::try_lock` and `File::try_lock_shared`
 //! (`flock` on Apple targets, `LockFileEx` on Windows), so no lock primitive lives here.
@@ -43,26 +51,27 @@ use macos as os;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{
     HELD_DIRECTORY_RENAME, SOURCE_REPLACEMENT, exchange, filesystem_kind, is_cloud_synced,
-    is_sharing_violation, object_identity, rename_no_replace,
+    is_sharing_violation, name_case, object_identity, rename_no_replace,
 };
 #[cfg(unix)]
 pub(crate) use unix::{
-    ProcessTree, access_mode, create_child_directory, create_directory_with, create_file,
-    create_new_child_file, exit_signal, git_install_locations, grants_group_or_other,
+    ProcessTree, access_mode, canonicalize, create_child_directory, create_directory_with,
+    create_file, create_new_child_file, exit_signal, git_install_locations, grants_group_or_other,
     inherit_access, is_executable, link_count, modified_time, open_child, open_directory,
     open_directory_following, open_guarded, open_refusal, path_stat, read_directory, remove_child,
-    set_access_mode, set_file_access_mode, set_modified_time, symlink, sync_directory,
-    sync_directory_path, unblock_child_exit_signal,
+    reported_path, set_access_mode, set_file_access_mode, set_modified_time, symlink,
+    sync_directory, sync_directory_path, unblock_child_exit_signal,
 };
 #[cfg(windows)]
 pub(crate) use windows::{
-    HELD_DIRECTORY_RENAME, ProcessTree, SOURCE_REPLACEMENT, access_mode, create_child_directory,
-    create_directory_with, create_file, create_new_child_file, exchange, exit_signal,
-    filesystem_kind, git_install_locations, grants_group_or_other, inherit_access, is_cloud_synced,
-    is_executable, is_sharing_violation, link_count, modified_time, object_identity, open_child,
-    open_directory, open_directory_following, open_guarded, open_refusal, path_stat,
-    read_directory, remove_child, rename_no_replace, set_access_mode, set_file_access_mode,
-    set_modified_time, symlink, sync_directory, sync_directory_path, unblock_child_exit_signal,
+    HELD_DIRECTORY_RENAME, ProcessTree, SOURCE_REPLACEMENT, access_mode, canonicalize,
+    create_child_directory, create_directory_with, create_file, create_new_child_file, exchange,
+    exit_signal, filesystem_kind, git_install_locations, grants_group_or_other, inherit_access,
+    is_cloud_synced, is_executable, is_sharing_violation, link_count, modified_time, name_case,
+    object_identity, open_child, open_directory, open_directory_following, open_guarded,
+    open_refusal, path_stat, read_directory, remove_child, rename_no_replace, reported_path,
+    set_access_mode, set_file_access_mode, set_modified_time, symlink, sync_directory,
+    sync_directory_path, unblock_child_exit_signal,
 };
 
 /// The OS's index of an open file, for tests that compare file identities.
@@ -261,6 +270,16 @@ pub(crate) enum HeldDirectoryRename {
         allow(dead_code, reason = "selected only by the Windows module")
     )]
     AfterClosingHandles,
+}
+
+/// How a directory compares names ([`name_case`]): whether two spellings that differ only in
+/// letter case name the same entry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NameCase {
+    /// Names differing in letter case are different entries.
+    Sensitive,
+    /// Names differing only in letter case name the same entry.
+    Insensitive,
 }
 
 /// Where a filesystem keeps its data, for refusing unsupported data-directory locations.

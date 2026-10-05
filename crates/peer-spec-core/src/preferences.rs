@@ -419,7 +419,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    #[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
+    #[cfg_attr(not(unix), ignore = "POSIX-absolute string fixtures (T1.18)")]
     #[test]
     fn preferences_are_isolated_durable_and_reject_invalid_data() {
         let root = std::env::temp_dir().join(format!("peer-preferences-{}", uuid::Uuid::new_v4()));

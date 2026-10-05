@@ -10,9 +10,10 @@ mod hardening_tests;
 #[cfg(test)]
 mod tests;
 
+use crate::spec_path::SpecPath;
 use crate::{
-    AddProjectResult, Cancellation, CatalogSnapshot, Workbench, WorkbenchError, files, project,
-    projects, storage,
+    AddProjectResult, Cancellation, CatalogSnapshot, Workbench, WorkbenchError, files, platform,
+    project, projects, storage,
 };
 use policy::GitAccess;
 use process::{Git, RepositoryGit};
@@ -290,18 +291,20 @@ impl Workbench {
         let snapshot = self
             .repository_snapshot(project_id, cancellation)?
             .ok_or_else(non_git)?;
-        let tree = snapshot
-            .worktrees
-            .iter()
-            .find(|w| w.path == path && !w.bare)
+        let tree = registered_worktree(&snapshot.worktrees, path)?
+            .filter(|w| !w.bare)
             .ok_or_else(|| {
                 WorkbenchError::Conflict(
                     "This worktree is no longer registered. Refresh the repository.".into(),
                 )
             })?;
-        let destination = Path::new(&tree.path).join(&snapshot.project_relative_path);
+        let destination = project_location(Path::new(&tree.path), &snapshot.project_relative_path)?;
         let target = inspect(&self.git()?, &destination, cancellation)?.ok_or_else(non_git)?;
-        if target.common_directory != snapshot.common_directory || target.root != tree.path {
+        // Git reports the worktree as it recorded it; the folder is the same when its identity is.
+        if target.common_directory != snapshot.common_directory
+            || files::canonical_directory(Path::new(&target.root))?.1
+                != files::canonical_directory(Path::new(&tree.path))?.1
+        {
             return Err(WorkbenchError::Conflict(
                 "The selected folder no longer belongs to this repository.".into(),
             ));
@@ -370,10 +373,10 @@ impl Workbench {
         let path = if let Some(destination) = destination {
             Path::new(destination)
         } else {
-            let directory = self.core.directory().canonicalize()?;
+            let directory = platform::canonicalize(self.core.directory())?;
             let worktrees = directory.join("worktrees");
             std::fs::create_dir_all(&worktrees)?;
-            let worktrees = worktrees.canonicalize()?;
+            let worktrees = platform::canonicalize(&worktrees)?;
             if worktrees != directory.join("worktrees") {
                 return Err(WorkbenchError::Conflict(
                     "The managed worktree folder must remain inside Peer Spec's data directory."
@@ -411,11 +414,12 @@ impl Workbench {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
         }
-        if snapshot
-            .worktrees
-            .iter()
-            .any(|w| target.starts_with(&w.path) || Path::new(&w.path).starts_with(&target))
-        {
+        let mut overlapping = false;
+        for worktree in &snapshot.worktrees {
+            let location = worktree_location(&worktree.path)?;
+            overlapping |= target.starts_with(&location) || location.starts_with(&target);
+        }
+        if overlapping {
             return Err(WorkbenchError::InvalidInput(
                 "Choose a destination outside the repository's existing worktrees.".into(),
             ));
@@ -536,16 +540,23 @@ fn branch_specifications(
 ) -> Result<Vec<String>, WorkbenchError> {
     let mut paths = std::collections::BTreeSet::new();
     for root in roots {
-        let prefix = Path::new(&snapshot.project_relative_path).join(root);
+        let root = SpecPath::parse(root)?;
+        // Git paths are `/`-separated on every OS, so the pathspec is a specification path too.
+        let prefix = if snapshot.project_relative_path.is_empty() {
+            root.clone()
+        } else {
+            SpecPath::parse(&snapshot.project_relative_path)?.join_path(&root)
+        };
         let bytes = repository.run(
             &[
+                "--literal-pathspecs".into(),
                 "ls-tree".into(),
                 "-r".into(),
                 "-z".into(),
                 "--full-tree".into(),
                 head.into(),
                 "--".into(),
-                format!("{}/", files::path_string(&prefix)?),
+                format!("{prefix}/"),
             ],
             cancellation,
         )?;
@@ -569,27 +580,32 @@ fn branch_specifications(
             if !matches!(files::kind(path), crate::DocumentKind::Markdown) {
                 continue;
             }
-            let relative = Path::new(path).strip_prefix(&prefix).map_err(|_| {
-                WorkbenchError::Conflict("Git returned source outside the configured root.".into())
-            })?;
-            let components = relative.components().collect::<Vec<_>>();
-            if components.len() < 2 {
+            let relative = path
+                .strip_prefix(prefix.as_str())
+                .and_then(|rest| rest.strip_prefix('/'))
+                .ok_or_else(|| {
+                    WorkbenchError::Conflict(
+                        "Git returned source outside the configured root.".into(),
+                    )
+                })?;
+            let names = relative.split('/').collect::<Vec<_>>();
+            if names.len() < 2 {
                 continue;
             }
-            if components.len() > 22 {
+            if names.len() > 22 {
                 return Err(WorkbenchError::Limit(
                     "The branch preview exceeded 20 nested specification directories.".into(),
                 ));
             }
-            if components
-                .iter()
-                .any(|c| c.as_os_str().to_str().is_none_or(files::skipped))
-            {
+            if names.iter().copied().any(files::skipped) {
                 continue;
             }
-            paths.insert(files::path_string(
-                &Path::new(root).join(components[0].as_os_str()),
-            )?);
+            // A folder name that is not a specification path on every OS (a backslash) cannot be
+            // opened as a specification, like the symlinks and submodules skipped above.
+            let Ok(specification) = root.join(names[0]) else {
+                continue;
+            };
+            paths.insert(specification.into_string());
         }
     }
     if paths.len() > 10_000 {
@@ -598,6 +614,46 @@ fn branch_specifications(
         ));
     }
     Ok(paths.into_iter().collect())
+}
+
+/// The project folder at `project_relative_path` (empty for the root) inside a worktree.
+fn project_location(
+    worktree: &Path,
+    project_relative_path: &str,
+) -> Result<PathBuf, WorkbenchError> {
+    if project_relative_path.is_empty() {
+        return Ok(worktree.to_path_buf());
+    }
+    Ok(files::os_path(
+        worktree,
+        &SpecPath::parse(project_relative_path)?,
+    ))
+}
+
+/// The registered worktree at `path`, compared by canonical location so a spelling that differs
+/// from Git's record (letter case, verbatim prefix, separators) finds the same entry.
+pub(super) fn registered_worktree<'a>(
+    worktrees: &'a [RepositoryWorktree],
+    path: &str,
+) -> Result<Option<&'a RepositoryWorktree>, WorkbenchError> {
+    let location = worktree_location(path)?;
+    for worktree in worktrees {
+        if worktree_location(&worktree.path)? == location {
+            return Ok(Some(worktree));
+        }
+    }
+    Ok(None)
+}
+
+/// A Git-reported worktree path in the canonical spelling when the folder exists, so letter case
+/// and verbatim prefixes compare equal (SCN-229). A missing (prunable) worktree keeps Git's
+/// spelling: nothing on disk can be compared.
+pub(super) fn worktree_location(path: &str) -> Result<PathBuf, WorkbenchError> {
+    match platform::canonicalize(Path::new(path)) {
+        Ok(location) => Ok(location),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(PathBuf::from(path)),
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn non_git() -> WorkbenchError {
@@ -773,10 +829,16 @@ fn inspect(
     let relative = project_path.strip_prefix(&root).map_err(|_| {
         WorkbenchError::Conflict("The project moved outside its repository.".into())
     })?;
+    // The repository root itself is the empty path; anything below is a specification path.
+    let project_relative_path = if relative.as_os_str().is_empty() {
+        String::new()
+    } else {
+        files::spec_path(relative)?.into_string()
+    };
     Ok(Some(RepositorySnapshot {
         root: root_text,
         common_directory,
-        project_relative_path: files::path_string(relative)?,
+        project_relative_path,
         revision,
         branch,
         head,
@@ -800,13 +862,14 @@ fn parse_worktrees(bytes: &[u8]) -> Result<Vec<RepositoryWorktree>, WorkbenchErr
             continue;
         }
         if let Some(path) = field.strip_prefix("worktree ") {
-            if current.is_some() || !Path::new(path).is_absolute() {
+            let path = platform::reported_path(path);
+            if current.is_some() || !path.is_absolute() {
                 return Err(WorkbenchError::InvalidEncoding(
                     "Git returned an invalid worktree path.".into(),
                 ));
             }
             current = Some(RepositoryWorktree {
-                path: path.into(),
+                path: files::path_string(&path)?,
                 branch: None,
                 head: None,
                 bare: false,

@@ -164,7 +164,7 @@ pub(super) fn verify_runtime(
         for child in ["repository", "capture", "scratch"] {
             std::fs::create_dir(root.join(child))?;
         }
-        let root = root.canonicalize()?;
+        let root = crate::platform::canonicalize(&root)?;
         for path in ["repository/source", "capture/source", "outside"] {
             std::fs::write(root.join(path), b"sentinel")?;
         }
@@ -440,7 +440,7 @@ fn personal_agent_skills_root() -> Result<Option<PathBuf>, WorkbenchError> {
             Err(unavailable("Personal .agents/skills is not a directory."))
         }
         Ok(_) => {
-            let path = path.canonicalize()?;
+            let path = crate::platform::canonicalize(&path)?;
             Ok(Some(path))
         }
     }
@@ -496,7 +496,7 @@ fn global_skills_root(
             "The configured global Codex skills path is not a directory.",
         ));
     }
-    let skills = skills.canonicalize()?;
+    let skills = crate::platform::canonicalize(&skills)?;
     Ok(Some(skills))
 }
 pub(super) fn verify_integrations(
@@ -577,7 +577,7 @@ pub(super) fn verify_thread(
 mod tests {
     use super::*;
 
-    #[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
+    #[cfg_attr(not(unix), ignore = "macOS Codex install locations (T1.25)")]
     #[test]
     fn executable_discovery_matches_meter_paths_and_order() {
         assert_eq!(
@@ -728,7 +728,7 @@ mod tests {
 
         assert_eq!(
             configured,
-            codex_home.join("skills").canonicalize().unwrap()
+            crate::platform::canonicalize(&codex_home.join("skills")).unwrap()
         );
         assert!(fallback.ends_with(".codex/skills"));
         std::fs::remove_dir_all(base).unwrap();
@@ -798,7 +798,7 @@ mod tests {
         for child in ["repo/spec", "capture", "scratch"] {
             std::fs::create_dir_all(base.join(child)).unwrap();
         }
-        let base = base.canonicalize().unwrap();
+        let base = crate::platform::canonicalize(&base).unwrap();
         assert!(
             std::process::Command::new("/usr/bin/git")
                 .args(["init", "-q"])

@@ -87,7 +87,17 @@ fn location_completion_lists_only_matching_directories_without_saving() {
 #[test]
 fn location_completion_rejects_escape_links_missing_parents_and_replaced_projects() {
     let fixture = Fixture::new();
-    for prefix in ["/tmp/", "../", "docs/../../", "..", "docs/\0", ".git/"] {
+    // A backslash is refused on every OS (one rule for specification paths, SPEC-008 REQ-048.3).
+    for prefix in [
+        "/tmp/",
+        "../",
+        "docs/../../",
+        "..",
+        "docs/\0",
+        ".git/",
+        r"docs\tea",
+        r"docs\team one\",
+    ] {
         assert!(
             matches!(
                 fixture.complete(prefix),

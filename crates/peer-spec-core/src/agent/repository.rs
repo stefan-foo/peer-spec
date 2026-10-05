@@ -120,8 +120,14 @@ mod tests {
             &spec,
         )
         .unwrap();
-        assert_eq!(context.root, base.join("repo").canonicalize().unwrap());
-        assert_eq!(context.working_directory, spec.canonicalize().unwrap());
+        assert_eq!(
+            context.root,
+            crate::platform::canonicalize(&base.join("repo")).unwrap()
+        );
+        assert_eq!(
+            context.working_directory,
+            crate::platform::canonicalize(&spec).unwrap()
+        );
         context.verify().unwrap();
         std::fs::rename(&spec, base.join("old-spec")).unwrap();
         std::fs::create_dir(&spec).unwrap();
@@ -130,7 +136,7 @@ mod tests {
         std::fs::remove_dir_all(base).unwrap();
     }
 
-    #[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
+    #[cfg_attr(not(unix), ignore = "temp folder is inside a Git repo here (T1.18)")]
     #[test]
     fn non_git_project_uses_registered_root_and_independent_folder_uses_itself() {
         let base =
@@ -146,7 +152,10 @@ mod tests {
             &spec,
         )
         .unwrap();
-        assert_eq!(independent.root, spec.canonicalize().unwrap());
+        assert_eq!(
+            independent.root,
+            crate::platform::canonicalize(&spec).unwrap()
+        );
         app.add_project(base.join("project").to_str().unwrap(), "Project")
             .unwrap();
         let registered = RepositoryContext::resolve_registered(
@@ -157,7 +166,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             registered.root,
-            base.join("project").canonicalize().unwrap()
+            crate::platform::canonicalize(&base.join("project")).unwrap()
         );
         drop(app);
         std::fs::remove_dir_all(base).unwrap();

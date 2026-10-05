@@ -28,6 +28,7 @@ pub mod repository;
 pub mod review;
 pub mod skill_mentions;
 pub mod source_diff;
+mod spec_path;
 mod storage;
 pub mod storage_maintenance;
 mod watch;
@@ -364,14 +365,10 @@ impl Workbench {
         Ok(files::inventory_with_cancellation(&root, cancellation)?
             .into_iter()
             .map(|file| DocumentEntry {
-                title: Path::new(&file.relative)
-                    .file_name()
-                    .and_then(|v| v.to_str())
-                    .unwrap_or(&file.relative)
-                    .into(),
-                kind: files::kind(&file.relative),
+                title: file.relative.file_name().into(),
+                kind: files::kind(file.relative.as_str()),
                 size: file.metadata.len(),
-                relative_path: file.relative,
+                relative_path: file.relative.into_string(),
             })
             .collect())
     }
@@ -506,10 +503,11 @@ impl Workbench {
             ));
         }
         let root = self.specification_root(specification_id)?;
-        let path = files::relative_path(relative_path)?;
+        let path = spec_path::SpecPath::parse(relative_path)?;
+        let relative_path = path.as_str();
         if !files::inventory_with_cancellation(&root, cancellation)?
             .iter()
-            .any(|entry| entry.relative == relative_path)
+            .any(|entry| entry.relative == path)
         {
             return Err(WorkbenchError::Unavailable(
                 "The anchor source is outside this specification inventory.".into(),
@@ -554,10 +552,10 @@ impl Workbench {
     ) -> Result<AssetData, WorkbenchError> {
         cancellation.check()?;
         let root = self.specification_root(specification_id)?;
-        let path = files::relative_path(relative_path)?;
+        let path = spec_path::SpecPath::parse(relative_path)?;
         if !files::inventory_with_cancellation(&root, cancellation)?
             .iter()
-            .any(|entry| entry.relative == relative_path)
+            .any(|entry| entry.relative == path)
         {
             return Err(WorkbenchError::Unavailable(
                 "The asset is outside this specification inventory.".into(),

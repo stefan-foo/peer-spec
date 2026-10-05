@@ -129,7 +129,6 @@ fn lookup_freezes_only_unresolved_posted_threads_and_retains_historical_anchors(
     assert!(fresh.to_string().contains("LATER_REPLY"));
 }
 
-#[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
 #[test]
 fn global_capture_advertises_lookup_without_injecting_comments_and_old_admissions_still_decode() {
     let fixture = ProposalFixture::new();
