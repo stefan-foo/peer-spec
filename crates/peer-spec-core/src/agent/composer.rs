@@ -28,7 +28,7 @@
 //! (`require_editing_admission`), so a stale state can enable a send that is then refused with
 //! the matching typed error, never the other way round.
 use super::{
-    AgentConfiguration, AgentModel, choice, persistence, policy,
+    AgentConfiguration, AgentModel, choice, executable, persistence,
     repository::RepositoryContext,
     scheduling::{EditingMode, options_at},
 };
@@ -363,7 +363,7 @@ impl Workbench {
         else {
             return Ok(Provider::NotConfigured);
         };
-        let readiness = match policy::verify_binary(Path::new(&configuration.executable_path)) {
+        let readiness = match executable::verify_binary(Path::new(&configuration.executable_path)) {
             Err(WorkbenchError::Unavailable(detail)) => Readiness::Unavailable(detail),
             Err(error) => return Err(error),
             Ok(()) => {

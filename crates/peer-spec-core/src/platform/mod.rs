@@ -48,10 +48,13 @@ mod windows;
 #[cfg(target_os = "macos")]
 use macos as os;
 
+use std::path::PathBuf;
+
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{
-    HELD_DIRECTORY_RENAME, SOURCE_REPLACEMENT, exchange, filesystem_kind, is_cloud_synced,
-    is_sharing_violation, name_case, object_identity, rename_no_replace,
+    HELD_DIRECTORY_RENAME, NATIVE_TARGET_TRIPLE, SOURCE_REPLACEMENT, codex_fallback,
+    codex_locations, codex_relocation, exchange, filesystem_kind, is_cloud_synced,
+    is_sharing_violation, name_case, native_program_refusal, object_identity, rename_no_replace,
 };
 #[cfg(unix)]
 pub(crate) use unix::{
@@ -64,14 +67,15 @@ pub(crate) use unix::{
 };
 #[cfg(windows)]
 pub(crate) use windows::{
-    HELD_DIRECTORY_RENAME, ProcessTree, SOURCE_REPLACEMENT, access_mode, canonicalize,
-    create_child_directory, create_directory_with, create_file, create_new_child_file, exchange,
-    exit_signal, filesystem_kind, git_install_locations, grants_group_or_other, inherit_access,
-    is_cloud_synced, is_executable, is_sharing_violation, link_count, modified_time, name_case,
-    object_identity, open_child, open_directory, open_directory_following, open_guarded,
-    open_refusal, path_stat, read_directory, remove_child, rename_no_replace, reported_path,
-    set_access_mode, set_file_access_mode, set_modified_time, symlink, sync_directory,
-    sync_directory_path, unblock_child_exit_signal,
+    HELD_DIRECTORY_RENAME, NATIVE_TARGET_TRIPLE, ProcessTree, SOURCE_REPLACEMENT, access_mode,
+    canonicalize, codex_fallback, codex_locations, codex_relocation, create_child_directory,
+    create_directory_with, create_file, create_new_child_file, exchange, exit_signal,
+    filesystem_kind, git_install_locations, grants_group_or_other, inherit_access, is_cloud_synced,
+    is_executable, is_sharing_violation, link_count, modified_time, name_case,
+    native_program_refusal, object_identity, open_child, open_directory, open_directory_following,
+    open_guarded, open_refusal, path_stat, read_directory, remove_child, rename_no_replace,
+    reported_path, set_access_mode, set_file_access_mode, set_modified_time, symlink,
+    sync_directory, sync_directory_path, unblock_child_exit_signal,
 };
 
 /// The OS's index of an open file, for tests that compare file identities.
@@ -86,8 +90,56 @@ pub(crate) use unix::fixtures;
 #[cfg(all(test, windows))]
 pub(crate) use windows::fixtures;
 
-/// Whether the provider's runtime profile has been verified on this operating system.
+/// Whether the provider's runtime containment profile has been verified on this operating
+/// system. Executable resolution is separate (SPEC-008 T1.25) and verified on macOS and Windows.
 pub(crate) const PROVIDER_PROFILE_VERIFIED: bool = cfg!(target_os = "macos");
+
+/// Where this OS's Codex installations are searched outside the saved path, `CODEX_INSTALL_DIR`
+/// and `PATH` (SPEC-008 design §5.5). Only layouts proven on the OS are listed (T0.7).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CodexLocations {
+    /// Official installer executables, searched after `CODEX_INSTALL_DIR` and before `PATH`,
+    /// newest installation first where an OS keeps several.
+    pub official: Vec<PathBuf>,
+    /// Fixed package-manager executables, searched after `PATH`.
+    pub packages: Vec<PathBuf>,
+    /// Global npm `node_modules` directories, searched last: the native binary is found through
+    /// the `@openai/codex` package's own metadata, never through its launcher shims.
+    pub npm_module_roots: Vec<PathBuf>,
+}
+
+/// How a saved Codex path that no longer exists is followed (SPEC-008 design §5.5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CodexRelocation {
+    /// The installation moved its executable to this fixed path (macOS app bundle layouts).
+    #[cfg_attr(
+        all(windows, not(test)),
+        expect(dead_code, reason = "only macOS app bundles relocate to a fixed path")
+    )]
+    To(PathBuf),
+    /// The path was inside a version-stamped installation that an update replaced (Windows MSIX
+    /// package); resolution searches again instead of trusting the saved path.
+    #[cfg_attr(
+        all(not(windows), not(test)),
+        expect(dead_code, reason = "only Windows packages are version-stamped")
+    )]
+    Reresolve,
+}
+
+/// Why the OS would not start a regular file directly as a native program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProgramRefusal {
+    /// Unix: nobody may execute it. Windows: its name does not end in `.exe`, as for `.cmd`,
+    /// `.bat` and `.ps1` launchers, which are refused by name without being opened.
+    NotExecutable,
+    /// Windows: the file is not a PE image for this target's machine type (another
+    /// architecture, a script renamed `.exe`, or a zero-byte App Execution Alias).
+    #[cfg_attr(
+        not(windows),
+        expect(dead_code, reason = "only Windows inspects program headers")
+    )]
+    ForeignFormat,
+}
 
 /// Why an open that refuses links failed, for the cases domain code treats as expected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
