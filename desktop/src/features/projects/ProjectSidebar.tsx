@@ -1,9 +1,497 @@
-/** Project tree placeholder; the catalog-backed tree arrives with T2.8. */
-export function ProjectSidebar() {
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { useWorkbenchData } from "../../app/workbenchData";
+import { Button, IconButton, InlineNotice } from "../../components";
+import type { AddProjectResult, ProjectRow, SpecificationRow } from "../../generated/bindings";
+import { describeFailure, failureCode } from "../../ipc/host";
+import {
+  newOperationId,
+  refreshProject,
+  removeProject,
+  renameProject,
+  renameSpecification,
+} from "../../ipc/projects";
+import { ActionMenu, type MenuAction } from "./ActionMenu";
+import { AddProjectDialog } from "./AddProjectDialog";
+import { CatalogTree } from "./CatalogTree";
+import { catalogSortFrom, projectSortOptions, specificationSortOptions } from "./catalogSort";
+import { EllipsisIcon, FolderIcon, PlusIcon, SearchIcon } from "./icons";
+import { RenameDialog } from "./RenameDialog";
+import { SpecificationArchiveDialog } from "./SpecificationArchiveDialog";
+import { type CatalogSelection, type TreeNode, catalogTree } from "./treeModel";
+import { useCatalog } from "./useCatalog";
+
+import "./projects.css";
+
+/** What the reader area shows for the current selection. */
+export type SelectedEntry =
+  { kind: "project"; project: ProjectRow } | { kind: "specification"; specification: SpecificationRow };
+
+interface ProjectSidebarProps {
+  selection: CatalogSelection | null;
+  onSelectionChange: (selection: CatalogSelection | null) => void;
+  /** Reports the selected row as the latest presentation shows it, or `null` when it is not shown. */
+  onSelectedEntryChange: (entry: SelectedEntry | null) => void;
+}
+
+type OpenDialog =
+  | { kind: "add" }
+  | { kind: "rename_project"; project: ProjectRow }
+  | { kind: "rename_specification"; specification: SpecificationRow }
+  | { kind: "archive" }
+  | null;
+
+function toggled(set: ReadonlySet<string>, id: string, member: boolean): ReadonlySet<string> {
+  const next = new Set(set);
+  if (member) {
+    next.add(id);
+  } else {
+    next.delete(id);
+  }
+  return next;
+}
+
+/**
+ * The projects sidebar (T2.8), following the native sidebar (`WorkbenchView.swift`,
+ * `desktop/design/swift-reference/projects.md`): a header with search, the Projects menu (orders,
+ * the specification archive and the selected project's actions) and Add project; the search row;
+ * and the project tree with each row's actions. Ordering, search, archive membership and every
+ * rule come from the core.
+ *
+ * Shortcuts: Ctrl+Shift+O adds a project, Ctrl+Alt+F searches, Ctrl+R refreshes the selected
+ * project (Cmd on macOS).
+ */
+export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryChange }: ProjectSidebarProps) {
+  const { ready, feed } = useWorkbenchData();
+  const [query, setQuery] = useState("");
+  const [searchVisible, setSearchVisible] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const catalog = useCatalog(query);
+  const reloadCatalog = catalog.reload;
+  // Projects start collapsed, as in the native outline; adding one expands it.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [expandedLists, setExpandedLists] = useState<ReadonlySet<string>>(new Set());
+  const [busyProjects, setBusyProjects] = useState<ReadonlySet<string>>(new Set());
+  const [dialog, setDialog] = useState<OpenDialog>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  const searching = query.trim() !== "";
+  const presentation = catalog.presentation;
+  const nodes = useMemo(
+    () => (presentation === null ? [] : catalogTree(presentation, { searching, expandedLists, selection })),
+    [presentation, searching, expandedLists, selection],
+  );
+  const sort = catalog.preferences === null ? undefined : catalogSortFrom(catalog.preferences);
+
+  const findEntry = useCallback(
+    (target: CatalogSelection): SelectedEntry | null => {
+      if (presentation === null) {
+        return null;
+      }
+      if (target.kind === "project") {
+        const project = presentation.projects.find((candidate) => candidate.id === target.id);
+        return project === undefined ? null : { kind: "project", project };
+      }
+      const specification = [
+        ...presentation.projects.flatMap((project) => project.specifications),
+        ...presentation.standalone_specs,
+        ...presentation.archived,
+      ].find((candidate) => candidate.id === target.id);
+      return specification === undefined ? null : { kind: "specification", specification };
+    },
+    [presentation],
+  );
+
+  useEffect(() => {
+    onSelectedEntryChange(selection === null ? null : findEntry(selection));
+  }, [selection, findEntry, onSelectedEntryChange]);
+
+  /** The selected project, or the project of the selected specification. */
+  const selectedProject = useMemo(() => {
+    if (presentation === null || selection === null) {
+      return undefined;
+    }
+    return presentation.projects.find((project) =>
+      selection.kind === "project"
+        ? project.id === selection.id
+        : project.specifications.some((specification) => specification.id === selection.id),
+    );
+  }, [presentation, selection]);
+
+  const setBusy = (projectId: string, busy: boolean) => {
+    setBusyProjects((current) => toggled(current, projectId, busy));
+  };
+
+  const refresh = useCallback(
+    async (project: ProjectRow) => {
+      setBusyProjects((current) => toggled(current, project.id, true));
+      try {
+        await refreshProject(newOperationId(), project.id);
+        // The change feed reports it too; reading now keeps the tree current if the feed has ended.
+        reloadCatalog();
+      } catch (error: unknown) {
+        if (failureCode(error) !== "cancelled") {
+          setFailure(`${project.label} could not be refreshed: ${describeFailure(error)}`);
+        }
+      } finally {
+        setBusyProjects((current) => toggled(current, project.id, false));
+      }
+    },
+    [reloadCatalog],
+  );
+
+  const close = async (project: ProjectRow) => {
+    setBusy(project.id, true);
+    try {
+      await removeProject(project.id, project.catalog_generation);
+      if (selectedProject?.id === project.id) {
+        onSelectionChange(null);
+      }
+    } catch (error: unknown) {
+      setFailure(`${project.label} could not be closed: ${describeFailure(error)}`);
+    } finally {
+      setBusy(project.id, false);
+      catalog.reload();
+    }
+  };
+
+  const projectActions = (project: ProjectRow): MenuAction[] => {
+    const busy = busyProjects.has(project.id);
+    return [
+      {
+        label: "Rename…",
+        disabled: busy,
+        onSelect: () => {
+          setDialog({ kind: "rename_project", project });
+        },
+      },
+      { label: "Close project", disabled: busy, onSelect: () => void close(project) },
+      { label: "Refresh", disabled: busy, separated: true, onSelect: () => void refresh(project) },
+    ];
+  };
+
+  const specificationActions = (specification: SpecificationRow): MenuAction[] => [
+    {
+      label: "Rename…",
+      onSelect: () => {
+        setDialog({ kind: "rename_specification", specification });
+      },
+    },
+  ];
+
+  const saveOrder = (save: () => Promise<void>) => {
+    save().catch((error: unknown) => {
+      setFailure(`The order could not be saved: ${describeFailure(error)}`);
+    });
+  };
+
+  const selectedProjectActions: MenuAction[] =
+    selectedProject === undefined
+      ? []
+      : [
+          {
+            label: "Rename…",
+            separated: true,
+            disabled: busyProjects.has(selectedProject.id),
+            onSelect: () => {
+              setDialog({ kind: "rename_project", project: selectedProject });
+            },
+          },
+          {
+            label: "Close project",
+            disabled: busyProjects.has(selectedProject.id),
+            onSelect: () => void close(selectedProject),
+          },
+          {
+            label: "Refresh project",
+            separated: true,
+            disabled: busyProjects.has(selectedProject.id),
+            onSelect: () => void refresh(selectedProject),
+          },
+        ];
+
+  const projectsMenu: MenuAction[] = [
+    ...projectSortOptions.map((option) => ({
+      label: option.label,
+      group: "Sort projects",
+      checked: sort?.projects === option.sort,
+      disabled: catalog.preferences === null,
+      onSelect: () => {
+        saveOrder(() => catalog.saveProjectSort(option.sort));
+      },
+    })),
+    ...specificationSortOptions.map((option, index) => ({
+      label: option.label,
+      group: "Sort specifications",
+      separated: index === 0,
+      checked: sort?.specifications === option.sort,
+      disabled: catalog.preferences === null,
+      onSelect: () => {
+        saveOrder(() => catalog.saveSpecificationSort(option.sort));
+      },
+    })),
+    {
+      label: "Specification archive…",
+      separated: true,
+      disabled: presentation === null,
+      onSelect: () => {
+        setDialog({ kind: "archive" });
+      },
+    },
+    ...selectedProjectActions,
+  ];
+
+  const showSearch = useCallback(() => {
+    setSearchVisible(true);
+    // Focus after the row renders, and again on each activation.
+    requestAnimationFrame(() => searchRef.current?.focus());
+  }, []);
+
+  const closeSearch = () => {
+    setQuery("");
+    setSearchVisible(false);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const command = event.ctrlKey || event.metaKey;
+      if (!command || !ready) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (event.shiftKey && !event.altKey && key === "o") {
+        setDialog({ kind: "add" });
+      } else if (event.altKey && !event.shiftKey && key === "f") {
+        showSearch();
+      } else if (!event.shiftKey && !event.altKey && key === "r") {
+        // Also keeps the web view from reloading the interface.
+        if (selectedProject !== undefined) {
+          void refresh(selectedProject);
+        }
+      } else {
+        return;
+      }
+      event.preventDefault();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [ready, selectedProject, refresh, showSearch]);
+
+  const isExpanded = useCallback(
+    (node: TreeNode) => {
+      switch (node.row.kind) {
+        case "section":
+          return true;
+        case "project":
+          return searching || expanded.has(node.id);
+        default:
+          return expanded.has(node.id);
+      }
+    },
+    [searching, expanded],
+  );
+
+  const added = (result: AddProjectResult) => {
+    setDialog(null);
+    setExpanded((current) => toggled(current, `project:${result.project_id}`, true));
+    catalog.reload();
+    onSelectionChange({ kind: "project", id: result.project_id });
+  };
+
+  const hasEntries =
+    presentation !== null && (presentation.projects.length > 0 || presentation.standalone_specs.length > 0);
+
+  let content;
+  if (feed.kind === "no_host") {
+    content = <p className="sidebar-placeholder">Running without the desktop host</p>;
+  } else if (presentation === null && catalog.catalogFailure !== null) {
+    content = (
+      <div className="sidebar-empty">
+        <p className="sidebar-empty-title">Projects unavailable</p>
+        <InlineNotice>{catalog.catalogFailure}</InlineNotice>
+        <Button onClick={catalog.reload}>Try again</Button>
+      </div>
+    );
+  } else if (presentation === null) {
+    content = <p className="sidebar-placeholder">Loading projects…</p>;
+  } else if (!hasEntries && searching) {
+    content = (
+      <div className="sidebar-empty">
+        <p className="sidebar-empty-title">No matches</p>
+        <p className="sidebar-empty-text">No matching projects or specifications.</p>
+        <Button onClick={closeSearch}>Clear search</Button>
+      </div>
+    );
+  } else if (!hasEntries) {
+    content = (
+      <div className="sidebar-empty">
+        <span className="sidebar-empty-icon" aria-hidden="true">
+          <FolderIcon />
+        </span>
+        <p className="sidebar-empty-title">No projects</p>
+        <p className="sidebar-empty-text">Add a project or open a specification to begin.</p>
+        <Button
+          variant="prominent"
+          onClick={() => {
+            setDialog({ kind: "add" });
+          }}
+        >
+          Add project…
+        </Button>
+      </div>
+    );
+  } else {
+    content = (
+      <CatalogTree
+        nodes={nodes}
+        selection={selection}
+        onSelect={onSelectionChange}
+        isExpanded={isExpanded}
+        onExpandedChange={(node, isNowExpanded) => {
+          if (node.row.kind === "section" || (node.row.kind === "project" && searching)) {
+            return;
+          }
+          setExpanded((current) => toggled(current, node.id, isNowExpanded));
+        }}
+        onShowAll={(projectId, all) => {
+          setExpandedLists((current) => toggled(current, projectId, all));
+        }}
+        projectActions={projectActions}
+        specificationActions={specificationActions}
+        busyProjects={busyProjects}
+      />
+    );
+  }
+
   return (
-    <nav className="sidebar" aria-label="Projects">
-      <h2 className="sidebar-heading">Projects</h2>
-      <p className="empty-state">No projects yet</p>
+    <nav className="sidebar projects-sidebar" aria-label="Projects">
+      <div className="sidebar-header">
+        <h2 className="sidebar-heading">Projects</h2>
+        <IconButton
+          variant="borderless"
+          size="small"
+          label="Search projects and specifications"
+          icon={<SearchIcon />}
+          disabled={!ready}
+          onClick={showSearch}
+        />
+        <ActionMenu
+          label="Project actions"
+          icon={<EllipsisIcon />}
+          actions={projectsMenu}
+          open={menuOpen}
+          onOpenChange={setMenuOpen}
+        />
+        <IconButton
+          variant="borderless"
+          size="small"
+          label="Add project"
+          icon={<PlusIcon />}
+          disabled={!ready}
+          onClick={() => {
+            setDialog({ kind: "add" });
+          }}
+        />
+      </div>
+      {searchVisible && (
+        <div className="sidebar-search-row">
+          <input
+            ref={searchRef}
+            type="text"
+            className="sidebar-search"
+            placeholder="Search projects and specifications"
+            aria-label="Search projects and specifications"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                closeSearch();
+              }
+            }}
+          />
+          <IconButton
+            variant="borderless"
+            size="small"
+            label="Clear and close search"
+            icon="×"
+            onClick={closeSearch}
+          />
+        </div>
+      )}
+      {failure !== null && (
+        <InlineNotice
+          onDismiss={() => {
+            setFailure(null);
+          }}
+        >
+          {failure}
+        </InlineNotice>
+      )}
+      {catalog.preferencesFailure !== null && <InlineNotice>{catalog.preferencesFailure}</InlineNotice>}
+      {presentation !== null && catalog.catalogFailure !== null && (
+        <InlineNotice>
+          {searching ? "Search failed" : "Projects could not be updated"}: {catalog.catalogFailure}
+        </InlineNotice>
+      )}
+      {(feed.kind === "ended" || feed.kind === "failed") && (
+        <InlineNotice severity="warning">Changes on disk are no longer followed: {feed.message}</InlineNotice>
+      )}
+      <div className="sidebar-content">{content}</div>
+      {dialog?.kind === "add" && (
+        <AddProjectDialog
+          onAdded={added}
+          onCatalogMayHaveChanged={catalog.reload}
+          onClose={() => {
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.kind === "rename_project" && (
+        <RenameDialog
+          title="Rename project"
+          initialName={dialog.project.label}
+          rename={(name) => renameProject(dialog.project.id, name, dialog.project.catalog_generation)}
+          onRenamed={() => {
+            setDialog(null);
+            catalog.reload();
+          }}
+          onClose={() => {
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.kind === "rename_specification" && (
+        <RenameDialog
+          title="Rename specification"
+          initialName={dialog.specification.title}
+          rename={(name) => renameSpecification(dialog.specification.id, name)}
+          onRenamed={() => {
+            setDialog(null);
+            catalog.reload();
+          }}
+          onClose={() => {
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.kind === "archive" && presentation !== null && (
+        <SpecificationArchiveDialog
+          archived={presentation.archived}
+          onOpen={(specification) => {
+            setDialog(null);
+            onSelectionChange({ kind: "specification", id: specification.id });
+          }}
+          onClose={() => {
+            setDialog(null);
+          }}
+        />
+      )}
     </nav>
   );
 }

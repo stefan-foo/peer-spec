@@ -1,0 +1,411 @@
+/*
+ * Projects sidebar, tree, menus and dialogs, after the native sidebar
+ * (desktop/design/swift-reference/projects.md). Deliberately minimal and expressed through the
+ * design tokens (src/theme/tokens.css) and these class names, so the design-system pass can
+ * restyle them without touching the components.
+ */
+
+.projects-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0;
+}
+
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  padding: var(--space-3-5) var(--space-5) var(--space-2);
+}
+
+.sidebar-header .sidebar-heading {
+  flex: 1;
+  margin: 0;
+  font-size: var(--font-size-callout);
+  font-weight: normal;
+  color: var(--color-text-secondary);
+}
+
+.sidebar-search-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-5) var(--space-3);
+}
+
+.sidebar-search {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: var(--color-field);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-field);
+  padding: var(--space-1) var(--space-3);
+}
+
+.projects-sidebar > .ps-notice {
+  margin: 0 var(--space-4);
+}
+
+.sidebar-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 var(--space-3) var(--space-3);
+}
+
+.sidebar-placeholder {
+  margin: var(--space-6) 0;
+  text-align: center;
+  color: var(--color-text-secondary);
+}
+
+.sidebar-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-7);
+  padding: 0 var(--space-4);
+  text-align: center;
+}
+
+.sidebar-empty-icon {
+  color: var(--color-text-tertiary);
+  transform: scale(2);
+  margin-bottom: var(--space-3);
+}
+
+.sidebar-empty-title {
+  margin: 0;
+  font-size: var(--font-size-title2);
+}
+
+.sidebar-empty-text {
+  margin: 0;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+}
+/* Tree: source-list rows, 28 tall, 40 with a second line */
+
+.catalog-tree,
+.catalog-tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.catalog-tree [role="treeitem"] {
+  outline: none;
+}
+
+.catalog-tree [role="treeitem"]:focus-visible > .tree-row {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  min-height: var(--size-row-height);
+  padding: 0 var(--space-1) 0 var(--space-2);
+  border-radius: var(--radius-medium);
+  cursor: default;
+  user-select: none;
+}
+
+.tree-row[data-two-line="true"] {
+  min-height: 40px;
+}
+
+.catalog-tree ul[role="group"] .tree-row {
+  padding-left: calc(var(--space-2) + 14px);
+}
+
+.tree-row-selected {
+  background: var(--color-selection-inactive);
+}
+
+.catalog-tree:focus-within .tree-row-selected {
+  background: var(--color-selection-active);
+}
+
+.tree-row-section {
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+}
+
+.tree-row-specification[data-available="false"] .tree-icon,
+.tree-row-notice {
+  color: var(--color-text-secondary);
+}
+
+.tree-row-notice {
+  font-size: var(--font-size-caption);
+}
+
+.tree-disclosure {
+  flex: none;
+  display: inline-flex;
+  justify-content: center;
+  width: 12px;
+  color: var(--color-text-tertiary);
+}
+
+.tree-icon {
+  flex: none;
+  display: inline-flex;
+}
+
+.tree-label-stack {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.tree-label {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-secondary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.tree-link {
+  color: var(--color-accent);
+}
+
+.tree-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--color-text-tertiary);
+  border-top-color: var(--color-text-secondary);
+  border-radius: 50%;
+  animation: tree-spin 0.8s linear infinite;
+}
+
+@keyframes tree-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tree-spinner {
+    animation: none;
+  }
+}
+/* Menus */
+
+.action-menu {
+  position: relative;
+  display: inline-flex;
+}
+
+.action-menu-list {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 10;
+  min-width: 200px;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2);
+  list-style: none;
+  background: var(--color-popover);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-medium);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 18%);
+}
+
+.action-menu-list button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  font: inherit;
+  color: var(--color-text);
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-small);
+  padding: var(--space-2) var(--space-3);
+  white-space: nowrap;
+}
+
+.action-menu-list button:hover:not(:disabled),
+.action-menu-list button:focus-visible {
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+  outline: none;
+}
+
+.action-menu-list button:disabled {
+  color: var(--color-text-tertiary);
+}
+
+.action-menu-check {
+  width: 12px;
+}
+
+.action-menu-heading {
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+}
+
+.action-menu-separated {
+  border-top: 1px solid var(--color-separator);
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+}
+
+/* Dialogs: the native sheets (padding 20, title2 bold, Cancel then the prominent action) */
+
+.modal-dialog {
+  width: min(440px, calc(100vw - 2 * var(--space-6)));
+  padding: 20px;
+  color: var(--color-text);
+  background: var(--color-window);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-sheet);
+}
+
+.modal-dialog::backdrop {
+  background: rgb(0 0 0 / 25%);
+}
+
+.add-project-dialog {
+  width: min(520px, calc(100vw - 2 * var(--space-6)));
+}
+
+.archive-dialog {
+  width: min(680px, calc(100vw - 2 * var(--space-6)));
+  min-height: 360px;
+}
+
+.modal-dialog-title {
+  margin: 0 0 var(--space-5);
+  font-size: var(--font-size-title2);
+  font-weight: var(--font-weight-semibold);
+}
+
+.dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.dialog-field-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.dialog-field input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: var(--color-field);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-field);
+  padding: var(--space-1) var(--space-3);
+}
+
+.dialog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+.dialog-status {
+  margin-right: auto;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.dialog-note {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.archive-list {
+  list-style: none;
+  margin: var(--space-4) 0;
+  padding: 0;
+  max-height: 50vh;
+  overflow: auto;
+}
+
+.archive-entry {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  border: none;
+  border-radius: var(--radius-medium);
+  background: transparent;
+}
+
+.archive-entry:hover {
+  background: var(--color-surface-hover);
+}
+
+.archive-entry-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.archive-entry-path {
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+/* Reader placeholder for the selection */
+
+.reader-selection {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  text-align: center;
+}
+
+.reader-selection-title {
+  margin: 0;
+  font-size: var(--font-size-title1);
+  font-weight: var(--font-weight-semibold);
+}
+
+.reader-selection-detail {
+  margin: 0;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
