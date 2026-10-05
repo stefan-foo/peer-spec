@@ -378,10 +378,14 @@ fn hostile_repository_programs_never_run_while_global_drivers_do() {
     assert_eq!(connections.load(Ordering::SeqCst), 0);
     // Control: a user command reaches the same remote.
     assert!(
-        git.at(root, GitAccess::UserCommand, &Cancellation::new())
-            .unwrap()
-            .run(&["ls-remote".into(), "web".into()], &Cancellation::new())
-            .is_err()
+        git.at(
+            root,
+            GitAccess::UserCommand(policy::UserOperation::Fetch),
+            &Cancellation::new()
+        )
+        .unwrap()
+        .run(&["ls-remote".into(), "web".into()], &Cancellation::new())
+        .is_err()
     );
     assert!(connections.load(Ordering::SeqCst) > 0);
 
@@ -396,6 +400,7 @@ fn hostile_repository_programs_never_run_while_global_drivers_do() {
             .revision,
         "refs/heads/feature",
         None,
+        &OperationId::new("switch").unwrap(),
         &Cancellation::new(),
     )
     .unwrap();
@@ -433,7 +438,11 @@ fn hostile_repository_programs_never_run_while_global_drivers_do() {
     // Fetch: each remote by name. Upload-pack, the git:// proxy and ext:: never run; the
     // refused transports fail while origin is fetched.
     hostile.clear();
-    let fetched = app.fetch_repository_branches(&project, &Cancellation::new());
+    let fetched = app.fetch_repository_branches(
+        &project,
+        &OperationId::new("fetch").unwrap(),
+        &Cancellation::new(),
+    );
     assert!(fetched.is_err(), "the git:// and ext:: remotes must fail");
     assert!(
         hostile

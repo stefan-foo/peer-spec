@@ -1,6 +1,7 @@
 //! Local Git inspection and explicit checkout commands. Rust owns subprocesses and file authority;
 //! native clients receive snapshots and explicitly choose which worktrees to open in the catalog.
 mod deletion;
+mod locks;
 mod policy;
 mod process;
 mod selection;
@@ -12,10 +13,10 @@ mod tests;
 
 use crate::spec_path::SpecPath;
 use crate::{
-    AddProjectResult, Cancellation, CatalogSnapshot, Workbench, WorkbenchError, files, platform,
-    project, projects, storage,
+    AddProjectResult, Cancellation, CatalogSnapshot, ChangeKind, OperationId, OperationProgress,
+    Workbench, WorkbenchError, files, platform, project, projects, storage,
 };
-use policy::GitAccess;
+use policy::{GitAccess, UserOperation};
 use process::{Git, RepositoryGit};
 use rusqlite::params;
 use std::path::{Path, PathBuf};
@@ -71,6 +72,16 @@ impl Workbench {
         Git::open(self.core.directory())
     }
 
+    /// Publishes a Git progress sample of the registered `operation` (DR-18).
+    fn publish_progress(&self, operation: &OperationId, progress: OperationProgress) {
+        self.core
+            .changes()
+            .publish(ChangeKind::OperationProgressed {
+                operation_id: operation.as_str().into(),
+                progress,
+            });
+    }
+
     /// Reads only the enclosing repository's Git metadata and status. Never opens other worktrees,
     /// fetches, runs hooks or the repository's own drivers, or starts agents; non-Git projects
     /// return None.
@@ -121,9 +132,15 @@ impl Workbench {
     /// Authentication uses Git's normal credential helpers, askpass and SSH configuration (D33);
     /// interactive terminal prompts are disabled. Every remote is attempted and the first failure
     /// is returned, except that an interrupted fetch stops at once.
+    ///
+    /// Fetch has no fixed time limit (R-10): it runs until Git finishes or `cancellation` stops
+    /// it, gracefully first. Git's progress is published as `OperationProgressed` notices for
+    /// `operation`, the identifier the command is registered under. A stopped fetch is
+    /// `GitFailed` with kind `Interrupted`, naming the fetch and any lock files Git left.
     pub fn fetch_repository_branches(
         &self,
         project_id: &str,
+        operation: &OperationId,
         cancellation: &Cancellation,
     ) -> Result<RepositorySnapshot, WorkbenchError> {
         let snapshot = self
@@ -134,11 +151,19 @@ impl Workbench {
         let remotes = git
             .at(root, GitAccess::Inspection, cancellation)?
             .text(&["remote"], cancellation)?;
-        let repository = git.at(root, GitAccess::UserCommand, cancellation)?;
+        let repository = git.at(
+            root,
+            GitAccess::UserCommand(UserOperation::Fetch),
+            cancellation,
+        )?;
         let mut first_failure = None;
         for remote in remotes.lines().filter(|line| !line.is_empty()) {
             cancellation.check()?;
-            match repository.run(&policy::fetch_arguments(remote)?, cancellation) {
+            match repository.run_reporting(
+                &policy::fetch_arguments(remote)?,
+                &mut |progress| self.publish_progress(operation, progress),
+                cancellation,
+            ) {
                 Ok(_) => {}
                 Err(
                     error @ WorkbenchError::GitFailed {
@@ -166,6 +191,10 @@ impl Workbench {
     /// source, agent and creation reservations and then reserves the checkout root; while the
     /// reservation is held, new source, agent, creation and checkout admissions for paths under
     /// the root are refused. The reservation is released after Git finishes, including on error.
+    ///
+    /// Like fetch, the switch has no fixed time limit, publishes Git's progress for `operation`
+    /// and reports a stop as `Interrupted` with any leftover lock files.
+    #[allow(clippy::too_many_arguments)]
     pub fn switch_repository_branch(
         &self,
         project_id: &str,
@@ -173,6 +202,7 @@ impl Workbench {
         expected_revision: &str,
         reference: &str,
         new_branch: Option<&str>,
+        operation: &OperationId,
         cancellation: &Cancellation,
     ) -> Result<CatalogSnapshot, WorkbenchError> {
         let row = project(&self.core.catalog(), project_id)?;
@@ -187,7 +217,11 @@ impl Workbench {
             GitAccess::Inspection,
             cancellation,
         )?;
-        let mut args = vec!["switch".to_owned(), "--no-overwrite-ignore".into()];
+        let mut args = vec![
+            "switch".to_owned(),
+            "--no-overwrite-ignore".into(),
+            "--progress".into(),
+        ];
         if let Some(name) = new_branch {
             validate_branch(&inspection, name, cancellation)?;
             args.extend(["--no-track".into(), "-c".into(), name.into()]);
@@ -265,8 +299,18 @@ impl Workbench {
             }
         });
         let result = git
-            .at(&root, GitAccess::UserCommand, cancellation)
-            .and_then(|repository| repository.run(&args, cancellation));
+            .at(
+                &root,
+                GitAccess::UserCommand(UserOperation::Switch),
+                cancellation,
+            )
+            .and_then(|repository| {
+                repository.run_reporting(
+                    &args,
+                    &mut |progress| self.publish_progress(operation, progress),
+                    cancellation,
+                )
+            });
         reservation.release(&mut self.writer()?);
         result?;
         let mut catalog = self.list_catalog()?;
@@ -315,7 +359,8 @@ impl Workbench {
     /// Checks out a chosen ref and opens its project. With no destination, allocates a unique
     /// folder under the application data directory’s worktrees folder; explicit paths must not exist. Detached is explicit, for inspecting a branch already checked out elsewhere.
     /// No worktree is removed on failure: errors retain its path for inspection/reopening.
-    /// Git runs without the writer while the new checkout path is reserved.
+    /// Git runs without the writer while the new checkout path is reserved. It has no fixed time
+    /// limit and stops only when `cancellation` stops it; `git worktree add` reports no progress.
     pub fn create_repository_worktree(
         &self,
         project_id: &str,
@@ -458,7 +503,7 @@ impl Workbench {
         let result = git
             .at(
                 Path::new(&snapshot.root),
-                GitAccess::UserCommand,
+                GitAccess::UserCommand(UserOperation::WorktreeCreation),
                 cancellation,
             )
             .and_then(|repository| repository.run(&args, cancellation));

@@ -200,7 +200,12 @@ fn inspection_refuses_every_configured_protocol_and_equals_names_use_the_environ
 #[test]
 fn user_commands_keep_normal_transports_and_credentials() {
     let drivers = repository_drivers(b"local\0filter.evil.smudge\0").unwrap();
-    let invocation = Invocation::new(GitAccess::UserCommand, Path::new("/hooks"), &drivers, &[]);
+    let invocation = Invocation::new(
+        GitAccess::UserCommand(UserOperation::Fetch),
+        Path::new("/hooks"),
+        &drivers,
+        &[],
+    );
     let expected = flags(&[
         "core.hooksPath=/hooks",
         "core.fsmonitor=false",
@@ -215,7 +220,7 @@ fn user_commands_keep_normal_transports_and_credentials() {
     assert_eq!(strings(&invocation.options), expected);
     let environment = environment(
         &invocation,
-        GitAccess::UserCommand,
+        GitAccess::UserCommand(UserOperation::Fetch),
         &[("GCM_INTERACTIVE", "auto"), ("SSH_AUTH_SOCK", "/agent")],
     );
     assert!(environment.contains(&("GCM_INTERACTIVE".into(), "auto".into())));
@@ -276,7 +281,11 @@ fn authentication_variables_reach_user_commands_but_not_inspection() {
         ("GIT_HTTP_PROXY_AUTHMETHOD", "basic"),
         ("GIT_DIR", "/elsewhere"),
     ];
-    let user = environment(&Invocation::default(), GitAccess::UserCommand, &ambient);
+    let user = environment(
+        &Invocation::default(),
+        GitAccess::UserCommand(UserOperation::Fetch),
+        &ambient,
+    );
     for (name, value) in &ambient[..7] {
         assert!(
             user.contains(&((*name).to_owned(), (*value).to_owned())),
@@ -301,6 +310,7 @@ fn fetch_names_one_remote_and_pins_upload_pack() {
             "fetch",
             "--upload-pack=git-upload-pack",
             "--no-recurse-submodules",
+            "--progress",
             "origin",
             "--prune",
             "--no-tags",
