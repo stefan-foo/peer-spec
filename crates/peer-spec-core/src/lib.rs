@@ -88,6 +88,13 @@ impl Workbench {
         )?)?)
     }
 
+    /// The data directory [`Workbench::open`] and [`Workbench::start_fresh`] would use for
+    /// `data_directory`, without opening, creating or locking it. An interface keys per-directory
+    /// state (single instance, window state) by it before it opens the workbench.
+    pub fn resolve_data_directory(data_directory: Option<&str>) -> Result<PathBuf, WorkbenchError> {
+        storage::data_directory::resolve_for_process(data_directory)
+    }
+
     /// Opens an explicit data directory as [`Workbench::open`] does, without consulting the
     /// environment. Used by tests and tools that already know their directory.
     pub fn new(data_directory: &str) -> Result<Self, WorkbenchError> {

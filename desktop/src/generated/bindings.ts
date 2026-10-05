@@ -172,6 +172,12 @@ export type DataDirectoryHolder = {
 	started_at: string,
 };
 
+/**  A Start fresh that archived the earlier data directory and opened a new one. */
+export type FreshStarted = {
+	/**  Where the earlier data directory was archived, beside the new one. Nothing was deleted. */
+	archived_directory: string,
+};
+
 /**  How a registered operation settled. */
 export type OperationOutcome = "Succeeded" | 
 /**  Stopped at a cancellation checkpoint; nothing further was committed. */

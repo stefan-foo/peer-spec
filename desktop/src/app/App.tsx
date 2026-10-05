@@ -9,6 +9,7 @@ import { currentPlatform } from "../theme/platform";
 import { useAppearance } from "../theme/useAppearance";
 import { SidebarTitleBar, WindowToolbar } from "./WindowToolbar";
 import { windowChromeFor } from "./windowChrome";
+import { useAppCommand, useAppCommandSources } from "./appCommands";
 import { WorkbenchDataProvider } from "./workbenchData";
 
 const chrome = windowChromeFor(currentPlatform);
@@ -43,24 +44,10 @@ export function App() {
     setSidebarVisible((visible) => !visible);
   }, []);
 
-  // Ctrl+Alt+S (Cmd+Option+S on macOS) shows or hides the sidebar, like View > Show sidebar.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      const command = event.ctrlKey || event.metaKey;
-      // AltGr reports Ctrl and Alt on Windows; it types characters and is not a shortcut.
-      if (event.getModifierState("AltGraph") || !command || !event.altKey || event.shiftKey) {
-        return;
-      }
-      if (event.code === "KeyS") {
-        event.preventDefault();
-        toggleSidebar();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [toggleSidebar]);
+  // The commands of the keymap (Ctrl+Alt+S shows or hides the sidebar, like View > Show or hide
+  // sidebar) reach the controls that registered them from the keyboard and the host menu.
+  useAppCommandSources();
+  useAppCommand("toggle_sidebar", toggleSidebar);
 
   const shownEntry = selection === null ? null : selectedEntry;
 

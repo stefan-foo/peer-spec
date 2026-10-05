@@ -6,6 +6,7 @@ import "./shell.css";
 
 import { applyPlatform } from "../theme/platform";
 import { App } from "./App";
+import { StartupGate } from "./StartupGate";
 
 // The per-OS conventions (font, focus ring) apply before the first render.
 applyPlatform(document.documentElement, navigator.userAgent);
@@ -16,6 +17,8 @@ if (container === null) {
 }
 createRoot(container).render(
   <StrictMode>
-    <App />
+    <StartupGate>
+      <App />
+    </StartupGate>
   </StrictMode>,
 );
