@@ -3,8 +3,10 @@ use super::*;
 use crate::review::test_support::ProposalFixture;
 use std::time::{Duration, Instant};
 
+#[track_caller]
 fn wait_for(mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // Generous: the full suite runs many process-heavy tests at once.
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !condition() {
         assert!(
             Instant::now() < deadline,

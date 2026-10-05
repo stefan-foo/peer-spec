@@ -161,6 +161,7 @@ fn discovery_runs_once_for_consecutive_turns_with_the_turn_integration_switches(
     assert_eq!(fixture.calls("request model/list").len(), 3);
 }
 
+#[cfg_attr(not(unix), ignore = "provider profile is macOS-only (T1.23)")]
 #[test]
 fn compatibility_checks_run_once_while_executable_and_configuration_are_unchanged() {
     let fixture = Fixture::new();

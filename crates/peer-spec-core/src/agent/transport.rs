@@ -80,8 +80,10 @@ impl Transport {
         transport.send(&json!({"method":"initialized"}))?;
         Ok(transport)
     }
+    /// Writes one frame to the provider within the input deadline; a stop during the wait
+    /// interrupts it (see [`ProviderProcess::send`]).
     pub fn send(&mut self, value: &impl Serialize) -> Result<(), WorkbenchError> {
-        self.process.send(value)
+        self.process.send(value, self.stop.cancellation())
     }
     pub fn begin_request(&mut self, method: &str, params: Value) -> Result<u64, WorkbenchError> {
         let id = self.next_id;
@@ -242,8 +244,17 @@ impl Transport {
             }
         }
     }
+    /// Tears the provider down within bounded waits (see [`ProviderProcess::terminate`]) and
+    /// traces any part of the teardown that had to be detached.
     pub fn terminate(&mut self) {
         self.process.terminate();
+        let detached = std::mem::take(&mut self.process.teardown_incomplete);
+        if !detached.is_empty() {
+            // Teardown runs on failure paths too; a trace write error cannot change its outcome.
+            let _ = self
+                .trace
+                .record("teardown_incomplete", json!({"detached": detached}));
+        }
     }
     /// Test support: waits until `count` frames have arrived and holds them, so a test can judge a
     /// deadline while those frames are already received but not yet processed.
@@ -304,10 +315,10 @@ mod tests {
                 std::env::temp_dir().join(format!("peer-transport-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir(&directory).unwrap();
             let mut start = vec![
-                json!({"read": true}),
+                json!({"read": "frame"}),
                 json!({"respond": {}}),
                 json!({"read": true}),
-                json!({"read": true}),
+                json!({"read": "frame"}),
             ];
             start.extend(steps.as_array().unwrap().iter().cloned());
             let executable = fake_provider::install(
