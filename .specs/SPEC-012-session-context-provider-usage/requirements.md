@@ -59,7 +59,7 @@ Scope includes global, inline and detached personal discussions and the Single w
 
 #### Acceptance Criteria
 
-1. WHEN the user selects Compact before next request or Fresh context for next request, THE app SHALL retain SPEC-004's existing behavior: capture the command for a later explicit worker submission without starting a provider immediately or rewriting previously admitted jobs.
+1. WHEN the user selects Compact before next request or Fresh context for next request, THE app SHALL retain SPEC-002's existing behavior: capture the command for a later explicit worker submission without starting a provider immediately or rewriting previously admitted jobs.
 2. WHEN either deferred action is pending, THE worker inspector SHALL identify its timing and distinguish it from an admitted or completed Compact now operation.
 3. WHEN immediate worker maintenance completes or fails, THE core SHALL leave a previously selected deferred command and queue state unchanged; immediate maintenance SHALL neither resume a paused queue nor satisfy an editing prerequisite.
 
