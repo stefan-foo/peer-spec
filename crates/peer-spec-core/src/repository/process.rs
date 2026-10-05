@@ -1,16 +1,26 @@
 //! Bounded local Git subprocesses; commands use argument arrays and never a shell.
-//! This module owns the classification of Git failures ([`GitFailureKind`]) from exit status
-//! and diagnostics, because it is the only place that runs Git.
+//! This module resolves and version-checks the Git program, runs every command under the
+//! options and environment that [`policy`] builds, and owns the classification of Git failures
+//! ([`GitFailureKind`]) from exit status and diagnostics, because it is the only place that
+//! runs Git.
+use super::policy::{self, GitAccess, Invocation};
 use crate::{Cancellation, GitFailureKind, WorkbenchError, platform};
 use std::{
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
 const OUTPUT_LIMIT: u64 = 4 * 1024 * 1024;
 const TIME_LIMIT: Duration = Duration::from_secs(30);
+/// The empty folder under the data directory that every invocation names as `core.hooksPath`.
+const HOOKS_DIRECTORY: &str = "empty-git-hooks";
+
+/// The resolved Git program, kept once its version was accepted. A missing or too old Git is
+/// not cached, so installing or updating Git takes effect without a restart.
+static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
 
 /// Owns Git's process tree until output is collected. Drop terminates surviving children and reaps Git.
 struct GitChild(platform::ProcessTree);
@@ -22,51 +32,224 @@ impl Drop for GitChild {
     }
 }
 
-pub(super) fn run(
-    root: &Path,
-    args: &[String],
-    cancellation: &Cancellation,
-    mutation: bool,
-) -> Result<Vec<u8>, WorkbenchError> {
-    let (status, stdout, stderr) = execute(root, args, cancellation, mutation)?;
+/// Local Git as Peer Spec runs it: the resolved, version-checked program and the empty
+/// app-owned hooks folder. Holds no process; each operation opens one.
+pub(super) struct Git {
+    program: PathBuf,
+    hooks: PathBuf,
+}
+
+impl Git {
+    /// Resolves Git (once per process, at least [`policy::MINIMUM_VERSION`]) and prepares the
+    /// empty hooks folder under `data_directory`.
+    ///
+    /// Errors: `Unavailable` when Git is missing or too old (the message names the minimum), or
+    /// when the hooks folder is not an empty folder.
+    pub(super) fn open(data_directory: &Path) -> Result<Self, WorkbenchError> {
+        Ok(Self {
+            program: program()?,
+            hooks: empty_hooks(data_directory)?,
+        })
+    }
+
+    /// Binds Git to one repository root for `access`. Reads the repository's own drivers and,
+    /// for inspection, its configured protocols once, so later commands carry their resets.
+    pub(super) fn at<'a>(
+        &'a self,
+        root: &'a Path,
+        access: GitAccess,
+        cancellation: &Cancellation,
+    ) -> Result<RepositoryGit<'a>, WorkbenchError> {
+        let drivers = policy::repository_drivers(&self.read_config(
+            root,
+            policy::DRIVER_QUERY,
+            cancellation,
+        )?)?;
+        let protocols = match access {
+            GitAccess::Inspection => policy::configured_protocols(&self.read_config(
+                root,
+                policy::PROTOCOL_QUERY,
+                cancellation,
+            )?)?,
+            GitAccess::UserCommand => Vec::new(),
+        };
+        Ok(RepositoryGit {
+            git: self,
+            root,
+            access,
+            invocation: Invocation::new(access, &self.hooks, &drivers, &protocols),
+        })
+    }
+
+    /// Runs a `git config --get-regexp` listing; no matching key is an empty listing. The read
+    /// itself runs no driver and makes no connection.
+    fn read_config(
+        &self,
+        root: &Path,
+        query: &[&str],
+        cancellation: &Cancellation,
+    ) -> Result<Vec<u8>, WorkbenchError> {
+        let mut command = command(
+            &self.program,
+            Some(root),
+            &Invocation::base(&self.hooks),
+            GitAccess::Inspection,
+            &owned(query),
+        );
+        let (status, stdout, stderr) = execute(&mut command, cancellation, GitAccess::Inspection)?;
+        if status.success() || (status.code() == Some(1) && stdout.is_empty() && stderr.is_empty())
+        {
+            return Ok(stdout);
+        }
+        Err(command_error(status, stderr))
+    }
+}
+
+/// Git bound to one repository root and access, carrying that repository's policy.
+pub(super) struct RepositoryGit<'a> {
+    git: &'a Git,
+    root: &'a Path,
+    access: GitAccess,
+    invocation: Invocation,
+}
+
+impl RepositoryGit<'_> {
+    /// Runs one command and returns its output, or a classified failure. Cancelling or timing
+    /// out a user command reports it as interrupted, because it may have changed files or refs.
+    pub(super) fn run(
+        &self,
+        args: &[String],
+        cancellation: &Cancellation,
+    ) -> Result<Vec<u8>, WorkbenchError> {
+        let (status, stdout, stderr) = self.execute(args, cancellation)?;
+        if !status.success() {
+            return Err(command_error(status, stderr));
+        }
+        Ok(stdout)
+    }
+
+    pub(super) fn text(
+        &self,
+        args: &[&str],
+        cancellation: &Cancellation,
+    ) -> Result<String, WorkbenchError> {
+        decode(self.run(&owned(args), cancellation)?)
+    }
+
+    /// Like [`Self::text`], but a silent exit status 1 (`--quiet` lookups) is `None`.
+    pub(super) fn optional_text(
+        &self,
+        args: &[&str],
+        cancellation: &Cancellation,
+    ) -> Result<Option<String>, WorkbenchError> {
+        let (status, stdout, stderr) = self.execute(&owned(args), cancellation)?;
+        if status.success() {
+            return Ok(Some(decode(stdout)?));
+        }
+        if status.code() == Some(1) && stderr.is_empty() {
+            return Ok(None);
+        }
+        Err(command_error(status, stderr))
+    }
+
+    fn execute(
+        &self,
+        args: &[String],
+        cancellation: &Cancellation,
+    ) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), WorkbenchError> {
+        let mut command = command(
+            &self.git.program,
+            Some(self.root),
+            &self.invocation,
+            self.access,
+            args,
+        );
+        execute(&mut command, cancellation, self.access)
+    }
+}
+
+fn owned(args: &[&str]) -> Vec<String> {
+    args.iter().map(|s| (*s).into()).collect()
+}
+
+/// Finds Git on `PATH` (absolute entries only) and then in the platform's install locations,
+/// and accepts it once its version is at least the minimum.
+fn program() -> Result<PathBuf, WorkbenchError> {
+    if let Some(program) = PROGRAM.get() {
+        return Ok(program.clone());
+    }
+    let name = format!("git{}", std::env::consts::EXE_SUFFIX);
+    let candidate = std::env::var_os("PATH")
+        .iter()
+        .flat_map(std::env::split_paths)
+        .filter(|directory| directory.is_absolute())
+        .map(|directory| directory.join(&name))
+        .chain(platform::git_install_locations())
+        .find(|candidate| candidate.is_file())
+        .ok_or_else(|| {
+            WorkbenchError::Unavailable(format!(
+                "Git is not installed or not on PATH. Install Git {} or later.",
+                policy::MINIMUM_VERSION
+            ))
+        })?;
+    let mut command = command(
+        &candidate,
+        None,
+        &Invocation::default(),
+        GitAccess::Inspection,
+        &owned(&["--version"]),
+    );
+    let (status, stdout, stderr) =
+        execute(&mut command, &Cancellation::new(), GitAccess::Inspection)?;
     if !status.success() {
         return Err(command_error(status, stderr));
     }
-    Ok(stdout)
+    policy::require_supported_version(&decode(stdout)?)?;
+    Ok(PROGRAM.get_or_init(|| candidate).clone())
 }
 
-pub(super) fn text(
-    root: &Path,
-    args: &[&str],
-    cancellation: &Cancellation,
-) -> Result<String, WorkbenchError> {
-    let output = run(
-        root,
-        &args.iter().map(|s| (*s).into()).collect::<Vec<_>>(),
-        cancellation,
-        false,
-    )?;
-    decode(output)
+/// The empty app-owned folder named as `core.hooksPath`, created when missing. A folder that
+/// gained entries or was replaced by a link is refused rather than used or cleaned.
+fn empty_hooks(data_directory: &Path) -> Result<PathBuf, WorkbenchError> {
+    let directory = std::path::absolute(data_directory.join(HOOKS_DIRECTORY))?;
+    match std::fs::create_dir(&directory) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.into()),
+    }
+    if !std::fs::symlink_metadata(&directory)?.is_dir()
+        || std::fs::read_dir(&directory)?.next().is_some()
+    {
+        return Err(WorkbenchError::Unavailable(format!(
+            "Peer Spec's Git hooks folder {} must be an empty folder. Remove it and try again.",
+            directory.display()
+        )));
+    }
+    Ok(directory)
 }
 
-pub(super) fn optional_text(
-    root: &Path,
-    args: &[&str],
-    cancellation: &Cancellation,
-) -> Result<Option<String>, WorkbenchError> {
-    let (status, stdout, stderr) = execute(
-        root,
-        &args.iter().map(|s| (*s).into()).collect::<Vec<_>>(),
-        cancellation,
-        false,
-    )?;
-    if status.success() {
-        return Ok(Some(decode(stdout)?));
+/// Builds one Git command: policy options, then `-C root`, then the subcommand. The inherited
+/// environment is replaced by the policy's allowlist and fixed values.
+fn command(
+    program: &Path,
+    root: Option<&Path>,
+    invocation: &Invocation,
+    access: GitAccess,
+    args: &[String],
+) -> Command {
+    let mut command = Command::new(program);
+    command.args(&invocation.options);
+    if let Some(root) = root {
+        command.arg("-C").arg(root);
     }
-    if status.code() == Some(1) && stderr.is_empty() {
-        return Ok(None);
-    }
-    Err(command_error(status, stderr))
+    command
+        .args(args)
+        .env_clear()
+        .envs(invocation.environment(access, std::env::vars_os()))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
 }
 
 fn decode(bytes: Vec<u8>) -> Result<String, WorkbenchError> {
@@ -153,39 +336,13 @@ pub(super) fn classify(signalled: bool, diagnostics: &str) -> GitFailureKind {
 }
 
 fn execute(
-    root: &Path,
-    args: &[String],
+    command: &mut Command,
     cancellation: &Cancellation,
-    mutation: bool,
+    access: GitAccess,
 ) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), WorkbenchError> {
     cancellation.check()?;
-    let mut command = Command::new("/usr/bin/git");
-    command
-        .args([
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "core.fsmonitor=false",
-        ])
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    // Ambient Git overrides must not redirect a command away from the verified repository.
-    for (key, _) in std::env::vars_os() {
-        if key.as_encoded_bytes().starts_with(b"GIT_") {
-            command.env_remove(key);
-        }
-    }
-    // Failure classification reads Git's diagnostics, which must not be localized.
-    command
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("LC_ALL", "C");
     let mut child = GitChild(
-        platform::ProcessTree::spawn(&mut command)
+        platform::ProcessTree::spawn(command)
             .map_err(|e| WorkbenchError::Unavailable(format!("Could not start local Git. {e}")))?,
     );
     let stdout = child
@@ -215,9 +372,9 @@ fn execute(
             drop(child);
             let _ = out.join();
             let _ = err.join();
-            // A stopped mutation may have changed the checkout or refs partway, so it is reported
-            // as interrupted, never as a clean cancellation.
-            return Err(if mutation {
+            // A stopped user command may have changed the checkout or refs partway, so it is
+            // reported as interrupted, never as a clean cancellation.
+            return Err(if access == GitAccess::UserCommand {
                 WorkbenchError::GitFailed {
                     kind: GitFailureKind::Interrupted,
                     detail: "Git was stopped before it finished. Refresh and inspect the current branch and worktrees before retrying.".into(),
