@@ -294,6 +294,10 @@ impl Server {
                 let executable =
                     std::env::current_exe().unwrap_or_else(|_| fail("no executable path"));
                 // The descendant inherits stdout and stderr, so they stay open after this exits.
+                #[expect(
+                    clippy::zombie_processes,
+                    reason = "the descendant must outlive this process to hold its pipes"
+                )]
                 let descendant = Command::new(executable)
                     .args([
                         "sleep",

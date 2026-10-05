@@ -258,7 +258,7 @@ fn the_fence_changes_with_the_watched_sources_only() {
     rerooted.projects[0].roots = vec!["docs".into()];
     assert_ne!(fence_of(&original, "p"), fence_of(&rerooted, "p"));
     let mut moved = original.clone();
-    moved.projects[0].path = a("/elsewhere/p").into();
+    moved.projects[0].path = a("/elsewhere/p");
     assert_ne!(fence_of(&original, "p"), fence_of(&moved, "p"));
     assert_eq!(fence_of(&CatalogSnapshot::default(), "p"), None);
 }
