@@ -25,7 +25,8 @@ pub(super) const MINIMUM_VERSION: GitVersion = GitVersion {
 };
 
 /// Environment variables passed through from Peer Spec's own environment; every other variable,
-/// including all ambient `GIT_*` overrides, is dropped so nothing can redirect a command away from
+/// including all ambient `GIT_*` overrides other than the authentication variables in
+/// [`USER_COMMAND_AUTHENTICATION`], is dropped so nothing can redirect a command away from
 /// the verified repository. Names compare case-insensitively, as Windows does. The list keeps what
 /// Git, its transports and credential helpers need for normal resolution (D33): the user's home
 /// and configuration folders, temporary folders, the SSH agent, a desktop session for graphical
@@ -42,7 +43,6 @@ const ENVIRONMENT_ALLOWLIST: &[&str] = &[
     "XDG_RUNTIME_DIR",
     "SSH_AUTH_SOCK",
     "SSH_AGENT_PID",
-    "SSH_ASKPASS",
     "DISPLAY",
     "WAYLAND_DISPLAY",
     "DBUS_SESSION_BUS_ADDRESS",
@@ -78,6 +78,19 @@ const ENVIRONMENT_ALLOWLIST: &[&str] = &[
 /// Environment prefixes passed through: Git Credential Manager's own settings, which are part
 /// of normal credential resolution (D33). Passive inspection still overrides `GCM_INTERACTIVE`.
 const ENVIRONMENT_PREFIX_ALLOWLIST: &[&str] = &["GCM_"];
+
+/// The user's own authentication variables, passed through only for user-started commands so
+/// network operations authenticate as Git normally would (D33). Passive inspection drops them;
+/// it makes no connection.
+const USER_COMMAND_AUTHENTICATION: &[&str] = &[
+    "GIT_SSH_COMMAND",
+    "GIT_SSH",
+    "GIT_SSH_VARIANT",
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
+    "SSH_ASKPASS_REQUIRE",
+    "GIT_HTTP_PROXY_AUTHMETHOD",
+];
 
 /// Transports refused by name during passive inspection in addition to every configured
 /// `protocol.<name>.allow` key, because a per-protocol key outranks `protocol.allow` (P7 #59).
@@ -357,6 +370,8 @@ impl Invocation {
                 name.to_str().is_some_and(|name| {
                     let name = name.to_ascii_uppercase();
                     (ENVIRONMENT_ALLOWLIST.contains(&name.as_str())
+                        || (access == GitAccess::UserCommand
+                            && USER_COMMAND_AUTHENTICATION.contains(&name.as_str()))
                         || ENVIRONMENT_PREFIX_ALLOWLIST
                             .iter()
                             .any(|prefix| name.starts_with(prefix)))
