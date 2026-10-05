@@ -150,12 +150,11 @@ impl Workbench {
 }
 
 fn load(directory: &Path) -> Result<PromptRefinementSettings, WorkbenchError> {
-    let file = match platform::guard_open(
+    let file = match platform::open_guarded(
         OpenOptions::new().read(true),
+        &directory.join(FILE_NAME),
         OpenGuard::NoFollowNonBlocking,
-    )
-    .open(directory.join(FILE_NAME))
-    {
+    ) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(PromptRefinementSettings::default());

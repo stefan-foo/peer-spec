@@ -1,20 +1,42 @@
-//! Process groups, the child's signal mask and exit status.
+//! Process groups behind [`ProcessTree`], the child's signal mask and exit status.
 use std::io;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, ExitStatus};
 
-/// Starts the command in a new process group whose ID is the child's PID, so
-/// [`kill_process_group`] reaches the child and every descendant that stays in the group.
-pub(crate) fn own_process_group(command: &mut Command) -> &mut Command {
-    command.process_group(0)
+/// A spawned child that leads its own process group, so [`Self::kill`] reaches the child and
+/// every descendant that stays in the group.
+///
+/// Ownership: the tree owns the `Child`; callers reap it through [`Self::child_mut`]. Dropping
+/// the tree neither signals nor reaps; owners call [`Self::kill`] and `wait` explicitly.
+pub(crate) struct ProcessTree {
+    child: Child,
 }
 
-/// Kills the process group of a child started with [`own_process_group`]. Does not reap it.
-pub(crate) fn kill_process_group(child: &Child) {
-    // SAFETY: own_process_group made the child's PID its exclusive group ID. A negative PID
-    // targets only that group; no PID supplied by provider output or user text is accepted here.
-    unsafe {
-        libc::kill(-(child.id() as i32), libc::SIGKILL);
+impl ProcessTree {
+    /// Spawns `command` in a new process group whose ID is the child's PID.
+    pub(crate) fn spawn(command: &mut Command) -> io::Result<Self> {
+        Ok(Self {
+            child: command.process_group(0).spawn()?,
+        })
+    }
+
+    /// The direct child.
+    pub(crate) fn child(&self) -> &Child {
+        &self.child
+    }
+
+    /// The direct child, for taking pipes, waiting and reaping.
+    pub(crate) fn child_mut(&mut self) -> &mut Child {
+        &mut self.child
+    }
+
+    /// Kills the whole process group with SIGKILL. Does not reap the child.
+    pub(crate) fn kill(&self) {
+        // SAFETY: spawn made the child's PID its exclusive group ID. A negative PID targets only
+        // that group; no PID supplied by provider output or user text is accepted here.
+        unsafe {
+            libc::kill(-(self.child.id() as i32), libc::SIGKILL);
+        }
     }
 }
 

@@ -44,11 +44,10 @@ fn discovers_both_roots_filters_cached_catalog_and_reopens_exact_source() {
     fixture.write("project/.specs/Retry policy/README.md", source.as_bytes());
     fixture.write("project/specs/Accounts/design.markdown", b"# Accounts\n");
     fixture.write("outside/Secret/README.md", b"# Outside\n");
-    std::os::unix::fs::symlink(
+    symlink(
         fixture.path("outside"),
         fixture.path("project/.specs/linked"),
-    )
-    .unwrap();
+    );
     let app = fixture.app();
     let added = app
         .add_project(text(&fixture.path("project")), "Páyments")
@@ -180,6 +179,7 @@ fn renders_collision_safe_heading_aliases_and_rewrites_authored_fragments_once()
     );
 }
 
+#[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
 #[test]
 fn renders_images_and_document_links_as_scheme_neutral_references() {
     let fixture = Fixture::new();
@@ -299,7 +299,7 @@ fn captures_and_resolves_anchors_only_with_verified_file_identity() {
 fn preserves_identity_across_aliases_replacement_and_explicit_locate() {
     let fixture = Fixture::new();
     fixture.write("project/specs/One/README.md", b"# Original\n");
-    std::os::unix::fs::symlink(fixture.path("project"), fixture.path("alias")).unwrap();
+    symlink(fixture.path("project"), fixture.path("alias"));
     let app = fixture.app();
     let first = app
         .add_project(text(&fixture.path("project")), "Project")
@@ -663,6 +663,7 @@ fn standalone_removal_and_recreation_reconcile_only_registered_paths() {
     );
 }
 
+#[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
 #[test]
 fn specification_folder_names_refresh_until_explicitly_renamed() {
     let fixture = Fixture::new();
@@ -768,4 +769,17 @@ fn standalone_name_follows_verified_locate_and_created_title_remains_manual() {
         refreshed.projects[0].specifications[0].title,
         "Chosen title"
     );
+}
+
+/// Creates a symbolic link at `link` to `target` (a directory link on Windows when the target
+/// is a directory; Windows needs Developer Mode or the symbolic-link privilege).
+fn symlink(target: impl AsRef<std::path::Path>, link: impl AsRef<std::path::Path>) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    if target.as_ref().is_dir() {
+        std::os::windows::fs::symlink_dir(target, link).unwrap();
+    } else {
+        std::os::windows::fs::symlink_file(target, link).unwrap();
+    }
 }

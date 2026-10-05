@@ -233,10 +233,12 @@ fn failed_creation_never_blocks_removal_and_retained_recovery_ignores_tree_visib
         .unwrap();
     let database = fixture.database();
     database.execute_batch("CREATE TRIGGER interrupt_registration BEFORE INSERT ON specifications BEGIN SELECT RAISE(FAIL, 'Injected registration failure'); END;").unwrap();
-    assert!(matches!(
-        app.create_specification(&project.id, "specs", "Created", "Created", &preview.plan_id),
-        Err(WorkbenchError::Storage(_))
-    ));
+    let created =
+        app.create_specification(&project.id, "specs", "Created", "Created", &preview.plan_id);
+    assert!(
+        matches!(created, Err(WorkbenchError::Storage(_))),
+        "{created:?}"
+    );
     // The published folder could not be registered: the creation is failed, offered for
     // discard, and does not block the project (REQ-049.3, SCN-160).
     assert_eq!(
@@ -332,7 +334,9 @@ fn filesystem_update_and_posted_activity_are_independent_and_durable() {
     let source = fixture.root.join("project/specs/Original/README.md");
     let stamp = std::time::SystemTime::now() + std::time::Duration::from_secs(600);
     let set_modified = |path: &std::path::Path, time| {
-        std::fs::File::open(path)
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
             .unwrap()
             .set_times(std::fs::FileTimes::new().set_modified(time))
             .unwrap();

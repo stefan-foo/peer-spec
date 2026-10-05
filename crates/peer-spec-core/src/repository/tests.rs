@@ -118,6 +118,7 @@ impl Fixture {
     }
 }
 
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn repository_managed_worktrees_allocate_unique_folders_and_survive_restart() {
     let mut f = Fixture::new();
@@ -186,6 +187,7 @@ fn repository_managed_worktrees_allocate_unique_folders_and_survive_restart() {
     assert!(f.base.join("state/workbench.sqlite").exists());
 }
 
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn repository_managed_worktrees_refuse_redirected_or_unavailable_storage() {
     let f = Fixture::new();
@@ -224,6 +226,7 @@ fn repository_managed_worktrees_refuse_redirected_or_unavailable_storage() {
     assert_eq!(f.snapshot().worktrees.len(), 1);
 }
 
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn deletion_removes_only_linked_files_and_retains_branch_and_catalog_identity() {
     let mut f = Fixture::new();
@@ -279,6 +282,7 @@ fn deletion_removes_only_linked_files_and_retains_branch_and_catalog_identity() 
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn deletion_rechecks_changes_and_refuses_untracked_ignored_and_locked_worktrees() {
     let f = Fixture::new();
@@ -308,6 +312,7 @@ fn deletion_rechecks_changes_and_refuses_untracked_ignored_and_locked_worktrees(
     f.delete(&preview).unwrap();
 }
 
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn deletion_refuses_main_current_foreign_and_changed_confirmation() {
     let f = Fixture::new();
@@ -367,6 +372,7 @@ fn deletion_refuses_main_current_foreign_and_changed_confirmation() {
     f.delete(&fresh).unwrap();
 }
 
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn deletion_preserves_unreferenced_detached_commits_and_application_state() {
     let f = Fixture::new();
@@ -397,6 +403,7 @@ fn deletion_preserves_unreferenced_detached_commits_and_application_state() {
     assert!(!git(&f.repo, &["rev-parse", "saved-detached-work"]).is_empty());
 }
 
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn deletion_refuses_pending_creation_in_an_affected_project() {
     let f = Fixture::new();
@@ -454,6 +461,7 @@ fn git(root: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim_end().into()
 }
 
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn repository_worktrees_keep_distinct_specs_and_history_and_reopen_without_duplicates() {
     let mut f = Fixture::new();
@@ -531,6 +539,7 @@ fn repository_worktrees_keep_distinct_specs_and_history_and_reopen_without_dupli
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn repository_switch_reconciles_inventory_and_invalidates_previews() {
     let f = Fixture::new();
@@ -574,6 +583,7 @@ fn repository_switch_reconciles_inventory_and_invalidates_previews() {
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn repository_dirty_refusal_and_stale_revision_preserve_source() {
     let f = Fixture::new();
@@ -614,6 +624,7 @@ fn repository_dirty_refusal_and_stale_revision_preserve_source() {
     assert_eq!(f.snapshot().branch.as_deref(), Some("feature/review"));
 }
 
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn repository_checked_out_branch_refuses_reuse_and_explicit_detached_copy_works() {
     let f = Fixture::new();
@@ -650,6 +661,7 @@ fn repository_checked_out_branch_refuses_reuse_and_explicit_detached_copy_works(
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn repository_creation_rejects_existing_nested_paths_and_invalid_refs() {
     let f = Fixture::new();
@@ -689,6 +701,7 @@ fn repository_creation_rejects_existing_nested_paths_and_invalid_refs() {
     assert_eq!(f.snapshot().worktrees.len(), 1);
 }
 
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn repository_subdirectory_projects_copy_configured_discovery_roots_only() {
     let f = Fixture::new();
@@ -735,6 +748,7 @@ fn repository_subdirectory_projects_copy_configured_discovery_roots_only() {
     );
 }
 
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn repository_non_git_and_unborn_head_remain_explicit() {
     let f = Fixture::new();
@@ -761,6 +775,7 @@ fn repository_non_git_and_unborn_head_remain_explicit() {
     assert!(unborn.branches.is_empty());
 }
 
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn repository_branch_preview_and_selected_specs_survive_restart_and_merge() {
     let mut f = Fixture::new();
@@ -847,6 +862,7 @@ fn repository_branch_preview_and_selected_specs_survive_restart_and_merge() {
     assert!(f.app().project_specification_selections().is_err());
 }
 
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn repository_moving_branch_preview_rejects_creation_before_files_are_written() {
     let f = Fixture::new();
@@ -882,6 +898,7 @@ fn repository_moving_branch_preview_rejects_creation_before_files_are_written() 
     assert_eq!(f.snapshot().worktrees.len(), 1);
 }
 
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn repository_fetch_and_remote_tracking_checkout_do_not_change_the_original_feature() {
     let f = Fixture::new();
@@ -928,6 +945,7 @@ fn repository_fetch_and_remote_tracking_checkout_do_not_change_the_original_feat
     assert_eq!(f.snapshot().branch.as_deref(), Some("main"));
 }
 
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn repository_pending_creation_blocks_checkout_and_cancelled_commands_do_not_create_worktrees() {
     let f = Fixture::new();
@@ -978,6 +996,7 @@ fn repository_pending_creation_blocks_checkout_and_cancelled_commands_do_not_cre
     assert!(!path.exists());
 }
 
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn checkout_reservation_refuses_agent_admission_and_is_released_after_git_fails() {
     let f = Fixture::new();
@@ -1076,6 +1095,7 @@ fn checkout_reservation_refuses_agent_admission_and_is_released_after_git_fails(
 
 /// SCN-216: a fetch whose remote cannot be reached is a network failure, not a conflict or
 /// recovery. The remote is a local port that was just released, so nothing listens on it.
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn fetch_from_an_unreachable_remote_is_a_network_failure() {
     let f = Fixture::new();
@@ -1179,6 +1199,7 @@ fn git_diagnostics_are_classified_without_guessing() {
 
 /// A branch switch cancels scans of every project under its checkout root (component-wise)
 /// and leaves scans elsewhere running.
+#[cfg_attr(not(unix), ignore = "needs Git on Windows (T1.19)")]
 #[test]
 fn switch_cancels_scans_under_its_checkout_root() {
     let f = Fixture::new();

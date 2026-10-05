@@ -92,15 +92,15 @@ fn commentary_and_async_messages_do_not_become_the_refined_draft() {
     assert!(turn.result().is_err());
 }
 
+#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
 #[test]
 fn stalled_refinement_is_cancellable_and_timeout_is_bounded() {
-    use std::os::unix::fs::PermissionsExt;
     let root =
         std::env::temp_dir().join(format!("peer-refinement-provider-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
     let executable = root.join("provider");
     std::fs::write(&executable, "#!/bin/sh\nread -r request\nprintf '%s\\n' '{\"id\":1,\"result\":{}}'\nread -r initialized\nread -r request\nsleep 60\n").unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    crate::platform::fixtures::make_executable(&executable);
     for cancel in [false, true] {
         let signal = Cancellation::new();
         let mut transport =

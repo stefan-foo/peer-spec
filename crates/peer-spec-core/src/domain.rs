@@ -399,8 +399,13 @@ impl std::fmt::Display for WorkbenchError {
 impl std::error::Error for WorkbenchError {}
 
 impl From<std::io::Error> for WorkbenchError {
+    /// A primitive the platform cannot provide on this OS is `Unavailable` with its reason;
+    /// every other I/O failure stays `Io`.
     fn from(e: std::io::Error) -> Self {
-        Self::Io(e.to_string())
+        match crate::platform::unavailable_reason(&e) {
+            Some(reason) => Self::Unavailable(reason.into()),
+            None => Self::Io(e.to_string()),
+        }
     }
 }
 impl From<rusqlite::Error> for WorkbenchError {
