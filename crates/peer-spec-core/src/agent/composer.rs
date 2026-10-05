@@ -44,6 +44,7 @@ use std::path::Path;
 /// What the editing composer mode does with a submission: it starts an agent turn, or hands the
 /// draft to the specification's worker ("Submit work").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum EditingAction {
     Agent,
     SubmitWork,
@@ -52,6 +53,7 @@ pub enum EditingAction {
 /// The model and reasoning effort the composer's next submission would use: the discussion's saved
 /// choice, else (for a Single worker submission) the worker override, else the Settings defaults.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ComposerSelection {
     pub model: ModelRef,
     pub reasoning_effort: String,
@@ -60,6 +62,7 @@ pub struct ComposerSelection {
 /// Why the composer cannot send now. Interfaces map each reason to text and, where it applies, to
 /// the action that resolves it; none is a transient interface state.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SendUnavailableReason {
     /// No provider settings were saved: configure Codex in Settings.
     ProviderNotConfigured,
@@ -81,6 +84,7 @@ pub enum SendUnavailableReason {
 
 /// The composer of one discussion: its next submission and whether it can be sent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ComposerState {
     /// The persisted composer mode, which the question below assumes.
     pub mode: DiscussionComposerMode,

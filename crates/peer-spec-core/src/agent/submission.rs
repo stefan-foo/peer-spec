@@ -49,6 +49,7 @@ END;";
 
 /// What a submission does after posting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SubmitMode {
     /// Post the message only.
     Post,
@@ -67,6 +68,7 @@ pub enum SubmitMode {
 /// interface says none (see `crate::wire`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SubmitRequest {
     pub draft_id: String,
     pub draft_revision: i64,
@@ -75,17 +77,21 @@ pub struct SubmitRequest {
     pub mode: SubmitMode,
     /// The run to steer; required for `Steer`, refused otherwise.
     #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub target_run: Option<String>,
     /// The provider choice of a started or queued turn; refused for `Post`.
     #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<AgentChoice>))]
     pub choice: Option<AgentChoice>,
     /// The proposal an `Agent` submission refines; refused for other modes.
     #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub refinement_id: Option<String>,
 }
 
 /// Why a submission started a turn other than the one it asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum TurnStartReason {
     /// The steering target had ended and the request allowed a new turn.
     SteeringTargetEnded,
@@ -95,6 +101,7 @@ pub enum TurnStartReason {
 /// submission identity, except `Steered::run_id`, which is the steered run (the steering request
 /// is identified by the submission identity).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SubmitAction {
     None,
     TurnStarted {
@@ -122,6 +129,7 @@ pub enum SubmitAction {
 
 /// The durable outcome of one submission, returned again for an identical retry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SubmitReceipt {
     pub submission_id: String,
     pub draft_id: String,

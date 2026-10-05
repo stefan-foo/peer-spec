@@ -1,0 +1,157 @@
+import type {
+  ComposerState,
+  DiscussionComposerMode,
+  EditingMode,
+  SendUnavailableReason,
+} from "../../generated/bindings";
+import type { ComposerSnapshot } from "./composerSession";
+
+/**
+ * What the composer tells the person about sending (`conversations-review.md` §6, §10). Whether a
+ * send is possible, and why not, is the core's answer (`composer_state`); this file only words the
+ * core's typed reasons, names the modes and decides when the interface-local states (a post in
+ * flight, an empty draft) hold Send back.
+ */
+
+/** The modes of the next message, as the pop-up lists them. */
+export const composerModes: ReadonlyArray<{ value: DiscussionComposerMode; label: string; help: string }> = [
+  { value: "comment", label: "Comment", help: "Save a note without starting Codex" },
+  { value: "ask", label: "Ask", help: "Post your message and ask Codex to discuss it" },
+  { value: "agent", label: "Agent", help: "Post your message and ask Codex to propose changes for review" },
+];
+
+/** What the mode is called: Agent hands the draft to the specification's worker in a Single worker specification. */
+export function modeLabel(mode: DiscussionComposerMode, state: ComposerState | null): string {
+  if (mode === "agent" && state?.editing_action === "SubmitWork") return "Submit work";
+  return composerModes.find((entry) => entry.value === mode)?.label ?? mode;
+}
+
+/**
+ * What the empty input suggests for the mode (an improvement over the native composer, which has
+ * none): what the next message will do, in the words of the mode.
+ */
+export function placeholderFor(mode: DiscussionComposerMode, state: ComposerState | null): string {
+  switch (mode) {
+    case "comment":
+      return "Add a comment";
+    case "ask":
+      return "Ask Codex about this";
+    case "agent":
+      return state?.editing_action === "SubmitWork"
+        ? "Describe the work to hand over"
+        : "Describe the change you want";
+  }
+}
+
+/** The editing mode's name, as the native app calls it. */
+export function editingModeLabel(mode: EditingMode): string {
+  switch (mode) {
+    case "ParallelSessions":
+      return "Parallel sessions";
+    case "SequentialSessions":
+      return "Sequential sessions";
+    case "SingleWorker":
+      return "Single worker";
+  }
+}
+
+/**
+ * Sentence-case text for the core's typed reason. Each reason is the admission's own refusal in
+ * advance and names what resolves it.
+ */
+export function sendUnavailableMessage(reason: SendUnavailableReason): string {
+  if (reason === "ProviderNotConfigured") {
+    return "Codex is not set up. Configure it in Settings before sending.";
+  }
+  if (reason === "ModelMissing") return "Choose a model before sending.";
+  if ("ProviderUnavailable" in reason) return `Codex is unavailable: ${reason.ProviderUnavailable.detail}`;
+  if ("ModelNotAdvertised" in reason) {
+    return "This chat's saved model is unavailable. Choose another model or refresh models.";
+  }
+  if ("EffortUnsupported" in reason) return "Choose a supported reasoning effort for this model.";
+  return `Switching to ${editingModeLabel(reason.ModeChangePending.selected_mode)}. Finish or resolve existing requests in Activity before sending edits. Ask remains available.`;
+}
+
+/** Whether Send is available, the notice that explains why not, and Send's tooltip. */
+export interface SendAdvice {
+  canSend: boolean;
+  /** A required decision shown beside a draft; `null` when nothing holds the send back or the draft is empty. */
+  notice: string | null;
+  help: string;
+}
+
+/** The interface's own states that hold a send back. */
+export interface AdviceContext {
+  snapshot: ComposerSnapshot;
+  /** A model discovery is running; its result changes what the core advises. */
+  discoveringModels: boolean;
+}
+
+/** Whether the next message steers the discussion's turn in progress instead of starting or queuing another. */
+export function steersTurn(snapshot: ComposerSnapshot): boolean {
+  const { mode, state, activeRunId } = snapshot;
+  return (
+    mode !== "comment" &&
+    activeRunId !== null &&
+    state !== null &&
+    !state.next_submission_queued &&
+    !(mode === "agent" && state.editing_action === "SubmitWork")
+  );
+}
+
+function isModeChangePending(reason: SendUnavailableReason | null): boolean {
+  return reason !== null && typeof reason === "object" && "ModeChangePending" in reason;
+}
+
+function helpFor(snapshot: ComposerSnapshot, reason: string | null): string {
+  const { mode, state } = snapshot;
+  if (reason !== null) return reason;
+  const base = composerModes.find((entry) => entry.value === mode)?.help ?? "";
+  if (mode === "agent" && state !== null && isModeChangePending(state.send_unavailable)) {
+    return "New edits are paused until existing work finishes or is resolved. Ask remains available.";
+  }
+  if (mode === "agent" && state?.next_submission_queued === true) {
+    if (state.waiting_job_id !== null) return "Update this queued chat without changing its position";
+    return state.editing_action === "SubmitWork"
+      ? "Queue this chat for the specification's worker"
+      : "Queue this chat for editing";
+  }
+  if (mode !== "comment" && steersTurn(snapshot)) {
+    return "Post and steer the current Codex turn; its discussion or proposal mode stays unchanged";
+  }
+  return base;
+}
+
+/** The advice for the composer as it is shown now. */
+export function sendAdvice({ snapshot, discoveringModels }: AdviceContext): SendAdvice {
+  const { mode, state, stateFailure, activeRunId, posting, submissionPending, loaded, draft } = snapshot;
+  const hasText = snapshot.projection.text.trim() !== "";
+  const unposted = draft.conversation_id === null;
+  const none = (help: string): SendAdvice => ({ canSend: false, notice: null, help });
+  if (!loaded || posting) return none(helpFor(snapshot, null));
+  if (!hasText) return none(helpFor(snapshot, null));
+  if (submissionPending || mode === "comment") {
+    return { canSend: true, notice: null, help: helpFor(snapshot, null) };
+  }
+  // Whether a message steers the running turn or is queued behind it is the core's answer for the
+  // choices shown; until it is read again after a choice, sending could steer what it should queue.
+  if (activeRunId !== null && state === null) {
+    return { canSend: false, notice: stateFailure, help: helpFor(snapshot, stateFailure) };
+  }
+  if (steersTurn(snapshot)) return { canSend: true, notice: null, help: helpFor(snapshot, null) };
+  if (discoveringModels) {
+    const notice = "Loading available Codex models…";
+    return { canSend: false, notice, help: notice };
+  }
+  if (state === null) {
+    // A posted discussion waits for the answer; an unposted one may send, because its first post
+    // is also the admission, which refuses what the core would have advised against.
+    return {
+      canSend: unposted && stateFailure === null,
+      notice: stateFailure,
+      help: helpFor(snapshot, stateFailure),
+    };
+  }
+  const notice = state.send_unavailable === null ? null : sendUnavailableMessage(state.send_unavailable);
+  return { canSend: notice === null, notice, help: helpFor(snapshot, notice) };
+}

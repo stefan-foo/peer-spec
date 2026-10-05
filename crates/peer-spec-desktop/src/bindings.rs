@@ -11,11 +11,15 @@
 //! `desktop/src/ipc/` are written by hand, because tauri-specta, which would generate them, has no
 //! release for Tauri 3.
 
+use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
+use peer_spec_core::agent::{
+    AgentConfiguration, AgentSetup, ComposerState, SubmitReceipt, SubmitRequest,
+};
 use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason};
 use peer_spec_core::conversations::{
-    Conversation, ConversationSnapshot, DiscussionCursor, DiscussionDeletionPreview,
-    DiscussionFilter, DiscussionPage, DiscussionScope, DiscussionSort, Message, MessagePage,
-    ResolutionTarget,
+    ComposerPreferences, Conversation, ConversationSnapshot, DiscussionCursor,
+    DiscussionDeletionPreview, DiscussionFilter, DiscussionPage, DiscussionScope, DiscussionSort,
+    Draft, Message, MessagePage, ResolutionTarget,
 };
 use peer_spec_core::discussions::DiscussionAnchor;
 use peer_spec_core::preferences::PresentationPreferences;
@@ -24,6 +28,7 @@ use peer_spec_core::renderer_protocol::FrameMessage;
 use peer_spec_core::repository::{
     ProjectSpecificationSelection, RepositoryBranchPreview, RepositorySnapshot,
 };
+use peer_spec_core::skill_mentions::LocatedSkillMention;
 use peer_spec_core::storage_maintenance::{
     StorageCategory, StorageCleanupResult, StorageUsage, StorageUsageRow,
 };
@@ -92,6 +97,16 @@ fn types() -> Types {
         .register::<UnattachedReason>()
         .register::<RenderedSelection>()
         .register::<DocumentSelection>()
+        .register::<Draft>()
+        .register::<ComposerPreferences>()
+        .register::<ComposerState>()
+        .register::<SubmitRequest>()
+        .register::<SubmitReceipt>()
+        .register::<AgentConfiguration>()
+        .register::<AgentSetup>()
+        .register::<AgentSkill>()
+        .register::<SkillCatalog>()
+        .register::<LocatedSkillMention>()
 }
 
 /// The generated `bindings.ts`.

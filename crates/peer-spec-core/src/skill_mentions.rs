@@ -120,6 +120,7 @@ pub fn decode(body: &str) -> Result<Vec<SkillMention>, WorkbenchError> {
 /// so the interface never converts between them. Both cover the complete Markdown link.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct LocatedSkillMention {
     pub name: String,
     pub path: String,

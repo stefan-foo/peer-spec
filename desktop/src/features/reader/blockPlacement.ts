@@ -177,6 +177,11 @@ export interface BlockCardHost {
   reveal: (height: number) => void;
   /** Gives keyboard focus back to the block's marker in the document. */
   focusMarker: () => void;
+  /**
+   * Starts a discussion on the focused block, as the block's own control does: the renderer
+   * answers with the block's selection, which arrives like any other start from that control.
+   */
+  startOnFocusedBlock: () => void;
 }
 
 /** Provided by the content surface around the card it was given. */

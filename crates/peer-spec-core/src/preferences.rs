@@ -23,6 +23,7 @@ pub(crate) fn agent_edit_preferences(
 /// Model and effort used for initial defaults or an explicit discussion selection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct InlineChatDefaults {
     pub model: ModelRef,
     pub reasoning_effort: String,

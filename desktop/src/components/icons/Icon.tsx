@@ -57,6 +57,8 @@ const glyphs = {
   zoomIn: "MagnifyingGlassPlus", // plus.magnifyingglass
   outline: "TextIndent", // list.bullet.indent
   pin: "PushPin", // pin, pin.fill
+  send: "ArrowUp", // arrow.up
+  model: "Cpu", // cpu
   // Settings
   settings: "Gear", // gearshape
   appearance: "Palette", // paintpalette
