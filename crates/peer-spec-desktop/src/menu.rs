@@ -1,6 +1,6 @@
 //! The application menu and its keymap (T2.7, D36): one set of accelerators written with
 //! `CmdOrCtrl`, so the shortcut is Cmd on macOS and Ctrl on Windows and Linux. Menu items only
-//! name an action; the main window's interface performs it (`desktop/src/app/appCommands.ts`), the
+//! name an action; the focused application window's interface performs it (`desktop/src/app/appCommands.ts`), the
 //! same code a click in the interface runs, so the menu cannot diverge from the toolbar and
 //! sidebar. Quit is the one action the host performs itself.
 //!
@@ -10,9 +10,9 @@
 //! the same place.
 
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Emitter, Runtime};
+use tauri::{AppHandle, Emitter, Manager as _, Runtime};
 
-use crate::app_windows::MAIN;
+use crate::app_windows::{MAIN, is_application_window};
 
 /// The event the interface listens to: its payload is the id of a menu action.
 pub(crate) const APP_COMMAND_EVENT: &str = "app-command";
@@ -204,7 +204,10 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     Menu::with_items(app, &[&file, &view])
 }
 
-/// Forwards a chosen menu action to the main window's interface; quits for Quit.
+/// Forwards a chosen menu action to the interface of the focused application window (the main
+/// window when none is focused, for example while the menu has the focus); quits for Quit. A
+/// detached discussion window acts on its own discussion, so Find and Zoom must not reach the
+/// main window's reader.
 pub(crate) fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     let id = event.id().as_ref();
     #[cfg(not(target_os = "macos"))]
@@ -212,7 +215,14 @@ pub(crate) fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
         app.exit(0);
         return;
     }
-    if let Err(error) = app.emit_to(MAIN, APP_COMMAND_EVENT, id) {
+    let target = app
+        .webview_windows()
+        .into_iter()
+        .find(|(label, window)| {
+            is_application_window(label) && window.is_focused().unwrap_or(false)
+        })
+        .map_or_else(|| MAIN.to_owned(), |(label, _)| label);
+    if let Err(error) = app.emit_to(target, APP_COMMAND_EVENT, id) {
         eprintln!("Peer Spec could not deliver the menu action {id}: {error}");
     }
 }

@@ -37,6 +37,19 @@ describe("EntityCache", () => {
     expect(others).toBe(0);
   });
 
+  it("tells a view that reads its own snapshot and holds no entry when its discussion changed", () => {
+    const cache = new EntityCache();
+    let transcript = 0;
+    let other = 0;
+    cache.subscribe(entityKeys.conversation("c1"), () => (transcript += 1));
+    cache.subscribe(entityKeys.conversation("c2"), () => (other += 1));
+
+    cache.apply([notice({ ConversationChanged: { conversation_id: "c1", version: 7 } })]);
+
+    expect(transcript).toBe(1);
+    expect(other).toBe(0);
+  });
+
   it("ignores a notice for a version the snapshot already includes", () => {
     const cache = new EntityCache();
     cache.store(entityKeys.catalog, "v5", 5, cache.requestToken());
