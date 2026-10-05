@@ -8,21 +8,21 @@
 //! one [`StopCheckpoint`].
 //!
 //! Callers keep their differences: a turn then resumes or starts a persistent thread under
-//! continuity (`runner::open_thread`); a refinement starts an ephemeral thread without continuity.
+//! continuity (`thread::open_thread`); a refinement starts an ephemeral thread without continuity.
 //! Dependency direction: this module uses `policy`, `provider_cache` and `transport`; it knows
 //! nothing about runs, captures or storage.
 use super::{
-    AgentConfiguration, policy,
+    policy,
     provider_cache::{ProtocolContract, ProviderCache},
-    stop::StopCheckpoint,
     transport::Transport,
 };
 use crate::WorkbenchError;
+use crate::agent::{AgentConfiguration, choice, stop::StopCheckpoint};
 use serde_json::Value;
 use std::path::Path;
 
 /// Where and how a session runs.
-pub(super) struct SessionTarget<'a> {
+pub(in crate::agent) struct SessionTarget<'a> {
     pub configuration: &'a AgentConfiguration,
     /// The provider's working directory (the specification folder inside its repository).
     pub working_directory: &'a Path,
@@ -36,7 +36,7 @@ pub(super) struct SessionTarget<'a> {
 
 /// A provider process that passed every setup check, ready for `thread/start` or
 /// `thread/resume`.
-pub(super) struct OpenedSession {
+pub(in crate::agent) struct OpenedSession {
     pub transport: Transport,
     /// The exact `-c` overrides the process was started with (continuity records them).
     pub overrides: Vec<(String, String)>,
@@ -46,7 +46,7 @@ pub(super) struct OpenedSession {
 
 /// Runs the setup sequence of the module documentation. Fails without starting a thread when a
 /// check fails or `stop` observes a stop.
-pub(super) fn open(
+pub(in crate::agent) fn open(
     cache: &ProviderCache,
     target: &SessionTarget<'_>,
     stop: &StopCheckpoint,
@@ -61,7 +61,7 @@ pub(super) fn open(
         stop,
     )?;
     stop.check()?;
-    policy::validate_selection(configuration, &models)?;
+    choice::validate_selection(configuration, &models)?;
     cache.protocol(configuration, target.contract, target.scratch, stop)?;
     stop.check()?;
     cache.runtime(configuration, target.scratch, stop)?;

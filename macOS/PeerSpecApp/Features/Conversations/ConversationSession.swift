@@ -71,7 +71,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     @Published private(set) var automaticallyApplyEdits: Bool? { didSet { scheduleSave() } }
     private var savedComposerPreferences: ComposerPreferences
 
-    var modelID: String { currentModelSelection.model }
+    var modelID: String { currentModelSelection.model.modelId }
     var reasoningEffort: String { currentModelSelection.reasoningEffort }
     var selectedModel: AgentModel? { agentSettings.setup?.models.first { $0.id == modelID } }
     var supportedEfforts: [String] { selectedModel?.reasoningEfforts ?? [] }
@@ -80,7 +80,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     /// dispatches a turn; `composerState` reports it.
     private var currentModelSelection: InlineChatDefaults {
         InlineChatDefaults(
-            model: modelSelection?.model ?? agentSettings.modelID,
+            model: modelSelection?.model ?? .codex(agentSettings.modelID),
             reasoningEffort: modelSelection?.reasoningEffort ?? agentSettings.reasoningEffort
         )
     }
@@ -102,13 +102,13 @@ final class ConversationSession: ObservableObject, Identifiable {
 
     func selectModel(_ id: String) {
         guard !isClosing, let model = agentSettings.setup?.models.first(where: { $0.id == id }) else { return }
-        modelSelection = InlineChatDefaults(model: id, reasoningEffort:
+        modelSelection = InlineChatDefaults(model: .codex(id), reasoningEffort:
             model.reasoningEfforts.contains(reasoningEffort) ? reasoningEffort : model.defaultReasoningEffort)
     }
 
     func selectReasoningEffort(_ effort: String) {
         guard !isClosing, supportedEfforts.contains(effort) else { return }
-        modelSelection = InlineChatDefaults(model: modelID, reasoningEffort: effort)
+        modelSelection = InlineChatDefaults(model: .codex(modelID), reasoningEffort: effort)
     }
     @Published var editingMessage: Message?
     @Published var correctionText = ""

@@ -1358,7 +1358,7 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
         mode: DiscussionComposerMode::Agent,
         automatically_apply_edits: Some(true),
         model: Some(InlineChatDefaults {
-            model: "retained-model".into(),
+            model: peer_spec_core::agent::ModelRef::codex("retained-model"),
             reasoning_effort: "high".into(),
         }),
     };
@@ -1441,7 +1441,7 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
     );
     let invalid = ComposerPreferences {
         model: Some(InlineChatDefaults {
-            model: " ".into(),
+            model: peer_spec_core::agent::ModelRef::codex(" "),
             reasoning_effort: "high".into(),
         }),
         ..changed.clone()

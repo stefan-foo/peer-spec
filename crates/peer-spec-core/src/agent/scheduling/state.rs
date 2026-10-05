@@ -408,6 +408,7 @@ pub(super) fn activity(
         |r| r.get(0),
     )?;
     let (options, uses_app_default) = options(&state.store, Some(id))?;
+    let compact_context = worker_provider(&state.store, &options)?.map(|p| p.compact_context());
     let effective_mode: EditingMode = decoded(effective.clone())?;
     let blocker = super::presentation::annotate(
         &state.store.connection,
@@ -431,6 +432,21 @@ pub(super) fn activity(
         blocker,
         context_events,
         next_context_action,
+        compact_context,
+    })
+}
+
+/// The provider a Single worker of these options runs: the worker override's, else the Settings
+/// default model's. `None` while no provider is configured.
+pub(super) fn worker_provider(
+    store: &Store,
+    options: &EditingOptions,
+) -> Result<Option<super::super::ProviderKind>, WorkbenchError> {
+    Ok(match &options.worker_model {
+        Some(model) => Some(model.provider),
+        None => {
+            persistence::configuration(store)?.map(|configuration| configuration.model.provider)
+        }
     })
 }
 pub(super) fn source_receipt(

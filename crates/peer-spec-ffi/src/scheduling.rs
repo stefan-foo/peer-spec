@@ -114,7 +114,7 @@ pub struct EditingOptions {
     pub default_mode: EditingMode,
     pub conflict_policy: ConflictPolicy,
     pub fresh_context: bool,
-    pub worker_model: Option<String>,
+    pub worker_model: Option<crate::agent::ModelRef>,
     pub worker_reasoning: Option<String>,
     pub idle_context_minutes: Option<u32>,
 }
@@ -124,7 +124,7 @@ impl From<EditingOptions> for core::EditingOptions {
             default_mode: v.default_mode.into(),
             conflict_policy: v.conflict_policy.into(),
             fresh_context: v.fresh_context,
-            worker_model: v.worker_model,
+            worker_model: v.worker_model.map(Into::into),
             worker_reasoning: v.worker_reasoning,
             idle_context_minutes: v.idle_context_minutes,
         }
@@ -136,7 +136,7 @@ impl From<core::EditingOptions> for EditingOptions {
             default_mode: v.default_mode.into(),
             conflict_policy: v.conflict_policy.into(),
             fresh_context: v.fresh_context,
-            worker_model: v.worker_model,
+            worker_model: v.worker_model.map(Into::into),
             worker_reasoning: v.worker_reasoning,
             idle_context_minutes: v.idle_context_minutes,
         }
@@ -242,6 +242,9 @@ pub struct EditingActivity {
     pub blocker: Option<QueueBlocker>,
     pub context_events: Vec<String>,
     pub next_context_action: Option<String>,
+    /// Whether the worker's provider can compact its context; absent while no provider is
+    /// configured. Fresh context is always available.
+    pub compact_context: Option<crate::agent::Capability>,
 }
 impl From<core::EditingActivity> for EditingActivity {
     fn from(v: core::EditingActivity) -> Self {
@@ -260,6 +263,7 @@ impl From<core::EditingActivity> for EditingActivity {
             blocker: v.blocker.map(Into::into),
             context_events: v.context_events,
             next_context_action: v.next_context_action,
+            compact_context: v.compact_context.map(Into::into),
         }
     }
 }

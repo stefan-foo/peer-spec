@@ -267,7 +267,8 @@ fn upgrade(connection: &Connection) -> Result<(), WorkbenchError> {
 
 /// Schema 11 → 12 (SPEC-008 D18). Project trust (D39): existing projects are trusted, so their
 /// work continues unchanged; the column default is the refusing state and every write names the
-/// trust explicitly. The policy version of agent contexts (D20) comes from the agent module.
+/// trust explicitly. The policy version and provider of agent contexts (D20, D22) and stored
+/// models as provider-carrying `ModelRef` values (D22) come from the agent module.
 ///
 /// The Windows journal step kinds of SPEC-008 T1.10 and their optional `original_name` need no
 /// DDL (`operation_steps.kind` is unconstrained text and `observed` is JSON); this version is

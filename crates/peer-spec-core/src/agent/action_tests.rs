@@ -13,7 +13,7 @@ pub(crate) fn configure(fixture: &ProposalFixture) {
                 executable_path: crate::test_support::absolute(
                     "/missing/peer-spec-action-test-codex",
                 ),
-                model: "fixture".into(),
+                model: crate::agent::ModelRef::codex("fixture"),
                 reasoning_effort: "high".into(),
                 mcp_servers_enabled: true,
                 plugins_enabled: true,

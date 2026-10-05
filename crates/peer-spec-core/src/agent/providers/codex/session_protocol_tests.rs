@@ -1,5 +1,6 @@
 //! Exercise real JSONL routing with deterministic child processes, including ordering races.
 use super::*;
+use crate::agent::runner::{finish, persist};
 use crate::review::test_support::ProposalFixture;
 use std::time::{Duration, Instant};
 
@@ -32,7 +33,7 @@ fn streamed_answer_case(stop: bool) {
     let mut run = app.agent_run(&fixture.run_id).unwrap();
     let config = AgentConfiguration {
         executable_path: "/fixture".into(),
-        model: "fixture".into(),
+        model: crate::agent::ModelRef::codex("fixture"),
         reasoning_effort: "high".into(),
         mcp_servers_enabled: true,
         plugins_enabled: true,
@@ -207,7 +208,7 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
     let mut run = app.agent_run(&fixture.run_id).unwrap();
     let config = AgentConfiguration {
         executable_path: "/fixture".into(),
-        model: "fixture".into(),
+        model: crate::agent::ModelRef::codex("fixture"),
         reasoning_effort: "high".into(),
         mcp_servers_enabled: true,
         plugins_enabled: true,

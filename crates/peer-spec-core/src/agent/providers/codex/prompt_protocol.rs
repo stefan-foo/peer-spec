@@ -1,7 +1,6 @@
 //! Checks the installed provider's context contract before submitting model-visible input.
-use super::stop::StopCheckpoint;
-use super::transport::unavailable;
 use crate::WorkbenchError;
+use crate::agent::{stop::StopCheckpoint, unavailable};
 use crate::platform;
 use serde_json::Value;
 use std::io::Read;
@@ -11,7 +10,7 @@ use std::time::{Duration, Instant};
 
 /// Schema generation is local and does not start a model. Older servers may silently ignore
 /// unknown JSON fields, so a turn acknowledgement alone cannot prove context delivery support.
-pub(super) fn verify(
+pub(in crate::agent) fn verify(
     executable: &Path,
     scratch: &Path,
     stop: &StopCheckpoint,
@@ -20,7 +19,7 @@ pub(super) fn verify(
 }
 
 /// Checks both explicit activation routes before a selected skill reaches Codex.
-pub(super) fn verify_skills(
+pub(in crate::agent) fn verify_skills(
     executable: &Path,
     scratch: &Path,
     stop: &StopCheckpoint,
@@ -165,7 +164,7 @@ fn validate(schema: &Value) -> Result<(), WorkbenchError> {
 }
 
 /// Verifies compaction before a captured explicit context-maintenance request starts.
-pub(super) fn verify_compaction(
+pub(in crate::agent) fn verify_compaction(
     executable: &Path,
     scratch: &Path,
     stop: &StopCheckpoint,
@@ -210,7 +209,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("peer-protocol-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
         verify_skills(
-            &super::super::policy::default_executable(),
+            &crate::agent::policy::default_executable(),
             &root,
             &(&crate::Cancellation::new()).into(),
         )

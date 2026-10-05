@@ -13,13 +13,11 @@
 //! Steering is claimed when a `Command::Steering` wake-up arrives, after `turn/start` is
 //! acknowledged, and at a fallback re-check once per [`STEERING_RECHECK`] (a read-pool query, for
 //! wake-ups lost to a full command channel); there is no database poll per iteration.
-use super::{Command, persist};
-use crate::agent::{
-    capture::Capture,
-    stop::StopCheckpoint,
-    transport::{Frame, LATE_FRAME_BOUND, Transport, unavailable},
-    *,
-};
+use super::output_items::OutputStream;
+use super::skill_steering;
+use super::transport::{self, Frame, LATE_FRAME_BOUND, Transport};
+use crate::agent::runner::{Command, persist};
+use crate::agent::{capture::Capture, stop::StopCheckpoint, unavailable, *};
 use crate::{CoreState, WorkbenchError};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -37,7 +35,7 @@ const STEERING_RECHECK: Duration = Duration::from_secs(1);
 ///
 /// On failure the run's preview is brought up to date (not persisted), so the caller's terminal
 /// snapshot retains the latest provisional text.
-pub(super) fn drive_turn(
+pub(in crate::agent) fn drive_turn(
     state: &Arc<CoreState>,
     run: &mut AgentRun,
     capture: &Capture,
@@ -111,7 +109,7 @@ struct TurnSession {
     completed_async_items: HashSet<String>,
     pending_async_answers: HashMap<u64, (String, Instant)>,
     terminal_received: bool,
-    output: output::OutputStream,
+    output: OutputStream,
     live: LiveRun,
     /// Queued steering may exist; the next idle iteration claims it.
     steering_wanted: bool,
@@ -171,7 +169,7 @@ impl TurnSession {
             completed_async_items: HashSet::new(),
             pending_async_answers: HashMap::new(),
             terminal_received: false,
-            output: output::OutputStream::default(),
+            output: OutputStream::default(),
             live: LiveRun {
                 last_persisted: Instant::now(),
                 preview_stale: false,
@@ -1179,7 +1177,7 @@ mod tests {
         let mut run = app.agent_run(&fixture.run_id).unwrap();
         let configuration = AgentConfiguration {
             executable_path: "/fixture".into(),
-            model: "fixture".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
             reasoning_effort: "high".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,
