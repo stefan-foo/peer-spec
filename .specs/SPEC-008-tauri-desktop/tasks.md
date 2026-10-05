@@ -53,7 +53,15 @@
 
 ### C4 Interface DTO completeness for a second adapter
 
-- [ ] Implemented
+- [x] Implemented
+- Status 2026-10-05: implemented under D28. The serde format is unchanged: no existing type's attributes changed, so stored JSON is untouched.
+  - Output types get `Serialize`. They also get `Deserialize` under `cfg(test)` only, so it stays out of the contract. This covers `Lane` (inside `ShutdownOperation`) and `RecoveryScope`.
+  - The error DTO is `domain::WorkbenchFailure` (`code`, `message`, `store_refusal`). It is built from `&WorkbenchError` and is identical to what the FFI passes.
+  - `SkillMention` keeps its byte `Range`. The interface gets `skill_mentions::LocatedSkillMention` from `locate(body)`, which carries both UTF-8 and UTF-16 offsets, like the FFI record.
+  - `OperationId` deserializes under its constructor's rules. `DiscussionCursor` deserializes any string and stays opaque.
+  - `SubmitRequest`, `AgentChoice` and `AgentIntegrations` refuse unknown fields and require every `Option` field, with `null` meaning none. This uses `required_option`, which moved from `agent/output.rs` to the new `wire` module. The module also documents the format and the 2^53 bound.
+  - Tests are in `wire/tests.rs` and pin each JSON shape: round trips, absent vs null, unknown camelCase keys, and refused operation IDs.
+  - Verification: `cargo check --workspace --locked --target aarch64-apple-darwin --all-targets` passed with the stub SQLite env, and `cargo fmt --check` passed. Clippy finds no new lint. The tests did not run (they need a Mac session or T1.28): `./scripts/test-core.sh -p peer-spec-core wire::`.
 - [ ] Verified on macOS
 - Objective: close the gaps in SPEC-007 §3.5's "DTOs defined once in Rust with serde". Add Serialize to `ChangeNotice`, `ChangeKind`, `OperationOutcome`, `ShutdownPreparation` and its five `Shutdown*` types, `RecoveryBlocker*`, `SkillMention`, `ReferenceTarget` and an error DTO carrying `code` and `message`. Add Deserialize to `SubmitRequest`, `OperationId` and the discussion filter, sort, cursor and scope types. Absent and null stay distinct. The FFI is unchanged.
 - Affected areas: `change_feed.rs`, `agent/shutdown.rs`, `agent/submission.rs`, `recovery.rs`, `skill_mentions.rs`, `references.rs`, `domain.rs`, `discussions*`.

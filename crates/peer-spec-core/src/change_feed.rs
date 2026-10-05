@@ -56,7 +56,8 @@ pub const LONGEST_WAIT: Duration = Duration::from_secs(600);
 const REMEMBERED_VERSIONS: usize = 4096;
 
 /// One published change, numbered in publication order.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub struct ChangeNotice {
     /// Increases by one per notice of this workbench, starting at 1.
     pub sequence: u64,
@@ -65,7 +66,8 @@ pub struct ChangeNotice {
 
 /// What changed. Each versioned kind carries the committed version that a refetch returns at
 /// least.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub enum ChangeKind {
     /// The published catalog changed; `generation` is its publication generation.
     CatalogChanged { generation: u64 },
@@ -107,7 +109,8 @@ pub enum ChangeKind {
 }
 
 /// How a registered operation settled.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub enum OperationOutcome {
     Succeeded,
     /// Stopped at a cancellation checkpoint; nothing further was committed.

@@ -28,6 +28,7 @@ use std::path::Path;
 
 /// Integration switches chosen for one turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AgentIntegrations {
     pub mcp_servers_enabled: bool,
     pub plugins_enabled: bool,
@@ -35,11 +36,14 @@ pub struct AgentIntegrations {
 }
 
 /// The provider choice an interface made for one turn. `integrations` absent uses the Settings
-/// switches.
+/// switches. On the interface wire `integrations` is required (`null` for absent) and unknown
+/// fields are refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AgentChoice {
     pub model: String,
     pub reasoning_effort: String,
+    #[serde(deserialize_with = "crate::wire::required_option")]
     pub integrations: Option<AgentIntegrations>,
 }
 

@@ -22,7 +22,8 @@ use crate::{Workbench, WorkbenchError, creation, execution::recover_lock, review
 use std::sync::Mutex;
 
 /// What a blocker is attached to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub enum RecoveryScope {
     Specification {
         specification_id: String,
@@ -37,7 +38,8 @@ pub enum RecoveryScope {
 }
 
 /// What needs recovery.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub enum RecoveryBlockerKind {
     /// A proposal application holds its specification's source reservation.
     SourceOperation {
@@ -59,7 +61,8 @@ pub enum RecoveryBlockerKind {
 /// A confirmed action that resolves a blocker. Source operations take
 /// [`Workbench::resolve_source_operation`] with the matching [`SourceRecoveryAction`]; creations
 /// take [`Workbench::discard_creation`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub enum RecoveryAction {
     Complete,
     Revert,
@@ -82,7 +85,8 @@ impl From<SourceRecoveryAction> for RecoveryAction {
 /// One blocker with the actions it offers. A source reservation and a failed creation always
 /// offer at least one action; agent-run and queue-activation blockers are informational (the
 /// queue keeps its own Resume control).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub struct RecoveryBlocker {
     pub scope: RecoveryScope,
     pub kind: RecoveryBlockerKind,

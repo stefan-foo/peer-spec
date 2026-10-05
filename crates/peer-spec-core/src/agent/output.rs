@@ -3,7 +3,7 @@
 //! proposal authority. Human messages never enter this parser.
 mod preview;
 use super::{AgentRun, AgentRunStatus, persistence, transport::unavailable};
-use crate::{CoreState, WorkbenchError, files, review::ProposedEdit};
+use crate::{CoreState, WorkbenchError, files, review::ProposedEdit, wire::required_option};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -70,13 +70,6 @@ where
     T: Deserialize<'de>,
 {
     T::deserialize(deserializer).map(Some)
-}
-fn required_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::deserialize(deserializer)
 }
 
 /// Installed TurnStartParams.outputSchema accepts a JSON Schema constraining the final message.

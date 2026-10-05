@@ -45,7 +45,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// The kind of work a request performs, which selects the lane it runs on (see the module table).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub enum Lane {
     /// Reads that should answer quickly while other work runs.
     Interactive,

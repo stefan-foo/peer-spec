@@ -38,8 +38,19 @@ const EARLY_CANCELLATIONS: usize = 256;
 
 /// An identifier chosen by the interface for one long operation, unique per request (for example
 /// a UUID). Reusing an identifier after a cancel was sent for it cancels the reuse.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+///
+/// On the interface wire it is a JSON string; deserializing applies the same rules as
+/// [`OperationId::new`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+#[serde(transparent)]
 pub struct OperationId(String);
+
+impl<'de> serde::Deserialize<'de> for OperationId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::new(<String as serde::Deserialize>::deserialize(deserializer)?)
+            .map_err(serde::de::Error::custom)
+    }
+}
 
 impl OperationId {
     /// Accepts 1 to 128 bytes without control characters.
