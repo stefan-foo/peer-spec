@@ -13,6 +13,7 @@
 
 use peer_spec_core::preferences::PresentationPreferences;
 use peer_spec_core::renderer_protocol::FrameMessage;
+use peer_spec_core::repository::{RepositoryBranchPreview, RepositorySnapshot};
 use peer_spec_core::storage_maintenance::{
     StorageCategory, StorageCleanupResult, StorageUsage, StorageUsageRow,
 };
@@ -56,6 +57,8 @@ fn types() -> Types {
         .register::<StorageUsageRow>()
         .register::<StorageCategory>()
         .register::<StorageCleanupResult>()
+        .register::<RepositorySnapshot>()
+        .register::<RepositoryBranchPreview>()
 }
 
 /// The generated `bindings.ts`.

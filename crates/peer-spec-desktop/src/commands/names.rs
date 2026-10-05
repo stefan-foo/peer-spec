@@ -28,4 +28,6 @@ pub const COMMANDS: &[&str] = &[
     "check_frame_message",
     "storage_usage",
     "clear_temporary_storage",
+    "repository_snapshot",
+    "repository_branch_preview",
 ];

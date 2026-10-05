@@ -27,6 +27,8 @@
     "allow-describe-image",
     "allow-check-frame-message",
     "allow-storage-usage",
-    "allow-clear-temporary-storage"
+    "allow-clear-temporary-storage",
+    "allow-repository-snapshot",
+    "allow-repository-branch-preview"
   ]
 }
