@@ -10,26 +10,32 @@ use std::time::{Duration, Instant};
 
 /// Schema generation is local and does not start a model. Older servers may silently ignore
 /// unknown JSON fields, so a turn acknowledgement alone cannot prove context delivery support.
+///
+/// `overrides` are the turn's integration switches: schema generation starts no session, but every
+/// provider spawn gets the same settings (DR-07).
 pub(in crate::agent) fn verify(
     executable: &Path,
     scratch: &Path,
+    overrides: &[(String, String)],
     stop: &StopCheckpoint,
 ) -> Result<(), WorkbenchError> {
-    verify_contract(executable, scratch, stop, false, false)
+    verify_contract(executable, scratch, overrides, stop, false, false)
 }
 
 /// Checks both explicit activation routes before a selected skill reaches Codex.
 pub(in crate::agent) fn verify_skills(
     executable: &Path,
     scratch: &Path,
+    overrides: &[(String, String)],
     stop: &StopCheckpoint,
 ) -> Result<(), WorkbenchError> {
-    verify_contract(executable, scratch, stop, true, false)
+    verify_contract(executable, scratch, overrides, stop, true, false)
 }
 
 fn verify_contract(
     executable: &Path,
     scratch: &Path,
+    overrides: &[(String, String)],
     stop: &StopCheckpoint,
     require_skills: bool,
     require_compaction: bool,
@@ -39,13 +45,12 @@ fn verify_contract(
     std::fs::create_dir(&directory)?;
     let result = (|| {
         let mut command = Command::new(executable);
+        command.args(["app-server", "generate-json-schema"]);
+        for (key, value) in overrides {
+            command.arg("-c").arg(format!("{key}={value}"));
+        }
         command
-            .args([
-                "app-server",
-                "generate-json-schema",
-                "--experimental",
-                "--out",
-            ])
+            .args(["--experimental", "--out"])
             .arg(&directory)
             .current_dir(scratch)
             .stdin(Stdio::null())
@@ -167,9 +172,10 @@ fn validate(schema: &Value) -> Result<(), WorkbenchError> {
 pub(in crate::agent) fn verify_compaction(
     executable: &Path,
     scratch: &Path,
+    overrides: &[(String, String)],
     stop: &StopCheckpoint,
 ) -> Result<(), WorkbenchError> {
-    verify_contract(executable, scratch, stop, false, true)
+    verify_contract(executable, scratch, overrides, stop, false, true)
 }
 
 #[cfg(test)]
@@ -211,6 +217,7 @@ mod tests {
         verify_skills(
             &super::super::executable::default_executable().unwrap(),
             &root,
+            &[],
             &(&crate::Cancellation::new()).into(),
         )
         .unwrap();

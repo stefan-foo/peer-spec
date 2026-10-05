@@ -58,7 +58,11 @@ impl ProviderProcess {
         command
             .args(["app-server", "--stdio"])
             .current_dir(cwd)
+            // Temporary files of the provider and its commands go to the run's scratch, the only
+            // writable folder, under every OS's variable name (design §5.5).
             .env("TMPDIR", scratch)
+            .env("TEMP", scratch)
+            .env("TMP", scratch)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             // Provider diagnostics may contain private source or transcript bytes.

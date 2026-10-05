@@ -34,8 +34,13 @@ use crate::execution::recover_lock;
 use crate::{Cancellation, Workbench, WorkbenchError, WriterSection};
 pub use choice::{AgentChoice, AgentIntegrations};
 pub use composer::{ComposerSelection, ComposerState, EditingAction, SendUnavailableReason};
+pub(crate) use continuity::discussion_notice as containment_notice;
 pub(crate) use ownership::RunLease;
 pub(crate) use persistence::{load as load_run, recover};
+pub use policy::{
+    ContainmentPolicyNotice, ContainmentProperty, Enforcement, Integration, IntegrationRecord,
+    IntegrationState, PropertyRecord, ResidualRisk, RunContainment,
+};
 pub(crate) use providers::codex::provider_cache::ProviderCache;
 pub(crate) use providers::legacy_model;
 pub use providers::{Capability, ModelRef, ProviderKind};
@@ -78,9 +83,11 @@ pub(crate) fn install_schema(connection: &rusqlite::Connection) -> Result<(), Wo
 }
 
 /// The agent tables' part of the schema 11 → 12 upgrade, inside the caller's transaction: context
-/// policy versions and providers (`continuity`) and stored models as [`ModelRef`] (`providers`).
+/// policy versions and providers (`continuity`), run containment records (`persistence`) and
+/// stored models as [`ModelRef`] (`providers`).
 pub(crate) fn upgrade_to_12(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
     continuity::upgrade_to_12(connection)?;
+    persistence::upgrade_to_12(connection)?;
     providers::upgrade_to_12(connection)
 }
 
@@ -785,6 +792,16 @@ impl Workbench {
         persistence::load(&transaction, run_id)
     }
 
+    /// What contained the run's provider session: its containment policy version, the expected
+    /// property labels and the integrations the provider reported (D19, REQ-053.3). `None` until
+    /// the session opened, and for runs from before schema 12.
+    pub fn agent_run_containment(
+        &self,
+        run_id: &str,
+    ) -> Result<Option<RunContainment>, WorkbenchError> {
+        let reads = self.core.reads()?;
+        persistence::containment(&reads, run_id)
+    }
     pub fn agent_run(&self, run_id: &str) -> Result<AgentRun, WorkbenchError> {
         persistence::load(&self.writer()?.store.connection, run_id)?
             .ok_or_else(|| unavailable("Agent run is unavailable."))

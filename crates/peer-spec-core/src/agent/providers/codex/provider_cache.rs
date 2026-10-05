@@ -7,8 +7,8 @@
 //!   configuration digest and the working directory the discovery ran in;
 //! - the prompt-protocol contract checks (`generate-json-schema`), keyed by the executable identity
 //!   and the contract variant;
-//! - the runtime containment proof (`command/exec` sandbox probe), keyed by the executable identity
-//!   and the configuration digest.
+//! - the runtime containment proof (`command/exec` sandbox probe), keyed by the executable identity,
+//!   the configuration digest and the containment policy (its version and resolved rules).
 //!
 //! **Executable identity** is the configured path, size, modification time and a SHA-256 digest of
 //! the file's contents. The digest is computed once per file-system identity (device, inode, size,
@@ -36,7 +36,9 @@
 //! run the same check, and either result is kept.
 use super::{executable::verify_binary, policy, prompt_protocol};
 use crate::WorkbenchError;
-use crate::agent::{AgentConfiguration, AgentModel, stop::StopCheckpoint, unavailable};
+use crate::agent::{
+    AgentConfiguration, AgentModel, policy::ContainmentPolicy, stop::StopCheckpoint, unavailable,
+};
 use crate::platform;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -60,7 +62,7 @@ struct CacheState {
     contents: HashMap<FileStat, String>,
     discoveries: HashMap<DiscoveryKey, Vec<AgentModel>>,
     protocols: HashSet<(ExecutableIdentity, ProtocolContract)>,
-    runtimes: HashSet<(ExecutableIdentity, String)>,
+    runtimes: HashSet<(ExecutableIdentity, String, String)>,
 }
 
 /// Which prompt-protocol contract a session needs before model-visible input is submitted.
@@ -208,11 +210,16 @@ impl ProviderCache {
         if self.lock().protocols.contains(&key) {
             return Ok(());
         }
+        let overrides = policy::spawn_overrides(configuration);
         match contract {
-            ProtocolContract::Context => prompt_protocol::verify(executable, scratch, stop),
-            ProtocolContract::Skills => prompt_protocol::verify_skills(executable, scratch, stop),
+            ProtocolContract::Context => {
+                prompt_protocol::verify(executable, scratch, &overrides, stop)
+            }
+            ProtocolContract::Skills => {
+                prompt_protocol::verify_skills(executable, scratch, &overrides, stop)
+            }
             ProtocolContract::Compaction => {
-                prompt_protocol::verify_compaction(executable, scratch, stop)
+                prompt_protocol::verify_compaction(executable, scratch, &overrides, stop)
             }
         }?;
         let mut state = self.lock();
@@ -223,11 +230,12 @@ impl ProviderCache {
         Ok(())
     }
 
-    /// Proves the runtime containment profile unless the proof already passed for the same
-    /// executable and configuration.
+    /// Proves the runtime containment profile of `containment` unless the proof already passed
+    /// for the same executable, configuration and policy.
     pub(in crate::agent) fn runtime(
         &self,
         configuration: &AgentConfiguration,
+        containment: &ContainmentPolicy,
         scratch: &Path,
         stop: &StopCheckpoint,
     ) -> Result<(), WorkbenchError> {
@@ -236,11 +244,12 @@ impl ProviderCache {
         let key = (
             self.executable_identity(executable)?,
             configuration_digest(configuration)?,
+            crate::files::digest(format!("{containment:?}").as_bytes()),
         );
         if self.lock().runtimes.contains(&key) {
             return Ok(());
         }
-        policy::verify_runtime(executable, scratch, configuration, stop)?;
+        policy::verify_runtime(executable, scratch, configuration, containment, stop)?;
         let mut state = self.lock();
         if state.runtimes.len() >= ENTRY_LIMIT {
             state.runtimes.clear();
@@ -353,10 +362,7 @@ fn configuration_digest(configuration: &AgentConfiguration) -> Result<String, Wo
 
 /// The digest of Codex's user configuration file, or `None` when it does not exist.
 fn codex_configuration_digest() -> Result<Option<String>, WorkbenchError> {
-    let Some(home) = std::env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex")))
-    else {
+    let Some(home) = policy::codex_home() else {
         return Ok(None);
     };
     let file = match std::fs::File::open(home.join("config.toml")) {
