@@ -1,4 +1,6 @@
+import { Button } from "../../components";
 import type { SpecificationRow } from "../../generated/bindings";
+import { ArchiveIcon } from "./icons";
 import { ModalDialog } from "./ModalDialog";
 
 interface SpecificationArchiveDialogProps {
@@ -10,7 +12,8 @@ interface SpecificationArchiveDialogProps {
 
 /**
  * Retained local records of specifications whose source folder is unavailable, apart from the
- * current tree. Opening one selects its retained history; nothing is restored on disk.
+ * current tree (the native Specification Archive sheet). Opening one selects its retained
+ * history; nothing is restored on disk.
  */
 export function SpecificationArchiveDialog({ archived, onOpen, onClose }: SpecificationArchiveDialogProps) {
   return (
@@ -33,17 +36,20 @@ export function SpecificationArchiveDialog({ archived, onOpen, onClose }: Specif
                   onOpen(specification);
                 }}
               >
-                <span className="archive-entry-title">{specification.title}</span>
-                <span className="archive-entry-path">{specification.path}</span>
+                <ArchiveIcon />
+                <span className="archive-entry-text">
+                  <span className="archive-entry-title">{specification.title}</span>
+                  <span className="archive-entry-path">{specification.path}</span>
+                </span>
               </button>
             </li>
           ))}
         </ul>
       )}
       <div className="dialog-actions">
-        <button type="button" className="dialog-default-action" onClick={onClose} autoFocus>
+        <Button variant="prominent" onClick={onClose} autoFocus>
           Done
-        </button>
+        </Button>
       </div>
     </ModalDialog>
   );
