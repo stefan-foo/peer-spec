@@ -30,6 +30,17 @@ maintenance = "Microsoft (microsoft/windows-rs); the standard raw Win32/NT bindi
 purpose = "Windows platform module of the core (SPEC-008 T1.8, T1.9, T1.17; ADR-006): handle-relative opens, identities, DACLs, Job objects"
 approval = "D27 standing approval, 2026-10-05"
 
+[[dependency]]
+name = "notify"
+ecosystem = "cargo"
+version = "8.2.0"
+class = "shipped"
+license = "CC0-1.0"
+source = "crates.io; direct dependency of peer-spec-core. Brings notify-types (MIT OR Apache-2.0), inotify and inotify-sys (ISC), fsevent-sys (MIT), kqueue and kqueue-sys (MIT), walkdir and same-file (Unlicense OR MIT), windows-sys 0.60 (MIT OR Apache-2.0)"
+maintenance = "notify-rs; the standard cross-platform file-watching crate for Rust, used by cargo-watch, mdBook and rust-analyzer; 8.2.0 released 2025 (9.0 is still a release candidate)"
+purpose = "Core-owned file-event source on Windows, Linux and macOS (SPEC-008 T1.16, D25)"
+approval = "D25 names notify; CC0-1.0 is on the shipped allowlist (supply-chain/policy.toml)"
+
 # Escape hatches in deny.toml (an ignored advisory, a licence clarification, a skipped duplicate)
 # each need a record here; `scripts/dependency-gate.py consistency` fails otherwise. The id is
 # "advisory <RUSTSEC id>", "clarify <crate>", "skip <crate>" or "skip-tree <crate>".

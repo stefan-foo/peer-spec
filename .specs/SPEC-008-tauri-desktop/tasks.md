@@ -487,7 +487,12 @@
 
 ### T1.16 File-event source
 
-- [ ] Implemented
+- [x] Implemented
+- Status 2026-10-05: implemented and tested on Windows.
+  - `notify` 8.2.0 (pinned, recorded in `supply-chain/approvals.toml`; the cargo gate passes). `Workbench::start_file_events` starts one watcher (`watch/file_events.rs`) on `watch_roots()`, recursively. A follower thread re-resolves the roots after each catalog publication and on start. Events enter `note_file_events`' coalescing path. A lost-events error publishes a failed `file-watch:events` operation and notes every root. The source stops on `close` or drop. Opening starts no watcher.
+  - Tests (`watch::tests`, real events and timer): a change under a root yields `DocumentChanged` after the debounce; a 100 ms writer is refreshed within the 2 s maximum wait.
+  - Type-checked for `aarch64-apple-darwin`; platform-boundary check passes. Not run on Linux or macOS.
+  - **Open:** the desktop host does not call `start_file_events` yet (it must after a successful open; a failure should not refuse the open); a root deleted without any catalog change is not re-watched until the next catalog publication.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -813,7 +818,7 @@
   - Vitest covers cache invalidation. The feed was checked by hand: a new specification appeared after Refresh without an explicit reload.
   - **Open:**
     - the core-driven integration test;
-    - automatic disk events, until T1.16 adds the core file-event source.
+    - automatic disk events: the core source exists (T1.16); the host must call `start_file_events`.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
