@@ -173,12 +173,12 @@ impl RefinementTurn {
                 if text.len() > TEXT_LIMIT * 6 + 1024 {
                     return Err(unavailable("Refinement output exceeds its size limit."));
                 }
-                if let Some((old_id, old_text)) = &self.final_item {
-                    if old_id != id || old_text != text {
-                        return Err(unavailable(
-                            "Codex returned conflicting refinement results.",
-                        ));
-                    }
+                if let Some((old_id, old_text)) = &self.final_item
+                    && (old_id != id || old_text != text)
+                {
+                    return Err(unavailable(
+                        "Codex returned conflicting refinement results.",
+                    ));
                 }
                 self.final_item = Some((id.into(), text.into()));
             }

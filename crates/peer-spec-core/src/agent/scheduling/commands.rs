@@ -372,7 +372,7 @@ impl Workbench {
             )?;
             tx.execute("INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,'Waiting session updated without changing its queue position')",params![id,run_id])?;
         }
-        bump_revision(&tx, id)?;
+        bump_revision(tx, id)?;
         let position: i64 = tx.query_row(
                 "SELECT COUNT(*) FROM editing_jobs WHERE specification_id=?1 AND state IN('Queued','NeedsResubmission') AND ordinal<=?2",
                 params![id, ordinal],

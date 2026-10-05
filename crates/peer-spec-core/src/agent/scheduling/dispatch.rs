@@ -492,12 +492,12 @@ impl Workbench {
                 params![job.job_id, error.to_string()],
             )?;
             bump_revision(&tx, id)?;
-            if let Some(mut run) = persistence::load(&tx, &job.job_id)? {
-                if run.status == AgentRunStatus::Queued {
-                    run.status = AgentRunStatus::Failed;
-                    run.error = Some(error.to_string());
-                    persistence::save(&tx, &run)?;
-                }
+            if let Some(mut run) = persistence::load(&tx, &job.job_id)?
+                && run.status == AgentRunStatus::Queued
+            {
+                run.status = AgentRunStatus::Failed;
+                run.error = Some(error.to_string());
+                persistence::save(&tx, &run)?;
             }
             tx.commit()?;
             persistence::publish_run(&state, &job.job_id)?;

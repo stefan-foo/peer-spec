@@ -289,15 +289,15 @@ fn open_thread(
             .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         continuity::bind(&state.store.connection, run, &thread_id, &boundary)?;
-        if let Some(name) = response["thread"]["name"].as_str() {
-            if continuity::owns_discussion(&state.store.connection, run)? {
-                crate::conversations::adopt_provider_title(
-                    &state.store.connection,
-                    &run.conversation_id,
-                    name,
-                )?;
-                crate::conversations::publish_changed(&state, &run.conversation_id)?;
-            }
+        if let Some(name) = response["thread"]["name"].as_str()
+            && continuity::owns_discussion(&state.store.connection, run)?
+        {
+            crate::conversations::adopt_provider_title(
+                &state.store.connection,
+                &run.conversation_id,
+                name,
+            )?;
+            crate::conversations::publish_changed(&state, &run.conversation_id)?;
         }
     }
     Ok(response)

@@ -1029,14 +1029,12 @@ impl TurnSession {
                 self.pending_questions.clear();
                 self.terminal_received = true;
             }
-            "error" => {
-                if params["willRetry"] != true {
-                    return Err(unavailable(
-                        "Codex reported a turn error. Retained output is provisional.",
-                    ));
-                }
-                // Codex owns its retry/backoff. Do not resubmit input or fail the conversation.
+            "error" if params["willRetry"] != true => {
+                return Err(unavailable(
+                    "Codex reported a turn error. Retained output is provisional.",
+                ));
             }
+            // Codex owns its retry/backoff. Do not resubmit input or fail the conversation.
             _ => {}
         }
         Ok(())
