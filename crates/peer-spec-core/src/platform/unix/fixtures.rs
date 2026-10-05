@@ -11,6 +11,17 @@ pub(crate) fn access_mode(path: &Path) -> AccessMode {
     AccessMode(std::fs::metadata(path).unwrap().permissions().mode() & 0o777)
 }
 
+/// Opens `path` for reading as an editor would. Unix has no sharing modes, so the handle never
+/// blocks a rename.
+pub(crate) fn hold_without_delete_sharing(path: &Path) -> std::fs::File {
+    std::fs::File::open(path).unwrap()
+}
+
+/// Opens `path` for reading as an editor would.
+pub(crate) fn hold_with_delete_sharing(path: &Path) -> std::fs::File {
+    std::fs::File::open(path).unwrap()
+}
+
 /// Marks a fixture file executable by its owner only (`0o700`).
 pub(crate) fn make_executable(path: &Path) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
