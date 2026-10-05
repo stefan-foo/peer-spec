@@ -1,5 +1,5 @@
-//! Checked source replacement with descriptor-relative atomic exchange and journaled steps
-//! (design §4.1–4.2, REQ-049).
+//! Checked source replacement with descriptor-relative atomic exchange (or, without one, a
+//! move-aside then install) and journaled steps (design §4.1–4.2, REQ-049).
 //!
 //! Every filesystem step of an application is preceded by a durable `operation_steps` intent row
 //! and followed by a completion row with the identity it observed (see `crate::journal`):
@@ -8,20 +8,28 @@
 //! `SettleIntent`/`Settled` around staging removal. The user's Revert action adds
 //! `RevertIntent`/`Reverted`.
 //!
+//! Where the platform has no atomic exchange ([`SourceReplacement::MoveAsideThenInstall`],
+//! Windows; ADR-003, SPEC-008 design §4.5), each file's swap pair is replaced by two no-replace
+//! renames: `OriginalMoveIntent`/`OriginalMoved` moves the target to its original slot
+//! `.peer-spec/<operation>/original-<index>` (step 4a), then `InstallIntent`/`Installed` moves the
+//! stage to the target name (step 4b). Revert journals `RevertIntent`, moves an installed file
+//! back to its stage name and the original back to the target name, then `Reverted`. A crash
+//! between two renames leaves an observable state that the same classification covers.
+//!
 //! Classification (recovery, a failed live application and a failed resolve action share it):
 //!
 //! | Observation | Outcome |
 //! |---|---|
-//! | no file was exchanged (no `SwapIntent`, or every stage still holds its staged file) | settle `Failed`, remove staging, release the reservation — whatever later edits did to the targets |
-//! | every file exchanged and verified | settle `Applied`, remove staging, release |
-//! | some files exchanged, or an exchanged file no longer verifies | `RecoveryRequired` (partially applied): Complete, Revert, Abandon |
+//! | no file was changed (no replacement started, or every stage still holds its staged file and no original was moved aside) | settle `Failed`, remove staging, release the reservation — whatever later edits did to the targets |
+//! | every file installed and verified | settle `Applied`, remove staging, release |
+//! | some files installed or moved aside, or an installed file no longer verifies | `RecoveryRequired` (partially applied): Complete, Revert, Abandon |
 //! | staging or the specification cannot be observed, or a record is unreadable | `RecoveryRequired` (unobservable): Abandon only |
 //!
 //! Evidence is the before bytes already retained as objects and the stage files; nothing copies
 //! the whole specification (REQ-049.6). Displaced files remain private until verified cleanup.
 use super::{persistence, preview, staging, types::*};
 use crate::journal::{Observation, StepKind, Steps};
-use crate::platform;
+use crate::platform::{self, SourceReplacement};
 use crate::{
     Cancellation, ChangeKind, CoreState, WorkbenchError, WriterSection, files, storage::Store,
 };
@@ -283,7 +291,12 @@ fn apply_prepared(
         ));
     }
     let steps = journal.steps(&operation.id)?;
-    for (exchange, replacement) in operation.exchanges.iter().zip(&proposal.replacements) {
+    for (index, (exchange, replacement)) in operation
+        .exchanges
+        .iter()
+        .zip(&proposal.replacements)
+        .enumerate()
+    {
         let staging = staging::directory(root, operation, &steps)?;
         files::open_root(Path::new(root_path), Some(&proposal.root_identity))?;
         let (parent, name) = parent(root, &exchange.relative_path)?;
@@ -301,22 +314,41 @@ fn apply_prepared(
             &staged,
             &replacement.after_digest,
         )?;
-        swap(
-            journal,
-            operation,
-            exchange,
-            &parent,
-            &name,
-            &staging,
-            StepKind::SwapIntent,
-        )?;
-        // Exchange retains a racing editor's displaced file. Never unlink or blindly swap it back.
-        require_file(
-            &staging,
-            &exchange.stage_name,
-            &before.identity,
-            &replacement.before_digest,
-        )?;
+        match platform::SOURCE_REPLACEMENT {
+            SourceReplacement::Exchange => {
+                swap(
+                    journal,
+                    operation,
+                    exchange,
+                    &parent,
+                    &name,
+                    &staging,
+                    StepKind::SwapIntent,
+                )?;
+                // Exchange retains a racing editor's displaced file. Never unlink or blindly swap
+                // it back.
+                require_file(
+                    &staging,
+                    &exchange.stage_name,
+                    &before.identity,
+                    &replacement.before_digest,
+                )?;
+            }
+            SourceReplacement::MoveAsideThenInstall => {
+                let original = staging::original_name(index);
+                move_original(
+                    journal, operation, exchange, &parent, &name, &staging, &original,
+                )?;
+                install(journal, operation, exchange, &parent, &name, &staging)?;
+                // The moved original is retained; never unlink or blindly move it back.
+                require_file(
+                    &staging,
+                    &original,
+                    &before.identity,
+                    &replacement.before_digest,
+                )?;
+            }
+        }
         require_file(&parent, &name, &staged, &replacement.after_digest)?;
     }
     let steps = journal.steps(&operation.id)?;
@@ -360,6 +392,137 @@ fn swap(
         } else {
             StepKind::Reverted
         },
+        Some(&exchange.relative_path),
+        &Observation {
+            identity: Some(target),
+            displaced_identity: Some(displaced),
+            ..Observation::default()
+        },
+    )
+}
+
+/// Step 4a of the move-aside path (SPEC-008 design §4.5): journals `OriginalMoveIntent` with the
+/// original slot, moves the target into that slot without replacing, and journals `OriginalMoved`
+/// with the moved file's identity. A sharing violation that outlasts the platform's retries means
+/// nothing moved and is a typed conflict.
+fn move_original(
+    journal: Journal<'_>,
+    operation: &SourceOperation,
+    exchange: &Exchange,
+    parent: &File,
+    name: &str,
+    staging: &File,
+    original: &str,
+) -> Result<(), WorkbenchError> {
+    journal.record(
+        &operation.id,
+        StepKind::OriginalMoveIntent,
+        Some(&exchange.relative_path),
+        &Observation {
+            original_name: Some(original.to_owned()),
+            ..Observation::default()
+        },
+    )?;
+    // Both single-component names are relative to held, verified directory handles.
+    platform::rename_no_replace(parent, name.as_ref(), staging, original.as_ref()).map_err(
+        |error| {
+            if platform::is_sharing_violation(&error) {
+                WorkbenchError::Conflict(format!(
+                    "{} is open in another program that prevents moving it. Close it there and accept again.",
+                    exchange.relative_path
+                ))
+            } else {
+                error.into()
+            }
+        },
+    )?;
+    platform::sync_directory(parent)?;
+    platform::sync_directory(staging)?;
+    let moved = files::identity(&files::open_child(staging, original, false)?)?;
+    journal.record(
+        &operation.id,
+        StepKind::OriginalMoved,
+        Some(&exchange.relative_path),
+        &Observation::identity(moved),
+    )
+}
+
+/// Step 4b of the move-aside path: journals `InstallIntent`, moves the stage to the target name
+/// without replacing, and journals `Installed` with the installed identity. An entry that
+/// appeared at the target name in between is kept, and the install fails as a conflict.
+fn install(
+    journal: Journal<'_>,
+    operation: &SourceOperation,
+    exchange: &Exchange,
+    parent: &File,
+    name: &str,
+    staging: &File,
+) -> Result<(), WorkbenchError> {
+    journal.record(
+        &operation.id,
+        StepKind::InstallIntent,
+        Some(&exchange.relative_path),
+        &Observation::default(),
+    )?;
+    platform::rename_no_replace(staging, exchange.stage_name.as_ref(), parent, name.as_ref())
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                WorkbenchError::Conflict(format!(
+                    "{} was created again by another program while it was being replaced; both files are kept.",
+                    exchange.relative_path
+                ))
+            } else {
+                error.into()
+            }
+        })?;
+    platform::sync_directory(staging)?;
+    platform::sync_directory(parent)?;
+    let installed = files::identity(&files::open_child(parent, name, false)?)?;
+    journal.record(
+        &operation.id,
+        StepKind::Installed,
+        Some(&exchange.relative_path),
+        &Observation::identity(installed),
+    )
+}
+
+/// Reverts one file on the move-aside path under `RevertIntent`/`Reverted`: an installed file
+/// moves back to its stage name, then the original moves back from its slot to the target name.
+/// Both renames refuse to replace; a crash between them leaves the moved-aside state, which
+/// recovery classifies like any other.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one explicit step over the held directories"
+)]
+fn restore_original(
+    journal: Journal<'_>,
+    operation: &SourceOperation,
+    exchange: &Exchange,
+    parent: &File,
+    name: &str,
+    staging: &File,
+    original: &str,
+    installed: bool,
+) -> Result<(), WorkbenchError> {
+    journal.record(
+        &operation.id,
+        StepKind::RevertIntent,
+        Some(&exchange.relative_path),
+        &Observation::default(),
+    )?;
+    if installed {
+        platform::rename_no_replace(parent, name.as_ref(), staging, exchange.stage_name.as_ref())?;
+        platform::sync_directory(parent)?;
+        platform::sync_directory(staging)?;
+    }
+    platform::rename_no_replace(staging, original.as_ref(), parent, name.as_ref())?;
+    platform::sync_directory(staging)?;
+    platform::sync_directory(parent)?;
+    let target = files::identity(&files::open_child(parent, name, false)?)?;
+    let displaced = files::identity(&files::open_child(staging, &exchange.stage_name, false)?)?;
+    journal.record(
+        &operation.id,
+        StepKind::Reverted,
         Some(&exchange.relative_path),
         &Observation {
             identity: Some(target),
@@ -449,15 +612,68 @@ enum Observed {
     Unobservable(String),
 }
 
-/// Whether one exchange's stage entry still holds the staged file.
+/// Where one file's replacement stands, observed from the private staging directory.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ExchangeState {
+    /// The target was not changed: the stage name still holds the staged file.
     NotExchanged,
+    /// The staged file was installed at the target name.
     Exchanged,
+    /// Move-aside path only: the original is in its slot and the stage is not installed, so the
+    /// target name holds nothing the operation put there.
+    MovedAside,
 }
 
-/// Classifies an operation from its steps and, when any exchange was attempted, from the stage
-/// and target entries. An operation with no `SwapIntent` row changed no file and is classified
-/// without opening the specification (REQ-049.1).
+/// Whether the replacement of `exchange` was started: its first journaled filesystem step
+/// (`SwapIntent`, or `OriginalMoveIntent` on the move-aside path) exists.
+fn replacement_attempted(steps: &Steps, exchange: &Exchange) -> bool {
+    let intent = match platform::SOURCE_REPLACEMENT {
+        SourceReplacement::Exchange => StepKind::SwapIntent,
+        SourceReplacement::MoveAsideThenInstall => StepKind::OriginalMoveIntent,
+    };
+    steps.has(intent, Some(&exchange.relative_path))
+}
+
+/// The state of an attempted replacement, or `NotExchanged` for one never attempted.
+fn replacement_state(
+    staging: &File,
+    exchange: &Exchange,
+    steps: &Steps,
+) -> Result<ExchangeState, WorkbenchError> {
+    if !replacement_attempted(steps, exchange) {
+        return Ok(ExchangeState::NotExchanged);
+    }
+    match platform::SOURCE_REPLACEMENT {
+        SourceReplacement::Exchange => exchange_state(staging, exchange, steps),
+        SourceReplacement::MoveAsideThenInstall => move_aside_state(staging, exchange, steps),
+    }
+}
+
+/// The staging entry that holds the original once a file is installed: the stage name after an
+/// exchange, or the journaled original slot on the move-aside path.
+fn original_entry(exchange: &Exchange, steps: &Steps) -> Result<String, WorkbenchError> {
+    match platform::SOURCE_REPLACEMENT {
+        SourceReplacement::Exchange => Ok(exchange.stage_name.clone()),
+        SourceReplacement::MoveAsideThenInstall => original_slot(steps, exchange),
+    }
+}
+
+/// The original slot journaled by the last `OriginalMoveIntent` of `exchange`.
+fn original_slot(steps: &Steps, exchange: &Exchange) -> Result<String, WorkbenchError> {
+    steps
+        .last(StepKind::OriginalMoveIntent, Some(&exchange.relative_path))
+        .and_then(|step| step.observed.original_name.clone())
+        .ok_or_else(|| {
+            WorkbenchError::RecoveryRequired(format!(
+                "The original slot of {} was not journaled.",
+                exchange.relative_path
+            ))
+        })
+}
+
+/// Classifies an operation from its steps and, when any replacement was attempted, from the
+/// stage, original and target entries. An operation with no attempted replacement changed no
+/// file and is classified without opening the specification (REQ-049.1).
 fn observe(
     operation: &SourceOperation,
     steps: &Steps,
@@ -466,7 +682,7 @@ fn observe(
     let attempted = operation
         .exchanges
         .iter()
-        .any(|exchange| steps.has(StepKind::SwapIntent, Some(&exchange.relative_path)));
+        .any(|exchange| replacement_attempted(steps, exchange));
     if !attempted {
         return Observed::NothingInstalled;
     }
@@ -493,24 +709,22 @@ fn observe(
         }
     };
     let mut exchanged = Vec::new();
+    let mut moved = Vec::new();
     let mut pending = Vec::new();
     let mut unverified = Vec::new();
     for exchange in &operation.exchanges {
-        let state = if steps.has(StepKind::SwapIntent, Some(&exchange.relative_path)) {
-            match exchange_state(&staging, exchange, steps) {
-                Ok(state) => state,
-                Err(error) => {
-                    return Observed::Unobservable(format!(
-                        "{} cannot be classified: {error}",
-                        exchange.relative_path
-                    ));
-                }
+        let state = match replacement_state(&staging, exchange, steps) {
+            Ok(state) => state,
+            Err(error) => {
+                return Observed::Unobservable(format!(
+                    "{} cannot be classified: {error}",
+                    exchange.relative_path
+                ));
             }
-        } else {
-            ExchangeState::NotExchanged
         };
         match state {
             ExchangeState::NotExchanged => pending.push(exchange.relative_path.clone()),
+            ExchangeState::MovedAside => moved.push(exchange.relative_path.clone()),
             ExchangeState::Exchanged => {
                 if let Err(error) = verify_installed(&root, &staging, operation, exchange, steps) {
                     unverified.push(format!("{} ({error})", exchange.relative_path));
@@ -519,16 +733,22 @@ fn observe(
             }
         }
     }
-    if exchanged.is_empty() {
+    if exchanged.is_empty() && moved.is_empty() {
         return Observed::NothingInstalled;
     }
-    if pending.is_empty() && unverified.is_empty() {
+    if moved.is_empty() && pending.is_empty() && unverified.is_empty() {
         return Observed::Installed;
     }
-    let mut diagnostic = format!(
-        "The application stopped part way. Installed: {}.",
-        exchanged.join(", ")
-    );
+    let mut diagnostic = String::from("The application stopped part way.");
+    if !exchanged.is_empty() {
+        diagnostic.push_str(&format!(" Installed: {}.", exchanged.join(", ")));
+    }
+    if !moved.is_empty() {
+        diagnostic.push_str(&format!(
+            " Moved aside and not installed (the original is kept in the private staging folder): {}.",
+            moved.join(", ")
+        ));
+    }
     if !pending.is_empty() {
         diagnostic.push_str(&format!(" Not installed: {}.", pending.join(", ")));
     }
@@ -541,9 +761,9 @@ fn observe(
     Observed::Partial(diagnostic)
 }
 
-/// An exchange moved the staged file to the target, so the stage name holds the staged file
-/// exactly until the exchange happens (or after it is reverted). The private directory is
-/// app-owned, so any other ordinary file there is the displaced original.
+/// Exchange path: an exchange moved the staged file to the target, so the stage name holds the
+/// staged file exactly until the exchange happens (or after it is reverted). The private
+/// directory is app-owned, so any other ordinary file there is the displaced original.
 fn exchange_state(
     staging: &File,
     exchange: &Exchange,
@@ -563,8 +783,60 @@ fn exchange_state(
     })
 }
 
+/// Move-aside path: the stage name holds the staged file until it is installed (or after it is
+/// reverted), and the original slot holds the original from step 4a until it is moved back.
+///
+/// | Original slot | Stage name | State |
+/// |---|---|---|
+/// | empty | staged file | `NotExchanged` |
+/// | a file | staged file | `MovedAside` |
+/// | a file | empty | `Exchanged` |
+/// | empty | empty | not classifiable |
+fn move_aside_state(
+    staging: &File,
+    exchange: &Exchange,
+    steps: &Steps,
+) -> Result<ExchangeState, WorkbenchError> {
+    let staged = staged_identity(steps, exchange)?;
+    let original = original_slot(steps, exchange)?;
+    let staged_present = match ordinary_entry(staging, &exchange.stage_name)? {
+        Some(entry) if files::identity(&entry)? == staged => true,
+        Some(_) => {
+            return Err(WorkbenchError::Conflict(
+                "The stage entry holds a file this operation did not stage.".into(),
+            ));
+        }
+        None => false,
+    };
+    let moved = ordinary_entry(staging, &original)?.is_some();
+    match (moved, staged_present) {
+        (false, true) => Ok(ExchangeState::NotExchanged),
+        (true, true) => Ok(ExchangeState::MovedAside),
+        (true, false) => Ok(ExchangeState::Exchanged),
+        (false, false) => Err(WorkbenchError::Conflict(
+            "Neither the staged file nor the original is in the private staging directory.".into(),
+        )),
+    }
+}
+
+/// Opens an existing ordinary file of the staging directory, or `None` when the name is absent.
+fn ordinary_entry(staging: &File, name: &str) -> Result<Option<File>, WorkbenchError> {
+    let entry = match files::open_child(staging, name, false) {
+        Ok(entry) => entry,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    if !entry.metadata()?.is_file() {
+        return Err(WorkbenchError::Conflict(format!(
+            "The staging entry \"{name}\" is not an ordinary file."
+        )));
+    }
+    Ok(Some(entry))
+}
+
 /// An installed file verifies when its parent is unchanged, the target holds the staged file with
-/// the after bytes, and the stage name holds the displaced original with the before bytes.
+/// the after bytes, and the original entry ([`original_entry`]) holds the original with the
+/// before bytes.
 fn verify_installed(
     root: &File,
     staging: &File,
@@ -591,7 +863,7 @@ fn verify_installed(
     require_file(&parent, &name, &staged, &replacement.after_digest)?;
     require_file(
         staging,
-        &exchange.stage_name,
+        &original_entry(exchange, steps)?,
         &before.identity,
         &replacement.before_digest,
     )
@@ -1166,8 +1438,20 @@ pub(super) fn resolve(
     }
 }
 
-/// Installs every file that is not yet exchanged, then settles `Applied`. A file that changed
-/// since review refuses Complete before anything else is exchanged.
+/// One file Complete still has to install.
+struct PendingInstall {
+    exchange: Exchange,
+    /// Position in the operation's exchanges, which names its original slot.
+    index: usize,
+    parent: File,
+    name: String,
+    /// Move-aside path: the original already moved to its slot (step 4a is done).
+    moved_aside: bool,
+}
+
+/// Installs every file that is not yet installed, then settles `Applied`. A file that changed
+/// since review, or a target name that was recreated after its original moved aside, refuses
+/// Complete before anything else changes.
 fn complete(
     journal: Journal<'_>,
     proposal: &Proposal,
@@ -1177,14 +1461,9 @@ fn complete(
     let steps = journal.steps(&operation.id)?;
     let staging = staging::directory(&root, operation, &steps)?;
     let mut pending = Vec::new();
-    for exchange in &operation.exchanges {
-        let attempted = steps.has(StepKind::SwapIntent, Some(&exchange.relative_path));
-        if attempted
-            && matches!(
-                exchange_state(&staging, exchange, &steps)?,
-                ExchangeState::Exchanged
-            )
-        {
+    for (index, exchange) in operation.exchanges.iter().enumerate() {
+        let state = replacement_state(&staging, exchange, &steps)?;
+        if state == ExchangeState::Exchanged {
             continue;
         }
         let replacement = replacement(operation, &exchange.relative_path)?;
@@ -1196,32 +1475,77 @@ fn complete(
                 exchange.relative_path
             )));
         }
-        require_file(&parent, &name, &before.identity, &replacement.before_digest).map_err(
-            |_| {
+        let moved_aside = state == ExchangeState::MovedAside;
+        if moved_aside {
+            require_absent(&parent, &name).map_err(|_| {
                 WorkbenchError::Conflict(format!(
-                    "{} changed since it was reviewed. Choose Revert or Abandon.",
+                    "{} was created again after its original was moved aside. Choose Abandon (keep files).",
                     exchange.relative_path
                 ))
-            },
-        )?;
+            })?;
+            require_file(
+                &staging,
+                &original_slot(&steps, exchange)?,
+                &before.identity,
+                &replacement.before_digest,
+            )?;
+        } else {
+            require_file(&parent, &name, &before.identity, &replacement.before_digest).map_err(
+                |_| {
+                    WorkbenchError::Conflict(format!(
+                        "{} changed since it was reviewed. Choose Revert or Abandon.",
+                        exchange.relative_path
+                    ))
+                },
+            )?;
+        }
         require_file(
             &staging,
             &exchange.stage_name,
             &staged_identity(&steps, exchange)?,
             &replacement.after_digest,
         )?;
-        pending.push((exchange.clone(), parent, name));
-    }
-    for (exchange, parent, name) in &pending {
-        swap(
-            journal,
-            operation,
-            exchange,
+        pending.push(PendingInstall {
+            exchange: exchange.clone(),
+            index,
             parent,
             name,
-            &staging,
-            StepKind::SwapIntent,
-        )?;
+            moved_aside,
+        });
+    }
+    for install_step in &pending {
+        let PendingInstall {
+            exchange,
+            index,
+            parent,
+            name,
+            moved_aside,
+        } = install_step;
+        match platform::SOURCE_REPLACEMENT {
+            SourceReplacement::Exchange => swap(
+                journal,
+                operation,
+                exchange,
+                parent,
+                name,
+                &staging,
+                StepKind::SwapIntent,
+            )?,
+            SourceReplacement::MoveAsideThenInstall => {
+                if !moved_aside {
+                    move_original(
+                        journal,
+                        operation,
+                        exchange,
+                        parent,
+                        name,
+                        &staging,
+                        &staging::original_name(*index),
+                    )?;
+                }
+                install(journal, operation, exchange, parent, name, &staging)?;
+            }
+        }
     }
     let steps = journal.steps(&operation.id)?;
     let note = match observe(operation, &steps, || Ok(root.try_clone()?)) {
@@ -1237,20 +1561,28 @@ fn complete(
     staging::cleanup(journal, operation, Ok(root))
 }
 
-/// Swaps every exchanged file back with its displaced original, then settles `Reverted`. A file
-/// edited after installation refuses Revert before anything is swapped back.
+/// Fails unless `name` is absent from `parent`.
+fn require_absent(parent: &File, name: &str) -> Result<(), WorkbenchError> {
+    match files::open_child(parent, name, false) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+        Ok(_) => Err(WorkbenchError::Conflict(format!(
+            "\"{name}\" exists where nothing was expected."
+        ))),
+    }
+}
+
+/// Puts every changed file back to the file it displaced, then settles `Reverted`. A file edited
+/// after installation, or a target name recreated after its original moved aside, refuses
+/// Revert before anything is put back.
 fn revert(journal: Journal<'_>, operation: &mut SourceOperation) -> Result<(), WorkbenchError> {
     let root = journal.root(&operation.specification_id)?;
     let steps = journal.steps(&operation.id)?;
     let staging = staging::directory(&root, operation, &steps)?;
-    let mut installed = Vec::new();
+    let mut changed = Vec::new();
     for exchange in &operation.exchanges {
-        if !steps.has(StepKind::SwapIntent, Some(&exchange.relative_path))
-            || matches!(
-                exchange_state(&staging, exchange, &steps)?,
-                ExchangeState::NotExchanged
-            )
-        {
+        let state = replacement_state(&staging, exchange, &steps)?;
+        if state == ExchangeState::NotExchanged {
             continue;
         }
         let replacement = replacement(operation, &exchange.relative_path)?;
@@ -1261,30 +1593,51 @@ fn revert(journal: Journal<'_>, operation: &mut SourceOperation) -> Result<(), W
                 exchange.relative_path
             )));
         }
-        require_file(
-            &parent,
-            &name,
-            &staged_identity(&steps, exchange)?,
-            &replacement.after_digest,
-        )
-        .map_err(|_| {
-            WorkbenchError::Conflict(format!(
-                "{} was edited after it was installed. Choose Complete or Abandon.",
-                exchange.relative_path
-            ))
-        })?;
-        installed.push((exchange.clone(), parent, name));
+        if state == ExchangeState::MovedAside {
+            require_absent(&parent, &name).map_err(|_| {
+                WorkbenchError::Conflict(format!(
+                    "{} was created again after its original was moved aside. Choose Abandon (keep files).",
+                    exchange.relative_path
+                ))
+            })?;
+        } else {
+            require_file(
+                &parent,
+                &name,
+                &staged_identity(&steps, exchange)?,
+                &replacement.after_digest,
+            )
+            .map_err(|_| {
+                WorkbenchError::Conflict(format!(
+                    "{} was edited after it was installed. Choose Complete or Abandon.",
+                    exchange.relative_path
+                ))
+            })?;
+        }
+        changed.push((exchange.clone(), parent, name, state));
     }
-    for (exchange, parent, name) in &installed {
-        swap(
-            journal,
-            operation,
-            exchange,
-            parent,
-            name,
-            &staging,
-            StepKind::RevertIntent,
-        )?;
+    for (exchange, parent, name, state) in &changed {
+        match platform::SOURCE_REPLACEMENT {
+            SourceReplacement::Exchange => swap(
+                journal,
+                operation,
+                exchange,
+                parent,
+                name,
+                &staging,
+                StepKind::RevertIntent,
+            )?,
+            SourceReplacement::MoveAsideThenInstall => restore_original(
+                journal,
+                operation,
+                exchange,
+                parent,
+                name,
+                &staging,
+                &original_slot(&steps, exchange)?,
+                *state == ExchangeState::Exchanged,
+            )?,
+        }
     }
     journal.with_store(|store| {
         settle(
