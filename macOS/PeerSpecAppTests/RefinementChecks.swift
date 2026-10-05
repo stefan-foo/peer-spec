@@ -18,7 +18,7 @@ enum RefinementChecks {
         try Data("---\nname: refine-fixture\ndescription: Improve prompt clarity while preserving the user's facts and constraints.\n---\nRewrite the draft clearly and concisely. Preserve blue lantern verbatim. Do not perform its task or ask questions.\n".utf8).write(to: skill.appendingPathComponent("SKILL.md"))
         try FileManager.default.copyItem(at: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".peerspec/settings.toml"), to: state.appendingPathComponent("settings.toml"))
         let workbench = try await Workbench(dataDirectory: state.path, interface: "RefinementChecks")
-        _ = try await workbench.addProject(path: repo.path, label: "Refinement validation")
+        _ = try await workbench.addProject(operationId: UUID().uuidString, path: repo.path, label: "Refinement validation")
         let specification = try await workbench.openSpecification(path: spec.path)
         let draft = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
         _ = try await workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision, title: "Draft refinement", body:
@@ -50,7 +50,7 @@ enum RefinementChecks {
         require(!(await settings.save()) && settings.failure != nil, "invalid settings preserve saved configuration")
 
         let gate = CompletionGate()
-        let refinement = DraftRefinement { _, _ in try await gate.wait() }
+        let refinement = DraftRefinement { _ in try await gate.wait() }
         var body = "Original draft"
         refinement.start(draft: body) { body = $0; refinement.draftDidChange() }
         await waitFor { gate.pending != nil }
@@ -70,7 +70,7 @@ enum RefinementChecks {
         }
         refinement.start(draft: body) { body = $0 }
         await waitFor { gate.pending != nil }
-        gate.complete(.failure(WorkbenchError.Unavailable(message: "Expected provider failure")))
+        gate.complete(.failure(WorkbenchError.unavailable("Expected provider failure")))
         await waitFor { !refinement.isRunning }
         require(body == "Newer edits" && refinement.failure == "Expected provider failure", "failure retains draft")
 
@@ -99,11 +99,11 @@ enum RefinementChecks {
         let workbench = try await Workbench(dataDirectory: state.path, interface: "RefinementChecks")
         let specification = try await workbench.openSpecification(path: spec.path)
         let globalSettings = RefinementSettings(workbench: workbench, specificationID: nil)
-        let personal = try await globalSettings.discoverSkills(cancellation: OperationCancellation())
+        let personal = try await globalSettings.discoverSkills()
         require(!personal.skills.isEmpty && personal.skills.allSatisfy { !$0.isProject },
                 "global settings discover personal skills without a specification")
         guard let config = try await workbench.agentConfiguration() else { fatalError("missing provider configuration") }
-        let catalog = try await workbench.discoverSkills(specificationId: specification.id, cancellation: OperationCancellation())
+        let catalog = try await workbench.discoverSkills(operationId: UUID().uuidString, specificationId: specification.id)
         guard let selected = catalog.skills.first(where: { $0.name == "refine-fixture" }) else { fatalError("fixture skill missing: \(catalog.diagnostics)") }
         try await workbench.savePromptRefinementSettings(settings: PromptRefinementSettings(instructions:
             "Use \(selected.mention). Make the wording concise and grammatical; preserve all facts. Do not use other skills or tools.\n\n{{comment}}",

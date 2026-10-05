@@ -31,8 +31,11 @@ final class RefinementSettings: ObservableObject {
         } catch { failure = WorkbenchErrorPresentation.describe(error) }
     }
 
-    func discoverSkills(cancellation: OperationCancellation) async throws -> SkillCatalog {
-        try await workbench.discoverRefinementSkills(specificationId: specificationID, cancellation: cancellation)
+    /// Cancelling the calling task cancels the core's discovery operation.
+    func discoverSkills() async throws -> SkillCatalog {
+        try await workbench.perform { id in
+            try await workbench.discoverRefinementSkills(operationId: id, specificationId: specificationID)
+        }
     }
 
     func selectModel(_ id: String, models: [AgentModel]) {
@@ -49,7 +52,7 @@ final class RefinementSettings: ObservableObject {
         defer { isBusy = false }
         do {
             guard !modelID.isEmpty, !effort.isEmpty else {
-                throw WorkbenchError.InvalidInput(message: "Choose a model and reasoning effort for refinement.")
+                throw WorkbenchError.invalidInput("Choose a model and reasoning effort for refinement.")
             }
             try await workbench.savePromptRefinementSettings(settings: PromptRefinementSettings(
                 instructions: instructions, model: InlineChatDefaults(model: modelID, reasoningEffort: effort)))

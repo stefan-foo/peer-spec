@@ -29,7 +29,7 @@ enum ComposerMode: String, CaseIterable, Identifiable {
 final class ConversationSession: ObservableObject, Identifiable {
     let id: String
     var openReference: @MainActor (String, String) async throws -> Void = { _, _ in
-        throw WorkbenchError.Unavailable(message: "Reference navigation is unavailable.")
+        throw WorkbenchError.unavailable("Reference navigation is unavailable.")
     }
     private let workbench: Workbench
     let editingActivity: EditingActivityPresentation
@@ -127,7 +127,8 @@ final class ConversationSession: ObservableObject, Identifiable {
     private var saveTask: Task<Void, Never>?
     private var isDeleted = false
     private var submissionTask: Task<Void, Never>?
-    private var skillValidationCancellation: OperationCancellation?
+    /// Registers the running skill-mention validation with the core so closing can cancel it.
+    private var skillValidationOperationID: String?
     private var correctionTask: Task<Void, Never>?
     private var reattachmentTask: Task<Bool, Never>?
     private var resolutionTask: Task<Void, Never>?
@@ -542,7 +543,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     func prepareToClose() async -> Bool {
         isClosing = true
         await draftRefinement.finishClosing()
-        skillValidationCancellation?.cancel()
+        cancelSkillValidation()
         steeringTask?.cancel()
         agent.beginClosingQuestions()
         review.beginClosing()
@@ -559,7 +560,15 @@ final class ConversationSession: ObservableObject, Identifiable {
             && (editingMessage == nil || editingMessage?.body == correctionText)
     }
 
-    func beginClosing() { isClosing = true; draftRefinement.cancel(); skillValidationCancellation?.cancel(); steeringTask?.cancel(); agent.beginClosingQuestions(); review.beginClosing() }
+    /// Cancels the running skill-mention validation; it settles as cancelled and the closing session ignores it.
+    private func cancelSkillValidation() {
+        guard let operationID = skillValidationOperationID else { return }
+        workbench.requestCancellation(of: operationID) { [weak self] error in
+            self?.failure = "Skill selection validation could not be cancelled: \(WorkbenchErrorPresentation.describe(error))"
+        }
+    }
+
+    func beginClosing() { isClosing = true; draftRefinement.cancel(); cancelSkillValidation(); steeringTask?.cancel(); agent.beginClosingQuestions(); review.beginClosing() }
     func cancelClose() {
         guard !isDeleted else { return }
         isClosing = false
@@ -676,8 +685,12 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
 
     /// Prepares Rust-owned skill metadata in this draft's scope without starting a model turn.
-    func discoverSkills(cancellation: OperationCancellation) async throws -> SkillCatalog {
-        try await workbench.discoverSkills(specificationId: saved.specificationId, cancellation: cancellation)
+    /// Cancelling the calling task cancels the core's discovery operation.
+    func discoverSkills() async throws -> SkillCatalog {
+        let specificationID = saved.specificationId
+        return try await workbench.perform { id in
+            try await workbench.discoverSkills(operationId: id, specificationId: specificationID)
+        }
     }
 
     /// A rewrite stays in this session and cannot post or change its normal agent/model choices.
@@ -696,7 +709,7 @@ final class ConversationSession: ObservableObject, Identifiable {
             defer {
                 isPosting = false
                 submissionTask = nil
-                skillValidationCancellation = nil
+                skillValidationOperationID = nil
                 // Before submission there is no retained message identity to retry. A failed save
                 // must not freeze an invisible Agent choice when the user next chooses Ask.
                 if pendingSubmission == nil, pendingComposerReceipt == nil, pendingAgentAction == nil {
@@ -711,12 +724,16 @@ final class ConversationSession: ObservableObject, Identifiable {
             }
             await saveTask?.value
             if body.contains("#peer-skill=") {
-                let cancellation = OperationCancellation()
-                skillValidationCancellation = cancellation
+                let operationID = UUID().uuidString
+                skillValidationOperationID = operationID
+                let specificationID = saved.specificationId
+                let mentionedBody = body
                 do {
-                    try await workbench.validateSkillMentions(
-                        specificationId: saved.specificationId, body: body, cancellation: cancellation
-                    )
+                    try await workbench.perform(operationID: operationID) { id in
+                        try await workbench.validateSkillMentions(
+                            operationId: id, specificationId: specificationID, body: mentionedBody
+                        )
+                    }
                 } catch {
                     failure = "Skill selection could not be validated: \(WorkbenchErrorPresentation.describe(error)). Your draft is retained; select the skill again."
                     pendingComposerMode = nil
@@ -1046,7 +1063,7 @@ final class ConversationSession: ObservableObject, Identifiable {
                 let markdown = try await workbench.exportDiscussion(conversationId: conversationID)
                 NSPasteboard.general.clearContents()
                 guard NSPasteboard.general.setString(markdown, forType: .string) else {
-                    throw WorkbenchError.Unavailable(message: "The clipboard could not accept this discussion.")
+                    throw WorkbenchError.unavailable("The clipboard could not accept this discussion.")
                 }
             } catch { failure = WorkbenchErrorPresentation.describe(error) }
         }

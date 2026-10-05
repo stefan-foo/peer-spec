@@ -78,7 +78,7 @@ struct DiscussionControlsApp: App {
         await workspace.load(specificationID: opened.id)
         let fixtureDirectory = Bundle.main.object(forInfoDictionaryKey: "PeerSpecFixtureDirectory") as? String ?? ""
         if isNewFixture, fixtureDirectory.hasPrefix("inline-tabs") {
-            let snapshot = try await workbench.readDocument(specificationId: opened.id, relativePath: "README.md")
+            let snapshot = try await workbench.readDocument(operationId: UUID().uuidString, specificationId: opened.id, relativePath: "README.md")
             let source = snapshot.source as NSString
             let examples = [
                 ("Discuss a passage", "Discuss passage wording"),

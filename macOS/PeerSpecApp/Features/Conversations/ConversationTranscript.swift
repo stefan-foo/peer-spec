@@ -390,7 +390,7 @@ private struct ConversationMessageRow: View {
                         revision: "\(message.id):\(message.version)", requestedOutline: nil,
                         generation: UInt64(message.version), position: $position,
                         assetLoader: { _, _ in
-                            throw WorkbenchError.Unavailable(message: "Message attachments have not been captured.")
+                            throw WorkbenchError.unavailable("Message attachments have not been captured.")
                         },
                         documentLink: { path, fragment, generation in
                             guard generation == UInt64(message.version), path.hasPrefix("citation/"),

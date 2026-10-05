@@ -30,14 +30,14 @@ enum ExternalEditor {
         } else if isHTML(fileURL) {
             // Launch Services only inspects this scheme; no network request is made.
             guard let browserURL = URL(string: "https://example.com") else {
-                throw WorkbenchError.InvalidInput(message: "The browser destination could not be represented.")
+                throw WorkbenchError.invalidInput("The browser destination could not be represented.")
             }
             application = NSWorkspace.shared.urlForApplication(toOpen: browserURL)
         } else {
             application = NSWorkspace.shared.urlForApplication(toOpen: fileURL)
         }
         guard let application, application != Bundle.main.bundleURL else {
-            throw WorkbenchError.Unavailable(message: "Choose an application from the Open menu to open this file.")
+            throw WorkbenchError.unavailable("Choose an application from the Open menu to open this file.")
         }
         return application
     }
@@ -60,7 +60,7 @@ enum ExternalEditor {
             return fileURL
         }
         guard let url = components.url else {
-            throw WorkbenchError.InvalidInput(message: "The editor could not represent this file location.")
+            throw WorkbenchError.invalidInput("The editor could not represent this file location.")
         }
         return url
     }

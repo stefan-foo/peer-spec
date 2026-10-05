@@ -170,7 +170,7 @@ private struct ProposalFileContent: View {
                     RenderedDocumentView(html: html, revision: file.afterRevision, requestedOutline: nil,
                         generation: 0, position: $previewPosition, zoom: .constant(fontSize / 13),
                         assetLoader: { _, _ in
-                            throw WorkbenchError.Unavailable(message: "Assets are not included in this proposal preview. Exact source remains available.")
+                            throw WorkbenchError.unavailable("Assets are not included in this proposal preview. Exact source remains available.")
                         }, documentLink: { _, _, _ in })
                 } else {
                     ProposalTextView(source: file.afterSource, lines: nil, fontSize: fontSize)

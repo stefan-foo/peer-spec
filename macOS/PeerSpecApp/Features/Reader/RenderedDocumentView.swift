@@ -10,7 +10,7 @@ struct RenderedDocumentView: View {
     let generation: UInt64
     @Binding var position: CGPoint
     var zoom: Binding<CGFloat> = .constant(1)
-    let assetLoader: @MainActor (String, UInt64) async throws -> AssetData
+    let assetLoader: @MainActor (ReaderAssetRequest, UInt64) async throws -> AssetData
     let documentLink: @MainActor (String, String?, UInt64) -> Void
     var selectionChanged: @MainActor (RenderedSelection?, RenderedDiscussionGeometry?, UInt64) -> Void = { _, _, _ in }
     var discussionMarkers: [RenderedDiscussionMarker] = []
@@ -251,7 +251,7 @@ private struct ContainedWebReader: NSViewRepresentable {
     let generation: UInt64
     @Binding var position: CGPoint
     @Binding var zoom: CGFloat
-    let assetLoader: @MainActor (String, UInt64) async throws -> AssetData
+    let assetLoader: @MainActor (ReaderAssetRequest, UInt64) async throws -> AssetData
     let documentLink: @MainActor (String, String?, UInt64) -> Void
     let selectionChanged: @MainActor (RenderedSelection?, RenderedDiscussionGeometry?, UInt64) -> Void
     let discussionMarkers: [RenderedDiscussionMarker]
@@ -312,7 +312,7 @@ private struct ContainedWebReader: NSViewRepresentable {
         configuration.websiteDataStore = .nonPersistent()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
-        configuration.setURLSchemeHandler(context.coordinator.assetHandler, forURLScheme: "peerspec-asset")
+        configuration.setURLSchemeHandler(context.coordinator.assetHandler, forURLScheme: ReaderAssetRequest.scheme)
         do {
             let rendererProtocol = try RendererProtocol.load(rendererURL: rendererURL)
             context.coordinator.rendererProtocol = rendererProtocol
@@ -437,7 +437,7 @@ private struct ContainedWebReader: NSViewRepresentable {
         private var scrollTask: Task<Void, Never>?
         var contentHeightChanged: @MainActor (CGFloat) -> Void = { _ in }
         var position: Binding<CGPoint>
-        var assetLoader: @MainActor (String, UInt64) async throws -> AssetData
+        var assetLoader: @MainActor (ReaderAssetRequest, UInt64) async throws -> AssetData
         var documentLink: @MainActor (String, String?, UInt64) -> Void
         var selectionChanged: @MainActor (RenderedSelection?, RenderedDiscussionGeometry?, UInt64) -> Void
         var markerSelected: @MainActor (String, RenderedDiscussionGeometry?, UInt64) -> Void
@@ -482,7 +482,7 @@ private struct ContainedWebReader: NSViewRepresentable {
 
         init(
             position: Binding<CGPoint>,
-            assetLoader: @escaping @MainActor (String, UInt64) async throws -> AssetData,
+            assetLoader: @escaping @MainActor (ReaderAssetRequest, UInt64) async throws -> AssetData,
             documentLink: @escaping @MainActor (String, String?, UInt64) -> Void,
             selectionChanged: @escaping @MainActor (RenderedSelection?, RenderedDiscussionGeometry?, UInt64) -> Void,
             markerSelected: @escaping @MainActor (String, RenderedDiscussionGeometry?, UInt64) -> Void,
@@ -1334,10 +1334,11 @@ private struct ContainedWebReader: NSViewRepresentable {
     }
 }
 
-/// Serves only generation-bound captured assets from the Rust inventory to WebKit.
+/// Serves the displayed document's images from the Rust inventory to WebKit for one reader generation.
+/// A request must parse as a `ReaderAssetRequest`; the loader verifies the revision it names.
 @MainActor
 private final class ReaderAssetSchemeHandler: NSObject, WKURLSchemeHandler {
-    typealias Loader = @MainActor (String, UInt64) async throws -> AssetData
+    typealias Loader = @MainActor (ReaderAssetRequest, UInt64) async throws -> AssetData
 
     private var load: Loader
     private var generation: UInt64 = 0
@@ -1355,15 +1356,7 @@ private final class ReaderAssetSchemeHandler: NSObject, WKURLSchemeHandler {
 
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         let id = ObjectIdentifier(urlSchemeTask as AnyObject)
-        guard let url = urlSchemeTask.request.url,
-              url.scheme == "peerspec-asset",
-              url.user == nil,
-              url.password == nil,
-              url.port == nil,
-              url.query == nil,
-              let resourceID = url.host(percentEncoded: false),
-              !resourceID.isEmpty,
-              url.path.isEmpty || url.path == "/" else {
+        guard let url = urlSchemeTask.request.url, let request = ReaderAssetRequest(url: url) else {
             urlSchemeTask.didFailWithError(URLError(.unsupportedURL))
             return
         }
@@ -1371,7 +1364,7 @@ private final class ReaderAssetSchemeHandler: NSObject, WKURLSchemeHandler {
         requests[id] = Task { [weak self] in
             guard let self else { return }
             do {
-                let asset = try await load(resourceID, generation)
+                let asset = try await load(request, generation)
                 guard !Task.isCancelled, generation == self.generation else {
                     self.requests[id] = nil
                     return

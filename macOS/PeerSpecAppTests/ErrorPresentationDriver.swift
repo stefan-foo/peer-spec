@@ -13,7 +13,46 @@ struct ErrorPresentationDriver {
         withExtendedLifetime(delegate) { application.run() }
     }
 
+    /// Severity and wording come from the core's stable `code`; the message is detail and is never parsed.
+    static func checkPresenterByCode() {
+        func check(_ condition: Bool, _ name: String) {
+            guard condition else { fatalError("Error presenter: \(name)") }
+        }
+        let busy = WorkbenchErrorPresentation.present(WorkbenchError.NotAdmitted(code: "not_admitted", message: "lane busy"))
+        check(busy.severity == .information && busy.summary.contains("Try again") && busy.detail == "lane busy",
+              "not_admitted is a calm busy state that keeps the core message as detail")
+        check(WorkbenchErrorPresentation.isCancellation(WorkbenchError.Cancelled(code: "cancelled", message: "stopped"))
+              && WorkbenchErrorPresentation.isCancellation(CancellationError())
+              && !WorkbenchErrorPresentation.isCancellation(WorkbenchError.unavailable("not cancelled")),
+              "only cancelled operations are cancellations")
+        let network = WorkbenchErrorPresentation.present(
+            WorkbenchError.GitFailed(kind: .network, code: "git_network", message: "could not resolve host"))
+        check(network.severity == .error && network.summary.contains("network connection")
+              && network.detail == "could not resolve host", "git_network asks to check the connection")
+        let authentication = WorkbenchErrorPresentation.present(
+            WorkbenchError.GitFailed(kind: .authentication, code: "git_authentication", message: "denied"))
+        check(authentication.summary.contains("credentials"), "git_authentication asks to check credentials")
+        let conflict = WorkbenchErrorPresentation.present(
+            WorkbenchError.GitFailed(kind: .conflict, code: "git_conflict", message: "merge conflict"))
+        check(conflict.severity == .warning && conflict.summary.contains("conflict"), "git_conflict is a warning")
+        let interrupted = WorkbenchErrorPresentation.present(
+            WorkbenchError.GitFailed(kind: .interrupted, code: "git_interrupted", message: "killed"))
+        check(interrupted.summary.contains("interrupted"), "git_interrupted names the interruption")
+        check(WorkbenchErrorPresentation.describe(WorkbenchError.GitFailed(kind: .other, code: "git_failed", message: "fatal: bad ref"))
+              == "fatal: bad ref", "git_failed shows the core message")
+        check(WorkbenchErrorPresentation.present(code: "git_network", message: "unrelated text").summary
+              == network.summary, "the code selects the text, not the message")
+        check(WorkbenchErrorPresentation.describe(WorkbenchError.Io(code: "io", message: "network unreachable"))
+              == "network unreachable", "message wording never changes the presentation")
+        check(WorkbenchErrorPresentation.present(WorkbenchError.StoreRefused(
+            refusal: .needsFreshStart(path: "/data"), code: "store_refused", message: "start fresh")).summary == "start fresh",
+              "store_refused shows the core message")
+        let unknown = WorkbenchErrorPresentation.present(WorkbenchError.Unavailable(code: "future_code", message: "from a newer core"))
+        check(unknown.severity == .error && unknown.text == "from a newer core", "an unknown code shows the core message as an error")
+    }
+
     static func runChecks() async throws {
+        checkPresenterByCode()
         NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
         let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let specURL = root.appendingPathComponent("spec", isDirectory: true)
@@ -57,7 +96,7 @@ struct ErrorPresentationDriver {
         await model.openSpecification(path: root.appendingPathComponent("missing-spec").path)
         try await waitUntil { element(window, identifier: "workbench-error-banner") != nil }
         guard let alert = model.alert,
-              WorkbenchErrorPresentation.describe(WorkbenchError.InvalidInput(message: "Typed path failure")) == "Typed path failure",
+              WorkbenchErrorPresentation.describe(WorkbenchError.invalidInput("Typed path failure")) == "Typed path failure",
               alert.message.contains("missing-spec"), model.selectedSpecification?.id == spec.id,
               model.selectedDocument?.relativePath == "README.md", session.body == "Unsent text survives the application error." else {
             fatalError("Application failure lost its core diagnostic, selection, document or draft")
@@ -107,7 +146,7 @@ struct ErrorPresentationDriver {
               editorWindow.frame.intersects(postFrame), postFrame.width > 0, postFrame.height > 0 else {
             fatalError("Conversation error notice obscured or removed the reachable post-comment control")
         }
-        print("NATIVE_ERROR_PRESENTATION=PASS DISMISS_PRESERVES_STATE=PASS NARROW_EDITOR=PASS LIGHT_DARK=CAPTURED")
+        print("NATIVE_ERROR_PRESENTATION=PASS CODE_PRESENTER=PASS DISMISS_PRESERVES_STATE=PASS NARROW_EDITOR=PASS LIGHT_DARK=CAPTURED")
     }
 
     private static func elements(_ window: NSWindow) -> [NSObject] {

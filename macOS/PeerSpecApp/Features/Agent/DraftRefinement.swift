@@ -3,9 +3,9 @@ import SwiftUI
 /// Main-actor owner of one background draft rewrite. Edits and closure invalidate late results.
 @MainActor
 final class DraftRefinement: ObservableObject {
-    typealias Operation = @MainActor (String, OperationCancellation) async throws -> String
+    typealias Operation = @MainActor (String) async throws -> String
     private let operation: Operation
-    private var cancellation: OperationCancellation?
+    /// Cancelling this task cancels the core's refinement operation, which owns the provider child process.
     private var task: Task<Void, Never>?
     private var generation: UInt64 = 0
     @Published private(set) var isRunning = false
@@ -15,8 +15,10 @@ final class DraftRefinement: ObservableObject {
     init(operation: @escaping Operation) { self.operation = operation }
 
     convenience init(workbench: Workbench, specificationID: String) {
-        self.init { draft, cancellation in
-            try await workbench.refinePrompt(specificationId: specificationID, draft: draft, cancellation: cancellation)
+        self.init { draft in
+            try await workbench.perform { id in
+                try await workbench.refinePrompt(operationId: id, specificationId: specificationID, draft: draft)
+            }
         }
     }
 
@@ -28,7 +30,6 @@ final class DraftRefinement: ObservableObject {
 
     func cancel() {
         generation &+= 1
-        cancellation?.cancel()
         task?.cancel()
     }
 
@@ -37,17 +38,14 @@ final class DraftRefinement: ObservableObject {
         guard !isRunning, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         generation &+= 1
         let capturedGeneration = generation
-        let signal = OperationCancellation()
-        cancellation = signal
         isRunning = true
         failure = nil
         task = Task {
-            defer { isRunning = false; cancellation = nil; task = nil }
+            defer { isRunning = false; task = nil }
             do {
-                let refined = try await operation(draft, signal)
+                let refined = try await operation(draft)
                 guard !Task.isCancelled, generation == capturedGeneration else { return }
                 // Clear cancellation ownership before the replacement triggers the normal draft observer.
-                cancellation = nil
                 task = nil
                 isRunning = false
                 replace(refined)

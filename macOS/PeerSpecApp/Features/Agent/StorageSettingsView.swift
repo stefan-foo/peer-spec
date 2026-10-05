@@ -8,6 +8,8 @@ final class StorageSettings: ObservableObject {
     @Published private(set) var isWorking = false
     @Published private(set) var failure: String?
     @Published private(set) var completion: String?
+    /// The core operation behind `isWorking`, so Cancel can reach it; nil while nothing runs.
+    @Published private(set) var operationID: String?
     private let workbench: Workbench
 
     init(workbench: Workbench) { self.workbench = workbench }
@@ -22,10 +24,11 @@ final class StorageSettings: ObservableObject {
         failure = nil
         defer { isWorking = false }
         do {
-            usage = try await workbench.storageUsage()
+            usage = try await measure()
         } catch {
             usage = nil
-            failure = WorkbenchErrorPresentation.describe(error)
+            // A cancelled measurement is not a failure; sizes simply stay unmeasured.
+            if !WorkbenchErrorPresentation.isCancellation(error) { failure = WorkbenchErrorPresentation.describe(error) }
         }
     }
 
@@ -37,15 +40,40 @@ final class StorageSettings: ObservableObject {
         completion = nil
         defer { isWorking = false }
         do {
-            let result = try await workbench.clearTemporaryStorage()
+            let result = try await perform { id in try await workbench.clearTemporaryStorage(operationId: id) }
             usage = result.usage
             completion = "Cleared \(Self.format(result.removedBytes)) from \(result.removedItems) items."
         } catch {
-            failure = WorkbenchErrorPresentation.describe(error)
+            // Cancelling stops further removal; what was already removed stays removed, so say so and remeasure.
+            if WorkbenchErrorPresentation.isCancellation(error) {
+                completion = "Cleanup was cancelled. Files already removed stay removed."
+            } else {
+                failure = WorkbenchErrorPresentation.describe(error)
+            }
             usage = nil
-            do { usage = try await workbench.storageUsage() }
+            do { usage = try await measure() }
             catch { failure = "\(failure ?? "Cleanup failed.") Storage refresh: \(WorkbenchErrorPresentation.describe(error))" }
         }
+    }
+
+    /// Cancels the running measurement or cleanup; it settles as cancelled, which is not shown as a failure.
+    func cancel() {
+        guard let operationID else { return }
+        workbench.requestCancellation(of: operationID) { [weak self] error in
+            self?.failure = WorkbenchErrorPresentation.describe(error)
+        }
+    }
+
+    private func measure() async throws -> StorageUsage {
+        try await perform { id in try await workbench.storageUsage(operationId: id) }
+    }
+
+    /// Runs one storage request under an operation identifier that `cancel` can reach.
+    private func perform<Value>(_ request: (String) async throws -> Value) async throws -> Value {
+        let id = UUID().uuidString
+        operationID = id
+        defer { if operationID == id { operationID = nil } }
+        return try await workbench.perform(operationID: id, request)
     }
 
     static func format(_ bytes: UInt64) -> String {
@@ -109,7 +137,14 @@ struct StorageSettingsView: View {
                     .disabled(storage.isWorking)
                     .accessibilityIdentifier("refresh-storage")
                 Spacer()
-                if storage.isWorking { ProgressView().controlSize(.small) }
+                if storage.isWorking {
+                    ProgressView().controlSize(.small)
+                    if storage.operationID != nil {
+                        Button("Cancel") { storage.cancel() }
+                            .help("Stop measuring or clearing")
+                            .accessibilityIdentifier("cancel-storage-operation")
+                    }
+                }
                 Button("Clear temporary files…") { showsConfirmation = true }
                     .disabled(!storage.canClear)
                     .accessibilityIdentifier("clear-temporary-storage")

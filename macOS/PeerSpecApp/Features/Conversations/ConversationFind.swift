@@ -82,7 +82,7 @@ final class ConversationFind: ObservableObject {
                         texts = page.map(\.body)
                     } else {
                         guard let webView = viewport?.messageReaders.first?.webView else {
-                            throw WorkbenchError.Unavailable(message: "The discussion renderer is not ready. Try Find again.")
+                            throw WorkbenchError.unavailable("The discussion renderer is not ready. Try Find again.")
                         }
                         var rendered: [String]?
                         for _ in 0..<200 {
@@ -94,7 +94,7 @@ final class ConversationFind: ObservableObject {
                             try await Task.sleep(for: .milliseconds(25))
                         }
                         guard let rendered, rendered.count == page.count else {
-                            throw WorkbenchError.Unavailable(message: "The discussion text could not be searched.")
+                            throw WorkbenchError.unavailable("The discussion text could not be searched.")
                         }
                         texts = rendered
                     }
@@ -120,7 +120,7 @@ final class ConversationFind: ObservableObject {
                 try Task.checkCancellation()
                 guard request == current else { return }
                 guard try await session.messageVersionForFind() == version else {
-                    throw WorkbenchError.Unavailable(message: "The discussion changed during search. Try Find again.")
+                    throw WorkbenchError.unavailable("The discussion changed during search. Try Find again.")
                 }
                 matches = found
                 status = found.isEmpty ? "No matches" : ""
