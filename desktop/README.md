@@ -1,0 +1,41 @@
+# Peer Spec desktop interface
+
+The React and TypeScript interface of the Tauri desktop app (SPEC-008). The Tauri host is
+[`crates/peer-spec-desktop`](../crates/peer-spec-desktop); it links the Rust core in process.
+
+## Rules
+
+- TypeScript holds no domain rules. Ordering, eligibility, validation and state transitions come
+  from the core; the interface renders what commands return (REQ-045.3).
+- Features reach the core only through `src/ipc/`. Nothing else imports `@tauri-apps/api`; ESLint
+  enforces this.
+- `src/generated/` (tauri-specta bindings, T2.2) is generated from the Rust definitions and never
+  edited by hand.
+- Labels, menus and messages use sentence case.
+
+## Layout
+
+| Path                   | Contents                                                                                                                                                         |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app/`             | Entry point and the window shell (toolbar, layout)                                                                                                               |
+| `src/features/<area>/` | One folder per feature area, mirroring the native app (`projects`, `reader`, `conversations`, `agent`, `review`); components, hooks and their tests side by side |
+| `src/theme/`           | Design tokens (`tokens.css`), appearance and the per-OS theme layer                                                                                              |
+| `src/components/`      | Shared controls built on React Aria Components (T2.6)                                                                                                            |
+| `src/ipc/`             | Typed calls to host commands and channels                                                                                                                        |
+| `src/generated/`       | Generated bindings (T2.2)                                                                                                                                        |
+
+## Commands
+
+Run from `desktop/`. Install with `npm ci --ignore-scripts`; new dependencies follow
+`supply-chain/approvals.toml` and must pass `python scripts/dependency-gate.py npm desktop/package-lock.json`.
+
+| Command             | Purpose                                                                |
+| ------------------- | ---------------------------------------------------------------------- |
+| `npm run typecheck` | Strict TypeScript check                                                |
+| `npm run lint`      | ESLint and Prettier check                                              |
+| `npm test`          | Vitest                                                                 |
+| `npm run build`     | Type check, then build `dist/` for the host to package                 |
+| `npm run dev`       | Development server on `127.0.0.1:5173`, used by debug host builds only |
+
+The Tauri CLI finds the host through `TAURI_APP_PATH`, for example
+`TAURI_APP_PATH=../crates/peer-spec-desktop npm run tauri -- build` from `desktop/`.
