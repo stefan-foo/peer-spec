@@ -14,7 +14,7 @@
 |---|---|
 | Windows 11 (the current development host) | Windows platform code and proofs (P2, P4, P6 with OneDrive, P7 and P8 for Windows), the WebView2 part of P5, Tauri on Windows, and `cargo check/clippy` for `aarch64-apple-darwin`. The repository sits inside OneDrive: set `CARGO_TARGET_DIR` outside the synced tree for local builds. |
 | Ubuntu 24.04 desktop machine or VM (GNOME, Wayland and X11) | Linux platform code, P1 (Linux), P3 (needs LUKS, LVM, btrfs and xfs volumes), WebKitGTK, packaging. WSL2 is acceptable for core unit tests only. |
-| Mac session | SPEC-007 carried items C1–C3, the macOS parts of P1/P6/P8, native adoption (T1.27) and Mac session B (T5.8). |
+| Mac session | SPEC-007 carried items C1–C3, the macOS parts of P1/P6/P8, native adoption (T1.27) and Mac session B (T5.8). The consolidated checklist is [mac-session.md](mac-session.md). |
 | CI (`windows-2025`, `ubuntu-24.04`, `macos-14`) | Gate, core tests, native build, Tauri builds and E2E on Windows and Linux. `windows-2025` is Windows Server, so behaviour specific to Windows 11 needs manual evidence (DR-32). |
 
 ## Gates before implementation
