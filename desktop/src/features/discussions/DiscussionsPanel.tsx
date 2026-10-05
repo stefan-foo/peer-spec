@@ -20,7 +20,7 @@ export function DiscussionsPanel({
 }: {
   onOpenDocument: (specificationId: string, path: string) => void;
 }) {
-  const { specificationId, panelOpen, setPanelOpen } = useDiscussions();
+  const { specificationId, panelOpen, setPanelOpen, selectedId } = useDiscussions();
   const panel = useRef<HTMLElement>(null);
   // Nothing is read before the pane is first shown; after that it stays mounted, hidden.
   const [opened, setOpened] = useState(panelOpen);
@@ -56,7 +56,15 @@ export function DiscussionsPanel({
               id: "discussion-thread",
               label: "Discussion",
               minSize: 300,
-              content: <DiscussionThread onOpenDocument={onOpenDocument} panel={panel} />,
+              content: (
+                <DiscussionThread
+                  conversationId={selectedId}
+                  presentation="pane"
+                  shown={panelOpen}
+                  scope={panel}
+                  onOpenDocument={onOpenDocument}
+                />
+              ),
             },
           ]}
         />
