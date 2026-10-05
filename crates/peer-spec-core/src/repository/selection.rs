@@ -21,11 +21,13 @@ pub struct ProjectSpecificationSelection {
 
 impl Workbench {
     /// Reads core-owned sidebar selections without affecting source, catalog membership or history.
+    ///
+    /// The file is replaced atomically by [`Self::save_project_specification_selection`], so this
+    /// read needs no writer section and runs on the interactive lane.
     pub fn project_specification_selections(
         &self,
     ) -> Result<Vec<ProjectSpecificationSelection>, WorkbenchError> {
-        let state = self.writer()?;
-        Ok(read(&state.store.directory)?
+        Ok(read(self.core.directory())?
             .into_iter()
             .map(
                 |(project_id, relative_paths)| ProjectSpecificationSelection {

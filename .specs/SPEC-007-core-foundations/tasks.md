@@ -320,7 +320,7 @@
 
 ### T5.1 Catalog view and repository membership
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: `catalog_view(sort, filter, visibility)` with manual order, archive split and worktree subset; `repository_membership(root)` component-wise.
 - Traceability: REQ-047.1; design §6.
@@ -328,7 +328,7 @@
 
 ### T5.2 Core watch set
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: `ProjectWatchSet` resolves watch roots, coalesces with a 300 ms debounce and 2 s maximum wait, fences by generation including standalone specifications, emits `CatalogChanged`/`DocumentChanged`; the native app forwards FSEvents paths to `note_file_events(paths)`.
 - Traceability: REQ-047.5; SCN-213.

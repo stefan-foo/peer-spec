@@ -5,11 +5,12 @@
 mod root_completion;
 use crate::operations::ScanKind;
 use crate::{
-    AddProjectResult, Cancellation, CatalogSnapshot, Workbench, WorkbenchError, catalog, creation,
-    files, project, storage, storage::Store,
+    AddProjectResult, Cancellation, CatalogSnapshot, CoreState, Workbench, WorkbenchError, catalog,
+    creation, files, project, storage, storage::Store,
 };
 use rusqlite::{OptionalExtension, params};
 use std::path::Path;
+use std::sync::Arc;
 
 impl Workbench {
     /// Reconciles explicitly opened locators without enumerating their parents or granting writes.
@@ -18,8 +19,19 @@ impl Workbench {
         &self,
         cancellation: &Cancellation,
     ) -> Result<CatalogSnapshot, WorkbenchError> {
+        Ok((*self.core.refresh_standalone_specifications(cancellation)?).clone())
+    }
+}
+
+impl CoreState {
+    /// The standalone reconciliation behind [`Workbench::refresh_standalone_specifications`],
+    /// shared with the core watch set, which runs it without an interface call.
+    pub(crate) fn refresh_standalone_specifications(
+        &self,
+        cancellation: &Cancellation,
+    ) -> Result<Arc<CatalogSnapshot>, WorkbenchError> {
         // Metadata walking stays outside the serialized writer, just like project discovery.
-        let specifications = self.core.catalog().standalone_specs.clone();
+        let specifications = self.catalog().standalone_specs.clone();
         let mut observations = Vec::with_capacity(specifications.len());
         for specification in specifications {
             cancellation.check()?;
@@ -79,9 +91,11 @@ impl Workbench {
         cancellation.check()?;
         transaction.commit()?;
         state.publish_catalog()?;
-        Ok((*state.catalog()).clone())
+        Ok(state.catalog())
     }
+}
 
+impl Workbench {
     pub fn add_project(&self, path: &str, label: &str) -> Result<AddProjectResult, WorkbenchError> {
         self.add_project_with_cancellation(path, label, &Cancellation::new())
     }
@@ -134,11 +148,23 @@ impl Workbench {
         project_id: &str,
         cancellation: &Cancellation,
     ) -> Result<CatalogSnapshot, WorkbenchError> {
-        let path = project(&self.core.catalog(), project_id)?.path;
-        let _scan =
-            self.core
-                .operations()
-                .begin_scan(kind, project_id, Path::new(&path), cancellation);
+        Ok((*self.core.scan_project(kind, project_id, cancellation)?).clone())
+    }
+}
+
+impl CoreState {
+    /// Scans one project under the supersession key `kind`; see [`crate::operations`]. Shared with
+    /// the core watch set, which scans without an interface call.
+    pub(crate) fn scan_project(
+        &self,
+        kind: ScanKind,
+        project_id: &str,
+        cancellation: &Cancellation,
+    ) -> Result<Arc<CatalogSnapshot>, WorkbenchError> {
+        let path = project(&self.catalog(), project_id)?.path;
+        let _scan = self
+            .operations()
+            .begin_scan(kind, project_id, Path::new(&path), cancellation);
         self.observe_and_publish(project_id, cancellation)
     }
 
@@ -148,9 +174,9 @@ impl Workbench {
         &self,
         project_id: &str,
         cancellation: &Cancellation,
-    ) -> Result<CatalogSnapshot, WorkbenchError> {
-        let observed_project = project(&self.core.catalog(), project_id)?;
-        let expected = storage::project_identity(&*self.core.reads()?, project_id)?;
+    ) -> Result<Arc<CatalogSnapshot>, WorkbenchError> {
+        let observed_project = project(&self.catalog(), project_id)?;
+        let expected = storage::project_identity(&*self.reads()?, project_id)?;
         let mut scan = catalog::observe_project(&observed_project, &expected, cancellation)?;
         cancellation.check()?;
         let mut state = self.writer()?;
@@ -165,8 +191,11 @@ impl Workbench {
                 "The project was removed.".into(),
             ));
         }
-        Ok((*catalog).clone())
+        Ok(catalog)
     }
+}
+
+impl Workbench {
     pub fn set_project_roots(
         &self,
         project_id: &str,
@@ -249,7 +278,7 @@ impl Workbench {
             transaction.commit()?;
             state.publish_catalog()?;
         }
-        self.observe_and_publish(project_id, cancellation)
+        Ok((*self.core.observe_and_publish(project_id, cancellation)?).clone())
     }
 
     /// Commits the trimmed display label only when the opened project's observed generation is current.
