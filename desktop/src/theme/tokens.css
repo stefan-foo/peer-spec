@@ -1,0 +1,90 @@
+/*
+ * Design tokens (SPEC-008 T2.6, design §7.2): color, type, spacing, radii and motion as CSS custom
+ * properties. Components use only these tokens. The light palette is the default; the resolved
+ * appearance (see appearance.ts) sets `data-theme="dark"` on the root element for the dark palette.
+ * The per-OS theme layer (font stack, chrome, focus ring) refines these tokens in T2.6.
+ */
+:root {
+  color-scheme: light;
+
+  /* Color */
+  --color-background: #ffffff;
+  --color-background-sidebar: #f4f4f6;
+  --color-background-toolbar: #fafafb;
+  --color-surface: #ffffff;
+  --color-surface-hover: #ececf0;
+  --color-surface-selected: #dde4f7;
+  --color-border: #d9d9df;
+  --color-text: #1d1d22;
+  --color-text-secondary: #5c5c66;
+  --color-text-tertiary: #8a8a94;
+  --color-accent: #2f5bd3;
+  --color-accent-text: #ffffff;
+  --color-focus-ring: #2f5bd3;
+  --color-danger: #c4312b;
+
+  /* Type */
+  --font-family-ui:
+    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Ubuntu, Cantarell,
+    "Noto Sans", sans-serif;
+  --font-family-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+  --font-size-small: 0.8125rem;
+  --font-size-body: 0.875rem;
+  --font-size-title: 1rem;
+  --font-size-heading: 1.25rem;
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --line-height-body: 1.45;
+  --line-height-tight: 1.2;
+
+  /* Spacing */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 8px;
+  --space-4: 12px;
+  --space-5: 16px;
+  --space-6: 24px;
+  --space-7: 32px;
+
+  /* Radii */
+  --radius-small: 4px;
+  --radius-medium: 6px;
+  --radius-large: 10px;
+
+  /* Motion */
+  --motion-duration-short: 120ms;
+  --motion-duration-medium: 200ms;
+  --motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Layout */
+  --size-toolbar-height: 44px;
+  --size-sidebar-width: 260px;
+  --size-focus-ring: 2px;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --color-background: #1e1e22;
+  --color-background-sidebar: #26262b;
+  --color-background-toolbar: #232327;
+  --color-surface: #2b2b31;
+  --color-surface-hover: #34343b;
+  --color-surface-selected: #2e3d66;
+  --color-border: #3a3a42;
+  --color-text: #ececf0;
+  --color-text-secondary: #a8a8b3;
+  --color-text-tertiary: #7c7c86;
+  --color-accent: #7b9cf5;
+  --color-accent-text: #101014;
+  --color-focus-ring: #7b9cf5;
+  --color-danger: #f0736d;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-duration-short: 0ms;
+    --motion-duration-medium: 0ms;
+  }
+}
