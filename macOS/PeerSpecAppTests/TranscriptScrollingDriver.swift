@@ -31,6 +31,8 @@ struct TranscriptScrollingDriver {
                                              to: root.appendingPathComponent("state/settings.toml"))
         }
         let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path, interface: "TranscriptScrollingDriver")
+        let changes = WorkbenchChanges(workbench: workbench)
+        defer { changes.stop() }
         let spec = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
         try await NavigationControlsChecks.run(root: root)
         if CommandLine.arguments.contains("--navigation-only") { return }
@@ -47,7 +49,7 @@ struct TranscriptScrollingDriver {
                 draft = try await workbench.startReplyDraft(conversationId: receipt.conversationId, draftId: UUID().uuidString)
             }
         }
-        let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: AgentSettings(workbench: workbench))
+        let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: AgentSettings(workbench: workbench, changes: changes))
         await session.loadMessages(after: 0)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
             styleMask: [.titled], backing: .buffered, defer: false)
