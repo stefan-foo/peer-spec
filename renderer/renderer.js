@@ -10,7 +10,24 @@
   }
   const limits = protocol.limits;
   const references = protocol.references;
-  const mermaidConfiguration = /^\s*%%\s*\{\s*(?:init|config)\s*:/im;
+  // Mermaid configuration embedded in a diagram can change security settings or inject document-wide styles
+  // (`themeCSS`), so a diagram that carries any is rejected before Mermaid is loaded (REQ-056.3, SCN-174):
+  // an `%%{init}%%`, `%%{initialize}%%` or `%%{config}%%` directive anywhere (Mermaid finds directives
+  // anywhere in the text), or front matter with anything but a plain one-line `title` or `displayMode`.
+  const mermaidDirective = /%%\s*\{\s*(?:init|initialize|config)\b/i;
+  const mermaidFrontMatter = /^\s*---[^\S\r\n]*\r?\n([\s\S]*?)\r?\n\s*---[^\S\r\n]*(?:\r?\n|$)/;
+  const permittedFrontMatterLine = /^(?:title|displayMode)[^\S\r\n]*:[^\S\r\n]*[^\s{[|>&*!%@`#][^\r\n]*$/;
+  function carriesMermaidConfiguration(definition) {
+    if (mermaidDirective.test(definition)) return true;
+    const frontMatter = mermaidFrontMatter.exec(definition);
+    if (!frontMatter) return /^\s*---/.test(definition);
+    return frontMatter[1].split(/\r?\n/)
+      .some(line => line.trim() !== "" && !permittedFrontMatterLine.test(line));
+  }
+  // Mermaid is loaded on first use, only for a document that contains a diagram, from the same packaged
+  // directory as the other vendored scripts (index.html and hosts/tauri.html do not load it).
+  const mermaidScriptPath = "vendor/mermaid.js";
+  let mermaidLoading = null;
   const maximumDiagrams = limits.maximumDiagrams;
   const maximumDiagramCharacters = limits.maximumDiagramCharacters;
   const maximumInlineSlots = limits.maximumInlineSlots;
@@ -53,6 +70,7 @@
     [references.citation.attribute, { tag: "a", valid: validReferencePath }],
     [references.citation.lineAttribute, { tag: "a", valid: value => /^[1-9][0-9]{0,9}$/.test(value) }]
   ]);
+  const contentDataAttributes = ["data-ps-source", ...referenceRules.keys()];
   const appearance = window.matchMedia("(prefers-color-scheme: dark)");
   let renderGeneration = 0;
   let diagramRenderOrdinal = 0;
@@ -82,7 +100,7 @@
   // update their reservation without rebuilding message DOM or Mermaid diagrams.
   const renderedInlineSlotMarkup = new Map();
 
-  if (!documentRoot || typeof DOMPurify === "undefined" || typeof mermaid === "undefined") {
+  if (!documentRoot || typeof DOMPurify === "undefined") {
     throw new Error("Packaged renderer dependencies are unavailable.");
   }
 
@@ -129,20 +147,71 @@
         fontFamily: "-apple-system, BlinkMacSystemFont, sans-serif"
       };
     }
-    mermaid.initialize(configuration);
+    window.mermaid.initialize(configuration);
   }
 
-  configureMermaid();
+  // Resolves once `window.mermaid` is defined. A failed load is reported by the diagram that needed it and
+  // retried by the next one, since nothing else can recover it.
+  function loadMermaid() {
+    if (window.mermaid !== undefined) return Promise.resolve();
+    if (mermaidLoading === null) {
+      mermaidLoading = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = mermaidScriptPath;
+        script.addEventListener("load", () => {
+          if (window.mermaid !== undefined) resolve();
+          else reject(new Error("The packaged Mermaid script did not define Mermaid."));
+        });
+        script.addEventListener("error", () => reject(new Error("The packaged Mermaid script could not be loaded.")));
+        document.head.appendChild(script);
+      }).catch(error => {
+        mermaidLoading = null;
+        throw error;
+      });
+    }
+    return mermaidLoading;
+  }
+
+  // Mermaid scopes the rules it generates to the diagram's SVG id. Any other rule in a diagram `<style>`
+  // element (an unscoped selector, `@import`, `@font-face`, `@media` or another at-rule) could restyle the
+  // document, so only id-scoped style rules are kept, and the element is removed when the SVG has no id
+  // (S-05). `@keyframes` stay: they style nothing unless a kept, scoped rule names them.
+  function scopeDiagramStyles(svg) {
+    const styles = svg.querySelectorAll("style");
+    if (styles.length === 0) return;
+    const scope = svg.id ? "#" + CSS.escape(svg.id) : null;
+    const scoped = selector => {
+      const part = selector.trim();
+      return scope !== null && part.startsWith(scope)
+        && (part.length === scope.length || /^[\s>+~.:[]/.test(part.slice(scope.length)));
+    };
+    styles.forEach(style => {
+      if (scope === null) {
+        style.remove();
+        return;
+      }
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(style.textContent);
+      const kept = Array.from(sheet.cssRules).filter(rule =>
+        (rule instanceof CSSStyleRule && rule.selectorText.split(",").every(scoped))
+        || rule instanceof CSSKeyframesRule);
+      style.textContent = kept.map(rule => rule.cssText).join("\n");
+    });
+  }
 
   function sanitizeDocument(markup) {
     return DOMPurify.sanitize(markup, {
       USE_PROFILES: { html: true },
       FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form", "input", "button", "textarea", "select", "svg", "math", "audio", "video"],
       FORBID_ATTR: ["style", "srcset", "formaction", "download", "target"],
-      // Core source-map spans arrive as inert data attributes. Native resolution still
-      // validates every reported span and offset before it can create a discussion.
-      ALLOW_DATA_ATTR: true,
-      ADD_ATTR: ["data-ps-source"],
+      // Content carries only the data attributes the core emits: source-map spans (validated again natively
+      // before they can create a discussion) and the protocol's references (validated by the hook above).
+      // Renderer-owned attributes (`data-peer-spec-*`, `data-discussion-marker-id`) are never accepted from
+      // content, so content cannot pose as a marker, slot or control (S-06).
+      // They are inert text, not URLs, so ALLOWED_URI_REGEXP does not apply to their values.
+      ALLOW_DATA_ATTR: false,
+      ADD_ATTR: contentDataAttributes,
+      ADD_URI_SAFE_ATTR: contentDataAttributes,
       SANITIZE_DOM: true,
       ALLOWED_URI_REGEXP: /^#/
     });
@@ -234,13 +303,15 @@
   async function themedDiagramSVG(definition) {
     for (;;) {
       const dark = appearance.matches;
+      await loadMermaid();
       configureMermaid();
-      const result = await mermaid.render("peer-spec-diagram-" + (++diagramRenderOrdinal), definition);
+      const result = await window.mermaid.render("peer-spec-diagram-" + (++diagramRenderOrdinal), definition);
       if (dark !== appearance.matches) continue;
       const template = document.createElement("template");
       template.innerHTML = sanitizeSVG(result.svg);
       const svg = template.content.querySelector("svg");
       if (!svg) throw new Error("The generated diagram did not contain a safe SVG.");
+      scopeDiagramStyles(svg);
       return { svg, appearance: dark ? "dark" : "light" };
     }
   }
@@ -271,7 +342,7 @@
       replaceWithLimitation(code, `This Mermaid diagram exceeds the ${maximumDiagramCharacters.toLocaleString("en-US")} character renderer limit.`, "diagram-limit");
       return;
     }
-    if (mermaidConfiguration.test(definition)) {
+    if (carriesMermaidConfiguration(definition)) {
       replaceWithLimitation(code, "Mermaid configuration directives are not supported. The source remains visible below.", "diagram-error");
       return;
     }
