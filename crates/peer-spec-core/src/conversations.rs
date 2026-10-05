@@ -1120,9 +1120,9 @@ pub(crate) fn append_agent_message(
     actor: &str,
 ) -> Result<(), WorkbenchError> {
     valid_id(message_id)?;
-    if !actor.starts_with("codex:") || actor.len() <= "codex:".len() {
+    if !matches!(Actor::from_stored(actor), Ok(Actor::Provider { .. })) {
         return Err(WorkbenchError::InvalidInput(
-            "Agent attribution requires a Codex model identity.".into(),
+            "Agent attribution requires a registered provider's model identity.".into(),
         ));
     }
     if body.trim().is_empty() || body.len() > 4 * 1024 * 1024 {

@@ -35,7 +35,7 @@ fn submit_json() -> Value {
         "mode": {"Steer": {"allow_new_turn": true}},
         "target_run": "r",
         "choice": {
-            "model": "m",
+            "model": {"provider": "Codex", "model_id": "m"},
             "reasoning_effort": "high",
             "integrations": {"mcp_servers_enabled": false, "plugins_enabled": true, "skills_enabled": true}
         },
@@ -265,7 +265,7 @@ fn submit_requests_round_trip_and_keep_absent_and_null_distinct() {
             },
             target_run: Some("r".into()),
             choice: Some(AgentChoice {
-                model: "m".into(),
+                model: crate::agent::ModelRef::codex("m"),
                 reasoning_effort: "high".into(),
                 integrations: Some(AgentIntegrations {
                     mcp_servers_enabled: false,
@@ -277,6 +277,10 @@ fn submit_requests_round_trip_and_keep_absent_and_null_distinct() {
         }
     );
     pinned(request, submit_json());
+    // A model names its provider (D22); a bare model string is refused at the boundary.
+    let mut bare = submit_json();
+    bare["choice"]["model"] = json!("m");
+    assert!(serde_json::from_value::<SubmitRequest>(bare).is_err());
 
     // `null` is none; an absent field is an error, never a silent none.
     for field in ["target_run", "choice", "refinement_id"] {

@@ -90,7 +90,7 @@ impl Provider {
 fn configuration() -> AgentConfiguration {
     AgentConfiguration {
         executable_path: "/fixture/provider".into(),
-        model: "fixture".into(),
+        model: crate::agent::ModelRef::codex("fixture"),
         reasoning_effort: "high".into(),
         mcp_servers_enabled: true,
         plugins_enabled: true,
@@ -373,19 +373,14 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
     let run = app.agent_run(&fixture.run_id).unwrap();
     bind_context(&app, &run);
     let capture = captured(&app, &run);
-    let requested = continuity::requested(&configuration(), &capture, &[]).unwrap();
+    let requested = boundary::requested(&configuration(), &capture, &[]).unwrap();
     let mut response =
         establish(&app, &run, &capture, &Provider::new(&fixture.root, "ok")).unwrap();
     let instructions = fixture.root.join("AGENTS.md");
     std::fs::write(&instructions, "Original instruction").unwrap();
     response["instructionSources"] = json!([instructions]);
-    let boundary = continuity::Boundary::from_response(
-        requested.clone(),
-        &response,
-        &configuration(),
-        &capture,
-    )
-    .unwrap();
+    let boundary =
+        Boundary::from_response(requested.clone(), &response, &configuration(), &capture).unwrap();
     boundary.verify_requested(&requested).unwrap();
     let mut restricted_request = requested.clone();
     for entry in restricted_request["overrides"].as_array_mut().unwrap() {
@@ -398,7 +393,7 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
             );
         }
     }
-    let restricted_boundary = continuity::Boundary::from_response(
+    let restricted_boundary = Boundary::from_response(
         restricted_request.clone(),
         &response,
         &configuration(),
@@ -421,10 +416,7 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
     // An instruction file whose read would block is refused at once. Only Unix can create one.
     if crate::platform::fixtures::create_fifo(&instructions) {
         let started = Instant::now();
-        assert!(
-            continuity::Boundary::from_response(requested, &response, &configuration(), &capture)
-                .is_err()
-        );
+        assert!(Boundary::from_response(requested, &response, &configuration(), &capture).is_err());
         assert!(started.elapsed() < Duration::from_secs(1));
     }
 }

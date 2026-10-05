@@ -9,16 +9,12 @@ mod capture;
 mod choice;
 mod composer;
 mod continuity;
-mod diagnostics;
-mod executable;
-mod opening;
 mod output;
 mod ownership;
 mod persistence;
 mod policy;
-mod prompt_protocol;
 pub mod prompts;
-mod provider_cache;
+mod providers;
 mod questions;
 mod reconciliation;
 pub mod refinement;
@@ -28,13 +24,11 @@ mod run_summaries;
 mod runner;
 pub mod scheduling;
 mod shutdown;
-mod skill_steering;
 pub mod skills;
 pub(crate) mod steering;
 mod stop;
 mod submission;
 mod text_edits;
-mod transport;
 mod types;
 use crate::execution::recover_lock;
 use crate::{Cancellation, Workbench, WorkbenchError, WriterSection};
@@ -42,7 +36,9 @@ pub use choice::{AgentChoice, AgentIntegrations};
 pub use composer::{ComposerSelection, ComposerState, EditingAction, SendUnavailableReason};
 pub(crate) use ownership::RunLease;
 pub(crate) use persistence::{load as load_run, recover};
-pub(crate) use provider_cache::ProviderCache;
+pub(crate) use providers::codex::provider_cache::ProviderCache;
+pub(crate) use providers::legacy_model;
+pub use providers::{Capability, ModelRef, ProviderKind};
 pub use run_summaries::AgentRunSummary;
 pub(crate) use run_summaries::{ACTIVE_RUN, WORKER_RUN, personal_run_ids};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -57,6 +53,11 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 pub use submission::{SubmitAction, SubmitMode, SubmitReceipt, SubmitRequest, TurnStartReason};
 pub use types::*;
+
+/// A provider, process or storage resource the agent needs is unavailable.
+pub(crate) fn unavailable(message: &str) -> WorkbenchError {
+    WorkbenchError::Unavailable(message.into())
+}
 
 /// Provider turns that may run at once, across personal and specification-worker sessions.
 const AGENT_CAPACITY: i64 = 4;
@@ -76,9 +77,11 @@ pub(crate) fn install_schema(connection: &rusqlite::Connection) -> Result<(), Wo
     Ok(())
 }
 
-/// The agent tables' part of the schema 11 → 12 upgrade, inside the caller's transaction.
+/// The agent tables' part of the schema 11 → 12 upgrade, inside the caller's transaction: context
+/// policy versions and providers (`continuity`) and stored models as [`ModelRef`] (`providers`).
 pub(crate) fn upgrade_to_12(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
-    continuity::upgrade_to_12(connection)
+    continuity::upgrade_to_12(connection)?;
+    providers::upgrade_to_12(connection)
 }
 
 /// Owns bounded live processes independently of presentation. Drop cancels and joins every worker.
@@ -262,6 +265,9 @@ impl Workbench {
     /// [`Self::discover_agent`] with caller-owned cancellation. A cancelled discovery returns
     /// [`WorkbenchError::Cancelled`] instead of an unavailable setup. Discovery uses the saved
     /// integration switches (F-03) and its result is cached for later turns.
+    ///
+    /// `available`, `diagnostic` and `executable_path` describe Codex discovery; `models` lists
+    /// the models of every registered provider in one selector (D22, SCN-235).
     pub fn discover_agent_with_cancellation(
         &self,
         cancellation: &Cancellation,
@@ -273,7 +279,7 @@ impl Workbench {
         let directory = self.core.directory().join("agent-setup");
         std::fs::create_dir_all(&directory)?;
         let directory = crate::platform::canonicalize(&directory)?;
-        let executable = executable::configured_executable(
+        let executable = providers::codex::executable::configured_executable(
             configuration
                 .as_ref()
                 .map(|c| Path::new(&c.executable_path)),
@@ -281,7 +287,7 @@ impl Workbench {
         if let Some(configuration) = &mut configuration {
             configuration.executable_path = executable.to_string_lossy().into_owned();
         }
-        let discovery = policy::discover(
+        let discovery = providers::codex::policy::discover(
             &executable,
             &directory,
             &directory,
@@ -305,6 +311,8 @@ impl Workbench {
             }
             Err(error) => (false, Some(error.to_string()), Vec::new()),
         };
+        let mut models = models;
+        models.extend(providers::listed_models());
         Ok(AgentSetup {
             executable_path: executable.to_string_lossy().into_owned(),
             available,
@@ -313,29 +321,38 @@ impl Workbench {
             configuration,
         })
     }
-    /// Validates explicit selection against actual discovery before storing it. Active runs keep
-    /// their capture. This Settings command is the only writer of `settings.toml`; turns never
-    /// write it (A-03).
+    /// Validates explicit selection against its provider's models before storing it (for Codex,
+    /// an actual discovery). Active runs keep their capture. This Settings command is the only
+    /// writer of `settings.toml`; turns never write it (A-03).
     pub fn configure_agent(&self, configuration: AgentConfiguration) -> Result<(), WorkbenchError> {
-        let _temporary_files = self.temporary_files_lease()?;
-        let directory = self.core.directory().join("agent-setup");
-        std::fs::create_dir_all(&directory)?;
-        let directory = crate::platform::canonicalize(&directory)?;
-        let discovery = policy::discover(
-            Path::new(&configuration.executable_path),
-            &directory,
-            &directory,
-            Some(&configuration),
-            &(&Cancellation::new()).into(),
-            configuration.debug_diagnostics,
-        )?;
-        policy::validate_selection(&configuration, &discovery.models)?;
-        persistence::save_configuration(&self.writer()?.store, &configuration)?;
-        self.core.provider_cache().record_discovery(
-            &configuration,
-            &directory,
-            &discovery.models,
-        )?;
+        match configuration.model.provider {
+            ProviderKind::Codex => {
+                let _temporary_files = self.temporary_files_lease()?;
+                let directory = self.core.directory().join("agent-setup");
+                std::fs::create_dir_all(&directory)?;
+                let directory = crate::platform::canonicalize(&directory)?;
+                let discovery = providers::codex::policy::discover(
+                    Path::new(&configuration.executable_path),
+                    &directory,
+                    &directory,
+                    Some(&configuration),
+                    &(&Cancellation::new()).into(),
+                    configuration.debug_diagnostics,
+                )?;
+                choice::validate_selection(&configuration, &discovery.models)?;
+                persistence::save_configuration(&self.writer()?.store, &configuration)?;
+                self.core.provider_cache().record_discovery(
+                    &configuration,
+                    &directory,
+                    &discovery.models,
+                )?;
+            }
+            #[cfg(test)]
+            ProviderKind::Fake => {
+                choice::validate_selection(&configuration, &providers::fake::models())?;
+                persistence::save_configuration(&self.writer()?.store, &configuration)?;
+            }
+        }
         Ok(())
     }
     /// Admits an explicit action from a posted human comment and the displayed conversation revision.
@@ -439,7 +456,7 @@ impl Workbench {
     pub fn agent_action(&self, run_id: &str) -> Result<AgentAction, WorkbenchError> {
         let state = self.writer()?;
         let run = persistence::load(&state.store.connection, run_id)?
-            .ok_or_else(|| transport::unavailable("Agent run is unavailable."))?;
+            .ok_or_else(|| unavailable("Agent run is unavailable."))?;
         Ok(capture::identity(&state, &run)?.action)
     }
 
@@ -555,7 +572,7 @@ impl Workbench {
                 }
             }
         }
-        let lease=ownership::RunLease::acquire(&state.store.directory,run_id)?.ok_or_else(|| transport::unavailable("This run identity is currently being admitted by another owner. Retry the same request."))?;
+        let lease=ownership::RunLease::acquire(&state.store.directory,run_id)?.ok_or_else(|| unavailable("This run identity is currently being admitted by another owner. Retry the same request."))?;
         let count: i64 =
             transaction.query_row("SELECT COUNT(*) FROM agent_reservations", [], |row| {
                 row.get(0)
@@ -770,7 +787,7 @@ impl Workbench {
 
     pub fn agent_run(&self, run_id: &str) -> Result<AgentRun, WorkbenchError> {
         persistence::load(&self.writer()?.store.connection, run_id)?
-            .ok_or_else(|| transport::unavailable("Agent run is unavailable."))
+            .ok_or_else(|| unavailable("Agent run is unavailable."))
     }
     pub fn list_agent_runs(&self, conversation_id: &str) -> Result<Vec<AgentRun>, WorkbenchError> {
         let state = self.writer()?;
@@ -981,14 +998,14 @@ fn prepare_run(
         stop.check_now()?;
         let state = state
             .writer()
-            .map_err(|_| transport::unavailable("Workbench storage is unavailable."))?;
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         let transaction = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
         )?;
         persistence::require_reservation(&transaction, &run.run_id, &lease.token)?;
         let saved = persistence::load(&transaction, &run.run_id)?
-            .ok_or_else(|| transport::unavailable("Admitted run is unavailable."))?;
+            .ok_or_else(|| unavailable("Admitted run is unavailable."))?;
         if saved.status != AgentRunStatus::Preparing || saved.capture != AgentCaptureState::Pending
         {
             return Err(WorkbenchError::Conflict(
@@ -1023,9 +1040,9 @@ fn prepare_run(
             let cleanup = {
                 let state = state
                     .writer()
-                    .map_err(|_| transport::unavailable("Workbench storage is unavailable."))?;
+                    .map_err(|_| unavailable("Workbench storage is unavailable."))?;
                 run = persistence::load(&state.store.connection, &run.run_id)?
-                    .ok_or_else(|| transport::unavailable("Admitted run is unavailable."))?;
+                    .ok_or_else(|| unavailable("Admitted run is unavailable."))?;
                 drop(state);
                 if run.capture == AgentCaptureState::Pending {
                     capture::discard_pending(&directory, &run.run_id).err()
@@ -1035,13 +1052,13 @@ fn prepare_run(
             };
             let state = state
                 .writer()
-                .map_err(|_| transport::unavailable("Workbench storage is unavailable."))?;
+                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
             let transaction = rusqlite::Transaction::new_unchecked(
                 &state.store.connection,
                 rusqlite::TransactionBehavior::Immediate,
             )?;
             run = persistence::load(&transaction, &run.run_id)?
-                .ok_or_else(|| transport::unavailable("Admitted run is unavailable."))?;
+                .ok_or_else(|| unavailable("Admitted run is unavailable."))?;
             run.status = if cancellation.check().is_err()
                 || persistence::cancellation_requested(&transaction, &run.run_id)?
             {

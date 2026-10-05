@@ -23,7 +23,8 @@ pub struct EditingOptions {
     pub default_mode: EditingMode,
     pub conflict_policy: ConflictPolicy,
     pub fresh_context: bool,
-    pub worker_model: Option<String>,
+    /// The Single worker's model override; with `worker_reasoning`, or neither.
+    pub worker_model: Option<ModelRef>,
     pub worker_reasoning: Option<String>,
     #[serde(default)]
     pub idle_context_minutes: Option<u32>,
@@ -52,7 +53,7 @@ impl EditingOptions {
         if self
             .worker_model
             .as_ref()
-            .is_some_and(|s| s.trim().is_empty())
+            .is_some_and(|model| model.model_id.trim().is_empty())
             || self
                 .worker_reasoning
                 .as_ref()
@@ -149,4 +150,9 @@ pub struct EditingActivity {
     pub blocker: Option<QueueBlocker>,
     pub context_events: Vec<String>,
     pub next_context_action: Option<String>,
+    /// Whether the worker's provider can compact its context ("Compact before next request"):
+    /// the provider of the worker override, else of the Settings default model; absent while no
+    /// provider is configured. Fresh context needs no provider action and is always available
+    /// (REQ-062.3, SCN-252).
+    pub compact_context: Option<Capability>,
 }

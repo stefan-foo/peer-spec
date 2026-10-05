@@ -29,7 +29,7 @@ fn snapshot(app: &Workbench, specification: &str) -> Snapshot {
 fn configuration() -> AgentConfiguration {
     AgentConfiguration {
         executable_path: "/unused".into(),
-        model: "fixture".into(),
+        model: crate::agent::ModelRef::codex("fixture"),
         reasoning_effort: "high".into(),
         mcp_servers_enabled: true,
         plugins_enabled: true,

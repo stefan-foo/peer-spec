@@ -2,7 +2,8 @@
 //! Mode selections preserve existing work; presentation never infers approval or replays uncertain turns.
 use super::{
     AgentActionIntent, AgentCaptureState, AgentChoice, AgentConfiguration, AgentRun,
-    AgentRunStatus, CapturedRequest, TurnPreparation, capture, continuity, ownership, persistence,
+    AgentRunStatus, Capability, CapturedRequest, ModelRef, TurnPreparation, capture, continuity,
+    ownership, persistence,
 };
 use crate::{Cancellation, ChangeKind, Workbench, WorkbenchError, WriterSection, storage::Store};
 pub(super) use commands::{Enqueued, QueuedRequest};

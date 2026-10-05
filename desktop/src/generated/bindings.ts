@@ -5,7 +5,10 @@
 export type Actor = 
 /**  The person using this app; only these messages can be corrected or acted on. */
 "LocalHuman" | 
-/**  A provider-owned message, attributed to the model that produced it. */
+/**
+ *  A provider-owned message, attributed to the model that produced it. `provider` is the
+ *  registered provider's [`ProviderKind::id`].
+ */
 { Provider: {
 	provider: string,
 	model: string,

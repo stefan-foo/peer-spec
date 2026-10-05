@@ -1,14 +1,13 @@
 //! A single-use provider thread shares the established read-only execution policy and transport.
-use super::{TEXT_LIMIT, validate_text};
-use crate::agent::{
-    AgentConfiguration,
+use super::{
     opening::{self, SessionTarget},
-    policy, prompts,
     provider_cache::{ProtocolContract, ProviderCache},
-    repository::RepositoryContext,
-    skills,
-    stop::StopCheckpoint,
-    transport::{Frame, LATE_FRAME_BOUND, Transport, unavailable},
+    transport::{self, Frame, LATE_FRAME_BOUND, Transport},
+};
+use crate::agent::refinement::{TEXT_LIMIT, validate_text};
+use crate::agent::{
+    AgentConfiguration, prompts, repository::RepositoryContext, skills, stop::StopCheckpoint,
+    unavailable,
 };
 use crate::{Cancellation, WorkbenchError};
 use serde::Deserialize;
@@ -21,7 +20,7 @@ const INSTRUCTIONS: &str = "You refine an unsent prompt. Apply the user's refine
 /// Refines `draft` in a fresh ephemeral thread. The session is opened by the same function as
 /// discussion turns (`opening::open`, with the discovery cache), without continuity: refinement
 /// never resumes or binds a thread.
-pub(super) fn execute(
+pub(in crate::agent) fn execute(
     cache: &ProviderCache,
     configuration: &AgentConfiguration,
     repository: &RepositoryContext,
@@ -60,12 +59,12 @@ pub(super) fn execute(
     let mut transport = opened.transport;
     repository.verify()?;
     let response = transport.request("thread/start", json!({
-        "cwd":repository.working_directory, "model":configuration.model,
+        "cwd":repository.working_directory, "model":configuration.model.model_id,
         "approvalPolicy":"never", "permissions":"peer-ask", "developerInstructions":INSTRUCTIONS,
-        "runtimeWorkspaceRoots":policy::runtime_workspace_roots(&repository.root, &capture, configuration)?,
+        "runtimeWorkspaceRoots":super::policy::runtime_workspace_roots(&repository.root, &capture, configuration)?,
         "allowProviderModelFallback":false, "ephemeral":true
     }))?;
-    policy::verify_thread(&response, configuration, &repository.working_directory)?;
+    super::policy::verify_thread(&response, configuration, &repository.working_directory)?;
     repository.verify()?;
     let thread_id = response["thread"]["id"]
         .as_str()
@@ -88,7 +87,7 @@ pub(super) fn execute(
     let mut input = vec![json!({"type":"text","text":prompt})];
     input.extend(prepared.inputs);
     let start_id = transport.begin_request("turn/start", json!({
-        "threadId":thread_id, "model":configuration.model, "effort":configuration.reasoning_effort,
+        "threadId":thread_id, "model":configuration.model.model_id, "effort":configuration.reasoning_effort,
         "input":input, "outputSchema":{"type":"object","additionalProperties":false,
             "required":["refined_prompt"],"properties":{"refined_prompt":{"type":"string"}}}
     }))?;
@@ -132,7 +131,7 @@ impl RefinementTurn {
     ) -> Result<(), WorkbenchError> {
         if frame.method.is_none() && frame.id == Some(json!(start_id)) {
             if let Some(error) = &frame.error {
-                return Err(crate::agent::transport::rpc_rejection("turn/start", error));
+                return Err(transport::rpc_rejection("turn/start", error));
             }
             self.bind(
                 frame

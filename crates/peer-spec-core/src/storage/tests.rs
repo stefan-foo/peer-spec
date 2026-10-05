@@ -222,7 +222,8 @@ fn writer_transactions_begin_immediately() {
 }
 
 /// A schema 11 store as the baseline build left it: baseline tables, `objects/LAYOUT`, and a
-/// project, a specification and a bound agent context.
+/// project, a specification, a bound agent context and records that name bare Codex models (a
+/// run, a discussion's composer choice, the legacy settings row and the worker override).
 fn populated_baseline(scratch: &Scratch) {
     let db = database(&scratch.0);
     db.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
@@ -233,7 +234,15 @@ fn populated_baseline(scratch: &Scratch) {
          INSERT INTO specifications(id,identity,project_id,path,title,relative_path,available)
              VALUES('s1','identity-s1','p1','/work/one/specs/A','A','specs/A',1);
          INSERT INTO agent_continuity(context_id,provider_thread_id,boundary,sent_messages)
-             VALUES('c1','thread-1','{}','[\"m1\"]');",
+             VALUES('c1','thread-1','{}','[\"m1\"]');
+         INSERT INTO conversations(id,specification_id,title,scope,composer_preferences)
+             VALUES('d1','s1','D','global',
+                 '{\"mode\":\"ask\",\"model\":{\"model\":\"saved\",\"reasoning_effort\":\"low\"}}');
+         INSERT INTO agent_runs(id,conversation_id,snapshot)
+             VALUES('r1','d1','{\"run_id\":\"r1\",\"requested_model\":\"gpt-a\",\"effective_model\":null}');
+         INSERT INTO agent_settings(id,configuration)
+             VALUES(1,'{\"executable_path\":\"/codex\",\"model\":\"gpt-a\",\"reasoning_effort\":\"high\"}');
+         UPDATE editing_defaults SET options=json_set(options,'$.worker_model','gpt-w','$.worker_reasoning','low');",
     )
     .unwrap();
     drop(db);
@@ -290,6 +299,41 @@ fn a_populated_schema_11_store_upgrades_to_12_preserving_data_with_projects_trus
         )
         .unwrap();
     assert_eq!(context, ("thread-1".into(), "[\"m1\"]".into(), 1));
+    // D22: the bound context carries its provider, and stored bare models are Codex models.
+    let codex = |model: &str| serde_json::json!({"provider": "Codex", "model_id": model});
+    let read = |sql: &str| -> serde_json::Value {
+        serde_json::from_str(
+            &store
+                .connection
+                .query_row(sql, [], |r| r.get::<_, String>(0))
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let provider: String = store
+        .connection
+        .query_row(
+            "SELECT provider FROM agent_continuity WHERE context_id='c1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(provider, "codex");
+    let run = read("SELECT snapshot FROM agent_runs WHERE id='r1'");
+    assert_eq!(run["requested_model"], codex("gpt-a"));
+    assert_eq!(run["effective_model"], serde_json::Value::Null);
+    assert_eq!(
+        read("SELECT configuration FROM agent_settings")["model"],
+        codex("gpt-a")
+    );
+    assert_eq!(
+        read("SELECT composer_preferences FROM conversations WHERE id='d1'")["model"]["model"],
+        codex("saved")
+    );
+    assert_eq!(
+        read("SELECT options FROM editing_defaults")["worker_model"],
+        codex("gpt-w")
+    );
     drop(store);
     drop(scratch.open().unwrap());
 }
