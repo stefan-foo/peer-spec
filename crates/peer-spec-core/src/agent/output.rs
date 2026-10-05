@@ -570,6 +570,12 @@ pub(super) fn commit(
                 // An expected user edit: the run completed and its proposal waits for review
                 // (Conflicted) with its diagnostic; no integration receipt is written.
                 Ok(crate::review::AutomaticApplication::LeftForReview(_)) => {}
+                // The answer stands, so the run completed; the fault stays visible on it.
+                Ok(crate::review::AutomaticApplication::StoppedOnError(error)) => {
+                    completed.error = Some(format!(
+                        "Agent edits could not be applied automatically: {error} The suggestion is waiting for review."
+                    ));
+                }
                 Err(error) => {
                     completed.status = AgentRunStatus::Failed;
                     completed.error = Some(format!(

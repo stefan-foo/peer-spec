@@ -138,6 +138,40 @@ fn start_fresh_archives_the_earlier_store_beside_it_and_creates_a_baseline() {
 }
 
 #[test]
+fn a_folder_of_other_files_is_refused_and_never_archived_or_narrowed() {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.data()).unwrap();
+    std::fs::write(fixture.data().join("notes.txt"), b"user file").unwrap();
+    std::fs::set_permissions(fixture.data(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let before = contents(&fixture.data());
+    let refused = StoreRefusal::NotADataDirectory {
+        path: fixture.data().to_string_lossy().into_owned(),
+    };
+    assert!(matches!(
+        fixture.open(),
+        Err(WorkbenchError::StoreRefused(refusal)) if refusal == refused
+    ));
+    assert!(matches!(
+        Workbench::start_fresh(Some(fixture.data().to_str().unwrap()), "test"),
+        Err(WorkbenchError::StoreRefused(refusal)) if refusal == refused
+    ));
+    assert_eq!(contents(&fixture.data()), before);
+    assert_eq!(
+        std::fs::read_dir(&fixture.root).unwrap().count(),
+        1,
+        "nothing archived"
+    );
+    assert_eq!(
+        std::fs::metadata(fixture.data())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o755
+    );
+}
+
+#[test]
 fn start_fresh_is_refused_for_a_current_store() {
     let fixture = Fixture::new();
     drop(fixture.open().unwrap());

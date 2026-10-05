@@ -8,13 +8,22 @@
 //! every call; the durable flag is read through the read pool (never the writer) at most once per
 //! [`DURABLE_INTERVAL`], so with the 100 ms provider receive loop a durable stop is observed within
 //! one second without a database read per iteration.
+//!
+//! A periodic read that fails for any reason other than a stop or a closed workbench does not end
+//! the turn: the token still stops it at once, and the flag is read again at the next interval.
+//! After [`MAXIMUM_FAILED_READS`] failures in a row the error ends the turn, so storage that stays
+//! unreadable cannot keep a turn running whose stop could not be observed.
 use crate::{Cancellation, CoreState, WorkbenchError};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Minimum spacing of durable stop-flag reads. Shorter than one second so that, with loop
 /// iterations of at most 100 ms, a committed stop is observed within one second.
 pub(super) const DURABLE_INTERVAL: Duration = Duration::from_millis(900);
+
+/// Consecutive failed periodic reads of the durable flag tolerated before the error ends the turn.
+const MAXIMUM_FAILED_READS: u32 = 10;
 
 /// A run's stop signal, shared by its setup phases and turn loop.
 ///
@@ -33,6 +42,8 @@ struct DurableStop {
     run_id: String,
     /// When the flag may be read next. Taken only for the comparison, never across the read.
     next_read: Mutex<Instant>,
+    /// Periodic reads that failed in a row; a successful read resets it.
+    failed_reads: AtomicU32,
 }
 
 impl StopCheckpoint {
@@ -44,6 +55,7 @@ impl StopCheckpoint {
                 core,
                 run_id: run_id.to_owned(),
                 next_read: Mutex::new(Instant::now()),
+                failed_reads: AtomicU32::new(0),
             })),
         }
     }
@@ -55,7 +67,8 @@ impl StopCheckpoint {
 
     /// Fails with [`WorkbenchError::Cancelled`] once the run was stopped. Checks the token on
     /// every call and the durable flag at most once per [`DURABLE_INTERVAL`]; a durable stop also
-    /// cancels the token, so every later check of either kind fails at once.
+    /// cancels the token, so every later check of either kind fails at once. A failed read is
+    /// tolerated up to [`MAXIMUM_FAILED_READS`] times in a row (see the module documentation).
     pub(crate) fn check(&self) -> Result<(), WorkbenchError> {
         self.cancellation.check()?;
         let Some(durable) = &self.durable else {
@@ -69,7 +82,25 @@ impl StopCheckpoint {
             }
             *next_read = now + DURABLE_INTERVAL;
         }
-        self.read_durable(durable)
+        match self.read_durable(durable) {
+            Ok(()) => {
+                durable.failed_reads.store(0, Ordering::Relaxed);
+                Ok(())
+            }
+            Err(error @ (WorkbenchError::Cancelled(_) | WorkbenchError::Closed(_))) => Err(error),
+            Err(error) => {
+                let failed = durable.failed_reads.fetch_add(1, Ordering::Relaxed) + 1;
+                if failed >= MAXIMUM_FAILED_READS {
+                    return Err(error);
+                }
+                if failed == 1 {
+                    eprintln!(
+                        "Peer Spec: the stop request of a running turn could not be read ({error}); retrying."
+                    );
+                }
+                Ok(())
+            }
+        }
     }
 
     /// Reads the durable flag now, regardless of the interval. Used where a decision must not act

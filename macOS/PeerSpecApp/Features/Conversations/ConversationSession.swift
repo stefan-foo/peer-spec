@@ -496,6 +496,9 @@ final class ConversationSession: ObservableObject, Identifiable {
         guard pendingAgentAction == nil, !isAdmittingAgentAction, !agent.isStarting,
               steeringRequestID == nil else { return false }
         if frozenSubmission?.targetRunID != nil { return true }
+        // Whether an Agent submission steers the running turn or is queued is the core's answer for the choices
+        // shown; until it is read again after a choice, sending would steer a turn it should have queued behind.
+        if mode == .proposeChanges, agent.hasActiveRun, currentComposerState == nil { return false }
         if hasComposerActiveRun { return agent.activeRun?.status == .running }
         return canSendAsAdvised
     }

@@ -70,7 +70,9 @@ pub fn encode(name: &str, path: &str, digest: &str) -> Result<String, WorkbenchE
 pub fn decode(body: &str) -> Result<Vec<SkillMention>, WorkbenchError> {
     let mut result = Vec::new();
     let mut quoted = 0usize;
-    let mut current: Option<(Range<usize>, String, String)> = None;
+    // The label is the source between the link's first and last inner events, not its text
+    // events: a name such as `_draft_` parses as emphasis and would otherwise lose its underscores.
+    let mut current: Option<(Range<usize>, String, Option<Range<usize>>)> = None;
     for (event, range) in Parser::new(body).into_offset_iter() {
         match event {
             Event::Start(Tag::BlockQuote(_)) => quoted += 1,
@@ -78,16 +80,12 @@ pub fn decode(body: &str) -> Result<Vec<SkillMention>, WorkbenchError> {
             Event::Start(Tag::Link { dest_url, .. })
                 if quoted == 0 && dest_url.contains(MARKER) =>
             {
-                current = Some((range, dest_url.to_string(), String::new()));
-            }
-            Event::Text(text) if current.is_some() => {
-                if let Some((_, _, label)) = &mut current {
-                    label.push_str(&text);
-                }
+                current = Some((range, dest_url.to_string(), None));
             }
             Event::End(TagEnd::Link) => {
                 if let Some((mut source, destination, label)) = current.take() {
                     source.end = range.end;
+                    let label = label.map_or("", |label| &body[label]);
                     let Some(name) = label.strip_prefix('$') else {
                         return Err(WorkbenchError::InvalidInput(
                             "A skill selection must have a $skill-name label.".into(),
@@ -105,7 +103,13 @@ pub fn decode(body: &str) -> Result<Vec<SkillMention>, WorkbenchError> {
                     });
                 }
             }
-            _ => {}
+            _ => {
+                if let Some((_, _, label)) = &mut current {
+                    let span = label.get_or_insert_with(|| range.clone());
+                    span.start = span.start.min(range.start);
+                    span.end = span.end.max(range.end);
+                }
+            }
         }
     }
     Ok(result)
@@ -228,6 +232,8 @@ fn decode_path(path: &str) -> Result<String, WorkbenchError> {
         if first == b'%' {
             let value = rest
                 .get(..2)
+                // `from_str_radix` alone would also accept a sign, as in `%+f`.
+                .filter(|hex| hex.iter().all(u8::is_ascii_hexdigit))
                 .and_then(|hex| std::str::from_utf8(hex).ok())
                 .and_then(|hex| u8::from_str_radix(hex, 16).ok())
                 .ok_or_else(|| {

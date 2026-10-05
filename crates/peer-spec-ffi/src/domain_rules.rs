@@ -269,19 +269,6 @@ impl Workbench {
         .into())
     }
 
-    /// The canonical Markdown mention of one discovered skill pinned to its package digest.
-    pub async fn encode_skill_mention(
-        &self,
-        name: String,
-        path: String,
-        digest: String,
-    ) -> Result<String, WorkbenchError> {
-        run(Lane::Interactive, move |_| {
-            skill_mentions::encode(&name, &path, &digest)
-        })
-        .await
-    }
-
     /// The active skill mentions of a body in source order; a damaged selection is an error.
     pub async fn decode_skill_mentions(
         &self,

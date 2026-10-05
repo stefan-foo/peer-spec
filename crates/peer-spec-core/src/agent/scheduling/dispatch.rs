@@ -482,10 +482,7 @@ impl Workbench {
                     "UPDATE editing_jobs SET state='Queued',version=version+1 WHERE id=?1",
                     [&job.job_id],
                 )?;
-                tx.execute(
-                    "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1",
-                    [id],
-                )?;
+                bump_revision(&tx, id)?;
                 tx.commit()?;
                 publish_editing(&state, id)?;
                 return Ok(true);
@@ -494,10 +491,7 @@ impl Workbench {
                 "UPDATE editing_jobs SET state='Failed',diagnostic=?2,version=version+1 WHERE id=?1",
                 params![job.job_id, error.to_string()],
             )?;
-            tx.execute(
-                "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1",
-                [id],
-            )?;
+            bump_revision(&tx, id)?;
             if let Some(mut run) = persistence::load(&tx, &job.job_id)? {
                 if run.status == AgentRunStatus::Queued {
                     run.status = AgentRunStatus::Failed;
@@ -543,10 +537,7 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
             params![job.job_id, encoded(&job.state)?],
         )?;
         if changed != 0 {
-            tx.execute(
-                "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1",
-                [id],
-            )?;
+            bump_revision(&tx, id)?;
         }
     }
     view.jobs
@@ -568,10 +559,7 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
                     "UPDATE editing_jobs SET state=?2,version=version+1 WHERE id=?1",
                     params![job.job_id, encoded(&settled)?],
                 )?;
-                tx.execute(
-                    "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1",
-                    [id],
-                )?;
+                bump_revision(&tx, id)?;
             }
             if settled == EditingJobState::WaitingForReview {
                 tx.commit()?;
@@ -588,10 +576,7 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
                     "INSERT OR REPLACE INTO editing_worker_receipts(job_id,receipt) VALUES(?1,?2)",
                     params![job.job_id, serde_json::to_string(&receipt)?],
                 )?;
-                tx.execute(
-                            "UPDATE editing_specs SET paused=1,reason=?2,revision=revision+1 WHERE specification_id=?1",
-                            params![id, format!("Predecessor needs attention: {:?}", settled)],
-                        )?;
+                pause_queue(&tx, id, &format!("Predecessor needs attention: {:?}", settled))?;
                 tx.commit()?;
                 settle_mode_transition(&state.store, id)?;
                 return Ok(HeadClaim::Idle);
@@ -615,7 +600,7 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
                 | EditingJobState::NeedsClarification
         )
     }) {
-        tx.execute("UPDATE editing_specs SET paused=1,reason='Predecessor needs attention',revision=revision+1 WHERE specification_id=?1",[id])?;
+        pause_queue(&tx, id, "Predecessor needs attention")?;
         tx.commit()?;
         return Ok(HeadClaim::Idle);
     }
@@ -631,7 +616,7 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
     };
     if job.mode != view.effective_mode {
         tx.execute("UPDATE editing_jobs SET state='NeedsResubmission',version=version+1 WHERE id=?1 AND state!='NeedsResubmission'",[&job.job_id])?;
-        tx.execute("UPDATE editing_specs SET paused=1,reason='Waiting request needs explicit resubmission for this editing mode',revision=revision+1 WHERE specification_id=?1",[id])?;
+        pause_queue(&tx, id, "Waiting request needs explicit resubmission for this editing mode")?;
         tx.commit()?;
         return Ok(HeadClaim::Idle);
     }
@@ -642,7 +627,7 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
             |r| r.get(0),
         )?)?;
         if !prerequisite.fulfilled() {
-            tx.execute("UPDATE editing_specs SET paused=1,reason='A required predecessor result is not fulfilled',revision=revision+1 WHERE specification_id=?1",[id])?;
+            pause_queue(&tx, id, "A required predecessor result is not fulfilled")?;
             tx.commit()?;
             return Ok(HeadClaim::Idle);
         }
@@ -677,10 +662,7 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
         );
     }
     tx.execute("UPDATE editing_jobs SET state='Running',generation=?2,version=version+1 WHERE id=?1 AND state IN('Queued','NeedsResubmission')",params![job.job_id,view.generation])?;
-    tx.execute(
-        "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1",
-        [id],
-    )?;
+    bump_revision(&tx, id)?;
     tx.commit()?;
     Ok(HeadClaim::Dispatch(Box::new((job.clone(), frozen))))
 }

@@ -24,18 +24,7 @@ pub struct SkillCatalog {
 impl From<core::SkillCatalog> for SkillCatalog {
     fn from(value: core::SkillCatalog) -> Self {
         Self {
-            skills: value
-                .skills
-                .into_iter()
-                .map(|skill| AgentSkill {
-                    name: skill.name,
-                    description: skill.description,
-                    path: skill.path,
-                    origin: skill.origin,
-                    is_project: skill.is_project,
-                    mention: skill.mention,
-                })
-                .collect(),
+            skills: value.skills.into_iter().map(Into::into).collect(),
             diagnostics: value.diagnostics,
         }
     }

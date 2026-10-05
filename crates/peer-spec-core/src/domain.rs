@@ -153,6 +153,8 @@ pub enum StoreRefusal {
     CloudProviderRoot { path: String },
     /// The directory holds a store from before the baseline; Start fresh archives it beside itself.
     NeedsFreshStart { path: String },
+    /// The directory holds other files and no Peer Spec data; its files are never archived or changed.
+    NotADataDirectory { path: String },
     /// The directory holds a store or object layout written by a newer core version.
     CreatedByNewerVersion { path: String },
     /// The linked SQLite library differs from the reviewed source or required options.
@@ -188,6 +190,10 @@ impl std::fmt::Display for StoreRefusal {
             Self::NeedsFreshStart { path } => write!(
                 f,
                 "The data directory {path} was created by an earlier development version of Peer Spec and cannot be opened. Start fresh renames it to a dated archive beside it and creates a new data directory; nothing is deleted."
+            ),
+            Self::NotADataDirectory { path } => write!(
+                f,
+                "The folder {path} contains other files and is not a Peer Spec data directory. Choose an empty folder or an existing Peer Spec data directory; its files were not archived or changed."
             ),
             Self::CreatedByNewerVersion { path } => write!(
                 f,
