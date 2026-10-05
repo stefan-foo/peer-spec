@@ -60,7 +60,14 @@ class Report:
 
     def render(self) -> str:
         head = subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        dirty = subprocess.run(["git", "-C", str(REPO_ROOT), "status", "--porcelain"], capture_output=True, text=True).stdout.strip()
+        # The harness itself must match the commit; other people's uncommitted work elsewhere in the
+        # checkout does not affect what ran, so it is counted, not treated as a dirty build.
+        harness = Path(__file__).resolve().relative_to(REPO_ROOT).as_posix()
+        harness_dirty = subprocess.run(["git", "-C", str(REPO_ROOT), "status", "--porcelain", "--", harness],
+                                       capture_output=True, text=True).stdout.strip()
+        others = len(subprocess.run(["git", "-C", str(REPO_ROOT), "status", "--porcelain"], capture_output=True, text=True).stdout.splitlines())
+        dirty = (f" (UNCOMMITTED CHANGES in `{harness}`)" if harness_dirty else
+                 f" (`{harness}` matches this commit; {others} other uncommitted path(s) in the checkout)" if others else "")
         lines = [
             f"# Proof {self.proof} — {self.title} ({target_name()})",
             "",
@@ -68,7 +75,7 @@ class Report:
             "|---|---|",
             f"| Proof | {self.proof} |",
             f"| Date | {dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} |",
-            f"| Build commit | `{head}`{' (uncommitted changes present)' if dirty else ''} |",
+            f"| Build commit | `{head}`{dirty} |",
             f"| Target | {platform.system()} {platform.release()} ({platform.version()}), {platform.machine()} |",
             *[f"| {name} | {value} |" for name, value in self.versions.items()],
             "| Observer | `scripts/proof.py` |",
