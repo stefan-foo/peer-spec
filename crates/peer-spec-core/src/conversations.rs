@@ -123,6 +123,7 @@ impl rusqlite::types::FromSql for DiscussionScope {
 
 /// A shared persisted composer identity. The revision is a compare-and-set token.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Draft {
     pub composer_preferences: ComposerPreferences,
     pub scope: DiscussionScope,

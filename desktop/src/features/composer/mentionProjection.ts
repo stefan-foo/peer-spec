@@ -1,0 +1,164 @@
+/**
+ * Skill mentions in the composer's text (`conversations-review.md` §7, `SkillMentionProjection`).
+ *
+ * A selected skill is saved in the draft as the core's canonical Markdown link, which is long and
+ * unreadable. The composer shows it as the compact name `$name` and remembers, for each such name,
+ * the canonical text it stands for. Only a name that is still exactly as it was inserted serializes
+ * back to its canonical link; an edit that touches it makes it ordinary text. The core's codec
+ * decides which links are mentions (`locate_skill_mentions`); this file only moves between the two
+ * texts and keeps the ranges right while the person types. Ranges are UTF-16 code units, which are
+ * the textarea's and the core's `start_utf16` coordinates.
+ */
+import type { AgentSkill, LocatedSkillMention } from "../../generated/bindings";
+
+/** One mention in the displayed text: where `$name` is, and the canonical link it stands for. */
+export interface ProjectedMention {
+  start: number;
+  end: number;
+  /** The core's canonical Markdown link. */
+  source: string;
+  /** The skill's `SKILL.md` path, the chip's tooltip. */
+  path: string;
+}
+
+/** The text a person sees and edits, with the mentions in it. */
+export interface Projection {
+  text: string;
+  mentions: readonly ProjectedMention[];
+}
+
+export const emptyProjection: Projection = { text: "", mentions: [] };
+
+/** The displayed form of a mention. */
+export function displayName(name: string): string {
+  return `$${name}`;
+}
+
+/**
+ * Shows `body` (canonical text) with every mention the core located as its compact name.
+ * `located` is in source order, as the core returns it.
+ */
+export function projectBody(body: string, located: readonly LocatedSkillMention[]): Projection {
+  let text = "";
+  let cursor = 0;
+  const mentions: ProjectedMention[] = [];
+  for (const mention of located) {
+    const start = mention.start_utf16;
+    const end = mention.end_utf16;
+    if (start < cursor || end > body.length) continue;
+    text += body.slice(cursor, start);
+    const shown = displayName(mention.name);
+    mentions.push({
+      start: text.length,
+      end: text.length + shown.length,
+      source: body.slice(start, end),
+      path: mention.path,
+    });
+    text += shown;
+    cursor = end;
+  }
+  return { text: text + body.slice(cursor), mentions };
+}
+
+/** The canonical text to save and submit: each mention replaced by its link. */
+export function sourceOf(projection: Projection): string {
+  return sourceOfRange(projection, 0, projection.text.length);
+}
+
+/**
+ * The canonical text of `start..end` of the displayed text, for copying: a mention wholly inside
+ * the range is its link; one the range cuts through is the plain text it shows.
+ */
+export function sourceOfRange(projection: Projection, start: number, end: number): string {
+  let out = "";
+  let cursor = start;
+  for (const mention of projection.mentions) {
+    if (mention.end <= start || mention.start >= end) continue;
+    if (mention.start < start || mention.end > end) continue;
+    out += projection.text.slice(cursor, mention.start) + mention.source;
+    cursor = mention.end;
+  }
+  return out + projection.text.slice(cursor, end);
+}
+
+/**
+ * The projection after the person edited the displayed text to `next`. The edit is the one
+ * contiguous change between the two texts: mentions before it stay, mentions after it move by its
+ * length, and a mention it touches (inside it, or cut by it) becomes ordinary text.
+ */
+export function editProjection(projection: Projection, next: string): Projection {
+  const previous = projection.text;
+  if (previous === next) return projection;
+  const limit = Math.min(previous.length, next.length);
+  let prefix = 0;
+  while (prefix < limit && previous.charCodeAt(prefix) === next.charCodeAt(prefix)) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < limit - prefix &&
+    previous.charCodeAt(previous.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)
+  ) {
+    suffix += 1;
+  }
+  const removedEnd = previous.length - suffix;
+  const delta = next.length - previous.length;
+  const mentions: ProjectedMention[] = [];
+  for (const mention of projection.mentions) {
+    if (mention.end <= prefix) {
+      mentions.push(mention);
+    } else if (mention.start >= removedEnd) {
+      mentions.push({ ...mention, start: mention.start + delta, end: mention.end + delta });
+    }
+  }
+  return { text: next, mentions };
+}
+
+/** What replaces a range of the displayed text: its text and the mentions in it (offsets within it). */
+export interface Insertion {
+  text: string;
+  mentions: readonly ProjectedMention[];
+}
+
+/** Replaces `start..end` of the displayed text with `insertion`, keeping the mentions around it. */
+export function replaceRange(
+  projection: Projection,
+  start: number,
+  end: number,
+  insertion: Insertion,
+): Projection {
+  const delta = insertion.text.length - (end - start);
+  const mentions: ProjectedMention[] = [];
+  for (const mention of projection.mentions) {
+    if (mention.end <= start) mentions.push(mention);
+    else if (mention.start >= end) {
+      mentions.push({ ...mention, start: mention.start + delta, end: mention.end + delta });
+    }
+  }
+  for (const inserted of insertion.mentions) {
+    mentions.push({ ...inserted, start: inserted.start + start, end: inserted.end + start });
+  }
+  mentions.sort((a, b) => a.start - b.start);
+  return {
+    text: projection.text.slice(0, start) + insertion.text + projection.text.slice(end),
+    mentions,
+  };
+}
+
+/** Shows canonical text (a pasted selection, a skill's `mention`) as an {@link Insertion}. */
+export function insertionOf(source: string, located: readonly LocatedSkillMention[]): Insertion {
+  const projected = projectBody(source, located);
+  return { text: projected.text, mentions: projected.mentions };
+}
+
+/** A selected skill as it is inserted: its compact name and a space, standing for the core's canonical mention. */
+export function insertionForSkill(skill: Pick<AgentSkill, "name" | "path" | "mention">): Insertion {
+  const shown = displayName(skill.name);
+  return {
+    text: `${shown} `,
+    mentions: [{ start: 0, end: shown.length, source: skill.mention, path: skill.path }],
+  };
+}
+
+/** The mention that covers the character at `offset`, if any. */
+export function mentionAt(projection: Projection, offset: number): ProjectedMention | undefined {
+  return projection.mentions.find((mention) => mention.start <= offset && offset < mention.end);
+}

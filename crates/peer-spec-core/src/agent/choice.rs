@@ -31,6 +31,7 @@ use std::path::Path;
 /// Integration switches chosen for one turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentIntegrations {
     pub mcp_servers_enabled: bool,
     pub plugins_enabled: bool,
@@ -42,10 +43,12 @@ pub struct AgentIntegrations {
 /// fields are refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentChoice {
     pub model: ModelRef,
     pub reasoning_effort: String,
     #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<AgentIntegrations>))]
     pub integrations: Option<AgentIntegrations>,
 }
 
