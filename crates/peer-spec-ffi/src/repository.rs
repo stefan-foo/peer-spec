@@ -2,7 +2,7 @@
 //! Core lanes and operations own execution and cancellation; Swift never starts Git processes.
 //! A branch switch or worktree deletion cancels the scans under its checkout root in the core.
 use super::{AddProjectResult, CatalogSnapshot, Workbench, WorkbenchError, run};
-use peer_spec_core::{Lane, repository as core};
+use peer_spec_core::{Lane, OperationId, repository as core};
 
 /// Current checkout and registered worktrees for the enclosing repository of one project.
 #[derive(uniffi::Record)]
@@ -123,6 +123,7 @@ impl Workbench {
         .map(Into::into))
     }
     /// Executes one generation/revision-checked branch switch after native draft flushing.
+    /// Progress arrives as `OperationProgressed` notices for `operation_id`.
     pub async fn switch_repository_branch(
         &self,
         operation_id: String,
@@ -133,14 +134,18 @@ impl Workbench {
         new_branch: Option<String>,
     ) -> Result<CatalogSnapshot, WorkbenchError> {
         let inner = self.inner.clone();
+        let operation = OperationId::new(operation_id)?;
+        let reported = operation.clone();
         Ok(self
-            .run_operation(Lane::External, operation_id, move |c| {
+            .inner
+            .run_operation(Lane::External, operation, move |c| {
                 inner.switch_repository_branch(
                     &project_id,
                     expected_generation,
                     &expected_revision,
                     &reference,
                     new_branch.as_deref(),
+                    &reported,
                     &c,
                 )
             })
@@ -265,15 +270,19 @@ impl Workbench {
 #[uniffi::export]
 impl Workbench {
     /// Fetch is an explicit user command; snapshot/view loading never starts network access.
+    /// Progress arrives as `OperationProgressed` notices for `operation_id`.
     pub async fn fetch_repository_branches(
         &self,
         operation_id: String,
         project_id: String,
     ) -> Result<RepositorySnapshot, WorkbenchError> {
         let inner = self.inner.clone();
+        let operation = OperationId::new(operation_id)?;
+        let reported = operation.clone();
         Ok(self
-            .run_operation(Lane::External, operation_id, move |c| {
-                inner.fetch_repository_branches(&project_id, &c)
+            .inner
+            .run_operation(Lane::External, operation, move |c| {
+                inner.fetch_repository_branches(&project_id, &reported, &c)
             })
             .await?
             .into())

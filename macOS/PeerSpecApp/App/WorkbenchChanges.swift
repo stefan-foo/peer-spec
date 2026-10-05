@@ -35,6 +35,9 @@ struct ChangeHandlers {
         case .operationSettled:
             // Long operations are awaited by the call that started them; nothing displays a settled operation.
             break
+        case .operationProgressed:
+            // Git progress is not displayed yet; native adoption is SPEC-008 T1.27.
+            break
         case .resync:
             resync?()
         }

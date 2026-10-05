@@ -166,9 +166,37 @@ pub(super) enum GitAccess {
     /// Passive inspection (status, refs, worktree list, tree previews, ref-name checks): takes
     /// no optional locks, makes no network connection and shows no prompt.
     Inspection,
-    /// A command the user started explicitly (fetch, switch, worktree add or remove). Network
-    /// transports and credentials resolve as Git normally resolves them (D33).
-    UserCommand,
+    /// A command the user started explicitly. Network transports and credentials resolve as Git
+    /// normally resolves them (D33).
+    UserCommand(UserOperation),
+}
+
+/// Which user-started Git operation a command belongs to. It names the operation in every
+/// failure (R-09) and decides whether the command has a fixed time limit (R-10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum UserOperation {
+    Fetch,
+    Switch,
+    WorktreeCreation,
+    WorktreeDeletion,
+}
+
+impl UserOperation {
+    /// The operation as failures name it, in sentence case.
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Fetch => "Fetch",
+            Self::Switch => "Branch switch",
+            Self::WorktreeCreation => "Worktree creation",
+            Self::WorktreeDeletion => "Worktree deletion",
+        }
+    }
+
+    /// Whether the operation runs as long as the network or checkout needs, until the user
+    /// cancels it. Removing a clean worktree is local and quick, so it keeps the short limit.
+    pub(super) fn unlimited(self) -> bool {
+        !matches!(self, Self::WorktreeDeletion)
+    }
 }
 
 /// The configuration section of a driver.
@@ -370,7 +398,7 @@ impl Invocation {
                 name.to_str().is_some_and(|name| {
                     let name = name.to_ascii_uppercase();
                     (ENVIRONMENT_ALLOWLIST.contains(&name.as_str())
-                        || (access == GitAccess::UserCommand
+                        || (matches!(access, GitAccess::UserCommand(_))
                             && USER_COMMAND_AUTHENTICATION.contains(&name.as_str()))
                         || ENVIRONMENT_PREFIX_ALLOWLIST
                             .iter()
@@ -392,6 +420,7 @@ impl Invocation {
 /// `remote.<name>.uploadpack` (Git keeps the first value, so `-c` cannot), and
 /// `--no-recurse-submodules` keeps a submodule's own upload-pack from running. One remote per
 /// call: `fetch --all` drops `--upload-pack` in its per-remote child fetches (P7 #26).
+/// `--progress` makes Git report progress although its stderr is a pipe (design §6).
 pub(super) fn fetch_arguments(remote: &str) -> Result<Vec<String>, WorkbenchError> {
     if remote.is_empty() || remote.starts_with('-') {
         return Err(WorkbenchError::InvalidInput(format!(
@@ -402,6 +431,7 @@ pub(super) fn fetch_arguments(remote: &str) -> Result<Vec<String>, WorkbenchErro
         "fetch",
         "--upload-pack=git-upload-pack",
         "--no-recurse-submodules",
+        "--progress",
         remote,
         "--prune",
         "--no-tags",
