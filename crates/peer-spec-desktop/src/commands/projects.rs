@@ -18,14 +18,12 @@ pub async fn add_project(
     label: String,
     trust: ProjectTrust,
 ) -> Result<AddProjectResult, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    let job_workbench = workbench.clone();
     run_operation(
-        &workbench,
+        workbench(&launched)?,
         Lane::External,
         operation_id,
-        move |cancellation| {
-            job_workbench.add_project_with_cancellation(&path, &label, trust, &cancellation)
+        move |workbench, cancellation| {
+            workbench.add_project_with_cancellation(&path, &label, trust, &cancellation)
         },
     )
     .await
@@ -53,14 +51,12 @@ pub async fn refresh_project(
     operation_id: String,
     project_id: String,
 ) -> Result<CatalogSnapshot, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    let job_workbench = workbench.clone();
     run_operation(
-        &workbench,
+        workbench(&launched)?,
         Lane::External,
         operation_id,
-        move |cancellation| {
-            job_workbench.refresh_project_with_cancellation(&project_id, &cancellation)
+        move |workbench, cancellation| {
+            workbench.refresh_project_with_cancellation(&project_id, &cancellation)
         },
     )
     .await
