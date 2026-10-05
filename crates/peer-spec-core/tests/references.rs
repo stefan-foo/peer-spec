@@ -90,7 +90,7 @@ fn citations_reveal_spec_source_and_open_repository_code() {
     );
     for citation in ["src/app.rs:2", "../../src/app.rs:2"] {
         assert!(
-            matches!(f.resolve(citation).unwrap(), ReferenceTarget::External { path, line: 2 } if Path::new(&path).ends_with("repo/src/app.rs"))
+            matches!(f.resolve(citation).unwrap(), ReferenceTarget::OpenInEditor { path, line: 2 } if Path::new(&path).ends_with("repo/src/app.rs"))
         );
     }
     let explicit_spec = f.root.join("repo/.build/review");
@@ -107,6 +107,24 @@ fn citations_reveal_spec_source_and_open_repository_code() {
     );
 }
 
+/// SCN-173: launcher citations are only revealed, whatever their content or cited line.
+#[test]
+fn launcher_citations_resolve_reveal_only() {
+    let f = Fixture::new();
+    std::fs::create_dir(f.root.join("repo/scripts")).unwrap();
+    std::fs::write(f.root.join("repo/scripts/deploy.bat"), "@echo off\r\n").unwrap();
+    std::fs::write(f.root.join("repo/scripts/Run.COMMAND"), "#!/bin/sh\n").unwrap();
+    for (citation, file) in [
+        ("scripts/deploy.bat:3", "repo/scripts/deploy.bat"),
+        ("scripts/Run.COMMAND:1", "repo/scripts/Run.COMMAND"),
+    ] {
+        assert!(
+            matches!(f.resolve(citation).unwrap(), ReferenceTarget::RevealOnly { path } if Path::new(&path).ends_with(file)),
+            "{citation}"
+        );
+    }
+}
+
 #[cfg_attr(not(unix), ignore = "drive paths contain ':' (citation grammar)")]
 #[test]
 fn absolute_citations_open_repository_code() {
@@ -118,7 +136,7 @@ fn absolute_citations_open_repository_code() {
             .display()
     );
     assert!(
-        matches!(f.resolve(&citation).unwrap(), ReferenceTarget::External { path, line: 2 } if Path::new(&path).ends_with("repo/src/app.rs"))
+        matches!(f.resolve(&citation).unwrap(), ReferenceTarget::OpenInEditor { path, line: 2 } if Path::new(&path).ends_with("repo/src/app.rs"))
     );
 }
 
