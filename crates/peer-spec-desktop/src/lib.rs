@@ -56,6 +56,7 @@ pub fn run() {
     let launched = state::LaunchedWorkbench::open(std::env::args_os().skip(1));
     let runtime = web_engine::runtime(launched.opened_data_directory().as_deref());
     let mut context = tauri::generate_context!();
+    content::permit_isolation_frame(&mut context);
     let mut builder = tauri::Builder::default().runtime(runtime);
     // One instance per data directory (D25): the identifier the plugin keys on carries the
     // directory. A launch whose arguments are invalid has no directory and shows that error.
@@ -98,6 +99,7 @@ pub fn run() {
             commands::startup::start_fresh,
             commands::startup::quit_application,
             commands::documents::list_documents,
+            commands::documents::document_inventory,
             commands::documents::read_document,
             commands::documents::describe_image,
             commands::content::check_frame_message,
@@ -113,6 +115,11 @@ pub fn run() {
             }
         })
         .setup(|app| Ok(app_windows::create_main(app)?))
-        .run(context)
-        .expect("the Tauri application starts");
+        .build(context)
+        .expect("the Tauri application starts")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { .. } = event {
+                window_state::on_exit_requested(app);
+            }
+        });
 }

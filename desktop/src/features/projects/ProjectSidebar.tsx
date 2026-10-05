@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { commandShortcutLabel, useAppCommand } from "../../app/appCommands";
+import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
 import { Button, Icon, IconButton, InlineNotice, type MenuAction, MenuButton } from "../../components";
 import type { AddProjectResult, DocumentEntry, ProjectRow, SpecificationRow } from "../../generated/bindings";
-import { listDocuments } from "../../ipc/documents";
+import { documentInventory } from "../../ipc/documents";
 import { describeFailure, failureCode } from "../../ipc/host";
 import {
   newOperationId,
@@ -80,12 +81,11 @@ function toggled(set: ReadonlySet<string>, id: string, member: boolean): Readonl
  * project (Cmd on macOS).
  */
 export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryChange }: ProjectSidebarProps) {
-  const { ready, feed } = useWorkbenchData();
+  const { cache, ready, feed } = useWorkbenchData();
   const [query, setQuery] = useState("");
   const [searchVisible, setSearchVisible] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const catalog = useCatalog(query);
-  const reloadCatalog = catalog.reload;
   // Projects start collapsed, as in the native outline; adding one expands it.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [expandedLists, setExpandedLists] = useState<ReadonlySet<string>>(new Set());
@@ -96,18 +96,31 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
 
   const searching = query.trim() !== "";
   const presentation = catalog.presentation;
-  // The documents of the active specification, from the core's inventory (list_documents).
+  // The documents of the active specification, from the core's inventory (document_inventory),
+  // listed again whenever the catalog is stale: a scan after a change on disk (`CatalogChanged`),
+  // missed notices (`Resync`) or a manual refresh. The previous listing stays while it reloads.
   const activeSpecification = activeSpecificationId(selection);
   const [listing, setListing] = useState<DocumentListing | null>(null);
+  const [documentReloads, setDocumentReloads] = useState(0);
+  useEffect(
+    () =>
+      cache.subscribe(entityKeys.catalog, () => {
+        setDocumentReloads((count) => count + 1);
+      }),
+    [cache],
+  );
   useEffect(() => {
     if (activeSpecification === null) {
       return;
     }
     let current = true;
-    listDocuments(activeSpecification).then(
-      (entries) => {
+    documentInventory(activeSpecification).then(
+      (inventory) => {
         if (current)
-          setListing({ specificationId: activeSpecification, documents: { kind: "loaded", entries } });
+          setListing({
+            specificationId: activeSpecification,
+            documents: { kind: "loaded", entries: inventory.entries, warnings: inventory.warnings },
+          });
       },
       (error: unknown) => {
         if (current) {
@@ -121,7 +134,7 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
     return () => {
       current = false;
     };
-  }, [activeSpecification]);
+  }, [activeSpecification, documentReloads]);
   // A listing of another specification is stale: the active one is still loading.
   const documents = useMemo<DocumentListing | null>(
     () =>
@@ -199,8 +212,9 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
       setBusyProjects((current) => toggled(current, project.id, true));
       try {
         await refreshProject(newOperationId(), project.id);
-        // The change feed reports it too; reading now keeps the tree current if the feed has ended.
-        reloadCatalog();
+        // The change feed reports it too; refreshing now keeps the tree, the documents and the
+        // reader current if the feed has ended.
+        cache.refresh(entityKeys.catalog);
       } catch (error: unknown) {
         if (failureCode(error) !== "cancelled") {
           setFailure(`${project.label} could not be refreshed: ${describeFailure(error)}`);
@@ -209,7 +223,7 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
         setBusyProjects((current) => toggled(current, project.id, false));
       }
     },
-    [reloadCatalog],
+    [cache],
   );
 
   const close = async (project: ProjectRow) => {

@@ -43,7 +43,10 @@ export type CatalogSelection =
 export interface DocumentListing {
   specificationId: string;
   documents:
-    { kind: "loading" } | { kind: "loaded"; entries: DocumentEntry[] } | { kind: "failed"; message: string };
+    | { kind: "loading" }
+    // `warnings` name the entries the core's inventory skipped; each is a notice under the documents.
+    | { kind: "loaded"; entries: DocumentEntry[]; warnings: string[] }
+    | { kind: "failed"; message: string };
 }
 
 /** The specification whose documents the tree shows: the selected one, or the selected document's. */
@@ -75,14 +78,22 @@ function documentChildren(specificationId: string, listing: DocumentListing | nu
       return notice("Loading files…");
     case "failed":
       return notice(listing.documents.message);
-    case "loaded":
-      return listing.documents.entries.length === 0
-        ? notice("No supported files")
-        : listing.documents.entries.map((document) => ({
-            id: `document:${specificationId}:${document.relative_path}`,
-            row: { kind: "document", specificationId, document },
-            children: [],
-          }));
+    case "loaded": {
+      const documents: TreeNode[] =
+        listing.documents.entries.length === 0
+          ? notice("No supported files")
+          : listing.documents.entries.map((document) => ({
+              id: `document:${specificationId}:${document.relative_path}`,
+              row: { kind: "document", specificationId, document },
+              children: [],
+            }));
+      const warnings = listing.documents.warnings.map((message, index): TreeNode => ({
+        id: `notice:documents:${specificationId}:${String(index)}`,
+        row: { kind: "notice", message },
+        children: [],
+      }));
+      return [...documents, ...warnings];
+    }
   }
 }
 

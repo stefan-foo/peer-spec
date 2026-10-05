@@ -696,7 +696,8 @@ pub(super) fn build(
     })?;
     repository.verify()?;
     let root = files::open_root(Path::new(&input.source_path), Some(&input.source_identity))?;
-    let inventory = files::inventory_with_cancellation(&root, cancellation)?.files;
+    // A capture is described as the complete specification, so a skipped entry fails it.
+    let inventory = files::inventory_with_cancellation(&root, cancellation)?.into_complete()?;
     let total_bytes = inventory
         .iter()
         .try_fold(0_u64, |total, entry| {
@@ -758,7 +759,7 @@ pub(super) fn build(
     // A second complete observation rejects a mixed capture rather than attributing a partial base.
     files::open_root(Path::new(&input.source_path), Some(&input.source_identity))?;
     let mut verified_sources = Vec::new();
-    for entry in files::inventory_with_cancellation(&root, cancellation)?.files {
+    for entry in files::inventory_with_cancellation(&root, cancellation)?.into_complete()? {
         checkpoint()?;
         let bytes = files::read_verified_file_with_cancellation(
             &root,
@@ -1414,5 +1415,57 @@ mod prompt_tests {
             legacy.turn_prompt().unwrap(),
             format!("Answer the following comment.\n\n{}", selected.body)
         );
+    }
+}
+
+#[cfg(test)]
+mod inventory_tests {
+    use super::*;
+    use crate::platform::fixtures;
+    use crate::review::test_support::ProposalFixture;
+
+    /// A capture is the complete specification: an entry the walk must skip fails it closed.
+    #[test]
+    fn an_unreadable_entry_fails_the_capture() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let locked = fixture.root.join("spec/Locked.md");
+        std::fs::write(&locked, "# Locked\n").unwrap();
+        let selected = app
+            .latest_human_message(&fixture.conversation_id)
+            .unwrap()
+            .unwrap();
+        let configuration = AgentConfiguration {
+            executable_path: "/unused".into(),
+            model: "fixture".into(),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        };
+        let input = freeze(
+            &app.writer().unwrap(),
+            &fixture.conversation_id,
+            1,
+            &configuration,
+            None,
+            (AgentActionIntent::RequestEdit, &selected.id),
+        )
+        .unwrap();
+        let held = fixtures::make_unreadable(&locked);
+        let result = build(
+            &fixture.root.join("state"),
+            &uuid::Uuid::new_v4().to_string(),
+            input,
+            &Cancellation::new(),
+            &|| Ok(()),
+        );
+        drop(held);
+        match result {
+            Err(WorkbenchError::Io(message)) => assert!(message.contains("Locked.md"), "{message}"),
+            Err(other) => panic!("unexpected error: {other:?}"),
+            Ok(_) => panic!("a capture that skipped an entry succeeded"),
+        }
     }
 }
