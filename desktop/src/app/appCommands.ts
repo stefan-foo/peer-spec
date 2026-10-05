@@ -11,10 +11,17 @@ import { type Shortcut, currentPlatform, shortcutLabel } from "../theme/platform
  */
 export type AppCommand =
   | "add_project"
+  | "add_specification"
+  | "rename_project"
+  | "close_project"
   | "refresh_project"
   | "search_projects"
   | "toggle_sidebar"
   | "find_in_document"
+  | "find_next"
+  | "find_previous"
+  | "read_mode"
+  | "source_mode"
   | "zoom_in"
   | "zoom_out"
   | "zoom_actual"
@@ -23,10 +30,17 @@ export type AppCommand =
 /** The shortcut of each command. Change it together with `menu.rs`. */
 export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
   add_project: { key: "o", shift: true },
+  add_specification: { key: "n" },
+  rename_project: { key: "r", shift: true },
+  close_project: { key: "delete", shift: true },
   refresh_project: { key: "r" },
   search_projects: { key: "f", alt: true },
   toggle_sidebar: { key: "s", alt: true },
   find_in_document: { key: "f" },
+  find_next: { key: "g" },
+  find_previous: { key: "g", shift: true },
+  read_mode: { key: "1" },
+  source_mode: { key: "2" },
   zoom_in: { key: "=" },
   zoom_out: { key: "-" },
   zoom_actual: { key: "0" },
@@ -65,7 +79,10 @@ export function commandForKeyboardEvent(event: KeyboardEvent): AppCommand | unde
       event.shiftKey === (shortcut.shift === true) &&
       event.altKey === (shortcut.alt === true) &&
       // The key or its physical position: Alt can change the character a key types.
-      (event.key.toLowerCase() === shortcut.key || event.code === `Key${shortcut.key.toUpperCase()}`)
+      (event.key.toLowerCase() === shortcut.key ||
+        event.code === `Key${shortcut.key.toUpperCase()}` ||
+        // The Delete key of a Mac keyboard reports Backspace.
+        (shortcut.key === "delete" && event.key === "Backspace" && currentPlatform === "macos"))
     );
   });
 }
@@ -93,7 +110,10 @@ function register(command: AppCommand, handler: () => void): () => void {
   };
 }
 
-function run(command: AppCommand, source: CommandSource): void {
+function run(requested: AppCommand, source: CommandSource): void {
+  // As in the native app, Find searches the projects while the project tree (the only tree) has focus.
+  const inCatalogTree = (document.activeElement?.closest('[role="tree"]') ?? null) !== null;
+  const command = requested === "find_in_document" && inCatalogTree ? "search_projects" : requested;
   const at = performance.now();
   const duplicate =
     lastRequest !== null &&

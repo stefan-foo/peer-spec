@@ -192,6 +192,8 @@
 
 .breadcrumb-label {
   min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -62,6 +62,8 @@
 
 .ps-list-row-title {
   display: -webkit-box;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
   overflow: hidden;
   font-size: var(--font-size-body);
   line-height: var(--line-height-body);
@@ -71,6 +73,8 @@
 }
 
 .ps-list-row-subtitle {
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
   overflow: hidden;
   font-size: var(--font-size-caption);
   color: var(--color-text-secondary);

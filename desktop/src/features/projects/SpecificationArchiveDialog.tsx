@@ -39,6 +39,9 @@ export function SpecificationArchiveDialog({ archived, onOpen, onClose }: Specif
                   <span className="archive-entry-title">{specification.title}</span>
                   <span className="archive-entry-path">{specification.path}</span>
                 </span>
+                <span className="archive-entry-chevron" aria-hidden="true">
+                  <Icon name="disclosure" size={10} />
+                </span>
               </button>
             </li>
           ))}
