@@ -104,7 +104,7 @@ fn stalled_refinement_is_cancellable_and_timeout_is_bounded() {
     for cancel in [false, true] {
         let signal = Cancellation::new();
         let mut transport =
-            Transport::spawn(&executable, &root, &root, &[], &signal, false).unwrap();
+            Transport::spawn(&executable, &root, &root, &[], &(&signal).into(), false).unwrap();
         let id = transport.begin_request("turn/start", json!({})).unwrap();
         if cancel {
             signal.cancel();

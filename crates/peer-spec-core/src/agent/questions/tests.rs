@@ -144,6 +144,11 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         self.app().stop_all_agents().unwrap();
+        assert!(
+            self.app()
+                .wait_for_agents_to_stop(std::time::Duration::from_secs(10))
+                .unwrap()
+        );
         std::fs::remove_dir_all(&self.root).unwrap();
     }
 }
@@ -296,11 +301,17 @@ fn a_queued_command_without_a_committed_receipt_cannot_authorize_delivery() {
     let runner::Command::Answers {
         request_id,
         admission_id: abandoned_id,
-    } = queue.try_recv().unwrap();
+    } = queue.try_recv().unwrap()
+    else {
+        panic!("expected an answer command");
+    };
     let runner::Command::Answers {
         admission_id: committed_id,
         ..
-    } = queue.try_recv().unwrap();
+    } = queue.try_recv().unwrap()
+    else {
+        panic!("expected an answer command");
+    };
     {
         let state = f.app().writer().unwrap();
         assert!(

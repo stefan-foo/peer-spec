@@ -29,7 +29,9 @@
 //! Waiting: [`Workbench::wait_for_changes`] returns available notices immediately; otherwise its
 //! future registers its waker in the feed's waker list and completes when a notice is published
 //! or its timeout passes, woken by the executor's timer thread. It occupies no lane worker and no
-//! thread while it waits (REV-32).
+//! thread while it waits (REV-32). `Workbench::close` closes the feed: every pending wait is woken
+//! and resolves with [`WorkbenchError::Closed`], and later waits fail at once, so a waiting
+//! interface never keeps a closed workbench's storage in use.
 //!
 //! Lock order: writer, then catalog, then this feed's lock. The feed lock is held only to append
 //! or copy notices and never while waiting; wakers are woken after it is released.
@@ -133,6 +135,8 @@ struct FeedState {
     published: HashMap<VersionKey, u64>,
     waiters: Vec<(u64, Waker)>,
     next_waiter: u64,
+    /// Set once by [`ChangeFeed::close`]; every wait then fails with [`WorkbenchError::Closed`].
+    closed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -187,6 +191,7 @@ impl ChangeFeed {
                 published: HashMap::new(),
                 waiters: Vec::new(),
                 next_waiter: 0,
+                closed: false,
             }),
         }
     }
@@ -228,6 +233,18 @@ impl ChangeFeed {
         true
     }
 
+    /// Closes the feed for `Workbench::close`: every pending wait is woken and resolves with
+    /// [`WorkbenchError::Closed`], and later waits fail at once. Idempotent.
+    pub(crate) fn close(&self) {
+        let mut state = recover_lock(&self.state);
+        state.closed = true;
+        let waiters = std::mem::take(&mut state.waiters);
+        drop(state);
+        for (_, waker) in waiters {
+            waker.wake();
+        }
+    }
+
     /// The sequence of the newest notice; 0 before the first one.
     pub(crate) fn latest_sequence(&self) -> u64 {
         recover_lock(&self.state).latest
@@ -242,8 +259,14 @@ impl ChangeFeed {
         after: u64,
         waiter: &mut Option<u64>,
         waker: &Waker,
-    ) -> Option<Vec<ChangeNotice>> {
+    ) -> Option<Result<Vec<ChangeNotice>, WorkbenchError>> {
         let mut state = recover_lock(&self.state);
+        if state.closed {
+            if let Some(id) = waiter.take() {
+                state.waiters.retain(|(waiting, _)| *waiting != id);
+            }
+            return Some(Err(closed()));
+        }
         let outside_window = after > state.latest
             || state
                 .retained
@@ -266,7 +289,7 @@ impl ChangeFeed {
             if let Some(id) = waiter.take() {
                 state.waiters.retain(|(waiting, _)| *waiting != id);
             }
-            return Some(notices);
+            return Some(Ok(notices));
         }
         let id = *waiter.get_or_insert_with(|| {
             let id = state.next_waiter;
@@ -300,7 +323,7 @@ struct WaitForChanges<'a> {
 }
 
 impl Future for WaitForChanges<'_> {
-    type Output = Vec<ChangeNotice>;
+    type Output = Result<Vec<ChangeNotice>, WorkbenchError>;
 
     fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
@@ -314,7 +337,7 @@ impl Future for WaitForChanges<'_> {
             if let Some(id) = this.waiter.take() {
                 this.feed.forget(id);
             }
-            return Poll::Ready(Vec::new());
+            return Poll::Ready(Ok(Vec::new()));
         }
         Poll::Pending
     }
@@ -359,13 +382,13 @@ impl Workbench {
                 LONGEST_WAIT.as_secs()
             )));
         }
-        Ok(WaitForChanges {
+        WaitForChanges {
             feed: self.core.changes(),
             after: after_sequence,
             timeout: executor.sleep(timeout),
             waiter: None,
         }
-        .await)
+        .await
     }
 
     /// The sequence of the newest change notice (0 before the first). Read it before loading
@@ -373,6 +396,11 @@ impl Workbench {
     pub fn latest_change_sequence(&self) -> u64 {
         self.core.changes().latest_sequence()
     }
+}
+
+/// The error of a wait on a closed workbench.
+fn closed() -> WorkbenchError {
+    WorkbenchError::Closed("The workbench was closed; no further changes are reported.".into())
 }
 
 #[cfg(test)]

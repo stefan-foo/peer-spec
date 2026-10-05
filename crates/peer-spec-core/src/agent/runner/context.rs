@@ -1,12 +1,14 @@
 //! Explicit worker compaction waits for its own acknowledged item/turn lifecycle before submitting a job.
-use super::{check_cancelled, persist};
+use super::persist;
 use crate::agent::{
     AgentRun,
     capture::Capture,
-    continuity, prompt_protocol,
-    transport::{Frame, Transport, unavailable},
+    continuity,
+    provider_cache::ProtocolContract,
+    stop::StopCheckpoint,
+    transport::{Frame, LATE_FRAME_BOUND, Transport, unavailable},
 };
-use crate::{Cancellation, CoreState, WorkbenchError};
+use crate::{CoreState, WorkbenchError};
 use rusqlite::params;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -18,15 +20,16 @@ pub(super) fn maintain(
     capture: &Capture,
     thread_id: &str,
     transport: &mut Transport,
-    cancellation: &Cancellation,
+    stop: &StopCheckpoint,
 ) -> Result<(), WorkbenchError> {
     if !capture.compact_requested()? {
         return Ok(());
     }
-    prompt_protocol::verify_compaction(
-        std::path::Path::new(&capture.configuration.executable_path),
+    state.provider_cache().protocol(
+        &capture.configuration,
+        ProtocolContract::Compaction,
         &capture.scratch,
-        cancellation,
+        stop,
     )?;
     {
         let state = state
@@ -39,9 +42,23 @@ pub(super) fn maintain(
     let request = transport.begin_request("thread/compact/start", json!({"threadId":thread_id}))?;
     let deadline = Instant::now() + Duration::from_secs(120);
     let mut progress = CompactionProgress::new(thread_id, request);
-    while Instant::now() < deadline {
-        check_cancelled(state, run, cancellation)?;
-        let Some(frame) = transport.receive(Duration::from_millis(100))? else {
+    let mut drained_after_deadline = 0_usize;
+    loop {
+        stop.check()?;
+        // Frames that arrived before the deadline are processed before it is judged (C-07).
+        let wait = deadline
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_millis(100));
+        if wait.is_zero() {
+            drained_after_deadline += 1;
+            if drained_after_deadline > LATE_FRAME_BOUND {
+                break;
+            }
+        }
+        let Some(frame) = transport.receive(wait)? else {
+            if Instant::now() >= deadline {
+                break;
+            }
             continue;
         };
         if frame.id == Some(json!(request)) && frame.method.is_none() && frame.error.is_some() {

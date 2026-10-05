@@ -278,7 +278,7 @@ fn discover_at(
         working_directory,
         &scratch,
         &overrides,
-        cancellation,
+        &cancellation.into(),
         configuration.is_some_and(|value| value.debug_diagnostics),
     )?;
     let response: SkillResponse = serde_json::from_value(transport.request(

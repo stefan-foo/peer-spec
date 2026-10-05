@@ -251,7 +251,7 @@
 
 ### T4.1 Per-turn choices
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: `AgentChoice { model, effort, integrations }` validated against cached discovery and frozen in admission; settings hold defaults only and are written only from Settings; Single worker jobs take worker model/effort at dispatch; Swift `providerSelection` precedence moves into admission.
 - Affected areas: `agent.rs`, `agent/scheduling/commands.rs`, `preferences.rs`, FFI.
@@ -260,7 +260,7 @@
 
 ### T4.2 Live run state and run notices
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: run worker owns `LiveRun`; incremental preview decoding; snapshots persisted at transitions and at most once per second; `RunChanged` notices.
 - Affected areas: `agent/runner.rs`, `agent/runner/session.rs`, `agent.rs`.
@@ -269,7 +269,7 @@
 
 ### T4.3 Cancellation, steering, deadlines and continuity
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: in-memory token checked each loop; durable stop flag checked once per second in the turn loop and during each setup phase; steering as a run-channel command; provider frames drained before deadlines; cancelled or timed-out `thread/start`/`thread/resume` clears the continuity fence, only an unacknowledged `turn/start` keeps it.
 - Affected areas: `agent/runner/session.rs`, `agent/transport.rs`, `agent/continuity.rs`.
@@ -280,7 +280,7 @@
 
 ### T4.4 Shared session opening and discovery cache
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: one session-opening function for runner and refinement applying the discovery cache (executable identity plus configuration digest), compatibility check and policy; discovery uses the turn's integration overrides.
 - Affected areas: `agent/runner.rs`, refinement module, provider discovery.
@@ -289,7 +289,7 @@
 
 ### T4.5 `submit_and_act` and receipts
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: one idempotent command keyed by `submission_id` and `content_digest`, stored in `submission_receipts` with the message and run/steer/queue identity in one transaction; reuse with different content → `InvalidInput`; stale draft revision → `Conflict`; ended steering target → `StartedNewTurn` when allowed, else typed refusal; editing modes route to `Queued`/`ReplacedQueued`; `ModeChangePending` refusal; `submission_receipt(submission_id)`.
 - Affected areas: `conversations.rs`, `agent.rs`, `agent/scheduling/commands.rs`, FFI.
@@ -298,7 +298,7 @@
 
 ### T4.6 Shutdown preparation
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: `prepare_shutdown()` lists running turns, queued and running editing jobs per specification, Git and source operations and unsaved drafts; `stop_all_agents` pauses queues ("Queue paused during shutdown") and joins dispatchers with bounded waits.
 - Affected areas: `lib.rs`, `agent.rs`, `agent/scheduling`.
