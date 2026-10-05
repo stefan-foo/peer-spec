@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Exercises exact diffs, native text rendering, inline placement and document bounds without a provider.
+/// Exercises exact diffs, native text rendering and document bounds without a provider. Hunks, inline placement and
+/// markup are the core's rules and are tested there.
 @main
 @MainActor
 struct ProposalDiffDriver {
@@ -27,16 +28,11 @@ struct ProposalDiffDriver {
         guard let passageRows = await ProposalDiff.compute(before: passageBefore, after: passageAfter).rows else {
             throw DriverError.failure("expected a passage diff")
         }
-        let hunks = ProposalDiff.hunks(rows: passageRows)
-        guard hunks.count == 2, hunks[0].rows.first?.beforeLineNumber == 27,
-              hunks[1].rows.first?.beforeLineNumber == 5_497,
-              hunks.flatMap(\.rows).filter({ $0.kind != .context }) == passageRows.filter({ $0.kind != .context }),
-              Set(hunks.flatMap(\.rows).compactMap(\.beforeLineNumber)).count
-                == hunks.flatMap(\.rows).compactMap(\.beforeLineNumber).count else {
-            throw DriverError.failure("inline hunks must start near changes, retain every edit and avoid duplicate context")
-        }
-        guard ProposalDiff.hunks(rows: passageRows.filter { $0.kind == .context }).isEmpty else {
-            throw DriverError.failure("unchanged content must not appear as a suggestion hunk")
+        // Hunking is the core's rule (covered by its own tests); the native side only presents what it returns.
+        let passageOutput = try await proposalDiff(beforeSource: passageBefore, afterSource: passageAfter)
+        guard let hunks = passageOutput.hunks?.map({ $0.rows.map(ProposalDiffLine.init) }), hunks.count == 2,
+              hunks[1].contains(where: { $0.kind == .added && $0.source == "revised 5500" }) else {
+            throw DriverError.failure("the core did not return each changed passage of a complete diff as a hunk")
         }
 
         guard ProposalDiff.reconstruct(rows: passageRows, side: .before) == passageBefore,
@@ -44,90 +40,21 @@ struct ProposalDiffDriver {
             throw DriverError.failure("large diff did not preserve every source line")
         }
         try checkNativeRendering(rows: passageRows, expected: ["− line 5500", "+ revised 5500", "line 6000"])
-        try checkNativeRendering(rows: hunks[1].rows, expected: ["− line 5500", "+ revised 5500"])
+        try checkNativeRendering(rows: hunks[1], expected: ["− line 5500", "+ revised 5500"])
         let oversized = String(repeating: "x", count: 2 * 1024 * 1024 + 1)
         let refused = await ProposalDiff.compute(before: oversized, after: "")
         guard refused.rows == nil, refused.diagnostic?.contains("2,097,152 UTF-8 bytes") == true else {
             throw DriverError.failure("document byte limit was not enforced or did not identify its units")
+        }
+        guard try await proposalDiff(beforeSource: oversized, afterSource: "").hunks == nil else {
+            throw DriverError.failure("a refused comparison must not return hunks")
         }
         let costly = String(repeating: "line\n", count: 1_001)
         let bounded = await ProposalDiff.compute(before: costly, after: costly)
         guard let unchangedRows = bounded.rows, unchangedRows.allSatisfy({ $0.kind == .context }) else {
             throw DriverError.failure("unchanged source was rejected by the former comparison limit")
         }
-
-        let largeSnapshot = DocumentSnapshot(specificationId: "spec", relativePath: "large.md",
-            source: passageBefore, html: "", revision: "large-before", outline: [],
-            sourceSpans: [SourceSpan(startUtf8: 0, endUtf8: UInt64(passageBefore.utf8.count),
-                text: passageBefore, kind: .text)])
-        let largeFile = ProposalFile(relativePath: "large.md", beforeSource: passageBefore,
-            afterSource: passageAfter, afterHtml: nil, beforeRevision: "large-before", afterRevision: "large-after", blocks: try await fixtureBlocks(before: passageBefore, after: passageAfter))
-        let largeFlow = await ProposalFlowContent.compute(file: largeFile, snapshot: largeSnapshot)
-        guard largeFlow.diagnostic == nil, largeFlow.placements.count == 2,
-              largeFlow.placements[0].markup.contains("revised 30"),
-              largeFlow.placements[1].markup.contains("revised 5500") else {
-            throw DriverError.failure("large-file changes were not available in document flow")
-        }
-
-        let source = "intro\n日本語 <tag>\nend\n"
-        let snapshot = DocumentSnapshot(specificationId: "spec", relativePath: "review.md",
-            source: source, html: "", revision: "r1", outline: [],
-            sourceSpans: [SourceSpan(startUtf8: 0, endUtf8: 6, text: "intro\n", kind: .text),
-                          SourceSpan(startUtf8: 6, endUtf8: UInt64(source.utf8.count),
-                              text: "日本語 <tag>\nend\n", kind: .text)])
-        let file = ProposalFile(relativePath: "review.md", beforeSource: source,
-            afterSource: "intro\n日本語 <changed>\nend\n", afterHtml: nil,
-            beforeRevision: "r1", afterRevision: "r2", blocks: try await fixtureBlocks(before: source, after: "intro\n日本語 <changed>\nend\n"))
-        let placed = await ProposalFlowContent.compute(file: file, snapshot: snapshot)
-        guard placed.diagnostic == nil, placed.placements.count == 1,
-              placed.placements[0].spanIndex == 1,
-              placed.placements[0].markup.contains("&lt;changed&gt;"),
-              placed.placements[0].markup.contains("peer-spec-proposal-added") else {
-            throw DriverError.failure("proposal passage was not escaped and placed in its source block")
-        }
-
-        let insertion = ProposalFile(relativePath: "review.md", beforeSource: source,
-            afterSource: "BOF\n" + source, afterHtml: nil,
-            beforeRevision: "r1", afterRevision: "r2", blocks: try await fixtureBlocks(before: source, after: "BOF\n" + source))
-        let bof = await ProposalFlowContent.compute(file: insertion, snapshot: snapshot)
-        guard bof.placements.first?.spanIndex == 0 else { throw DriverError.failure("BOF insertion was not placed in the first span") }
-        let stale = ProposalFile(relativePath: "review.md", beforeSource: source,
-            afterSource: source + "tail\n", afterHtml: nil,
-            beforeRevision: "old", afterRevision: "r2", blocks: [])
-        let staleResult = await ProposalFlowContent.compute(file: stale, snapshot: snapshot)
-        guard staleResult.placements.isEmpty, staleResult.diagnostic?.contains("older") == true else {
-            throw DriverError.failure("stale proposal was not refused")
-        }
         print("PROPOSAL_DIFF_DRIVER=PASS")
-    }
-
-    /// Supplies exact synthetic review blocks for placement-only fixtures.
-    private static func fixtureBlocks(before: String, after: String) async throws -> [ProposalBlock] {
-        guard let rows = try await proposalDiff(beforeSource: before, afterSource: after).rows else {
-            throw DriverError.failure("Fixture comparison unavailable")
-        }
-        func text(_ row: ProposalDiffRow) -> String {
-            row.source + (row.lineEnding == .lf ? "\n" : row.lineEnding == .crlf ? "\r\n" : "")
-        }
-        var blocks: [ProposalBlock] = []
-        var index = 0
-        var offset: UInt64 = 0
-        while index < rows.count {
-            if rows[index].kind == .context {
-                offset += UInt64(text(rows[index]).utf8.count); index += 1; continue
-            }
-            let first = index
-            let start = offset
-            var replacement = ""
-            while index < rows.count, rows[index].kind != .context {
-                if rows[index].kind == .removed { offset += UInt64(text(rows[index]).utf8.count) }
-                else { replacement += text(rows[index]) }
-                index += 1
-            }
-            blocks.append(ProposalBlock(id: String(blocks.count), beforeStart: start, beforeEnd: offset,
-                afterSource: replacement, rows: Array(rows[first..<index])))
-        }
-        return blocks
     }
 
     private static func checkNativeRendering(rows: [ProposalDiffLine], expected: [String]) throws {

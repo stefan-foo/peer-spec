@@ -312,7 +312,7 @@ struct HumanMessageComposer: NSViewRepresentable {
     var focusRequest: UUID? = nil
     var submitsOnReturn = true
     let send: @MainActor () -> Void
-    var discoverSkills: (@MainActor () async throws -> SkillCatalog)? = nil
+    var skills: SkillCompletionSource? = nil
     let completion: SkillCompletionController
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text, send: send, skills: completion) }
@@ -338,7 +338,7 @@ struct HumanMessageComposer: NSViewRepresentable {
         context.coordinator.text = $text
         context.coordinator.send = send
         context.coordinator.submitsOnReturn = submitsOnReturn
-        context.coordinator.skills.discover = discoverSkills
+        context.coordinator.skills.source = skills
         if !isEnabled, context.coordinator.skills.isVisible {
             Task { @MainActor [weak coordinator = context.coordinator] in coordinator?.skills.dismiss() }
         }

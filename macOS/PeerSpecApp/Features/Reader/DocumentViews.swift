@@ -701,7 +701,7 @@ private struct InlineDiscussionTab: View {
     var body: some View {
         let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let label = title.isEmpty ? "New discussion" : title
-        let unread = session.conversation.map { $0.messageVersion > $0.readMessageVersion } == true
+        let unread = session.isUnread
         return Button {
             if !selected { selectDiscussion(session.id) }
         } label: {

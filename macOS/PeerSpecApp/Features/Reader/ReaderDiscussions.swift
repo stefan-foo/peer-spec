@@ -143,11 +143,6 @@ extension WorkbenchViewModel {
                                            message: "Set the model and reasoning in Settings → Diagram repair, then try again.")
                     return
                 }
-                guard conversations.agentSettings.canAsk(selection: model) else {
-                    alert = WorkbenchAlert(title: "Diagram repair model unavailable",
-                                           message: "Refresh models or choose an available model in Settings → Diagram repair.")
-                    return
-                }
                 let selection = RenderedSelection(startSpan: span, startOffset: 0, endSpan: span, endOffset: 0)
                 let source = try await workbench.resolveRenderedSelection(
                     specificationId: snapshot.specificationId, relativePath: snapshot.relativePath,

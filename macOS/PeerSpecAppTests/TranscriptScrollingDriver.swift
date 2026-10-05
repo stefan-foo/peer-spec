@@ -141,7 +141,7 @@ struct TranscriptScrollingDriver {
               let session = workspace.sessions[id] else { fatalError("missing global draft") }
         if asksAgent {
             while workspace.agentSettings.isDiscovering { try await Task.sleep(for: .milliseconds(100)) }
-            guard workspace.agentSettings.canAsk else { fatalError("Codex discovery failed: \(workspace.agentSettings.failure ?? "unknown")") }
+            guard workspace.agentSettings.setup?.available == true else { fatalError("Codex discovery failed: \(workspace.agentSettings.failure ?? "unknown")") }
             session.composerMode = .discuss
         }
         workspace.selectDiscussion(specificationID: specificationID, draftID: id)

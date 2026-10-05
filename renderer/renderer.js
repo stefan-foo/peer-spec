@@ -19,7 +19,25 @@
   const maximumSpanIndex = limits.maximumSpanIndex;
   const identifierPattern = new RegExp(`^[A-Za-z0-9._~-]{1,${limits.maximumIdentifierBytes}}$`);
   const sourceSpanPattern = new RegExp(`^[0-9]{1,${String(maximumSpanIndex).length}}$`);
-  const anchorPattern = new RegExp(`^(?:h-[0-9]+|md-[\\p{L}\\p{N}_-]{1,${limits.maximumAnchorSlugBytes}})$`, "u");
+  // The heading anchor grammar comes from the protocol (`references.anchor`, from the Rust grammar): an offset
+  // anchor is the offset prefix and digits, a slug anchor is the slug prefix and slug characters. The slug
+  // limit counts Unicode scalar values, so the slug is counted by code point and never by UTF-16 length.
+  const escapeRegularExpression = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const anchorOffsetPattern = new RegExp(`^${escapeRegularExpression(references.anchor.offsetPrefix)}[0-9]+$`);
+  const anchorSlugPattern = new RegExp(
+    `^${escapeRegularExpression(references.anchor.slugPrefix)}(${references.anchor.slugCharacters}+)$`, "u");
+  const anchorPattern = {
+    test(value) {
+      if (typeof value !== "string") {
+        return false;
+      }
+      if (anchorOffsetPattern.test(value)) {
+        return true;
+      }
+      const match = anchorSlugPattern.exec(value);
+      return match !== null && Array.from(match[1]).length <= limits.maximumAnchorSlugScalars;
+    }
+  };
   const referenceText = new TextEncoder();
   const validReferencePath = value => value !== ""
     && referenceText.encode(value).length <= limits.maximumReferencePathBytes

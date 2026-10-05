@@ -219,12 +219,12 @@ struct ReaderDiscussionRail: View {
                     .onChange(of: selectedID) { _, id in if let id { proxy.scrollTo(id, anchor: .center) } }
                 }
             }
-            if workspace.hasMoreDrafts[snapshot.specificationId] == true {
+            if workspace.hasMoreDiscussions(specificationID: snapshot.specificationId, scope: .inline, filter: .all) {
                 Divider()
                 Button("More discussions") {
                     Task {
-                        await workspace.load(specificationID: snapshot.specificationId, nextPage: true)
-                        await workspace.loadDiscussionSummaries(specificationID: snapshot.specificationId)
+                        await workspace.loadMoreDiscussions(
+                            specificationID: snapshot.specificationId, scope: .inline, filter: .all)
                         await workspace.refreshInlineAnchors(specificationID: snapshot.specificationId)
                     }
                 }.controlSize(.small).padding(10)
@@ -285,7 +285,7 @@ private struct ReaderRailRow: View {
                     ProgressView().controlSize(.small).frame(width: 16, height: 16)
                         .accessibilityLabel("Codex is working")
                 }
-                if let conversation = session.conversation, conversation.messageVersion > conversation.readMessageVersion {
+                if session.isUnread {
                     Circle().fill(Color.accentColor).frame(width: 6, height: 6).accessibilityLabel("Unread")
                 }
             }
@@ -318,7 +318,7 @@ private struct ReaderRailRow: View {
             values.append("Queued, position \(position)")
         }
         if agent.isStarting || agent.runs.contains(where: { $0.status.isActive }) { values.append("Codex is working") }
-        if let conversation = session.conversation, conversation.messageVersion > conversation.readMessageVersion {
+        if session.isUnread {
             values.append("Unread")
         }
         return values.joined(separator: ", ")

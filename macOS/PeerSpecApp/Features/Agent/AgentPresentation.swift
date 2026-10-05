@@ -132,6 +132,7 @@ final class AgentSettings: ObservableObject {
         do {
             try await workbench.saveEditingOptions(options: value)
             editingOptions = value
+            providerRevision &+= 1
             editPreferencesFailure = nil
             return true
         } catch {
@@ -161,35 +162,23 @@ final class AgentSettings: ObservableObject {
             skillsEnabled = configuration.skillsEnabled
             debugDiagnostics = configuration.debugDiagnostics
             failure = nil
+            providerRevision &+= 1
         } catch { failure = WorkbenchErrorPresentation.describe(error) }
     }
 
     var selectedModel: AgentModel? { setup?.models.first { $0.id == modelID } }
     var supportedEfforts: [String] { selectedModel?.reasoningEfforts ?? [] }
-    var canAsk: Bool {
-        canAsk(selection: InlineChatDefaults(model: modelID, reasoningEffort: reasoningEffort))
-    }
-
-    func canAsk(selection: InlineChatDefaults) -> Bool {
-        sendUnavailableReason(selection: selection) == nil
-    }
-
-    /// Explains the same provider boundary used by Send without replacing an invalid saved selection.
-    func sendUnavailableReason(selection: InlineChatDefaults) -> String? {
+    /// What this object itself is doing that holds a send back. Whether the provider and the chosen model can
+    /// take a send is the core's answer (`composer_state`, or the admission itself), never decided here.
+    var sendBlockedReason: String? {
         if isDiscovering { return "Loading available Codex models…" }
         if isConfiguring { return "Saving Codex settings…" }
-        guard let setup, setup.available else {
-            return failure ?? "Codex is unavailable. Check its executable in Settings."
-        }
-        guard !selection.model.isEmpty else { return "Choose a model before sending." }
-        guard let model = setup.models.first(where: { $0.id == selection.model }) else {
-            return "This chat's saved model is unavailable. Choose another model or refresh models."
-        }
-        guard model.reasoningEfforts.contains(selection.reasoningEffort) else {
-            return "Choose a supported reasoning effort for this model."
-        }
         return nil
     }
+
+    /// Bumped after every change a composer's send readiness depends on: discovery, saved provider settings and
+    /// the saved worker options. Composers re-read the core's `composer_state` when it changes.
+    @Published private(set) var providerRevision = 0
 
     /// Startup and the native refresh action discover metadata without starting a provider turn.
     func discover() {
@@ -215,6 +204,7 @@ final class AgentSettings: ObservableObject {
                 skillsEnabled = result.configuration?.skillsEnabled ?? true
                 debugDiagnostics = result.configuration?.debugDiagnostics ?? false
                 failure = result.diagnostic
+                providerRevision &+= 1
             } catch {
                 failure = WorkbenchErrorPresentation.describe(error)
             }
@@ -289,6 +279,7 @@ final class AgentSettings: ObservableObject {
         }
         do {
             try await workbench.saveInlineChatDefaults(defaults: defaults)
+            providerRevision &+= 1
             return true
         } catch {
             failure = WorkbenchErrorPresentation.describe(error)
@@ -296,10 +287,10 @@ final class AgentSettings: ObservableObject {
         }
     }
 
-    /// Stores the exact advertised model and effort. It never replaces an unavailable choice.
+    /// Stores the exact model and effort the caller validated against the discovered models. It never replaces a choice.
     func configure(selection: InlineChatDefaults? = nil) async -> Bool {
         let selection = selection ?? InlineChatDefaults(model: modelID, reasoningEffort: reasoningEffort)
-        guard canAsk(selection: selection) else { return false }
+        guard !isDiscovering, !isConfiguring else { return false }
         isConfiguring = true
         defer { isConfiguring = false }
         do {
@@ -313,6 +304,7 @@ final class AgentSettings: ObservableObject {
                 debugDiagnostics: debugDiagnostics
             ))
             failure = nil
+            providerRevision &+= 1
             return true
         } catch {
             failure = WorkbenchErrorPresentation.describe(error)
@@ -343,6 +335,11 @@ final class AgentRunPresentation: ObservableObject {
         guard let self else { return }
         while let runID = staleRunIDs.popFirst() { await refreshRun(runID) }
     }
+    /// Re-reads the conversation's run list when the editing queue shows a run this presentation has not seen.
+    private lazy var runListRefresh = CoalescedRefresh { [weak self] in await self?.reloadRuns() }
+    /// The runs the specification's Single worker executes, as the core marks them. The discussion's own runs
+    /// are the others; only those drive the composer's Stop and steering behavior.
+    private var workerRunIDs: Set<String> = []
 
     init(workbench: Workbench, changes: WorkbenchChanges) {
         self.workbench = workbench
@@ -353,11 +350,32 @@ final class AgentRunPresentation: ObservableObject {
     }
 
     var editingActivity: EditingActivityPresentation?
-    var activeRun: AgentRun? { runs.first { $0.status.isActive && !isWorkerRun($0.runId) } }
-    private func isWorkerRun(_ id: String) -> Bool { editingActivity?.snapshot?.jobs.contains { ($0.run.runId == id || $0.jobId == id) && $0.mode == .singleWorker } == true }
-
-    var latestRun: AgentRun? { runs.first { !isWorkerRun($0.runId) } }
+    /// The discussion's own turn in progress; a worker's run is never it.
+    var activeRun: AgentRun? { runs.first { $0.status.isActive && !workerRunIDs.contains($0.runId) } }
+    /// The discussion's own newest run of any status.
+    var latestRun: AgentRun? { runs.first { !workerRunIDs.contains($0.runId) } }
     var hasActiveRun: Bool { activeRun != nil }
+
+    /// Reads the conversation's runs, newest first, with the core's marking of the worker's runs. Both are
+    /// published together so no state shows a worker's run as the discussion's own.
+    private func readRuns(conversationID: String) async throws {
+        let summaries = try await workbench.listAgentRunSummaries(conversationId: conversationID)
+        workerRunIDs = Set(summaries.filter(\.isWorkerRun).map(\.run.runId))
+        runs = summaries.map(\.run)
+    }
+
+    private func reloadRuns() async {
+        guard let conversationID else { return }
+        do {
+            try await readRuns(conversationID: conversationID)
+            failure = nil
+            for run in runs where observedRunIDs.contains(run.runId) && !run.status.isActive && run.status != .queued {
+                await loadActionOutcome(for: run)
+            }
+        } catch {
+            failure = WorkbenchErrorPresentation.describe(error)
+        }
+    }
 
     func outcome(for run: AgentRun) -> AgentActionOutcome? { actionOutcomes[run.runId] }
     func clearFailure() { failure = nil }
@@ -365,23 +383,23 @@ final class AgentRunPresentation: ObservableObject {
     /// Queue revisions expose admission and settlement transitions; run notices then keep each turn current.
     func observeEditingQueue(conversationID: String?) {
         guard let conversationID, let jobs = editingActivity?.snapshot?.jobs else { return }
+        var runsChanged = false
         for job in jobs where job.conversationId == conversationID {
             let retained = runs.first { $0.runId == job.run.runId }
             guard retained?.status != job.run.status || retained == nil else { continue }
             if job.run.status.isActive || job.run.status == .queued { observedRunIDs.insert(job.run.runId) }
-            merge(job.run)
-            if !job.run.status.isActive && job.run.status != .queued,
-               observedRunIDs.contains(job.run.runId) {
-                Task { [weak self] in await self?.loadActionOutcome(for: job.run) }
-            }
+            runsChanged = true
         }
+        // The core marks which of the conversation's runs a Single worker executes, so the list is re-read
+        // rather than merging a run whose ownership is unknown.
+        if runsChanged { runListRefresh.request() }
     }
 
     func load(conversationID: String) async {
         self.conversationID = conversationID
         do {
             await editingActivity?.refresh()
-            runs = try await workbench.listAgentRuns(conversationId: conversationID)
+            try await readRuns(conversationID: conversationID)
             observedRunIDs.formUnion(runs.filter { $0.status.isActive }.map(\.runId))
             failure = nil
             // A notice for one of these runs may have been handled before the list was read.
@@ -547,7 +565,7 @@ final class AgentRunPresentation: ObservableObject {
             guard !refreshed.status.isActive, refreshed.status != .queued else { return }
             await editingActivity?.refresh()
             await loadActionOutcome(for: refreshed)
-            runs = try await workbench.listAgentRuns(conversationId: refreshed.conversationId)
+            try await readRuns(conversationID: refreshed.conversationId)
         } catch {
             failure = WorkbenchErrorPresentation.describe(error)
         }

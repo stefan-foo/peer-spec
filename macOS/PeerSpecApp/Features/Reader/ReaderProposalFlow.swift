@@ -2,14 +2,20 @@ import Combine
 import SwiftUI
 
 /// Retained presentation of one immutable suggestion; its review session owns all source decisions.
+/// `passages` are the core's placements over the displayed document; when empty, `diagnostic` says why.
 struct ReaderProposalEntry {
     let session: ConversationSession
-    let detail: ProposalDetail
-    let placements: [ProposalFlowPlacement]
+    let presentation: ProposalPresentation
+    let relativePath: String
+    let passages: [InlinePassage]
     let diagnostic: String?
+
+    var detail: ProposalDetail { presentation.detail }
 }
 
-/// Loads bounded suggestion content for the open document independently of expanded discussion state.
+/// Reads the core's presentation of each discussion's latest suggestion for the open document, independently of
+/// expanded discussion state. The core decides which suggestions are outstanding, which source span each changed
+/// passage belongs to and its inert markup; this flow only keeps the placement that matches the displayed revision.
 @MainActor
 final class ReaderProposalFlow {
     var didChange: (() -> Void)?
@@ -65,12 +71,11 @@ final class ReaderProposalFlow {
     private func refresh() {
         guard let snapshot else { return }
         let candidates = sessions.compactMap { session -> (ConversationSession, ProposalSummary)? in
-            guard let summary = session.review.latestProposal,
-                  summary.status == .pending || summary.status == .conflicted else { return nil }
-            return (session, summary)
+            session.review.latestProposal.map { (session, $0) }
         }
+        // The review session advances `presentationRevision` whenever the core may place or decide differently.
         let key = candidates.map {
-            "\($0.1.proposalId)/\($0.1.status)/\(String(describing: $0.1.operationStatus))/\($0.0.review.detail?.acceptanceDigest ?? "")"
+            "\($0.1.proposalId)/\($0.1.status)/\(String(describing: $0.1.operationStatus))/\($0.0.review.presentationRevision)"
         }.joined(separator: ";")
         guard key != contentKey else { return }
         contentKey = key
@@ -83,17 +88,27 @@ final class ReaderProposalFlow {
             var loaded: [ReaderProposalEntry] = []
             for (session, summary) in candidates {
                 do {
-                    let detail = try await session.review.readInlineSuggestion(summary)
+                    let presentation = try await session.review.readPresentation(summary)
                     guard !Task.isCancelled, version == requestVersion else { return }
-                    guard let file = detail.files.first(where: { $0.relativePath == snapshot.relativePath }) else { continue }
-                    let content = await ProposalFlowContent.compute(file: file, snapshot: snapshot)
-                    guard !Task.isCancelled, version == requestVersion else { return }
-                    let exceedsMarkupLimit = content.placements.contains { $0.markup.utf16.count > 1_000_000 }
-                    loaded.append(ReaderProposalEntry(session: session, detail: detail,
-                        placements: exceedsMarkupLimit ? [] : content.placements,
-                        diagnostic: exceedsMarkupLimit
-                            ? "This suggestion exceeds the inline content limit. Review its exact source in full review."
-                            : content.diagnostic))
+                    guard let file = presentation.files.first(where: { $0.relativePath == snapshot.relativePath }) else { continue }
+                    func entry(passages: [InlinePassage], diagnostic: String?) -> ReaderProposalEntry {
+                        ReaderProposalEntry(session: session, presentation: presentation,
+                            relativePath: snapshot.relativePath, passages: passages, diagnostic: diagnostic)
+                    }
+                    switch file.placement {
+                    case let .placed(documentRevision, passages):
+                        // Span indexes are valid only for the revision the core placed them against.
+                        if documentRevision == snapshot.revision {
+                            loaded.append(entry(passages: passages, diagnostic: nil))
+                        } else {
+                            loaded.append(entry(passages: [],
+                                diagnostic: "The displayed document is out of date. Reload it to place this suggestion inline."))
+                        }
+                    case let .unplaced(reason):
+                        // A decided suggestion is not placed; the discussion's own row still shows it.
+                        if case .notOutstanding = reason { continue }
+                        loaded.append(entry(passages: [], diagnostic: reason.explanation))
+                    }
                 } catch {
                     guard !Task.isCancelled, version == requestVersion else { return }
                     // The shared review exposes failures and retained evidence in its full native review.
@@ -111,9 +126,10 @@ final class ReaderProposalFlow {
 struct ReaderProposalActions: View {
     @ObservedObject var session: ConversationSession
     @ObservedObject var review: ProposalReviewSession
-    let detail: ProposalDetail
+    let presentation: ProposalPresentation
     let relativePath: String
     let blockID: String
+    private var detail: ProposalDetail { presentation.detail }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -125,17 +141,18 @@ struct ReaderProposalActions: View {
                 }.help("Review all changed files")
                 Spacer()
                 if review.isDeciding { ProgressView().controlSize(.small) }
-                Button { review.decide(displayed: detail, accept: false) } label: {
+                Button { review.decide(displayed: presentation, accept: false) } label: {
                     Label("Reject", systemImage: "xmark")
                 }
-                if detail.summary.status == .pending || detail.summary.status == .conflicted {
-                    Button("Accept all") { review.decide(displayed: detail, accept: true) }
-                        .help("Accept all remaining changes in this proposal, across all files")
-                        .disabled(detail.acceptanceDigest == nil)
-                    Button { review.decide(displayed: detail, accept: true, block: (relativePath, blockID)) } label: {
+                if !presentation.isDecided {
+                    Button("Accept all") { review.decide(displayed: presentation, accept: true) }
+                        .help(presentation.decisions.acceptAll.help(
+                            available: "Accept all remaining changes in this proposal, across all files"))
+                        .disabled(!presentation.decisions.acceptAll.isAvailable)
+                    Button { review.decide(displayed: presentation, accept: true, block: (relativePath, blockID)) } label: {
                         Label("Accept", systemImage: "checkmark")
-                    }.buttonStyle(.borderedProminent).disabled(detail.acceptanceDigest == nil)
-                        .help("Accept only this changed block")
+                    }.buttonStyle(.borderedProminent).disabled(!presentation.decisions.acceptBlock.isAvailable)
+                        .help(presentation.decisions.acceptBlock.help(available: "Accept only this changed block"))
                 }
             }
             ProposalResolutionAction(session: session)
@@ -145,8 +162,9 @@ struct ReaderProposalActions: View {
             if let failure = review.failure { InlineNotice(message: failure) }
         }
         .controlSize(.small).padding(.vertical, 8)
+        // A source operation in flight or awaiting recovery blocks every decision, including Reject.
         .disabled(review.isClosing || review.isDeciding
-            || detail.summary.operationStatus == .preparing || detail.summary.operationStatus == .recoveryRequired)
+            || (!presentation.isDecided && !presentation.decisions.reject.isAvailable))
     }
 }
 

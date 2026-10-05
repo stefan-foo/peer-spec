@@ -15,12 +15,12 @@ enum SkillCompletionScrollingChecks {
 
     private struct Composer: View {
         @ObservedObject var draft: Draft
-        let discover: @MainActor () async throws -> SkillCatalog
+        let skills: SkillCompletionSource
 
         var body: some View {
             VStack {
                 Spacer(minLength: 0)
-                SkillMessageInput(text: $draft.text, isEnabled: true, send: {}, discoverSkills: discover)
+                SkillMessageInput(text: $draft.text, isEnabled: true, send: {}, skills: skills)
             }.padding(12).frame(width: 480, height: 420)
         }
     }
@@ -36,10 +36,14 @@ enum SkillCompletionScrollingChecks {
         }
         let draft = Draft()
         var scans = 0
-        let host = NSHostingView(rootView: Composer(draft: draft, discover: {
+        let rankingDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("peer-skill-scroll-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: rankingDirectory) }
+        let ranking = try await Workbench(dataDirectory: rankingDirectory.path, interface: "SkillCompletionScrollingChecks")
+        let source = SkillCompletionSource(discover: {
             scans += 1
             return SkillCatalog(skills: skills, diagnostics: [])
-        }))
+        }, rank: { candidates, query in try await ranking.rankSkills(skills: candidates, query: query) })
+        let host = NSHostingView(rootView: Composer(draft: draft, skills: source))
         let window = NSWindow(contentRect: NSRect(x: 160, y: 180, width: 480, height: 420),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -65,6 +69,8 @@ enum SkillCompletionScrollingChecks {
             if !delegate.skills.isLoading, options(in: host) != nil { break }
             try await Task.sleep(for: .milliseconds(10))
         }
+        // The core ranks asynchronously; the list shows its answer once it arrives.
+        for _ in 0..<200 where delegate.skills.matches.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         guard let options = options(in: host),
               let scroll = descendants(of: NSScrollView.self, in: options).first,
               let table = scroll.documentView as? NSTableView else {

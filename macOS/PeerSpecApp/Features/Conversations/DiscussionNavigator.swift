@@ -9,12 +9,12 @@ struct DiscussionNavigator: View {
     let requestReattachment: (@MainActor (ConversationSession) -> Void)?
     var openInlineDiscussion: (@MainActor (ConversationSession) -> Void)? = nil
     @State private var scope: NavigatorScope = .global
-    @State private var filter: DiscussionFilter = .open
+    @State private var filter: DiscussionListFilter = .open
 
+    /// The core lists the discussions of the chosen scope and filter, in its order; composers that are not
+    /// discussions yet come first.
     private var sessions: [ConversationSession] {
-        (workspace.draftIDs[specificationID] ?? []).compactMap { workspace.sessions[$0] }
-            .filter { $0.saved.scope == scope.coreValue }
-            .filter { matchesFilter($0) }
+        workspace.displayedSessions(specificationID: specificationID, scope: scope.coreValue, filter: filter)
     }
 
     var body: some View {
@@ -54,7 +54,7 @@ struct DiscussionNavigator: View {
                     ForEach(NavigatorScope.allCases) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented).labelsHidden()
                 Picker("Show", selection: $filter) {
-                    ForEach(DiscussionFilter.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(DiscussionListFilter.navigatorChoices, id: \.self) { Text($0.title).tag($0) }
                 }.pickerStyle(.menu)
                 if sessions.isEmpty {
                     ContentUnavailableView("No discussions", systemImage: "bubble.left.and.bubble.right")
@@ -75,11 +75,13 @@ struct DiscussionNavigator: View {
                         }
                     }.listStyle(.sidebar)
                 }
-                if workspace.hasMoreDrafts[specificationID] == true {
+                if workspace.hasMoreDiscussions(specificationID: specificationID, scope: scope.coreValue, filter: filter) {
                     Button("More discussions") {
+                        let selectedScope = scope.coreValue
+                        let selectedFilter = filter
                         Task {
-                            await workspace.load(specificationID: specificationID, nextPage: true)
-                            await workspace.loadDiscussionSummaries(specificationID: specificationID)
+                            await workspace.loadMoreDiscussions(
+                                specificationID: specificationID, scope: selectedScope, filter: selectedFilter)
                             await workspace.refreshInlineAnchors(specificationID: specificationID)
                         }
                     }
@@ -117,33 +119,24 @@ struct DiscussionNavigator: View {
                 scope = session.saved.scope == .global ? .global : .inline
             }
         }
+        // A changed scope or filter reads that list's first page from the core.
+        .task(id: NavigatorList(specificationID: specificationID, scope: scope, filter: filter)) {
+            await workspace.loadDiscussions(specificationID: specificationID, scope: scope.coreValue, filter: filter)
+            await workspace.refreshInlineAnchors(specificationID: specificationID)
+        }
         .onChange(of: workspace.selectedDraftIDs[specificationID]) { _, selectedID in
             guard let selectedID, let session = workspace.sessions[selectedID] else { return }
             scope = session.saved.scope == .global ? .global : .inline
         }
     }
 
-    private func matchesFilter(_ session: ConversationSession) -> Bool {
-        let conversation = workspace.summary(for: session.saved.conversationId) ?? session.conversation
-        switch filter {
-        case .all:
-            return true
-        case .open:
-            return conversation?.resolved != true
-        case .unread:
-            guard let conversation else { return false }
-            return conversation.messageVersion > conversation.readMessageVersion
-        case .unattached:
-            guard case .inline = session.saved.scope,
-                  let anchor = session.anchor else { return false }
-            switch anchor.attachment {
-            case .attached(_, _, _, _): return false
-            case .unattached, .sourceUnavailable: return true
-            }
-        case .resolved:
-            return conversation?.resolved == true
-        }
-    }
+}
+
+/// The list the navigator currently asks the core for.
+private struct NavigatorList: Hashable {
+    let specificationID: String
+    let scope: NavigatorScope
+    let filter: DiscussionListFilter
 }
 
 /// Sets the native split's initial list width without imposing a maximum on divider dragging.
@@ -191,15 +184,19 @@ private enum NavigatorScope: String, CaseIterable, Identifiable {
     }
 }
 
-/// Limits the navigator to one explicit persisted-state view at a time.
-private enum DiscussionFilter: String, CaseIterable, Identifiable {
-    case all = "All"
-    case open = "Open"
-    case unread = "Unread"
-    case unattached = "Unattached"
-    case resolved = "Resolved"
+private extension DiscussionListFilter {
+    /// The views the navigator offers, one persisted-state view at a time.
+    static let navigatorChoices: [DiscussionListFilter] = [.all, .open, .unread, .unattached, .resolved]
 
-    var id: Self { self }
+    var title: String {
+        switch self {
+        case .all: "All"
+        case .open: "Open"
+        case .unread: "Unread"
+        case .unattached: "Unattached"
+        case .resolved: "Resolved"
+        }
+    }
 }
 
 /// Shows a compact native thread identity with explicit persisted status.
@@ -236,7 +233,7 @@ private struct DiscussionRow: View {
                     .accessibilityLabel("Codex is working")
                     .accessibilityIdentifier("discussion-agent-working-\(session.id)")
             }
-            if conversation.map({ $0.messageVersion > $0.readMessageVersion }) == true {
+            if session.isUnread {
                 Circle().fill(.blue).frame(width: 8, height: 8)
                     .accessibilityLabel("Unread")
             }
@@ -280,7 +277,7 @@ private struct DiscussionRow: View {
     private var status: String {
         var values: [String] = []
         values.append(conversation?.resolved == true ? "Resolved" : "Open")
-        if conversation.map({ $0.messageVersion > $0.readMessageVersion }) == true { values.append("Unread") }
+        if session.isUnread { values.append("Unread") }
         if let anchor = session.anchor {
             switch anchor.attachment {
             case .attached(_, _, _, _): values.append("Attached")
