@@ -353,8 +353,10 @@ mod tests {
         ] {
             assert!(!html.contains(MERMAID));
         }
-        assert!(include_str!("../../../../renderer/renderer.js")
-            .contains(&format!("const mermaidScriptPath = \"{MERMAID}\";")));
+        assert!(
+            include_str!("../../../../renderer/renderer.js")
+                .contains(&format!("const mermaidScriptPath = \"{MERMAID}\";"))
+        );
         assert_eq!(renderer_file(MERMAID).status(), StatusCode::OK);
     }
 
