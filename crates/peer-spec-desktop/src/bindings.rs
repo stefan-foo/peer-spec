@@ -14,13 +14,15 @@
 use peer_spec_core::preferences::PresentationPreferences;
 use peer_spec_core::references::ReferenceTarget;
 use peer_spec_core::renderer_protocol::FrameMessage;
-use peer_spec_core::repository::{RepositoryBranchPreview, RepositorySnapshot};
+use peer_spec_core::repository::{
+    ProjectSpecificationSelection, RepositoryBranchPreview, RepositorySnapshot,
+};
 use peer_spec_core::storage_maintenance::{
     StorageCategory, StorageCleanupResult, StorageUsage, StorageUsageRow,
 };
 use peer_spec_core::{
     AddProjectResult, CatalogPresentation, CatalogSnapshot, CatalogSort, CatalogVisibility,
-    DocumentEntry, DocumentInventory, DocumentSnapshot, WorkbenchFailure,
+    CreationPlan, DocumentEntry, DocumentInventory, DocumentSnapshot, WorkbenchFailure,
 };
 use specta::Type;
 use specta::Types;
@@ -61,6 +63,8 @@ fn types() -> Types {
         .register::<RepositorySnapshot>()
         .register::<RepositoryBranchPreview>()
         .register::<ReferenceTarget>()
+        .register::<CreationPlan>()
+        .register::<ProjectSpecificationSelection>()
 }
 
 /// The generated `bindings.ts`.

@@ -980,8 +980,7 @@
     - a roving-tabindex tree for the keyboard, accessible names, and the shortcuts Ctrl+Shift+O, Ctrl+Alt+F and Ctrl+R.
   - **Checked by hand in the running app on Windows.**
   - **Not built:**
-    - drag ordering;
-    - specification locations, creation and repair;
+    - ~~drag ordering; specification locations, creation and repair~~ (built 2026-10-05; see the update below);
     - ~~repository badges and the branch footer~~ (built by T2.10 on 2026-10-05; see there);
     - recovery badges;
     - tauri-driver end-to-end tests;
@@ -997,6 +996,12 @@
     - The document rows come from `document_inventory`; each skipped entry is a notice row (info icon, caption, secondary) after the documents. Vitest covers it in the existing tree test.
     - The document list and the reader refresh: both subscribe to the catalog entry of the entity cache (stale on `CatalogChanged`, which every background scan publishes, and on `Resync`), and the reader also to its document's entry (`DocumentChanged`). A manual project refresh calls `EntityCache.refresh(catalog)`, so it reaches the catalog, the list and the reader even when the feed has ended. An unchanged revision keeps the shown reading; a changed one of the same document keeps its reading position.
     - **Open:** the desktop does not register open documents (`set_open_documents`), so the core publishes no `DocumentChanged` for it yet; refreshes come from `CatalogChanged`. Not checked on screen.
+- Update 2026-10-05 (projects remainder, `swift-reference/projects.md` §5, §8, §10): built; typecheck, lint, build and Vitest pass, but nothing was checked on screen (the disk was full, so the app was not built).
+  - **Host:** thin commands over existing core calls, no domain logic: `moved_manual_order` (`catalog.rs`), `complete_project_location` and `set_project_roots` (cancellable; `locations.rs`), `preview_creation`, `create_specification`, `repair_specification`, `project_specification_selections` and `save_project_specification_selection` (`specifications.rs`). `choose_project_folder` takes an optional dialog title. `CreationPlan` and `ProjectSpecificationSelection` gained the `specta` derive; bindings regenerated.
+  - **Manual drag ordering:** project rows drag with the pointer (not HTML5 drag and drop, which the Windows host's file-drop handling disturbs), with an insertion line, Escape to cancel, and the native drop rules (upper half before, lower half or children after). Only in Manual order and not while searching. The keyboard alternative is Move up and Move down in the project menus. The core computes the order (`moved_manual_order`); the interface saves it in the presentation preferences. Vitest covers the gap computation.
+  - **Dialogs (narrow, `ModalDialog`):** Specification locations (a field per location with Tab completion by the core, shared prefix first and then choices, Remove, Add location, cancellable Save with "Scanning locations…"); Add specification (project and location pop-ups, title, folder name, the core's destination preview with the parent folders to create, Create only from a current plan); Visible specifications (All specifications, a checkbox per specification, saved paths that match nothing stay listed). Menu entries on project rows and in the header menu: Add specification… (disabled without locations), Specification locations… (Configure… when none), Visible specifications….
+  - **Repair:** Locate… in the menu of an unavailable specification and next to the "folder is not available" message in the reader; the core accepts the folder only with the recorded identity.
+  - **Not built:** cloud-folder warnings (the core refuses cloud-provider folders when a project is added and exposes no warning for them); the recovery-blocker list in Add specification (increment 4); project trust (separate work); a menu-bar command and shortcut for Add specification; a Visible specifications entry in the Git dialog.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
