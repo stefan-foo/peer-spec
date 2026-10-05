@@ -62,7 +62,11 @@ fn discovers_both_roots_filters_cached_catalog_and_reopens_exact_source() {
     );
     let app = fixture.app();
     let added = app
-        .add_project(text(&fixture.path("project")), "Páyments")
+        .add_project(
+            text(&fixture.path("project")),
+            "Páyments",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     assert_eq!(added.catalog.projects[0].specifications.len(), 2);
     assert_eq!(
@@ -112,7 +116,11 @@ fn catalog_search_matches_projects_and_specifications_without_rescanning_source(
     fixture.write("standalone/Retry notes/README.md", b"# Notes\n");
     let app = fixture.app();
     let project = app
-        .add_project(text(&fixture.path("project")), "Páyments")
+        .add_project(
+            text(&fixture.path("project")),
+            "Páyments",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap()
         .catalog
         .projects
@@ -313,10 +321,18 @@ fn preserves_identity_across_aliases_replacement_and_explicit_locate() {
     symlink(fixture.path("project"), fixture.path("alias"));
     let app = fixture.app();
     let first = app
-        .add_project(text(&fixture.path("project")), "Project")
+        .add_project(
+            text(&fixture.path("project")),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let alias = app
-        .add_project(text(&fixture.path("alias")), "Alias")
+        .add_project(
+            text(&fixture.path("alias")),
+            "Alias",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     assert_eq!(first.project_id, alias.project_id);
     let old = first.catalog.projects[0].specifications[0].clone();
@@ -355,7 +371,11 @@ fn creation_requires_current_parent_preview_and_never_overwrites() {
     std::fs::create_dir(fixture.path("project")).unwrap();
     let app = fixture.app();
     let project = app
-        .add_project(text(&fixture.path("project")), "Project")
+        .add_project(
+            text(&fixture.path("project")),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let preview = app
         .preview_creation(&project.project_id, ".specs", "New")
@@ -418,7 +438,11 @@ fn empty_specification_locations_disable_discovery_without_blocking_open() {
     fixture.write("standalone/README.md", b"# Standalone\n");
     let app = fixture.app();
     let project = app
-        .add_project(text(&fixture.path("project")), "Project")
+        .add_project(
+            text(&fixture.path("project")),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     assert_eq!(project.catalog.projects[0].specifications.len(), 1);
 
@@ -482,7 +506,11 @@ fn restart_registers_a_failed_published_creation_once() {
         std::fs::create_dir(fixture.path("project")).unwrap();
         let app = fixture.app();
         let project = app
-            .add_project(text(&fixture.path("project")), "Project")
+            .add_project(
+                text(&fixture.path("project")),
+                "Project",
+                peer_spec_core::ProjectTrust::Trusted,
+            )
             .unwrap();
         let preview = app
             .preview_creation(&project.project_id, ".specs", "Created")
@@ -549,7 +577,11 @@ fn missing_root_retains_history_and_locate_rejects_overlapping_authority() {
     fixture.write("enclosing/README.md", b"# Other specification\n");
     let app = fixture.app();
     let project = app
-        .add_project(text(&fixture.path("project")), "Project")
+        .add_project(
+            text(&fixture.path("project")),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let original = project.catalog.projects[0].specifications[0].clone();
     std::fs::rename(fixture.path("project/specs"), fixture.path("moved-root")).unwrap();
@@ -591,7 +623,11 @@ fn branch_removal_and_return_preserve_history_without_missing_root_warnings() {
     fixture.write("project/.specs/Feature/README.md", b"# Feature\n");
     let app = fixture.app();
     let added = app
-        .add_project(text(&fixture.path("project")), "Project")
+        .add_project(
+            text(&fixture.path("project")),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     assert!(added.catalog.projects[0].warnings.is_empty());
     let original = added.catalog.projects[0].specifications[0].clone();
@@ -680,7 +716,11 @@ fn specification_folder_names_refresh_until_explicitly_renamed() {
     fixture.write("project/specs/Original/README.md", b"# Source\n");
     let app = fixture.app();
     let added = app
-        .add_project(text(&fixture.path("project")), "Project")
+        .add_project(
+            text(&fixture.path("project")),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let original = added.catalog.projects[0].specifications[0].clone();
     let source = app.read_document(&original.id, "README.md").unwrap();
@@ -754,7 +794,11 @@ fn standalone_name_follows_verified_locate_and_created_title_remains_manual() {
     assert_eq!(moved.title, "Moved");
     assert_eq!(moved.id, original.id);
     let project = app
-        .add_project(text(&fixture.path("project")), "Project")
+        .add_project(
+            text(&fixture.path("project")),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let preview = app
         .preview_creation(&project.project_id, "specs", "Folder")

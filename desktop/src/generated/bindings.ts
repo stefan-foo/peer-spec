@@ -317,6 +317,8 @@ export type ProjectRow = {
 	warnings: string[],
 	/**  Monotonic lifecycle revision; mutations must name the displayed generation. */
 	catalog_generation: number,
+	/**  Whether agents and network Git may run for this project's specifications (D39). */
+	trust: ProjectTrust,
 };
 
 /**  How projects are ordered in the catalog. */
@@ -327,6 +329,16 @@ export type ProjectSort =
 "LastActivity" | 
 /**  The saved manual order; projects missing from it follow in catalog order. */
 "Manual";
+
+/**
+ *  The user's answer to "Do you trust the files in this folder?" for one project (D39).
+ * 
+ *  The core owns it and enforces it where agent runs, refinement, editing jobs and user-started
+ *  network Git operations start; interfaces only ask and display. An untrusted project stays
+ *  readable: reading, rendering and passive Git inspection are unaffected. Stored as the variant
+ *  name in `projects.trust`.
+ */
+export type ProjectTrust = "Trusted" | "Untrusted";
 
 /**
  *  A checked current-file destination and how an interface may open it. A citation is a locator,

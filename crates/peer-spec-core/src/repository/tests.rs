@@ -58,7 +58,11 @@ impl Fixture {
         git(&repo, &["switch", "main"]);
         let app = Workbench::new(base.join("state").to_str().unwrap()).unwrap();
         let project_id = app
-            .add_project(repo.to_str().unwrap(), "Repository")
+            .add_project(
+                repo.to_str().unwrap(),
+                "Repository",
+                crate::ProjectTrust::Trusted,
+            )
             .unwrap()
             .project_id;
         Self {
@@ -380,7 +384,11 @@ fn deletion_preserves_unreferenced_detached_commits_and_application_state() {
     let preview = f.deletion_preview(&path).unwrap();
     let nested_state = Workbench::new(path.join("app-state").to_str().unwrap()).unwrap();
     let source = nested_state
-        .add_project(f.repo.to_str().unwrap(), "Source")
+        .add_project(
+            f.repo.to_str().unwrap(),
+            "Source",
+            crate::ProjectTrust::Trusted,
+        )
         .unwrap();
     assert!(
         nested_state
@@ -706,7 +714,11 @@ fn repository_subdirectory_projects_copy_configured_discovery_roots_only() {
     let f = Fixture::new();
     let sub = f
         .app()
-        .add_project(f.repo.join(".specs").to_str().unwrap(), "Specifications")
+        .add_project(
+            f.repo.join(".specs").to_str().unwrap(),
+            "Specifications",
+            crate::ProjectTrust::Trusted,
+        )
         .unwrap();
     f.app()
         .set_project_roots(&sub.project_id, vec!["shared".into()])
@@ -797,7 +809,11 @@ fn repository_non_git_and_unborn_head_remain_explicit() {
     std::fs::create_dir(&folder).unwrap();
     let added = f
         .app()
-        .add_project(folder.to_str().unwrap(), "Plain")
+        .add_project(
+            folder.to_str().unwrap(),
+            "Plain",
+            crate::ProjectTrust::Trusted,
+        )
         .unwrap();
     assert!(
         f.app()

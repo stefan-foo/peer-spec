@@ -405,7 +405,7 @@
   - **Tests:** crash injection runs at every row; editor handles with and without delete sharing, a recreated target and folder access are covered. The T1.10 test gates are gone.
   - **Results:** the core library on Windows passes 433 tests with 0 failing (after the T1.19 merge). The macOS type-check is clean.
   - **Open:**
-    - schema-12 registration (T1.21);
+    - ~~schema-12 registration (T1.21)~~ done 2026-10-05: no DDL needed, schema 12 registers the kinds (see T1.21);
     - P4 evidence (T1.11);
     - the macOS test run (`./scripts/test-core.sh -p peer-spec-core review storage journal`);
     - `review::presentation::tests::a_person_message_after_the_suggestion_collapses_it_in_the_presentation` fails on every OS, because a reply declines the suggestion (`conversations.rs:1177`). It is re-gated; check it on macOS.
@@ -644,6 +644,35 @@
 ### T1.21 Persisted-format changes and upgrade
 
 - [ ] Implemented
+- Status 2026-10-05 (partial: the parts whose shape is known):
+  - **Upgrade mechanism (`storage.rs`):** `BASELINE_VERSION = 11`, an ordered `UPGRADES` list and `SCHEMA_VERSION = 11 + UPGRADES.len()` (now 12). `Store::open` runs every pending step and sets `user_version` in one immediate transaction; a failed step leaves the store at 11, unmodified. A new store is the frozen baseline followed by the same steps. A later schema appends one step. The version gate is unchanged: a schema 11 build sees `user_version` 12 as newer and refuses it unmodified ("created by a newer version").
+  - **Schema 12 (one step, `upgrade_to_12`):**
+    - `projects.trust TEXT NOT NULL DEFAULT 'Untrusted' CHECK (trust IN ('Trusted','Untrusted'))`, then every existing project is set `Trusted` (SCN-260). The default is the refusing state; every write names the trust.
+    - `agent_continuity.policy_version INTEGER NOT NULL DEFAULT 1 CHECK (>= 1)` (D20): the column covers discussion, Single worker and reconciliation contexts, which are all keyed by `context_id`. Existing contexts get 1, the initial policy (`policy::CONTAINMENT_POLICY_VERSION`); a new context records the current version, an existing one keeps its own. No notice yet.
+    - Windows journal step kinds (T1.10): no DDL is needed (`operation_steps.kind` is unconstrained text and `observed` is JSON). Schema 12 registers them, because older builds refuse the store before they read a step.
+  - **Project trust (D39), core:** `ProjectTrust { Trusted, Untrusted }` on `ProjectRow` (catalog snapshot and `catalog_view`); `add_project(path, label, trust)` with no default, where reopening a known folder applies the new answer and a worktree project takes its source's trust; `set_project_trust(project_id, trust)`, which leaves the generation unchanged and does not stop running work. New typed refusal `WorkbenchError::ProjectNotTrusted` (code `project_not_trusted`, additive). It is checked at the start of the work and inside its transaction:
+    - provider admission (`admit_captured`: Ask, Answer, Parallel sessions, queued dispatch and Run now);
+    - editing queue admission (`enqueue_queued`, so `submit_and_act` rolls back the post);
+    - `refine_prompt`;
+    - `fetch_repository_branches`, `switch_repository_branch` and `create_repository_worktree`, before any Git process.
+
+    Reading, rendering, `repository_snapshot` and opening an existing worktree are not refused. A standalone specification has no project and no trust, so it is not refused.
+  - **Interfaces:**
+    - FFI: `ProjectTrust`, `add_project(.., trust)`, `set_project_trust`, `ProjectRow.trust`, and the `ProjectNotTrusted` error.
+    - Swift: compiles minimally; the app and the test drivers pass `.trusted` (`// T1.27: ask (D39)`). Not built (no Mac).
+    - Desktop: `add_project(.., trust)` and the `set_project_trust` command, with permission and bindings; the UI is described under T2.8.
+  - **Tests:**
+    - `storage::tests` cover the upgrade of a populated schema 11 store (data kept, projects trusted, the context keeps its binding with policy version 1) and a failed upgrade, which stays at 11.
+    - `tests/baseline_store.rs` covers a store above the build's schema, which is refused unmodified.
+    - `tests/project_trust.rs` covers SCN-259: reading and Git status work; Ask, Request edit, Refine and Fetch are refused with no run recorded; after Trust project the same request is admitted. It also covers that reopening applies the new answer.
+    - Wire and error-code tests pin `project_not_trusted` and `ProjectTrust`.
+    - A resumed provider turn after the upgrade (SCN-258 end to end) needs the T1.18 fake provider and is not tested.
+  - **Results (Windows):** `cargo test -p peer-spec-core --lib` passed 477 with 0 failing; the touched integration targets passed; `cargo test -p peer-spec-desktop` passed; clippy reported nothing new (pre-existing core lints remain); the `aarch64-apple-darwin` check of core and FFI is clean; the desktop lint, build and vitest pass. Not run: macOS `./scripts/test-core.sh -p peer-spec-core storage project_trust` and the Swift build.
+  - **Not yet, added to this same unreleased 11 → 12 step before schema 12 ships:** enforcement matrices, integration records, `ModelRef` columns, the probe cache (T1.22–T1.24) and the `settings.toml` parser.
+  - **Start fresh needed:** a development store already at 12 will not receive those additions. When they land, it must be archived with Start fresh; it cannot be upgraded.
+  - **Open:**
+    - skills discovery (`discover_skills`) still starts Codex metadata discovery in an untrusted project; it is not in D39's list (user decision);
+    - steering and question answers continue an already running turn and are not checked.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -997,6 +1026,12 @@
     - The document rows come from `document_inventory`; each skipped entry is a notice row (info icon, caption, secondary) after the documents. Vitest covers it in the existing tree test.
     - The document list and the reader refresh: both subscribe to the catalog entry of the entity cache (stale on `CatalogChanged`, which every background scan publishes, and on `Resync`), and the reader also to its document's entry (`DocumentChanged`). A manual project refresh calls `EntityCache.refresh(catalog)`, so it reaches the catalog, the list and the reader even when the feed has ended. An unchanged revision keeps the shown reading; a changed one of the same document keeps its reading position.
     - **Open:** the desktop does not register open documents (`set_open_documents`), so the core publishes no `DocumentChanged` for it yet; refreshes come from `CatalogChanged`. Not checked on screen.
+- Update 2026-10-05 (project trust, D39, with T1.21):
+  - Add project has a required segmented choice, "Do you trust the files in this folder?" (Trust / Don't trust), with no default and an info popover. Add stays disabled until it is answered.
+  - An untrusted project row shows a secondary "Untrusted" caption.
+  - The row menu and the selected-project actions offer "Trust project" or "Stop trusting project".
+  - `SegmentedControl` accepts `null` for an unanswered choice; the first enabled segment is then the tab stop. Vitest covers it.
+  - Lint, build and vitest pass. Not checked on screen.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS

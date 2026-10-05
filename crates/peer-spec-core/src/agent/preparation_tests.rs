@@ -412,7 +412,11 @@ fn durable_project_reservation_blocks_closure_until_owner_stops() {
     )
     .unwrap();
     let added = app
-        .add_project(project_path.to_str().unwrap(), "Preparing project")
+        .add_project(
+            project_path.to_str().unwrap(),
+            "Preparing project",
+            crate::ProjectTrust::Trusted,
+        )
         .unwrap();
     let project = added
         .catalog
