@@ -24,3 +24,14 @@ export function presentationPreferences(): Promise<PresentationPreferences> {
 export function savePresentationPreferences(preferences: PresentationPreferences): Promise<null> {
   return call("save_presentation_preferences", { preferences });
 }
+
+/**
+ * Saves a change to the presentation preferences against the values saved at the moment of the
+ * change, so a setting changed elsewhere (the appearance, a sidebar order) is not overwritten with
+ * an older copy.
+ */
+export async function updatePresentationPreferences(
+  change: (saved: PresentationPreferences) => PresentationPreferences,
+): Promise<void> {
+  await savePresentationPreferences(change(await presentationPreferences()));
+}

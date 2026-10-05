@@ -263,6 +263,21 @@ pub(crate) struct Inventory {
     pub files: Vec<InventoryFile>,
     pub warnings: Vec<String>,
 }
+impl Inventory {
+    /// The files of an inventory that skipped nothing. A caller that describes the result as
+    /// the complete specification (agent capture) fails closed: any skipped entry is an `Io`
+    /// error naming every skipped entry, as an unreadable entry failed the walk before T1.13.
+    pub(crate) fn into_complete(self) -> Result<Vec<InventoryFile>, WorkbenchError> {
+        if self.warnings.is_empty() {
+            Ok(self.files)
+        } else {
+            Err(WorkbenchError::Io(format!(
+                "The specification cannot be captured completely: {}",
+                self.warnings.join("; ")
+            )))
+        }
+    }
+}
 pub(crate) fn inventory_with_cancellation(
     root: &File,
     cancellation: &Cancellation,
@@ -285,6 +300,28 @@ pub(crate) fn inventory_with_cancellation(
     inventory.files.sort_by(|a, b| a.relative.cmp(&b.relative));
     Ok(inventory)
 }
+/// Lists one folder of a bounded walk. The walked root (`location` is `None`) must be
+/// readable; a folder below it that cannot be listed is one skipped entry: its warning is
+/// pushed and the result is `None`. Limits and cancellation still fail the whole walk.
+fn walked_listing(
+    dir: &File,
+    location: Option<&str>,
+    warnings: &mut Vec<String>,
+    cancellation: &Cancellation,
+) -> Result<Option<DirectoryListing>, WorkbenchError> {
+    match listing_with_cancellation(dir, cancellation) {
+        Ok(listing) => Ok(Some(listing)),
+        Err(WorkbenchError::Limit(message)) => Err(WorkbenchError::Limit(message)),
+        Err(WorkbenchError::Cancelled(message)) => Err(WorkbenchError::Cancelled(message)),
+        Err(error) => match location {
+            Some(location) => {
+                warnings.push(format!("{location}: {error}"));
+                Ok(None)
+            }
+            None => Err(error),
+        },
+    }
+}
 fn walk(
     dir: &File,
     prefix: Option<&SpecPath>,
@@ -300,22 +337,8 @@ fn walk(
         ));
     }
     let location = prefix.map(SpecPath::as_str);
-    let listing = match listing_with_cancellation(dir, cancellation) {
-        Ok(listing) => listing,
-        // The root must be readable; an unreadable folder below it is one skipped entry.
-        Err(error)
-            if location.is_some()
-                && !matches!(
-                    error,
-                    WorkbenchError::Limit(_) | WorkbenchError::Cancelled(_)
-                ) =>
-        {
-            output
-                .warnings
-                .push(format!("{}: {error}", location.unwrap_or_default()));
-            return Ok(());
-        }
-        Err(error) => return Err(error),
+    let Some(listing) = walked_listing(dir, location, &mut output.warnings, cancellation)? else {
+        return Ok(());
     };
     for name in &listing.undecodable {
         output.warnings.push(undecodable_warning(location, name));
@@ -443,19 +466,37 @@ pub(crate) fn inspect_candidate_with_cancellation(
     examined: &mut usize,
     cancellation: &Cancellation,
 ) -> Result<CandidateMetadata, WorkbenchError> {
+    let mut result = CandidateMetadata {
+        has_markdown: false,
+        modified_at: i64::MIN,
+        warnings: Vec::new(),
+    };
+    inspect_folder(dir, None, depth, examined, &mut result, cancellation)?;
+    Ok(result)
+}
+/// One folder of [`inspect_candidate_with_cancellation`]; `location` names it relative to the
+/// inspected folder and is `None` for that folder itself.
+fn inspect_folder(
+    dir: &File,
+    location: Option<&str>,
+    depth: usize,
+    examined: &mut usize,
+    result: &mut CandidateMetadata,
+    cancellation: &Cancellation,
+) -> Result<(), WorkbenchError> {
     if depth > 20 {
         return Err(WorkbenchError::Limit(
             "A candidate exceeds 20 directory levels.".into(),
         ));
     }
-    let mut result = CandidateMetadata {
-        has_markdown: false,
-        modified_at: platform::modified_time(&dir.metadata()?).seconds,
-        warnings: Vec::new(),
+    result.modified_at = result
+        .modified_at
+        .max(platform::modified_time(&dir.metadata()?).seconds);
+    let Some(listing) = walked_listing(dir, location, &mut result.warnings, cancellation)? else {
+        return Ok(());
     };
-    let listing = listing_with_cancellation(dir, cancellation)?;
     for name in &listing.undecodable {
-        result.warnings.push(undecodable_warning(None, name));
+        result.warnings.push(undecodable_warning(location, name));
     }
     for name in listing.names {
         cancellation.check()?;
@@ -468,6 +509,7 @@ pub(crate) fn inspect_candidate_with_cancellation(
         if skipped(&name) {
             continue;
         }
+        let label = entry_label(location, &name);
         let child = match open_child(dir, &name, false) {
             Ok(f) => f,
             Err(e)
@@ -479,25 +521,26 @@ pub(crate) fn inspect_candidate_with_cancellation(
                 continue;
             }
             Err(e) => {
-                result.warnings.push(format!("{name}: {e}"));
+                result.warnings.push(format!("{label}: {e}"));
                 continue;
             }
         };
         let metadata = match child.metadata() {
             Ok(metadata) => metadata,
             Err(e) => {
-                result.warnings.push(format!("{name}: {e}"));
+                result.warnings.push(format!("{label}: {e}"));
                 continue;
             }
         };
         if metadata.is_dir() {
-            let child =
-                inspect_candidate_with_cancellation(&child, depth + 1, examined, cancellation)?;
-            result.has_markdown |= child.has_markdown;
-            result.modified_at = result.modified_at.max(child.modified_at);
-            result
-                .warnings
-                .extend(child.warnings.into_iter().map(|w| format!("{name}/{w}")));
+            inspect_folder(
+                &child,
+                Some(&label),
+                depth + 1,
+                examined,
+                result,
+                cancellation,
+            )?;
         } else if metadata.is_file() {
             result.modified_at = result
                 .modified_at
@@ -505,7 +548,7 @@ pub(crate) fn inspect_candidate_with_cancellation(
             result.has_markdown |= matches!(kind(&name), DocumentKind::Markdown);
         }
     }
-    Ok(result)
+    Ok(())
 }
 pub(crate) fn read_verified_with_cancellation(
     root: &File,

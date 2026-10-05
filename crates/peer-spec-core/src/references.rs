@@ -5,10 +5,16 @@ use crate::{
 };
 use std::path::{Component, Path, PathBuf};
 
-/// A checked current-file destination. A citation is a locator, not proof of an agent's claim.
+/// A checked current-file destination and how an interface may open it. A citation is a locator,
+/// not proof of an agent's claim. The core never launches anything; interfaces open
+/// `OpenInEditor` through an editor URL scheme, a shell-free executable or the system default
+/// application (types whose default action runs code are `RevealOnly`), and only reveal
+/// `RevealOnly` in the platform file manager (SPEC-008 §7.4, DR-25).
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ReferenceTarget {
+    /// A text document of an opened specification, shown in the reader at the cited line.
     Specification {
         specification_id: String,
         relative_path: String,
@@ -16,10 +22,46 @@ pub enum ReferenceTarget {
         start_utf8: u64,
         end_utf8: u64,
     },
-    External {
-        path: String,
-        line: u32,
-    },
+    /// A repository text file whose cited line exists; safe to hand to a text editor.
+    OpenInEditor { path: String, line: u32 },
+    /// An executable or launcher file; interfaces only reveal it, never open it.
+    RevealOnly { path: String },
+}
+
+/// Executable, script, installer and launcher types that are reveal-only on every OS, compared
+/// case-insensitively. Interfaces open `OpenInEditor` with the system default application, and the
+/// default action of these types runs them on at least one OS (Windows `ShellExecute` runs
+/// scripts, installers, registry and shell-command files; macOS and Linux launch bundles, desktop
+/// entries and executables), so opening one would execute code. It is the single list; an
+/// interface adds no list of its own.
+const REVEAL_ONLY_EXTENSIONS: &[&str] = &[
+    // macOS launchers and bundles.
+    "command", "terminal", "app", "fileloc", "webloc",
+    // Windows executables, installers and launchers.
+    "exe", "com", "scr", "pif", "cpl", "msc", "msi", "msp", "mst", "lnk", "url", "appref-ms",
+    "application", "appx", "msix", "appinstaller", "gadget", "inf", "reg", "settingcontent-ms",
+    "library-ms", "search-ms", "scf", "diagcab", "xll", "hta", "jar",
+    // Windows Script Host and PowerShell.
+    "bat", "cmd", "vbs", "vbe", "js", "jse", "wsf", "wsh", "ps1", "psm1", "psd1",
+    // Interpreted scripts that an installed runtime may register to run.
+    "py", "pyw", "pyz", "pl", "rb", "php",
+    // Unix executables, shell scripts and launchers.
+    "sh", "bash", "zsh", "csh", "ksh", "fish", "run", "elf", "desktop", "appimage",
+];
+
+/// Whether `path` names an executable or launcher type. Trailing dots and spaces are ignored
+/// because Windows strips them when opening (`run.bat.` opens `run.bat`).
+fn is_reveal_only(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| name.trim_end_matches(['.', ' ']))
+        .and_then(|name| Path::new(name).extension())
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            REVEAL_ONLY_EXTENSIONS
+                .iter()
+                .any(|launcher| extension.eq_ignore_ascii_case(launcher))
+        })
 }
 
 /// Parses file:line and file#Lline citations; ranges and columns retain their first line.
@@ -57,7 +99,9 @@ fn valid_suffix(suffix: &str) -> bool {
 
 impl Workbench {
     /// Resolves a clicked reference against its discussion's specification and live repository.
-    /// Refuses ambiguous paths, escapes, symlinks, binary/oversize files and missing lines.
+    /// Refuses ambiguous paths, escapes, symlinks, binary/oversize files and missing lines as
+    /// typed errors. Launcher types outside specification text resolve to `RevealOnly` without
+    /// reading their content.
     pub fn resolve_reference(
         &self,
         specification_id: &str,
@@ -152,6 +196,33 @@ impl Workbench {
         let relative = files::spec_path_below(&context.root, target).map_err(|_| {
             WorkbenchError::InvalidInput("Reference escapes the repository.".into())
         })?;
+        let spec = catalog
+            .projects
+            .iter()
+            .flat_map(|p| &p.specifications)
+            .chain(&catalog.standalone_specs)
+            .filter(|s| target.starts_with(&s.path))
+            .max_by_key(|s| s.path.len())
+            .map(|spec| {
+                files::spec_path_below(Path::new(&spec.path), target)
+                    .map(|relative_path| (spec, relative_path.into_string()))
+                    .map_err(|_| WorkbenchError::InvalidInput("Invalid specification path.".into()))
+            })
+            .transpose()?
+            .filter(|(_, relative_path)| {
+                matches!(
+                    files::kind(relative_path),
+                    DocumentKind::Markdown | DocumentKind::SourceText
+                )
+            });
+        // The reader shows specification text inertly, so only citations leaving it are
+        // classified. A launcher is revealed without reading it: content and line are irrelevant.
+        if spec.is_none() && is_reveal_only(target) {
+            context.verify()?;
+            return Ok(ReferenceTarget::RevealOnly {
+                path: files::path_string(target)?,
+            });
+        }
         let bytes = files::read_verified_with_cancellation(
             &root,
             &relative,
@@ -168,38 +239,23 @@ impl Workbench {
         }
         let (start, end) = line_range(source, line)?;
         context.verify()?;
-        let spec = catalog
-            .projects
-            .iter()
-            .flat_map(|p| &p.specifications)
-            .chain(&catalog.standalone_specs)
-            .filter(|s| target.starts_with(&s.path))
-            .max_by_key(|s| s.path.len());
-        if let Some(spec) = spec {
-            let relative_path = files::spec_path_below(Path::new(&spec.path), target)
-                .map_err(|_| WorkbenchError::InvalidInput("Invalid specification path.".into()))?
-                .into_string();
-            if matches!(
-                files::kind(&relative_path),
-                DocumentKind::Markdown | DocumentKind::SourceText
-            ) {
-                let snapshot =
-                    self.read_document_with_cancellation(&spec.id, &relative_path, cancellation)?;
-                if snapshot.source.as_bytes() != bytes {
-                    return Err(WorkbenchError::Conflict(
-                        "The reference changed while opening it. Click it again.".into(),
-                    ));
-                }
-                return Ok(ReferenceTarget::Specification {
-                    specification_id: spec.id.clone(),
-                    relative_path,
-                    revision: snapshot.revision,
-                    start_utf8: start,
-                    end_utf8: end,
-                });
+        if let Some((spec, relative_path)) = spec {
+            let snapshot =
+                self.read_document_with_cancellation(&spec.id, &relative_path, cancellation)?;
+            if snapshot.source.as_bytes() != bytes {
+                return Err(WorkbenchError::Conflict(
+                    "The reference changed while opening it. Click it again.".into(),
+                ));
             }
+            return Ok(ReferenceTarget::Specification {
+                specification_id: spec.id.clone(),
+                relative_path,
+                revision: snapshot.revision,
+                start_utf8: start,
+                end_utf8: end,
+            });
         }
-        Ok(ReferenceTarget::External {
+        Ok(ReferenceTarget::OpenInEditor {
             path: files::path_string(target)?,
             line,
         })

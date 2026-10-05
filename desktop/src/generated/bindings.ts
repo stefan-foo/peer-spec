@@ -15,6 +15,8 @@ export type AppInfo = {
 	interface: string,
 	/**  The web engine and its pinned version, for About and diagnostics (D31). */
 	web_engine: WebEngineInfo,
+	/**  The data directory the open workbench uses, shown in Settings. */
+	data_directory: string,
 };
 
 /**  The ordered, filtered and projected catalog of one published generation. */
@@ -189,6 +191,15 @@ export type DocumentEntry = {
 	size: number,
 };
 
+/**
+ *  The documents of a specification and a warning naming each entry that was skipped.
+ *  Additive: the desktop interface reads it (`document_inventory`); the FFI does not carry it yet.
+ */
+export type DocumentInventory = {
+	entries: DocumentEntry[],
+	warnings: string[],
+};
+
 /**  Supported presentation kinds; unsupported files remain explicit inventory entries. */
 export type DocumentKind = "Markdown" | "Image" | "Unsupported" | "SourceText";
 
@@ -317,6 +328,79 @@ export type ProjectSort =
 /**  The saved manual order; projects missing from it follow in catalog order. */
 "Manual";
 
+/**
+ *  A checked current-file destination and how an interface may open it. A citation is a locator,
+ *  not proof of an agent's claim. The core never launches anything; interfaces open
+ *  `OpenInEditor` through an editor URL scheme, a shell-free executable or the system default
+ *  application (types whose default action runs code are `RevealOnly`), and only reveal
+ *  `RevealOnly` in the platform file manager (SPEC-008 §7.4, DR-25).
+ */
+export type ReferenceTarget = 
+/**  A text document of an opened specification, shown in the reader at the cited line. */
+({ Specification: {
+	specification_id: string,
+	relative_path: string,
+	revision: string,
+	start_utf8: number,
+	end_utf8: number,
+} }) & { OpenInEditor?: never; RevealOnly?: never } | 
+/**  A repository text file whose cited line exists; safe to hand to a text editor. */
+({ OpenInEditor: {
+	path: string,
+	line: number,
+} }) & { RevealOnly?: never; Specification?: never } | 
+/**  An executable or launcher file; interfaces only reveal it, never open it. */
+({ RevealOnly: {
+	path: string,
+} }) & { OpenInEditor?: never; Specification?: never };
+
+/**  One exact local or remote ref. A checked-out local branch names the worktree already owning it. */
+export type RepositoryBranch = {
+	reference: string,
+	name: string,
+	remote: boolean,
+	worktree_path: string | null,
+};
+
+/**
+ *  Committed specifications on one branch, previewed before worktree creation. The commit binds
+ *  the selected relative paths so a moving remote/local ref cannot change the requested checkout.
+ */
+export type RepositoryBranchPreview = {
+	reference: string,
+	head: string,
+	relative_paths: string[],
+};
+
+/**
+ *  A fresh Git view of one registered project's enclosing worktree. Revision binds mutations to
+ *  its exact root identity, shared repository identity, HEAD and attached branch; absence means non-Git.
+ */
+export type RepositorySnapshot = {
+	root: string,
+	common_directory: string,
+	project_relative_path: string,
+	revision: string,
+	branch: string | null,
+	head: string | null,
+	has_changes: boolean,
+	branches: RepositoryBranch[],
+	worktrees: RepositoryWorktree[],
+};
+
+/**
+ *  Git's registered worktree, including missing/prunable entries and detached HEADs.
+ *  Bare entries cannot be opened as source projects. A locked entry remains readable.
+ */
+export type RepositoryWorktree = {
+	path: string,
+	branch: string | null,
+	head: string | null,
+	bare: boolean,
+	locked: boolean,
+	prunable: boolean,
+};
+
 /**  App-generated source map; its index is valid only for this exact document revision. */
 export type SourceSpan = {
 	start_utf8: number,
@@ -344,6 +428,36 @@ export type SpecificationRow = {
 
 /**  How specifications are ordered inside a project and among standalone specifications. */
 export type SpecificationSort = "LastUpdate" | "LastActivity" | "AlphabeticalAscending" | "AlphabeticalDescending";
+
+/**
+ *  Finite storage groups; run working files, provider temporary files and unreferenced saved
+ *  objects are disposable.
+ */
+export type StorageCategory = "AgentRuns" | "TemporaryFiles" | "SavedHistory" | "Database" | "Worktrees" | "Other";
+
+/**  Confirmed removed file lengths and an independently refreshed inventory after cleanup. */
+export type StorageCleanupResult = {
+	removed_bytes: number,
+	removed_items: number,
+	usage: StorageUsage,
+};
+
+/**  A point-in-time inventory; new activity may reduce eligibility before cleanup begins. */
+export type StorageUsage = {
+	rows: StorageUsageRow[],
+	total_bytes: number,
+	reclaimable_bytes: number,
+	temporary_files_busy: boolean,
+};
+
+/**  Summed file lengths in one group, including the subset eligible for explicit cleanup. */
+export type StorageUsageRow = {
+	category: StorageCategory,
+	bytes: number,
+	reclaimable_bytes: number,
+	removable_items: number,
+	retained_items: number,
+};
 
 /**
  *  Why the core refused to open a data directory. Every refusal happens before recovery, scans,

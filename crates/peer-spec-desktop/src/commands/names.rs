@@ -22,7 +22,13 @@ pub const COMMANDS: &[&str] = &[
     "start_fresh",
     "quit_application",
     "list_documents",
+    "document_inventory",
     "read_document",
     "describe_image",
     "check_frame_message",
+    "storage_usage",
+    "clear_temporary_storage",
+    "repository_snapshot",
+    "repository_branch_preview",
+    "open_reference",
 ];
