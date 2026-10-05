@@ -469,6 +469,7 @@
     - `fetch --all` is not used, because it drops `--upload-pack` in its child fetches. The current `repository.rs` uses it.
     - `protocol.git.allow=never` is always set, because `core.gitProxy` cannot be reset with `-c`.
     - An empty `credential.helper` also resets `credential.<url>.helper`, so re-adding the global and system helpers is enough.
+- Traceability: REQ-055.1, 055.2, 055.4, 055.7; SCN-171, SCN-227, SCN-228; S-03, X-09, R-13; design §6.
 - Tests: the hostile fixture leaves no markers on each OS; Git 2.34 is refused with the minimum named; a repository-local helper never runs, while a global helper runs for fetch.
 - Depends on: T0.8, T1.17.
 
