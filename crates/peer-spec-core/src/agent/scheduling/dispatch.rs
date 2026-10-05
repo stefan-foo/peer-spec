@@ -224,6 +224,37 @@ impl SchedulingRuntime {
         crate::execution::recover_lock(&self.tasks).len()
     }
 
+    /// Signals every dispatcher to stop after its current pass, without waiting (shutdown runs on
+    /// the control lane). [`Self::join_finished`] joins them.
+    pub(crate) fn stop(&self) {
+        for task in crate::execution::recover_lock(&self.tasks).values() {
+            task.cancellation.cancel();
+            task.signal.raise();
+        }
+    }
+
+    /// Joins every dispatcher that has finished and reports whether none remains. Never waits for
+    /// a running one.
+    pub(crate) fn join_finished(&self) -> Result<bool, WorkbenchError> {
+        let mut tasks = crate::execution::recover_lock(&self.tasks);
+        let finished: Vec<String> = tasks
+            .iter()
+            .filter(|(_, task)| task.thread.is_finished())
+            .map(|(spec, _)| spec.clone())
+            .collect();
+        for spec in finished {
+            if let Some(task) = tasks.remove(&spec) {
+                task.thread.join().map_err(|_| {
+                    WorkbenchError::RecoveryRequired(
+                        "Editing dispatcher stopped unexpectedly.".into(),
+                    )
+                })?;
+            }
+        }
+        Ok(tasks.is_empty())
+    }
+
+    #[cfg(test)]
     pub(crate) fn stop_and_join(&self) -> Result<(), WorkbenchError> {
         let mut tasks = crate::execution::recover_lock(&self.tasks);
         for task in tasks.values() {
@@ -259,7 +290,7 @@ impl Drop for SchedulingRuntime {
 impl Workbench {
     /// Starts the dispatcher of `id`, or wakes the running one. Called only by commands that
     /// authorize dispatch (admission and resume).
-    pub(super) fn wake_editing_queue(&self, id: &str) -> Result<(), WorkbenchError> {
+    pub(in crate::agent) fn wake_editing_queue(&self, id: &str) -> Result<(), WorkbenchError> {
         // Entries are revalidated below (exited dispatchers are joined), so a poisoned map is usable.
         let mut tasks = crate::execution::recover_lock(&self.scheduling.tasks);
         if tasks.get(id).is_some_and(|task| task.signal.raise()) {
@@ -405,7 +436,7 @@ impl Workbench {
     /// Takes one pass over the head of `id`: settles finished predecessors and claims the next
     /// eligible job in one short writer section, publishing the resulting editing revision, then
     /// admits a claimed job to a provider. Returns `false` when the dispatcher should exit.
-    pub(super) fn dispatch_editing_head(&self, id: &str) -> Result<bool, WorkbenchError> {
+    pub(in crate::agent) fn dispatch_editing_head(&self, id: &str) -> Result<bool, WorkbenchError> {
         let (job, frozen) = {
             let state = self.writer()?;
             let claim = claim_head(&state, id);
@@ -423,15 +454,18 @@ impl Workbench {
         };
         let identity = frozen.identity();
         if let Err(error) = self.begin_captured_action(
-            &job.conversation_id,
-            &job.job_id,
-            job.run.captured_message_version,
-            identity.selected_refinement_proposal_id.as_deref(),
-            (
-                AgentActionIntent::RequestEdit,
-                &identity.action.trigger_message_id,
-            ),
-            Some(frozen),
+            super::CapturedRequest {
+                conversation_id: &job.conversation_id,
+                run_id: &job.job_id,
+                expected_message_version: job.run.captured_message_version,
+                refinement_proposal_id: identity.selected_refinement_proposal_id.as_deref(),
+                action: (
+                    AgentActionIntent::RequestEdit,
+                    &identity.action.trigger_message_id,
+                ),
+                queued: Some(frozen),
+                run_now_version: None,
+            },
             None,
         ) {
             let state = self.writer()?;
@@ -631,6 +665,9 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
     let mut frozen = persistence::admission(&tx, &job.job_id)?;
     frozen.dispatch_generation(view.generation);
     if job.mode == EditingMode::SingleWorker {
+        // REQ-054.2: a worker job's model and effort are frozen at dispatch from the
+        // specification's worker configuration; the admission persists this refreshed input.
+        frozen.apply_worker_selection(&view.options);
         let receipts=tx.prepare("SELECT receipt FROM editing_worker_receipts r JOIN editing_jobs j ON j.id=r.job_id WHERE j.specification_id=?1 ORDER BY j.ordinal DESC LIMIT 20")?.query_map([id],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
         frozen.include_worker_checkpoint(
             receipts

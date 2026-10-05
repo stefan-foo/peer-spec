@@ -229,6 +229,10 @@ fn ready_publication_uses_frozen_discussion_and_rolls_back_all_capture_evidence_
         release.send(()).unwrap();
         let terminal = await_terminal(&app, &run_id);
         app.stop_all_agents().unwrap();
+        assert!(
+            app.wait_for_agents_to_stop(std::time::Duration::from_secs(10))
+                .unwrap()
+        );
         assert_eq!(
             terminal.status,
             AgentRunStatus::Failed,
@@ -470,6 +474,10 @@ fn durable_project_reservation_blocks_closure_until_owner_stops() {
         AgentRunStatus::Stopped
     );
     app.stop_all_agents().unwrap();
+    assert!(
+        app.wait_for_agents_to_stop(std::time::Duration::from_secs(10))
+            .unwrap()
+    );
     app.remove_project(&project.id, project.catalog_generation)
         .unwrap();
     assert_eq!(
@@ -477,4 +485,8 @@ fn durable_project_reservation_blocks_closure_until_owner_stops() {
         1
     );
     app.stop_all_agents().unwrap();
+    assert!(
+        app.wait_for_agents_to_stop(std::time::Duration::from_secs(10))
+            .unwrap()
+    );
 }

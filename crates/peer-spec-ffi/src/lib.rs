@@ -18,6 +18,7 @@ mod review;
 mod scheduling;
 mod skills;
 mod storage;
+mod turns;
 use peer_spec_core as core;
 use peer_spec_core::Lane;
 use std::sync::Arc;
@@ -108,6 +109,16 @@ pub enum WorkbenchError {
     },
     /// Every concurrent provider turn is in use.
     AgentCapacity {
+        code: String,
+        message: String,
+    },
+    /// A steering submission's target turn ended and no new turn was allowed; the draft is kept.
+    SteeringTargetEnded {
+        code: String,
+        message: String,
+    },
+    /// The workbench was closed; open a new one to continue.
+    Closed {
         code: String,
         message: String,
     },
@@ -211,7 +222,9 @@ impl std::fmt::Display for WorkbenchError {
             | Self::OutcomeUnknown { message, .. }
             | Self::GitFailed { message, .. }
             | Self::ModeChangePending { message, .. }
-            | Self::AgentCapacity { message, .. } => message,
+            | Self::AgentCapacity { message, .. }
+            | Self::SteeringTargetEnded { message, .. }
+            | Self::Closed { message, .. } => message,
         };
         f.write_str(message)
     }
@@ -246,6 +259,10 @@ impl From<core::WorkbenchError> for WorkbenchError {
             },
             core::WorkbenchError::ModeChangePending(_) => Self::ModeChangePending { code, message },
             core::WorkbenchError::AgentCapacity(_) => Self::AgentCapacity { code, message },
+            core::WorkbenchError::SteeringTargetEnded(_) => {
+                Self::SteeringTargetEnded { code, message }
+            }
+            core::WorkbenchError::Closed(_) => Self::Closed { code, message },
         }
     }
 }

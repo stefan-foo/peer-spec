@@ -237,6 +237,11 @@ pub enum WorkbenchError {
     ModeChangePending(String),
     /// Every provider turn that may run at once is in use; retry after one finishes.
     AgentCapacity(String),
+    /// A steering submission's target turn has ended and the request did not allow a new turn.
+    /// Nothing was posted; the draft is kept.
+    SteeringTargetEnded(String),
+    /// The workbench was closed by `Workbench::close`; it accepts no further commands.
+    Closed(String),
 }
 
 /// How a Git command failed. `Other` is the explicit unclassified case, used when Git's
@@ -290,6 +295,8 @@ impl WorkbenchError {
     /// | `git_network`, `git_authentication`, `git_conflict`, `git_interrupted`, `git_failed` | [`Self::GitFailed`] by [`GitFailureKind`] |
     /// | `mode_change_pending` | [`Self::ModeChangePending`] |
     /// | `agent_capacity` | [`Self::AgentCapacity`] |
+    /// | `steering_target_ended` | [`Self::SteeringTargetEnded`] |
+    /// | `closed` | [`Self::Closed`] |
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidInput(_) => "invalid_input",
@@ -308,6 +315,8 @@ impl WorkbenchError {
             Self::GitFailed { kind, .. } => kind.code(),
             Self::ModeChangePending(_) => "mode_change_pending",
             Self::AgentCapacity(_) => "agent_capacity",
+            Self::SteeringTargetEnded(_) => "steering_target_ended",
+            Self::Closed(_) => "closed",
         }
     }
 }
@@ -339,6 +348,8 @@ impl WorkbenchError {
             },
             Self::ModeChangePending(s) => Self::ModeChangePending(append(s)),
             Self::AgentCapacity(s) => Self::AgentCapacity(append(s)),
+            Self::SteeringTargetEnded(s) => Self::SteeringTargetEnded(append(s)),
+            Self::Closed(s) => Self::Closed(append(s)),
         }
     }
 }
@@ -373,6 +384,8 @@ impl std::fmt::Display for WorkbenchError {
             }
             Self::ModeChangePending(s) => ("Editing mode change pending", s),
             Self::AgentCapacity(s) => ("Limit reached", s),
+            Self::SteeringTargetEnded(s) => ("Agent turn ended", s),
+            Self::Closed(s) => ("Workbench closed", s),
         };
         write!(f, "{kind}: {detail}")
     }

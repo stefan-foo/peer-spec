@@ -1418,7 +1418,12 @@ fn scheduling_run_now_paused_cancellation_and_recovery_settle_without_replay() {
         }
         release.send(()).unwrap();
         if cancelled {
+            // Stopping only signals the worker (T4.6); wait for it to settle before reading.
             app.stop_agent(&run.run_id).unwrap();
+            assert!(
+                app.wait_for_agents_to_stop(std::time::Duration::from_secs(10))
+                    .unwrap()
+            );
         } else {
             let owner = app
                 .agents

@@ -1,6 +1,7 @@
 //! Checks the installed provider's context contract before submitting model-visible input.
+use super::stop::StopCheckpoint;
 use super::transport::unavailable;
-use crate::{Cancellation, WorkbenchError};
+use crate::WorkbenchError;
 use serde_json::Value;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
@@ -13,28 +14,28 @@ use std::time::{Duration, Instant};
 pub(super) fn verify(
     executable: &Path,
     scratch: &Path,
-    cancellation: &Cancellation,
+    stop: &StopCheckpoint,
 ) -> Result<(), WorkbenchError> {
-    verify_contract(executable, scratch, cancellation, false, false)
+    verify_contract(executable, scratch, stop, false, false)
 }
 
 /// Checks both explicit activation routes before a selected skill reaches Codex.
 pub(super) fn verify_skills(
     executable: &Path,
     scratch: &Path,
-    cancellation: &Cancellation,
+    stop: &StopCheckpoint,
 ) -> Result<(), WorkbenchError> {
-    verify_contract(executable, scratch, cancellation, true, false)
+    verify_contract(executable, scratch, stop, true, false)
 }
 
 fn verify_contract(
     executable: &Path,
     scratch: &Path,
-    cancellation: &Cancellation,
+    stop: &StopCheckpoint,
     require_skills: bool,
     require_compaction: bool,
 ) -> Result<(), WorkbenchError> {
-    cancellation.check()?;
+    stop.check()?;
     let directory = scratch.join(format!("prompt-protocol-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&directory)?;
     let result = (|| {
@@ -59,7 +60,7 @@ fn verify_contract(
                 Ok(None) => {}
                 Err(error) => break Err(error.into()),
             }
-            if let Err(error) = cancellation.check() {
+            if let Err(error) = stop.check() {
                 break Err(error);
             }
             if Instant::now() >= deadline {
@@ -202,7 +203,7 @@ mod tests {
         verify_skills(
             &super::super::policy::default_executable(),
             &root,
-            &Cancellation::new(),
+            &(&crate::Cancellation::new()).into(),
         )
         .unwrap();
         std::fs::remove_dir_all(root).unwrap();
@@ -213,7 +214,7 @@ mod tests {
 pub(super) fn verify_compaction(
     executable: &Path,
     scratch: &Path,
-    cancellation: &Cancellation,
+    stop: &StopCheckpoint,
 ) -> Result<(), WorkbenchError> {
-    verify_contract(executable, scratch, cancellation, false, true)
+    verify_contract(executable, scratch, stop, false, true)
 }

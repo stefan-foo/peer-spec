@@ -1,6 +1,7 @@
 //! macOS execution policy. Protocol discovery and disposable sandbox proofs permit compatible upgrades.
 use super::{
     AgentConfiguration, AgentModel,
+    stop::StopCheckpoint,
     transport::{Transport, unavailable},
 };
 use crate::WorkbenchError;
@@ -10,9 +11,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// Metadata gathered before creating a thread. No secret-bearing config is retained or logged.
+#[derive(Clone)]
 pub(super) struct Discovery {
     pub models: Vec<AgentModel>,
-    pub overrides: Vec<(String, String)>,
 }
 /// Typed subset of the advertised model schema; omitted required values are errors.
 #[derive(Deserialize)]
@@ -149,9 +150,10 @@ pub(super) fn verify_runtime(
     executable: &Path,
     scratch: &Path,
     configuration: &AgentConfiguration,
-    cancellation: &crate::Cancellation,
+    stop: &StopCheckpoint,
 ) -> Result<(), WorkbenchError> {
     verify_binary(executable)?;
+    stop.check()?;
     let parent = scratch
         .parent()
         .ok_or_else(|| unavailable("Scratch has no parent directory."))?;
@@ -180,7 +182,7 @@ pub(super) fn verify_runtime(
             &root.join("repository"),
             &root.join("scratch"),
             &overrides,
-            cancellation,
+            stop,
             configuration.debug_diagnostics,
         )?;
         let response = transport.request(
@@ -242,21 +244,28 @@ pub(super) fn base_overrides() -> Vec<(String, String)> {
         ("check_for_update_on_startup".into(), "false".into()),
     ]
 }
+/// Lists the advertised models with the same integration switches as a turn of `integrations`
+/// (F-03): user-disabled MCP servers, plugins and skills stay disabled during discovery too.
+/// `None` (no saved configuration yet) discovers with Codex's own configuration unchanged.
 pub(super) fn discover(
     executable: &Path,
     cwd: &Path,
     scratch: &Path,
-    cancellation: &crate::Cancellation,
+    integrations: Option<&AgentConfiguration>,
+    stop: &StopCheckpoint,
     debug_diagnostics: bool,
 ) -> Result<Discovery, WorkbenchError> {
     verify_binary(executable)?;
-    let overrides = base_overrides();
+    let mut overrides = base_overrides();
+    if let Some(configuration) = integrations {
+        overrides.extend(integration_overrides(configuration));
+    }
     let mut transport = Transport::spawn(
         executable,
         cwd,
         scratch,
         &overrides,
-        cancellation,
+        stop,
         debug_diagnostics,
     )?;
     let mut models = Vec::new();
@@ -280,7 +289,7 @@ pub(super) fn discover(
         }));
         cursor = page.next_cursor;
         if cursor.is_none() {
-            return Ok(Discovery { models, overrides });
+            return Ok(Discovery { models });
         }
     }
     Err(unavailable(
@@ -349,6 +358,13 @@ pub(super) fn run_overrides(
         "model_reasoning_effort".into(),
         serde_json::to_string(&configuration.reasoning_effort)?,
     ));
+    overrides.extend(integration_overrides(configuration));
+    Ok(overrides)
+}
+
+/// The explicit capability switches of `configuration`, shared by discovery and turns.
+pub(super) fn integration_overrides(configuration: &AgentConfiguration) -> Vec<(String, String)> {
+    let mut overrides = Vec::new();
     if !configuration.mcp_servers_enabled {
         // An empty MCP table is the Codex-supported way to exclude all directly configured servers.
         overrides.push(("mcp_servers".into(), "{}".into()));
@@ -359,7 +375,7 @@ pub(super) fn run_overrides(
     if !configuration.skills_enabled {
         overrides.push(("orchestrator.skills.enabled".into(), "false".into()));
     }
-    Ok(overrides)
+    overrides
 }
 
 /// Advertises account-wide reads to runtime capabilities while retaining repository context.
@@ -809,7 +825,7 @@ mod tests {
         let temporary = std::env::temp_dir().join(format!("peer-outside-{}", uuid::Uuid::new_v4()));
         std::fs::write(&temporary, "unrelated temporary evidence").unwrap();
         let executable = default_executable();
-        let cancellation = crate::Cancellation::new();
+        let cancellation = StopCheckpoint::from(&crate::Cancellation::new());
         let configuration = AgentConfiguration {
             executable_path: executable.to_str().unwrap().into(),
             model: "gpt-6-astra".into(),
@@ -826,16 +842,17 @@ mod tests {
             &cancellation,
         )
         .unwrap();
-        let discovery = discover(
+        discover(
             &executable,
             &base.join("repo/spec"),
             &base.join("scratch"),
+            Some(&configuration),
             &cancellation,
             false,
         )
         .unwrap();
         let overrides = run_overrides(
-            discovery.overrides,
+            base_overrides(),
             &base.join("capture"),
             &base.join("repo"),
             &base.join("scratch"),
