@@ -296,10 +296,10 @@ frame-src 'none'; form-action 'none'; base-uri 'none'
 
 | Engine | Renderer origin | Asset origin |
 |---|---|---|
-| CEF (Windows, Linux) | Open until P5 (T0.10) | Open until P5 (T0.10) |
+| CEF (Windows, Linux) | `http://peerspec-renderer.localhost` (P5 Windows, 2026-10-05) | `http://peerspec-asset.localhost` |
 | WKWebView (macOS Tauri) | `peerspec-renderer://localhost` | `peerspec-asset://localhost` |
 
-The CEF origins are not yet recorded. The earlier WebView2 (`http://peerspec-*.localhost`) and WebKitGTK (`peerspec-*://localhost`) values no longer apply (D29). T0.10 records the working CEF pair, and the host shim maps scheme-neutral references to it.
+CEF serves every custom scheme as `http://<scheme>.localhost`; P5 on Windows recorded the pair above (`evidence/proof-p5-windows.md`), and Linux CEF is expected to match. The host generates `host-definitions.js` with the asset origin, and the host shim maps scheme-neutral references to it.
 
 **Proof P5 (increment 0, T0.10)** checks on CEF (Windows and Linux) and WKWebView (macOS): scripts, styles and fonts load from the explicit origin inside the opaque-origin frame; inline script, remote fonts and remote images are blocked and reported (SCN-236); `postMessage` to the host works; and the content frame has no Tauri bridge (`window.__TAURI__`, `__TAURI_INTERNALS__`, `__TAURI_IPC__` and the `ipc:` channel are absent or unusable), together with Isolation and host-side validation (D37, D24). IME composition and screen-reader access are checked on Linux CEF. T0.11 checks the Linux renderer sandbox: the `.deb` must provide a working one, through the setuid `chrome-sandbox` or user namespaces (D35). On Windows, Tauri's CEF runtime currently runs Chromium renderers without Chromium's sandbox. This is accepted as an alpha risk, diagnostics show the state, and the sandbox is switched on once the runtime supports it (D35). A failure on any engine is recorded and worked around within Tauri; there is no Electron fallback (D37).
 

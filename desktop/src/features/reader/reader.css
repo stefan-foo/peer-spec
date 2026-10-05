@@ -1,4 +1,4 @@
-/* The minimal reader (T2.4): a document pop-up above the content surface, which fills the rest. */
+/* The minimal reader (T2.4): the content surface fills the reader area. */
 .reader.reader-document {
   align-items: stretch;
   justify-content: flex-start;
@@ -6,19 +6,11 @@
   overflow: hidden;
 }
 
-.specification-reader {
+.document-reader {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-}
-
-.specification-reader-bar {
-  display: flex;
-  gap: var(--space-2);
-  align-items: center;
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--color-separator);
 }
 
 .content-surface {

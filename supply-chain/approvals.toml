@@ -371,3 +371,14 @@ source = "registry.npmjs.org @phosphor-icons/react 2.1.10, dist/defs/<Name>.es.j
 maintenance = "phosphor-icons; widely used icon family; the npm package has had no release since 2025-05, so the geometry is vendored instead of depending on the package; vector data needs no updates"
 purpose = "Toolbar, sidebar and notice icons of the desktop interface, chosen over Lucide for closeness to SF Symbols (desktop/DESIGN.md, Icons)"
 approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "aes-gcm"
+ecosystem = "cargo"
+version = "0.10.3"
+class = "shipped"
+license = "Apache-2.0 OR MIT"
+source = "crates.io; enabled by the `isolation` feature of tauri 3.0.0-alpha.4 and tauri-build (through tauri-utils); brings the RustCrypto crates aead 0.5.2, aes 0.8.4, cipher 0.4.4, ctr 0.9.2, ghash 0.5.1, inout 0.1.4, opaque-debug 0.3.1, polyval 0.6.2 and universal-hash 0.5.1, all MIT OR Apache-2.0; `python scripts/dependency-gate.py cargo` passed (advisories, bans, licences, sources)"
+maintenance = "RustCrypto; the standard AES-GCM implementation for Rust, used by Tauri's Isolation pattern"
+purpose = "Tauri's Isolation pattern (SPEC-008 D24, T2.4): the isolation frame encrypts every IPC message of the main window with a per-launch AES-GCM key"
+approval = "D27 standing approval, 2026-10-05"

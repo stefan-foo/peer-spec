@@ -183,22 +183,29 @@
 - Evidence: `evidence/codex-tool-classes.md`.
 - Depends on: T0.4.
 
-### T0.10 P5 content-surface spike
+### T0.10 P5 content-surface proof
 
-- [ ] Implemented
-- [ ] Verified on Windows
+- [x] Implemented
+- [x] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
-- Objective: a minimal Tauri 2 shell on each engine. The shared renderer runs in an opaque-origin iframe (`sandbox="allow-scripts"`) loaded from the renderer protocol with a CSP header that names explicit origins. Verify that:
+- Status 2026-10-05 (Windows, `evidence/proof-p5-windows.md`): run against the T2.4 content surface itself (`5f2c188`), not a separate spike.
+  - **Done:** the CEF origins are `http://peerspec-renderer.localhost` and `http://peerspec-asset.localhost`. Packaged scripts and styles load; inline script, `eval`, remote images, remote fonts and connections are blocked, and each violation reaches the host as a diagnostic; Mermaid and inline styles work; `postMessage` works both ways.
+  - **D37 check:** `__TAURI__`, `__TAURI_INTERNALS__`, `__TAURI_IPC__` and the other bridge globals are absent from the frame. `window.ipc.postMessage` is present, because the CEF runtime installs it in every frame, but it is unusable without the Isolation key, the invoke key and an application origin. No separate webview is needed on CEF/Windows.
+  - **D35:** renderers run with `--no-sandbox` on Windows.
+  - **How:** in-frame checks ran over the DevTools protocol of a debug build with a temporary, uncommitted remote-debugging patch. The frame's own `ready` report of bridge globals is the automated check in the product.
+  - **Open:** Linux (with IME and screen reader) and macOS. An automated DevTools-based check in the repository needs a debug-only remote-debugging opt-in, which is a security decision for the user.
+- Objective: on each engine (D29: Tauri's CEF runtime on Windows and Linux, WKWebView on macOS), the shared renderer runs in an opaque-origin iframe (`sandbox="allow-scripts"`) loaded from the renderer protocol with a CSP header that names explicit origins. Verify that:
   - packaged scripts, styles and fonts load;
   - inline script, remote fonts and remote images are blocked and reported (SCN-236);
   - Mermaid and the renderer's own inline styles work under `style-src <renderer-origin> 'unsafe-inline'` (D24, DR-17);
-  - `postMessage` works in both directions, and with Tauri's Isolation pattern and host-side validation the frame cannot invoke Tauri commands on any engine, including WebView2, which injects Tauri's scripts into subframes. On an engine where it can, record it and use a separate webview without IPC there (D24, DR-36);
-  - IME and screen-reader access work on WebKitGTK.
+  - `postMessage` works in both directions, and the content frame has no usable Tauri bridge: `window.__TAURI__`, `__TAURI_INTERNALS__`, `__TAURI_IPC__` and the `ipc:` channel are absent or unusable from the frame, together with Tauri's Isolation pattern and host-side validation of every message. No active probe of command calls is needed (D37). On an engine where the bridge is usable, record it and use a separate webview without IPC there (D24, DR-36);
+  - the renderer sandbox state is recorded (D35);
+  - IME and screen-reader access work on Linux CEF.
 
-  A WebKitGTK failure that cannot be fixed triggers the D1 Electron fallback review, which the user kept on 2026-10-05.
-- Traceability: REQ-056.1, 056.5; SCN-236; design §7.3 P5; DR-17.
-- Evidence: `evidence/proof-p5.md`. The spike is the seed of T2.1 and T2.4 only if it meets their standards; otherwise it is discarded.
+  A failure on any engine is recorded and worked around within Tauri; there is no Electron fallback (D37).
+- Traceability: REQ-056.1, 056.5; SCN-236; design §7.3 P5; DR-17; D29, D35, D37.
+- Evidence: `evidence/proof-p5-<target>.md`.
 - Depends on: G4 (Tauri, Vite, React, TypeScript).
 
 ### T0.11 Linux package contents
@@ -824,8 +831,24 @@
 
 ### T2.4 Content surface
 
-- [ ] Implemented
-- [ ] Verified on Windows
+- [x] Implemented
+- Status 2026-10-05 (Windows):
+  - **Protocol:** `renderer_protocol.rs` now also describes the host-to-renderer calls (`hostMessages`: render, markers, inline slots, focus, find, diagram zoom, reveal anchor, overview, rejection report) and the frame envelopes. `check_frame_message` in the core validates every envelope the frame posts (version, kind, schema, limits, generation). `protocol.json` changed additively; the version stays 1 and the native app is unaffected.
+  - **Renderer:** `renderer/hosts/tauri.{html,js}`. The shim posts and answers envelopes, reports CSP violations, intercepts link navigation and reports bridge globals in `ready`. The page loads `index.html`'s resources in the same order (checked by a host test).
+  - **Host:** `src/content` serves the renderer protocol (files compiled in; CSP header with explicit origins, `style-src … 'unsafe-inline'`) and the asset protocol. The asset protocol parses one URL grammar (`asset_url.rs`) and calls `read_asset`, refusing a changed revision with 409. Both protocols answer application windows only.
+  - **Isolation:** Tauri's Isolation pattern is on (`isolation/`, tauri `isolation` feature; aes-gcm and its RustCrypto crates recorded in `supply-chain/approvals.toml`, gate passed). The window's drag-and-drop handler is off, so CEF injects no script into the frame.
+  - **Commands:** `list_documents`, `read_document` and `check_frame_message`.
+  - **Interface:** `features/reader/contentFrame.ts` checks the source window and defers to the core. `ContentSurface` shows rejections and blocked loads. The document selected in the sidebar is rendered (see T2.8).
+  - **Verified:** host fmt and clippy (`--no-deps`, no warnings), 21 host tests, the core `renderer_protocol` tests (drift both ways: the generated file, and every host message names a renderer function), and the frontend typecheck, lint and 78 tests all pass. P5 on CEF/Windows: `evidence/proof-p5-windows.md`.
+  - **Open:**
+    - overlays driven by geometry messages, and accessible names on overlay cards (T2.9, no overlays yet);
+    - following document links, which are intercepted in the frame for now;
+    - images and other file kinds in the reader;
+    - the frame follows the system appearance, not the app's;
+    - Times New Roman fallback and no code highlighting on Windows (T2.5);
+    - one IPC round trip per renderer message (batch if scroll reports prove costly);
+    - native reader suites in a Mac session for the shared renderer change (only new files under `renderer/hosts/`, which `build-app.sh` copies too).
+- [x] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
 - Objective:
@@ -923,6 +946,11 @@
     - Linux and macOS.
   - **Visible on Windows until T1.4/T1.5:** paths show the `\\?\` prefix and `.specs\` separators.
   - **Styling:** minimal; the native-size refinement pass follows.
+- Update 2026-10-05 (T2.4 work, user feedback): a specification's documents appear as child rows under the selected specification, as in the native sidebar (`swift-reference/projects.md` §4). There is no document pop-up.
+  - The rows come from `list_documents`, in core order, with a kind icon and a caption when the title differs from the path, and a tooltip "<path> · <size>". Notice rows show "Loading files…", "No supported files" or the failure.
+  - Rows are part of the tree's keyboard model; selecting a specification expands it, and selecting a Markdown document renders it in the content surface.
+  - Vitest covers the document rows and notices.
+  - **Not yet:** a document segment in the title-bar breadcrumb (shell, T2.7); refreshing the list on change notices; showing images and other kinds.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
