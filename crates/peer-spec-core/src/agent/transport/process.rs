@@ -1,13 +1,18 @@
-//! Owns a provider process tree and bounded pipe readers from spawn through teardown.
-//! JSON-RPC correlation and diagnostics remain in the parent transport.
+//! Owns a provider process tree, its stdin writer and bounded pipe readers from spawn through
+//! teardown. JSON-RPC correlation and diagnostics remain in the parent transport.
+//!
+//! Every wait here is bounded (SPEC-008 T1.17, design §5.5): a write waits at most
+//! [`INPUT_DEADLINE`], teardown waits at most [`EXIT_GRACE`] for a graceful exit and
+//! [`TEARDOWN_DEADLINE`] for the killed child and each pipe thread. A thread still blocked after
+//! that (a descendant that escaped the tree still holds a pipe) is detached with a diagnostic.
 use super::{Frame, unavailable};
-use crate::WorkbenchError;
 use crate::platform;
+use crate::{Cancellation, WorkbenchError};
 use serde::Serialize;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -17,18 +22,29 @@ use std::time::{Duration, Instant};
 
 // A 4 MiB structured proposal can be escaped again inside its JSON-RPC text field.
 const FRAME_LIMIT: u64 = 32 * 1024 * 1024;
+/// Longest wait for the provider to accept one frame on stdin. A provider that stops reading
+/// fails the write instead of blocking the run worker, and with it stop.
+const INPUT_DEADLINE: Duration = Duration::from_secs(5);
+/// Time the provider gets to exit after stdin closes, before its tree is killed.
+const EXIT_GRACE: Duration = Duration::from_secs(2);
+/// Longest wait for the killed child to exit and for each pipe thread to finish.
+const TEARDOWN_DEADLINE: Duration = Duration::from_secs(2);
 
-/// Owns the child immediately after spawn, including partially initialized pipe readers.
-/// Drop closes stdin, terminates the exclusive process tree and joins both readers.
-/// Explicit termination is idempotent and never signals a previously reaped process twice.
+/// Owns the child immediately after spawn, including partially initialized pipe threads.
+/// Drop closes stdin, terminates the exclusive process tree and joins the pipe threads within
+/// [`TEARDOWN_DEADLINE`]. Explicit termination is idempotent and never signals a previously
+/// reaped process twice.
 pub(super) struct ProviderProcess {
     pub(super) tree: platform::ProcessTree,
-    input: Option<ChildStdin>,
+    input: Option<InputWriter>,
     pub(super) receiver: Receiver<Result<Frame, String>>,
     reader: Option<JoinHandle<()>>,
     stderr_reader: Option<JoinHandle<()>>,
     pub(super) stderr_bytes: Arc<AtomicU64>,
     terminated: bool,
+    /// What teardown left behind: pipe threads detached after their deadline, or a child that
+    /// did not exit after the kill. Empty after a complete teardown.
+    pub(super) teardown_incomplete: Vec<&'static str>,
 }
 
 impl ProviderProcess {
@@ -68,15 +84,14 @@ impl ProviderProcess {
             stderr_reader: None,
             stderr_bytes: Arc::new(AtomicU64::new(0)),
             terminated: false,
+            teardown_incomplete: Vec::new(),
         };
-        process.input = Some(
-            process
-                .tree
-                .child_mut()
-                .stdin
-                .take()
-                .ok_or_else(|| unavailable("Provider stdin unavailable."))?,
-        );
+        let input = process
+            .tree
+            .child_mut()
+            .stdin
+            .take()
+            .ok_or_else(|| unavailable("Provider stdin unavailable."))?;
         let output = process
             .tree
             .child_mut()
@@ -131,53 +146,185 @@ impl ProviderProcess {
                     }
                 })?,
         );
+        process.input = Some(InputWriter::start(input)?);
         Ok(process)
     }
 
-    pub(super) fn send(&mut self, value: &impl Serialize) -> Result<(), WorkbenchError> {
-        let input = self
-            .input
+    /// Writes one JSONL frame and waits until the provider accepted it, at most
+    /// [`INPUT_DEADLINE`]. Fails with [`WorkbenchError::Cancelled`] when `cancellation` is
+    /// cancelled during the wait (a send that starts after cancellation, such as a best-effort
+    /// interrupt, still gets the whole deadline). After a failed or unfinished write the stream
+    /// may hold a partial frame, so every later send fails.
+    pub(super) fn send(
+        &mut self,
+        value: &impl Serialize,
+        cancellation: &Cancellation,
+    ) -> Result<(), WorkbenchError> {
+        let mut frame = serde_json::to_vec(value)?;
+        frame.push(b'\n');
+        self.input
             .as_mut()
-            .ok_or_else(|| unavailable("Provider has stopped."))?;
-        serde_json::to_writer(&mut *input, value)?;
-        input.write_all(b"\n")?;
-        input.flush()?;
-        Ok(())
+            .ok_or_else(|| unavailable("Provider has stopped."))?
+            .write(frame, cancellation)
     }
 
+    /// Closes stdin, gives the provider [`EXIT_GRACE`] to exit, kills its tree, then waits for
+    /// the child and joins the pipe threads within [`TEARDOWN_DEADLINE`] each. Whatever is still
+    /// running after its deadline is detached and named in [`Self::teardown_incomplete`].
     pub fn terminate(&mut self) {
         if self.terminated {
             return;
         }
-        self.input.take();
+        // The graceful step. A writer still blocked on a full pipe keeps stdin open until the
+        // kill below breaks the pipe.
+        let writer = self.input.take().map(InputWriter::close);
         // A partially initialized owner can still hold stdin in Child itself.
         self.tree.child_mut().stdin.take();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < deadline {
-            if matches!(self.tree.child_mut().try_wait(), Ok(Some(_))) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        self.wait_for_exit(EXIT_GRACE);
         // Only the tree this spawn created is terminated. No process ID supplied by provider
         // output or user text is accepted here.
         self.tree.kill();
-        let _ = self.tree.child_mut().wait();
+        if !self.wait_for_exit(TEARDOWN_DEADLINE) {
+            self.teardown_incomplete.push("provider process");
+        }
         // Drain the bounded reader queue while it observes EOF so a full queue cannot deadlock join.
+        let deadline = Instant::now() + TEARDOWN_DEADLINE;
         while self
             .reader
             .as_ref()
             .is_some_and(|reader| !reader.is_finished())
+            && Instant::now() < deadline
         {
             let _ = self.receiver.recv_timeout(Duration::from_millis(20));
         }
-        if let Some(reader) = self.reader.take() {
-            let _ = reader.join();
+        let threads = [
+            ("stdout reader", self.reader.take()),
+            ("stderr reader", self.stderr_reader.take()),
+            ("stdin writer", writer),
+        ];
+        for (name, thread) in threads {
+            if let Some(thread) = thread
+                && !join_by(thread, deadline)
+            {
+                self.teardown_incomplete.push(name);
+            }
         }
-        if let Some(reader) = self.stderr_reader.take() {
-            let _ = reader.join();
+        if !self.teardown_incomplete.is_empty() {
+            // No provider bytes or paths: only which part of the teardown did not finish.
+            eprintln!(
+                "Peer Spec: provider teardown detached {} after {} s; a process outside the provider's tree may still hold its pipes.",
+                self.teardown_incomplete.join(", "),
+                TEARDOWN_DEADLINE.as_secs()
+            );
         }
         self.terminated = true;
+    }
+
+    /// Polls the direct child until it exits or `timeout` passes; whether it exited.
+    fn wait_for_exit(&mut self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            match self.tree.child_mut().try_wait() {
+                Ok(Some(_)) => return true,
+                // An unwaitable child is treated as not exited; teardown still kills the tree.
+                Ok(None) | Err(_) if Instant::now() >= deadline => return false,
+                Ok(None) | Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+    }
+}
+
+/// Joins `thread` if it finishes by `deadline`; otherwise detaches it. Whether it was joined.
+fn join_by(thread: JoinHandle<()>, deadline: Instant) -> bool {
+    while !thread.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if thread.is_finished() {
+        // A panic in a pipe thread already ended its pipe; there is nothing left to report.
+        let _ = thread.join();
+        true
+    } else {
+        false
+    }
+}
+
+/// Writes frames to the provider's stdin on its own thread, so a provider that stops reading
+/// cannot block the run worker. Owns stdin: closing the writer closes stdin once the frame being
+/// written (if any) is done.
+struct InputWriter {
+    frames: SyncSender<Vec<u8>>,
+    written: Receiver<std::io::Result<()>>,
+    thread: JoinHandle<()>,
+    /// A write failed or missed its deadline; the stream may hold a partial frame.
+    broken: bool,
+}
+
+impl InputWriter {
+    fn start(mut input: ChildStdin) -> Result<Self, WorkbenchError> {
+        let (frames, pending) = mpsc::sync_channel::<Vec<u8>>(1);
+        let (done, written) = mpsc::sync_channel(1);
+        let thread = std::thread::Builder::new()
+            .name("peer-codex-stdin".into())
+            .spawn(move || {
+                for frame in pending {
+                    let result = input.write_all(&frame).and_then(|()| input.flush());
+                    let failed = result.is_err();
+                    if done.send(result).is_err() || failed {
+                        break;
+                    }
+                }
+            })?;
+        Ok(Self {
+            frames,
+            written,
+            thread,
+            broken: false,
+        })
+    }
+
+    fn write(&mut self, frame: Vec<u8>, cancellation: &Cancellation) -> Result<(), WorkbenchError> {
+        if self.broken || self.frames.send(frame).is_err() {
+            self.broken = true;
+            return Err(unavailable("Provider has stopped."));
+        }
+        let observe_cancellation = !cancellation.is_cancelled();
+        let deadline = Instant::now() + INPUT_DEADLINE;
+        loop {
+            let wait = deadline
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(50));
+            match self.written.recv_timeout(wait) {
+                Ok(Ok(())) => return Ok(()),
+                Ok(Err(error)) => {
+                    self.broken = true;
+                    return Err(error.into());
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    self.broken = true;
+                    return Err(unavailable("Provider has stopped."));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if observe_cancellation && cancellation.is_cancelled() {
+                        self.broken = true;
+                        return Err(Cancellation::cancelled());
+                    }
+                    if Instant::now() >= deadline {
+                        self.broken = true;
+                        return Err(unavailable(&format!(
+                            "Codex did not read its input within {} seconds. Delivery is uncertain; the request was not retried.",
+                            INPUT_DEADLINE.as_secs()
+                        )));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Stops accepting frames, which closes stdin after the current write, and returns the
+    /// writer thread for a bounded join.
+    fn close(self) -> JoinHandle<()> {
+        drop(self.frames);
+        self.thread
     }
 }
 
@@ -191,6 +338,149 @@ impl Drop for ProviderProcess {
 mod tests {
     use super::*;
     use crate::platform::fixtures;
+    use crate::test_support::fake_provider;
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    /// A disposable folder for one fake provider; removed when dropped.
+    struct Folder(PathBuf);
+    impl Folder {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("peer-process-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+        fn spawn(&self, script: serde_json::Value) -> ProviderProcess {
+            let executable = fake_provider::install(&self.0, "provider", &script);
+            ProviderProcess::spawn(&executable, &self.0, &self.0, &[]).unwrap()
+        }
+    }
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            // Windows can refuse to delete an image for a moment after its process ended.
+            for _ in 0..50 {
+                if std::fs::remove_dir_all(&self.0).is_ok() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    fn wait_until(timeout: Duration, mut condition: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + timeout;
+        while !condition() {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
+
+    /// The longest teardown: the exit grace, then the kill wait and the pipe-thread deadline.
+    fn teardown_bound() -> Duration {
+        EXIT_GRACE + TEARDOWN_DEADLINE * 2 + Duration::from_secs(1)
+    }
+
+    /// SCN-169: a descendant that inherited stdout keeps the pipe open after the provider exits.
+    /// Teardown still ends the whole tree, joins the reader and finishes within its bound.
+    #[test]
+    fn a_descendant_holding_stdout_ends_with_the_tree_and_teardown_is_bounded() {
+        let folder = Folder::new();
+        let pid_file = folder.0.join("descendant");
+        let mut process = folder.spawn(json!({"start": [
+            {"hold_stdout": {"seconds": 60, "pid_file": pid_file}},
+            {"exit": 0}
+        ]}));
+        assert!(wait_until(Duration::from_secs(10), || {
+            std::fs::read_to_string(&pid_file).is_ok_and(|pid| !pid.is_empty())
+                && matches!(process.tree.child_mut().try_wait(), Ok(Some(_)))
+        }));
+        let descendant: u32 = std::fs::read_to_string(&pid_file).unwrap().parse().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            !process.reader.as_ref().unwrap().is_finished(),
+            "the descendant holds stdout open after the provider exited"
+        );
+
+        let started = Instant::now();
+        process.terminate();
+
+        assert!(
+            started.elapsed() < teardown_bound(),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(
+            process.teardown_incomplete.is_empty(),
+            "{:?}",
+            process.teardown_incomplete
+        );
+        assert!(process.reader.is_none());
+        assert!(wait_until(Duration::from_secs(5), || {
+            fixtures::process_is_gone(descendant)
+        }));
+    }
+
+    /// A provider that never reads stdin cannot block its owner: a pending write ends at a stop
+    /// or at the input deadline, every later write fails at once, and teardown stays bounded.
+    #[test]
+    fn a_provider_that_never_reads_stdin_does_not_block_stop_or_teardown() {
+        // Larger than any pipe buffer, so the write cannot complete without a reader.
+        let frame = json!({"padding": "x".repeat(1 << 20)});
+
+        let folder = Folder::new();
+        let mut process = folder.spawn(json!({"start": [{"stall": true}]}));
+        let cancellation = Cancellation::new();
+        let stop = cancellation.clone();
+        let stopper = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            stop.cancel();
+            Instant::now()
+        });
+        let error = process.send(&frame, &cancellation).unwrap_err();
+        let observed = Instant::now();
+        let requested = stopper.join().unwrap();
+        assert!(matches!(error, WorkbenchError::Cancelled(_)), "{error}");
+        assert!(observed.duration_since(requested) < Duration::from_millis(500));
+        let started = Instant::now();
+        assert!(
+            process
+                .send(&json!({"id": 1}), &Cancellation::new())
+                .is_err()
+        );
+        assert!(started.elapsed() < Duration::from_millis(100));
+        let started = Instant::now();
+        process.terminate();
+        assert!(
+            started.elapsed() < teardown_bound(),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(
+            process.teardown_incomplete.is_empty(),
+            "{:?}",
+            process.teardown_incomplete
+        );
+
+        let folder = Folder::new();
+        let mut process = folder.spawn(json!({"start": [{"stall": true}]}));
+        let started = Instant::now();
+        let error = process.send(&frame, &Cancellation::new()).unwrap_err();
+        assert!(
+            error.to_string().contains("did not read its input"),
+            "{error}"
+        );
+        assert!(started.elapsed() >= INPUT_DEADLINE);
+        assert!(started.elapsed() < INPUT_DEADLINE + Duration::from_secs(1));
+        process.terminate();
+        assert!(
+            process.teardown_incomplete.is_empty(),
+            "{:?}",
+            process.teardown_incomplete
+        );
+    }
 
     /// Ensures a failed assertion still reaps only the child created by this test.
     struct TestChild(u32);
@@ -203,7 +493,7 @@ mod tests {
     #[test]
     fn pipe_setup_failure_terminates_and_reaps_the_owned_child() {
         for missing in ["stdin", "stdout", "stderr"] {
-            let mut command = fixtures::sleep_command(60);
+            let mut command = crate::test_support::fake_provider::sleep_command(60);
             command.stdin(if missing == "stdin" {
                 Stdio::null()
             } else {
@@ -233,7 +523,7 @@ mod tests {
 
     #[test]
     fn termination_drains_a_full_reader_queue_and_is_idempotent() {
-        let mut command = fixtures::sleep_command(60);
+        let mut command = crate::test_support::fake_provider::sleep_command(60);
         command.stdin(Stdio::piped());
         let mut tree = platform::ProcessTree::spawn(&mut command).unwrap();
         let owned = TestChild(tree.child().id());
@@ -247,14 +537,16 @@ mod tests {
             // No consumer runs before terminate: this send cannot finish until teardown drains.
             sender.send(Err("next frame".into())).unwrap();
         });
+        let input = InputWriter::start(tree.child_mut().stdin.take().unwrap()).unwrap();
         let mut process = ProviderProcess {
-            input: tree.child_mut().stdin.take(),
+            input: Some(input),
             tree,
             receiver,
             reader: Some(reader),
             stderr_reader: None,
             stderr_bytes: Arc::new(AtomicU64::new(0)),
             terminated: false,
+            teardown_incomplete: Vec::new(),
         };
         let (finished, completion) = mpsc::sync_channel(1);
         let worker = std::thread::spawn(move || {
@@ -263,7 +555,11 @@ mod tests {
             assert!(process.reader.is_none());
             assert!(process.stderr_reader.is_none());
             process.terminate();
-            assert!(process.send(&serde_json::json!({"id":1})).is_err());
+            assert!(
+                process
+                    .send(&serde_json::json!({"id":1}), &Cancellation::new())
+                    .is_err()
+            );
             finished.send(()).unwrap();
         });
         completion.recv_timeout(Duration::from_secs(5)).unwrap();
