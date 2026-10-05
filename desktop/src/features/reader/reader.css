@@ -1,12 +1,21 @@
-/* The minimal reader (T2.4): the content surface fills the reader area. */
+/* The reader (T2.4, T2.9): the document views fill the reader area. */
 .reader.reader-document {
   align-items: stretch;
   justify-content: flex-start;
   padding: 0;
-  overflow: hidden;
+  overflow: clip;
 }
 
 .document-reader {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The rendered view and the source view share one area; the source view covers the rendered one. */
+.reader-views {
+  position: relative;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -20,11 +29,24 @@
   min-height: 0;
 }
 
+/* Kept mounted while hidden, so the rendered view keeps its scroll position. */
+.content-surface[data-hidden] {
+  visibility: hidden;
+}
+
 .content-surface-diagnostics {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
+}
+
+/* The frame area holds the frame and the controls over it. */
+.content-surface-frame-area {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 /* The frame owns scrolling; it fills the area and never scrolls the window. */
@@ -34,4 +56,92 @@
   min-height: 0;
   border: 0;
   background: var(--color-content);
+}
+
+/* Diagram zoom controls (reader.md section 3): a small pill at the diagram's top-right. */
+.diagram-controls {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+}
+
+.diagram-controls-hud {
+  position: absolute;
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  padding: 1px 2px;
+  pointer-events: auto;
+  background: color-mix(in srgb, var(--color-popover) 85%, transparent);
+  border-radius: 5px;
+  box-shadow: 0 0 0 0.5px var(--color-separator);
+  backdrop-filter: blur(8px);
+}
+
+/* The native control turns counterclockwise; the refresh glyph turns clockwise. */
+.diagram-controls-fit {
+  display: inline-flex;
+  transform: scaleX(-1);
+}
+
+.source-view {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  background: var(--color-content);
+}
+
+/* Find bar (reader.md section 4): a 36 px strip that pushes the document down. */
+.find-bar {
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-3);
+  align-items: center;
+  height: 36px;
+  padding: 4px var(--space-4);
+  background: var(--color-toolbar);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.find-bar-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--size-control-height);
+  margin: 0;
+  padding: 0 var(--space-3);
+  font: inherit;
+  font-size: var(--font-size-body);
+  color: var(--color-text);
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+  outline: none;
+  appearance: none;
+}
+
+.find-bar-input::placeholder {
+  color: var(--color-text-secondary);
+}
+
+.find-bar-input:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.find-bar-status {
+  flex: 0 0 auto;
+  min-width: 64px;
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* The previous-match chevron is the next-match chevron turned over. */
+.find-bar-flipped {
+  display: inline-flex;
+  transform: rotate(180deg);
 }

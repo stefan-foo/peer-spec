@@ -23,5 +23,6 @@ pub const COMMANDS: &[&str] = &[
     "quit_application",
     "list_documents",
     "read_document",
+    "describe_image",
     "check_frame_message",
 ];
