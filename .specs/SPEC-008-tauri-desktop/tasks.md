@@ -492,7 +492,7 @@
       - Fetch passes `-c core.alternateRefsCommand=` and tolerates the `cannot spawn` stderr it causes.
       - Fetch passes `--no-recurse-submodules`.
       - Helpers are re-added from `git config --system|--global --includes -z --get-regexp '^credential\..*helper$'`, preserving order and empty reset entries. `core.askPass` and `core.sshCommand` are read with `--includes` too.
-      - Decisions pending with the user: submodule drivers during status, repository-local `http.*`, and LFS under driver neutralisation.
+      - Decided 2026-10-05 (D32): repositories are trusted. Only repository-scoped drivers are reset, and global and system drivers (LFS) keep working. A submodule's filters during status, branch- or worktree-scoped `includeIf` targets and repository `http.*` are accepted without mitigation. This supersedes the `includeIf` enumeration obligation above.
 - Traceability: REQ-055.1, 055.2, 055.4, 055.7; SCN-171, SCN-227, SCN-228; S-03, X-09, R-13; design §6.
 - Tests: the hostile fixture leaves no markers on each OS; Git 2.34 is refused with the minimum named; a repository-local helper never runs, while a global helper runs for fetch.
 - Depends on: T0.8, T1.17.
