@@ -310,8 +310,8 @@ Each is a deliberate departure, with its reason:
    system title bar above a second toolbar.
 9. **Settings as an in-window panel** (T2.11, user feedback 2026-10-05). The native Settings window
    becomes a 720 x 480 modal panel with the same left navigation (Appearance, Storage, About), opened
-   with Ctrl+, (Cmd+, from the macOS app menu) and, on Windows and Linux, from a Settings button at the
-   bottom of the sidebar. The toolbar has no View options menu: Appearance lives in Settings.
+   with Ctrl+, (Cmd+, from the macOS app menu) and, on Windows and Linux, from a gear icon at the start of the
+   sidebar's footer row, left of the Git control. The toolbar has no View options menu: Appearance lives in Settings.
 10. **Narrower dialogs** (projects.md §8, user feedback 2026-10-05). The Swift sheet widths (440 and
     520 pt) read as too wide on Windows at 125–150 % scaling, where a two-field form stretches
     across half the window. Small form dialogs are 360 px, Add project is 400 px; list dialogs

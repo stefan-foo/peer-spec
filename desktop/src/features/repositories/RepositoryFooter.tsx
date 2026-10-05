@@ -23,25 +23,23 @@ export function RepositoryFooter({ project, entry, onOpen }: RepositoryFooterPro
   const hasChanges = snapshot?.has_changes === true;
   const tooltip = `Git branches and worktrees · ${project.label}\n${snapshot?.root ?? project.path}`;
   return (
-    <div className="sidebar-footer">
-      <button
-        type="button"
-        className="sidebar-footer-button"
-        title={tooltip}
-        aria-label={`Git branches and worktrees for ${project.label}, ${title}`}
-        onClick={onOpen}
-      >
-        <span className="sidebar-footer-icon">
-          <WorktreeIcon
-            linked={snapshot !== undefined && snapshot !== null && isLinkedWorktree(snapshot)}
-            size={14}
-          />
-        </span>
-        <span className="sidebar-footer-label">{title}</span>
-        {hasChanges && <span className="repository-changes-dot" role="img" aria-label="Local changes" />}
-        <Icon name="disclosure" size={9} />
-      </button>
-    </div>
+    <button
+      type="button"
+      className="sidebar-footer-button"
+      title={tooltip}
+      aria-label={`Git branches and worktrees for ${project.label}, ${title}`}
+      onClick={onOpen}
+    >
+      <span className="sidebar-footer-icon">
+        <WorktreeIcon
+          linked={snapshot !== undefined && snapshot !== null && isLinkedWorktree(snapshot)}
+          size={14}
+        />
+      </span>
+      <span className="sidebar-footer-label">{title}</span>
+      {hasChanges && <span className="repository-changes-dot" role="img" aria-label="Local changes" />}
+      <Icon name="disclosure" size={9} />
+    </button>
   );
 }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { commandShortcutLabel, useAppCommand } from "../../app/appCommands";
 import { entityKeys } from "../../app/entityCache";
@@ -54,6 +54,8 @@ interface ProjectSidebarProps {
   onSelectionChange: (selection: CatalogSelection | null) => void;
   /** Reports the selected row as the latest presentation shows it, or `null` when it is not shown. */
   onSelectedEntryChange: (entry: SelectedEntry | null) => void;
+  /** Shown at the start of the footer row, before the Git control (the shell's Settings button). */
+  footerLeading?: ReactNode;
 }
 
 type OpenDialog =
@@ -84,7 +86,12 @@ function toggled(set: ReadonlySet<string>, id: string, member: boolean): Readonl
  * Shortcuts: Ctrl+Shift+O adds a project, Ctrl+Alt+F searches, Ctrl+R refreshes the selected
  * project (Cmd on macOS).
  */
-export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryChange }: ProjectSidebarProps) {
+export function ProjectSidebar({
+  selection,
+  onSelectionChange,
+  onSelectedEntryChange,
+  footerLeading,
+}: ProjectSidebarProps) {
   const { cache, ready, feed } = useWorkbenchData();
   const [query, setQuery] = useState("");
   const [searchVisible, setSearchVisible] = useState(false);
@@ -580,14 +587,20 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
         <InlineNotice severity="warning">Changes on disk are no longer followed: {feed.message}</InlineNotice>
       )}
       <div className="sidebar-content">{content}</div>
-      {selectedProject !== undefined && selectedRepository !== undefined && (
-        <RepositoryFooter
-          project={selectedProject}
-          entry={selectedRepository}
-          onOpen={() => {
-            setDialog({ kind: "repository", projectId: selectedProject.id });
-          }}
-        />
+      {(footerLeading !== undefined ||
+        (selectedProject !== undefined && selectedRepository !== undefined)) && (
+        <div className="sidebar-footer">
+          {footerLeading}
+          {selectedProject !== undefined && selectedRepository !== undefined && (
+            <RepositoryFooter
+              project={selectedProject}
+              entry={selectedRepository}
+              onOpen={() => {
+                setDialog({ kind: "repository", projectId: selectedProject.id });
+              }}
+            />
+          )}
+        </div>
       )}
       {dialog?.kind === "add" && (
         <AddProjectDialog
