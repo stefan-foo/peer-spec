@@ -43,8 +43,8 @@ One window: a full-height sidebar and the content column under one unified title
   the native window. The content part shows the app name in headline weight, a 14 tall hairline,
   the breadcrumb (`Breadcrumb.tsx`), a flexible space, then the document tools in groups: panels
   (discussions, notifications, activity), open in editor (split button with a chevron), the
-  Read | Source segmented control, zoom (out, the value as text, in), outline, and a More menu
-  that holds the appearance until Settings exist. Tools of features not built yet are present and
+  Read | Source segmented control, zoom (out, the value as text, in), and outline. Tools of features
+  not built yet are present and
   disabled, so the layout is final and nothing pretends to work.
 - **Window chrome per OS** (`src/app/windowChrome.ts` mirrors `app_windows.rs`): Windows has no
   system title bar; the toolbar drags the window (`data-tauri-drag-region="deep"`, double click
@@ -308,8 +308,10 @@ Each is a deliberate departure, with its reason:
 8. **Windows caption buttons that follow Windows 11** (D36). The unified toolbar is kept on
    Windows, with the system's caption glyphs, sizes and red close hover at the right, instead of a
    system title bar above a second toolbar.
-9. **Appearance in the toolbar's More menu** until Settings exist (T2.7), instead of a pop-up in
-   the toolbar.
+9. **Settings as an in-window panel** (T2.11, user feedback 2026-10-05). The native Settings window
+   becomes a 720 x 480 modal panel with the same left navigation (Appearance, Storage, About), opened
+   with Ctrl+, (Cmd+, from the macOS app menu) and, on Windows and Linux, from a Settings button at the
+   bottom of the sidebar. The toolbar has no View options menu: Appearance lives in Settings.
 10. **Narrower dialogs** (projects.md §8, user feedback 2026-10-05). The Swift sheet widths (440 and
     520 pt) read as too wide on Windows at 125–150 % scaling, where a two-field form stretches
     across half the window. Small form dialogs are 360 px, Add project is 400 px; list dialogs

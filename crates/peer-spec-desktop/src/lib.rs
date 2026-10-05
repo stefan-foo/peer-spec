@@ -103,6 +103,8 @@ pub fn run() {
             commands::documents::read_document,
             commands::documents::describe_image,
             commands::content::check_frame_message,
+            commands::storage::storage_usage,
+            commands::storage::clear_temporary_storage,
         ])
         .register_uri_scheme_protocol(content::RENDERER_SCHEME, content::serve_renderer)
         .register_asynchronous_uri_scheme_protocol(content::ASSET_SCHEME, content::serve_asset)

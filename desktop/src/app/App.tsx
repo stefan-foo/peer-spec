@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { SplitView } from "../components";
+import { Icon, SplitView } from "../components";
 import { ProjectSidebar, type SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
 import { ReaderControlsProvider, type ReaderDocument } from "../features/reader/ReaderControls";
 import { ReaderPlaceholder } from "../features/reader/ReaderPlaceholder";
+import { SettingsDialog } from "../features/settings/SettingsDialog";
 import { type HostState, loadHostState } from "../ipc/appInfo";
 import { currentPlatform } from "../theme/platform";
 import { useAppearance } from "../theme/useAppearance";
 import { SidebarTitleBar, WindowToolbar } from "./WindowToolbar";
 import { windowChromeFor } from "./windowChrome";
-import { useAppCommand, useAppCommandSources } from "./appCommands";
+import { commandShortcutLabel, useAppCommand, useAppCommandSources } from "./appCommands";
 import { WorkbenchDataProvider } from "./workbenchData";
 
 const chrome = windowChromeFor(currentPlatform);
@@ -23,7 +24,8 @@ const chrome = windowChromeFor(currentPlatform);
  * the tree keeps its expansion, search and width.
  */
 export function App() {
-  const [appearance, setAppearance] = useAppearance();
+  const appearance = useAppearance();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [sidebarVisible, setSidebarVisible] = useState(true);
   const [host, setHost] = useState<HostState>({ kind: "loading" });
   const [selection, setSelection] = useState<CatalogSelection | null>(null);
@@ -49,6 +51,10 @@ export function App() {
   // sidebar) reach the controls that registered them from the keyboard and the host menu.
   useAppCommandSources();
   useAppCommand("toggle_sidebar", toggleSidebar);
+  const openSettings = useCallback(() => {
+    setSettingsOpen(true);
+  }, []);
+  useAppCommand("open_settings", openSettings);
 
   const shownEntry = selection === null ? null : selectedEntry;
   // The document the reader shows, which the toolbar's presentation and zoom controls act on.
@@ -89,6 +95,19 @@ export function App() {
                       onSelectionChange={setSelection}
                       onSelectedEntryChange={setSelectedEntry}
                     />
+                    {currentPlatform !== "macos" && (
+                      <div className="sidebar-settings">
+                        <button
+                          type="button"
+                          className="sidebar-settings-button"
+                          title={`Settings (${commandShortcutLabel("open_settings")})`}
+                          onClick={openSettings}
+                        >
+                          <Icon name="settings" size={14} />
+                          <span>Settings</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ),
               },
@@ -104,8 +123,6 @@ export function App() {
                       onToggleSidebar={toggleSidebar}
                       selected={shownEntry}
                       onSelect={setSelection}
-                      appearance={appearance}
-                      onAppearanceChange={setAppearance}
                     />
                     <ReaderPlaceholder host={host} selected={shownEntry} onOpenDocument={openDocument} />
                   </div>
@@ -113,6 +130,15 @@ export function App() {
               },
             ]}
           />
+          {settingsOpen && (
+            <SettingsDialog
+              appearance={appearance}
+              host={host}
+              onClose={() => {
+                setSettingsOpen(false);
+              }}
+            />
+          )}
         </div>
       </ReaderControlsProvider>
     </WorkbenchDataProvider>

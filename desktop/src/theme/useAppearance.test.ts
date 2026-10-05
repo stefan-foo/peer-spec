@@ -28,7 +28,7 @@ function stubSystemAppearance(initiallyDark: boolean): (dark: boolean) => void {
 }
 
 function Switcher(): ReactElement {
-  const [preference, setPreference] = useAppearance();
+  const { preference, setPreference } = useAppearance();
   return createElement(
     "div",
     null,
