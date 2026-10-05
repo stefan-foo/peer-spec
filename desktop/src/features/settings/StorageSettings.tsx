@@ -5,6 +5,7 @@ import type { StorageCategory, StorageUsage } from "../../generated/bindings";
 import { describeFailure, failureCode, hasHost } from "../../ipc/host";
 import { cancelOperation, newOperationId } from "../../ipc/projects";
 import { clearTemporaryStorage, storageUsage } from "../../ipc/storage";
+import { SettingsPage } from "./SettingsPage";
 
 const categoryTitles: Readonly<Record<StorageCategory, string>> = {
   AgentRuns: "Agent run files",
@@ -17,6 +18,11 @@ const categoryTitles: Readonly<Record<StorageCategory, string>> = {
 
 const helpText =
   "Sizes are summed file lengths in this app's data directory; actual disk space recovered may differ because of filesystem sharing. Cleanup removes finished-run source copies, scratch files and debug logs, plus idle model and skill discovery and prompt-refinement files. Saved discussions, answers, drafts, proposals, source history, settings and Git worktrees are retained. Old capture copies and debug logs cannot be inspected afterward. Active runs and busy temporary files are skipped. Provider-owned history outside this data directory is not included.";
+
+/** "1 item", "2 items". */
+function countOf(count: number, singular: string, plural: string): string {
+  return `${String(count)} ${count === 1 ? singular : plural}`;
+}
 
 /** How one storage request ended; a cancellation is not a failure. */
 type Outcome<T> = { kind: "done"; value: T } | { kind: "cancelled" } | { kind: "failed" };
@@ -66,7 +72,7 @@ export function StorageSettings({ dataDirectory }: { dataDirectory: string | nul
     if (outcome.kind === "done") {
       setUsage(outcome.value.usage);
       setCompletion(
-        `Cleared ${formatBytes(outcome.value.removed_bytes)} from ${String(outcome.value.removed_items)} items.`,
+        `Cleared ${formatBytes(outcome.value.removed_bytes)} from ${countOf(outcome.value.removed_items, "item", "items")}.`,
       );
       return;
     }
@@ -116,8 +122,11 @@ export function StorageSettings({ dataDirectory }: { dataDirectory: string | nul
   const canClear = !working && (usage?.reclaimable_bytes ?? 0) > 0;
   const runs = usage?.rows.find((row) => row.category === "AgentRuns");
 
+  // One live region, always mounted, so a status that appears is announced.
+  const statusText = usage === null && working ? "Measuring storage…" : completion;
+
   return (
-    <div className="settings-pane-body">
+    <SettingsPage title="Storage and diagnostics">
       <div className="settings-heading">
         <h3>Local storage</h3>
         <InfoButton title="About storage cleanup" details={helpText} />
@@ -158,7 +167,12 @@ export function StorageSettings({ dataDirectory }: { dataDirectory: string | nul
           </table>
           {runs !== undefined && runs.retained_items > 0 && (
             <p className="settings-caption">
-              {runs.retained_items} active or protected run folders retained.
+              {countOf(
+                runs.retained_items,
+                "active or protected run folder",
+                "active or protected run folders",
+              )}{" "}
+              retained.
             </p>
           )}
           {usage.temporary_files_busy && (
@@ -167,15 +181,13 @@ export function StorageSettings({ dataDirectory }: { dataDirectory: string | nul
             </p>
           )}
         </>
-      ) : (
-        working && <p className="settings-secondary">Measuring storage…</p>
-      )}
+      ) : null}
       <hr className="settings-rule" />
       <div className="settings-actions">
         <Button
-          disabled={working}
+          aria-disabled={working}
           onClick={() => {
-            void measure();
+            if (!working) void measure();
           }}
         >
           Refresh
@@ -193,17 +205,20 @@ export function StorageSettings({ dataDirectory }: { dataDirectory: string | nul
             Cancel
           </Button>
         )}
+        {/* aria-disabled, not disabled: focus stays on the button while a request runs. */}
         <Button
-          disabled={!canClear}
+          aria-disabled={!canClear}
           onClick={() => {
-            setConfirming(true);
+            if (canClear) setConfirming(true);
           }}
         >
           Clear temporary files…
         </Button>
       </div>
       <p className="settings-caption">Specifications, discussions and saved history are kept.</p>
-      {completion !== null && <p className="settings-secondary">{completion}</p>}
+      <div className="settings-status settings-secondary" role="status">
+        {statusText !== null && <p>{statusText}</p>}
+      </div>
       {failure !== null && <InlineNotice>{failure}</InlineNotice>}
       {confirming && (
         <ModalDialog
@@ -238,6 +253,6 @@ export function StorageSettings({ dataDirectory }: { dataDirectory: string | nul
           </div>
         </ModalDialog>
       )}
-    </div>
+    </SettingsPage>
   );
 }

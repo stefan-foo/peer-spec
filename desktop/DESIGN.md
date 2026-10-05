@@ -185,6 +185,10 @@ Forced colors mode (Windows high contrast) maps focus, selection and borders to 
 - **Segmented control**: 22 tall in total (19 small), track radius 7 with 2 padding, segments radius
   5 with 10 horizontal padding in 12 px text; the selected segment is raised (white in light,
   translucent white in dark).
+- **Switch** (`Switch`): a 36 x 20 track with a 16 round thumb, accent track when on; a button
+  with the switch role (Space and Return toggle it, one tab stop), controlled, so a failed save
+  shows the stored state again. Forced colors: `ButtonText` outline and thumb, `Highlight` track
+  when on.
 - **Menu button** (`MenuButton`): an icon button that opens a native-style menu: a radius 8 panel
   with a soft shadow and 5 padding, 22 tall entries in body text, accent highlight radius 4, a
   checkmark column (radio entries), separators and right-aligned shortcuts. An entry with a
@@ -316,10 +320,18 @@ Each is a deliberate departure, with its reason:
 8. **Windows caption buttons that follow Windows 11** (D36). The unified toolbar is kept on
    Windows, with the system's caption glyphs, sizes and red close hover at the right, instead of a
    system title bar above a second toolbar.
-9. **Settings as an in-window panel** (T2.11, user feedback 2026-10-05). The native Settings window
-   becomes a 720 x 480 modal panel with the same left navigation (Appearance, Storage, About), opened
-   with Ctrl+, (Cmd+, from the macOS app menu) and, on Windows and Linux, from a gear icon at the start of the
-   sidebar's footer row, left of the Git control. The toolbar has no View options menu: Appearance lives in Settings.
+9. **Settings as an in-window panel** (T2.11, user feedback 2026-10-05; pages and size
+   2026-10-06, `design/settings-proposal.md`). The native Settings window becomes a modal panel
+   with a left navigation of seven pages in groups (General | Agent, Agent edits, Agent safety,
+   Prompts | Storage and diagnostics, About), opened with Ctrl+, (Cmd+, from the macOS app menu)
+   and, on Windows and Linux, from a gear icon at the start of the sidebar's footer row, left of
+   the Git control. The panel is 720 x 560 (the native window is 720 x 480) and never taller than
+   the window minus 48, because the window minimum is 720 x 480: the page content scrolls inside
+   the panel, the header and a draft footer stay. Pages that are not built yet say so in one
+   sentence and have no controls. Choice controls save when changed, with a row status (spinner,
+   "Saved" for 2 s, or the stored value back with the failure and Retry); text drafts use a footer
+   with Revert and Save, a dot on the page in the navigation, and Save / Discard / Cancel when
+   closing with unsaved text. The toolbar has no View options menu: Appearance lives in Settings.
 10. **Narrower dialogs** (projects.md §8, user feedback 2026-10-05). The Swift sheet widths (440 and
     520 pt) read as too wide on Windows at 125–150 % scaling, where a two-field form stretches
     across half the window. Small form dialogs are 360 px, Add project is 400 px; list dialogs
@@ -374,17 +386,17 @@ Each is a deliberate departure, with its reason:
 
 ## Implementation map
 
-| File                                          | Role                                                                                                                                                 |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/theme/tokens.css`                        | Color, type, spacing, radii, layout, motion tokens; light, dark, system; reduced motion                                                              |
-| `src/theme/platform.css`, `platform.ts`       | Per-OS font stack and focus ring; `applyPlatform(root, userAgent)`                                                                                   |
-| `src/theme/appearance.ts`, `useAppearance.ts` | Preference (system, light, dark) and `data-theme`                                                                                                    |
-| `src/components/*.tsx`                        | Button, IconButton, MenuButton, PopUpButton, SegmentedControl, InfoButton, SelectableList and ListRow, SplitView, Toolbar, InlineNotice, Separator   |
-| `src/components/icons/`                       | `Icon` and the meaning-to-glyph map; vendored Phosphor geometry and licence                                                                          |
-| `src/app/`                                    | Shell: `App` (split view), `WindowToolbar`, `Breadcrumb`, `WindowControls`, `windowChrome`                                                           |
-| `src/features/discussions/`                   | The Discussions pane: list, thread, transcript markup, dialogs, anchors and markers (T3.1)                                                           |
-| `src/features/composer/`                      | The composer: session (draft autosave, send, refinement), text input with skill mentions and popup, model controls, drafts of a specification (T3.2) |
-| `src/components/Gallery.tsx`                  | Non-routed gallery in the workbench layout; dev URL `/src/components/gallery.html`                                                                   |
+| File                                          | Role                                                                                                                                                       |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/theme/tokens.css`                        | Color, type, spacing, radii, layout, motion tokens; light, dark, system; reduced motion                                                                    |
+| `src/theme/platform.css`, `platform.ts`       | Per-OS font stack and focus ring; `applyPlatform(root, userAgent)`                                                                                         |
+| `src/theme/appearance.ts`, `useAppearance.ts` | Preference (system, light, dark) and `data-theme`                                                                                                          |
+| `src/components/*.tsx`                        | Button, IconButton, MenuButton, PopUpButton, SegmentedControl, Switch, InfoButton, SelectableList and ListRow, SplitView, Toolbar, InlineNotice, Separator |
+| `src/components/icons/`                       | `Icon` and the meaning-to-glyph map; vendored Phosphor geometry and licence                                                                                |
+| `src/app/`                                    | Shell: `App` (split view), `WindowToolbar`, `Breadcrumb`, `WindowControls`, `windowChrome`                                                                 |
+| `src/features/discussions/`                   | The Discussions pane: list, thread, transcript markup, dialogs, anchors and markers (T3.1)                                                                 |
+| `src/features/composer/`                      | The composer: session (draft autosave, send, refinement), text input with skill mentions and popup, model controls, drafts of a specification (T3.2)       |
+| `src/components/Gallery.tsx`                  | Non-routed gallery in the workbench layout; dev URL `/src/components/gallery.html`                                                                         |
 
 The shell uses the design tokens directly; the old alias tokens are gone. `main.tsx` applies the
 platform layer (`data-platform`) before the first render.

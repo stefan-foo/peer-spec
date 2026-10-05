@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactElement, type ReactNode, useEffect, useId } from "react";
+import { Fragment, type KeyboardEvent, type ReactElement, type ReactNode, useEffect, useId } from "react";
 
 import { nextIndexForKey } from "./indexNavigation";
 
@@ -17,6 +17,8 @@ export interface SelectableListProps<T> {
   renderItem: (item: T, state: { selected: boolean }) => ReactNode;
   /** Shown instead of the list when `items` is empty. */
   emptyContent?: ReactNode;
+  /** Draws a thin separator above an item that starts a new group; navigation ignores it. */
+  startsGroup?: (item: T, index: number) => boolean;
 }
 
 /**
@@ -33,6 +35,7 @@ export function SelectableList<T>({
   onSelect,
   renderItem,
   emptyContent,
+  startsGroup,
 }: SelectableListProps<T>): ReactElement {
   const listId = useId();
   const rowId = (id: string): string => `${listId}-${id}`;
@@ -67,23 +70,27 @@ export function SelectableList<T>({
       aria-activedescendant={activeRowId}
       onKeyDown={handleKeyDown}
     >
-      {items.map((item) => {
+      {items.map((item, index) => {
         const id = getId(item);
         const selected = id === selectedId;
         return (
-          <div
-            key={id}
-            id={rowId(id)}
-            role="option"
-            aria-selected={selected}
-            className="ps-list-row"
-            data-selected={selected}
-            onClick={() => {
-              onSelect(id);
-            }}
-          >
-            {renderItem(item, { selected })}
-          </div>
+          <Fragment key={id}>
+            {index > 0 && startsGroup?.(item, index) === true ? (
+              <div className="ps-list-divider" aria-hidden="true" />
+            ) : null}
+            <div
+              id={rowId(id)}
+              role="option"
+              aria-selected={selected}
+              className="ps-list-row"
+              data-selected={selected}
+              onClick={() => {
+                onSelect(id);
+              }}
+            >
+              {renderItem(item, { selected })}
+            </div>
+          </Fragment>
         );
       })}
     </div>

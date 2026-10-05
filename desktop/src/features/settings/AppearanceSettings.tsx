@@ -1,4 +1,6 @@
-import { Icon, InlineNotice } from "../../components";
+import { type KeyboardEvent, useRef } from "react";
+
+import { Icon, InlineNotice, nextIndexForKey } from "../../components";
 import { type AppearancePreference, appearanceOptions } from "../../theme/appearance";
 import type { AppearanceModel } from "../../theme/useAppearance";
 
@@ -32,12 +34,38 @@ function AppearancePreview({ choice }: { choice: AppearancePreference }) {
   );
 }
 
-/** The Appearance pane: System, Light and Dark as preview cards, like the native Settings. */
+/**
+ * The Appearance section of General: System, Light and Dark as preview cards, like the native
+ * Settings. The cards are one radio group: the selected card is the one tab stop and the arrow
+ * keys, Home and End move and select, as in the segmented control.
+ */
 export function AppearanceSettings({ appearance }: { appearance: AppearanceModel }) {
+  const groupRef = useRef<HTMLDivElement>(null);
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    const current = appearanceOptions.findIndex((option) => option.value === appearance.preference);
+    const next = nextIndexForKey(event.key, current, appearanceOptions.length, { axes: "both", wrap: true });
+    const target = next === undefined ? undefined : appearanceOptions[next];
+    if (next === undefined || target === undefined) return;
+    event.preventDefault();
+    appearance.setPreference(target.value);
+    // The newly selected radio takes focus.
+    groupRef.current?.querySelectorAll<HTMLElement>("[role='radio']")[next]?.focus();
+  };
+
   return (
-    <div className="settings-pane-body">
+    <>
+      <div className="settings-heading">
+        <h3>Appearance</h3>
+      </div>
       <p className="settings-lead">Choose how Peer Spec looks.</p>
-      <div className="appearance-choices" role="radiogroup" aria-label="Appearance">
+      <div
+        ref={groupRef}
+        className="appearance-choices"
+        role="radiogroup"
+        aria-label="Appearance"
+        onKeyDown={handleKeyDown}
+      >
         {appearanceOptions.map((option) => {
           const selected = appearance.preference === option.value;
           return (
@@ -46,6 +74,7 @@ export function AppearanceSettings({ appearance }: { appearance: AppearanceModel
               type="button"
               role="radio"
               aria-checked={selected}
+              tabIndex={selected ? 0 : -1}
               className="appearance-choice"
               data-selected={selected}
               onClick={() => {
@@ -63,12 +92,11 @@ export function AppearanceSettings({ appearance }: { appearance: AppearanceModel
           );
         })}
       </div>
-      <hr className="settings-rule" />
       <p className="settings-note">
         <Icon name="desktop" size={14} />
         System follows your computer&apos;s appearance automatically.
       </p>
       {appearance.failure !== null && <InlineNotice>{appearance.failure}</InlineNotice>}
-    </div>
+    </>
   );
 }
