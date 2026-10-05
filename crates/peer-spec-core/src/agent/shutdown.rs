@@ -8,7 +8,8 @@ use crate::{Lane, Workbench, WorkbenchError};
 use std::collections::BTreeMap;
 
 /// A provider turn that holds a reservation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub struct ShutdownRun {
     pub run_id: String,
     pub conversation_id: String,
@@ -21,7 +22,8 @@ pub struct ShutdownRun {
 }
 
 /// One specification's editing queue with work that quitting would pause.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub struct ShutdownQueue {
     pub specification_id: String,
     /// Jobs whose provider turn or source settlement is running, in queue order.
@@ -32,7 +34,8 @@ pub struct ShutdownQueue {
 }
 
 /// A source operation (proposal application) holding its specification's reservation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub struct ShutdownSourceOperation {
     pub specification_id: String,
     pub operation_id: String,
@@ -41,7 +44,8 @@ pub struct ShutdownSourceOperation {
 /// A live composer with unsaved text, which closing would lose. A composer with no content yet
 /// (including an inline composer holding only its captured selection) is not listed: quitting
 /// loses nothing the user typed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub struct ShutdownDraft {
     pub draft_id: String,
     pub specification_id: String,
@@ -49,14 +53,16 @@ pub struct ShutdownDraft {
 }
 
 /// A long operation (scan, Git command, discovery, maintenance) running under an operation ID.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub struct ShutdownOperation {
     pub operation_id: String,
     pub lane: Lane,
 }
 
 /// Everything in flight that quitting would stop or interrupt.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub struct ShutdownPreparation {
     pub running_turns: Vec<ShutdownRun>,
     pub editing_queues: Vec<ShutdownQueue>,

@@ -397,6 +397,33 @@ impl std::fmt::Display for WorkbenchError {
     }
 }
 impl std::error::Error for WorkbenchError {}
+
+/// A [`WorkbenchError`] as the desktop interface receives it: the same code, message and typed
+/// store refusal the native interface gets through the FFI. Interfaces select presentation by
+/// `code`; `message` is for people and can contain local paths and Git or SQLite diagnostics, so
+/// it is shown only in the application's own windows and never logged unredacted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+pub struct WorkbenchFailure {
+    /// [`WorkbenchError::code`].
+    pub code: String,
+    pub message: String,
+    /// Present exactly when `code` is `store_refused`.
+    pub store_refusal: Option<StoreRefusal>,
+}
+
+impl From<&WorkbenchError> for WorkbenchFailure {
+    fn from(error: &WorkbenchError) -> Self {
+        Self {
+            code: error.code().to_owned(),
+            message: error.to_string(),
+            store_refusal: match error {
+                WorkbenchError::StoreRefused(refusal) => Some(refusal.clone()),
+                _ => None,
+            },
+        }
+    }
+}
 impl From<std::io::Error> for WorkbenchError {
     fn from(e: std::io::Error) -> Self {
         Self::Io(e.to_string())

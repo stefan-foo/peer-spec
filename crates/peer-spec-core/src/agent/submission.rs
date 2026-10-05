@@ -31,7 +31,7 @@ use super::{
     scheduling::{Enqueued, QueuedRequest},
     steering::{self, PreparedSteering, SteeringAdmission},
 };
-use crate::{Workbench, WorkbenchError, WriterSection};
+use crate::{Workbench, WorkbenchError, WriterSection, wire::required_option};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -62,7 +62,11 @@ pub enum SubmitMode {
 }
 
 /// One submission of a saved draft revision; see the module documentation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// On the interface wire every field is required and unknown fields are refused; `null` is how an
+/// interface says none (see `crate::wire`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SubmitRequest {
     pub draft_id: String,
     pub draft_revision: i64,
@@ -70,10 +74,13 @@ pub struct SubmitRequest {
     pub content_digest: String,
     pub mode: SubmitMode,
     /// The run to steer; required for `Steer`, refused otherwise.
+    #[serde(deserialize_with = "required_option")]
     pub target_run: Option<String>,
     /// The provider choice of a started or queued turn; refused for `Post`.
+    #[serde(deserialize_with = "required_option")]
     pub choice: Option<AgentChoice>,
     /// The proposal an `Agent` submission refines; refused for other modes.
+    #[serde(deserialize_with = "required_option")]
     pub refinement_id: Option<String>,
 }
 

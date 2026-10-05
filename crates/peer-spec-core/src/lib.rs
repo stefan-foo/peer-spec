@@ -30,6 +30,7 @@ pub mod source_diff;
 mod storage;
 pub mod storage_maintenance;
 mod watch;
+mod wire;
 mod workbench_state;
 pub use cancellation::Cancellation;
 pub use catalog_view::{
