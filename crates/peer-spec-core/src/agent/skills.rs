@@ -2,21 +2,19 @@
 use super::{
     AgentConfiguration, persistence, policy, repository::RepositoryContext, transport::Transport,
 };
+use crate::skill_mentions::{self, SkillMention};
 use crate::{Cancellation, Workbench, WorkbenchError, files};
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::ops::Range;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 const PACKAGE_FILES: usize = 256;
 const PACKAGE_BYTES: u64 = 8 * 1024 * 1024;
 const CATALOG_LIMIT: usize = 2_000;
-const MARKER: &str = "#peer-skill=";
 
 /// A selectable provider skill retains its exact path; names need not be unique.
 #[derive(Clone, Debug, serde::Serialize)]
@@ -74,15 +72,6 @@ struct SkillError {
 #[derive(Deserialize)]
 struct SkillResponse {
     data: Vec<SkillEntry>,
-}
-
-/// An active Markdown selection stores the source range independently from its decoded path.
-#[derive(Debug)]
-struct Selection {
-    range: Range<usize>,
-    name: String,
-    path: String,
-    digest: String,
 }
 
 /// Regular package files retain executable bits because scripts must preserve their meaning.
@@ -170,7 +159,7 @@ impl Workbench {
     ) -> Result<(), WorkbenchError> {
         let _temporary_files = self.temporary_files_lease()?;
         cancellation.check()?;
-        let selections = selections(body)?;
+        let selections = skill_mentions::decode(body)?;
         if selections.is_empty() {
             return Ok(());
         }
@@ -357,12 +346,7 @@ fn catalog(
             .as_ref()
             .map(|plugin| format!("{origin} · {plugin}"))
             .unwrap_or(origin);
-        let mention = format!(
-            "[${}](<{}{MARKER}{}>)",
-            skill.name,
-            encode_path(&skill.path),
-            package.digest
-        );
+        let mention = skill_mentions::encode(&skill.name, &skill.path, &package.digest)?;
         result.skills.push(AgentSkill {
             name: skill.name,
             description: skill.description,
@@ -384,26 +368,7 @@ fn catalog(
 }
 
 fn validate_metadata(skill: &ProviderSkill) -> Result<(), WorkbenchError> {
-    if skill.name.is_empty()
-        || skill.name.len() > 256
-        || !skill
-            .name
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'))
-    {
-        return Err(WorkbenchError::InvalidInput(
-            "The skill has an unsupported invocation name.".into(),
-        ));
-    }
-    let path = Path::new(&skill.path);
-    if !path.is_absolute()
-        || path.file_name().is_none_or(|name| name != "SKILL.md")
-        || skill.path.chars().any(char::is_control)
-    {
-        return Err(WorkbenchError::InvalidInput(
-            "The skill must identify an absolute SKILL.md path.".into(),
-        ));
-    }
+    skill_mentions::validate_identity(&skill.name, &skill.path)?;
     if !matches!(skill.scope.as_str(), "repo" | "user" | "system" | "admin") {
         return Err(WorkbenchError::InvalidInput(
             "The skill has an unsupported origin.".into(),
@@ -418,7 +383,7 @@ pub(super) fn rewrite_mentions(
     source_body: &str,
     rendered_prompt: &str,
 ) -> Result<String, WorkbenchError> {
-    let selected = selections(source_body)?;
+    let selected = skill_mentions::decode(source_body)?;
     let mut rendered = rendered_prompt.to_owned();
     let mut seen = HashSet::new();
     for selection in selected {
@@ -456,7 +421,7 @@ pub(super) fn validate_refined_mentions(
     refined: &str,
 ) -> Result<(), WorkbenchError> {
     let mentions = |body: &str| -> Result<Vec<String>, WorkbenchError> {
-        let mut values: Vec<_> = selections(body)?
+        let mut values: Vec<_> = skill_mentions::decode(body)?
             .into_iter()
             .map(|selection| body[selection.range].to_owned())
             .collect();
@@ -480,7 +445,7 @@ pub(super) fn validate_mentions(
     cancellation: &Cancellation,
 ) -> Result<(), WorkbenchError> {
     cancellation.check()?;
-    let selections = selections(body)?;
+    let selections = skill_mentions::decode(body)?;
     if selections.is_empty() {
         return Ok(());
     }
@@ -504,7 +469,7 @@ pub(super) fn capture_mentions(
     cancellation: &Cancellation,
 ) -> Result<PreparedSkills, WorkbenchError> {
     cancellation.check()?;
-    let selections = selections(body)?;
+    let selections = skill_mentions::decode(body)?;
     if selections.is_empty() {
         return Ok(PreparedSkills {
             text: body.into(),
@@ -560,11 +525,11 @@ pub(super) fn capture_mentions(
 }
 
 fn resolve<'a>(
-    selections: &'a [Selection],
+    selections: &'a [SkillMention],
     skills: &[ProviderSkill],
     read_roots: &[PathBuf],
     cancellation: &Cancellation,
-) -> Result<Vec<(&'a Selection, Package)>, WorkbenchError> {
+) -> Result<Vec<(&'a SkillMention, Package)>, WorkbenchError> {
     let mut result = Vec::new();
     let mut seen = HashSet::new();
     let mut total_files = 0usize;
@@ -617,97 +582,6 @@ fn resolve<'a>(
         result.push((selection, package));
     }
     Ok(result)
-}
-
-fn selections(body: &str) -> Result<Vec<Selection>, WorkbenchError> {
-    let mut result = Vec::new();
-    let mut quoted = 0usize;
-    let mut current: Option<(Range<usize>, String, String)> = None;
-    for (event, range) in Parser::new(body).into_offset_iter() {
-        match event {
-            Event::Start(Tag::BlockQuote(_)) => quoted += 1,
-            Event::End(TagEnd::BlockQuote(_)) => quoted = quoted.saturating_sub(1),
-            Event::Start(Tag::Link { dest_url, .. })
-                if quoted == 0 && dest_url.contains(MARKER) =>
-            {
-                current = Some((range, dest_url.to_string(), String::new()));
-            }
-            Event::Text(text) if current.is_some() => {
-                if let Some((_, _, label)) = &mut current {
-                    label.push_str(&text);
-                }
-            }
-            Event::End(TagEnd::Link) => {
-                if let Some((mut source, destination, label)) = current.take() {
-                    source.end = range.end;
-                    let Some(name) = label.strip_prefix('$') else {
-                        return Err(WorkbenchError::InvalidInput(
-                            "A skill selection must have a $skill-name label.".into(),
-                        ));
-                    };
-                    let (path, digest) = destination.rsplit_once(MARKER).ok_or_else(|| {
-                        WorkbenchError::InvalidInput("Invalid skill selection.".into())
-                    })?;
-                    if digest.len() != 64
-                        || !digest
-                            .bytes()
-                            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-                    {
-                        return Err(WorkbenchError::InvalidInput(
-                            "The selected skill has an invalid package digest. Select it again."
-                                .into(),
-                        ));
-                    }
-                    result.push(Selection {
-                        range: source,
-                        name: name.into(),
-                        path: decode_path(path)?,
-                        digest: digest.into(),
-                    });
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(result)
-}
-
-fn encode_path(path: &str) -> String {
-    let mut result = String::new();
-    for byte in path.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~') {
-            result.push(char::from(byte));
-        } else {
-            result.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    result
-}
-
-fn decode_path(path: &str) -> Result<String, WorkbenchError> {
-    let mut bytes = Vec::new();
-    let mut remaining = path.as_bytes();
-    while let Some((&first, rest)) = remaining.split_first() {
-        if first == b'%' {
-            let value = rest
-                .get(..2)
-                .and_then(|hex| std::str::from_utf8(hex).ok())
-                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-                .ok_or_else(|| {
-                    WorkbenchError::InvalidInput(
-                        "The selected skill path has invalid escaping.".into(),
-                    )
-                })?;
-            bytes.push(value);
-            remaining = &rest[2..];
-        } else {
-            bytes.push(first);
-            remaining = rest;
-        }
-    }
-    String::from_utf8(bytes).map_err(|_| {
-        WorkbenchError::InvalidEncoding("The selected skill path is not UTF-8.".into())
-    })
 }
 
 fn read_package(path: &Path, cancellation: &Cancellation) -> Result<Package, WorkbenchError> {
@@ -809,6 +683,7 @@ fn read_package(path: &Path, cancellation: &Cancellation) -> Result<Package, Wor
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::skill_mentions::{MARKER, decode as selections, encode_path};
 
     /// Disposable package fixtures contain real files and are always removed after a test.
     struct Fixture {

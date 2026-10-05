@@ -1,0 +1,189 @@
+//! Conversation snapshot, editable-message eligibility and message paging (REQ-047.1, 047.3; design §6).
+//!
+//! The native app used to decide these itself: `ConversationSession.editableMessage` picked the
+//! message a person may still correct, and `loadMessages(after:)` with a client-side page size of
+//! 50 reset the transcript to its first page after every post (F-11). The core now owns both:
+//!
+//! - **Editable message.** The newest message of the conversation, only when a person wrote it, no
+//!   provider turn is active for it (agent turns of a Single worker queue do not count, as in the
+//!   queue's own presentation) and no run, queued or settled, captured its version or a later one.
+//!   Interface-local states (a post or a start still in flight, an open correction sheet) stay in
+//!   the interface; the core still refuses a correction of a captured message (`correct_message`).
+//! - **Paging.** Pages follow submission order and are addressed by the ordinal of the message
+//!   before them, so a page never depends on wall-clock time. The core owns the page size.
+//!   [`Workbench::latest_message_page`] and [`Workbench::message_page_containing`] return the page
+//!   of the forward walk that holds the newest or a given message, so posting shows the new
+//!   message instead of resetting to the first page.
+//!
+//! Every query reads one consistent transaction on the read pool; the writer is never taken.
+use super::*;
+
+/// Messages per transcript page; interfaces never hard-code it.
+pub const MESSAGE_PAGE_SIZE: usize = 50;
+
+/// One conversation with the derived state its interface needs, read in one consistent snapshot.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct ConversationSnapshot {
+    pub conversation: Conversation,
+    /// The message a person may still correct, when there is one.
+    pub editable_message_id: Option<String>,
+}
+
+/// One transcript page. `after` is the cursor that produced it: the ordinal of the message
+/// before the page, or 0 for the first page. The next page starts after the last message.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct MessagePage {
+    pub after: i64,
+    pub messages: Vec<Message>,
+    /// Whether messages follow this page.
+    pub has_more: bool,
+}
+
+impl Workbench {
+    /// Reads a conversation with its editable message in one consistent snapshot.
+    pub fn conversation_snapshot(
+        &self,
+        conversation_id: &str,
+    ) -> Result<ConversationSnapshot, WorkbenchError> {
+        let reads = self.core.reads()?;
+        let transaction = reads.unchecked_transaction()?;
+        let conversation = required_conversation(&transaction, conversation_id)?;
+        let editable_message_id = editable_message_id(&transaction, &conversation)?;
+        Ok(ConversationSnapshot {
+            conversation,
+            editable_message_id,
+        })
+    }
+
+    /// One page of current message versions after the message with ordinal `after` (0 for the first page).
+    pub fn message_page(
+        &self,
+        conversation_id: &str,
+        after: i64,
+    ) -> Result<MessagePage, WorkbenchError> {
+        let reads = self.core.reads()?;
+        let transaction = reads.unchecked_transaction()?;
+        required_conversation(&transaction, conversation_id)?;
+        page_after(&transaction, conversation_id, after)
+    }
+
+    /// The page of the forward walk from the first page that holds the newest message; the first
+    /// page, empty, when nothing was posted. Call it after posting instead of returning to page 1.
+    pub fn latest_message_page(
+        &self,
+        conversation_id: &str,
+    ) -> Result<MessagePage, WorkbenchError> {
+        let reads = self.core.reads()?;
+        let transaction = reads.unchecked_transaction()?;
+        required_conversation(&transaction, conversation_id)?;
+        let count: i64 = transaction.query_row(
+            "SELECT COUNT(*) FROM messages WHERE conversation_id=?1",
+            [conversation_id],
+            |row| row.get(0),
+        )?;
+        let after = page_start(&transaction, conversation_id, count.saturating_sub(1))?;
+        page_after(&transaction, conversation_id, after)
+    }
+
+    /// The page of the forward walk that holds `message_id`, for revealing a search result or an
+    /// answer. A message of another conversation is unavailable.
+    pub fn message_page_containing(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+    ) -> Result<MessagePage, WorkbenchError> {
+        let reads = self.core.reads()?;
+        let transaction = reads.unchecked_transaction()?;
+        required_conversation(&transaction, conversation_id)?;
+        let exists: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE id=?1 AND conversation_id=?2)",
+            params![message_id, conversation_id],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Err(WorkbenchError::Unavailable(
+                "The message does not exist in this conversation.".into(),
+            ));
+        }
+        let position: i64 = transaction.query_row(
+            "SELECT COUNT(*) FROM messages WHERE conversation_id=?1
+             AND ordinal<(SELECT ordinal FROM messages WHERE id=?2)",
+            params![conversation_id, message_id],
+            |row| row.get(0),
+        )?;
+        let after = page_start(&transaction, conversation_id, position)?;
+        page_after(&transaction, conversation_id, after)
+    }
+}
+
+/// The ordinal before the page that holds the message at 0-based `position`, or 0 for the first page.
+fn page_start(
+    connection: &Connection,
+    conversation_id: &str,
+    position: i64,
+) -> Result<i64, WorkbenchError> {
+    let size = MESSAGE_PAGE_SIZE as i64;
+    let start = position - position % size;
+    if start == 0 {
+        return Ok(0);
+    }
+    Ok(connection.query_row(
+        "SELECT ordinal FROM messages WHERE conversation_id=?1 ORDER BY ordinal LIMIT 1 OFFSET ?2",
+        params![conversation_id, start - 1],
+        |row| row.get(0),
+    )?)
+}
+
+fn page_after(
+    connection: &Connection,
+    conversation_id: &str,
+    after: i64,
+) -> Result<MessagePage, WorkbenchError> {
+    let mut query = connection.prepare(
+        "SELECT m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at
+         FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
+         WHERE m.conversation_id=?1 AND m.ordinal>?2 ORDER BY m.ordinal LIMIT ?3",
+    )?;
+    let mut messages = query
+        .query_map(
+            params![conversation_id, after, MESSAGE_PAGE_SIZE as i64 + 1],
+            message_row,
+        )?
+        .collect::<Result<Vec<_>, _>>()?;
+    let has_more = messages.len() > MESSAGE_PAGE_SIZE;
+    messages.truncate(MESSAGE_PAGE_SIZE);
+    Ok(MessagePage {
+        after,
+        messages,
+        has_more,
+    })
+}
+
+/// Applies the editable-message rule to committed rows.
+fn editable_message_id(
+    connection: &Connection,
+    conversation: &Conversation,
+) -> Result<Option<String>, WorkbenchError> {
+    Ok(connection
+        .query_row(
+            "SELECT m.id FROM messages m
+             WHERE m.conversation_id=?1 AND m.actor=?3
+               AND m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=?1)
+               AND NOT EXISTS (
+                   SELECT 1 FROM agent_runs r WHERE r.conversation_id=?1
+                     AND json_extract(r.snapshot,'$.status')
+                         IN ('Preparing','Running','WaitingForAnswers','Applying')
+                     AND NOT EXISTS (SELECT 1 FROM editing_jobs j
+                                     WHERE j.id=r.id AND j.mode='SingleWorker'))
+               AND NOT EXISTS (
+                   SELECT 1 FROM agent_runs r WHERE r.conversation_id=?1
+                     AND json_extract(r.snapshot,'$.captured_message_version')>=?2)",
+            params![
+                conversation.id,
+                conversation.message_version,
+                actor::LOCAL_HUMAN
+            ],
+            |row| row.get(0),
+        )
+        .optional()?)
+}

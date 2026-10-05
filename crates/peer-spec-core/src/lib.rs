@@ -21,6 +21,7 @@ pub mod references;
 pub mod renderer_protocol;
 pub mod repository;
 pub mod review;
+pub mod skill_mentions;
 pub mod source_diff;
 mod storage;
 pub mod storage_maintenance;
