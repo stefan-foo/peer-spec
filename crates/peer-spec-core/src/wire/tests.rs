@@ -5,7 +5,7 @@ use crate::agent::{
 };
 use crate::conversations::{
     DiscussionCursor, DiscussionFilter, DiscussionPage, DiscussionScope, DiscussionSort,
-    DiscussionSummary,
+    DiscussionSummary, ResolutionTarget,
 };
 use crate::references::ReferenceTarget;
 use crate::review::SourceRecoveryKind;
@@ -325,6 +325,21 @@ fn operation_ids_deserialize_under_the_constructor_rules() {
 
 #[test]
 fn discussion_inputs_round_trip() {
+    pinned(
+        ResolutionTarget {
+            conversation_id: "c".into(),
+            message_version: 3,
+            resolution_version: 1,
+        },
+        json!({"conversation_id": "c", "message_version": 3, "resolution_version": 1}),
+    );
+    // A bulk resolution names the observed versions exactly; a camelCase spelling is refused.
+    assert!(
+        serde_json::from_value::<ResolutionTarget>(
+            json!({"conversationId": "c", "message_version": 3, "resolution_version": 1})
+        )
+        .is_err()
+    );
     pinned(DiscussionFilter::Unread, json!("Unread"));
     pinned(DiscussionSort::LatestActivity, json!("LatestActivity"));
     pinned(DiscussionScope::Global, json!("Global"));

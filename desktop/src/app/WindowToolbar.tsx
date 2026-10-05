@@ -1,6 +1,7 @@
 import { Icon, IconButton, SegmentedControl } from "../components";
 import type { SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
+import { useDiscussions } from "../features/discussions/DiscussionsContext";
 import { useReaderControls } from "../features/reader/ReaderControls";
 import { zoomLabel, zoomLimits } from "../features/reader/readerState";
 import { commandShortcutLabel } from "./appCommands";
@@ -68,8 +69,8 @@ const readerModes = [
 /**
  * The content column's part of the unified title bar, in the native order: the app name and the
  * location, then the document tools. The presentation (Read or Source) and the zoom work on the
- * shown document (T2.9). Tools of features that are not built yet (discussions, notifications,
- * activity, open in editor, outline) are present but disabled, so the layout is final and nothing
+ * shown document (T2.9). Discussions shows or hides the discussions pane (T3.1). Tools of features
+ * that are not built yet (notifications, activity, open in editor, outline) are present but disabled, so the layout is final and nothing
  * pretends to work. On Windows the caption buttons end the bar.
  */
 export function WindowToolbar({
@@ -80,6 +81,7 @@ export function WindowToolbar({
   onSelect,
 }: WindowToolbarProps) {
   const reader = useReaderControls();
+  const discussions = useDiscussions();
 
   return (
     <header className="titlebar titlebar-content" {...dragRegion(chrome)}>
@@ -93,7 +95,16 @@ export function WindowToolbar({
         <Breadcrumb selected={selected} onSelect={onSelect} />
         <div className="toolbar-flexible-space" />
         <div className="toolbar-group toolbar-group-panels" role="group" aria-label="Panels">
-          <IconButton variant="toolbar" label="Discussions" icon={<Icon name="discussions" />} disabled />
+          <IconButton
+            variant="toolbar"
+            label="Discussions"
+            icon={<Icon name="discussions" />}
+            aria-pressed={discussions.panelOpen}
+            disabled={discussions.specificationId === null}
+            onClick={() => {
+              discussions.setPanelOpen(!discussions.panelOpen);
+            }}
+          />
           <IconButton
             variant="toolbar"
             label="Agent notifications"

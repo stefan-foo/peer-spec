@@ -116,6 +116,8 @@ pub struct SourceSpan {
 
 /// Untrusted renderer endpoints; the core resolves them against a freshly verified source map.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct RenderedSelection {
     pub start_span: u32,
     pub start_offset: u64,
@@ -125,6 +127,8 @@ pub struct RenderedSelection {
 
 /// Verified source coordinates ready for a separately revision-checked discussion creation.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DocumentSelection {
     pub start_utf16: u64,
     pub end_utf16: u64,
