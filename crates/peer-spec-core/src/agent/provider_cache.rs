@@ -35,8 +35,8 @@
 //! entries, never across hashing, file reads or provider processes; two concurrent misses may both
 //! run the same check, and either result is kept.
 use super::{
-    AgentConfiguration, AgentModel, policy, prompt_protocol, stop::StopCheckpoint,
-    transport::unavailable,
+    AgentConfiguration, AgentModel, executable::verify_binary, policy, prompt_protocol,
+    stop::StopCheckpoint, transport::unavailable,
 };
 use crate::WorkbenchError;
 use crate::platform;
@@ -116,7 +116,7 @@ impl ProviderCache {
         stop: &StopCheckpoint,
     ) -> Result<Vec<AgentModel>, WorkbenchError> {
         let executable = Path::new(&configuration.executable_path);
-        policy::verify_binary(executable)?;
+        verify_binary(executable)?;
         let key = DiscoveryKey {
             executable: self.executable_identity(executable)?,
             configuration: configuration_digest(configuration)?,
@@ -234,7 +234,7 @@ impl ProviderCache {
         stop: &StopCheckpoint,
     ) -> Result<(), WorkbenchError> {
         let executable = Path::new(&configuration.executable_path);
-        policy::verify_binary(executable)?;
+        verify_binary(executable)?;
         let key = (
             self.executable_identity(executable)?,
             configuration_digest(configuration)?,
