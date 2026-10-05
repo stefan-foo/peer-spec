@@ -3,6 +3,7 @@
 ## Status, scope and inputs
 
 - Status: **Approved worklist, 2026-10-05.** The user approved the design with the review's resolutions and decisions D15–D27 ([requirements](requirements.md#decisions-recorded-with-the-user--2026-10-05-design-approval)). Implementation is authorized task by task in the order below; the schema 12 upgrade (D18) and dependencies within D27 are authorized.
+- Revised 2026-10-06 (D40): the updater (T5.4) moved to [SPEC-013](../SPEC-013-desktop-updater/tasks.md). SPEC-008 ships no updater and makes no update checks.
 - Inputs: [requirements](requirements.md), [design](design.md) (proposed), ADR-001, ADR-003–006, [analysis](analysis.md), [design review](design-review.md) (findings `DR-nn`), and [SPEC-007](../SPEC-007-core-foundations/requirements.md), which is implemented and read-only. Items SPEC-007 left open are carried here as tasks C1–C4; SPEC-007's documents are not changed.
 - Baseline commit: `078dc87` on `feature/SPEC-008-tauri-desktop`. Code references below were re-verified against it (the analysis line numbers are stale).
 - Ordering follows the review's sequencing resolution (DR-08), adopted by the user (D17). Increment 0 contains only proofs and gates that need no portable-core code. P3, P4 and P6 run against the `platform` submodules of increment 1 instead of throwaway prototypes.
@@ -22,8 +23,8 @@
 - **G1 Design approval.** *Passed 2026-10-05.* The user approved design.md and ADR-001, ADR-003, ADR-004, ADR-005 and ADR-006 with resolutions for DR-01–DR-10 and DR-36 (design §0). The resolutions are recorded in SPEC-008, never in SPEC-007.
 - **G2 SPEC-007 exit evidence.** C1 passes before any increment 1 code merges, so that macOS regressions can be traced to the right change. C3 (parity ledger baseline) is complete before any increment 2–4 task starts (REQ-046.1).
 - **G3 User decisions.** *Decided 2026-10-05:* Q4 → D16, DR-03 → D18, DR-09 → D22, DR-10 → D23, DR-16 → D25, DR-17 → D24, DR-18 → D26, DR-20 → D25, DR-24 → D26, DR-34 → D27. History: Q1 was answered on 2026-10-05: this specification is SPEC-008, the LAN specification SPEC-009 and Claude Code SPEC-010. Q4 (native feature cut-off; DR-02). The decisions marked *decision required* in the review: DR-03, DR-09, DR-10, DR-16, DR-17 (style policy and scroll ownership), DR-18, DR-20 and DR-24. Each affected task names its decision. DR-05 and DR-19 were decided on 2026-10-05 (D14: use whatever sandbox the installed Codex supports).
-- **G4 Dependency approvals (ADR-005).** *Standing approval since 2026-10-05 (D27)* for MIT, Apache-2.0, BSD-2/3-Clause, ISC and Zlib dependencies that pass the gate and are actively maintained; each is listed in the approval record. Other licences ask the user. Originally: each dependency passes the gate (T0.2) and is approved by the user before installation. Expected requests, in order: cargo-deny (build-only); Tauri 2, the Tauri CLI, Vite, React and TypeScript (for the P5 spike); `windows-sys` and `notify` (increment 1); the Tauri plugins dialog, opener, clipboard-manager, single-instance and window-state, React Aria Components, CodeMirror 6, TanStack Virtual, Vitest and a WebDriver client, plus the TypeScript binding generator chosen under DR-34 (increment 2); a renderer bundler for `tools/renderer-bundle/` (T2.5); the updater plugin and a CycloneDX generator (increment 5).
-- **G5 Environments and identities.** The Ubuntu machine or VM, scheduled Mac sessions (one early, for C1–C3 and P1 macOS), Codex installed, signed in and its sandbox set up on each OS (by whoever installs Codex; D14), Git 2.36 and current Git, an OneDrive account on Windows and iCloud Drive on macOS for P6, and signing identities and an updater key before T5.3.
+- **G4 Dependency approvals (ADR-005).** *Standing approval since 2026-10-05 (D27)* for MIT, Apache-2.0, BSD-2/3-Clause, ISC and Zlib dependencies that pass the gate and are actively maintained; each is listed in the approval record. Other licences ask the user. Originally: each dependency passes the gate (T0.2) and is approved by the user before installation. Expected requests, in order: cargo-deny (build-only); Tauri 2, the Tauri CLI, Vite, React and TypeScript (for the P5 spike); `windows-sys` and `notify` (increment 1); the Tauri plugins dialog, opener, clipboard-manager, single-instance and window-state, React Aria Components, CodeMirror 6, TanStack Virtual, Vitest and a WebDriver client, plus the TypeScript binding generator chosen under DR-34 (increment 2); a renderer bundler for `tools/renderer-bundle/` (T2.5); a CycloneDX generator (increment 5). The updater plugin moved to SPEC-013 (D40).
+- **G5 Environments and identities.** The Ubuntu machine or VM, scheduled Mac sessions (one early, for C1–C3 and P1 macOS), Codex installed, signed in and its sandbox set up on each OS (by whoever installs Codex; D14), Git 2.36 and current Git, an OneDrive account on Windows and iCloud Drive on macOS for P6, and signing identities before T5.3. (The updater key moved to SPEC-013, D40.)
 
 ## Carried from SPEC-007 (SPEC-007 documents stay unchanged)
 
@@ -1213,8 +1214,8 @@
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
-- Objective: `prepare_shutdown` drives the quit warning (active turns, queued and running jobs, Git and source operations, unsaved drafts), followed by bounded stop or drain. The same flow runs when the last window closes and before an update installs (T5.4, DR-21).
-- Traceability: REQ-046.5, REQ-058.3; DR-21.
+- Objective: `prepare_shutdown` drives the quit warning (active turns, queued and running jobs, Git and source operations, unsaved drafts), followed by bounded stop or drain. The same flow runs when the last window closes. SPEC-013 reuses it before an update installs (D40, DR-21).
+- Traceability: REQ-046.5; DR-21.
 - Depends on: T3.3.
 
 ### T3.6 Agent ledger evidence
@@ -1289,8 +1290,8 @@
   - A `.app` in a `.dmg`.
   - A `.deb` that declares WebKitGTK and GTK; no AppImage (D23).
   - Bundle the probe helper and include third-party notices in the release.
-  - Update and uninstall keep `~/.peerspec`.
-- Traceability: REQ-058.1, 058.4; SCN-153, SCN-237; DR-10, DR-33.
+  - Installing a newer release over an existing one, and uninstalling, keep `~/.peerspec`.
+- Traceability: REQ-058.1, 058.3, 058.4; SCN-153, SCN-179, SCN-237; DR-10, DR-33.
 - Depends on: T5.1, T1.24.
 
 ### T5.3 Signing
@@ -1305,13 +1306,7 @@
 
 ### T5.4 Updater
 
-- [ ] Implemented
-- [ ] Verified on Windows
-- [ ] Verified on Linux
-- [ ] Verified on macOS
-- Objective: the Tauri updater with a pinned public key and a pinned HTTPS origin; `requireSignedVersion` enabled and `allowDowngrades` off, so a manifest that pairs a higher version with an older signed artifact is refused (DR-37); postpone and disable; a download link for `.deb` installations. Installation proceeds only after the quit flow (T3.5, DR-21). The data directory is preserved.
-- Traceability: REQ-058.3; SCN-179, SCN-232; REV-20; DR-21, DR-37.
-- Depends on: T5.3, T3.5, G4.
+Moved to [SPEC-013 T1](../SPEC-013-desktop-updater/tasks.md#t1-updater) on 2026-10-06 (D40). The ID is kept so references stay valid; SPEC-008 has no updater task.
 
 ### T5.5 Network discipline
 
@@ -1319,9 +1314,9 @@
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
-- Objective: no telemetry; an idle no-connection check with update checks disabled; disclosure of provider and web-engine traffic in Settings and the documentation.
+- Objective: no telemetry; no update checks (D40); an idle no-connection check on the installed app; disclosure of provider and web-engine traffic in Settings and the documentation.
 - Traceability: REQ-058.5; SCN-233.
-- Depends on: T5.4.
+- Depends on: T5.2.
 
 ### T5.6 Diagnostics export
 
@@ -1361,13 +1356,13 @@
 ### T5.10 Ledger completion and pilot readiness
 
 - [ ] Implemented
-- Objective: every ledger row has a disposition (REQ-046.2). Unfinished SPEC-001 rows stay unfinished (046.3). The native-app retirement decision is left to the user (REQ-061.4).
+- Objective: every ledger row has a disposition (REQ-046.2). Unfinished SPEC-001 rows stay unfinished (046.3). The native-app retirement decision is left to the user (REQ-061.4). Pilot readiness does not include in-app updates: pilot users install newer signed installers over the existing installation (D40).
 - Depends on: T5.8, T5.9.
 
 ### T5.11 Documentation
 
 - [ ] Implemented
-- Objective: AGENTS.md gains a Tauri section (one design with OS conventions, React Aria controls, content isolation, the platform module rule, validation commands) while keeping the native rules. `docs/features` gets Tauri validation commands per area. README updated.
+- Objective: AGENTS.md gains a Tauri section (one design with OS conventions, React Aria controls, content isolation, the platform module rule, validation commands) while keeping the native rules. `docs/features` gets Tauri validation commands per area and states that the app makes no update checks and that a newer release is installed over the existing one (D40). README updated.
 - Traceability: design §12.
 - Depends on: T5.10.
 
@@ -1382,7 +1377,7 @@ Each obligation runs on every target and is owned by the task in brackets: the S
 - [ ] The Tauri app builds on three targets, and E2E passes on Windows and Linux.
 - [ ] Every proof report exists under `evidence/` with its decision.
 - [ ] Every parity-ledger row has a disposition.
-- [ ] Signed installs and updates work on three targets.
+- [ ] Signed installs, and installing a newer release over an existing one, work on three targets (in-app updates are SPEC-013, D40).
 - [ ] `docs/features`, README and AGENTS.md are updated.
 
 ## Traceability
@@ -1396,7 +1391,7 @@ Each obligation runs on every target and is owned by the task in brackets: the S
 | REQ-055 | T0.8, T1.5, T1.19, T1.20, T2.10, T4.3 |
 | REQ-056 | T0.10, T1.26, T2.4, T2.5, T2.9 |
 | REQ-057 | T2.6, T2.7, T2.9, T3.2, T5.7 |
-| REQ-058 | T2.11, T5.1–T5.6 |
+| REQ-058 | T2.11, T5.1–T5.3, T5.5, T5.6; 058.3 update clauses and 058.5 update checks: SPEC-013 (D40) |
 | REQ-059 | T0.2, T1.3, T2.5, T5.1, T5.9 |
 | REQ-060 | T0.1, T0.3, T1.3, T1.18, T1.28, T5.7 |
 | REQ-061 | C1, T1.1, T1.27, T5.8, T5.10 |
@@ -1418,7 +1413,7 @@ Each obligation runs on every target and is owned by the task in brackets: the S
 | SCN-173 | T1.26 |
 | SCN-174, 236 | T0.10, T2.5 |
 | SCN-175 | T1.4 |
-| SCN-179 | T5.3, T5.4 |
+| SCN-179 | T5.2, T5.3; update half: SPEC-013 (D40) |
 | SCN-180, 234 | T0.2 |
 | SCN-181 | T0.1 |
 | SCN-182 | T5.6 |
@@ -1431,7 +1426,7 @@ Each obligation runs on every target and is owned by the task in brackets: the S
 | SCN-229 | T1.5 |
 | SCN-230 | T5.7 |
 | SCN-231 | T2.9, T3.2 |
-| SCN-232 | T5.4 |
+| SCN-232 | Moved to SPEC-013 (D40) |
 | SCN-233 | T5.5 |
 | SCN-235, 252 | T1.22, T3.4 |
 | SCN-237 | T5.2 |
