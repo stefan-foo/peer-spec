@@ -1,0 +1,53 @@
+/* Segmented control: a translucent track with a raised selected segment (macOS segmented picker). */
+.ps-segmented {
+  box-sizing: border-box;
+  display: inline-flex;
+  gap: 1px;
+  padding: 2px;
+  background: var(--color-segment-track);
+  border-radius: var(--radius-field);
+}
+
+.ps-segment {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 20px;
+  margin: 0;
+  padding: 0 var(--space-4);
+  font: inherit;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-tight);
+  color: var(--color-text);
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-medium);
+  cursor: default;
+  user-select: none;
+  transition: background-color var(--motion-duration-short) var(--motion-easing-standard);
+}
+
+.ps-segment:hover:not(:disabled):not([data-selected="true"]) {
+  background: var(--color-borderless-hover);
+}
+
+.ps-segment[data-selected="true"] {
+  background: var(--color-segment-selected);
+  box-shadow: var(--shadow-control);
+}
+
+.ps-segment:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+.ps-segment:disabled {
+  color: var(--color-text-disabled);
+}
+
+@media (forced-colors: active) {
+  .ps-segment[data-selected="true"] {
+    color: HighlightText;
+    background: Highlight;
+  }
+}

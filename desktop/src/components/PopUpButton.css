@@ -1,0 +1,77 @@
+/* Pop-up button: white or translucent rounded field with an accent chevron pill on the right. */
+.ps-popup {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ps-popup-select {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--size-control-height);
+  margin: 0;
+  padding: 0 28px 0 var(--space-3);
+  font: inherit;
+  font-size: var(--font-size-body);
+  color: var(--color-text);
+  background: var(--color-control);
+  border: 0.5px solid var(--color-control-border);
+  border-radius: var(--radius-medium);
+  box-shadow: var(--shadow-control);
+  cursor: default;
+  appearance: none;
+  text-overflow: ellipsis;
+  transition: background-color var(--motion-duration-short) var(--motion-easing-standard);
+}
+
+.ps-popup[data-size="small"] .ps-popup-select {
+  min-height: var(--size-control-height-small);
+  font-size: var(--font-size-callout);
+}
+
+.ps-popup-select:hover:not(:disabled) {
+  background: var(--color-control-hover);
+}
+
+.ps-popup-select:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+.ps-popup-select:disabled {
+  color: var(--color-text-disabled);
+  box-shadow: none;
+}
+
+.ps-popup-chevrons {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  bottom: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  color: var(--color-accent-text);
+  pointer-events: none;
+  background: var(--color-accent);
+  border-radius: var(--radius-small);
+}
+
+.ps-popup[data-disabled="true"] .ps-popup-chevrons {
+  color: var(--color-text-disabled);
+  background: transparent;
+}
+
+@media (forced-colors: active) {
+  .ps-popup-select {
+    border: 1px solid ButtonText;
+  }
+
+  .ps-popup-chevrons {
+    color: ButtonText;
+    background: transparent;
+  }
+}
