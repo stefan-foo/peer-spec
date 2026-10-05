@@ -12,9 +12,10 @@
 //! release for Tauri 3.
 
 use peer_spec_core::preferences::PresentationPreferences;
+use peer_spec_core::renderer_protocol::FrameMessage;
 use peer_spec_core::{
     AddProjectResult, CatalogPresentation, CatalogSnapshot, CatalogSort, CatalogVisibility,
-    WorkbenchFailure,
+    DocumentEntry, DocumentSnapshot, WorkbenchFailure,
 };
 use specta::Type;
 use specta::Types;
@@ -40,6 +41,9 @@ fn types() -> Types {
         .register::<PresentationPreferences>()
         .register::<ChosenFolder>()
         .register::<ChangeFeedEvent>()
+        .register::<DocumentEntry>()
+        .register::<DocumentSnapshot>()
+        .register::<FrameMessage>()
 }
 
 /// The generated `bindings.ts`.
