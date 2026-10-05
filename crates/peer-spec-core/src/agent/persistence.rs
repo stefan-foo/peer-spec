@@ -70,12 +70,20 @@ pub(super) fn require_reservation(
 
 /// Reads the user-editable provider section before falling back to the legacy local database.
 pub(super) fn configuration(store: &Store) -> Result<Option<AgentConfiguration>, WorkbenchError> {
-    let path = store.directory.join(SETTINGS_FILE);
+    configuration_at(&store.directory, || Ok(&store.connection))
+}
+
+/// [`configuration`] for callers without the writer: the settings file is read first, and the
+/// legacy row through a connection borrowed only when the file is absent.
+pub(super) fn configuration_at<C: std::ops::Deref<Target = Connection>>(
+    directory: &std::path::Path,
+    connection: impl FnOnce() -> Result<C, WorkbenchError>,
+) -> Result<Option<AgentConfiguration>, WorkbenchError> {
+    let path = directory.join(SETTINGS_FILE);
     if path.try_exists()? {
         return parse_configuration(&std::fs::read_to_string(path)?).map(Some);
     }
-    store
-        .connection
+    connection()?
         .query_row(
             "SELECT configuration FROM agent_settings WHERE id=1",
             [],

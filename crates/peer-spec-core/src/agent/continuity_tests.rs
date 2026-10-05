@@ -71,7 +71,7 @@ fn configuration() -> AgentConfiguration {
     }
 }
 fn captured(app: &Workbench, run: &AgentRun) -> Capture {
-    let state = app.state().unwrap();
+    let state = app.writer().unwrap();
     capture::prepare(
         &state,
         &run.conversation_id,
@@ -82,7 +82,7 @@ fn captured(app: &Workbench, run: &AgentRun) -> Capture {
     .unwrap()
 }
 fn bind_context(app: &Workbench, run: &AgentRun) {
-    app.state()
+    app.writer()
         .unwrap()
         .store
         .connection
@@ -122,7 +122,7 @@ fn establish(
 ) -> Result<Value, WorkbenchError> {
     let mut transport = provider.spawn(capture);
     open_thread(
-        &app.state,
+        &app.core,
         run,
         &configuration(),
         capture,
@@ -142,11 +142,11 @@ fn persistent_thread_resumes_after_reopen_with_only_new_content_and_immutable_au
     let provider = Provider::new(&fixture.root, "ok");
     let first = establish(&app, &run, &capture, &provider).unwrap();
     assert!(
-        continuity::load(&app.state().unwrap().store.connection, &run).is_ok(),
+        continuity::load(&app.writer().unwrap().store.connection, &run).is_ok(),
         "validated setup without a user turn remains resumable"
     );
-    continuity::pending(&app.state().unwrap().store.connection, &run).unwrap();
-    continuity::acknowledged(&app.state().unwrap().store.connection, &run, &capture).unwrap();
+    continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
+    continuity::acknowledged(&app.writer().unwrap().store.connection, &run, &capture).unwrap();
     let before = std::fs::read(capture.directory.join("context.json")).unwrap();
     drop(app);
     let app = fixture.app();
@@ -186,8 +186,8 @@ fn persistent_context_resumes_after_run_working_files_are_cleared() {
     let capture = captured(&app, &run);
     let provider = Provider::new(&fixture.root, "ok");
     let first = establish(&app, &run, &capture, &provider).unwrap();
-    continuity::pending(&app.state().unwrap().store.connection, &run).unwrap();
-    continuity::acknowledged(&app.state().unwrap().store.connection, &run, &capture).unwrap();
+    continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
+    continuity::acknowledged(&app.writer().unwrap().store.connection, &run, &capture).unwrap();
     let result = app.clear_temporary_storage(&Cancellation::new()).unwrap();
     assert_eq!(result.removed_items, 1);
     assert!(!capture.directory.exists());
@@ -255,7 +255,7 @@ fn provider_name_replaces_only_the_initial_fallback_title() {
         .unwrap();
     assert_eq!(renamed.title, "Human title");
     {
-        let state = app.state().unwrap();
+        let state = app.writer().unwrap();
         assert!(
             crate::conversations::adopt_provider_title(
                 &state.store.connection,
@@ -281,8 +281,8 @@ fn rejected_resume_and_changed_thread_boundary_never_fall_back_to_start() {
         bind_context(&app, &run);
         let capture = captured(&app, &run);
         establish(&app, &run, &capture, &Provider::new(&fixture.root, "ok")).unwrap();
-        continuity::pending(&app.state().unwrap().store.connection, &run).unwrap();
-        continuity::acknowledged(&app.state().unwrap().store.connection, &run, &capture).unwrap();
+        continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
+        continuity::acknowledged(&app.writer().unwrap().store.connection, &run, &capture).unwrap();
         let next = next(&app, &run);
         let fresh = captured(&app, &next);
         let provider = Provider::new(&fixture.root, mode);
@@ -298,7 +298,7 @@ fn rejected_resume_and_changed_thread_boundary_never_fall_back_to_start() {
         let calls = std::fs::read_to_string(provider.log).unwrap();
         assert_eq!(calls.matches("thread/resume").count(), 1);
         assert!(!calls.contains("thread/start"));
-        let loaded = continuity::load(&app.state().unwrap().store.connection, &next);
+        let loaded = continuity::load(&app.writer().unwrap().store.connection, &next);
         if mode == "reject" {
             assert!(
                 loaded.is_ok(),
@@ -320,7 +320,7 @@ fn unverified_provider_ids_and_uncertain_starts_require_a_new_context() {
     let app = fixture.app();
     let run = app.agent_run(&fixture.run_id).unwrap();
     bind_context(&app, &run);
-    let state = app.state().unwrap();
+    let state = app.writer().unwrap();
     let db = &state.store.connection;
     db.execute(
         "UPDATE agent_contexts SET provider_thread_id='unverified'",

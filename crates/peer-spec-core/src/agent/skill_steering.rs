@@ -113,7 +113,7 @@ mod tests {
         };
         let run = app.agent_run(&fixture.run_id).unwrap();
         let capture = capture::prepare(
-            &app.state().unwrap(),
+            &app.writer().unwrap(),
             &run.conversation_id,
             run.captured_message_version,
             &run.run_id,

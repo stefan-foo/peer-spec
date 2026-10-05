@@ -168,6 +168,12 @@ pub(crate) fn observe_project(
             });
         }
     };
+    #[cfg(test)]
+    DURING_OBSERVATION.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().take() {
+            hook();
+        }
+    });
     let mut warnings = Vec::new();
     let mut roots = Vec::new();
     for relative_root in &project.roots {
@@ -284,6 +290,13 @@ pub(crate) fn observe_project(
         project_available: true,
         roots,
     })
+}
+
+// Runs once on the observing thread while a project walk is in progress (tests only).
+#[cfg(test)]
+thread_local! {
+    pub(crate) static DURING_OBSERVATION: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Publishes one still-current observation after the caller has reacquired the serialized writer.
@@ -422,9 +435,9 @@ mod tests {
             crate::storage::DataDirectory::acquire(&directory.join("data"), "test").unwrap(),
         )
         .unwrap();
+        let (canonical, identity) = files::canonical_directory(&project_path).unwrap();
         let id =
-            crate::projects::register_project(&store, project_path.to_str().unwrap(), "Project")
-                .unwrap();
+            crate::projects::register_project(&store, &canonical, &identity, "Project").unwrap();
         let expected = store.project_identity(&id).unwrap();
         let project = store.catalog().unwrap().projects.remove(0);
         let cancellation = Cancellation::new();

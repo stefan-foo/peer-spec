@@ -1,15 +1,31 @@
-//! Measures app-owned storage and removes disposable files without deleting durable domain records.
-//! SQLite admission fences and OS leases protect provider work across workbench instances.
-use crate::{Cancellation, Workbench, WorkbenchError, agent::AgentRun, storage::Store};
-use rusqlite::{OptionalExtension, TransactionBehavior};
+//! Measures app-owned storage and removes disposable files and unreferenced objects without
+//! deleting durable domain records (design §2.5, REQ-052).
+//!
+//! Measurement and deletion run without the writer and outside any transaction: record checks
+//! use the read pool, run folders are fenced by their OS run leases, temporary files by the
+//! temporary-files lease, and objects by the object store's sweep fence and grace period. Only
+//! the orphan captured-asset rows, the page reclamation and the log checkpoint are short writer
+//! sections.
+use crate::{Cancellation, CoreState, Workbench, WorkbenchError, agent::AgentRun};
+use rusqlite::{Connection, OptionalExtension};
+use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 const TEMPORARY_DIRECTORIES: [&str; 3] = ["agent-setup", "skill-discovery", "prompt-refinements"];
+/// An unreferenced object is removed only after this long, so evidence installed just before
+/// its record commits is never swept (design §2.5).
+pub(crate) const OBJECT_GRACE: Duration = Duration::from_secs(24 * 60 * 60);
+/// An object staging file older than this belongs to an interrupted install.
+const STAGE_GRACE: Duration = Duration::from_secs(60 * 60);
+/// Directory depth guard for measurement; there is no entry-count cap (REQ-052.3).
+const MAXIMUM_DEPTH: usize = 128;
 
-/// Finite storage groups; only run working files and provider temporary files are disposable.
+/// Finite storage groups; run working files, provider temporary files and unreferenced saved
+/// objects are disposable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StorageCategory {
     AgentRuns,
@@ -30,7 +46,7 @@ pub struct StorageUsageRow {
     pub retained_items: u64,
 }
 
-/// A bounded point-in-time inventory; new activity may reduce eligibility before cleanup begins.
+/// A point-in-time inventory; new activity may reduce eligibility before cleanup begins.
 #[derive(Clone, Debug)]
 pub struct StorageUsage {
     pub rows: Vec<StorageUsageRow>,
@@ -85,58 +101,185 @@ impl TemporaryFilesLease {
     }
 }
 
+/// The objects retained records reference, computed from committed rows at one moment.
+///
+/// Sources (each a text column scanned for 64-hex-digit digests): discussion anchors and
+/// reattachments, proposals, proposal conflicts and source-operation journals; agent admissions
+/// and captures of runs that are active, queued or reserved; and inputs of editing jobs that
+/// are not finally settled. Captured-asset rows are not references: no record refers to them.
+/// The sweep is skipped entirely while a source operation or a capture preparation is active.
+struct ObjectSweep {
+    referenced: HashSet<String>,
+    allowed: bool,
+    object_cutoff: SystemTime,
+    stage_cutoff: SystemTime,
+}
+
+impl ObjectSweep {
+    fn plan(connection: &Connection, grace: Duration) -> Result<Self, WorkbenchError> {
+        let now = SystemTime::now();
+        let allowed = !operation_active(connection)?;
+        Ok(Self {
+            referenced: if allowed {
+                referenced_objects(connection)?
+            } else {
+                HashSet::new()
+            },
+            allowed,
+            object_cutoff: now.checked_sub(grace).unwrap_or(SystemTime::UNIX_EPOCH),
+            stage_cutoff: now
+                .checked_sub(STAGE_GRACE)
+                .unwrap_or(SystemTime::UNIX_EPOCH),
+        })
+    }
+
+    fn removable_object(&self, digest: &str, modified: SystemTime) -> bool {
+        self.allowed && modified < self.object_cutoff && !self.referenced.contains(digest)
+    }
+
+    fn removable_stage(&self, modified: SystemTime) -> bool {
+        self.allowed && modified < self.stage_cutoff
+    }
+}
+
+/// A source operation owns a reservation, or a run is still preparing its capture.
+fn operation_active(connection: &Connection) -> Result<bool, WorkbenchError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM source_reservations)
+            OR EXISTS(SELECT 1 FROM agent_reservations r JOIN agent_runs a ON a.id=r.run_id
+                WHERE json_extract(a.snapshot,'$.capture')='Pending'
+                   OR json_extract(a.snapshot,'$.status')='Preparing')",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+/// Every text column that can name an object, as described on [`ObjectSweep`].
+const REFERENCE_QUERIES: [&str; 6] = [
+    "SELECT source_revision || ' ' || original_evidence FROM discussion_anchors",
+    "SELECT source_revision || ' ' || evidence FROM discussion_reattachments",
+    "SELECT evidence FROM proposals",
+    "SELECT inventory FROM proposal_conflicts",
+    "SELECT journal FROM source_operations",
+    "SELECT input FROM editing_jobs
+        WHERE state NOT IN ('Applied','AlreadySatisfied','NoChanges','Skipped')",
+];
+/// Admissions and captures of runs whose provider work is active, queued or still reserved.
+const RUN_REFERENCE_QUERY: &str = "
+    SELECT COALESCE(m.input,'') || ' ' || COALESCE(c.manifest,'')
+    FROM agent_runs a
+    LEFT JOIN agent_admissions m ON m.run_id=a.id
+    LEFT JOIN agent_captures c ON c.run_id=a.id
+    WHERE json_extract(a.snapshot,'$.status')
+            IN ('Preparing','Running','WaitingForAnswers','Applying','Queued')
+       OR EXISTS(SELECT 1 FROM agent_reservations r WHERE r.run_id=a.id)";
+
+fn referenced_objects(connection: &Connection) -> Result<HashSet<String>, WorkbenchError> {
+    let mut referenced = HashSet::new();
+    for sql in REFERENCE_QUERIES.iter().chain([&RUN_REFERENCE_QUERY]) {
+        let mut query = connection.prepare(sql)?;
+        let mut rows = query.query([])?;
+        while let Some(row) = rows.next()? {
+            if let Some(text) = row.get::<_, Option<String>>(0)? {
+                collect_digests(&text, &mut referenced);
+            }
+        }
+    }
+    Ok(referenced)
+}
+
+/// Adds every maximal run of exactly 64 hexadecimal digits. Over-matching only retains more.
+fn collect_digests(text: &str, into: &mut HashSet<String>) {
+    let bytes = text.as_bytes();
+    let mut start = None;
+    for index in 0..=bytes.len() {
+        let hex = bytes.get(index).is_some_and(u8::is_ascii_hexdigit);
+        match (hex, start) {
+            (true, None) => start = Some(index),
+            (false, Some(begin)) => {
+                if index - begin == 64 {
+                    into.insert(text[begin..index].to_owned());
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Workbench {
     pub(crate) fn temporary_files_lease(&self) -> Result<TemporaryFilesLease, WorkbenchError> {
-        TemporaryFilesLease::acquire(&self.state()?.store.directory, false)?.ok_or_else(|| {
+        TemporaryFilesLease::acquire(self.core.directory(), false)?.ok_or_else(|| {
             WorkbenchError::Conflict(
                 "Temporary storage is being cleared. Try again afterward.".into(),
             )
         })
     }
 
-    /// Measures only the selected data directory, without following links or scanning project source.
+    /// Measures only the selected data directory, without following links or scanning project
+    /// source. Unreferenced objects older than the grace period are reported as reclaimable.
+    /// Holds no lock while walking.
     pub fn storage_usage(
         &self,
         cancellation: &Cancellation,
     ) -> Result<StorageUsage, WorkbenchError> {
-        let state = self.state()?;
-        let temporary = TemporaryFilesLease::acquire(&state.store.directory, true)?;
-        inventory(&state.store, temporary.is_some(), cancellation).map(|(usage, _)| usage)
+        let temporary = TemporaryFilesLease::acquire(self.core.directory(), true)?;
+        let sweep = ObjectSweep::plan(&*self.core.reads()?, OBJECT_GRACE)?;
+        inventory(&self.core, temporary.is_some(), &sweep, cancellation).map(|(usage, _)| usage)
     }
 
-    /// Removes terminal/orphan run directories and idle provider scratch. Active leases and records
-    /// remain protected. No discussion, run record, proposal, object, setting or worktree is deleted.
-    /// Missing files are legitimate after cleanup. A partial IO failure is reported; retry is safe.
+    /// Removes terminal/orphan run directories, idle provider scratch and objects that no
+    /// retained record references (older than 24 hours), then reclaims free database pages and
+    /// truncates the write-ahead log. Active leases, records and referenced objects remain
+    /// protected. No discussion, run record, proposal, setting or worktree is deleted. Missing
+    /// files are legitimate after cleanup. A partial IO failure is reported; retry is safe.
     pub fn clear_temporary_storage(
         &self,
         cancellation: &Cancellation,
     ) -> Result<StorageCleanupResult, WorkbenchError> {
-        let state = self.state()?;
-        let temporary = TemporaryFilesLease::acquire(&state.store.directory, true)?;
-        let transaction = rusqlite::Transaction::new_unchecked(
-            &state.store.connection,
-            TransactionBehavior::Immediate,
-        )?;
-        let (_, candidates) = inventory(&state.store, temporary.is_some(), cancellation)?;
+        self.clear_storage(cancellation, OBJECT_GRACE)
+    }
+
+    /// [`Self::clear_temporary_storage`] with an explicit object grace period (tests use zero).
+    pub(crate) fn clear_storage(
+        &self,
+        cancellation: &Cancellation,
+        grace: Duration,
+    ) -> Result<StorageCleanupResult, WorkbenchError> {
+        let core = &self.core;
+        let temporary = TemporaryFilesLease::acquire(core.directory(), true)?;
+        let sweep = ObjectSweep::plan(&*core.reads()?, grace)?;
+        let (_, candidates) = inventory(core, temporary.is_some(), &sweep, cancellation)?;
+        if sweep.allowed {
+            // No record refers to a captured asset; its object is swept with other orphans.
+            core.writer()?
+                .store
+                .connection
+                .execute("DELETE FROM captured_assets", [])?;
+        }
         let mut removed_bytes = 0;
         let mut removed_items = 0;
         for candidate in candidates {
             cancellation.check()?;
-            // Recheck each run under its lease. The writer transaction prevents new admissions
-            // and publications; retaining only this run's lease bounds open descriptors.
-            let removed = candidate.remove_if_idle(&state.store).map_err(|error| {
-                WorkbenchError::Storage(format!(
-                    "Cleanup stopped after removing {removed_items} items ({removed_bytes} bytes): {error}. Refresh storage and retry; saved history is retained."
-                ))
-            })?;
-            if !removed {
-                continue;
+            let removed = candidate
+                .remove(core, &sweep)
+                .map_err(|error| {
+                    WorkbenchError::Storage(format!(
+                        "Cleanup stopped after removing {removed_items} items ({removed_bytes} bytes): {error}. Refresh storage and retry; saved history is retained."
+                    ))
+                })?;
+            if let Some(bytes) = removed {
+                removed_bytes += bytes;
+                removed_items += 1;
             }
-            removed_bytes += candidate.bytes;
-            removed_items += 1;
         }
-        transaction.commit()?;
-        let (usage, _) = inventory(&state.store, temporary.is_some(), cancellation)?;
+        {
+            let state = core.writer()?;
+            state.store.reclaim_free_pages()?;
+            state.store.checkpoint_wal()?;
+        }
+        let sweep = ObjectSweep::plan(&*core.reads()?, grace)?;
+        let (usage, _) = inventory(core, temporary.is_some(), &sweep, cancellation)?;
         Ok(StorageCleanupResult {
             removed_bytes,
             removed_items,
@@ -145,33 +288,56 @@ impl Workbench {
     }
 }
 
-/// A point-in-time cleanup candidate; run eligibility is rechecked under its lease before removal.
-struct Candidate {
-    path: PathBuf,
-    bytes: u64,
-    run_id: Option<String>,
+/// A point-in-time cleanup candidate; eligibility is rechecked immediately before removal.
+enum Candidate {
+    /// A run folder or temporary directory. A run is rechecked under its lease.
+    Directory {
+        path: PathBuf,
+        bytes: u64,
+        run_id: Option<String>,
+    },
+    Object {
+        digest: String,
+    },
+    Stage {
+        path: PathBuf,
+    },
 }
 
 impl Candidate {
-    /// Requires the storage writer transaction; temporary-file candidates also require its lease.
-    /// A run that acquired a live owner after inventory is skipped; its lease spans removal.
-    fn remove_if_idle(&self, store: &Store) -> Result<bool, WorkbenchError> {
-        let _run_lease = if let Some(id) = &self.run_id {
-            let Some(lease) = removable_run_lease(store, id)? else {
-                return Ok(false);
-            };
-            Some(lease)
-        } else {
-            None
-        };
-        remove_directory(&self.path)?;
-        Ok(true)
+    /// Removes the candidate if it is still eligible and returns the removed length. A run that
+    /// acquired a live owner after inventory is skipped; its lease spans removal. Temporary
+    /// directories require the caller's temporary-files lease.
+    fn remove(&self, core: &CoreState, sweep: &ObjectSweep) -> Result<Option<u64>, WorkbenchError> {
+        match self {
+            Self::Directory {
+                path,
+                bytes,
+                run_id,
+            } => {
+                let _run_lease = if let Some(id) = run_id {
+                    let Some(lease) = removable_run_lease(core, id)? else {
+                        return Ok(None);
+                    };
+                    Some(lease)
+                } else {
+                    None
+                };
+                remove_directory(path)?;
+                Ok(Some(*bytes))
+            }
+            Self::Object { digest } => core
+                .objects()
+                .remove_unreferenced(digest, sweep.object_cutoff),
+            Self::Stage { path } => core.objects().remove_stale_stage(path, sweep.stage_cutoff),
+        }
     }
 }
 
 fn inventory(
-    store: &Store,
+    core: &CoreState,
     temporary_available: bool,
+    sweep: &ObjectSweep,
     cancellation: &Cancellation,
 ) -> Result<(StorageUsage, Vec<Candidate>), WorkbenchError> {
     let mut rows: Vec<_> = [
@@ -192,8 +358,7 @@ fn inventory(
     })
     .collect();
     let mut candidates = Vec::new();
-    let mut remaining_entries = 250_000;
-    for entry in std::fs::read_dir(&store.directory)? {
+    for entry in std::fs::read_dir(core.directory())? {
         cancellation.check()?;
         let entry = entry?;
         let path = entry.path();
@@ -214,21 +379,21 @@ fn inventory(
                 cancellation.check()?;
                 let run_entry = run_entry?;
                 let run_path = run_entry.path();
-                let bytes = measure(&run_path, 0, &mut remaining_entries, cancellation)?;
+                let bytes = measure(&run_path, 0, cancellation)?;
                 row.bytes += bytes;
                 let id = run_entry.file_name();
                 let lease = match id.to_str() {
                     Some(id)
                         if uuid::Uuid::parse_str(id).is_ok() && run_entry.file_type()?.is_dir() =>
                     {
-                        removable_run_lease(store, id)?
+                        removable_run_lease(core, id)?
                     }
                     _ => None,
                 };
                 if lease.is_some() {
                     row.reclaimable_bytes += bytes;
                     row.removable_items += 1;
-                    candidates.push(Candidate {
+                    candidates.push(Candidate::Directory {
                         path: run_path,
                         bytes,
                         run_id: id.to_str().map(str::to_owned),
@@ -237,14 +402,53 @@ fn inventory(
                     row.retained_items += 1;
                 }
             }
+        } else if index == 2 {
+            require_directory(&path)?;
+            core.objects().visit(cancellation, |object| {
+                match object {
+                    crate::storage::ObjectEntry::Object {
+                        digest,
+                        bytes,
+                        modified,
+                    } => {
+                        row.bytes += bytes;
+                        if sweep.removable_object(&digest, modified) {
+                            row.reclaimable_bytes += bytes;
+                            row.removable_items += 1;
+                            candidates.push(Candidate::Object { digest });
+                        } else {
+                            row.retained_items += 1;
+                        }
+                    }
+                    crate::storage::ObjectEntry::Stage {
+                        path,
+                        bytes,
+                        modified,
+                    } => {
+                        row.bytes += bytes;
+                        if sweep.removable_stage(modified) {
+                            row.reclaimable_bytes += bytes;
+                            row.removable_items += 1;
+                            candidates.push(Candidate::Stage { path });
+                        } else {
+                            row.retained_items += 1;
+                        }
+                    }
+                    crate::storage::ObjectEntry::Other { bytes } => {
+                        row.bytes += bytes;
+                        row.retained_items += 1;
+                    }
+                }
+                Ok(())
+            })?;
         } else {
-            let bytes = measure(&path, 0, &mut remaining_entries, cancellation)?;
+            let bytes = measure(&path, 0, cancellation)?;
             row.bytes += bytes;
             if index == 1 && temporary_available {
                 require_directory(&path)?;
                 row.reclaimable_bytes += bytes;
                 row.removable_items += 1;
-                candidates.push(Candidate {
+                candidates.push(Candidate::Directory {
                     path,
                     bytes,
                     run_id: None,
@@ -265,36 +469,40 @@ fn inventory(
     ))
 }
 
+/// Checks the run's records through the read pool, then takes its OS lease. A run admitted
+/// meanwhile holds its own lease or reservation, so it is never removed.
 fn removable_run_lease(
-    store: &Store,
+    core: &CoreState,
     id: &str,
 ) -> Result<Option<crate::agent::RunLease>, WorkbenchError> {
-    let snapshot: Option<String> = store
-        .connection
-        .query_row("SELECT snapshot FROM agent_runs WHERE id=?1", [id], |row| {
-            row.get(0)
-        })
-        .optional()?;
-    if let Some(snapshot) = snapshot {
-        let run: AgentRun = serde_json::from_str(&snapshot)?;
-        if run.run_id != id {
-            return Err(WorkbenchError::RecoveryRequired(
-                "Run storage identity differs from its record.".into(),
-            ));
+    {
+        let reads = core.reads()?;
+        let snapshot: Option<String> = reads
+            .query_row("SELECT snapshot FROM agent_runs WHERE id=?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        if let Some(snapshot) = snapshot {
+            let run: AgentRun = serde_json::from_str(&snapshot)?;
+            if run.run_id != id {
+                return Err(WorkbenchError::RecoveryRequired(
+                    "Run storage identity differs from its record.".into(),
+                ));
+            }
+            if run.status.is_active() {
+                return Ok(None);
+            }
         }
-        if run.status.is_active() {
+        let reserved: bool = reads.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE run_id=?1)",
+            [id],
+            |row| row.get(0),
+        )?;
+        if reserved {
             return Ok(None);
         }
     }
-    let reserved: bool = store.connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE run_id=?1)",
-        [id],
-        |row| row.get(0),
-    )?;
-    if reserved {
-        return Ok(None);
-    }
-    crate::agent::RunLease::acquire(&store.directory, id)
+    crate::agent::RunLease::acquire(core.directory(), id)
 }
 
 fn require_directory(path: &Path) -> Result<(), WorkbenchError> {
@@ -317,12 +525,8 @@ fn remove_directory(path: &Path) -> Result<(), WorkbenchError> {
     Ok(())
 }
 
-fn measure(
-    path: &Path,
-    depth: usize,
-    remaining: &mut usize,
-    cancellation: &Cancellation,
-) -> Result<u64, WorkbenchError> {
+/// Streams a directory tree's file lengths without following links. Only depth is bounded.
+fn measure(path: &Path, depth: usize, cancellation: &Cancellation) -> Result<u64, WorkbenchError> {
     let file = match OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
@@ -337,22 +541,20 @@ fn measure(
         }
         Err(error) => return Err(error.into()),
     };
-    measure_opened(&file, depth, remaining, cancellation)
+    measure_opened(&file, depth, cancellation)
 }
 
 fn measure_opened(
     file: &File,
     depth: usize,
-    remaining: &mut usize,
     cancellation: &Cancellation,
 ) -> Result<u64, WorkbenchError> {
     cancellation.check()?;
-    if depth > 128 || *remaining == 0 {
+    if depth > MAXIMUM_DEPTH {
         return Err(WorkbenchError::Limit(
-            "Storage inventory exceeds 250,000 entries or 128 directory levels.".into(),
+            "Storage inventory exceeds 128 directory levels.".into(),
         ));
     }
-    *remaining -= 1;
     let metadata = file.metadata()?;
     if metadata.is_file() {
         return Ok(metadata.len());
@@ -372,7 +574,7 @@ fn measure_opened(
             }
             Err(error) => return Err(error.into()),
         };
-        let size = measure_opened(&child, depth + 1, remaining, cancellation)?;
+        let size = measure_opened(&child, depth + 1, cancellation)?;
         bytes = bytes
             .checked_add(size)
             .ok_or_else(|| WorkbenchError::Limit("Storage size overflow.".into()))?;

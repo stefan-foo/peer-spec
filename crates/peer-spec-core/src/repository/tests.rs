@@ -253,7 +253,7 @@ fn deletion_removes_only_linked_files_and_retains_branch_and_catalog_identity() 
         preview.head.unwrap()
     );
     assert_eq!(f.snapshot().worktrees.len(), 1);
-    let state = f.app().state().unwrap();
+    let state = f.app().writer().unwrap();
     let retained = state.store.retained_catalog().unwrap();
     let closed = retained
         .projects
@@ -406,7 +406,7 @@ fn deletion_refuses_pending_creation_in_an_affected_project() {
         .unwrap();
     let preview = f.deletion_preview(&path).unwrap();
     {
-        let state = f.app().state().unwrap();
+        let state = f.app().writer().unwrap();
         state.store.connection.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents) VALUES('pending-delete',?1,'target','stage','prepared','[]')", [&added.project_id]).unwrap();
     }
     assert!(matches!(
@@ -933,7 +933,7 @@ fn repository_pending_creation_blocks_checkout_and_cancelled_commands_do_not_cre
     let f = Fixture::new();
     let before = f.snapshot();
     {
-        let state = f.app().state().unwrap();
+        let state = f.app().writer().unwrap();
         state.store.connection.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents) VALUES('pending',?1,'target','stage','prepared','[]')", [&f.project_id]).unwrap();
     }
     assert!(matches!(
@@ -976,4 +976,100 @@ fn repository_pending_creation_blocks_checkout_and_cancelled_commands_do_not_cre
             .is_err()
     );
     assert!(!path.exists());
+}
+
+#[test]
+fn checkout_reservation_refuses_agent_admission_and_is_released_after_git_fails() {
+    let f = Fixture::new();
+    let spec = f.app().list_catalog().unwrap().projects[0]
+        .specifications
+        .iter()
+        .find(|s| s.relative_path == ".specs/shared")
+        .unwrap()
+        .clone();
+    let draft = f
+        .app()
+        .start_chat_draft(&spec.id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let draft = f
+        .app()
+        .save_draft(&draft.id, draft.revision, "Question", "Explain the policy")
+        .unwrap();
+    let receipt = f
+        .app()
+        .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let trigger = f
+        .app()
+        .latest_human_message(&receipt.conversation_id)
+        .unwrap()
+        .unwrap();
+    let version = f
+        .app()
+        .read_conversation(&receipt.conversation_id)
+        .unwrap()
+        .message_version;
+    // Local changes make Git refuse the switch after admission reserved the checkout.
+    std::fs::write(
+        f.repo.join(".specs/shared/README.md"),
+        "Unsaved external work\n",
+    )
+    .unwrap();
+    let before = f.snapshot();
+    let generation = f.generation();
+    let (reserved, reservation_seen) = std::sync::mpsc::channel();
+    let (resume, resumed) = std::sync::mpsc::channel::<()>();
+    let fixture = &f;
+    std::thread::scope(|scope| {
+        let switch = scope.spawn(move || {
+            DURING_CHECKOUT.with(|hook| {
+                *hook.borrow_mut() = Some(Box::new(move || {
+                    reserved.send(()).unwrap();
+                    resumed.recv().unwrap();
+                }))
+            });
+            fixture.app().switch_repository_branch(
+                &fixture.project_id,
+                generation,
+                &before.revision,
+                "refs/heads/feature/review",
+                None,
+                &Cancellation::new(),
+            )
+        });
+        reservation_seen
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("the switch reserves its checkout without holding the writer");
+        let refused = fixture.app().begin_agent_action(
+            &receipt.conversation_id,
+            &uuid::Uuid::new_v4().to_string(),
+            version,
+            &trigger.id,
+            crate::agent::AgentActionIntent::Answer,
+            None,
+        );
+        assert!(
+            matches!(&refused, Err(WorkbenchError::Conflict(message)) if message.contains("Git checkout")),
+            "{refused:?}"
+        );
+        // A second checkout command on the same root is refused while the first runs.
+        assert!(matches!(
+            fixture
+                .app()
+                .writer()
+                .unwrap()
+                .reserve_checkout(&fixture.repo),
+            Err(WorkbenchError::Conflict(_))
+        ));
+        resume.send(()).unwrap();
+        assert!(switch.join().unwrap().is_err());
+    });
+    assert_eq!(f.snapshot().branch.as_deref(), Some("main"));
+    // The failed switch released its reservation.
+    f.app()
+        .writer()
+        .unwrap()
+        .reserve_checkout(&f.repo)
+        .unwrap()
+        .release(&mut f.app().writer().unwrap());
 }

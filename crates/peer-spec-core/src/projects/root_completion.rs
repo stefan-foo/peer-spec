@@ -32,13 +32,8 @@ impl Workbench {
                 ));
             }
         }
-        let (observed, expected) = {
-            let state = self.state()?;
-            (
-                project(&state, project_id)?,
-                state.store.project_identity(project_id)?,
-            )
-        };
+        let observed = project(&self.core.catalog(), project_id)?;
+        let expected = crate::storage::project_identity(&*self.core.reads()?, project_id)?;
         let root = files::open_root(Path::new(&observed.path), Some(&expected))?;
         let directory = files::open_relative(&root, Path::new(parent), true)?;
         let mut matches = Vec::new();
@@ -59,8 +54,7 @@ impl Workbench {
         }
         cancellation.check()?;
         files::open_root(Path::new(&observed.path), Some(&expected))?;
-        let state = self.state()?;
-        let current = project(&state, project_id)?;
+        let current = project(&self.core.catalog(), project_id)?;
         if current.catalog_generation != observed.catalog_generation
             || current.path != observed.path
         {

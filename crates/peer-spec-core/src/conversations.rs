@@ -173,7 +173,7 @@ impl Workbench {
         draft_id: &str,
     ) -> Result<Draft, WorkbenchError> {
         valid_id(draft_id)?;
-        let mut state = self.state()?;
+        let mut state = self.writer()?;
         state.store.spec_identity(specification_id)?;
         deletion::require_draft_identity(&state.store.connection, draft_id)?;
         if let Some(existing) = load_draft(&state.store.connection, draft_id)? {
@@ -226,7 +226,7 @@ impl Workbench {
         draft_id: &str,
     ) -> Result<Draft, WorkbenchError> {
         valid_id(draft_id)?;
-        let mut state = self.state()?;
+        let mut state = self.writer()?;
         let transaction = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
@@ -286,7 +286,7 @@ impl Workbench {
 
     /// Reads the latest live or durable input without changing it or creating a thread.
     pub fn read_draft(&self, draft_id: &str) -> Result<Draft, WorkbenchError> {
-        let mut state = self.state()?;
+        let mut state = self.writer()?;
         deletion::require_draft_identity(&state.store.connection, draft_id)?;
         if let Some(draft) = state.transient_drafts.get(draft_id).cloned() {
             let durable = load_draft(&state.store.connection, draft_id)?;
@@ -315,7 +315,7 @@ impl Workbench {
         specification_id: &str,
         after_id: &str,
     ) -> Result<Vec<Draft>, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         state.store.spec_identity(specification_id)?;
         if !after_id.is_empty()
             && !state.store.connection.query_row(
@@ -358,11 +358,30 @@ impl Workbench {
         body: &str,
     ) -> Result<Draft, WorkbenchError> {
         valid_text(title, body, false)?;
-        let mut state = self.state()?;
+        // A first nonblank inline save retains its captured source object before the writer.
+        let pending_source = if body.trim().is_empty() {
+            None
+        } else {
+            self.writer()?
+                .transient_drafts
+                .get(draft_id)
+                .filter(|transient| transient.draft.conversation_id.is_none())
+                .and_then(|transient| transient.inline.clone())
+        };
+        let installed = match &pending_source {
+            Some(inline) => {
+                let revision = inline.anchor.original_revision();
+                self.core.objects().install(revision, &inline.source)?;
+                Some(revision)
+            }
+            None => None,
+        };
+        let mut state = self.writer()?;
         if let Some(transient) = state.transient_drafts.get(draft_id).cloned() {
             return drafts::save_transient_draft(
                 &mut state,
                 transient,
+                installed,
                 expected_revision,
                 title,
                 body,
@@ -444,7 +463,7 @@ impl Workbench {
         submission_id: &str,
     ) -> Result<Submission, WorkbenchError> {
         valid_id(submission_id)?;
-        let state = self.state()?;
+        let state = self.writer()?;
         let transaction = state.store.connection.unchecked_transaction()?;
         let existing = transaction
             .query_row(
@@ -551,7 +570,7 @@ impl Workbench {
         specification_id: &str,
         after: i64,
     ) -> Result<Vec<Conversation>, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         state.store.spec_identity(specification_id)?;
         let mut query = state.store.connection.prepare(
             "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
@@ -570,7 +589,7 @@ impl Workbench {
         scope: DiscussionScope,
         after: i64,
     ) -> Result<Vec<Conversation>, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         state.store.spec_identity(specification_id)?;
         let mut query = state.store.connection.prepare(
             "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
@@ -590,7 +609,7 @@ impl Workbench {
         conversation_id: &str,
         observed_message_version: i64,
     ) -> Result<Conversation, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         let transaction = state.store.connection.unchecked_transaction()?;
         let conversation = required_conversation(&transaction, conversation_id)?;
         if observed_message_version < 0 || observed_message_version > conversation.message_version {
@@ -605,7 +624,7 @@ impl Workbench {
     }
 
     pub fn read_conversation(&self, conversation_id: &str) -> Result<Conversation, WorkbenchError> {
-        required_conversation(&self.state()?.store.connection, conversation_id)
+        required_conversation(&self.writer()?.store.connection, conversation_id)
     }
 
     /// Pages current message versions by original submission order, never wall-clock time.
@@ -614,7 +633,7 @@ impl Workbench {
         conversation_id: &str,
         after: i64,
     ) -> Result<Vec<Message>, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         required_conversation(&state.store.connection, conversation_id)?;
         let mut query = state.store.connection.prepare(
             "SELECT m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at
@@ -632,7 +651,7 @@ impl Workbench {
         &self,
         conversation_id: &str,
     ) -> Result<Option<Message>, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         required_conversation(&state.store.connection, conversation_id)?;
         Ok(state
             .store
@@ -656,7 +675,7 @@ impl Workbench {
         body: &str,
     ) -> Result<Message, WorkbenchError> {
         valid_text("Correction", body, true)?;
-        let state = self.state()?;
+        let state = self.writer()?;
         let transaction = state.store.connection.unchecked_transaction()?;
         let (conversation_id, version, actor): (String, i64, String) = transaction
             .query_row(
@@ -720,7 +739,7 @@ impl Workbench {
         message_id: &str,
         after_version: i64,
     ) -> Result<Vec<Message>, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         let exists: bool = state.store.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM messages WHERE id=?1)",
             [message_id],
@@ -750,7 +769,7 @@ impl Workbench {
         resolution_version: i64,
         resolved: bool,
     ) -> Result<Conversation, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         let transaction = state.store.connection.unchecked_transaction()?;
         let conversation = required_conversation(&transaction, conversation_id)?;
         if conversation.message_version != message_version
@@ -775,7 +794,7 @@ impl Workbench {
         scope: DiscussionScope,
         targets: &[ResolutionTarget],
     ) -> Result<Vec<Conversation>, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         state.store.spec_identity(specification_id)?;
         let transaction = state.store.connection.unchecked_transaction()?;
         let mut identities = std::collections::HashSet::new();
@@ -818,7 +837,7 @@ impl Workbench {
         title: &str,
     ) -> Result<Conversation, WorkbenchError> {
         valid_title(title)?;
-        let state = self.state()?;
+        let state = self.writer()?;
         let transaction = state.store.connection.unchecked_transaction()?;
         let conversation = required_conversation(&transaction, conversation_id)?;
         if conversation.title != expected_title {

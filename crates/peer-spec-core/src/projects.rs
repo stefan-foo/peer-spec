@@ -1,9 +1,10 @@
 //! Project lifecycle and discovery commands own opened state and stale-observation rejection.
-//! Catalog inspection uses files; all publication and retained settings use the serialized store.
+//! Catalog inspection uses files without any lock; publication and retained settings commit in
+//! short writer sections that revalidate generations and identities (prepare → commit).
 mod root_completion;
 use crate::{
     AddProjectResult, Cancellation, CatalogSnapshot, Workbench, WorkbenchError, catalog, creation,
-    files, project, reload, storage::Store,
+    files, project, storage, storage::Store,
 };
 use rusqlite::{OptionalExtension, params};
 use std::path::Path;
@@ -16,7 +17,7 @@ impl Workbench {
         cancellation: &Cancellation,
     ) -> Result<CatalogSnapshot, WorkbenchError> {
         // Metadata walking stays outside the serialized writer, just like project discovery.
-        let specifications = self.state()?.catalog.standalone_specs.clone();
+        let specifications = self.core.catalog().standalone_specs.clone();
         let mut observations = Vec::with_capacity(specifications.len());
         for specification in specifications {
             cancellation.check()?;
@@ -31,12 +32,12 @@ impl Workbench {
             };
             observations.push((specification, observed));
         }
-        let mut state = self.state()?;
+        let mut state = self.writer()?;
+        let current = state.catalog();
         let transaction = state.store.connection.unchecked_transaction()?;
         for (specification, observed) in observations {
             cancellation.check()?;
-            if !state
-                .catalog
+            if !current
                 .standalone_specs
                 .iter()
                 .any(|current| current.id == specification.id && current.path == specification.path)
@@ -75,8 +76,8 @@ impl Workbench {
         }
         cancellation.check()?;
         transaction.commit()?;
-        reload(&mut state)?;
-        Ok(state.catalog.clone())
+        state.publish_catalog()?;
+        Ok((*state.catalog()).clone())
     }
 
     pub fn add_project(&self, path: &str, label: &str) -> Result<AddProjectResult, WorkbenchError> {
@@ -91,10 +92,13 @@ impl Workbench {
         cancellation: &Cancellation,
     ) -> Result<AddProjectResult, WorkbenchError> {
         cancellation.check()?;
+        let (path, identity) = files::canonical_directory(Path::new(path))?;
         let id = {
-            let mut state = self.state()?;
-            let id = register_project(&state.store, path, label)?;
-            reload(&mut state)?;
+            let mut state = self.writer()?;
+            let transaction = state.store.connection.unchecked_transaction()?;
+            let id = register_project(&state.store, &path, &identity, label)?;
+            transaction.commit()?;
+            state.publish_catalog()?;
             id
         };
         let catalog = self.refresh_project_with_cancellation(&id, cancellation)?;
@@ -106,34 +110,31 @@ impl Workbench {
     pub fn refresh_project(&self, project_id: &str) -> Result<CatalogSnapshot, WorkbenchError> {
         self.refresh_project_with_cancellation(project_id, &Cancellation::new())
     }
-    /// Observes outside the SQLite mutex and publishes only the same uncancelled project configuration.
+    /// Observes without any lock and publishes only the same uncancelled project configuration.
+    /// A scan that overlaps a running Git checkout is refused; the checkout refreshes afterwards.
     pub fn refresh_project_with_cancellation(
         &self,
         project_id: &str,
         cancellation: &Cancellation,
     ) -> Result<CatalogSnapshot, WorkbenchError> {
         cancellation.check()?;
-        let (observed_project, expected) = {
-            let state = self.state()?;
-            (
-                project(&state, project_id)?,
-                state.store.project_identity(project_id)?,
-            )
-        };
+        let observed_project = project(&self.core.catalog(), project_id)?;
+        let expected = storage::project_identity(&*self.core.reads()?, project_id)?;
         let mut scan = catalog::observe_project(&observed_project, &expected, cancellation)?;
         cancellation.check()?;
-        let mut state = self.state()?;
+        let mut state = self.writer()?;
+        state
+            .checkouts
+            .require_unreserved(Path::new(&observed_project.path))?;
         catalog::publish_project_scan(&state.store, &observed_project, &mut scan, cancellation)?;
-        let warnings = scan.warnings().to_vec();
-        reload(&mut state)?;
-        let row = state
-            .catalog
-            .projects
-            .iter_mut()
-            .find(|p| p.id == project_id)
-            .ok_or_else(|| WorkbenchError::Unavailable("The project was removed.".into()))?;
-        row.warnings = warnings;
-        Ok(state.catalog.clone())
+        state.publish_catalog_with_warnings(project_id, scan.warnings().to_vec())?;
+        let catalog = state.catalog();
+        if !catalog.projects.iter().any(|p| p.id == project_id) {
+            return Err(WorkbenchError::Unavailable(
+                "The project was removed.".into(),
+            ));
+        }
+        Ok((*catalog).clone())
     }
     pub fn set_project_roots(
         &self,
@@ -143,6 +144,7 @@ impl Workbench {
         self.set_project_roots_with_cancellation(project_id, roots, &Cancellation::new())
     }
     /// Saves validated roots before discovery; cancellation can stop only the later observation.
+    /// Root folders are inspected without the writer; the save revalidates the project generation.
     pub fn set_project_roots_with_cancellation(
         &self,
         project_id: &str,
@@ -151,37 +153,38 @@ impl Workbench {
     ) -> Result<CatalogSnapshot, WorkbenchError> {
         cancellation.check()?;
         let roots = catalog::validate_roots(&roots)?;
-        {
-            let mut state = self.state()?;
-            let project = project(&state, project_id)?;
-            let identity = state.store.project_identity(project_id)?;
-            let root = files::open_root(Path::new(&project.path), Some(&identity))?;
-            let mut existing_identities = Vec::new();
-            for relative in &roots {
-                cancellation.check()?;
-                // Existing roots must be reachable without following a link. Missing roots stay uncreated.
-                let mut current = root.try_clone()?;
-                for component in Path::new(relative).components() {
-                    let name = component.as_os_str().to_str().ok_or_else(|| {
-                        WorkbenchError::InvalidEncoding("Invalid folder name.".into())
-                    })?;
-                    match files::open_child(&current, name, true) {
-                        Ok(child) => current = child,
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
-                        Err(error) => return Err(error.into()),
-                    }
-                }
-                if let Ok(directory) = files::open_relative(&root, Path::new(relative), true) {
-                    let identity = files::identity(&directory)?;
-                    if existing_identities.contains(&identity) {
-                        return Err(WorkbenchError::InvalidInput(
-                            "Two discovery paths identify the same folder.".into(),
-                        ));
-                    }
-                    existing_identities.push(identity);
+        let project = project(&self.core.catalog(), project_id)?;
+        let identity = storage::project_identity(&*self.core.reads()?, project_id)?;
+        let root = files::open_root(Path::new(&project.path), Some(&identity))?;
+        let mut existing_identities = Vec::new();
+        for relative in &roots {
+            cancellation.check()?;
+            // Existing roots must be reachable without following a link. Missing roots stay uncreated.
+            let mut current = root.try_clone()?;
+            for component in Path::new(relative).components() {
+                let name = component.as_os_str().to_str().ok_or_else(|| {
+                    WorkbenchError::InvalidEncoding("Invalid folder name.".into())
+                })?;
+                match files::open_child(&current, name, true) {
+                    Ok(child) => current = child,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+                    Err(error) => return Err(error.into()),
                 }
             }
+            if let Ok(directory) = files::open_relative(&root, Path::new(relative), true) {
+                let identity = files::identity(&directory)?;
+                if existing_identities.contains(&identity) {
+                    return Err(WorkbenchError::InvalidInput(
+                        "Two discovery paths identify the same folder.".into(),
+                    ));
+                }
+                existing_identities.push(identity);
+            }
+        }
+        {
+            let mut state = self.writer()?;
             let transaction = state.store.connection.unchecked_transaction()?;
+            // The generation fences both the inspected roots and the cached child rows below.
             require_generation(&state.store, project_id, project.catalog_generation)?;
             state.store.connection.execute(
                 "UPDATE projects SET roots=?1,catalog_generation=?2 WHERE id=?3",
@@ -203,7 +206,7 @@ impl Workbench {
                 }
             }
             transaction.commit()?;
-            reload(&mut state)?;
+            state.publish_catalog()?;
         }
         self.refresh_project_with_cancellation(project_id, cancellation)
     }
@@ -217,7 +220,7 @@ impl Workbench {
         expected_generation: u64,
     ) -> Result<CatalogSnapshot, WorkbenchError> {
         let label = project_label(label)?;
-        let mut state = self.state()?;
+        let mut state = self.writer()?;
         let transaction = state.store.connection.unchecked_transaction()?;
         require_generation(&state.store, project_id, expected_generation)?;
         transaction.execute(
@@ -225,18 +228,19 @@ impl Workbench {
             params![label, next_generation(expected_generation)?, project_id],
         )?;
         transaction.commit()?;
-        reload(&mut state)?;
-        Ok(state.catalog.clone())
+        state.publish_catalog()?;
+        Ok((*state.catalog()).clone())
     }
 
     /// Hides the project and its children while preserving all records and files.
-    /// A stale command or unfinished creation refuses removal; native callers first settle their drafts.
+    /// A stale command, unfinished creation or running Git checkout refuses removal; native callers
+    /// first settle their drafts.
     pub fn remove_project(
         &self,
         project_id: &str,
         expected_generation: u64,
     ) -> Result<CatalogSnapshot, WorkbenchError> {
-        let mut state = self.state()?;
+        let mut state = self.writer()?;
         let specification_ids = {
             let mut query = state
                 .store
@@ -252,10 +256,16 @@ impl Workbench {
         )?;
         self.require_no_agent_for_specifications(&specification_ids, &state.store)?;
         for specification_id in &specification_ids {
-            crate::review::require_no_reservation(&state.store, specification_id)?;
+            crate::review::require_no_reservation(&state.store.connection, specification_id)?;
         }
         require_generation(&state.store, project_id, expected_generation)?;
         creation::require_no_pending(&state.store, project_id)?;
+        let path: String = transaction.query_row(
+            "SELECT path FROM projects WHERE id=?1",
+            [project_id],
+            |row| row.get(0),
+        )?;
+        state.checkouts.require_unreserved(Path::new(&path))?;
         transaction.execute(
             "UPDATE projects SET opened=0,catalog_generation=?1 WHERE id=?2",
             params![next_generation(expected_generation)?, project_id],
@@ -264,23 +274,25 @@ impl Workbench {
         state
             .creation_previews
             .retain(|_, preview| preview.project_id != project_id);
-        reload(&mut state)?;
-        Ok(state.catalog.clone())
+        state.publish_catalog()?;
+        Ok((*state.catalog()).clone())
     }
 }
 
+/// Registers or reopens a project at a canonical directory whose identity the caller observed
+/// without the writer. The caller owns the surrounding transaction.
 pub(crate) fn register_project(
     store: &Store,
-    path: &str,
+    path: &Path,
+    identity: &str,
     label: &str,
 ) -> Result<String, WorkbenchError> {
-    let (path, identity) = files::canonical_directory(Path::new(path))?;
-    let path_text = files::path_string(&path)?;
+    let path_text = files::path_string(path)?;
     if let Some((id, generation)) = store
         .connection
         .query_row(
             "SELECT id,catalog_generation FROM projects WHERE identity=?",
-            [&identity],
+            [identity],
             |r| {
                 Ok((
                     r.get::<_, String>(0)?,
@@ -373,7 +385,7 @@ mod tests {
         let observed = &added.catalog.projects[0];
         let cancellation = Cancellation::new();
         let mut scan = {
-            let state = app.state().unwrap();
+            let state = app.writer().unwrap();
             catalog::observe_project(
                 observed,
                 &state.store.project_identity(&observed.id).unwrap(),
@@ -385,7 +397,7 @@ mod tests {
         app.remove_project(&observed.id, observed.catalog_generation)
             .unwrap();
         {
-            let state = app.state().unwrap();
+            let state = app.writer().unwrap();
             assert!(matches!(
                 catalog::publish_project_scan(&state.store, observed, &mut scan, &cancellation),
                 Err(WorkbenchError::Unavailable(_))
@@ -396,7 +408,7 @@ mod tests {
         assert_eq!(reopened.catalog.projects[0].path, observed.path);
         assert_eq!(reopened.catalog.projects[0].id, observed.id);
         {
-            let state = app.state().unwrap();
+            let state = app.writer().unwrap();
             assert!(matches!(
                 catalog::publish_project_scan(&state.store, observed, &mut scan, &cancellation),
                 Err(WorkbenchError::Conflict(_))

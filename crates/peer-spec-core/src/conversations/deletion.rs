@@ -73,7 +73,7 @@ impl Workbench {
     /// Native editors use this after a failed operation to reconcile an already committed deletion.
     pub fn is_draft_deleted(&self, draft_id: &str) -> Result<bool, WorkbenchError> {
         valid_id(draft_id)?;
-        let state = self.state()?;
+        let state = self.writer()?;
         Ok(state.store.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM deleted_drafts WHERE id=?1)",
             [draft_id],
@@ -86,7 +86,7 @@ impl Workbench {
         &self,
         conversation_id: &str,
     ) -> Result<DiscussionDeletionPreview, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         let transaction = state.store.connection.unchecked_transaction()?;
         let result = discussion_preview_with_live_drafts(
             discussion_preview(&state.store, conversation_id)?,
@@ -103,7 +103,7 @@ impl Workbench {
         conversation_id: &str,
         expected_revision_token: &str,
     ) -> Result<(), WorkbenchError> {
-        let mut state = self.state()?;
+        let mut state = self.writer()?;
         let transaction = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
@@ -164,7 +164,7 @@ impl Workbench {
         &self,
         draft_id: &str,
     ) -> Result<DraftDeletionPreview, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         require_draft_identity(&state.store.connection, draft_id)?;
         if load_draft(&state.store.connection, draft_id)?.is_some() {
             let transaction = state.store.connection.unchecked_transaction()?;
@@ -187,7 +187,7 @@ impl Workbench {
         draft_id: &str,
         expected_revision_token: &str,
     ) -> Result<(), WorkbenchError> {
-        let mut state = self.state()?;
+        let mut state = self.writer()?;
         let transaction = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
@@ -237,7 +237,7 @@ impl Workbench {
 
 fn discussion_preview_with_live_drafts(
     mut preview: DiscussionDeletionPreview,
-    state: &crate::State,
+    state: &crate::WriterSection<'_>,
 ) -> DiscussionDeletionPreview {
     let mut drafts = state
         .transient_drafts
@@ -320,7 +320,7 @@ fn discussion_preview(
             "Stop this discussion's active agent run before deleting it.",
         ));
     }
-    crate::review::require_no_reservation(store, &conversation.specification_id)?;
+    crate::review::require_no_reservation(&store.connection, &conversation.specification_id)?;
     let count = |sql: &str| -> Result<i64, WorkbenchError> {
         Ok(store.connection.query_row(sql, [id], |r| r.get(0))?)
     };

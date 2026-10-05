@@ -1,5 +1,7 @@
 //! Explicit exclusive creation, guarded by the displayed parent-state plan and a durable journal.
-use crate::{catalog, domain::*, files, storage::Store};
+//! Folder inspection, staging and publication run without the writer; each journal step is one
+//! short writer section, and the pending journal row fences the project in between.
+use crate::{CoreState, catalog, domain::*, files, storage::Store};
 use rusqlite::params;
 use std::ffi::CString;
 use std::fs::File;
@@ -17,9 +19,11 @@ pub(crate) struct PreparedCreation {
     pub parents: Vec<(String, Option<String>)>,
 }
 
+/// Inspects the destination's parents through the project root with identity `expected`.
+/// File-system work only; the caller holds no lock.
 pub(crate) fn preview(
-    store: &Store,
     project: &ProjectRow,
+    expected: &str,
     root: &str,
     folder: &str,
 ) -> Result<PreparedCreation, WorkbenchError> {
@@ -35,8 +39,7 @@ pub(crate) fn preview(
         ));
     }
     let root_path = files::relative_path(root)?;
-    let expected = store.project_identity(&project.id)?;
-    let mut current = files::open_root(Path::new(&project.path), Some(&expected))?;
+    let mut current = files::open_root(Path::new(&project.path), Some(expected))?;
     let mut parents = Vec::new();
     let mut relative = PathBuf::new();
     let mut missing = false;
@@ -102,8 +105,12 @@ fn mkdir(parent: &File, name: &str) -> Result<(), WorkbenchError> {
     parent.sync_all()?;
     Ok(())
 }
+/// Creates the previewed folder. The journal row is inserted in a short writer section that
+/// rechecks pending creations and running checkouts; folders and files are then created without
+/// the writer, each journal update is its own short section, and the final registration commits
+/// with the catalog publication. The step order is unchanged from the single-lock version.
 pub(crate) fn create(
-    store: &Store,
+    core: &CoreState,
     project: &ProjectRow,
     prepared: &PreparedCreation,
     title: &str,
@@ -114,19 +121,35 @@ pub(crate) fn create(
             "Enter a single-line title of at most 1,024 bytes.".into(),
         ));
     }
-    require_no_pending(store, &project.id)?;
-    let fresh = preview(store, project, &prepared.root, &prepared.folder)?;
+    require_no_pending(&core.writer()?.store, &project.id)?;
+    let expected = crate::storage::project_identity(&*core.reads()?, &project.id)?;
+    let fresh = preview(project, &expected, &prepared.root, &prepared.folder)?;
     if fresh.parents != prepared.parents || fresh.plan.destination != prepared.plan.destination {
         return Err(WorkbenchError::Conflict("The destination or its parent folders changed after preview. Review a fresh creation plan.".into()));
     }
-    let expected = store.project_identity(&project.id)?;
     let mut parent = files::open_root(Path::new(&project.path), Some(&expected))?;
     let operation = uuid::Uuid::new_v4().to_string();
     let stage_name = format!(".peer-spec-create-{operation}");
     let root_path = Path::new(&project.path).join(&prepared.root);
     let stage_path = root_path.join(&stage_name);
     let readme_bytes = initial_readme(title);
-    store.connection.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents,title,readme_digest) VALUES(?1,?2,?3,?4,'preparing',?5,?6,?7)",params![operation,project.id,prepared.plan.destination,files::path_string(&stage_path)?,serde_json::to_string(&prepared.parents)?,title,files::digest(&readme_bytes)])?;
+    {
+        let state = core.writer()?;
+        let transaction = state.store.connection.unchecked_transaction()?;
+        // The project must still be open with the configuration this command started from.
+        crate::projects::require_generation(&state.store, &project.id, project.catalog_generation)?;
+        require_no_pending(&state.store, &project.id)?;
+        if state.store.project_identity(&project.id)? != expected {
+            return Err(WorkbenchError::Conflict(
+                "The project folder changed after preview. Review a fresh creation plan.".into(),
+            ));
+        }
+        state
+            .checkouts
+            .require_unreserved(Path::new(&project.path))?;
+        transaction.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents,title,readme_digest) VALUES(?1,?2,?3,?4,'preparing',?5,?6,?7)",params![operation,project.id,prepared.plan.destination,files::path_string(&stage_path)?,serde_json::to_string(&prepared.parents)?,title,files::digest(&readme_bytes)])?;
+        transaction.commit()?;
+    }
     let mut recorded = Vec::new();
     for (relative, expected_identity) in &prepared.parents {
         let name = Path::new(relative)
@@ -147,13 +170,13 @@ pub(crate) fn create(
             ));
         }
         recorded.push((relative.clone(), actual, expected_identity.is_none()));
-        store.connection.execute(
+        core.writer()?.store.connection.execute(
             "UPDATE creation_operations SET parents=? WHERE id=?",
             params![serde_json::to_string(&recorded)?, operation],
         )?;
         parent = child;
     }
-    verify_parents(store, project, &recorded)?;
+    verify_parents(project, &expected, &recorded)?;
     mkdir(&parent, &stage_name)?;
     let stage = files::open_child(&parent, &stage_name, true)?;
     let stage_identity = files::identity(&stage)?;
@@ -176,7 +199,7 @@ pub(crate) fn create(
     file.write_all(&readme_bytes)?;
     file.sync_all()?;
     stage.sync_all()?;
-    store.connection.execute(
+    core.writer()?.store.connection.execute(
         "UPDATE creation_operations SET stage_identity=?,state='ready' WHERE id=?",
         params![stage_identity, operation],
     )?;
@@ -184,7 +207,7 @@ pub(crate) fn create(
         .map_err(|_| WorkbenchError::InvalidInput("Invalid stage name.".into()))?;
     let to = CString::new(prepared.folder.as_str())
         .map_err(|_| WorkbenchError::InvalidInput("Invalid destination.".into()))?;
-    verify_parents(store, project, &recorded)?;
+    verify_parents(project, &expected, &recorded)?;
     #[cfg(target_os = "macos")]
     // SAFETY: both single-component names use the verified parent; publication refuses replacement.
     let result = unsafe {
@@ -216,15 +239,18 @@ pub(crate) fn create(
             "The new folder changed before registration.".into(),
         ));
     }
-    verify_parents(store, project, &recorded)?;
-    register_created(
-        store,
+    verify_parents(project, &expected, &recorded)?;
+    let mut state = core.writer()?;
+    let id = register_created(
+        &state.store,
         project,
         &operation,
         Path::new(&prepared.plan.destination),
         &stage_identity,
         title,
-    )
+    )?;
+    state.publish_catalog()?;
+    Ok(id)
 }
 
 fn initial_readme(title: &str) -> Vec<u8> {
@@ -241,15 +267,13 @@ fn initial_readme(title: &str) -> Vec<u8> {
     format!("# {escaped}\n").into_bytes()
 }
 
+/// Reopens every recorded parent through the project root with identity `expected`.
 fn verify_parents(
-    store: &Store,
     project: &ProjectRow,
+    expected: &str,
     parents: &[(String, String, bool)],
 ) -> Result<(), WorkbenchError> {
-    let root = files::open_root(
-        Path::new(&project.path),
-        Some(&store.project_identity(&project.id)?),
-    )?;
+    let root = files::open_root(Path::new(&project.path), Some(expected))?;
     for (relative, expected, _) in parents {
         let current = files::open_relative(&root, Path::new(relative), true)?;
         let expected = files::identity::RecordedIdentity::require_stable(expected)?.to_string();
@@ -355,7 +379,8 @@ pub(crate) fn recover(store: &Store, project: &ProjectRow) -> Result<(), Workben
             return Err(WorkbenchError::RecoveryRequired("An interrupted creation has unfinished staging. Its files and journal are retained.".into()));
         }
         let parents: Vec<(String, String, bool)> = serde_json::from_str(&parents)?;
-        verify_parents(store, project, &parents)?;
+        let expected = store.project_identity(&project.id)?;
+        verify_parents(project, &expected, &parents)?;
         let root = files::open_root(
             Path::new(&project.path),
             Some(&store.project_identity(&project.id)?),
@@ -408,7 +433,7 @@ pub(crate) fn recover(store: &Store, project: &ProjectRow) -> Result<(), Workben
                     .into(),
             ));
         }
-        verify_parents(store, project, &parents)?;
+        verify_parents(project, &expected, &parents)?;
         register_created(
             store,
             project,

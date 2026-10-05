@@ -129,7 +129,7 @@ impl PresentationPreferences {
 impl Workbench {
     /// Reads approval independently of provider and presentation choices; corrupt settings fail.
     pub fn agent_edit_preferences(&self) -> Result<AgentEditPreferences, WorkbenchError> {
-        agent_edit_preferences(&self.state()?.store)
+        agent_edit_preferences(&self.writer()?.store)
     }
 
     /// Atomically saves approval for future edit requests without changing already admitted runs.
@@ -137,7 +137,7 @@ impl Workbench {
         &self,
         preferences: AgentEditPreferences,
     ) -> Result<(), WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         crate::storage::write_personal_settings(
             &state.store.directory,
             "agent-edits.json",
@@ -147,7 +147,7 @@ impl Workbench {
 
     /// Reads the explicit model for one-click Mermaid repair; absence leaves the action unconfigured.
     pub fn diagram_repair_defaults(&self) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         let path = state.store.directory.join("diagram-repair-defaults.json");
         if !path.try_exists()? {
             return Ok(None);
@@ -163,7 +163,7 @@ impl Workbench {
         defaults: InlineChatDefaults,
     ) -> Result<(), WorkbenchError> {
         defaults.validate()?;
-        let state = self.state()?;
+        let state = self.writer()?;
         crate::storage::write_personal_settings(
             &state.store.directory,
             "diagram-repair-defaults.json",
@@ -174,7 +174,7 @@ impl Workbench {
     /// Reads explicit chat defaults; a missing file means the provider supplies the initial choice.
     /// Invalid saved data is reported rather than silently replaced.
     pub fn inline_chat_defaults(&self) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         let path = state.store.directory.join("inline-chat-defaults.json");
         if !path.try_exists()? {
             return Ok(None);
@@ -190,7 +190,7 @@ impl Workbench {
         defaults: InlineChatDefaults,
     ) -> Result<(), WorkbenchError> {
         defaults.validate()?;
-        let state = self.state()?;
+        let state = self.writer()?;
         crate::storage::write_personal_settings(
             &state.store.directory,
             "inline-chat-defaults.json",
@@ -200,7 +200,7 @@ impl Workbench {
 
     /// Reads saved choices. Invalid or unreadable data is reported rather than replaced with defaults.
     pub fn presentation_preferences(&self) -> Result<PresentationPreferences, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         let path = state.store.directory.join("presentation.json");
         if !path.try_exists()? {
             return Ok(PresentationPreferences::default());
@@ -216,7 +216,7 @@ impl Workbench {
         preferences: PresentationPreferences,
     ) -> Result<(), WorkbenchError> {
         preferences.validate()?;
-        let state = self.state()?;
+        let state = self.writer()?;
         crate::storage::write_personal_settings(
             &state.store.directory,
             "presentation.json",

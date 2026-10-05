@@ -2,7 +2,7 @@
 use super::*;
 /// Returns a specification-owned context without changing an originating chat's Ask continuity.
 pub(crate) fn worker_context(
-    state: &State,
+    state: &WriterSection<'_>,
     run_id: &str,
     configuration: &AgentConfiguration,
 ) -> Result<Option<String>, WorkbenchError> {

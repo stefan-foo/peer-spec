@@ -7,9 +7,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 /// A live composer that deliberately has no durable draft content yet.
 ///
-/// State owns this value under the workbench lock. Inline drafts retain their
-/// captured source only until their first nonblank save; that save installs the
-/// object first, then publishes the durable draft and anchor in one transaction.
+/// The writer state owns this value. Inline drafts retain their captured source only until
+/// their first nonblank save; the caller installs the object first, without the writer, then
+/// the durable draft and anchor publish in one transaction.
 #[derive(Clone)]
 pub(crate) struct TransientDraft {
     pub(crate) draft: Draft,
@@ -25,9 +25,12 @@ pub(crate) struct TransientInlineAnchor {
     pub(crate) source: Vec<u8>,
 }
 
+/// `installed` names the source object the caller installed for an inline draft's first
+/// nonblank save; the save refuses to publish an anchor whose object was not installed.
 pub(crate) fn save_transient_draft(
-    state: &mut crate::State,
+    state: &mut crate::WriterSection<'_>,
     transient: TransientDraft,
+    installed: Option<&str>,
     expected_revision: i64,
     title: &str,
     body: &str,
@@ -53,10 +56,12 @@ pub(crate) fn save_transient_draft(
             transaction.commit()?;
             return retain_empty_transient(state, transient, revision, title, body);
         }
-        if let Some(inline) = &transient.inline {
-            state
-                .store
-                .install_object(inline.anchor.original_revision(), &inline.source)?;
+        if let Some(inline) = &transient.inline
+            && installed != Some(inline.anchor.original_revision())
+        {
+            return Err(conflict(
+                "The draft changed while it was saved. Save it again.",
+            ));
         }
         let transaction = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
@@ -148,7 +153,7 @@ pub(crate) fn save_transient_draft(
 }
 
 fn retain_empty_transient(
-    state: &mut crate::State,
+    state: &mut crate::WriterSection<'_>,
     transient: TransientDraft,
     revision: i64,
     title: &str,
@@ -238,7 +243,7 @@ pub(crate) fn transient_inline_anchor(
         }
         return Ok(None);
     };
-    let source = crate::discussions::retained_source(store, &revision)?;
+    let source = crate::discussions::retained_source(&store.directory, &revision)?;
     let anchor = SourceAnchor::decode(&evidence, &source)?;
     Ok(Some(TransientInlineAnchor { anchor, source }))
 }

@@ -1,6 +1,6 @@
 //! Owns private source-operation staging and retryable reclamation after durable completion.
 //! Cleanup follows journalled identities, never a filename-prefix scan or an active reservation.
-use super::{persistence, source_changes, types::*};
+use super::{persistence, source_changes, source_changes::Journal, types::*};
 use crate::{WorkbenchError, files, storage::Store};
 use std::ffi::CString;
 use std::fs::File;
@@ -10,7 +10,7 @@ use std::path::Path;
 
 /// Creates a private operation directory and journals its identity before staging any source bytes.
 pub(super) fn create(
-    store: &Store,
+    journal: Journal<'_>,
     root: &File,
     operation: &mut SourceOperation,
 ) -> Result<File, WorkbenchError> {
@@ -33,7 +33,7 @@ pub(super) fn create(
     directory.sync_all()?;
     container.sync_all()?;
     operation.staging_directory_identity = Some(files::identity(&directory)?);
-    persistence::save_operation(store, operation)?;
+    journal.save(operation)?;
     Ok(directory)
 }
 
@@ -74,7 +74,7 @@ fn operation_name(operation: &SourceOperation) -> Result<CString, WorkbenchError
 
 /// Filesystem failure retains a retryable diagnostic without reversing a committed source result.
 pub(super) fn cleanup(
-    store: &Store,
+    journal: Journal<'_>,
     proposal: &Proposal,
     operation: &mut SourceOperation,
 ) -> Result<(), WorkbenchError> {
@@ -93,7 +93,7 @@ pub(super) fn cleanup(
             hook();
         }
     });
-    match reclaim(store, proposal, operation) {
+    match reclaim(journal, proposal, operation) {
         Ok(()) => {
             operation.cleanup_complete = true;
             operation.cleanup_diagnostic = None;
@@ -104,7 +104,7 @@ pub(super) fn cleanup(
             ));
         }
     }
-    persistence::save_operation(store, operation)
+    journal.save(operation)
 }
 
 pub(super) fn resume_cleanup(
@@ -122,33 +122,37 @@ pub(super) fn resume_cleanup(
         .collect::<Result<Vec<_>, _>>()?;
     for journal in journals {
         let mut operation: SourceOperation = serde_json::from_str(&journal)?;
-        let proposal = persistence::load(store, &operation.proposal_id)?;
+        let proposal = persistence::load(&store.connection, &operation.proposal_id)?;
         let proposal = operation.application_proposal(&proposal);
-        cleanup(store, &proposal, &mut operation)?;
+        cleanup(Journal::Held(store), &proposal, &mut operation)?;
     }
     Ok(())
 }
 
 fn reclaim(
-    store: &Store,
+    journal: Journal<'_>,
     proposal: &Proposal,
     operation: &mut SourceOperation,
 ) -> Result<(), WorkbenchError> {
-    let reserved: bool = store.connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM source_reservations WHERE specification_id=?1)",
-        [&operation.specification_id],
-        |row| row.get(0),
-    )?;
+    let (reserved, path): (bool, String) = journal.with_store(|store| {
+        Ok((
+            store.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM source_reservations WHERE specification_id=?1)",
+                [&operation.specification_id],
+                |row| row.get(0),
+            )?,
+            store.connection.query_row(
+                "SELECT path FROM specifications WHERE id=?1",
+                [&operation.specification_id],
+                |row| row.get(0),
+            )?,
+        ))
+    })?;
     if reserved {
         return Err(WorkbenchError::RecoveryRequired(
             "Source recovery is still pending.".into(),
         ));
     }
-    let path: String = store.connection.query_row(
-        "SELECT path FROM specifications WHERE id=?1",
-        [&operation.specification_id],
-        |row| row.get(0),
-    )?;
     let root = files::open_root(Path::new(&path), Some(&proposal.root_identity))?;
     operation.root_path = path;
     if operation.exchanges.len() != proposal.replacements.len() {
@@ -210,7 +214,7 @@ fn reclaim(
                 ));
             }
         };
-        persistence::object(store, digest)?;
+        persistence::object(journal.directory(), digest)?;
         if exists(&staging, &exchange.stage_name)? {
             let identity = expected_identity.ok_or_else(|| {
                 WorkbenchError::RecoveryRequired(
@@ -230,7 +234,7 @@ fn reclaim(
         }
         staging.sync_all()?;
         operation.exchanges[index].cleaned = true;
-        persistence::save_operation(store, operation)?;
+        journal.save(operation)?;
     }
     directory(&root, operation)?;
     let container = files::open_child(&root, ".peer-spec", true)?;

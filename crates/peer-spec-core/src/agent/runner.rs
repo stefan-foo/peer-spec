@@ -4,12 +4,12 @@ use super::{
     transport::{Transport, unavailable},
     *,
 };
-use crate::{State, WorkbenchError};
+use crate::{CoreState, WorkbenchError};
 #[cfg(test)]
 use rusqlite::params;
 use serde_json::{Value, json};
 use std::path::Path;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 #[cfg(test)]
 use std::time::{Duration, Instant};
 
@@ -25,7 +25,7 @@ pub(super) enum Command {
     },
 }
 pub(super) fn execute(
-    state: Arc<Mutex<State>>,
+    state: Arc<CoreState>,
     mut run: AgentRun,
     configuration: AgentConfiguration,
     capture: Capture,
@@ -60,30 +60,28 @@ pub(super) fn execute(
         persist(&state, &run)?;
     }
     let state = state
-        .lock()
+        .writer()
         .map_err(|_| unavailable("Workbench storage is unavailable."))?;
     scheduling::settle_mode_transition(&state.store, &run.specification_id)?;
     Ok(())
 }
 
-fn persist(state: &Arc<Mutex<State>>, run: &AgentRun) -> Result<(), WorkbenchError> {
+/// One short writer section per persisted run snapshot.
+fn persist(state: &Arc<CoreState>, run: &AgentRun) -> Result<(), WorkbenchError> {
     let state = state
-        .lock()
+        .writer()
         .map_err(|_| unavailable("Workbench storage is unavailable."))?;
     persistence::save(&state.store.connection, run)
 }
 fn finish(
-    state: &Arc<Mutex<State>>,
+    state: &Arc<CoreState>,
     run: &AgentRun,
     output: &output::CompletedOutput,
 ) -> Result<(), WorkbenchError> {
-    let state = state
-        .lock()
-        .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-    output::commit(&state, run, output)
+    output::commit(state, run, output)
 }
 fn turn(
-    state: &Arc<Mutex<State>>,
+    state: &Arc<CoreState>,
     run: &mut AgentRun,
     configuration: &AgentConfiguration,
     capture: &Capture,
@@ -202,7 +200,7 @@ fn turn(
     let additional_context = capture.additional_context()?;
     {
         let guard = state
-            .lock()
+            .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         continuity::pending(&guard.store.connection, run)?;
     }
@@ -226,7 +224,7 @@ fn turn(
 
 /// Establishes continuity before any user turn; never substitutes start for a rejected resume.
 fn open_thread(
-    state: &Arc<Mutex<State>>,
+    state: &Arc<CoreState>,
     run: &AgentRun,
     configuration: &AgentConfiguration,
     capture: &Capture,
@@ -236,7 +234,7 @@ fn open_thread(
 ) -> Result<Value, WorkbenchError> {
     let continuation = {
         let state = state
-            .lock()
+            .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         continuity::load(&state.store.connection, run)?
     };
@@ -276,7 +274,7 @@ fn open_thread(
     };
     {
         let state = state
-            .lock()
+            .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         continuity::pending(&state.store.connection, run)?;
     }
@@ -287,7 +285,7 @@ fn open_thread(
         Err(error) => {
             if transport.last_request_rejected() {
                 let guard = state
-                    .lock()
+                    .writer()
                     .map_err(|_| unavailable("Workbench storage is unavailable."))?;
                 continuity::clear_pending(&guard.store.connection, run)?;
             }
@@ -318,7 +316,7 @@ fn open_thread(
     }
     {
         let state = state
-            .lock()
+            .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         continuity::bind(&state.store.connection, run, &thread_id, &boundary)?;
         if let Some(name) = response["thread"]["name"].as_str() {
@@ -336,15 +334,16 @@ fn open_thread(
 
 /// Durable remote cancellation is observed between bounded transport/preparation operations.
 fn check_cancelled(
-    state: &Arc<Mutex<State>>,
+    state: &Arc<CoreState>,
     run: &AgentRun,
     cancellation: &Cancellation,
 ) -> Result<(), WorkbenchError> {
     cancellation.check()?;
-    let state = state
-        .lock()
+    // A committed stop request is visible through the read pool; polling never takes the writer.
+    let reads = state
+        .reads()
         .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-    if persistence::cancellation_requested(&state.store.connection, &run.run_id)? {
+    if persistence::cancellation_requested(&reads, &run.run_id)? {
         cancellation.cancel();
     }
     cancellation.check()
@@ -362,24 +361,24 @@ mod tests {
         let app = fixture.app();
         let mut run = app.agent_run(&fixture.run_id).unwrap();
         run.status = AgentRunStatus::Running;
-        persistence::save(&app.state().unwrap().store.connection, &run).unwrap();
+        persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
         let database = fixture.database();
         database.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES(?1,?2,?3,?4)", params![run.run_id,run.conversation_id,run.specification_id,uuid::Uuid::new_v4().to_string()]).unwrap();
         let cancellation = Cancellation::new();
-        check_cancelled(&app.state, &run, &cancellation).unwrap();
+        check_cancelled(&app.core, &run, &cancellation).unwrap();
         database
             .execute(
                 "UPDATE agent_reservations SET cancel_requested=1 WHERE run_id=?1",
                 [&run.run_id],
             )
             .unwrap();
-        assert!(check_cancelled(&app.state, &run, &cancellation).is_err());
+        assert!(check_cancelled(&app.core, &run, &cancellation).is_err());
         assert!(cancellation.check().is_err());
         let result = serde_json::from_value::<output::CompletedOutput>(
             json!({"answer":"Late synthetic answer", "proposal":null}),
         )
         .unwrap();
-        assert!(finish(&app.state, &run, &result).is_err());
+        assert!(finish(&app.core, &run, &result).is_err());
         assert_eq!(app.list_messages(&run.conversation_id, 0).unwrap().len(), 1);
         assert_eq!(
             database
@@ -397,7 +396,7 @@ mod tests {
             "refused publication never invents a completed outcome"
         );
         run.status = AgentRunStatus::Stopped;
-        persistence::save(&app.state().unwrap().store.connection, &run).unwrap();
+        persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
         assert_eq!(
             database
                 .query_row(

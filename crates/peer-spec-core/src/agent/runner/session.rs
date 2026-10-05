@@ -5,16 +5,16 @@ use crate::agent::{
     transport::{Frame, Transport, unavailable},
     *,
 };
-use crate::{State, WorkbenchError};
+use crate::{CoreState, WorkbenchError};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 /// Routes turn events and independent request acknowledgements on one owned transport.
 pub(super) fn drive_turn(
-    state: &Arc<Mutex<State>>,
+    state: &Arc<CoreState>,
     run: &mut AgentRun,
     capture: &Capture,
     cancellation: &Cancellation,
@@ -152,7 +152,7 @@ impl TurnSession {
     /// Flushes throttled previews even when the provider pauses after its latest chunk.
     fn flush_preview(
         &mut self,
-        state: &Arc<Mutex<State>>,
+        state: &Arc<CoreState>,
         run: &AgentRun,
     ) -> Result<(), WorkbenchError> {
         if self.preview_dirty && self.last_save.elapsed() >= Duration::from_millis(200) {
@@ -212,7 +212,7 @@ impl TurnSession {
 
     fn stop_if_cancelled(
         &mut self,
-        state: &Arc<Mutex<State>>,
+        state: &Arc<CoreState>,
         run: &AgentRun,
         cancellation: &Cancellation,
     ) -> Result<(), WorkbenchError> {
@@ -231,7 +231,7 @@ impl TurnSession {
 
     fn deliver_queued_answers(
         &mut self,
-        state: &Arc<Mutex<State>>,
+        state: &Arc<CoreState>,
         run: &mut AgentRun,
         commands: &mpsc::Receiver<Command>,
     ) -> Result<(), WorkbenchError> {
@@ -243,7 +243,7 @@ impl TurnSession {
                 } => {
                     let answers = {
                         let state = state
-                            .lock()
+                            .writer()
                             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
                         questions::admitted_answers(
                             &state.store.connection,
@@ -257,7 +257,7 @@ impl TurnSession {
                         continue;
                     };
                     let state_guard = state
-                        .lock()
+                        .writer()
                         .map_err(|_| unavailable("Workbench storage is unavailable."))?;
                     if self.async_questions.remove(&request_id) {
                         if self.terminal_received {
@@ -314,7 +314,7 @@ impl TurnSession {
                     self.answered_requests.insert(request_id.clone());
                     {
                         let guard = state
-                            .lock()
+                            .writer()
                             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
                         questions::resolve(&guard.store.connection, &run.run_id, &request_id)?;
                     }
@@ -341,7 +341,7 @@ impl TurnSession {
 
     fn expire_pending_acknowledgements(
         &mut self,
-        state: &Arc<Mutex<State>>,
+        state: &Arc<CoreState>,
         run: &AgentRun,
     ) -> Result<(), WorkbenchError> {
         if self.start_timed_out() {
@@ -359,7 +359,7 @@ impl TurnSession {
         };
         if let Some(request_id) = expired_steering {
             let guard = state
-                .lock()
+                .writer()
                 .map_err(|_| unavailable("Workbench storage is unavailable."))?;
             steering::complete(
                 &guard.store.connection,
@@ -380,7 +380,7 @@ impl TurnSession {
         for id in expired {
             if let Some((request, _)) = self.pending_async_answers.remove(&id) {
                 let guard = state
-                    .lock()
+                    .writer()
                     .map_err(|_| unavailable("Workbench storage is unavailable."))?;
                 questions::mark_answer_delivery(
                     &guard.store.connection,
@@ -395,7 +395,7 @@ impl TurnSession {
 
     fn reject_unsubmitted_steering_after_terminal(
         &mut self,
-        state: &Arc<Mutex<State>>,
+        state: &Arc<CoreState>,
     ) -> Result<(), WorkbenchError> {
         if !self.terminal_received || !matches!(&self.steering, SteeringState::Preparing(_)) {
             return Ok(());
@@ -408,7 +408,7 @@ impl TurnSession {
         let request_id = preparation.request_id.clone();
         drop(preparation);
         let guard = state
-            .lock()
+            .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         steering::complete(
             &guard.store.connection,
@@ -420,7 +420,7 @@ impl TurnSession {
 
     fn finish_if_settled(
         &mut self,
-        state: &Arc<Mutex<State>>,
+        state: &Arc<CoreState>,
         run: &mut AgentRun,
     ) -> Result<Option<output::CompletedOutput>, WorkbenchError> {
         if !self.terminal_received
@@ -431,7 +431,7 @@ impl TurnSession {
             return Ok(None);
         }
         let guard = state
-            .lock()
+            .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         questions::finish(&guard.store.connection, &run.run_id)?;
         run.question_request = None;
@@ -445,7 +445,7 @@ impl TurnSession {
 
     fn prepare_steering(
         &mut self,
-        state: &Arc<Mutex<State>>,
+        state: &Arc<CoreState>,
         run: &AgentRun,
         capture: &Capture,
     ) -> Result<(), WorkbenchError> {
@@ -458,7 +458,7 @@ impl TurnSession {
         }
         let delivery = {
             let guard = state
-                .lock()
+                .writer()
                 .map_err(|_| unavailable("Workbench storage is unavailable."))?;
             steering::claim(&guard.store.connection, &run.run_id)?
         };
@@ -478,7 +478,7 @@ impl TurnSession {
 
     fn submit_prepared_steering(
         &mut self,
-        state: &Arc<Mutex<State>>,
+        state: &Arc<CoreState>,
         run: &AgentRun,
     ) -> Result<(), WorkbenchError> {
         if self.terminal_received
@@ -510,7 +510,7 @@ impl TurnSession {
             }
             Err(error) => {
                 let guard = state
-                    .lock()
+                    .writer()
                     .map_err(|_| unavailable("Workbench storage is unavailable."))?;
                 steering::complete(
                     &guard.store.connection,
@@ -529,12 +529,12 @@ impl TurnSession {
 
     fn finish_after_terminal_disconnect(
         &mut self,
-        state: &Arc<Mutex<State>>,
+        state: &Arc<CoreState>,
         run: &mut AgentRun,
     ) -> Result<output::CompletedOutput, WorkbenchError> {
         // A confirmed answer remains valid if only a later steering receipt was lost.
         let guard = state
-            .lock()
+            .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         steering::finish(&guard.store.connection, &run.run_id)?;
         questions::finish(&guard.store.connection, &run.run_id)?;
@@ -549,7 +549,7 @@ impl TurnSession {
 
     fn correlate_response(
         &mut self,
-        state: &Arc<Mutex<State>>,
+        state: &Arc<CoreState>,
         run: &mut AgentRun,
         capture: &Capture,
         frame: &Frame,
@@ -568,7 +568,7 @@ impl TurnSession {
                 AgentAnswerDelivery::Uncertain
             };
             let guard = state
-                .lock()
+                .writer()
                 .map_err(|_| unavailable("Workbench storage is unavailable."))?;
             let transaction = guard.store.connection.unchecked_transaction()?;
             if delivery == AgentAnswerDelivery::Delivered {
@@ -603,7 +603,7 @@ impl TurnSession {
                 )
             };
             let guard = state
-                .lock()
+                .writer()
                 .map_err(|_| unavailable("Workbench storage is unavailable."))?;
             steering::complete(&guard.store.connection, &request_id, status, detail)?;
             return Ok(true);
@@ -613,7 +613,7 @@ impl TurnSession {
         }
         if let Some(error) = &frame.error {
             let guard = state
-                .lock()
+                .writer()
                 .map_err(|_| unavailable("Workbench storage is unavailable."))?;
             continuity::clear_pending(&guard.store.connection, run)?;
             return Err(transport::rpc_rejection("turn/start", error));
@@ -628,7 +628,7 @@ impl TurnSession {
             .to_owned();
         {
             let state = state
-                .lock()
+                .writer()
                 .map_err(|_| unavailable("Workbench storage is unavailable."))?;
             let transaction = state.store.connection.unchecked_transaction()?;
             continuity::acknowledged(&transaction, run, capture)?;
@@ -641,7 +641,7 @@ impl TurnSession {
 
     fn handle_provider_frame(
         &mut self,
-        state: &Arc<Mutex<State>>,
+        state: &Arc<CoreState>,
         run: &mut AgentRun,
         frame: Frame,
     ) -> Result<(), WorkbenchError> {
@@ -664,7 +664,7 @@ impl TurnSession {
         if method == "thread/name/updated" {
             if let Some(name) = params["threadName"].as_str() {
                 let guard = state
-                    .lock()
+                    .writer()
                     .map_err(|_| unavailable("Workbench storage is unavailable."))?;
                 if continuity::owns_discussion(&guard.store.connection, run)? {
                     crate::conversations::adopt_provider_title(
@@ -701,7 +701,7 @@ impl TurnSession {
 
     fn resolve_question(
         &mut self,
-        state: &Arc<Mutex<State>>,
+        state: &Arc<CoreState>,
         run: &mut AgentRun,
         provider_request_id: &Value,
     ) -> Result<(), WorkbenchError> {
@@ -710,7 +710,7 @@ impl TurnSession {
         let answered = self.answered_requests.remove(&request_id);
         if awaiting_answer || answered {
             let guard = state
-                .lock()
+                .writer()
                 .map_err(|_| unavailable("Workbench storage is unavailable."))?;
             questions::resolve(&guard.store.connection, &run.run_id, &request_id)?;
             if answered {
@@ -729,7 +729,7 @@ impl TurnSession {
 
     fn record_question_request(
         &mut self,
-        state: &Arc<Mutex<State>>,
+        state: &Arc<CoreState>,
         run: &mut AgentRun,
         id: Value,
         params: Value,
@@ -797,7 +797,7 @@ impl TurnSession {
         });
         self.refresh_question_status(run);
         let state = state
-            .lock()
+            .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         let transaction = state.store.connection.unchecked_transaction()?;
         questions::record(&transaction, run)?;
@@ -808,7 +808,7 @@ impl TurnSession {
 
     fn handle_notification(
         &mut self,
-        state: &Arc<Mutex<State>>,
+        state: &Arc<CoreState>,
         run: &mut AgentRun,
         method: &str,
         params: &Value,
@@ -873,13 +873,13 @@ impl TurnSession {
 
     fn complete_item(
         &mut self,
-        state: &Arc<Mutex<State>>,
+        state: &Arc<CoreState>,
         run: &mut AgentRun,
         item: &Value,
     ) -> Result<(), WorkbenchError> {
         if item["type"] == "contextCompaction" {
             let guard = state
-                .lock()
+                .writer()
                 .map_err(|_| unavailable("Workbench storage unavailable."))?;
             if !continuity::owns_discussion(&guard.store.connection, run)? {
                 guard.store.connection.execute("INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,'Provider compacted context')",rusqlite::params![run.specification_id,run.run_id])?;
@@ -924,7 +924,7 @@ impl TurnSession {
             }
             run.question_request = Some(request);
             let guard = state
-                .lock()
+                .writer()
                 .map_err(|_| unavailable("Workbench storage is unavailable."))?;
             let transaction = guard.store.connection.unchecked_transaction()?;
             questions::record(&transaction, run)?;

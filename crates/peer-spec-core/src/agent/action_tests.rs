@@ -33,11 +33,11 @@ fn active_agent_status_reads_personal_and_worker_reservations_without_mutation()
             "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,editing_worker) VALUES(?1,?2,?3,'fixture-owner',?4)",
             rusqlite::params![fixture.run_id, fixture.conversation_id, fixture.specification_id, worker],
         ).unwrap();
-        let changes = app.state().unwrap().store.connection.total_changes();
+        let changes = app.writer().unwrap().store.connection.total_changes();
         assert!(app.has_active_agents().unwrap());
         assert!(app.has_active_agents().unwrap());
         assert_eq!(
-            app.state().unwrap().store.connection.total_changes(),
+            app.writer().unwrap().store.connection.total_changes(),
             changes
         );
         let cancel_requested: bool = fixture
@@ -100,7 +100,7 @@ pub(crate) fn await_terminal(app: &Workbench, run_id: &str) -> AgentRun {
 
 fn active_result(app: &Workbench, mut run: AgentRun) -> AgentRun {
     run.status = AgentRunStatus::Running;
-    persistence::save(&app.state().unwrap().store.connection, &run).unwrap();
+    persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
     run
 }
 
@@ -129,7 +129,7 @@ fn acknowledged_comment_resumes_without_repeating_its_request() {
         .unwrap()
         .remove(0);
     fn prompt_for(app: &Workbench, conversation_id: &str, trigger: &str) -> String {
-        let state = app.state().unwrap();
+        let state = app.writer().unwrap();
         let configuration = persistence::configuration(&state.store).unwrap().unwrap();
         let version =
             crate::conversations::required_conversation(&state.store.connection, conversation_id)
@@ -152,7 +152,7 @@ fn acknowledged_comment_resumes_without_repeating_its_request() {
     assert!(prompt_for(&app, &fixture.conversation_id, &comment.id).contains(&comment.body));
     {
         let context_id = uuid::Uuid::new_v4().to_string();
-        let state = app.state().unwrap();
+        let state = app.writer().unwrap();
         state
             .store
             .connection
@@ -311,7 +311,7 @@ fn stale_or_nonhuman_action_triggers_refuse_admission_without_a_run_or_capture()
         .remove(0);
     let agent_message_id = uuid::Uuid::new_v4().to_string();
     crate::conversations::append_agent_message(
-        &app.state().unwrap().store.connection,
+        &app.writer().unwrap().store.connection,
         &fixture.conversation_id,
         &agent_message_id,
         "A fixture agent message",
@@ -375,7 +375,7 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
     );
     let suggestion = CompletedOutput::parse(&json!({"answer":"Fixture changes ready", "proposal":{"rationale":"Fixture suggestion", "predecessor_id":null, "edits":fixture.edits()}}).to_string()).unwrap();
     assert!(matches!(
-        commit(&app.state().unwrap(), &answer_run, &suggestion),
+        commit(&app.core, &answer_run, &suggestion),
         Err(WorkbenchError::Conflict(_))
     ));
     assert_eq!(
@@ -395,7 +395,7 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
     );
     let answer =
         CompletedOutput::parse(r#"{"answer":"Fixture answer only", "proposal":null}"#).unwrap();
-    commit(&app.state().unwrap(), &answer_run, &answer).unwrap();
+    commit(&app.core, &answer_run, &answer).unwrap();
     assert!(
         app.publish_run_proposal(
             &answer_run.run_id,
@@ -428,10 +428,10 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
     );
     let mut stale = CompletedOutput::parse(&serde_json::to_string(&suggestion).unwrap()).unwrap();
     stale.proposal.as_mut().unwrap().edits[0].expected_revision = "stale".into();
-    assert!(commit(&app.state().unwrap(), &edit_run, &stale).is_err());
+    assert!(commit(&app.core, &edit_run, &stale).is_err());
     assert!(app.agent_run_proposal(&edit_run.run_id).unwrap().is_none());
-    commit(&app.state().unwrap(), &edit_run, &suggestion).unwrap();
-    commit(&app.state().unwrap(), &edit_run, &suggestion).unwrap();
+    commit(&app.core, &edit_run, &suggestion).unwrap();
+    commit(&app.core, &edit_run, &suggestion).unwrap();
     let result = app.agent_run_proposal(&edit_run.run_id).unwrap().unwrap();
     assert_eq!(result.run_id, edit_run.run_id);
     assert_ne!(result.proposal_id, earlier.summary.proposal_id);
@@ -450,7 +450,7 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
             AgentActionIntent::RequestEdit,
         ),
     );
-    commit(&app.state().unwrap(), &no_edit_run, &answer).unwrap();
+    commit(&app.core, &no_edit_run, &answer).unwrap();
     assert_eq!(
         app.agent_run(&no_edit_run.run_id).unwrap().status,
         AgentRunStatus::Completed
@@ -511,7 +511,7 @@ fn latest_human_trigger_is_independent_of_transcript_pages_and_agent_replies() {
         .message_id;
     }
     crate::conversations::append_agent_message(
-        &app.state().unwrap().store.connection,
+        &app.writer().unwrap().store.connection,
         &fixture.conversation_id,
         &uuid::Uuid::new_v4().to_string(),
         "Newest fixture agent answer",

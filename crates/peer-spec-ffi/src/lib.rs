@@ -825,6 +825,23 @@ impl Workbench {
         .await?
         .into())
     }
+    /// Returns the revision `read_document` would report for the saved bytes, without rendering,
+    /// reading images or storing anything.
+    pub async fn document_revision(
+        &self,
+        specification_id: String,
+        relative_path: String,
+    ) -> Result<String, WorkbenchError> {
+        let inner = self.inner.clone();
+        dispatch(self.cancellation(None)?, move |cancellation| {
+            Ok(inner.document_revision_with_cancellation(
+                &specification_id,
+                &relative_path,
+                &cancellation,
+            )?)
+        })?
+        .await
+    }
     /// Converts current renderer endpoints into exact source coordinates without creating a discussion.
     pub async fn resolve_rendered_selection(
         &self,

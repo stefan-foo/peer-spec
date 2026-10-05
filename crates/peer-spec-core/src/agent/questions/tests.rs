@@ -67,7 +67,7 @@ impl Fixture {
             },
         };
         {
-            let state = app.state().unwrap();
+            let state = app.writer().unwrap();
             let tx = state.store.connection.unchecked_transaction().unwrap();
             tx.execute(
                 "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
@@ -229,7 +229,7 @@ fn exact_saved_answers_are_admitted_once_and_late_retry_only_reconciles() {
             .is_err()
     );
     {
-        let state = f.app().state().unwrap();
+        let state = f.app().writer().unwrap();
         assert_eq!(
             submitted_answers(&state.store.connection, &f.run.run_id, "request-1")
                 .unwrap()
@@ -260,7 +260,7 @@ fn a_queued_command_without_a_committed_receipt_cannot_authorize_delivery() {
     let queue = f.attach_queue();
     let saved = f.save();
     {
-        let state = f.app().state().unwrap();
+        let state = f.app().writer().unwrap();
         state.store.connection.execute_batch("CREATE TABLE question_admission_fault (run_id TEXT REFERENCES agent_runs(id) DEFERRABLE INITIALLY DEFERRED);
             CREATE TRIGGER reject_question_commit AFTER INSERT ON agent_answers BEGIN
             INSERT INTO question_admission_fault(run_id) VALUES('missing-run'); END;").unwrap();
@@ -271,7 +271,7 @@ fn a_queued_command_without_a_committed_receipt_cannot_authorize_delivery() {
             .is_err()
     );
     {
-        let state = f.app().state().unwrap();
+        let state = f.app().writer().unwrap();
         assert!(
             submitted_answers(&state.store.connection, &f.run.run_id, "request-1")
                 .unwrap()
@@ -302,7 +302,7 @@ fn a_queued_command_without_a_committed_receipt_cannot_authorize_delivery() {
         ..
     } = queue.try_recv().unwrap();
     {
-        let state = f.app().state().unwrap();
+        let state = f.app().writer().unwrap();
         assert!(
             admitted_answers(
                 &state.store.connection,
@@ -338,7 +338,7 @@ fn concurrent_questions_remain_independent_while_agent_runs() {
     let queue = f.attach_queue();
     let saved = f.save();
     {
-        let state = f.app().state().unwrap();
+        let state = f.app().writer().unwrap();
         let mut run = f.run.clone();
         run.status = AgentRunStatus::Running;
         let request = run.question_request.as_mut().unwrap();
@@ -359,7 +359,7 @@ fn concurrent_questions_remain_independent_while_agent_runs() {
         matches!(queue.try_recv().unwrap(), runner::Command::Answers { request_id, .. } if request_id == "request-1")
     );
     {
-        let state = f.app().state().unwrap();
+        let state = f.app().writer().unwrap();
         resolve(&state.store.connection, &f.run.run_id, "request-2").unwrap();
     }
     let second = f
@@ -374,7 +374,7 @@ fn concurrent_questions_remain_independent_while_agent_runs() {
         Err(WorkbenchError::Conflict(_))
     ));
     {
-        let state = f.app().state().unwrap();
+        let state = f.app().writer().unwrap();
         finish(&state.store.connection, &f.run.run_id).unwrap();
     }
     let drafts = f.app().list_agent_question_drafts(&f.run.run_id).unwrap();
@@ -395,7 +395,7 @@ fn legacy_question_metadata_keeps_blocking_and_freeform_semantics() {
 fn terminal_async_answers_post_once_without_a_provider_worker() {
     let f = Fixture::new();
     {
-        let state = f.app().state().unwrap();
+        let state = f.app().writer().unwrap();
         let mut run = f.run.clone();
         let request = run.question_request.as_mut().unwrap();
         request.request_id = "async:item-1".into();
@@ -445,7 +445,7 @@ fn live_async_answers_post_and_queue_atomically_then_record_delivery() {
     let f = Fixture::new();
     let queue = f.attach_queue();
     {
-        let state = f.app().state().unwrap();
+        let state = f.app().writer().unwrap();
         let mut run = f.run.clone();
         run.status = AgentRunStatus::Running;
         let request = run.question_request.as_mut().unwrap();
@@ -470,7 +470,7 @@ fn live_async_answers_post_and_queue_atomically_then_record_delivery() {
     assert!(
         matches!(queue.try_recv().unwrap(), runner::Command::Answers { request_id, .. } if request_id == "async:item-2")
     );
-    let state = f.app().state().unwrap();
+    let state = f.app().writer().unwrap();
     let body = formatted_answers(&state.store.connection, &f.run.run_id, "async:item-2").unwrap();
     assert!(body.contains("This specification only"));
     mark_answer_delivery(
