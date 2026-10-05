@@ -14,7 +14,13 @@ impl Workbench {
         let source = self
             .repository_snapshot(project_id, cancellation)?
             .ok_or_else(non_git)?;
-        removable_worktree(&source, path, self.core.directory(), cancellation)
+        removable_worktree(
+            &self.git()?,
+            &source,
+            path,
+            self.core.directory(),
+            cancellation,
+        )
     }
 
     /// Removes only a clean, unlocked linked worktree after confirmation. Never forces removal or
@@ -33,8 +39,9 @@ impl Workbench {
         let row = project(&self.core.catalog(), project_id)?;
         let identity = storage::project_identity(&*self.core.reads()?, project_id)?;
         files::open_root(Path::new(&row.path), Some(&identity))?;
-        let source = require_snapshot(Path::new(&row.path), expected_revision, cancellation)?;
-        let target = removable_worktree(&source, path, self.core.directory(), cancellation)?;
+        let git = self.git()?;
+        let source = require_snapshot(&git, Path::new(&row.path), expected_revision, cancellation)?;
+        let target = removable_worktree(&git, &source, path, self.core.directory(), cancellation)?;
         if target.revision != expected_worktree_revision {
             return Err(WorkbenchError::Conflict(
                 "The worktree changed after confirmation. Refresh and review it again.".into(),
@@ -89,12 +96,18 @@ impl Workbench {
         };
         // Scans under the removed worktree can no longer publish; stop them now.
         self.core.operations().cancel_scans_under(Path::new(path));
-        let result = process::run(
-            Path::new(&source.root),
-            &["worktree".into(), "remove".into(), "--".into(), path.into()],
-            cancellation,
-            true,
-        );
+        let result = git
+            .at(
+                Path::new(&source.root),
+                GitAccess::UserCommand,
+                cancellation,
+            )
+            .and_then(|repository| {
+                repository.run(
+                    &["worktree".into(), "remove".into(), "--".into(), path.into()],
+                    cancellation,
+                )
+            });
         let mut state = self.writer()?;
         let reconciled = (|| {
             if result.is_ok() {
@@ -131,6 +144,7 @@ impl Workbench {
 }
 
 fn removable_worktree(
+    git: &Git,
     source: &RepositorySnapshot,
     path: &str,
     state_directory: &Path,
@@ -173,14 +187,14 @@ fn removable_worktree(
                 .into(),
         ));
     }
-    let target = inspect(root, cancellation)?.ok_or_else(non_git)?;
+    let target = inspect(git, root, cancellation)?.ok_or_else(non_git)?;
     if target.root != path || target.common_directory != source.common_directory {
         return Err(WorkbenchError::Conflict(
             "The worktree's repository identity changed. Refresh the repository.".into(),
         ));
     }
-    let status = process::run(
-        root,
+    let repository = git.at(root, GitAccess::Inspection, cancellation)?;
+    let status = repository.run(
         &[
             "status".into(),
             "--porcelain=v1".into(),
@@ -189,14 +203,12 @@ fn removable_worktree(
             "--ignored=matching".into(),
         ],
         cancellation,
-        false,
     )?;
     if !status.is_empty() {
         return Err(WorkbenchError::Conflict("This worktree contains local changes, untracked or ignored files. Commit, stash, move or remove them before deleting the worktree.".into()));
     }
     if target.branch.is_none() {
-        let reachable = process::text(
-            root,
+        let reachable = repository.text(
             &[
                 "for-each-ref",
                 "--contains",
