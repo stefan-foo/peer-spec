@@ -35,6 +35,14 @@ export interface DocumentKey {
 }
 
 /**
+ * The identity of a discussion's transcript among the views whose reading position is kept: the
+ * discussion's id in place of a specification, and an empty path, which no inventory path is.
+ */
+export function transcriptKey(conversationId: string): DocumentKey {
+  return { specificationId: conversationId, path: "" };
+}
+
+/**
  * The reading positions of this window, per document and per mode (a document keeps one position
  * for Read and another for Source). Positions are kept until the window closes.
  */

@@ -96,6 +96,7 @@ CREATE TABLE resolution_events (
 
 /// A thread belongs either to the entire specification or to retained inline evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DiscussionScope {
     Global,
     Inline,
@@ -135,6 +136,7 @@ pub struct Draft {
 
 /// Stable conversation identity and independent message/resolution concurrency tokens.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Conversation {
     pub scope: DiscussionScope,
     pub read_message_version: i64,
@@ -150,7 +152,9 @@ pub struct Conversation {
 }
 
 /// Observed message and resolution versions authorizing one target in a bulk resolution.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ResolutionTarget {
     pub conversation_id: String,
     pub message_version: i64,
@@ -159,6 +163,7 @@ pub struct ResolutionTarget {
 
 /// One attributed message version. Corrections retain earlier versions unchanged.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Message {
     pub id: String,
     pub conversation_id: String,

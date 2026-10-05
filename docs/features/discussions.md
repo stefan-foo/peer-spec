@@ -61,3 +61,13 @@ Discussion answers now appear progressively in the live response area while Code
 ## Find in a discussion
 
 Use **Ctrl+F** to find text in the open discussion. **Command+F** also searches a focused discussion or composer. Find covers all posted message pages, highlights matches and supports previous/next navigation with wraparound; Escape closes Find first. Formatted mode searches displayed text, while message source mode searches Markdown. Drafts are preserved. Validate with `scripts/test-native-transcript.sh --find-only`.
+
+## Discussions in the desktop app
+
+The desktop app (`desktop/`) shows the same discussions beside the reader. The **Discussions** toolbar button shows or hides the pane; Escape closes it. The list on the left has **Global** and **Inline** scopes and a **Show** filter (All, Open, Unread, Unattached, Resolved; Open by default). The core orders, filters and pages it: newest activity first, an unread dot for messages not yet read, and **More discussions** for the next page. Each inline row says whether the core still finds its passage (Attached, Unattached or Source unavailable). Opening a discussion marks its messages as read.
+
+The open discussion on the right shows its transcript in one document, so **Ctrl+F** (while focus is in the pane) finds across all messages, selection works across messages, and each discussion keeps its reading position while you look at another. Actions: **Rename** (the pencil), **Edit comment** (only your last comment, and only until an agent has received it), **Copy complete discussion as Markdown**, **Resolve** or **Reopen**, **Show in document** (inline, attached) and **Delete**, which first shows how many messages and drafts go and how much history stays. **Resolve all** names the number of open discussions in the scope, including unloaded pages, before it resolves them together.
+
+An inline discussion shows a marker on its block in the reader; selecting the marker opens the discussion. An inline discussion that is Unattached or has an unavailable source shows why and offers **Reattach**: the reader then offers the discussion control on each block, and the block you choose becomes the new attachment (the original passage stays as evidence).
+
+Not in the desktop app yet: starting a discussion, composing, sending and agent runs (next increments), the floating inline card, a detached discussion window, clickable file citations in messages and the inline discussion rail. Validate with `npm test` in `desktop/` (`discussionModel.test.ts`, `transcriptMarkup.test.ts`, `entityCache.test.ts`) and `cargo test -p peer-spec-desktop`; the pane itself has not been checked on screen.

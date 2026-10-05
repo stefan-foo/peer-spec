@@ -281,7 +281,7 @@ status). Phosphor is closer to SF Symbols:
   and minus for zoom.
 
 Lucide was better only for the ellipsis dots and the upright pin. Phosphor's npm package has had
-no release since 2025-05, so instead of a dependency the geometry of the 32 glyphs in use is copied
+no release since 2025-05, so instead of a dependency the geometry of the 50 glyphs in use is copied
 unmodified into `src/components/icons/phosphor.ts`, with the MIT licence beside it
 (`PHOSPHOR-LICENSE.txt`), and recorded in `supply-chain/approvals.toml`. Nothing is hand-drawn. To
 add a glyph, copy its `regular` and `fill` paths from the package's `dist/defs/<Name>.es.js`.
@@ -336,6 +336,15 @@ Each is a deliberate departure, with its reason:
     tall diagram scrolls; they are not scaled by the document zoom.
 17. **Ctrl+F finds in the shown document** and Ctrl+= (also Ctrl++), Ctrl+- and Ctrl+0 zoom, from
     the keyboard, the View menu and the toolbar alike (one command table, `appCommands.ts`).
+18. **Resolve all counts first** (conversations-review.md §19.11). A dialog says how many open discussions
+    of the scope will be resolved, including unloaded pages, before it resolves them; the native
+    button resolves at once.
+19. **An unattached passage is a visible warning** (conversations-review.md §3). The warning, the core's
+    reason and Reattach are above the transcript; the native app keeps them in a collapsed
+    disclosure.
+20. **Message actions sit in the discussion header** (conversations-review.md §5, §19.1). The
+    transcript is one content surface, so Edit comment (the last, still editable comment) and Copy
+    complete discussion are header actions, not a menu on each message card.
 
 ## Implementation map
 
@@ -347,6 +356,7 @@ Each is a deliberate departure, with its reason:
 | `src/components/*.tsx`                        | Button, IconButton, MenuButton, PopUpButton, SegmentedControl, InfoButton, SelectableList and ListRow, SplitView, Toolbar, InlineNotice, Separator |
 | `src/components/icons/`                       | `Icon` and the meaning-to-glyph map; vendored Phosphor geometry and licence                                                                        |
 | `src/app/`                                    | Shell: `App` (split view), `WindowToolbar`, `Breadcrumb`, `WindowControls`, `windowChrome`                                                         |
+| `src/features/discussions/`                   | The Discussions pane: list, thread, transcript markup, dialogs, anchors and markers (T3.1)                                                         |
 | `src/components/Gallery.tsx`                  | Non-routed gallery in the workbench layout; dev URL `/src/components/gallery.html`                                                                 |
 
 The shell uses the design tokens directly; the old alias tokens are gone. `main.tsx` applies the

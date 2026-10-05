@@ -2,11 +2,11 @@
 //! profiles, model discovery (`model/list`), the integration settings read (`config/read`), the
 //! disposable sandbox proof (`command/exec`) and the verification of a started thread. Protocol
 //! discovery and disposable sandbox proofs permit compatible upgrades.
+use super::executable::{self, verify_binary};
 use super::transport::Transport;
 use crate::WorkbenchError;
 use crate::agent::{
-    AgentConfiguration, AgentModel, ProviderKind, policy::verify_binary, stop::StopCheckpoint,
-    unavailable,
+    AgentConfiguration, AgentModel, ProviderKind, stop::StopCheckpoint, unavailable,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -52,6 +52,11 @@ pub(in crate::agent) fn verify_runtime(
     configuration: &AgentConfiguration,
     stop: &StopCheckpoint,
 ) -> Result<(), WorkbenchError> {
+    if !crate::platform::PROVIDER_PROFILE_VERIFIED {
+        return Err(unavailable(
+            "This provider profile is verified only on macOS.",
+        ));
+    }
     verify_binary(executable)?;
     stop.check()?;
     let parent = scratch
@@ -146,7 +151,9 @@ pub(in crate::agent) fn base_overrides() -> Vec<(String, String)> {
 }
 /// Lists the advertised models with the same integration switches as a turn of `integrations`
 /// (F-03): user-disabled MCP servers, plugins and skills stay disabled during discovery too.
-/// `None` (no saved configuration yet) discovers with Codex's own configuration unchanged.
+/// `None` (no saved configuration yet) discovers with Codex's own configuration unchanged. When
+/// Codex fails to start because it cannot load the user's configuration, the error is the update
+/// guidance of [`executable::configuration_refusal`].
 pub(in crate::agent) fn discover(
     executable: &Path,
     cwd: &Path,
@@ -160,14 +167,22 @@ pub(in crate::agent) fn discover(
     if let Some(configuration) = integrations {
         overrides.extend(integration_overrides(configuration));
     }
-    let mut transport = Transport::spawn(
+    let mut transport = match Transport::spawn(
         executable,
         cwd,
         scratch,
         &overrides,
         stop,
         debug_diagnostics,
-    )?;
+    ) {
+        Ok(transport) => transport,
+        // A Codex that cannot load the user's configuration exits before it answers initialize.
+        Err(error) => {
+            return Err(
+                executable::configuration_refusal(executable, scratch, stop)?.unwrap_or(error),
+            );
+        }
+    };
     let mut models = Vec::new();
     let mut cursor = None;
     for _ in 0..10 {
@@ -460,7 +475,7 @@ pub(in crate::agent) fn verify_thread(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::{ModelRef, policy::default_executable};
+    use crate::agent::ModelRef;
 
     #[test]
     fn base_overrides_preserve_codex_capability_configuration() {
@@ -615,7 +630,7 @@ mod tests {
         crate::platform::symlink(base.join("outside"), base.join("repo/escape")).unwrap();
         let temporary = std::env::temp_dir().join(format!("peer-outside-{}", uuid::Uuid::new_v4()));
         std::fs::write(&temporary, "unrelated temporary evidence").unwrap();
-        let executable = default_executable();
+        let executable = executable::default_executable().unwrap();
         let cancellation = StopCheckpoint::from(&crate::Cancellation::new());
         let configuration = AgentConfiguration {
             executable_path: executable.to_str().unwrap().into(),
