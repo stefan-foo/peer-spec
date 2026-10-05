@@ -97,7 +97,7 @@ final class ConversationSession: ObservableObject, Identifiable {
             do {
                 _ = try await workbench.dequeueEditingSession(conversationId: conversationID, revision: snapshot.revision)
                 await editingActivity.refresh()
-                guard scheduledEditingJob == nil else { throw WorkbenchError.Conflict(message: "Editing work changed. Try sending in Ask again.") }
+                guard scheduledEditingJob == nil else { throw WorkbenchError.conflict( "Editing work changed. Try sending in Ask again.") }
                 showsAskModeWarning = false
                 failure = nil
                 isDequeuingForAsk = false

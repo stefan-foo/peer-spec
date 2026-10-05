@@ -197,7 +197,7 @@ impl From<core::EditingJob> for EditingJob {
 /// Why a paused ordered queue does not continue.
 #[derive(uniffi::Enum)]
 pub enum QueueBlockerKind {
-    /// Failed, Rejected, Cancelled or NeedsClarification jobs; skipping them resumes the queue.
+    /// Failed, Rejected or NeedsClarification jobs; skipping them resumes the queue.
     NeedsAttention,
     /// A source operation needs the user's resolution; it cannot be skipped.
     RecoveryRequired,
