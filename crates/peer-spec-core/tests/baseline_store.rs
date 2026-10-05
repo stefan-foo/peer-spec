@@ -64,6 +64,22 @@ fn contents(directory: &Path) -> BTreeMap<String, Vec<u8>> {
     found
 }
 
+/// The number of entries in `root`, without the sibling `*.start-fresh.lock` files that Windows
+/// openers take beside a data directory (SPEC-008 design §4.6).
+fn entries(root: &Path) -> usize {
+    std::fs::read_dir(root)
+        .unwrap()
+        .filter(|entry| {
+            !entry
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".start-fresh.lock")
+        })
+        .count()
+}
+
 fn user_version(directory: &Path) -> i64 {
     Connection::open(directory.join("workbench.sqlite"))
         .unwrap()
@@ -114,7 +130,6 @@ fn newer_stores_are_refused_unmodified_without_deletion_advice() {
     assert_eq!(contents(&fixture.data()), before);
 }
 
-#[cfg_attr(not(unix), ignore = "needs Windows Start fresh (T1.14)")]
 #[test]
 fn start_fresh_archives_the_earlier_store_beside_it_and_creates_a_baseline() {
     let fixture = Fixture::new();
@@ -141,12 +156,10 @@ fn start_fresh_archives_the_earlier_store_beside_it_and_creates_a_baseline() {
 }
 
 #[test]
-fn a_folder_of_other_files_is_refused_and_never_archived_or_narrowed() {
+fn a_folder_of_other_files_is_refused_and_never_archived() {
     let fixture = Fixture::new();
     std::fs::create_dir_all(fixture.data()).unwrap();
     std::fs::write(fixture.data().join("notes.txt"), b"user file").unwrap();
-    #[cfg(unix)]
-    std::fs::set_permissions(fixture.data(), std::fs::Permissions::from_mode(0o755)).unwrap();
     let before = contents(&fixture.data());
     let refused = StoreRefusal::NotADataDirectory {
         path: fixture.data().to_string_lossy().into_owned(),
@@ -160,12 +173,18 @@ fn a_folder_of_other_files_is_refused_and_never_archived_or_narrowed() {
         Err(WorkbenchError::StoreRefused(refusal)) if refusal == refused
     ));
     assert_eq!(contents(&fixture.data()), before);
-    assert_eq!(
-        std::fs::read_dir(&fixture.root).unwrap().count(),
-        1,
-        "nothing archived"
-    );
-    #[cfg(unix)]
+    assert_eq!(entries(&fixture.root), 1, "nothing archived");
+}
+
+#[cfg(unix)] // Unix-only: permission bits of a refused folder of other files are never narrowed.
+#[test]
+fn a_folder_of_other_files_keeps_its_permission_bits() {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.data()).unwrap();
+    std::fs::write(fixture.data().join("notes.txt"), b"user file").unwrap();
+    std::fs::set_permissions(fixture.data(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(fixture.open().is_err());
+    assert!(Workbench::start_fresh(Some(fixture.data().to_str().unwrap()), "test").is_err());
     assert_eq!(
         std::fs::metadata(fixture.data())
             .unwrap()
@@ -184,7 +203,7 @@ fn start_fresh_is_refused_for_a_current_store() {
         Workbench::start_fresh(Some(fixture.data().to_str().unwrap()), "test"),
         Err(WorkbenchError::Conflict(_))
     ));
-    assert_eq!(std::fs::read_dir(&fixture.root).unwrap().count(), 1);
+    assert_eq!(entries(&fixture.root), 1);
 }
 
 #[cfg(unix)] // Unix-only: refuses the rename through the parent's permission bits.
@@ -199,11 +218,10 @@ fn a_failed_archive_rename_leaves_the_original_untouched() {
     std::fs::set_permissions(&fixture.root, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(matches!(result, Err(WorkbenchError::Io(_))));
     assert_eq!(contents(&fixture.data()), before);
-    assert_eq!(std::fs::read_dir(&fixture.root).unwrap().count(), 1);
+    assert_eq!(entries(&fixture.root), 1);
     assert_eq!(user_version(&fixture.data()), 10);
 }
 
-#[cfg_attr(not(unix), ignore = "needs Windows Start fresh (T1.14)")]
 #[test]
 fn a_held_store_is_not_archived() {
     let fixture = Fixture::new();
@@ -214,6 +232,6 @@ fn a_held_store_is_not_archived() {
         Err(WorkbenchError::StoreRefused(StoreRefusal::InUse { holder: Some(holder), .. }))
             if holder.interface == "First"
     ));
-    assert_eq!(std::fs::read_dir(&fixture.root).unwrap().count(), 2);
+    assert_eq!(entries(&fixture.root), 2);
     drop(first);
 }

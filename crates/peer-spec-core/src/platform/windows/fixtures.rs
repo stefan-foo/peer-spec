@@ -36,6 +36,23 @@ pub(crate) fn access_mode(path: &Path) -> AccessMode {
     }
 }
 
+/// Opens `path` for reading as an editor that does not share delete access would, so a rename
+/// of the file fails with a sharing violation while the handle lives.
+pub(crate) fn hold_without_delete_sharing(path: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+    std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(path)
+        .unwrap()
+}
+
+/// Opens `path` for reading with read, write and delete sharing, as most editors do.
+pub(crate) fn hold_with_delete_sharing(path: &Path) -> std::fs::File {
+    std::fs::File::open(path).unwrap()
+}
+
 /// Marks a fixture file executable. Windows has no executable bit; nothing changes.
 pub(crate) fn make_executable(_path: &Path) {}
 

@@ -18,12 +18,12 @@
 //! - `unix/`: `fs` (descriptor-relative entries, directory streams, guarded opens, links,
 //!   durability), `access` (permission bits behind [`AccessMode`]), `metadata` (link count,
 //!   timestamps, file index), `process` (process groups behind [`ProcessTree`], signal mask, exit
-//!   status) and the test-only `fixtures`.
+//!   status, Git install locations) and the test-only `fixtures`.
 //! - `macos/`: `identity` (`fgetattrlist` object identity), `fs` (`renameatx_np`, `errno`) and
 //!   `volume` (`statfs` filesystem kind).
 //! - `windows/`: `nt` (handle-relative `NtCreateFile` and NTSTATUS mapping), `names` (Windows
 //!   name rules), `fs`, `access` (owner-only DACLs behind [`AccessMode`]), `metadata`, `identity`
-//!   (`windows-v1` from `FILE_ID_INFO`), `volume`, `process` (Job objects behind [`ProcessTree`])
+//!   (`windows-v1` from `FILE_ID_INFO`), `volume`, `process` (Job objects behind [`ProcessTree`], Git for Windows install locations)
 //!   and the test-only `fixtures`.
 //!
 //! Advisory leases use the standard library's `File::try_lock` and `File::try_lock_shared`
@@ -41,25 +41,35 @@ mod windows;
 use macos as os;
 
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{exchange, filesystem_kind, object_identity, rename_no_replace};
+pub(crate) use macos::{
+    HELD_DIRECTORY_RENAME, SOURCE_REPLACEMENT, exchange, filesystem_kind, is_cloud_synced,
+    is_sharing_violation, object_identity, rename_no_replace,
+};
 #[cfg(unix)]
 pub(crate) use unix::{
     ProcessTree, access_mode, create_child_directory, create_directory_with, create_file,
-    create_new_child_file, exit_signal, file_index, grants_group_or_other, is_executable,
-    link_count, modified_time, open_child, open_directory, open_directory_following, open_guarded,
-    open_refusal, read_directory, remove_child, set_access_mode, set_file_access_mode,
-    set_modified_time, status_changed_time, symlink, sync_directory, sync_directory_path,
-    unblock_child_exit_signal,
+    create_new_child_file, exit_signal, git_install_locations, grants_group_or_other,
+    inherit_access, is_executable, link_count, modified_time, open_child, open_directory,
+    open_directory_following, open_guarded, open_refusal, path_stat, read_directory, remove_child,
+    set_access_mode, set_file_access_mode, set_modified_time, symlink, sync_directory,
+    sync_directory_path, unblock_child_exit_signal,
 };
 #[cfg(windows)]
 pub(crate) use windows::{
-    ProcessTree, access_mode, create_child_directory, create_directory_with, create_file,
-    create_new_child_file, exchange, exit_signal, file_index, filesystem_kind,
-    grants_group_or_other, is_executable, link_count, modified_time, object_identity, open_child,
-    open_directory, open_directory_following, open_guarded, open_refusal, read_directory,
-    remove_child, rename_no_replace, set_access_mode, set_file_access_mode, set_modified_time,
-    status_changed_time, symlink, sync_directory, sync_directory_path, unblock_child_exit_signal,
+    HELD_DIRECTORY_RENAME, ProcessTree, SOURCE_REPLACEMENT, access_mode, create_child_directory,
+    create_directory_with, create_file, create_new_child_file, exchange, exit_signal,
+    filesystem_kind, git_install_locations, grants_group_or_other, inherit_access, is_cloud_synced,
+    is_executable, is_sharing_violation, link_count, modified_time, object_identity, open_child,
+    open_directory, open_directory_following, open_guarded, open_refusal, path_stat,
+    read_directory, remove_child, rename_no_replace, set_access_mode, set_file_access_mode,
+    set_modified_time, symlink, sync_directory, sync_directory_path, unblock_child_exit_signal,
 };
+
+/// The OS's index of an open file, for tests that compare file identities.
+#[cfg(all(test, unix))]
+pub(crate) use unix::file_index;
+#[cfg(all(test, windows))]
+pub(crate) use windows::file_index;
 
 /// Fixtures for unit tests that need OS-specific access modes, process checks or commands.
 #[cfg(all(test, unix))]
@@ -134,6 +144,18 @@ impl Timestamp {
     }
 }
 
+/// The identity-relevant facts of a file read by path without opening its data
+/// ([`path_stat`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PathStat {
+    pub index: FileIndex,
+    pub size: u64,
+    /// When the contents last changed.
+    pub modified: Timestamp,
+    /// When the contents or metadata last changed (Unix `ctime`, Windows `ChangeTime`).
+    pub changed: Timestamp,
+}
+
 /// The OS's index of a file on its volume. Valid only while the file exists: it is reused after
 /// deletion and is not a durable identity (see [`object_identity`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -199,6 +221,46 @@ pub(crate) enum OpenGuard {
     NoFollowNonBlocking,
     /// Follow links, but a FIFO or device never blocks the open.
     NonBlocking,
+}
+
+/// How proposal application replaces a target file with its staged file on this OS (ADR-003,
+/// SPEC-008 design §4.5). Each OS module sets `SOURCE_REPLACEMENT`; the domain journals the
+/// matching steps.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SourceReplacement {
+    /// One atomic exchange of the target and stage names (SPEC-007 step 4, `SwapIntent` →
+    /// `Swapped`).
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "selected only by the macOS module")
+    )]
+    Exchange,
+    /// No atomic exchange: the target moves to a private original slot (step 4a), then the stage
+    /// moves to the target name (step 4b). Both renames refuse to replace an entry.
+    #[cfg_attr(
+        not(windows),
+        allow(dead_code, reason = "selected only by the Windows module")
+    )]
+    MoveAsideThenInstall,
+}
+
+/// What renaming a directory requires while this process holds a file inside it open (the
+/// data-directory lock), as Start fresh does (SPEC-008 design §4.6).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum HeldDirectoryRename {
+    /// The rename succeeds while the file stays open; the open file moves with the directory.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "selected only by the macOS module")
+    )]
+    WhileOpen,
+    /// Every handle inside the directory must be closed first, so the directory is guarded by a
+    /// sibling lock while its own lock is released.
+    #[cfg_attr(
+        not(windows),
+        allow(dead_code, reason = "selected only by the Windows module")
+    )]
+    AfterClosingHandles,
 }
 
 /// Where a filesystem keeps its data, for refusing unsupported data-directory locations.

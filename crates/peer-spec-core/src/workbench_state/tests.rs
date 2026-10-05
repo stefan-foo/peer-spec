@@ -185,7 +185,7 @@ fn captured_asset_rows(app: &Workbench) -> i64 {
 
 /// SCN-202: checking, reading and rendering never store objects or captured assets; the revision
 /// changes only when the saved bytes change, and equals the rendered revision.
-#[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
+#[cfg_attr(not(unix), ignore = "product paths use backslashes (T1.4, T1.5)")]
 #[test]
 fn revision_checks_and_reads_store_nothing() {
     let projects = Projects::new();

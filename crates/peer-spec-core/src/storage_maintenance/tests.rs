@@ -95,7 +95,6 @@ fn cleanup_rechecks_a_run_lease_acquired_after_inventory() {
     drop(temporary);
 }
 
-#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn cleanup_preserves_discussions_drafts_pending_proposals_and_history_after_restart() {
     let fixture = ProposalFixture::new_inline();
@@ -401,7 +400,6 @@ fn cancelled_or_incomplete_inventory_deletes_nothing() {
     ));
 }
 
-#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn partial_deletion_failure_is_visible_and_retry_preserves_review_evidence() {
     use crate::platform::{self, AccessMode};

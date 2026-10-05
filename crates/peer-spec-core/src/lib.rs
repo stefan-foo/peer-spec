@@ -98,13 +98,15 @@ impl Workbench {
     /// Holding the old directory's lock, re-checks that it still holds a store from before the
     /// baseline, renames it without replacing anything to `<name>-archived-<UTC yyyymmdd-hhmmss>`
     /// beside it, then creates, locks and opens a new baseline directory at the original path.
+    /// On Windows the old directory's own lock is closed for the rename and the sibling
+    /// `<name>.start-fresh.lock` guards both directories instead (SPEC-008 design §4.6).
     /// Nothing is deleted. A failed rename leaves the original untouched and returns the error.
     pub fn start_fresh(
         data_directory: Option<&str>,
         interface: &str,
     ) -> Result<FreshStart, WorkbenchError> {
         let path = storage::data_directory::resolve_for_process(data_directory)?;
-        let previous = storage::DataDirectory::acquire(&path, interface)?;
+        let previous = storage::DataDirectory::acquire_for_start_fresh(&path, interface)?;
         match storage::inspect(&path)? {
             storage::StoreGeneration::PreBaseline => {}
             storage::StoreGeneration::Newer => {
@@ -128,13 +130,15 @@ impl Workbench {
                 )));
             }
         }
-        let archived_directory = previous.archive(std::time::SystemTime::now())?;
-        let opened = storage::DataDirectory::acquire(&path, interface)
+        let archived = previous.archive(std::time::SystemTime::now())?;
+        let archived_directory = archived.path().to_owned();
+        let opened = archived
+            .acquire_replacement(interface)
             .and_then(storage::Store::open)
             .and_then(Self::from_store);
-        // The archive stays locked until its replacement is held, so no other process can open it
-        // in between.
-        drop(previous);
+        // The archive stays guarded until its replacement is held, so no other process can open
+        // either directory in between.
+        drop(archived);
         match opened {
             Ok(workbench) => Ok(FreshStart {
                 workbench,

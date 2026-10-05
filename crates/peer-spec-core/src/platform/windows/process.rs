@@ -2,6 +2,7 @@
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus};
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -142,6 +143,22 @@ fn resume_main_thread(process_id: u32) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Where Git for Windows installs `git.exe`, searched after `PATH` (design §6): the machine-wide
+/// install under each program-files folder, then the per-user install. Only absolute locations
+/// are returned; callers check that the file exists.
+pub(crate) fn git_install_locations() -> Vec<PathBuf> {
+    ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(|folder| PathBuf::from(folder).join(r"Git\cmd\git.exe"))
+        .chain(
+            std::env::var_os("LOCALAPPDATA")
+                .map(|folder| PathBuf::from(folder).join(r"Programs\Git\cmd\git.exe")),
+        )
+        .filter(|path| path.is_absolute())
+        .collect()
 }
 
 /// Unblocks child-exit signals in the started process. Windows has no signals; unchanged.

@@ -21,7 +21,7 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FileAttributeTagInfo, SYNCHRONIZE,
+    FILE_SHARE_WRITE, SYNCHRONIZE,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 use windows_sys::Win32::System::SystemServices::{
@@ -119,9 +119,15 @@ pub(in crate::platform::windows) fn open_relative(
     }
 }
 
-fn zeroed_status_block() -> IO_STATUS_BLOCK {
+/// An `IO_STATUS_BLOCK` for one NT call to fill.
+pub(in crate::platform::windows) fn zeroed_status_block() -> IO_STATUS_BLOCK {
     // SAFETY: IO_STATUS_BLOCK is plain old data for which all-zero bytes are a valid value.
     unsafe { std::mem::zeroed() }
+}
+
+/// A path as the NUL-terminated wide string Win32 calls take.
+pub(in crate::platform::windows) fn wide_path(path: &OsStr) -> Vec<u16> {
+    path.encode_wide().chain(std::iter::once(0)).collect()
 }
 
 /// The delay before retry `attempt` of a sharing violation: 20, 40, 80, 160, 320 ms.
@@ -163,7 +169,7 @@ pub(in crate::platform::windows) fn refuses_reparse_tag(tag: u32) -> bool {
 
 /// Refuses an opened handle whose own entry carries a refused reparse tag.
 pub(in crate::platform::windows) fn require_followable(file: File) -> io::Result<File> {
-    let info: FILE_ATTRIBUTE_TAG_INFO = query(&file, FileAttributeTagInfo)?;
+    let info: FILE_ATTRIBUTE_TAG_INFO = query(&file)?;
     if info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
         && refuses_reparse_tag(info.ReparseTag)
     {
