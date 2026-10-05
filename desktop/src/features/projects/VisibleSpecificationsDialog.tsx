@@ -172,7 +172,7 @@ export function VisibleSpecificationsDialog({
           <Button disabled={saving} onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="prominent" disabled={saving || draft.kind !== "ready"} onClick={() => void save()}>
+          <Button variant="prominent" submit disabled={saving || draft.kind !== "ready"}>
             Save
           </Button>
         </div>

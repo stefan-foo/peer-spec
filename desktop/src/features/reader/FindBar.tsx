@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Icon, IconButton } from "../../components";
+import type { FindStepRequest } from "./ReaderControls";
 
 /** Which match a find selects. */
 export type FindStep = "first" | "next" | "previous";
@@ -36,15 +37,18 @@ function statusText(query: string, result: FindResult | null): string {
  * document down, with the search field, the match status and the previous, next and close
  * buttons. Return selects the next match, Shift+Return the previous one, Escape closes it. It
  * searches `target`, which changes with the presentation; `focusRequest` focuses the field again
- * when find is requested while the bar is open.
+ * when find is requested while the bar is open, and `stepRequest` selects the next or previous
+ * match (Find next and Find previous).
  */
 export function FindBar({
   target,
   focusRequest,
+  stepRequest,
   onClose,
 }: {
   target: FindTarget | null;
   focusRequest: number;
+  stepRequest: FindStepRequest | null;
   onClose: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -76,15 +80,27 @@ export function FindBar({
     };
   }, [target, query]);
 
-  const step = (direction: "next" | "previous") => {
-    if (target === null || query === "") return;
-    target.find(query, direction).then(
-      (found) => {
-        setResult({ query, result: found });
-      },
-      () => undefined,
-    );
-  };
+  const step = useCallback(
+    (direction: "next" | "previous") => {
+      if (target === null || query === "") return;
+      target.find(query, direction).then(
+        (found) => {
+          setResult({ query, result: found });
+        },
+        () => undefined,
+      );
+    },
+    [target, query],
+  );
+
+  // A request made before the bar opened is not replayed.
+  const handledStep = useRef(stepRequest?.serial ?? 0);
+  useEffect(() => {
+    if (stepRequest !== null && stepRequest.serial !== handledStep.current) {
+      handledStep.current = stepRequest.serial;
+      step(stepRequest.direction);
+    }
+  }, [stepRequest, step]);
 
   const close = () => {
     target?.clear();

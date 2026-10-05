@@ -19,7 +19,12 @@ export function RenameDialog({ title, initialName, rename, onRenamed, onClose }:
   const [failure, setFailure] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
 
+  const canRename = !renaming && name.trim() !== "";
+
   const submit = async () => {
+    if (!canRename) {
+      return;
+    }
     setRenaming(true);
     setFailure(null);
     try {
@@ -48,6 +53,10 @@ export function RenameDialog({ title, initialName, rename, onRenamed, onClose }:
             value={name}
             disabled={renaming}
             autoFocus
+            // The name opens selected, as a native text field does when it takes focus.
+            onFocus={(event) => {
+              event.currentTarget.select();
+            }}
             onChange={(event) => {
               setName(event.target.value);
             }}
@@ -58,13 +67,7 @@ export function RenameDialog({ title, initialName, rename, onRenamed, onClose }:
           <Button disabled={renaming} onClick={onClose}>
             Cancel
           </Button>
-          <Button
-            variant="prominent"
-            disabled={renaming || name.trim() === ""}
-            onClick={() => {
-              void submit();
-            }}
-          >
+          <Button variant="prominent" submit disabled={!canRename}>
             Rename
           </Button>
         </div>

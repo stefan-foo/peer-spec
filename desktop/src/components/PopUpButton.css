@@ -29,7 +29,8 @@
   padding: 0 calc(var(--ps-popup-pill) + 8px) 0 var(--space-3);
   font: inherit;
   font-size: var(--font-size-body);
-  line-height: 1;
+  /* The select has a fixed height; a one-em line box would cut descenders. */
+  line-height: normal;
   color: var(--color-text);
   background: var(--color-control);
   border: 0.5px solid var(--color-control-border);

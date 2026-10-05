@@ -44,7 +44,9 @@ export interface Shortcut {
  * `Ctrl+Alt+Shift+F` elsewhere.
  */
 export function shortcutLabel(shortcut: Shortcut, platform: Platform | undefined): string {
-  const key = shortcut.key.toUpperCase();
+  // The Delete key of a Mac keyboard is the backspace key.
+  const key =
+    shortcut.key === "delete" ? (platform === "macos" ? "⌫" : "Delete") : shortcut.key.toUpperCase();
   if (platform === "macos") {
     return `${shortcut.alt === true ? "⌥" : ""}${shortcut.shift === true ? "⇧" : ""}⌘${key}`;
   }

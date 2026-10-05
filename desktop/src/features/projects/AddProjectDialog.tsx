@@ -91,12 +91,6 @@ export function AddProjectDialog({ onAdded, onCatalogMayHaveChanged, onClose }: 
           event.preventDefault();
           void add();
         }}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
-            event.preventDefault();
-            void add();
-          }
-        }}
       >
         <label className="dialog-field">
           <span>Name</span>
@@ -150,7 +144,7 @@ export function AddProjectDialog({ onAdded, onCatalogMayHaveChanged, onClose }: 
             </span>
           )}
           <Button onClick={cancel}>Cancel</Button>
-          <Button variant="prominent" disabled={!canAdd} onClick={() => void add()}>
+          <Button variant="prominent" submit disabled={!canAdd}>
             Add
           </Button>
         </div>

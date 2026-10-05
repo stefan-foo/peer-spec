@@ -4,9 +4,10 @@
 //! same code a click in the interface runs, so the menu cannot diverge from the toolbar and
 //! sidebar. Quit is the one action the host performs itself.
 //!
-//! The actions are the ones the interface has today: add a project, refresh the selected project,
-//! search, show or hide the sidebar, and the reader's find and zoom. Later features add their items
-//! here, with their accelerators, in the same place.
+//! The actions are the ones the interface has today: add a project or a specification, rename,
+//! close and refresh the selected project, search, show or hide the sidebar, and the reader's
+//! presentation, find and zoom. Later features add their items here, with their accelerators, in
+//! the same place.
 
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Runtime};
@@ -18,10 +19,17 @@ pub(crate) const APP_COMMAND_EVENT: &str = "app-command";
 
 /// The action ids the interface understands (`desktop/src/app/appCommands.ts`).
 const ADD_PROJECT: &str = "add_project";
+const ADD_SPECIFICATION: &str = "add_specification";
+const RENAME_PROJECT: &str = "rename_project";
+const CLOSE_PROJECT: &str = "close_project";
 const REFRESH_PROJECT: &str = "refresh_project";
 const SEARCH_PROJECTS: &str = "search_projects";
 const TOGGLE_SIDEBAR: &str = "toggle_sidebar";
 const FIND_IN_DOCUMENT: &str = "find_in_document";
+const FIND_NEXT: &str = "find_next";
+const FIND_PREVIOUS: &str = "find_previous";
+const READ_MODE: &str = "read_mode";
+const SOURCE_MODE: &str = "source_mode";
 const ZOOM_IN: &str = "zoom_in";
 const ZOOM_OUT: &str = "zoom_out";
 const ZOOM_ACTUAL: &str = "zoom_actual";
@@ -38,6 +46,32 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         "Add project…",
         true,
         Some("CmdOrCtrl+Shift+O"),
+    )?;
+    let add_specification = MenuItem::with_id(
+        app,
+        ADD_SPECIFICATION,
+        "Add specification…",
+        true,
+        Some("CmdOrCtrl+N"),
+    )?;
+    let rename_project = MenuItem::with_id(
+        app,
+        RENAME_PROJECT,
+        "Rename project…",
+        true,
+        Some("CmdOrCtrl+Shift+R"),
+    )?;
+    // The Delete key of a Mac keyboard is the backspace key.
+    #[cfg(target_os = "macos")]
+    let close_accelerator = "CmdOrCtrl+Shift+Backspace";
+    #[cfg(not(target_os = "macos"))]
+    let close_accelerator = "CmdOrCtrl+Shift+Delete";
+    let close_project = MenuItem::with_id(
+        app,
+        CLOSE_PROJECT,
+        "Close project",
+        true,
+        Some(close_accelerator),
     )?;
     let refresh = MenuItem::with_id(
         app,
@@ -68,6 +102,16 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         Some("CmdOrCtrl+F"),
     )?;
+    let find_next = MenuItem::with_id(app, FIND_NEXT, "Find next", true, Some("CmdOrCtrl+G"))?;
+    let find_previous = MenuItem::with_id(
+        app,
+        FIND_PREVIOUS,
+        "Find previous",
+        true,
+        Some("CmdOrCtrl+Shift+G"),
+    )?;
+    let read_mode = MenuItem::with_id(app, READ_MODE, "Read", true, Some("CmdOrCtrl+1"))?;
+    let source_mode = MenuItem::with_id(app, SOURCE_MODE, "Source", true, Some("CmdOrCtrl+2"))?;
     let zoom_in = MenuItem::with_id(app, ZOOM_IN, "Zoom in", true, Some("CmdOrCtrl+="))?;
     let zoom_out = MenuItem::with_id(app, ZOOM_OUT, "Zoom out", true, Some("CmdOrCtrl+-"))?;
     let settings = MenuItem::with_id(app, OPEN_SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?;
@@ -89,7 +133,19 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &PredefinedMenuItem::quit(app, None)?,
         ],
     )?;
-    let file = Submenu::with_items(app, "File", true, &[&add_project, &refresh])?;
+    let file = Submenu::with_items(
+        app,
+        "File",
+        true,
+        &[
+            &add_project,
+            &add_specification,
+            &PredefinedMenuItem::separator(app)?,
+            &rename_project,
+            &close_project,
+            &refresh,
+        ],
+    )?;
     #[cfg(not(target_os = "macos"))]
     {
         file.append(&PredefinedMenuItem::separator(app)?)?;
@@ -130,6 +186,12 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &search,
             &PredefinedMenuItem::separator(app)?,
             &find,
+            &find_next,
+            &find_previous,
+            &PredefinedMenuItem::separator(app)?,
+            &read_mode,
+            &source_mode,
+            &PredefinedMenuItem::separator(app)?,
             &zoom_in,
             &zoom_out,
             &zoom_actual,
