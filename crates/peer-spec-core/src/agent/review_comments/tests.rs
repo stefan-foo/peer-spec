@@ -7,7 +7,6 @@ use crate::{
     review::test_support::ProposalFixture,
 };
 use serde_json::{Value, json};
-use std::os::unix::fs::PermissionsExt;
 
 fn id() -> String {
     uuid::Uuid::new_v4().to_string()
@@ -122,14 +121,15 @@ fn lookup_freezes_only_unresolved_posted_threads_and_retains_historical_anchors(
     assert_eq!(discussion["original_anchor"]["selected_source"], "Café 🚀");
     assert!(!String::from_utf8(bytes).unwrap().contains("LATER_REPLY"));
     assert_eq!(
-        std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
-        0o400
+        crate::platform::fixtures::access_mode(&path),
+        crate::platform::AccessMode::OWNER_READ
     );
     let fresh = serde_json::to_value(snapshot(&app, &fixture.specification_id)).unwrap();
     assert_eq!(fresh["discussions"].as_array().unwrap().len(), 2);
     assert!(fresh.to_string().contains("LATER_REPLY"));
 }
 
+#[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
 #[test]
 fn global_capture_advertises_lookup_without_injecting_comments_and_old_admissions_still_decode() {
     let fixture = ProposalFixture::new();

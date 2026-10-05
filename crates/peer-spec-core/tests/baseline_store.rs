@@ -2,6 +2,7 @@
 use peer_spec_core::{StoreRefusal, Workbench, WorkbenchError};
 use rusqlite::Connection;
 use std::collections::BTreeMap;
+#[cfg(unix)] // Permission-bit fixtures; Windows tests skip those steps.
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -36,6 +37,7 @@ impl Fixture {
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
+        #[cfg(unix)]
         let _ = std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(0o700));
         let _ = std::fs::remove_dir_all(&self.root);
     }
@@ -112,6 +114,7 @@ fn newer_stores_are_refused_unmodified_without_deletion_advice() {
     assert_eq!(contents(&fixture.data()), before);
 }
 
+#[cfg_attr(not(unix), ignore = "needs Windows Start fresh (T1.14)")]
 #[test]
 fn start_fresh_archives_the_earlier_store_beside_it_and_creates_a_baseline() {
     let fixture = Fixture::new();
@@ -142,6 +145,7 @@ fn a_folder_of_other_files_is_refused_and_never_archived_or_narrowed() {
     let fixture = Fixture::new();
     std::fs::create_dir_all(fixture.data()).unwrap();
     std::fs::write(fixture.data().join("notes.txt"), b"user file").unwrap();
+    #[cfg(unix)]
     std::fs::set_permissions(fixture.data(), std::fs::Permissions::from_mode(0o755)).unwrap();
     let before = contents(&fixture.data());
     let refused = StoreRefusal::NotADataDirectory {
@@ -161,6 +165,7 @@ fn a_folder_of_other_files_is_refused_and_never_archived_or_narrowed() {
         1,
         "nothing archived"
     );
+    #[cfg(unix)]
     assert_eq!(
         std::fs::metadata(fixture.data())
             .unwrap()
@@ -182,6 +187,7 @@ fn start_fresh_is_refused_for_a_current_store() {
     assert_eq!(std::fs::read_dir(&fixture.root).unwrap().count(), 1);
 }
 
+#[cfg(unix)] // Unix-only: refuses the rename through the parent's permission bits.
 #[test]
 fn a_failed_archive_rename_leaves_the_original_untouched() {
     let fixture = Fixture::new();
@@ -197,6 +203,7 @@ fn a_failed_archive_rename_leaves_the_original_untouched() {
     assert_eq!(user_version(&fixture.data()), 10);
 }
 
+#[cfg_attr(not(unix), ignore = "needs Windows Start fresh (T1.14)")]
 #[test]
 fn a_held_store_is_not_archived() {
     let fixture = Fixture::new();

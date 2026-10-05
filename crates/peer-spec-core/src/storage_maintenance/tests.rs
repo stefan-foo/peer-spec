@@ -12,6 +12,7 @@ fn row(usage: &StorageUsage, category: StorageCategory) -> &StorageUsageRow {
         .unwrap()
 }
 
+#[cfg_attr(not(unix), ignore = "runs ulimit through /bin/sh")]
 #[test]
 fn many_run_folders_refresh_and_clear_with_a_low_file_limit() {
     const CHILD_ENV: &str = "PEER_SPEC_STORAGE_LOW_FILE_LIMIT";
@@ -94,6 +95,7 @@ fn cleanup_rechecks_a_run_lease_acquired_after_inventory() {
     drop(temporary);
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn cleanup_preserves_discussions_drafts_pending_proposals_and_history_after_restart() {
     let fixture = ProposalFixture::new_inline();
@@ -399,9 +401,10 @@ fn cancelled_or_incomplete_inventory_deletes_nothing() {
     ));
 }
 
+#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn partial_deletion_failure_is_visible_and_retry_preserves_review_evidence() {
-    use std::os::unix::fs::PermissionsExt;
+    use crate::platform::{self, AccessMode};
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let proposal = fixture.propose(&app);
@@ -412,9 +415,9 @@ fn partial_deletion_failure_is_visible_and_retry_preserves_review_evidence() {
         .join("scratch/locked");
     std::fs::create_dir_all(&protected).unwrap();
     std::fs::write(protected.join("temporary"), "cannot remove yet").unwrap();
-    std::fs::set_permissions(&protected, std::fs::Permissions::from_mode(0o555)).unwrap();
+    platform::set_access_mode(&protected, AccessMode::OWNER_READ_EXECUTE).unwrap();
     let result = app.clear_temporary_storage(&Cancellation::new());
-    std::fs::set_permissions(&protected, std::fs::Permissions::from_mode(0o755)).unwrap();
+    platform::set_access_mode(&protected, AccessMode::SHARED_DIRECTORY).unwrap();
     assert!(result.unwrap_err().to_string().contains("Cleanup stopped"));
     assert_eq!(
         app.list_messages(&fixture.conversation_id, 0)
