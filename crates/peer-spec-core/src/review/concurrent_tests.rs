@@ -191,7 +191,7 @@ fn overlap_missing_binary_and_linked_targets_never_write_any_file() {
             "binary" => std::fs::write(&path, [0xff]).unwrap(),
             "symlink" => {
                 std::fs::remove_file(&path).unwrap();
-                std::os::unix::fs::symlink("rules.yaml", &path).unwrap();
+                crate::platform::symlink("rules.yaml", &path).unwrap();
             }
             "hardlink" => std::fs::hard_link(&path, fixture.root.join("other.md")).unwrap(),
             _ => unreachable!(),

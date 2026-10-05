@@ -77,15 +77,6 @@ fn empty_relative_or_homeless_resolution_is_refused_without_fallback() {
 }
 
 #[test]
-fn only_mounts_flagged_local_are_accepted() {
-    let local = libc::MNT_LOCAL as u32;
-    assert!(is_local_mount(local));
-    assert!(is_local_mount(local | 0x1));
-    assert!(!is_local_mount(0));
-    assert!(!is_local_mount(!local));
-}
-
-#[test]
 fn cloud_provider_roots_are_recognized_under_home_only() {
     let home = Path::new("/Users/example");
     assert!(is_in_cloud_provider_root(

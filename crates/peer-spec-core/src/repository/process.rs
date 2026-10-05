@@ -1,10 +1,9 @@
 //! Bounded local Git subprocesses; commands use argument arrays and never a shell.
 //! This module owns the classification of Git failures ([`GitFailureKind`]) from exit status
 //! and diagnostics, because it is the only place that runs Git.
-use crate::{Cancellation, GitFailureKind, WorkbenchError};
+use crate::{Cancellation, GitFailureKind, WorkbenchError, platform};
 use std::{
     io::Read,
-    os::unix::process::CommandExt,
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
     time::{Duration, Instant},
@@ -17,11 +16,9 @@ const TIME_LIMIT: Duration = Duration::from_secs(30);
 struct GitChild(Child);
 impl Drop for GitChild {
     fn drop(&mut self) {
-        // SAFETY: Command creates a new process group with this child's PID. Negative PID targets
-        // only that group; no descriptor ownership is transferred. wait reaps our direct child.
-        unsafe {
-            libc::kill(-(self.0.id() as i32), libc::SIGKILL);
-        }
+        // Command creates a new process group with this child's PID; only that group is
+        // signalled. wait reaps our direct child.
+        platform::kill_process_group(&self.0);
         let _ = self.0.wait();
     }
 }
@@ -176,8 +173,8 @@ fn execute(
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0);
+        .stderr(Stdio::piped());
+    platform::own_process_group(&mut command);
     // Ambient Git overrides must not redirect a command away from the verified repository.
     for (key, _) in std::env::vars_os() {
         if key.as_encoded_bytes().starts_with(b"GIT_") {

@@ -226,12 +226,7 @@ pub(crate) fn observe_project(
             }
             let child = match files::open_child(&directory, &name, true) {
                 Ok(child) => child,
-                Err(error)
-                    if matches!(
-                        error.raw_os_error(),
-                        Some(libc::ENOTDIR) | Some(libc::ELOOP) | Some(libc::ENOENT)
-                    ) =>
-                {
+                Err(error) if crate::platform::open_refusal(&error).is_some() => {
                     continue;
                 }
                 Err(error) => {

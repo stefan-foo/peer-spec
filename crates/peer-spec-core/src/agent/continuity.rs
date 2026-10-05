@@ -278,11 +278,12 @@ fn instruction_digests<'a>(
             return Err(refused());
         }
         // A replaced instruction source must not block setup by becoming a FIFO or device.
-        use std::os::unix::fs::OpenOptionsExt;
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(path)?;
+        use crate::platform::{self, OpenGuard};
+        let file = platform::guard_open(
+            std::fs::OpenOptions::new().read(true),
+            OpenGuard::NonBlocking,
+        )
+        .open(path)?;
         if !file.metadata()?.is_file() || result.contains_key(path) {
             return Err(refused());
         }

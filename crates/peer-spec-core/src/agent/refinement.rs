@@ -3,11 +3,11 @@
 mod provider;
 
 use super::{persistence, repository::RepositoryContext};
+use crate::platform::{self, OpenGuard};
 use crate::{Cancellation, Workbench, WorkbenchError, preferences::InlineChatDefaults};
 use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
 use std::io::Read;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 const FILE_NAME: &str = "prompt-refinement.json";
@@ -150,10 +150,11 @@ impl Workbench {
 }
 
 fn load(directory: &Path) -> Result<PromptRefinementSettings, WorkbenchError> {
-    let file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(directory.join(FILE_NAME))
+    let file = match platform::guard_open(
+        OpenOptions::new().read(true),
+        OpenGuard::NoFollowNonBlocking,
+    )
+    .open(directory.join(FILE_NAME))
     {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

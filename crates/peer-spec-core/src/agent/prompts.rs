@@ -1,9 +1,9 @@
 //! Personal steering templates are file-backed; runtime permissions remain provider-owned settings.
+use crate::platform::{self, OpenGuard};
 use crate::{Workbench, WorkbenchError};
 use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
 use std::io::Read;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 const FILE_NAME: &str = "prompts.json";
@@ -92,10 +92,11 @@ impl Workbench {
 }
 
 pub(super) fn load(directory: &Path) -> Result<AgentPromptTemplates, WorkbenchError> {
-    let file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(directory.join(FILE_NAME))
+    let file = match platform::guard_open(
+        OpenOptions::new().read(true),
+        OpenGuard::NoFollowNonBlocking,
+    )
+    .open(directory.join(FILE_NAME))
     {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -241,7 +242,7 @@ fn render_template(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::platform::fixtures;
 
     #[test]
     fn templates_persist_across_restart_and_are_isolated() {
@@ -267,14 +268,7 @@ mod tests {
             isolated.agent_prompt_settings().unwrap().templates,
             AgentPromptTemplates::default()
         );
-        assert_eq!(
-            std::fs::metadata(first.join(FILE_NAME))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
-        );
+        assert_eq!(fixtures::mode(&first.join(FILE_NAME)), 0o600);
         let before = std::fs::read(first.join(FILE_NAME)).unwrap();
         assert!(
             app.save_agent_prompt_templates(AgentPromptTemplates {

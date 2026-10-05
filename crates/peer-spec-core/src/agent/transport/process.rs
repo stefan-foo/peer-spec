@@ -2,9 +2,9 @@
 //! JSON-RPC correlation and diagnostics remain in the parent transport.
 use super::{Frame, unavailable};
 use crate::WorkbenchError;
+use crate::platform;
 use serde::Serialize;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -47,27 +47,14 @@ impl ProviderProcess {
             .stdout(Stdio::piped())
             // Provider diagnostics may contain private source or transcript bytes.
             // Product failures come from the bounded protocol, never an inherited log stream.
-            .stderr(Stdio::piped())
-            .process_group(0);
+            .stderr(Stdio::piped());
+        platform::own_process_group(&mut command);
         for (key, value) in overrides {
             command.arg("-c").arg(format!("{key}={value}"));
         }
         // Dispatch workers block SIGCHLD, and Rust workers inherit their caller's mask.
         // Codex needs child-exit delivery during thread setup. Change only the child mask.
-        // SAFETY: pre_exec runs after fork; these signal operations are async-signal-safe,
-        // use initialized stack storage, and do not allocate or acquire application locks.
-        unsafe {
-            command.pre_exec(|| {
-                let mut signals = std::mem::zeroed();
-                if libc::sigemptyset(&mut signals) != 0
-                    || libc::sigaddset(&mut signals, libc::SIGCHLD) != 0
-                    || libc::sigprocmask(libc::SIG_UNBLOCK, &signals, std::ptr::null_mut()) != 0
-                {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
+        platform::unblock_child_exit_signal(&mut command);
         Self::from_child(command.spawn()?)
     }
 
@@ -170,11 +157,9 @@ impl ProviderProcess {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        // SAFETY: process_group(0) creates an exclusive group with the spawned child's PID.
-        // No process ID supplied by provider output or user text is accepted here.
-        unsafe {
-            libc::kill(-(self.child.id() as i32), libc::SIGKILL);
-        }
+        // The spawn created an exclusive group with the child's PID. No process ID supplied by
+        // provider output or user text is accepted here.
+        platform::kill_process_group(&self.child);
         let _ = self.child.wait();
         // Drain the bounded reader queue while it observes EOF so a full queue cannot deadlock join.
         while self
@@ -203,18 +188,13 @@ impl Drop for ProviderProcess {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::fixtures;
 
     /// Ensures a failed assertion still reaps only the child created by this test.
     struct TestChild(i32);
     impl Drop for TestChild {
         fn drop(&mut self) {
-            // SAFETY: waitpid verifies this is still our unreaped child before signalling its group.
-            unsafe {
-                if libc::waitpid(self.0, std::ptr::null_mut(), libc::WNOHANG) == 0 {
-                    libc::kill(-self.0, libc::SIGKILL);
-                    libc::waitpid(self.0, std::ptr::null_mut(), 0);
-                }
-            }
+            fixtures::reap_child_group(self.0);
         }
     }
 
@@ -222,7 +202,7 @@ mod tests {
     fn pipe_setup_failure_terminates_and_reaps_the_owned_child() {
         for missing in ["stdin", "stdout", "stderr"] {
             let mut command = Command::new("/bin/sleep");
-            command.arg("60").process_group(0);
+            platform::own_process_group(command.arg("60"));
             command.stdin(if missing == "stdin" {
                 Stdio::null()
             } else {
@@ -244,32 +224,17 @@ mod tests {
             let error = ProviderProcess::from_child(child).err().unwrap();
 
             assert!(error.to_string().contains(missing), "{error}");
-            // SAFETY: signal 0 queries existence without sending a signal to the owned PID.
-            assert_eq!(unsafe { libc::kill(owned.0, 0) }, -1);
-            assert_eq!(
-                std::io::Error::last_os_error().raw_os_error(),
-                Some(libc::ESRCH)
-            );
-            // SAFETY: WNOHANG checks whether teardown reaped this specific child.
-            assert_eq!(
-                unsafe { libc::waitpid(owned.0, std::ptr::null_mut(), libc::WNOHANG) },
-                -1
-            );
-            assert_eq!(
-                std::io::Error::last_os_error().raw_os_error(),
-                Some(libc::ECHILD)
-            );
+            assert!(fixtures::process_is_gone(owned.0));
+            // Teardown reaped this specific child.
+            assert!(fixtures::child_is_reaped(owned.0));
         }
     }
 
     #[test]
     fn termination_drains_a_full_reader_queue_and_is_idempotent() {
-        let mut child = Command::new("/bin/sleep")
-            .arg("60")
-            .stdin(Stdio::piped())
-            .process_group(0)
-            .spawn()
-            .unwrap();
+        let mut command = Command::new("/bin/sleep");
+        command.arg("60").stdin(Stdio::piped());
+        let mut child = platform::own_process_group(&mut command).spawn().unwrap();
         let owned = TestChild(child.id() as i32);
         let (sender, receiver) = mpsc::sync_channel(1);
         sender.send(Err("queued frame".into())).unwrap();
@@ -302,7 +267,7 @@ mod tests {
         });
         completion.recv_timeout(Duration::from_secs(5)).unwrap();
         worker.join().unwrap();
-        // SAFETY: signal 0 verifies the owned child is gone after both termination calls.
-        assert_eq!(unsafe { libc::kill(owned.0, 0) }, -1);
+        // The owned child is gone after both termination calls.
+        assert!(fixtures::process_is_gone(owned.0));
     }
 }

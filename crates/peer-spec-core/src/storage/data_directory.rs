@@ -6,11 +6,9 @@
 
 use super::settings::write_personal_settings;
 use crate::domain::{DataDirectoryHolder, StoreRefusal, WorkbenchError};
+use crate::platform::{self, AccessMode, FilesystemKind, OpenGuard};
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
-use std::os::fd::AsRawFd;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -53,13 +51,10 @@ impl DataDirectory {
         require_absolute(path)?;
         refuse_location(path, home)?;
         create_owner_only(path)?;
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        platform::create_with(&mut options, AccessMode::OWNER_READ_WRITE);
+        let lock = platform::guard_open(&mut options, OpenGuard::NoFollow)
             .open(path.join(LOCK_FILE))
             .map_err(|error| not_writable(path, &error))?;
         match lock.try_lock() {
@@ -111,38 +106,21 @@ impl DataDirectory {
         let archived_name = archive_name(name, now)?;
         let archived = parent.join(&archived_name);
         let parent_directory = File::open(parent)?;
-        let from = CString::new(name.as_bytes()).map_err(|_| {
+        let from = CString::new(name.as_encoded_bytes()).map_err(|_| {
             WorkbenchError::InvalidInput("The data directory name contains a NUL byte.".into())
         })?;
-        let to = CString::new(archived_name.as_bytes()).map_err(|_| {
+        let to = CString::new(archived_name.as_encoded_bytes()).map_err(|_| {
             WorkbenchError::InvalidInput("The archive name contains a NUL byte.".into())
         })?;
-        #[cfg(target_os = "macos")]
-        // SAFETY: both names are single components resolved against the same open parent
-        // descriptor, which outlives the call; RENAME_EXCL refuses to replace an existing entry.
-        let result = unsafe {
-            libc::renameatx_np(
-                parent_directory.as_raw_fd(),
-                from.as_ptr(),
-                parent_directory.as_raw_fd(),
-                to.as_ptr(),
-                libc::RENAME_EXCL,
-            )
-        };
-        #[cfg(not(target_os = "macos"))]
-        let result = {
-            let _ = (&from, &to, &parent_directory);
-            return Err(WorkbenchError::InvalidInput(
-                "Archiving a data directory needs this platform's verified exclusive rename."
-                    .into(),
-            ));
-        };
-        if result != 0 {
+        // Both names are single components resolved against the same open parent directory,
+        // which outlives the call; the rename refuses to replace an existing entry.
+        if let Err(error) =
+            platform::rename_no_replace(&parent_directory, &from, &parent_directory, &to)
+        {
             return Err(WorkbenchError::Io(format!(
-                "The data directory {} could not be archived as {}: {}. It was left unchanged.",
+                "The data directory {} could not be archived as {}: {error}. It was left unchanged.",
                 display(&self.path),
                 display(&archived),
-                std::io::Error::last_os_error()
             )));
         }
         parent_directory.sync_all()?;
@@ -189,11 +167,6 @@ pub(crate) fn resolve_for_process(explicit: Option<&str>) -> Result<PathBuf, Wor
         std::env::var_os(ENVIRONMENT_VARIABLE).as_deref(),
         std::env::home_dir().as_deref(),
     )
-}
-
-/// Whether `statfs` flags describe a filesystem local to this computer.
-pub(crate) fn is_local_mount(flags: u32) -> bool {
-    flags & libc::MNT_LOCAL as u32 != 0
 }
 
 /// Whether `path` is inside a known cloud-provider root of `home`. Both must already be canonical.
@@ -293,7 +266,9 @@ fn refuse_location(path: &Path, home: Option<&Path>) -> Result<(), WorkbenchErro
             ));
         }
     }
-    if !is_local_mount(mount_flags(existing).map_err(|error| not_writable(path, &error))?) {
+    if platform::filesystem_kind(existing).map_err(|error| not_writable(path, &error))?
+        != FilesystemKind::Local
+    {
         return Err(WorkbenchError::StoreRefused(
             StoreRefusal::NetworkFilesystem {
                 path: display(path),
@@ -303,26 +278,15 @@ fn refuse_location(path: &Path, home: Option<&Path>) -> Result<(), WorkbenchErro
     Ok(())
 }
 
-fn mount_flags(path: &Path) -> std::io::Result<u32> {
-    let path = CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| std::io::Error::other("the path contains a NUL byte"))?;
-    let mut status = std::mem::MaybeUninit::<libc::statfs>::zeroed();
-    // SAFETY: `path` is NUL-terminated and `status` is writable storage for one `statfs` record.
-    if unsafe { libc::statfs(path.as_ptr(), status.as_mut_ptr()) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: a successful statfs call initialized the record.
-    Ok(unsafe { status.assume_init() }.f_flags)
-}
-
-/// Creates the directory with mode 0700 and narrows an existing directory to its owner, unless it
+/// Creates the directory owner-only (mode 0700) and narrows an existing directory to its owner, unless it
 /// holds unrelated files: that folder is refused when opened and its permissions stay the owner's.
 fn create_owner_only(path: &Path) -> Result<(), WorkbenchError> {
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)
-        .map_err(|error| not_writable(path, &error))?;
+    platform::create_directory_with(
+        DirBuilder::new().recursive(true),
+        AccessMode::OWNER_ONLY_DIRECTORY,
+    )
+    .create(path)
+    .map_err(|error| not_writable(path, &error))?;
     let metadata = std::fs::metadata(path).map_err(|error| not_writable(path, &error))?;
     if !metadata.is_dir() {
         return Err(WorkbenchError::StoreRefused(StoreRefusal::NotWritable {
@@ -330,12 +294,12 @@ fn create_owner_only(path: &Path) -> Result<(), WorkbenchError> {
             reason: "it is not a directory".into(),
         }));
     }
-    if metadata.permissions().mode() & 0o077 != 0
+    if platform::grants_group_or_other(&metadata)
         && !super::DirectoryContents::read(path)
             .map_err(|error| not_writable(path, &error))?
             .is_unrelated()
     {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+        platform::set_access_mode(path, AccessMode::OWNER_ONLY_DIRECTORY)
             .map_err(|error| not_writable(path, &error))?;
     }
     Ok(())

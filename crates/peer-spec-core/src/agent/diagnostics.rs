@@ -1,9 +1,9 @@
 //! Bounded local startup evidence. Protocol payloads, credentials and tool output are never copied.
 use crate::WorkbenchError;
+use crate::platform::{self, AccessMode};
 use serde_json::{Value, json};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -28,11 +28,11 @@ impl StartupTrace {
             });
         }
         let path = scratch.join(format!("provider-startup-{}.jsonl", uuid::Uuid::new_v4()));
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)?;
+        let file = platform::create_with(
+            OpenOptions::new().write(true).create_new(true),
+            AccessMode::OWNER_READ_WRITE,
+        )
+        .open(path)?;
         let mut trace = Self {
             file: Some(file),
             started: Instant::now(),
@@ -242,7 +242,6 @@ mod tests {
     }
     #[test]
     fn trace_is_private_bounded_and_marks_truncation() {
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir(&root).unwrap();
         let mut trace = StartupTrace::new(&root, true).unwrap();
@@ -258,10 +257,7 @@ mod tests {
             .unwrap()
             .unwrap()
             .path();
-        assert_eq!(
-            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
+        assert_eq!(crate::platform::fixtures::mode(&path), 0o600);
         let bytes = std::fs::read_to_string(path).unwrap();
         assert!(bytes.len() < LIMIT + 100);
         assert_eq!(bytes.matches("trace_truncated").count(), 1);
