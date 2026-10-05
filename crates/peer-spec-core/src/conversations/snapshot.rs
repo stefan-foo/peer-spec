@@ -27,6 +27,11 @@ pub struct ConversationSnapshot {
     pub conversation: Conversation,
     /// The message a person may still correct, when there is one.
     pub editable_message_id: Option<String>,
+    /// The conversation's newest personal run whose provider turn is in progress. A run the
+    /// specification's Single worker executes for a queued request is not the discussion's own.
+    pub active_run_id: Option<String>,
+    /// The conversation's newest personal run of any status, with the same filtering.
+    pub latest_run_id: Option<String>,
 }
 
 /// One transcript page. `after` is the cursor that produced it: the ordinal of the message
@@ -49,9 +54,13 @@ impl Workbench {
         let transaction = reads.unchecked_transaction()?;
         let conversation = required_conversation(&transaction, conversation_id)?;
         let editable_message_id = editable_message_id(&transaction, &conversation)?;
+        let (active_run_id, latest_run_id) =
+            crate::agent::personal_run_ids(&transaction, conversation_id)?;
         Ok(ConversationSnapshot {
             conversation,
             editable_message_id,
+            active_run_id,
+            latest_run_id,
         })
     }
 
@@ -164,20 +173,22 @@ fn editable_message_id(
     connection: &Connection,
     conversation: &Conversation,
 ) -> Result<Option<String>, WorkbenchError> {
+    let sql = format!(
+        "SELECT m.id FROM messages m
+         WHERE m.conversation_id=?1 AND m.actor=?3
+           AND m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=?1)
+           AND NOT EXISTS (
+               SELECT 1 FROM agent_runs r WHERE r.conversation_id=?1
+                 AND {active} AND NOT {worker})
+           AND NOT EXISTS (
+               SELECT 1 FROM agent_runs r WHERE r.conversation_id=?1
+                 AND json_extract(r.snapshot,'$.captured_message_version')>=?2)",
+        active = crate::agent::ACTIVE_RUN,
+        worker = crate::agent::WORKER_RUN,
+    );
     Ok(connection
         .query_row(
-            "SELECT m.id FROM messages m
-             WHERE m.conversation_id=?1 AND m.actor=?3
-               AND m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=?1)
-               AND NOT EXISTS (
-                   SELECT 1 FROM agent_runs r WHERE r.conversation_id=?1
-                     AND json_extract(r.snapshot,'$.status')
-                         IN ('Preparing','Running','WaitingForAnswers','Applying')
-                     AND NOT EXISTS (SELECT 1 FROM editing_jobs j
-                                     WHERE j.id=r.id AND j.mode='SingleWorker'))
-               AND NOT EXISTS (
-                   SELECT 1 FROM agent_runs r WHERE r.conversation_id=?1
-                     AND json_extract(r.snapshot,'$.captured_message_version')>=?2)",
+            &sql,
             params![
                 conversation.id,
                 conversation.message_version,
@@ -186,4 +197,21 @@ fn editable_message_id(
             |row| row.get(0),
         )
         .optional()?)
+}
+
+/// Whether a message a person wrote follows the message `message_id` in the conversation. A
+/// message that is not in the conversation has no followers: the answer is `false`, not an error,
+/// because a suggestion may name the run that produced it before any answer was committed.
+pub(crate) fn has_following_person_message(
+    connection: &Connection,
+    conversation_id: &str,
+    message_id: &str,
+) -> Result<bool, WorkbenchError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM messages later
+         WHERE later.conversation_id=?1 AND later.actor=?3
+           AND later.ordinal>(SELECT ordinal FROM messages WHERE id=?2 AND conversation_id=?1))",
+        params![conversation_id, message_id, actor::LOCAL_HUMAN],
+        |row| row.get(0),
+    )?)
 }

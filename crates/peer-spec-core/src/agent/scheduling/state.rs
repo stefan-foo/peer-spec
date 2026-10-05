@@ -33,8 +33,16 @@ pub(crate) fn options(
     store: &Store,
     specification_id: Option<&str>,
 ) -> Result<(EditingOptions, bool), WorkbenchError> {
+    options_at(&store.connection, specification_id)
+}
+/// [`options`] through any connection, so a read can resolve a specification's effective options
+/// without the writer.
+pub(crate) fn options_at(
+    connection: &rusqlite::Connection,
+    specification_id: Option<&str>,
+) -> Result<(EditingOptions, bool), WorkbenchError> {
     let saved: Option<String> = match specification_id {
-        Some(id) => store.connection.query_row(
+        Some(id) => connection.query_row(
             "SELECT options FROM editing_specs WHERE specification_id=?1",
             [id],
             |r| r.get(0),
@@ -44,11 +52,11 @@ pub(crate) fn options(
     let inherited = saved.is_none();
     let text = match saved {
         Some(s) => s,
-        None => store.connection.query_row(
-            "SELECT options FROM editing_defaults WHERE id=1",
-            [],
-            |r| r.get(0),
-        )?,
+        None => {
+            connection.query_row("SELECT options FROM editing_defaults WHERE id=1", [], |r| {
+                r.get(0)
+            })?
+        }
     };
     let value: EditingOptions = serde_json::from_str(&text)?;
     value.validate()?;
@@ -202,10 +210,18 @@ pub(crate) fn claim_parallel_dispatch(
     if replay {
         return Ok(());
     }
-    let id: String = db.query_row(
-        "SELECT j.specification_id FROM editing_jobs j JOIN agent_runs r ON r.id=j.id JOIN editing_specs e ON e.specification_id=j.specification_id WHERE j.id=?1 AND j.version=?2 AND j.mode='SequentialSessions' AND j.state='Queued' AND j.requires_job_id IS NULL AND json_extract(r.snapshot,'$.status')='Queued' AND e.effective_mode='SequentialSessions' AND e.selected_mode=e.effective_mode AND j.generation=e.generation",
-        params![run_id,version], |row| row.get(0),
-    ).optional()?.ok_or_else(stale)?;
+    // The eligibility is the one the activity presentation lists as `can_run_now`.
+    let id: String = db
+        .query_row(
+            &format!(
+                "SELECT j.specification_id {} AND j.id=?1 AND j.version=?2",
+                super::presentation::RUN_NOW_ELIGIBLE
+            ),
+            params![run_id, version],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(stale)?;
     require_available(state, &id)?;
     crate::review::require_no_reservation(&state.store.connection, &id)?;
     db.execute("UPDATE editing_jobs SET mode='ParallelSessions',state='Running',version=version+1 WHERE id=?1", [run_id])?;
@@ -320,6 +336,11 @@ pub(super) fn activity(
             diagnostic,
             run,
             proposal_id,
+            queue_position: None,
+            needs_attention: false,
+            can_run_now: false,
+            can_move_earlier: false,
+            can_move_later: false,
         };
         if job.mode == EditingMode::ParallelSessions && !job.run.status.is_active() {
             job.state = settlement(state, &job)?;
@@ -372,6 +393,11 @@ pub(super) fn activity(
             diagnostic: None,
             run,
             proposal_id,
+            queue_position: None,
+            needs_attention: false,
+            can_run_now: false,
+            can_move_earlier: false,
+            can_move_later: false,
         };
         if !job.run.status.is_active() {
             job.state = settlement(state, &job)?;
@@ -385,9 +411,17 @@ pub(super) fn activity(
         |r| r.get(0),
     )?;
     let (options, uses_app_default) = options(&state.store, Some(id))?;
+    let effective_mode: EditingMode = decoded(effective.clone())?;
+    let blocker = super::presentation::annotate(
+        &state.store.connection,
+        id,
+        effective_mode,
+        paused,
+        &mut jobs,
+    )?;
     Ok(EditingActivity {
         specification_id: id.into(),
-        effective_mode: decoded(effective.clone())?,
+        effective_mode,
         selected_mode: decoded(selected.clone())?,
         generation,
         revision,
@@ -397,6 +431,7 @@ pub(super) fn activity(
         options,
         uses_app_default,
         jobs,
+        blocker,
         context_events,
         next_context_action,
     })

@@ -302,6 +302,21 @@ pub struct AgentRun {
     pub question_request: Option<AgentQuestionRequest>,
     pub capture: AgentCaptureState,
 }
+/// A run snapshot with whether a specification's Single worker executes it; the discussion's own
+/// (personal) runs are those where `is_worker_run` is false.
+#[derive(uniffi::Record)]
+pub struct AgentRunSummary {
+    pub run: AgentRun,
+    pub is_worker_run: bool,
+}
+impl From<core::AgentRunSummary> for AgentRunSummary {
+    fn from(v: core::AgentRunSummary) -> Self {
+        Self {
+            run: v.run.into(),
+            is_worker_run: v.is_worker_run,
+        }
+    }
+}
 impl From<core::AgentRun> for AgentRun {
     fn from(v: core::AgentRun) -> Self {
         Self {
@@ -405,6 +420,21 @@ impl Workbench {
         let inner = self.inner.clone();
         Ok(run(Lane::Interactive, move |_| {
             inner.list_agent_runs(&conversation_id)
+        })
+        .await?
+        .into_iter()
+        .map(Into::into)
+        .collect())
+    }
+    /// The conversation's runs, newest first, each marked when the Single worker executes it.
+    /// Replaces filtering `list_agent_runs` with the editing job list.
+    pub async fn list_agent_run_summaries(
+        &self,
+        conversation_id: String,
+    ) -> Result<Vec<AgentRunSummary>, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(run(Lane::Interactive, move |_| {
+            inner.list_agent_run_summaries(&conversation_id)
         })
         .await?
         .into_iter()

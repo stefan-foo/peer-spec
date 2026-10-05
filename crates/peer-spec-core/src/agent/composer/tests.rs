@@ -1,0 +1,391 @@
+//! Composer send gating, ported from `ConversationSession` (`queuesEditingSession`,
+//! `blocksNewEditingSubmission`, `isWorkerSubmission`, `composerModeLabel`,
+//! `composerSendUnavailableReason`) and `AgentSettings.sendUnavailableReason`.
+use super::*;
+use crate::agent::output::action_tests;
+use crate::preferences::InlineChatDefaults;
+use crate::review::test_support::ProposalFixture;
+
+fn model(id: &str, efforts: &[&str]) -> AgentModel {
+    AgentModel {
+        id: id.into(),
+        display_name: id.into(),
+        description: String::new(),
+        reasoning_efforts: efforts.iter().map(|effort| (*effort).to_owned()).collect(),
+        default_reasoning_effort: efforts[0].into(),
+    }
+}
+
+fn configuration() -> AgentConfiguration {
+    AgentConfiguration {
+        executable_path: "/usr/bin/codex".into(),
+        model: "default-model".into(),
+        reasoning_effort: "medium".into(),
+        mcp_servers_enabled: true,
+        plugins_enabled: true,
+        skills_enabled: true,
+        debug_diagnostics: false,
+    }
+}
+
+fn discovered() -> Provider {
+    Provider::Configured {
+        configuration: configuration(),
+        readiness: Readiness::Discovered(vec![
+            model("default-model", &["medium", "high"]),
+            model("saved-model", &["low"]),
+            model("worker-model", &["xhigh"]),
+        ]),
+    }
+}
+
+fn facts(mode: DiscussionComposerMode, effective: EditingMode) -> ComposerFacts {
+    ComposerFacts {
+        preferences: ComposerPreferences {
+            mode,
+            model: None,
+            automatically_apply_edits: None,
+        },
+        selected_mode: effective,
+        effective_mode: effective,
+        worker_override: None,
+        waiting_job_id: None,
+        has_active_personal_run: false,
+        provider: discovered(),
+    }
+}
+
+fn saved(model: &str, effort: &str) -> Option<InlineChatDefaults> {
+    Some(InlineChatDefaults {
+        model: model.into(),
+        reasoning_effort: effort.into(),
+    })
+}
+
+use DiscussionComposerMode::{Agent, Ask, Comment};
+use EditingMode::{ParallelSessions, SequentialSessions, SingleWorker};
+
+#[test]
+fn a_comment_needs_no_provider() {
+    for provider in [
+        Provider::NotConfigured,
+        Provider::Configured {
+            configuration: configuration(),
+            readiness: Readiness::Unavailable("missing".into()),
+        },
+    ] {
+        let mut facts = facts(Comment, SequentialSessions);
+        facts.provider = provider;
+        assert_eq!(compose(&facts).send_unavailable, None);
+    }
+}
+
+#[test]
+fn editing_action_is_named_by_the_selected_mode_not_the_effective_one() {
+    let mut facts = facts(Agent, ParallelSessions);
+    assert_eq!(compose(&facts).editing_action, EditingAction::Agent);
+    facts.selected_mode = SingleWorker;
+    assert_eq!(compose(&facts).editing_action, EditingAction::SubmitWork);
+    facts.selected_mode = SequentialSessions;
+    facts.effective_mode = SingleWorker;
+    assert_eq!(compose(&facts).editing_action, EditingAction::Agent);
+}
+
+#[test]
+fn only_agent_mode_in_an_ordered_specification_queues_the_next_submission() {
+    for (mode, effective, queued) in [
+        (Comment, SequentialSessions, false),
+        (Ask, SequentialSessions, false),
+        (Agent, ParallelSessions, false),
+        (Agent, SequentialSessions, true),
+        (Agent, SingleWorker, true),
+    ] {
+        assert_eq!(
+            compose(&facts(mode, effective)).next_submission_queued,
+            queued,
+            "{mode:?} {effective:?}"
+        );
+    }
+}
+
+#[test]
+fn a_pending_mode_change_blocks_a_new_editing_submission_but_not_ask() {
+    let mut facts = facts(Agent, ParallelSessions);
+    facts.selected_mode = SequentialSessions;
+    assert_eq!(
+        compose(&facts).send_unavailable,
+        Some(SendUnavailableReason::ModeChangePending {
+            selected_mode: SequentialSessions
+        })
+    );
+    // A waiting request of this discussion can still be updated in place.
+    facts.waiting_job_id = Some("waiting".into());
+    assert_eq!(compose(&facts).send_unavailable, None);
+    assert_eq!(compose(&facts).waiting_job_id.as_deref(), Some("waiting"));
+    // Ask is never queued, so it ignores the pending change.
+    facts.waiting_job_id = None;
+    facts.preferences.mode = Ask;
+    assert_eq!(compose(&facts).send_unavailable, None);
+}
+
+#[test]
+fn the_mode_change_reason_wins_over_a_provider_reason() {
+    let mut facts = facts(Agent, ParallelSessions);
+    facts.selected_mode = SingleWorker;
+    facts.provider = Provider::NotConfigured;
+    assert_eq!(
+        compose(&facts).send_unavailable,
+        Some(SendUnavailableReason::ModeChangePending {
+            selected_mode: SingleWorker
+        })
+    );
+}
+
+#[test]
+fn a_turn_in_progress_is_steered_without_a_provider_check() {
+    let mut facts = facts(Ask, ParallelSessions);
+    facts.has_active_personal_run = true;
+    facts.provider = Provider::NotConfigured;
+    assert_eq!(compose(&facts).send_unavailable, None);
+    // Agent mode in a Parallel specification steers its running session as well.
+    facts.preferences.mode = Agent;
+    assert_eq!(compose(&facts).send_unavailable, None);
+    // A queued edit is a new admission, so the provider is checked.
+    facts.effective_mode = SequentialSessions;
+    facts.selected_mode = SequentialSessions;
+    assert_eq!(
+        compose(&facts).send_unavailable,
+        Some(SendUnavailableReason::ProviderNotConfigured)
+    );
+    // Submitting work to a Single worker is a new admission too, even while Parallel is effective.
+    facts.effective_mode = ParallelSessions;
+    facts.selected_mode = SingleWorker;
+    assert_eq!(
+        compose(&facts).send_unavailable,
+        Some(SendUnavailableReason::ModeChangePending {
+            selected_mode: SingleWorker
+        })
+    );
+}
+
+#[test]
+fn provider_reasons_follow_the_native_order() {
+    let reason = |provider, saved_selection| {
+        let mut facts = facts(Ask, ParallelSessions);
+        facts.provider = provider;
+        facts.preferences.model = saved_selection;
+        compose(&facts).send_unavailable
+    };
+    assert_eq!(
+        reason(Provider::NotConfigured, None),
+        Some(SendUnavailableReason::ProviderNotConfigured)
+    );
+    assert_eq!(
+        reason(
+            Provider::Configured {
+                configuration: configuration(),
+                readiness: Readiness::Unavailable("Choose an installed Codex.".into())
+            },
+            None
+        ),
+        Some(SendUnavailableReason::ProviderUnavailable {
+            detail: "Choose an installed Codex.".into()
+        })
+    );
+    assert_eq!(
+        reason(
+            Provider::Configured {
+                configuration: configuration(),
+                readiness: Readiness::NotDiscovered
+            },
+            None
+        ),
+        Some(SendUnavailableReason::ModelsNotDiscovered)
+    );
+    assert_eq!(reason(discovered(), None), None);
+    assert_eq!(reason(discovered(), saved("saved-model", "low")), None);
+    assert_eq!(
+        reason(discovered(), saved("retired-model", "low")),
+        Some(SendUnavailableReason::ModelNotAdvertised {
+            model: "retired-model".into()
+        })
+    );
+    assert_eq!(
+        reason(discovered(), saved("saved-model", "high")),
+        Some(SendUnavailableReason::EffortUnsupported {
+            model: "saved-model".into(),
+            effort: "high".into()
+        })
+    );
+}
+
+#[test]
+fn an_empty_default_model_is_reported_before_the_model_list_is_consulted() {
+    let mut facts = facts(Ask, ParallelSessions);
+    let mut empty = configuration();
+    empty.model = String::new();
+    facts.provider = Provider::Configured {
+        configuration: empty,
+        readiness: Readiness::Discovered(vec![model("default-model", &["medium"])]),
+    };
+    assert_eq!(
+        compose(&facts).send_unavailable,
+        Some(SendUnavailableReason::ModelMissing)
+    );
+}
+
+#[test]
+fn the_selection_prefers_the_saved_choice_then_the_worker_override_for_worker_submissions() {
+    let selection = |facts: &ComposerFacts| compose(facts).selection.unwrap();
+    let mut facts = facts(Agent, SingleWorker);
+    facts.worker_override = Some(("worker-model".into(), "xhigh".into()));
+    // A worker submission with no saved choice uses the worker override.
+    assert_eq!(
+        selection(&facts),
+        ComposerSelection {
+            model: "worker-model".into(),
+            reasoning_effort: "xhigh".into()
+        }
+    );
+    assert_eq!(compose(&facts).send_unavailable, None);
+    // The discussion's explicit choice wins over the override.
+    facts.preferences.model = saved("saved-model", "low");
+    assert_eq!(selection(&facts).model, "saved-model");
+    // A non-worker submission ignores the override and uses the defaults.
+    facts.preferences.model = None;
+    facts.preferences.mode = Ask;
+    assert_eq!(
+        selection(&facts),
+        ComposerSelection {
+            model: "default-model".into(),
+            reasoning_effort: "medium".into()
+        }
+    );
+    facts.preferences.mode = Agent;
+    facts.effective_mode = SequentialSessions;
+    facts.selected_mode = SequentialSessions;
+    assert_eq!(selection(&facts).model, "default-model");
+}
+
+#[test]
+fn without_a_provider_there_is_no_selection() {
+    let mut facts = facts(Ask, ParallelSessions);
+    facts.provider = Provider::NotConfigured;
+    assert_eq!(compose(&facts).selection, None);
+}
+
+fn set_composer_preferences(fixture: &ProposalFixture, json: &str) {
+    fixture
+        .database()
+        .execute("UPDATE conversations SET composer_preferences=?1", [json])
+        .unwrap();
+}
+
+#[test]
+fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let conversation = &fixture.conversation_id;
+
+    // The default composer mode is a comment: nothing about the provider matters.
+    let state = app.composer_state(conversation).unwrap();
+    assert_eq!(state.mode, Comment);
+    assert_eq!(state.send_unavailable, None);
+    assert_eq!(state.editing_action, EditingAction::Agent);
+    assert!(!state.next_submission_queued);
+    assert_eq!(state.waiting_job_id, None);
+
+    set_composer_preferences(&fixture, r#"{"mode":"ask","model":null}"#);
+    let state = app.composer_state(conversation).unwrap();
+    assert_eq!(state.mode, Ask);
+    assert_eq!(
+        state.send_unavailable,
+        Some(SendUnavailableReason::ProviderNotConfigured)
+    );
+    assert_eq!(state.selection, None);
+
+    // A missing executable is unavailable, with the core's own explanation.
+    action_tests::configure(&fixture);
+    let state = app.composer_state(conversation).unwrap();
+    assert!(matches!(
+        state.send_unavailable,
+        Some(SendUnavailableReason::ProviderUnavailable { ref detail }) if !detail.is_empty()
+    ));
+    assert_eq!(
+        state.selection,
+        Some(ComposerSelection {
+            model: "fixture".into(),
+            reasoning_effort: "high".into()
+        })
+    );
+
+    // A usable executable without a cached discovery asks for discovery and starts nothing.
+    let executable = fixture.root.join("fake-codex");
+    std::fs::write(&executable, b"#!/bin/sh\nexit 1\n").unwrap();
+    fixture
+        .database()
+        .execute(
+            "UPDATE agent_settings SET configuration=json_set(configuration,'$.executable_path',?1)",
+            [executable.to_str().unwrap()],
+        )
+        .unwrap();
+    let state = app.composer_state(conversation).unwrap();
+    assert_eq!(
+        state.send_unavailable,
+        Some(SendUnavailableReason::ModelsNotDiscovered)
+    );
+
+    // A cached discovery decides the model and the effort.
+    let configuration = app.agent_configuration().unwrap().unwrap();
+    let working_directory = app.working_directory(&fixture.specification_id).unwrap();
+    app.core
+        .provider_cache()
+        .record_discovery(
+            &configuration,
+            &working_directory,
+            &[model("fixture", &["high"]), model("other", &["low"])],
+        )
+        .unwrap();
+    assert_eq!(
+        app.composer_state(conversation).unwrap().send_unavailable,
+        None
+    );
+
+    set_composer_preferences(
+        &fixture,
+        r#"{"mode":"ask","model":{"model":"retired","reasoning_effort":"high"}}"#,
+    );
+    assert_eq!(
+        app.composer_state(conversation).unwrap().send_unavailable,
+        Some(SendUnavailableReason::ModelNotAdvertised {
+            model: "retired".into()
+        })
+    );
+    set_composer_preferences(
+        &fixture,
+        r#"{"mode":"ask","model":{"model":"other","reasoning_effort":"high"}}"#,
+    );
+    assert_eq!(
+        app.composer_state(conversation).unwrap().send_unavailable,
+        Some(SendUnavailableReason::EffortUnsupported {
+            model: "other".into(),
+            effort: "high".into()
+        })
+    );
+}
+
+#[test]
+fn composer_state_names_the_worker_action_and_queues_agent_submissions() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let activity = app.editing_activity(&fixture.specification_id).unwrap();
+    app.select_editing_mode(&fixture.specification_id, SingleWorker, activity.revision)
+        .unwrap();
+    set_composer_preferences(&fixture, r#"{"mode":"agent","model":null}"#);
+    let state = app.composer_state(&fixture.conversation_id).unwrap();
+    assert_eq!(state.mode, Agent);
+    assert_eq!(state.editing_action, EditingAction::SubmitWork);
+    assert!(state.next_submission_queued);
+    assert_eq!(state.waiting_job_id, None);
+    assert!(app.composer_state("missing").is_err());
+}

@@ -481,20 +481,25 @@ impl Workbench {
             {
                 return Err(stale());
             }
-            for (index, job) in job_ids.iter().enumerate() {
-                let dependency: Option<String> = tx.query_row(
-                    "SELECT requires_job_id FROM editing_jobs WHERE id=?1",
-                    [job],
-                    |r| r.get(0),
-                )?;
-                if dependency
-                    .as_ref()
-                    .is_some_and(|d| job_ids[index..].contains(d))
-                {
-                    return Err(WorkbenchError::Conflict(
-                        "Reordering would place a job before its required result.".into(),
-                    ));
-                }
+            let dependencies = job_ids
+                .iter()
+                .map(|job| {
+                    tx.query_row(
+                        "SELECT requires_job_id FROM editing_jobs WHERE id=?1",
+                        [job],
+                        |r| r.get::<_, Option<String>>(0),
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let order: Vec<(&str, Option<&str>)> = job_ids
+                .iter()
+                .map(String::as_str)
+                .zip(dependencies.iter().map(Option::as_deref))
+                .collect();
+            if !super::presentation::respects_prerequisites(&order) {
+                return Err(WorkbenchError::Conflict(
+                    "Reordering would place a job before its required result.".into(),
+                ));
             }
             let start: i64 = tx.query_row(
                 "SELECT COALESCE(MAX(ordinal),0)+1 FROM editing_jobs WHERE specification_id=?1",

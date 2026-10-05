@@ -7,6 +7,7 @@
 //! workers with a bound before it releases the data directory.
 mod capture;
 mod choice;
+mod composer;
 mod continuity;
 mod diagnostics;
 mod opening;
@@ -22,6 +23,7 @@ mod reconciliation;
 pub mod refinement;
 pub(crate) mod repository;
 mod review_comments;
+mod run_summaries;
 mod runner;
 pub mod scheduling;
 mod shutdown;
@@ -36,9 +38,12 @@ mod types;
 use crate::execution::recover_lock;
 use crate::{Cancellation, Workbench, WorkbenchError, WriterSection};
 pub use choice::{AgentChoice, AgentIntegrations};
+pub use composer::{ComposerSelection, ComposerState, EditingAction, SendUnavailableReason};
 pub(crate) use ownership::RunLease;
 pub(crate) use persistence::recover;
 pub(crate) use provider_cache::ProviderCache;
+pub use run_summaries::AgentRunSummary;
+pub(crate) use run_summaries::{ACTIVE_RUN, WORKER_RUN, personal_run_ids};
 use rusqlite::{Connection, OptionalExtension, params};
 pub use shutdown::{
     ShutdownDraft, ShutdownOperation, ShutdownPreparation, ShutdownQueue, ShutdownRun,

@@ -1,0 +1,380 @@
+//! Queue presentation rules, ported from `EditingActivity.swift` (`orderedQueuedJobs`, the blocker
+//! set, `needsAttention`, `canRunNow`, `EditingQueueArrows.canMove`), and their agreement with the
+//! commands that enforce them.
+use super::*;
+use crate::review::test_support::ProposalFixture;
+
+fn run(id: &str) -> AgentRun {
+    AgentRun {
+        run_id: id.into(),
+        conversation_id: format!("chat-{id}"),
+        specification_id: "spec".into(),
+        captured_message_version: 1,
+        context_id: "context".into(),
+        status: AgentRunStatus::Queued,
+        requested_model: "model".into(),
+        requested_reasoning_effort: "high".into(),
+        effective_model: None,
+        effective_reasoning_effort: None,
+        provisional_text: String::new(),
+        error: None,
+        question_request: None,
+        capture: AgentCaptureState::Pending,
+    }
+}
+
+fn job(id: &str, mode: EditingMode, state: EditingJobState, requires: Option<&str>) -> EditingJob {
+    EditingJob {
+        job_id: id.into(),
+        conversation_id: format!("chat-{id}"),
+        instruction: format!("Do {id}"),
+        submitted_at: None,
+        submission_order: 0,
+        mode,
+        version: 0,
+        state,
+        requires_job_id: requires.map(Into::into),
+        diagnostic: None,
+        run: run(id),
+        proposal_id: None,
+        queue_position: None,
+        needs_attention: false,
+        can_run_now: false,
+        can_move_earlier: false,
+        can_move_later: false,
+    }
+}
+
+fn queued(id: &str, requires: Option<&str>) -> EditingJob {
+    job(
+        id,
+        EditingMode::SequentialSessions,
+        EditingJobState::Queued,
+        requires,
+    )
+}
+
+fn annotated(
+    mode: EditingMode,
+    paused: bool,
+    run_now: &[&str],
+    mut jobs: Vec<EditingJob>,
+) -> (Vec<EditingJob>, Option<QueueBlocker>) {
+    let run_now = run_now.iter().map(|id| (*id).to_owned()).collect();
+    let blocker = annotate_jobs(mode, paused, &run_now, &mut jobs);
+    (jobs, blocker)
+}
+
+fn find<'a>(jobs: &'a [EditingJob], id: &str) -> &'a EditingJob {
+    jobs.iter().find(|job| job.job_id == id).unwrap()
+}
+
+#[test]
+fn positions_follow_queue_order_over_waiting_ordered_jobs_only() {
+    let jobs = vec![
+        job(
+            "done",
+            EditingMode::SequentialSessions,
+            EditingJobState::Applied,
+            None,
+        ),
+        queued("a", None),
+        job(
+            "bypassed",
+            EditingMode::ParallelSessions,
+            EditingJobState::Queued,
+            None,
+        ),
+        job(
+            "running",
+            EditingMode::SequentialSessions,
+            EditingJobState::Running,
+            None,
+        ),
+        queued("b", None),
+        job(
+            "resubmit",
+            EditingMode::SequentialSessions,
+            EditingJobState::NeedsResubmission,
+            None,
+        ),
+        queued("c", None),
+    ];
+    let (jobs, _) = annotated(EditingMode::SequentialSessions, true, &[], jobs);
+    let positions: Vec<_> = jobs.iter().map(|job| job.queue_position).collect();
+    assert_eq!(
+        positions,
+        [None, Some(1), None, None, Some(2), None, Some(3)]
+    );
+}
+
+#[test]
+fn arrows_move_across_a_neighbour_unless_a_prerequisite_would_follow_its_dependent() {
+    let jobs = vec![queued("a", None), queued("b", Some("a")), queued("c", None)];
+    let (jobs, _) = annotated(EditingMode::SequentialSessions, false, &[], jobs);
+    let arrows = |id: &str| {
+        let job = find(&jobs, id);
+        (job.can_move_earlier, job.can_move_later)
+    };
+    // a cannot pass b, which requires it; b cannot pass a; b may pass c; c may pass b.
+    assert_eq!(arrows("a"), (false, false));
+    assert_eq!(arrows("b"), (false, true));
+    assert_eq!(arrows("c"), (true, false));
+}
+
+#[test]
+fn a_prerequisite_outside_the_waiting_queue_never_blocks_a_move() {
+    let jobs = vec![queued("a", Some("settled")), queued("b", None)];
+    let (jobs, _) = annotated(EditingMode::SequentialSessions, false, &[], jobs);
+    assert!(find(&jobs, "a").can_move_later);
+    assert!(find(&jobs, "b").can_move_earlier);
+}
+
+#[test]
+fn parallel_specifications_offer_no_moves_and_no_blocker() {
+    let jobs = vec![queued("a", None), queued("b", None)];
+    let (jobs, blocker) = annotated(EditingMode::ParallelSessions, true, &[], jobs);
+    for job in &jobs {
+        assert!(!job.can_move_earlier && !job.can_move_later);
+    }
+    assert_eq!(blocker, None);
+}
+
+#[test]
+fn state_attention_matches_the_native_set() {
+    use EditingJobState::*;
+    for (state, attention) in [
+        (Queued, false),
+        (Running, false),
+        (WaitingForReview, false),
+        (Applied, false),
+        (AlreadySatisfied, false),
+        (NoChanges, false),
+        (Failed, true),
+        (Cancelled, false),
+        (Rejected, true),
+        (RecoveryRequired, true),
+        (NeedsResubmission, true),
+        (Skipped, false),
+        (NeedsClarification, true),
+    ] {
+        assert_eq!(state.needs_attention(), attention, "{state:?}");
+        let (jobs, _) = annotated(
+            EditingMode::SequentialSessions,
+            true,
+            &[],
+            vec![job("x", EditingMode::SequentialSessions, state, None)],
+        );
+        assert_eq!(jobs[0].needs_attention, attention, "{state:?}");
+    }
+}
+
+#[test]
+fn run_now_is_exactly_the_jobs_the_claim_rule_listed() {
+    let jobs = vec![queued("a", None), queued("b", Some("a")), queued("c", None)];
+    let (jobs, _) = annotated(EditingMode::SequentialSessions, true, &["a", "c"], jobs);
+    assert!(find(&jobs, "a").can_run_now);
+    assert!(!find(&jobs, "b").can_run_now);
+    assert!(find(&jobs, "c").can_run_now);
+}
+
+#[test]
+fn a_paused_queue_names_the_ended_jobs_that_must_be_skipped() {
+    use EditingJobState::*;
+    let ordered = |id: &str, state| job(id, EditingMode::SequentialSessions, state, None);
+    let jobs = vec![
+        ordered("failed", Failed),
+        ordered("applied", Applied),
+        ordered("rejected", Rejected),
+        ordered("cancelled", Cancelled),
+        ordered("clarify", NeedsClarification),
+        // Not skippable and not part of this blocker.
+        ordered("recover", RecoveryRequired),
+        // Bypassed requests never block the queue.
+        job("bypassed", EditingMode::ParallelSessions, Failed, None),
+        queued("next", None),
+    ];
+    let (_, blocker) = annotated(EditingMode::SequentialSessions, true, &[], jobs);
+    let blocker = blocker.expect("a blocker");
+    assert_eq!(blocker.kind, QueueBlockerKind::NeedsAttention);
+    assert_eq!(
+        blocker.job_ids,
+        ["failed", "rejected", "cancelled", "clarify"]
+    );
+}
+
+#[test]
+fn recovery_and_resubmission_block_only_when_nothing_can_be_skipped() {
+    let recovery = vec![
+        job(
+            "recover",
+            EditingMode::SingleWorker,
+            EditingJobState::RecoveryRequired,
+            None,
+        ),
+        job(
+            "old",
+            EditingMode::SingleWorker,
+            EditingJobState::NeedsResubmission,
+            None,
+        ),
+    ];
+    let (_, blocker) = annotated(EditingMode::SingleWorker, true, &[], recovery);
+    assert_eq!(
+        blocker,
+        Some(QueueBlocker {
+            job_ids: vec!["recover".into()],
+            kind: QueueBlockerKind::RecoveryRequired
+        })
+    );
+    let resubmission = vec![job(
+        "old",
+        EditingMode::SequentialSessions,
+        EditingJobState::NeedsResubmission,
+        None,
+    )];
+    let (_, blocker) = annotated(EditingMode::SingleWorker, true, &[], resubmission);
+    assert_eq!(
+        blocker,
+        Some(QueueBlocker {
+            job_ids: vec!["old".into()],
+            kind: QueueBlockerKind::NeedsResubmission
+        })
+    );
+}
+
+#[test]
+fn a_running_queue_has_no_blocker() {
+    let jobs = vec![job(
+        "failed",
+        EditingMode::SequentialSessions,
+        EditingJobState::Failed,
+        None,
+    )];
+    let (_, blocker) = annotated(EditingMode::SequentialSessions, false, &[], jobs);
+    assert_eq!(blocker, None);
+}
+
+#[test]
+fn prerequisites_must_come_strictly_before_their_dependents() {
+    assert!(respects_prerequisites(&[]));
+    assert!(respects_prerequisites(&[("a", None), ("b", Some("a"))]));
+    assert!(respects_prerequisites(&[
+        ("b", Some("settled")),
+        ("a", None)
+    ]));
+    assert!(!respects_prerequisites(&[("b", Some("a")), ("a", None)]));
+    // A job that requires itself is never in order.
+    assert!(!respects_prerequisites(&[("a", Some("a"))]));
+    assert!(!respects_prerequisites(&[
+        ("a", None),
+        ("c", Some("d")),
+        ("b", None),
+        ("d", None)
+    ]));
+}
+
+#[test]
+fn the_activity_of_a_real_queue_agrees_with_reorder_and_run_now() {
+    let fixture = ProposalFixture::new();
+    let app = super::super::tests::restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let first = super::super::tests::enqueue(&app, &fixture.conversation_id, None);
+    let second_chat = super::super::tests::new_conversation(
+        &app,
+        &fixture.specification_id,
+        "Second instruction",
+    );
+    let second = super::super::tests::enqueue(&app, &second_chat, None);
+    let third_chat =
+        super::super::tests::new_conversation(&app, &fixture.specification_id, "Third instruction");
+    let third = super::super::tests::enqueue(&app, &third_chat, Some(&second.run_id));
+
+    let activity = app.editing_activity(&fixture.specification_id).unwrap();
+    assert!(activity.paused);
+    assert_eq!(activity.blocker, None);
+    let facts = |activity: &EditingActivity| {
+        activity
+            .jobs
+            .iter()
+            .map(|job| {
+                (
+                    job.job_id.clone(),
+                    job.queue_position,
+                    job.can_run_now,
+                    job.can_move_earlier,
+                    job.can_move_later,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        facts(&activity),
+        [
+            (first.run_id.clone(), Some(1), true, false, true),
+            (second.run_id.clone(), Some(2), true, true, false),
+            (third.run_id.clone(), Some(3), false, false, false),
+        ]
+    );
+
+    // The offered move is admitted; the refused one is refused by the same rule.
+    let order = |ids: [&AgentRun; 3]| ids.map(|run| run.run_id.clone()).to_vec();
+    assert!(
+        app.reorder_editing_queue(
+            &fixture.specification_id,
+            activity.revision,
+            order([&third, &second, &first]),
+        )
+        .is_err()
+    );
+    let moved = app
+        .reorder_editing_queue(
+            &fixture.specification_id,
+            activity.revision,
+            order([&second, &first, &third]),
+        )
+        .unwrap();
+    assert_eq!(
+        facts(&moved)
+            .iter()
+            .map(|(id, position, ..)| (id.as_str(), *position))
+            .collect::<Vec<_>>(),
+        [
+            (second.run_id.as_str(), Some(1)),
+            (first.run_id.as_str(), Some(2)),
+            (third.run_id.as_str(), Some(3)),
+        ]
+    );
+
+    // A withdrawn request that held the queue is the blocker, and later positions close up.
+    let withdrawn = &moved.jobs[1];
+    app.cancel_queued_edit(&withdrawn.job_id, withdrawn.version)
+        .unwrap();
+    let blocked = app.editing_activity(&fixture.specification_id).unwrap();
+    assert_eq!(
+        blocked.blocker,
+        Some(QueueBlocker {
+            job_ids: vec![first.run_id.clone()],
+            kind: QueueBlockerKind::NeedsAttention
+        })
+    );
+    assert_eq!(find(&blocked.jobs, &third.run_id).queue_position, Some(2));
+    assert_eq!(find(&blocked.jobs, &first.run_id).queue_position, None);
+}
+
+#[test]
+fn run_now_is_refused_by_the_claim_exactly_when_the_activity_withholds_it() {
+    let fixture = ProposalFixture::new();
+    let app = super::super::tests::restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let first = super::super::tests::enqueue(&app, &fixture.conversation_id, None);
+    let chat = super::super::tests::new_conversation(
+        &app,
+        &fixture.specification_id,
+        "Second instruction",
+    );
+    let dependent = super::super::tests::enqueue(&app, &chat, Some(&first.run_id));
+    let activity = app.editing_activity(&fixture.specification_id).unwrap();
+    assert!(find(&activity.jobs, &first.run_id).can_run_now);
+    assert!(!find(&activity.jobs, &dependent.run_id).can_run_now);
+    let writer = app.writer().unwrap();
+    assert!(claim_parallel_dispatch(&writer, &dependent.run_id, 0).is_err());
+}

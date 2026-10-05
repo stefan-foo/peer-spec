@@ -116,6 +116,19 @@ pub struct EditingJob {
     pub diagnostic: Option<String>,
     pub run: AgentRun,
     pub proposal_id: Option<String>,
+    /// One-based place among the waiting jobs of the ordered queue (Queued, not Parallel), in queue
+    /// order, including a paused queue; absent for any other job.
+    pub queue_position: Option<u64>,
+    /// The job's state needs the person's attention ([`EditingJobState::needs_attention`]).
+    pub needs_attention: bool,
+    /// Run now is admissible by the claim rule: a waiting Sequential request without a
+    /// prerequisite in a Sequential specification, with no source operation holding it. Capacity
+    /// and source fences are checked again when it starts.
+    pub can_run_now: bool,
+    /// Swapping with the previous or next waiting job keeps every prerequisite before its
+    /// dependent, which `reorder_editing_queue` enforces.
+    pub can_move_earlier: bool,
+    pub can_move_later: bool,
 }
 /// Current and saved policy plus an ordered, attributable view of this specification's editing work.
 #[derive(Clone, Debug, serde::Serialize)]
@@ -131,6 +144,9 @@ pub struct EditingActivity {
     pub options: EditingOptions,
     pub uses_app_default: bool,
     pub jobs: Vec<EditingJob>,
+    /// Why a paused ordered queue does not continue; absent when the queue runs, is empty of
+    /// blocking jobs or the specification runs Parallel sessions.
+    pub blocker: Option<QueueBlocker>,
     pub context_events: Vec<String>,
     pub next_context_action: Option<String>,
 }
