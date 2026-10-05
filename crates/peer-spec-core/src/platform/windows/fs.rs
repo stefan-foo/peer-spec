@@ -4,11 +4,13 @@
 //! Durability differs from Unix: Windows cannot flush a directory, so [`sync_directory`] is a
 //! no-op and callers rely on `FlushFileBuffers` of each file (`File::sync_all`) plus the
 //! filesystem's own metadata journaling (design §4.4).
-use crate::platform::windows::access::{OwnerOnlyDescriptor, wide_path};
+use crate::platform::windows::access::OwnerOnlyDescriptor;
+use crate::platform::windows::metadata::query;
 use crate::platform::windows::names::{require_component, require_creatable};
 use crate::platform::windows::nt::{
     Request, SHARING_RETRIES, is_sharing_violation as nt_sharing_violation, open_relative,
-    require_followable, sharing_backoff, status_error,
+    refuses_reparse_tag, require_followable, sharing_backoff, status_error, wide_path,
+    zeroed_status_block,
 };
 use crate::platform::{
     AccessMode, FileCreation, HeldDirectoryRename, OpenGuard, OpenRefusal, SourceReplacement,
@@ -34,7 +36,8 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{
-    CREATE_NEW, CreateFileW, DELETE, FILE_ATTRIBUTE_NORMAL, FILE_DISPOSITION_FLAG_DELETE,
+    CREATE_NEW, CreateFileW, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_DISPOSITION_FLAG_DELETE,
     FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
     FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_FULL_DIR_INFO, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
@@ -43,7 +46,6 @@ use windows_sys::Win32::Storage::FileSystem::{
     FileDispositionInfoEx, FileFullDirectoryInfo, FileFullDirectoryRestartInfo,
     GetFileInformationByHandleEx, OPEN_ALWAYS, READ_CONTROL, SetFileInformationByHandle, WRITE_DAC,
 };
-use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
 /// Opens a directory for reading without following a final reparse point. A refused reparse
 /// point is [`OpenRefusal::Link`]; any other non-directory is [`OpenRefusal::NotADirectory`].
@@ -74,27 +76,39 @@ pub(crate) fn open_directory_following(path: &Path) -> io::Result<File> {
 }
 
 /// Opens one named child of a held directory, read-only, relative to the parent's handle and
-/// without traversing a reparse point. `directory` also refuses a non-directory entry.
-pub(crate) fn open_child(parent: &File, name: &str, directory: bool) -> io::Result<File> {
-    let name = OsStr::new(name);
+/// without traversing a reparse point. `directory` also refuses a non-directory entry; a refused
+/// reparse point is [`OpenRefusal::Link`] either way, as a link is on Unix.
+pub(crate) fn open_child(parent: &File, name: &OsStr, directory: bool) -> io::Result<File> {
     require_component(name)?;
-    require_followable(open_relative(
+    let request = |options| Request {
+        access: FILE_GENERIC_READ,
+        disposition: FILE_OPEN,
+        options,
+        attributes: 0,
+        security: std::ptr::null(),
+        name,
+    };
+    match open_relative(
         parent,
-        &Request {
-            access: FILE_GENERIC_READ,
-            disposition: FILE_OPEN,
-            options: if directory { FILE_DIRECTORY_FILE } else { 0 },
-            attributes: 0,
-            security: std::ptr::null(),
-            name,
-        },
-    )?)
+        &request(if directory { FILE_DIRECTORY_FILE } else { 0 }),
+    ) {
+        Ok(file) => require_followable(file),
+        Err(error) if directory && error.raw_os_error() == Some(ERROR_DIRECTORY as i32) => {
+            // A link to a file is not a directory, but it is reported as the link it is.
+            require_followable(open_relative(parent, &request(0))?)?;
+            Err(error)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Removes one named entry of a held directory: a file, or an empty directory when `directory`.
-/// Never recursive; a non-empty directory or a changed entry type fails. A reparse point is
-/// removed itself, never its target. The read-only attribute does not block removal, and the
-/// name disappears at once even while other handles with delete sharing stay open.
+/// Never recursive; a non-empty directory or a changed entry type fails. A refused reparse point
+/// (a symbolic link or junction, even to a directory) is a non-directory entry, as `unlinkat`
+/// treats a link, and is removed itself, never its target. The read-only attribute does not
+/// block removal. With POSIX deletion the name disappears at once even while other handles with
+/// delete sharing stay open; on filesystems without it (FAT) the name goes when the last handle
+/// closes.
 pub(crate) fn remove_child(parent: &File, name: &OsStr, directory: bool) -> io::Result<()> {
     require_component(name)?;
     let entry = open_relative(
@@ -102,16 +116,23 @@ pub(crate) fn remove_child(parent: &File, name: &OsStr, directory: bool) -> io::
         &Request {
             access: DELETE | FILE_READ_ATTRIBUTES,
             disposition: FILE_OPEN,
-            options: if directory {
-                FILE_DIRECTORY_FILE
-            } else {
-                FILE_NON_DIRECTORY_FILE
-            },
+            options: if directory { FILE_DIRECTORY_FILE } else { 0 },
             attributes: 0,
             security: std::ptr::null(),
             name,
         },
     )?;
+    if !directory {
+        let info: FILE_ATTRIBUTE_TAG_INFO = query(&entry)?;
+        let link = info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            && refuses_reparse_tag(info.ReparseTag);
+        if info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 && !link {
+            return Err(io::Error::new(
+                io::ErrorKind::IsADirectory,
+                "The entry is a directory",
+            ));
+        }
+    }
     let posix = FILE_DISPOSITION_INFO_EX {
         Flags: FILE_DISPOSITION_FLAG_DELETE
             | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS
@@ -267,8 +288,10 @@ impl DirectoryEntries {
         loop {
             if let Some(offset) = self.next {
                 let base = self.buffer.as_ptr().cast::<u8>();
-                // SAFETY: `offset` came from the system's NextEntryOffset chain inside the filled
-                // buffer; every entry is a FILE_FULL_DIR_INFO followed by its name.
+                // SAFETY: the kernel filled the buffer and is trusted to return a consistent
+                // NextEntryOffset chain: `offset` is 0 or a sum of those offsets, so it points at
+                // a FILE_FULL_DIR_INFO followed by its FileNameLength bytes of name inside the
+                // filled part of the buffer. Fields are read unaligned.
                 let (next, name) = unsafe {
                     let entry = base.add(offset).cast::<FILE_FULL_DIR_INFO>();
                     let next = std::ptr::addr_of!((*entry).NextEntryOffset).read_unaligned();
@@ -283,7 +306,8 @@ impl DirectoryEntries {
             if self.finished {
                 return Ok(None);
             }
-            let class = if self.restart {
+            let first = self.restart;
+            let class = if first {
                 FileFullDirectoryRestartInfo
             } else {
                 FileFullDirectoryInfo
@@ -301,7 +325,11 @@ impl DirectoryEntries {
             };
             if ok == 0 {
                 let error = io::Error::last_os_error();
-                if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
+                // A directory without even `.` and `..` (an empty volume root) answers the first
+                // query with "file not found".
+                if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32)
+                    || (first && error.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32))
+                {
                     self.finished = true;
                     return Ok(None);
                 }
@@ -433,8 +461,7 @@ fn rename_by_handle(
     } else {
         FileRenameInformation
     };
-    // SAFETY: IO_STATUS_BLOCK is plain data for which zero bytes are valid.
-    let mut status_block: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+    let mut status_block = zeroed_status_block();
     // SAFETY: `entry` holds DELETE access; the buffer is a complete FILE_RENAME_INFORMATION of
     // `bytes` bytes whose RootDirectory handle (`to_parent`) outlives the call.
     let status = unsafe {
@@ -562,7 +589,7 @@ mod tests {
         let root = open_directory(&scratch.0).expect("open root");
         create_child_directory(&root, OsStr::new("folder"), AccessMode::SHARED_DIRECTORY)
             .expect("create directory");
-        let folder = open_child(&root, "folder", true).expect("open directory");
+        let folder = open_child(&root, OsStr::new("folder"), true).expect("open directory");
         let mut file = create_new_child_file(&folder, OsStr::new("a.md"), AccessMode::SHARED_FILE)
             .expect("create file");
         file.write_all(b"bytes").unwrap();
@@ -589,11 +616,11 @@ mod tests {
         remove_child(&root, OsStr::new("folder"), true).expect("remove directory");
         remove_child(&root, OsStr::new("b.md"), false).expect("remove file");
         assert_eq!(
-            open_refusal(&open_child(&root, "b.md", false).unwrap_err()),
+            open_refusal(&open_child(&root, OsStr::new("b.md"), false).unwrap_err()),
             Some(OpenRefusal::NotFound)
         );
         assert_eq!(
-            open_refusal(&open_child(&root, "c.md", true).unwrap_err()),
+            open_refusal(&open_child(&root, OsStr::new("c.md"), true).unwrap_err()),
             Some(OpenRefusal::NotADirectory)
         );
     }
@@ -612,9 +639,8 @@ mod tests {
         assert!(status.status.success(), "{status:?}");
         let root = open_directory(&scratch.0).unwrap();
         for directory in [false, true] {
-            let error = open_child(&root, "junction", directory).unwrap_err();
+            let error = open_child(&root, OsStr::new("junction"), directory).unwrap_err();
             assert_eq!(open_refusal(&error), Some(OpenRefusal::Link), "{error:?}");
-            assert_eq!(open_refusal(&error), Some(OpenRefusal::Link));
         }
         assert_eq!(
             open_refusal(&open_directory(&scratch.0.join("junction")).unwrap_err()),
@@ -626,10 +652,14 @@ mod tests {
         )
         .is_ok()
         {
-            assert_eq!(
-                open_refusal(&open_child(&root, "link.md", false).unwrap_err()),
-                Some(OpenRefusal::Link)
-            );
+            // A file link is a link whether a file or a directory was asked for, as on Unix.
+            for directory in [false, true] {
+                assert_eq!(
+                    open_refusal(&open_child(&root, OsStr::new("link.md"), directory).unwrap_err()),
+                    Some(OpenRefusal::Link),
+                    "{directory}"
+                );
+            }
             assert_eq!(
                 open_refusal(
                     &open_guarded(
@@ -648,6 +678,57 @@ mod tests {
     }
 
     #[test]
+    fn a_directory_link_is_removed_as_a_non_directory_entry_like_unlinkat() {
+        let scratch = scratch();
+        std::fs::create_dir(scratch.0.join("target")).unwrap();
+        std::fs::write(scratch.0.join("target/keep.md"), b"keep").unwrap();
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(scratch.0.join("junction"))
+            .arg(scratch.0.join("target"))
+            .output()
+            .unwrap();
+        assert!(status.status.success(), "{status:?}");
+        let root = open_directory(&scratch.0).unwrap();
+        remove_child(&root, OsStr::new("junction"), false).expect("remove the link entry");
+        assert!(!scratch.0.join("junction").exists());
+        assert!(scratch.0.join("target/keep.md").exists());
+        // A real directory is still refused without `directory`.
+        assert!(remove_child(&root, OsStr::new("target"), false).is_err());
+    }
+
+    #[test]
+    fn a_compressed_file_reads_its_bytes() {
+        let scratch = scratch();
+        let content: Vec<u8> = (0..64 * 1024).map(|index| (index % 251) as u8).collect();
+        let path = scratch.0.join("compressed.md");
+        std::fs::write(&path, &content).unwrap();
+        // `compact /EXE` stores the file through the WOF filter (an IO_REPARSE_TAG_WOF data tag,
+        // which the filter hides from queries), so the read goes through the filter.
+        let status = std::process::Command::new("compact")
+            .args(["/C", "/EXE:XPRESS4K", "/F"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(status.status.success(), "{status:?}");
+        let listing = std::process::Command::new("compact")
+            .arg("/Q")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&listing.stdout).contains("1 are compressed"),
+            "{listing:?}"
+        );
+        let root = open_directory(&scratch.0).unwrap();
+        let mut file = open_child(&root, OsStr::new("compressed.md"), false).unwrap();
+        let mut read = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut read).unwrap();
+        assert_eq!(read.len(), content.len());
+        assert!(read == content, "the compressed file read different bytes");
+    }
+
+    #[test]
     fn names_that_escape_one_component_are_refused() {
         let scratch = scratch();
         std::fs::create_dir(scratch.0.join("inner")).unwrap();
@@ -655,7 +736,9 @@ mod tests {
         let root = open_directory(&scratch.0).unwrap();
         for name in [r"inner\file.md", "inner/file.md", "..", "file.md:stream"] {
             assert_eq!(
-                open_child(&root, name, false).unwrap_err().kind(),
+                open_child(&root, OsStr::new(name), false)
+                    .unwrap_err()
+                    .kind(),
                 io::ErrorKind::InvalidInput,
                 "{name}"
             );

@@ -399,11 +399,15 @@ impl std::fmt::Display for WorkbenchError {
 impl std::error::Error for WorkbenchError {}
 
 impl From<std::io::Error> for WorkbenchError {
-    /// A primitive the platform cannot provide on this OS is `Unavailable` with its reason;
-    /// every other I/O failure stays `Io`.
+    /// A primitive the platform cannot provide on this OS is `Unavailable` with its reason; a
+    /// name the platform refuses (`ErrorKind::InvalidInput`: a NUL byte, a separator, a reserved
+    /// Windows name) is `InvalidInput`; every other I/O failure stays `Io`.
     fn from(e: std::io::Error) -> Self {
         match crate::platform::unavailable_reason(&e) {
             Some(reason) => Self::Unavailable(reason.into()),
+            None if e.kind() == std::io::ErrorKind::InvalidInput => {
+                Self::InvalidInput(e.to_string())
+            }
             None => Self::Io(e.to_string()),
         }
     }

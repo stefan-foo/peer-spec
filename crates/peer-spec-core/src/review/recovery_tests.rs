@@ -954,3 +954,44 @@ fn an_editor_holding_the_target_with_delete_sharing_does_not_block_application()
     assert_eq!(read(&fixture, "rules.yaml"), REVISED_RULES);
     assert_staging_removed(&fixture);
 }
+
+#[test]
+fn an_installed_file_keeps_the_access_of_its_folder() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("spec/README.md");
+    let before = crate::platform::fixtures::access_mode(&path);
+    let app = fixture.app();
+    let proposal = fixture.propose(&app);
+    fixture.accept(&app, &proposal).unwrap();
+    assert_eq!(read(&fixture, "README.md"), REVISED_README);
+    // The stage was written in the owner-only staging folder; the installed file must not keep
+    // that access.
+    assert_eq!(crate::platform::fixtures::access_mode(&path), before);
+    assert_eq!(
+        crate::platform::fixtures::access_mode(&fixture.root.join("spec/rules.yaml")),
+        before
+    );
+}
+
+#[test]
+fn completing_after_a_crash_before_the_access_step_restores_the_folder_access() {
+    if !moves_aside() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let path = fixture.root.join("spec/README.md");
+    let before = crate::platform::fixtures::access_mode(&path);
+    // The crash follows the install of both files, before the second access step is recorded.
+    let (app, proposal) = crash_and_restart(&fixture, StepKind::Installed, Phase::BeforeRecord, 2);
+    assert_eq!(
+        app.read_proposal(&proposal.summary.proposal_id)
+            .unwrap()
+            .summary
+            .status,
+        ProposalStatus::Accepted
+    );
+    assert_eq!(
+        crate::platform::fixtures::access_mode(&fixture.root.join("spec/rules.yaml")),
+        before
+    );
+}

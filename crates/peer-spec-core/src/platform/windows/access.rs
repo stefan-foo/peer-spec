@@ -6,12 +6,15 @@
 //! Directories pass the entry on to everything created inside them, so files the core creates in
 //! an owner-only directory are owner-only too. Any other mode leaves the inherited DACL in place.
 use crate::platform::AccessMode;
+use crate::platform::windows::names::require_component;
+use crate::platform::windows::nt::{Request, open_relative};
 use std::ffi::OsStr;
 use std::fs::{DirBuilder, File, Metadata};
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
+use windows_sys::Wdk::Storage::FileSystem::{FILE_NON_DIRECTORY_FILE, FILE_OPEN};
 use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
     GetNamedSecurityInfoW, SE_FILE_OBJECT, SetNamedSecurityInfoW, SetSecurityInfo,
@@ -128,6 +131,41 @@ pub(crate) fn set_file_access_mode(file: &File, mode: AccessMode) -> io::Result<
             file.as_raw_handle() as HANDLE,
             SE_FILE_OBJECT,
             DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            acl.as_ptr(),
+            std::ptr::null(),
+        )
+    };
+    win32(status)
+}
+
+/// Makes the file `name`, just moved into the held directory `parent`, take the access that
+/// `parent` passes on to new entries. NTFS keeps the inherited entries a file had in its old
+/// directory across a rename, so a file staged in an owner-only directory would otherwise stay
+/// owner-only after it is installed. Any explicit entries are dropped and the DACL is unprotected,
+/// so the system recomputes the inherited entries from `parent`.
+pub(crate) fn inherit_access(parent: &File, name: &OsStr) -> io::Result<()> {
+    require_component(name)?;
+    let entry = open_relative(
+        parent,
+        &Request {
+            access: READ_CONTROL | WRITE_DAC,
+            disposition: FILE_OPEN,
+            options: FILE_NON_DIRECTORY_FILE,
+            attributes: 0,
+            security: std::ptr::null(),
+            name,
+        },
+    )?;
+    let acl = OwnerOnlyAcl::empty()?;
+    // SAFETY: `entry` owns a live handle opened with WRITE_DAC; `acl` is an initialized empty ACL
+    // that outlives the call; unused descriptor parts are null.
+    let status = unsafe {
+        SetSecurityInfo(
+            entry.as_raw_handle() as HANDLE,
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             acl.as_ptr(),
@@ -417,9 +455,11 @@ pub(in crate::platform::windows) fn allow_entries(acl: *const ACL) -> io::Result
         }
         let allowed = entry.cast::<ACCESS_ALLOWED_ACE>();
         entries.push(AllowEntry {
-            // SAFETY: the header identified an ACCESS_ALLOWED_ACE, whose SID starts at SidStart.
+            // SAFETY: the header identified an ACCESS_ALLOWED_ACE inside the live ACL.
             #[cfg(test)]
             rights: unsafe { (*allowed).Mask },
+            // SAFETY: the header identified an ACCESS_ALLOWED_ACE inside the live ACL, whose SID
+            // starts at SidStart; only its address is taken.
             sid: unsafe { std::ptr::addr_of_mut!((*allowed).SidStart) }.cast(),
         });
     }
@@ -431,9 +471,4 @@ fn win32(status: u32) -> io::Result<()> {
         return Err(io::Error::from_raw_os_error(status as i32));
     }
     Ok(())
-}
-
-/// A path as the NUL-terminated wide string Win32 calls take.
-pub(in crate::platform::windows) fn wide_path(path: &OsStr) -> Vec<u16> {
-    path.encode_wide().chain(std::iter::once(0)).collect()
 }

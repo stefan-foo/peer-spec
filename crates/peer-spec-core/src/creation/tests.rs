@@ -195,7 +195,7 @@ fn a_crash_at_every_journaled_creation_step_is_classified_after_restart() {
     }
 }
 
-#[cfg_attr(not(unix), ignore = "POSIX path fixtures (T1.4, T1.5)")]
+#[cfg_attr(not(unix), ignore = "product paths use backslashes (T1.4, T1.5)")]
 #[test]
 fn a_failed_creation_is_offered_for_discard_and_blocks_neither_creation_nor_removal() {
     let fixture = Fixture::new();
