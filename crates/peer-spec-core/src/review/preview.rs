@@ -273,12 +273,11 @@ pub(super) fn detail(
         }
         Err(error) => {
             let mut pending = proposal;
-            if let Some(previous) = previous {
-                if previous.status == SourceOperationStatus::Applied {
-                    if let Some(remaining) = previous.remaining {
-                        pending.replacements = remaining;
-                    }
-                }
+            if let Some(previous) = previous
+                && previous.status == SourceOperationStatus::Applied
+                && let Some(remaining) = previous.remaining
+            {
+                pending.replacements = remaining;
             }
             let mut detail = persistence::detail(directory, pending, records)?;
             detail.acceptance_diagnostic = Some(format!("Cannot apply this suggestion: {error}"));

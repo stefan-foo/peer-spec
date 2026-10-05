@@ -164,6 +164,15 @@ fn validate(schema: &Value) -> Result<(), WorkbenchError> {
     Ok(())
 }
 
+/// Verifies compaction before a captured explicit context-maintenance request starts.
+pub(super) fn verify_compaction(
+    executable: &Path,
+    scratch: &Path,
+    stop: &StopCheckpoint,
+) -> Result<(), WorkbenchError> {
+    verify_contract(executable, scratch, stop, false, true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,13 +217,4 @@ mod tests {
         .unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
-}
-
-/// Verifies compaction before a captured explicit context-maintenance request starts.
-pub(super) fn verify_compaction(
-    executable: &Path,
-    scratch: &Path,
-    stop: &StopCheckpoint,
-) -> Result<(), WorkbenchError> {
-    verify_contract(executable, scratch, stop, false, true)
 }
