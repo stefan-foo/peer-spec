@@ -199,7 +199,7 @@ export function NewSpecificationDialog({
           <Button disabled={creating} onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="prominent" disabled={!canCreate} onClick={() => void create()}>
+          <Button variant="prominent" submit disabled={!canCreate}>
             Create
           </Button>
         </div>

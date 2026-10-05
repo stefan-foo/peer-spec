@@ -187,8 +187,16 @@ Forced colors mode (Windows high contrast) maps focus, selection and borders to 
   translucent white in dark).
 - **Menu button** (`MenuButton`): an icon button that opens a native-style menu: a radius 8 panel
   with a soft shadow and 5 padding, 22 tall entries in body text, accent highlight radius 4, a
-  checkmark column (radio entries), group headings in 11 semibold secondary, separators and
-  right-aligned shortcuts. Keyboard as in the menu button pattern.
+  checkmark column (radio entries), separators and right-aligned shortcuts. An entry with a
+  submenu (the sort orders of the Projects menu, as the inline pickers of the native menu) has a
+  trailing chevron and opens beside the entry, flipping at the window edge: after the pointer rests
+  on it for 250 ms, on a click, and with Right arrow or Return; Left arrow or Escape closes it back
+  to its entry. Keyboard as in the menu button pattern.
+- **Clipped single-line text** (ellipsis labels in rows, menus, captions, footers and dialogs):
+  `overflow: hidden` clips at the padding box, and a tight line box is shorter than the font's
+  ascent plus descent, so descenders (g, p, y) were cut off in Segoe UI. Every such rule adds
+  `padding-block: var(--clip-bleed)` and takes it back with `margin-block: calc(-1 * var(--clip-bleed))`
+  (`--clip-bleed` is 0.2em), which leaves row heights and density unchanged.
 - **Search field** (sidebar): a 22 tall rounded field with the magnifier inside and a filled clear
   button; Escape clears and closes.
 - **Info button**: a 16 outlined "i" in secondary text, popover 280 wide with 12 padding in callout
@@ -335,7 +343,11 @@ Each is a deliberate departure, with its reason:
     the top-right of the part of the diagram that is on screen, so they stay reachable while a
     tall diagram scrolls; they are not scaled by the document zoom.
 17. **Ctrl+F finds in the shown document** and Ctrl+= (also Ctrl++), Ctrl+- and Ctrl+0 zoom, from
-    the keyboard, the View menu and the toolbar alike (one command table, `appCommands.ts`).
+    the keyboard, the View menu and the toolbar alike (one command table, `appCommands.ts`). The
+    same table carries the native shortcuts: Ctrl+N adds a specification, Ctrl+Shift+R renames and
+    Ctrl+Shift+Delete closes the selected project, Ctrl+G and Ctrl+Shift+G step through find
+    matches, Ctrl+1 and Ctrl+2 switch between Read and Source. While the project tree has focus,
+    Ctrl+F searches the projects, as in the native app.
 
 ## Implementation map
 
