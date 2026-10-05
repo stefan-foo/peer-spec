@@ -730,7 +730,13 @@
 
 ### T1.26 Reference opening policy
 
-- [ ] Implemented
+- [x] Implemented
+- Status 2026-10-05: implemented in the core and FFI.
+  - **Results:** `ReferenceTarget` is `Specification` (in-specification text, shown inertly in the reader, unchanged), `OpenInEditor { path, line }` or `RevealOnly { path }`. `Unavailable` stays the existing typed errors (escapes, symlinks, exclusions, ambiguity, binary or missing lines), so the wire and FFI carry no `Unavailable` variant.
+  - **Policy:** `references.rs` `REVEAL_ONLY_EXTENSIONS` is the single list, compared case-insensitively and ignoring trailing dots and spaces. A launcher outside specification text resolves `RevealOnly` after the path, symlink and regular-file checks, without reading its content or its cited line. A `.app` bundle is a directory and is still refused as "not a regular file". The core launches nothing; URL-scheme and shell-free editor launching stays in the interfaces.
+  - **Contract:** wire shape pinned (`{"OpenInEditor": {path, line}}`, `{"RevealOnly": {path}}`); FFI enum renamed accordingly. The Swift call site maps `openInEditor` to `ExternalEditor.open` and `revealOnly` to `NSWorkspace.activateFileViewerSelecting` (unverified: no Swift build on Windows; full adoption in T1.27). The desktop host and `bindings.ts` do not reference `ReferenceTarget` yet.
+  - **Windows tests:** `--test references` 4 passed, 1 ignored, including `launcher_citations_resolve_reveal_only` (SCN-173: `scripts/deploy.bat:3` with no line 3, and `Run.COMMAND`); `wire::` passed. FFI checks on the host and `aarch64-apple-darwin`; clippy adds no lints in touched files.
+  - **Open:** Swift build and macOS run (`./scripts/test-core.sh -p peer-spec-core references`), Linux run.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
