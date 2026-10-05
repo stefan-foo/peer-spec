@@ -111,7 +111,7 @@ struct ConversationEditor: View {
                     case .attached(_, _, _, _):
                         Label("Attached to current source", systemImage: "link")
                     case let .unattached(reason):
-                        Label("Unattached: \(reason)", systemImage: "link.badge.plus")
+                        Label("Unattached: \(reason.explanation)", systemImage: "link.badge.plus")
                     case let .sourceUnavailable(reason):
                         Label("Source unavailable: \(reason)", systemImage: "exclamationmark.triangle")
                     }
@@ -312,7 +312,7 @@ struct HumanMessageComposer: NSViewRepresentable {
     var focusRequest: UUID? = nil
     var submitsOnReturn = true
     let send: @MainActor () -> Void
-    var discoverSkills: (@MainActor (OperationCancellation) async throws -> SkillCatalog)? = nil
+    var discoverSkills: (@MainActor () async throws -> SkillCatalog)? = nil
     let completion: SkillCompletionController
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text, send: send, skills: completion) }
@@ -463,6 +463,22 @@ struct NewAgentContextButton: View {
                 .help("Keep posted history for the next Ask in a new Codex conversation. No agent starts now.")
                 .disabled(agent.hasActiveRun || agent.isStarting || session.isAdmittingAgentAction || session.isClosing)
                 .accessibilityIdentifier("new-agent-context")
+        }
+    }
+}
+
+extension UnattachedReason {
+    /// Why the core kept the original evidence without a current attachment.
+    var explanation: String {
+        switch self {
+        case .unverifiedFileIdentity: "the file's identity could not be verified"
+        case .differentFileIdentity: "the file is not the one that was discussed"
+        case .invalidCurrentSource: "the current source could not be read as valid text"
+        case .originalRangeInvalid: "the original range is not valid in the saved source"
+        case .removedContent: "the discussed text was removed"
+        case let .duplicateMatch(occurrences): "the discussed text now appears \(occurrences) times"
+        case .contextMismatch: "the surrounding text changed"
+        case .relocationLimit: "the passage could not be relocated within the search limit"
         }
     }
 }

@@ -14,7 +14,7 @@ enum DiscussionDeletionChecks {
             .write(to: specification.appendingPathComponent("README.md"))
         let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path, interface: "DiscussionDeletionChecks")
         let opened = try await workbench.openSpecification(path: specification.path)
-        let snapshot = try await workbench.readDocument(specificationId: opened.id, relativePath: "README.md")
+        let snapshot = try await workbench.readDocument(operationId: UUID().uuidString, specificationId: opened.id, relativePath: "README.md")
         try await checkAbandonedInlineMarker(specification: specification, root: root)
 
         for inline in [false, true] {
@@ -138,7 +138,7 @@ enum DiscussionDeletionChecks {
               let specificationID = model.selectedSpecification?.id else {
             fatalError("abandoned marker fixture must open its specification")
         }
-        let snapshot = try await core.readDocument(specificationId: specificationID, relativePath: "README.md")
+        let snapshot = try await core.readDocument(operationId: UUID().uuidString, specificationId: specificationID, relativePath: "README.md")
         guard let id = await workspace.newDiscussion(snapshot: snapshot, range: NSRange(location: 2, length: 6)),
               let session = workspace.sessions[id] else { fatalError("missing inline composer") }
         await session.loadAnchor()

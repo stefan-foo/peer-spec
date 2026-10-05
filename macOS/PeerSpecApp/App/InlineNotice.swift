@@ -71,6 +71,17 @@ struct InlineNotice: View {
     }
 }
 
+extension InlineNotice.Severity {
+    /// Maps the severity the presenter chose for a core `code` to notice styling.
+    init(_ severity: WorkbenchErrorPresentation.Severity) {
+        switch severity {
+        case .error: self = .error
+        case .warning: self = .warning
+        case .information: self = .information
+        }
+    }
+}
+
 /// Keeps application failures visible without blocking navigation or requiring acknowledgement.
 struct WorkbenchFailureBanner: View {
     @ObservedObject var model: WorkbenchViewModel
@@ -79,7 +90,8 @@ struct WorkbenchFailureBanner: View {
         if let alert = model.alert {
             HStack(alignment: .top, spacing: 8) {
                 ScrollView {
-                    InlineNotice(message: alert.message, title: alert.title)
+                    InlineNotice(message: alert.message, title: alert.title,
+                                 severity: InlineNotice.Severity(alert.severity))
                 }
                 .frame(maxHeight: 150)
                 .fixedSize(horizontal: false, vertical: true)
@@ -87,8 +99,8 @@ struct WorkbenchFailureBanner: View {
                     Image(systemName: "xmark")
                 }
                 .buttonStyle(.borderless)
-                .help("Dismiss error")
-                .accessibilityLabel("Dismiss error")
+                .help("Dismiss")
+                .accessibilityLabel("Dismiss")
                 .accessibilityIdentifier("dismiss-workbench-error")
             }
             .padding(12)

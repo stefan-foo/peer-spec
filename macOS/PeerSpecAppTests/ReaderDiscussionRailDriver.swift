@@ -26,7 +26,7 @@ struct ReaderDiscussionRailDriver {
         // One workbench may hold a data directory, so seed it in a scope that ends before the model opens it.
         let spec = try await { () async throws -> SpecificationRow in
             let seeding = try await Workbench(dataDirectory: state.path, interface: "ReaderDiscussionRailDriver setup")
-            _ = try await seeding.addProject(path: root.appendingPathComponent("project").path, label: "Reader review")
+            _ = try await seeding.addProject(operationId: UUID().uuidString, path: root.appendingPathComponent("project").path, label: "Reader review")
             return try await seeding.openSpecification(path: specURL.path)
         }()
         let model = WorkbenchViewModel(arguments: ["reader-rail-check", "--data-directory", state.path])
@@ -529,7 +529,7 @@ struct ReaderDiscussionRailDriver {
         try await Task.sleep(for: .milliseconds(250))
         // Stale source evidence must disappear from the overview, without deleting the shared discussion.
         try Data(("# Changed\n\n" + source).utf8).write(to: specURL.appendingPathComponent("README.md"))
-        let changed = try await core.readDocument(specificationId: spec.id, relativePath: "README.md")
+        let changed = try await core.readDocument(operationId: UUID().uuidString, specificationId: spec.id, relativePath: "README.md")
         require(ReaderDiscussionLocation.locations(snapshot: changed, sessions: sessions).isEmpty,
                 "exclude anchors until their revision is verified again")
         model.openInlineChatRailDiscussion(ids[0], snapshot: changed)

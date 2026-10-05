@@ -34,12 +34,18 @@ struct AddProjectSheet: View {
             }
 
             HStack {
+                if model.isAddingProject {
+                    ProgressView().controlSize(.small)
+                    Text("Scanning project…").font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
+                // While the project scans, Cancel stops the scan and keeps the form; otherwise it closes the form.
                 Button("Cancel", role: .cancel) {
-                    dismiss()
+                    if model.isAddingProject { model.cancelAddProject() } else { dismiss() }
                 }
                 .buttonStyle(.bordered)
                 .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("add-project-cancel")
                 Button("Add") {
                     Task { await model.addProject() }
                 }
@@ -83,7 +89,7 @@ struct RootSettingsSheet: View {
                         HStack {
                             LocationCompletionField(text: rootBinding(index), identifier: "discovery-root-\(index)") { prefix in
                                 guard let workbench = model.workbench else {
-                                    throw WorkbenchError.Unavailable(message: "The workbench is unavailable.")
+                                    throw WorkbenchError.unavailable("The workbench is unavailable.")
                                 }
                                 return try await workbench.completeProjectLocation(projectId: draft.projectID, prefix: prefix)
                             } onFailure: { error in
@@ -118,11 +124,18 @@ struct RootSettingsSheet: View {
             }
 
             HStack {
+                if model.isSavingRoots {
+                    ProgressView().controlSize(.small)
+                    Text("Scanning locations…").font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .buttonStyle(.bordered)
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(model.isSavingRoots)
+                // While the locations are saved and scanned, Cancel stops the scan and keeps the draft.
+                Button("Cancel", role: .cancel) {
+                    if model.isSavingRoots { model.cancelSaveRootSettings() } else { dismiss() }
+                }
+                .buttonStyle(.bordered)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("root-settings-cancel")
                 Button("Save") { Task { await model.saveRootSettings() } }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)

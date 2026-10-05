@@ -77,7 +77,7 @@ struct ConversationSessionDriver {
     private struct SkillCompletionTestHost: View {
         @ObservedObject var draft: SkillCompletionTestDraft
         let send: @MainActor () -> Void
-        let discover: @MainActor (OperationCancellation) async throws -> SkillCatalog
+        let discover: @MainActor () async throws -> SkillCatalog
         var body: some View {
             VStack {
                 Spacer(minLength: 0)
@@ -116,7 +116,7 @@ struct ConversationSessionDriver {
         var sends = 0
         var scans = 0
         var discovery: CheckedContinuation<SkillCatalog, Error>?
-        let host = NSHostingView(rootView: SkillCompletionTestHost(draft: draft, send: { sends += 1 }, discover: { _ in
+        let host = NSHostingView(rootView: SkillCompletionTestHost(draft: draft, send: { sends += 1 }, discover: {
             scans += 1
             return try await withCheckedThrowingContinuation { discovery = $0 }
         }))
@@ -917,7 +917,7 @@ struct ConversationSessionDriver {
             guard let selected = activity.snapshot else { fatalError("Missing inline UI mode") }
             _ = try await workbench.pauseEditingQueue(specificationId: spec.id, revision: selected.revision)
             await activity.refresh()
-            let source = try await workbench.readDocument(specificationId: spec.id, relativePath: "README.md")
+            let source = try await workbench.readDocument(operationId: UUID().uuidString, specificationId: spec.id, relativePath: "README.md")
             var ids: [String] = []
             for index in 1...2 {
                 guard let id = await workspace.newDiscussion(snapshot: source, range: NSRange(location: 23, length: 20)),
@@ -947,7 +947,7 @@ struct ConversationSessionDriver {
         let source = "# Inline Send\n\nA passage for a long discussion.\n"
         try Data(source.utf8).write(to: directory.appendingPathComponent("README.md"))
         let specification = try await workbench.openSpecification(path: directory.path)
-        let snapshot = try await workbench.readDocument(specificationId: specification.id, relativePath: "README.md")
+        let snapshot = try await workbench.readDocument(operationId: UUID().uuidString, specificationId: specification.id, relativePath: "README.md")
         var draft = try await workbench.startInlineDiscussionDraft(request: InlineDiscussionDraftRequest(
             specificationId: specification.id, draftId: UUID().uuidString, relativePath: "README.md",
             expectedRevision: snapshot.revision, startUtf16: 0, endUtf16: 13, kind: .passage))
@@ -1193,7 +1193,7 @@ struct ConversationSessionDriver {
         try Data("# Modes\n".utf8).write(to: root.appendingPathComponent("spec/README.md"))
         let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path, interface: "ConversationSessionDriver")
         let spec = try await workbench.openSpecification(path: root.appendingPathComponent("spec").path)
-        let snapshot = try await workbench.readDocument(specificationId: spec.id, relativePath: "README.md")
+        let snapshot = try await workbench.readDocument(operationId: UUID().uuidString, specificationId: spec.id, relativePath: "README.md")
         let workspace = ConversationWorkspace(workbench: workbench)
         guard let firstID = await workspace.newGlobalDiscussion(specificationID: spec.id),
               let first = workspace.sessions[firstID], first.composerMode == .note else {
@@ -1339,9 +1339,9 @@ struct ConversationSessionDriver {
         try Data("# Bulk resolution\n\nReview this passage.\n".utf8).write(to: specURL.appendingPathComponent("README.md"))
         let state = root.appendingPathComponent("state")
         let workbench = try await Workbench(dataDirectory: state.path, interface: "ConversationSessionDriver")
-        _ = try await workbench.addProject(path: repo.path, label: "Bulk resolution validation")
+        _ = try await workbench.addProject(operationId: UUID().uuidString, path: repo.path, label: "Bulk resolution validation")
         let specification = try await workbench.openSpecification(path: specURL.path)
-        let snapshot = try await workbench.readDocument(specificationId: specification.id, relativePath: "README.md")
+        let snapshot = try await workbench.readDocument(operationId: UUID().uuidString, specificationId: specification.id, relativePath: "README.md")
         var globals: [Conversation] = []
         var inlines: [Conversation] = []
         for index in 0..<55 {
@@ -1494,7 +1494,7 @@ struct ConversationSessionDriver {
             try await SkillCompletionScrollingChecks.run()
             return
         }
-        guard WorkbenchErrorPresentation.describe(WorkbenchError.Unavailable(message: "Provider unavailable"))
+        guard WorkbenchErrorPresentation.describe(WorkbenchError.unavailable("Provider unavailable"))
             == "Provider unavailable" else {
             fatalError("native diagnostics must show the core message without generated enum syntax")
         }
@@ -1731,7 +1731,7 @@ struct ConversationSessionDriver {
                 fatalError("concurrent initial listing must retain both existing and newly created chats")
             }
         }
-        let snapshot = try await reopened.readDocument(specificationId: specification.id, relativePath: "README.md")
+        let snapshot = try await reopened.readDocument(operationId: UUID().uuidString, specificationId: specification.id, relativePath: "README.md")
         guard let discussionID = await workspace.newDiscussion(snapshot: snapshot, range: NSRange(location: 2, length: 6)),
               let discussion = workspace.sessions[discussionID] else {
             fatalError("source selection must create an anchored shared composer")
@@ -2340,7 +2340,7 @@ struct ConversationSessionDriver {
     private static func checkEmptyDraftLifecycle(workbench: Workbench, specificationID: String) async throws {
         // The core admits one workbench per data directory, so durable state is read back through the same core.
         let workspace = ConversationWorkspace(workbench: workbench)
-        let snapshot = try await workbench.readDocument(specificationId: specificationID, relativePath: "README.md")
+        let snapshot = try await workbench.readDocument(operationId: UUID().uuidString, specificationId: specificationID, relativePath: "README.md")
         guard let globalID = await workspace.newGlobalDiscussion(specificationID: specificationID),
               let inlineID = await workspace.newDiscussion(snapshot: snapshot, range: NSRange(location: 2, length: 6)),
               let global = workspace.sessions[globalID], let inline = workspace.sessions[inlineID] else {

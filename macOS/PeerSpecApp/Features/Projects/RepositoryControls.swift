@@ -114,6 +114,12 @@ private struct RepositoryBrowserSheet: View {
                     ProgressView().controlSize(.small)
                     Text(workspace.isWorking ? "Updating Git…" : "Refreshing…").font(.caption).foregroundStyle(.secondary)
                 }
+                if workspace.runningOperationID != nil {
+                    Button("Cancel") { workspace.cancelRunningOperation() }
+                        .keyboardShortcut(.cancelAction)
+                        .help("Stop the running Git command")
+                        .accessibilityIdentifier("cancel-repository-operation")
+                }
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                     .disabled(workspace.isWorking)
@@ -373,7 +379,20 @@ struct WorktreeCheckoutSheet: View {
             }
         }
         .padding(20).frame(width: 620).disabled(workspace.isWorking)
-        .overlay(alignment: .bottomLeading) { if workspace.isWorking { ProgressView("Opening worktree…").padding(22) } }
+        .overlay(alignment: .bottomLeading) {
+            if workspace.isWorking {
+                HStack(spacing: 12) {
+                    ProgressView("Opening worktree…")
+                    if workspace.runningOperationID != nil {
+                        Button("Cancel") { workspace.cancelRunningOperation() }
+                            .keyboardShortcut(.cancelAction)
+                            .help("Stop opening the worktree")
+                            .accessibilityIdentifier("cancel-worktree-operation")
+                    }
+                }
+                .padding(22)
+            }
+        }
         .interactiveDismissDisabled(workspace.isWorking)
     }
 

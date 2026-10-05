@@ -40,11 +40,12 @@ final class SkillCompletionController: ObservableObject {
     private weak var editor: NSTextView?
     @Published private(set) var isVisible = false
     @Published private(set) var leadingInset: CGFloat = 0
-    private var cancellation: OperationCancellation?
+    /// Cancelling this task cancels the core's discovery operation, which owns the provider child process.
+    private var discoveryTask: Task<Void, Never>?
     private var generation = UUID()
     private var loaded = false
     private var filteredQuery: String?
-    var discover: (@MainActor (OperationCancellation) async throws -> SkillCatalog)?
+    var discover: (@MainActor () async throws -> SkillCatalog)?
 
     /// Opening the composer prepares metadata quietly, before the first dollar token is typed.
     func prepare() {
@@ -168,24 +169,22 @@ final class SkillCompletionController: ObservableObject {
         diagnostic = nil
         let request = UUID()
         generation = request
-        let cancellation = OperationCancellation()
-        self.cancellation = cancellation
-        Task { [weak self] in
+        discoveryTask = Task { [weak self] in
             do {
-                let result = try await discover(cancellation)
+                let result = try await discover()
                 guard let self, self.generation == request else { return }
                 self.catalog = result.skills
                 self.filteredQuery = nil
                 self.loaded = true
                 self.isLoading = false
-                self.cancellation = nil
+                self.discoveryTask = nil
                 self.diagnostic = result.diagnostics.isEmpty ? nil : result.diagnostics.joined(separator: "\n")
                 if let editor = self.editor { self.update(editor: editor, allowDiscovery: false) }
             } catch {
                 guard let self, self.generation == request else { return }
                 self.isLoading = false
                 self.loaded = true
-                self.cancellation = nil
+                self.discoveryTask = nil
                 self.diagnostic = WorkbenchErrorPresentation.describe(error)
                 if let editor = self.editor { self.update(editor: editor, allowDiscovery: false) }
             }
@@ -230,8 +229,8 @@ final class SkillCompletionController: ObservableObject {
     }
 
     private func cancelDiscovery() {
-        cancellation?.cancel()
-        cancellation = nil
+        discoveryTask?.cancel()
+        discoveryTask = nil
         generation = UUID()
     }
 
@@ -261,7 +260,7 @@ struct SkillMessageInput: View {
     var focusRequest: UUID? = nil
     var submitsOnReturn = true
     let send: @MainActor () -> Void
-    var discoverSkills: (@MainActor (OperationCancellation) async throws -> SkillCatalog)? = nil
+    var discoverSkills: (@MainActor () async throws -> SkillCatalog)? = nil
     @StateObject private var completion = SkillCompletionController()
 
     var body: some View {

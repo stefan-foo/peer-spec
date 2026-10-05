@@ -45,7 +45,7 @@ final class EditingActivityPresentation: ObservableObject {
     weak var toolbarAnchor: NSButton?
     private var nativePopover: EditingActivityPopover?
     private var isVisible: Bool { isPresented && toolbarAnchor?.window?.isVisible == true }
-    var openOrigin: @MainActor (String) async throws -> Void = { _ in throw WorkbenchError.Unavailable(message: "Originating chat is unavailable.") }
+    var openOrigin: @MainActor (String) async throws -> Void = { _ in throw WorkbenchError.unavailable("Originating chat is unavailable.") }
     var sourceDidChange: @MainActor (String, Set<String>) -> Void = { _, _ in }
     @Published private(set) var questions: [String: [AgentQuestionSession]] = [:]
     @Published private(set) var updateReceipts: [String: AgentSteering] = [:]
@@ -188,7 +188,7 @@ final class EditingActivityPresentation: ObservableObject {
             let saved = try await self.workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision, title: draft.title, body: text)
             let receipt = try await self.workbench.submitMessage(draftId: saved.id, draftRevision: saved.revision, submissionId: UUID().uuidString)
             let versions = try await self.workbench.messageHistory(messageId: receipt.messageId, afterVersion: -1)
-            guard let message = versions.first, message.id == receipt.messageId else { throw WorkbenchError.RecoveryRequired(message: "Posted update has no retained message version.") }
+            guard let message = versions.first, message.id == receipt.messageId else { throw WorkbenchError.recoveryRequired("Posted update has no retained message version.") }
             let pending = AgentSteering(requestId: UUID().uuidString, runId: job.run.runId, messageId: message.id, messageVersion: message.version, status: .queued, detail: nil)
             self.pendingUpdates[job.jobId] = pending
             try await self.deliverUpdate(jobID: job.jobId, pending: pending)
@@ -248,7 +248,7 @@ final class EditingActivityPresentation: ObservableObject {
                         self.snapshot = try await self.workbench.editingActivity(specificationId: self.specificationID)
                         self.ensurePolling()
                     } catch {
-                        throw WorkbenchError.Unavailable(message: "\(WorkbenchErrorPresentation.describe(operationError)) Activity could not be refreshed: \(WorkbenchErrorPresentation.describe(error))")
+                        throw WorkbenchError.unavailable("\(WorkbenchErrorPresentation.describe(operationError)) Activity could not be refreshed: \(WorkbenchErrorPresentation.describe(error))")
                     }
                     throw operationError
                 }

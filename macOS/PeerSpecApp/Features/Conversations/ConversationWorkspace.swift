@@ -9,7 +9,7 @@ final class ConversationWorkspace: ObservableObject {
     private let sourceDidChange: @MainActor (String, Set<String>) -> Void
     private let didDelete: @MainActor (ConversationSession) -> Void
     var openReference: @MainActor (String, String) async throws -> Void = { _, _ in
-        throw WorkbenchError.Unavailable(message: "Reference navigation is unavailable.")
+        throw WorkbenchError.unavailable("Reference navigation is unavailable.")
     }
     @Published private(set) var notifications: [AgentCompletionNotification] = []
     private var observedCompletionIDs: Set<String> = []
@@ -45,7 +45,7 @@ final class ConversationWorkspace: ObservableObject {
         self.didDelete = didDelete
         agentSettings = AgentSettings(workbench: workbench)
         agentSettings.sourceDidChange = sourceDidChange
-        agentSettings.openEditingOrigin = { [weak self] id in guard let self else { throw WorkbenchError.Unavailable(message: "Originating workspace is closed.") }; try await self.showEditingOrigin(conversationID: id) }
+        agentSettings.openEditingOrigin = { [weak self] id in guard let self else { throw WorkbenchError.unavailable("Originating workspace is closed.") }; try await self.showEditingOrigin(conversationID: id) }
     }
 
     /// Opens the originating shared chat in its own native window without moving the document reader.
@@ -429,7 +429,7 @@ final class ConversationWorkspace: ObservableObject {
         }
         do {
             guard savedAll else {
-                throw WorkbenchError.Conflict(message: "Discussion changes could not be saved. Delete was cancelled.")
+                throw WorkbenchError.conflict("Discussion changes could not be saved. Delete was cancelled.")
             }
             if let conversationID = session.saved.conversationId {
                 let preview = try await workbench.previewDiscussionDeletion(conversationId: conversationID)
@@ -495,7 +495,7 @@ final class ConversationWorkspace: ObservableObject {
         guard sessions[session.id] === session,
               preview.specificationId == session.saved.specificationId,
               preview.conversationId == session.saved.conversationId else {
-            throw WorkbenchError.Conflict(message: "Deletion preview no longer matches this discussion.")
+            throw WorkbenchError.conflict("Deletion preview no longer matches this discussion.")
         }
         try await workbench.deleteDiscussion(
             conversationId: preview.conversationId,
@@ -510,7 +510,7 @@ final class ConversationWorkspace: ObservableObject {
               session.saved.conversationId == nil,
               preview.specificationId == session.saved.specificationId,
               preview.draftId == session.id else {
-            throw WorkbenchError.Conflict(message: "Deletion preview no longer matches this draft.")
+            throw WorkbenchError.conflict("Deletion preview no longer matches this draft.")
         }
         try await workbench.deleteDraft(draftId: preview.draftId, expectedRevisionToken: preview.revisionToken)
         completeDeletion(of: session)

@@ -8,7 +8,7 @@ V1's sidebar automatically discovers specs under **`.specs` and `specs`** in eac
 
 ## Rename and close projects
 
-Project rows provide Rename and Close Project. Closing preserves source and local history; Add Project reopens the same verified folder. Active Codex turns block project closure until explicitly stopped or completed. Source identities use persistent volume/file IDs so a remount does not create a false replacement.
+Project rows provide Rename and Close Project. Closing preserves source and local history; Add Project reopens the same verified folder. Active Codex turns block project closure until explicitly stopped or completed. Source identities use persistent volume/file IDs so a remount does not create a false replacement. While Add Project or Specification locations scans a folder, **Cancel** stops the scan and keeps the form and your input.
 
 ## Manual project order
 

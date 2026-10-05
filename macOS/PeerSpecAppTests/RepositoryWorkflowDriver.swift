@@ -29,7 +29,7 @@ struct RepositoryWorkflowDriver {
         // One workbench may hold a data directory, so seed it in a scope that ends before the model opens it.
         let added = try await { () async throws -> AddProjectResult in
             let setup = try await Workbench(dataDirectory: state.path, interface: "RepositoryWorkflowDriver setup")
-            return try await setup.addProject(path: repository.path, label: "My repository")
+            return try await setup.addProject(operationId: UUID().uuidString, path: repository.path, label: "My repository")
         }()
         if CommandLine.arguments.contains("--setup-only") {
             print("REPOSITORY_GUI_FIXTURE=\(fixture.path)")
@@ -84,8 +84,8 @@ struct RepositoryWorkflowDriver {
               let theirShared = opened.specifications.first(where: { $0.relativePath == ".specs/shared" }) else { fatalError("Missing duplicated titles") }
         require(mainShared.id != theirShared.id, "Separate same-name spec identities")
         guard let runningWorkbench = model.workbench else { fatalError("Missing active bridge") }
-        let mainText = try await runningWorkbench.readDocument(specificationId: mainShared.id, relativePath: "README.md")
-        let theirText = try await runningWorkbench.readDocument(specificationId: theirShared.id, relativePath: "README.md")
+        let mainText = try await runningWorkbench.readDocument(operationId: UUID().uuidString, specificationId: mainShared.id, relativePath: "README.md")
+        let theirText = try await runningWorkbench.readDocument(operationId: UUID().uuidString, specificationId: theirShared.id, relativePath: "README.md")
         require(mainText.source.contains("Main source") && theirText.source.contains("Their branch source"), "Correct worktree source")
         model.repositories.showVisibility(project: source)
         model.repositories.visibilityDraft?.showAll = false

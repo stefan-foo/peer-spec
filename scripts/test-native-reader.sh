@@ -28,3 +28,10 @@ python3 -B "$script_dir/build-native-test.py" -O -parse-as-library -swift-versio
   "$repo_root/macOS/PeerSpecAppTests/RendererCallbackDriver.swift" \
   -o "$build_root/renderer-callback-driver"
 "$build_root/renderer-callback-driver" --renderer-directory "$renderer"
+
+python3 -B "$script_dir/build-native-test.py" -O -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  -module-cache-path "$build_root/swift-module-cache" \
+  "$repo_root/macOS/PeerSpecApp/Features/Reader/ReaderAssetRequest.swift" \
+  "$repo_root/macOS/PeerSpecAppTests/ReaderAssetRequestDriver.swift" \
+  -o "$build_root/reader-asset-request-driver"
+"$build_root/reader-asset-request-driver"
