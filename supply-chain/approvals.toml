@@ -209,6 +209,17 @@ purpose = "One instance per data directory (D25, T2.7): a second launch for the 
 approval = "D27 standing approval, 2026-10-05"
 
 [[dependency]]
+name = "tauri-plugin-opener"
+ecosystem = "cargo"
+version = "3.0.0-alpha.2"
+class = "shipped"
+license = "Apache-2.0 OR MIT"
+source = "crates.io, Cargo.lock; requires tauri ^3.0.0-alpha.2; brings open 5.4.4 (MIT, with is-wsl 0.4.0 and is-docker 0.2.0, MIT), windows 0.61.3 (MIT OR Apache-2.0) on Windows, zbus 5 on Linux, and the build-time tauri-plugin 3.0.0-alpha.3 (Apache-2.0 OR MIT)"
+maintenance = "Tauri Programme; the official plugin, released 2026-09-30 beside 2.7.0 for Tauri 2"
+purpose = "Opening file references (SPEC-008 T1.26, T2.9): the host reveals a file in the file manager or opens it with the system default application, and opens http(s) links in the browser. Only its Rust API is used; no opener:* permission is granted to the interface and its JS package is not installed"
+approval = "User approval for this task, 2026-10-05; D27 licence class"
+
+[[dependency]]
 name = "tauri-runtime-cef"
 ecosystem = "cargo"
 version = "3.0.0-alpha.5"

@@ -30,6 +30,7 @@ pub(crate) mod folders;
 pub(crate) mod operations;
 pub(crate) mod preferences;
 pub(crate) mod projects;
+pub(crate) mod references;
 pub(crate) mod startup;
 
 // `COMMANDS`, the list of every application command, shared with `build.rs`.
