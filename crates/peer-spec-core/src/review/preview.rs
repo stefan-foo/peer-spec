@@ -1,6 +1,8 @@
 //! Current target previews preserve immutable agent evidence and bind acceptance to reviewed bytes.
+//! Previews read source and object files only: callers pass the database inputs (the previous
+//! operation and detail records) read beforehand, so no lock or connection is held here.
 use super::{persistence, relocation, types::*};
-use crate::{Cancellation, WorkbenchError, files, storage::Store};
+use crate::{Cancellation, WorkbenchError, files, storage::ObjectStore};
 use std::os::unix::fs::MetadataExt;
 use std::{fs::File, path::Path};
 
@@ -16,11 +18,12 @@ pub(super) struct PreparedPreview {
 }
 
 pub(super) fn prepare(
-    store: &Store,
+    previous: Option<SourceOperation>,
+    objects: &ObjectStore,
     proposal: &Proposal,
     root_path: &str,
 ) -> Result<PreparedPreview, WorkbenchError> {
-    prepare_checked(store, proposal, root_path).map_err(|failure| failure.error)
+    prepare_checked(previous, objects, proposal, root_path).map_err(|failure| failure.error)
 }
 /// Typed preparation failure never treats file authority or resource bounds as a model-retry trigger.
 pub(super) struct PreviewFailure {
@@ -40,12 +43,14 @@ impl From<serde_json::Error> for PreviewFailure {
         WorkbenchError::from(error).into()
     }
 }
+/// `previous` is the proposal's latest source operation, read by the caller.
 pub(super) fn prepare_checked(
-    store: &Store,
+    previous: Option<SourceOperation>,
+    objects: &ObjectStore,
     proposal: &Proposal,
     root_path: &str,
 ) -> Result<PreparedPreview, PreviewFailure> {
-    let previous = persistence::operation(store, &proposal.summary.proposal_id)?;
+    let directory = objects.directory();
     let remaining = previous
         .as_ref()
         .filter(|op| op.status == SourceOperationStatus::Applied)
@@ -65,8 +70,8 @@ pub(super) fn prepare_checked(
             &Cancellation::new(),
         )?;
         let digest = files::digest(&current.bytes);
-        let base = persistence::object(store, &replacement.before_digest)?;
-        let proposed = persistence::object(store, &replacement.after_digest)?;
+        let base = persistence::object(directory, &replacement.before_digest)?;
+        let proposed = persistence::object(directory, &replacement.after_digest)?;
         let decode = |bytes| {
             String::from_utf8(bytes).map_err(|_| {
                 WorkbenchError::Conflict(format!(
@@ -88,8 +93,8 @@ pub(super) fn prepare_checked(
             changed_paths.push(replacement.relative_path.clone());
         }
         let after_digest = files::digest(after.as_bytes());
-        store.install_object(&digest, current_source.as_bytes())?;
-        store.install_object(&after_digest, after.as_bytes())?;
+        objects.install(&digest, current_source.as_bytes())?;
+        objects.install(&after_digest, after.as_bytes())?;
         application.inventory.push(SourceEntry {
             relative_path: replacement.relative_path.clone(),
             digest: digest.clone(),
@@ -129,19 +134,24 @@ impl PreparedPreview {
     /// Restricts application to one validated block, retaining the full remaining exact result.
     pub(super) fn select(
         &mut self,
-        store: &Store,
+        objects: &ObjectStore,
         selection: Option<(&str, &str)>,
     ) -> Result<(), WorkbenchError> {
+        let directory = objects.directory();
         let mut application = Vec::new();
         let mut remaining = Vec::new();
         let mut selected = false;
         for replacement in &self.proposal.replacements {
-            let before = String::from_utf8(persistence::object(store, &replacement.before_digest)?)
-                .map_err(|_| WorkbenchError::RecoveryRequired("Invalid preview UTF-8.".into()))?;
-            let after = String::from_utf8(persistence::object(store, &replacement.after_digest)?)
-                .map_err(|_| {
-                WorkbenchError::RecoveryRequired("Invalid preview UTF-8.".into())
-            })?;
+            let before =
+                String::from_utf8(persistence::object(directory, &replacement.before_digest)?)
+                    .map_err(|_| {
+                        WorkbenchError::RecoveryRequired("Invalid preview UTF-8.".into())
+                    })?;
+            let after =
+                String::from_utf8(persistence::object(directory, &replacement.after_digest)?)
+                    .map_err(|_| {
+                        WorkbenchError::RecoveryRequired("Invalid preview UTF-8.".into())
+                    })?;
             let blocks = super::blocks::compute(&before, &after)?;
             if let Some((path, id)) = selection {
                 if path != replacement.relative_path {
@@ -159,7 +169,7 @@ impl PreparedPreview {
                     &block.after_source,
                 );
                 let digest = files::digest(applied.as_bytes());
-                store.install_object(&digest, applied.as_bytes())?;
+                objects.install(&digest, applied.as_bytes())?;
                 application.push(Replacement {
                     relative_path: path.into(),
                     before_digest: replacement.before_digest.clone(),
@@ -231,35 +241,40 @@ pub(super) fn target_inventory(
         .collect()
 }
 
+/// Previews a retained proposal against current source. `previous` and `records` were read for
+/// this proposal before the call.
 pub(super) fn detail(
-    store: &Store,
+    previous: Option<SourceOperation>,
+    records: persistence::DetailRecords,
+    objects: &ObjectStore,
     proposal: Proposal,
     root_path: &str,
 ) -> Result<ProposalDetail, WorkbenchError> {
+    let directory = objects.directory();
     if !matches!(
         proposal.summary.status,
         ProposalStatus::Pending | ProposalStatus::Conflicted
     ) || proposal.summary.operation_status.is_some()
     {
-        return persistence::detail(store, proposal);
+        return persistence::detail(directory, proposal, records);
     }
-    match prepare(store, &proposal, root_path) {
+    match prepare(previous.clone(), objects, &proposal, root_path) {
         Ok(preview) => {
-            let mut detail = persistence::detail(store, preview.proposal)?;
+            let mut detail = persistence::detail(directory, preview.proposal, records)?;
             detail.acceptance_digest = Some(preview.digest);
             detail.changed_paths = preview.changed_paths;
             Ok(detail)
         }
         Err(error) => {
             let mut pending = proposal;
-            if let Some(previous) = persistence::operation(store, &pending.summary.proposal_id)? {
+            if let Some(previous) = previous {
                 if previous.status == SourceOperationStatus::Applied {
                     if let Some(remaining) = previous.remaining {
                         pending.replacements = remaining;
                     }
                 }
             }
-            let mut detail = persistence::detail(store, pending)?;
+            let mut detail = persistence::detail(directory, pending, records)?;
             detail.acceptance_diagnostic = Some(format!("Cannot apply this suggestion: {error}"));
             Ok(detail)
         }

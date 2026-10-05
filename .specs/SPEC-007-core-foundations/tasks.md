@@ -92,9 +92,9 @@
 
 ### T2.1 Workbench state split and snapshot publication
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
-- Objective: replace the single state mutex with `Store` (writer), `ReadPool` (two read-only WAL connections), `CatalogView` (`RwLock<Arc<CatalogSnapshot>>`), `LiveRuns`, `OperationRegistry` and `ChangeFeed`, with lock order writer → catalog → feed. Catalog snapshots are rebuilt from committed rows inside the writer section. Slow commands follow prepare → commit with revalidation; no lock or write transaction is held across filesystem, hashing, rendering, Git or provider work.
+- Objective: replace the single state mutex with `Store` (writer), `ReadPool` (two read-only WAL connections), `CatalogView` (`RwLock<Arc<CatalogSnapshot>>`), with lock order writer → catalog → feed. `LiveRuns`, `OperationRegistry` and `ChangeFeed` join this layout in T4.2, T2.3 and T2.4. Catalog snapshots are rebuilt from committed rows inside the writer section. Slow commands follow prepare → commit with revalidation; no lock or write transaction is held across filesystem, hashing, rendering, Git or provider work.
 - Affected areas: `lib.rs`, `catalog.rs`, `projects.rs`, `reader.rs`, `repository.rs`, `review.rs`, `storage_maintenance`, `agent/scheduling/dispatch.rs`.
 - Traceability: REQ-050.1, 050.8, 050.10 (writer use); SCN-204; design §3.1.
 - Tests: concurrent catalog commits publish both changes with increasing generations; a long file walk does not block a concurrent read (lock-hold assertion in test build).
@@ -144,7 +144,7 @@
 
 - [ ] Implemented
 - [ ] Verified on macOS
-- Objective: `WorkbenchError` gains `NotAdmitted`, `Cancelled`, `OutcomeUnknown` and a stable `code`; Git errors classified as network, authentication, conflict or interrupted; `UnattachedReason` enum; stale editing revision/version → `Conflict`, `ModeChangePending`, queue limits → `Limit`. DTOs defined once in Rust with `serde`; FFI maps only; absent and null stay distinct; unused FFI exports removed.
+- Objective: `WorkbenchError` gains `NotAdmitted`, `Cancelled`, `OutcomeUnknown` and a stable `code`; Git errors classified as network, authentication, conflict or interrupted; `UnattachedReason` enum; stale editing revision/version → `Conflict`, `ModeChangePending`, queue limits → `Limit`. DTOs defined once in Rust with `serde`; FFI maps only; absent and null stay distinct; unused FFI exports removed, including `read_captured_asset` (since T2.7 no read creates captured assets).
 - Affected areas: `lib.rs` error type, `repository.rs`, `agent/scheduling`, FFI crate.
 - Traceability: REQ-047.3, 047.4; SCN-216; design §3.5.
 - Tests: Git fetch against an unreachable remote classifies as network; error codes are stable per variant.
@@ -152,7 +152,7 @@
 
 ### T2.7 Side-effect-free reads, garbage collection and WAL limits
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: `document_revision(spec, path)` (stat plus bounded hash, no render, no object install); document and asset reads install no objects; maintenance computes referenced objects from anchors, proposals, operations, captures and active runs, removes unreferenced objects older than 24 h, skips while a source operation or capture lease is active, deletes outside transactions, measures without an entry cap; `journal_size_limit`, idle/shutdown `wal_checkpoint(TRUNCATE)`, `incremental_vacuum`.
 - Affected areas: `reader.rs`, `files.rs`, `storage_maintenance`, `storage.rs`.

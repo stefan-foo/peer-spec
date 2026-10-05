@@ -307,7 +307,7 @@ impl Workbench {
         &self,
         run_id: &str,
     ) -> Result<Vec<AgentQuestionDraft>, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         persistence::load(&state.store.connection, run_id)?
             .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
         let mut statement = state.store.connection.prepare(
@@ -326,7 +326,7 @@ impl Workbench {
         run_id: &str,
         request_id: &str,
     ) -> Result<AgentQuestionDraft, WorkbenchError> {
-        load(&self.state()?.store.connection, run_id, request_id)
+        load(&self.writer()?.store.connection, run_id, request_id)
     }
 
     /// Saves incomplete local input by revision, independently of provider liveness. Submitted input is immutable.
@@ -337,7 +337,7 @@ impl Workbench {
         expected_revision: i64,
         mut answers: Vec<AgentAnswer>,
     ) -> Result<AgentQuestionDraft, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         let transaction = state.store.connection.unchecked_transaction()?;
         let run = persistence::load(&transaction, run_id)?
             .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
@@ -367,7 +367,7 @@ impl Workbench {
         request_id: &str,
         expected_draft_revision: i64,
     ) -> Result<(), WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         let saved_run = persistence::load(&state.store.connection, run_id)?
             .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
         crate::conversations::deletion::require_live(

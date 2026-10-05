@@ -2,12 +2,12 @@
 use super::*;
 impl Workbench {
     pub fn editing_options(&self) -> Result<EditingOptions, WorkbenchError> {
-        Ok(options(&self.state()?.store, None)?.0)
+        Ok(options(&self.writer()?.store, None)?.0)
     }
     /// Saves defaults for future jobs/specifications without changing captured or effective selections.
     pub fn save_editing_options(&self, value: EditingOptions) -> Result<(), WorkbenchError> {
         value.validate()?;
-        self.state()?.store.connection.execute(
+        self.writer()?.store.connection.execute(
             "UPDATE editing_defaults SET options=?1 WHERE id=1",
             [serde_json::to_string(&value)?],
         )?;
@@ -24,7 +24,7 @@ impl Workbench {
             value.validate()?;
         }
         {
-            let state = self.state()?;
+            let state = self.writer()?;
             let changed=state.store.connection.execute("UPDATE editing_specs SET options=?2,revision=revision+1 WHERE specification_id=?1 AND revision=?3",params![id,value.map(|v|serde_json::to_string(&v)).transpose()?,revision])?;
             if changed != 1 {
                 return Err(stale());
@@ -37,7 +37,7 @@ impl Workbench {
         id: &str,
     ) -> Result<EditingActivity, WorkbenchError> {
         let spec = {
-            let state = self.state()?;
+            let state = self.writer()?;
             crate::conversations::required_conversation(&state.store.connection, id)?
                 .specification_id
         };
@@ -45,7 +45,7 @@ impl Workbench {
     }
     /// Cheap read-only queue freshness; stable polling never reconstructs history or writes state.
     pub fn editing_queue_revision(&self, id: &str) -> Result<i64, WorkbenchError> {
-        Ok(self.state()?.store.connection.query_row(
+        Ok(self.writer()?.store.connection.query_row(
             "SELECT revision FROM editing_specs WHERE specification_id=?1",
             [id],
             |row| row.get(0),
@@ -53,7 +53,7 @@ impl Workbench {
     }
     /// Read-only receipt refresh cannot resume a queue or launch any provider.
     pub fn editing_activity(&self, id: &str) -> Result<EditingActivity, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         activity(&state, id, true)
     }
     /// Applies only to the next explicit worker submission; this command starts no provider.
@@ -64,7 +64,7 @@ impl Workbench {
         compact: bool,
     ) -> Result<EditingActivity, WorkbenchError> {
         {
-            let state = self.state()?;
+            let state = self.writer()?;
             let changed=state.store.connection.execute("UPDATE editing_specs SET next_context_action=?3,revision=revision+1 WHERE specification_id=?1 AND revision=?2",params![id,revision,if compact{"Compact"}else{"Fresh"}])?;
             if changed != 1 {
                 return Err(stale());
@@ -80,7 +80,7 @@ impl Workbench {
         revision: i64,
     ) -> Result<EditingActivity, WorkbenchError> {
         {
-            let state = self.state()?;
+            let state = self.writer()?;
             let transaction = rusqlite::Transaction::new_unchecked(
                 &state.store.connection,
                 rusqlite::TransactionBehavior::Immediate,
@@ -105,8 +105,11 @@ impl Workbench {
         requires: Option<&str>,
     ) -> Result<AgentRun, WorkbenchError> {
         crate::conversations::valid_id(run_id)?;
+        // Prepare the capture's repository walk and templates without the writer; an error
+        // surfaces only if this submission needs a new capture.
+        let admission = capture::AdmissionContext::prepare(&self.core, conversation_id);
         let saved = {
-            let state = self.state()?;
+            let state = self.writer()?;
             let tx = rusqlite::Transaction::new_unchecked(
                 &state.store.connection,
                 rusqlite::TransactionBehavior::Immediate,
@@ -189,13 +192,14 @@ impl Workbench {
                     "Configure Codex before submitting editing work.".into(),
                 )
             })?;
-            let mut frozen = capture::freeze(
+            let mut frozen = capture::freeze_prepared(
                 &state,
                 conversation_id,
                 message_version,
                 &configuration,
                 refinement,
                 (AgentActionIntent::RequestEdit, trigger_id),
+                admission,
             )?;
             let selected_options = options(&state.store, Some(id))?.0;
             let explicit_model =
@@ -298,7 +302,7 @@ impl Workbench {
     /// capacity, conversation, project and source checks can refuse it without changing the queue.
     pub fn run_queued_edit_now(&self, id: &str, version: i64) -> Result<AgentRun, WorkbenchError> {
         let (run, frozen) = {
-            let state = self.state()?;
+            let state = self.writer()?;
             let run = persistence::load(&state.store.connection, id)?.ok_or_else(stale)?;
             let frozen = persistence::admission(&state.store.connection, id)?;
             (run, frozen)
@@ -334,7 +338,7 @@ impl Workbench {
         continue_after_failure: bool,
     ) -> Result<EditingActivity, WorkbenchError> {
         {
-            let state = self.state()?;
+            let state = self.writer()?;
             generation(&state, id)?;
             let tx = rusqlite::Transaction::new_unchecked(
                 &state.store.connection,
@@ -353,7 +357,7 @@ impl Workbench {
         self.editing_activity(id)
     }
     fn change_queue(&self, id: &str, revision: i64, paused: bool) -> Result<(), WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         let n=state.store.connection.execute("UPDATE editing_specs SET paused=?3,reason='Queue paused',revision=revision+1 WHERE specification_id=?1 AND revision=?2",params![id,revision,paused])?;
         if n != 1 {
             return Err(stale());
@@ -368,7 +372,7 @@ impl Workbench {
         job_ids: Vec<String>,
     ) -> Result<EditingActivity, WorkbenchError> {
         {
-            let state = self.state()?;
+            let state = self.writer()?;
             let tx = rusqlite::Transaction::new_unchecked(
                 &state.store.connection,
                 rusqlite::TransactionBehavior::Immediate,
@@ -430,14 +434,14 @@ impl Workbench {
     ) -> Result<EditingActivity, WorkbenchError> {
         crate::conversations::valid_id(new_id)?;
         let spec = {
-            let state = self.state()?;
+            let state = self.writer()?;
             let tx = rusqlite::Transaction::new_unchecked(
                 &state.store.connection,
                 rusqlite::TransactionBehavior::Immediate,
             )?;
             let (spec,conversation,ordinal):(String,String,i64)=tx.query_row("SELECT specification_id,conversation_id,ordinal FROM editing_jobs WHERE id=?1 AND version=?2 AND state IN('Queued','NeedsResubmission','Failed','Rejected','Cancelled','RecoveryRequired','NeedsClarification')",params![id,version],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?.ok_or_else(stale)?;
             generation(&state, &spec)?;
-            crate::review::require_no_reservation(&state.store, &spec)?;
+            crate::review::require_no_reservation(&state.store.connection, &spec)?;
             if super::ownership::RunLease::acquire(&state.store.directory, id)?.is_none() {
                 return Err(stale());
             }
@@ -501,7 +505,7 @@ impl Workbench {
     }
     /// Withdrawing waiting input preserves its posted comment and immutable execution evidence.
     pub fn cancel_queued_edit(&self, id: &str, version: i64) -> Result<(), WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         let tx = state.store.connection.unchecked_transaction()?;
         let n=tx.execute("UPDATE editing_jobs SET state='Cancelled',version=version+1 WHERE id=?1 AND version=?2 AND state IN('Queued','NeedsResubmission')",params![id,version])?;
         if n != 1 {

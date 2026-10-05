@@ -3,18 +3,19 @@
 use super::{
     AgentCaptureState, AgentRun, AgentRunStatus, capture, persistence, scheduling::ConflictPolicy,
 };
-use crate::{Cancellation, State, WorkbenchError};
+use crate::{Cancellation, CoreState, WorkbenchError};
 use rusqlite::{OptionalExtension, params};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 
 pub(super) fn execute(
-    state: &Arc<Mutex<State>>,
+    state: &Arc<CoreState>,
     origin: &AgentRun,
     cancellation: &Cancellation,
 ) -> Result<(), WorkbenchError> {
     cancellation.check()?;
-    let prepared = {
-        let state = state.lock().map_err(|_| {
+    let core = state;
+    let proposal = {
+        let state = core.writer().map_err(|_| {
             WorkbenchError::RecoveryRequired("Workbench storage unavailable.".into())
         })?;
         let identity = capture::identity(&state, origin)?;
@@ -36,9 +37,16 @@ pub(super) fn execute(
         let Some(proposal) = proposal else {
             return Ok(());
         };
-        if !crate::review::permits_agent_reconciliation(&state, &proposal)? {
-            return Ok(());
-        }
+        proposal
+    };
+    // The eligibility preview reads source files without the writer.
+    if !crate::review::permits_agent_reconciliation(core, &proposal)? {
+        return Ok(());
+    }
+    let prepared = {
+        let state = core.writer().map_err(|_| {
+            WorkbenchError::RecoveryRequired("Workbench storage unavailable.".into())
+        })?;
         let tx = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,

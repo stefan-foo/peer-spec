@@ -6,14 +6,14 @@ use crate::agent::{
     continuity, prompt_protocol,
     transport::{Frame, Transport, unavailable},
 };
-use crate::{Cancellation, State, WorkbenchError};
+use crate::{Cancellation, CoreState, WorkbenchError};
 use rusqlite::params;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub(super) fn maintain(
-    state: &Arc<Mutex<State>>,
+    state: &Arc<CoreState>,
     run: &mut AgentRun,
     capture: &Capture,
     thread_id: &str,
@@ -30,7 +30,7 @@ pub(super) fn maintain(
     )?;
     {
         let state = state
-            .lock()
+            .writer()
             .map_err(|_| unavailable("Workbench storage unavailable."))?;
         continuity::pending(&state.store.connection, run)?;
     }
@@ -46,7 +46,7 @@ pub(super) fn maintain(
         };
         if frame.id == Some(json!(request)) && frame.method.is_none() && frame.error.is_some() {
             let guard = state
-                .lock()
+                .writer()
                 .map_err(|_| unavailable("Workbench storage unavailable."))?;
             continuity::clear_pending(&guard.store.connection, run)?;
         }
@@ -55,7 +55,7 @@ pub(super) fn maintain(
         }
         if progress.observe(&frame)? {
             let guard = state
-                .lock()
+                .writer()
                 .map_err(|_| unavailable("Workbench storage unavailable."))?;
             continuity::clear_pending(&guard.store.connection, run)?;
             guard.store.connection.execute("INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,'Compacted')",params![run.specification_id,run.run_id])?;

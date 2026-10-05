@@ -1,6 +1,7 @@
 //! Materializes compact provider edits against immutable captures, without executing code or writing source.
-use crate::{Cancellation, State, WorkbenchError, files};
+use crate::{Cancellation, WorkbenchError, files};
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 /// Exact source text identifies a unique range in the original captured file, including line endings.
 #[derive(Debug, Serialize, Deserialize)]
@@ -20,7 +21,7 @@ pub(super) struct StagedFile {
 
 /// Reads only regular no-follow descendants of this run's scratch/proposals directory.
 pub(super) fn read_staged(
-    state: &State,
+    directory: &Path,
     run_id: &str,
     staged: &StagedFile,
 ) -> Result<String, WorkbenchError> {
@@ -31,12 +32,7 @@ pub(super) fn read_staged(
         ));
     }
     let root = files::open_root(
-        &state
-            .store
-            .directory
-            .join("agent-runs")
-            .join(run_id)
-            .join("scratch"),
+        &directory.join("agent-runs").join(run_id).join("scratch"),
         None,
     )?;
     let bytes = files::read_verified_with_cancellation(
@@ -57,16 +53,14 @@ pub(super) fn read_staged(
 
 /// The review publisher subsequently validates capture membership and the whole acceptance group.
 pub(super) fn materialize(
-    state: &State,
+    directory: &Path,
     run_id: &str,
     relative_path: &str,
     expected_revision: &str,
     replacements: &[TextReplacement],
 ) -> Result<String, WorkbenchError> {
     let capture = files::open_root(
-        &state
-            .store
-            .directory
+        &directory
             .join("agent-runs")
             .join(run_id)
             .join("capture/specification"),

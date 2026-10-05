@@ -149,12 +149,12 @@ fn objects_round_trip_through_their_shard_directory() {
     let store = scratch.open().unwrap();
     let bytes = b"retained source";
     let digest = files::digest(bytes);
-    store.install_object(&digest, bytes).unwrap();
+    store.objects().install(&digest, bytes).unwrap();
     let path = scratch.0.join("objects").join(&digest[..2]).join(&digest);
     assert_eq!(object_path(&scratch.0, &digest).unwrap(), path);
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
     assert_eq!(
-        crate::discussions::retained_source(&store, &digest).unwrap(),
+        crate::discussions::retained_source(&store.directory, &digest).unwrap(),
         bytes
     );
     assert!(

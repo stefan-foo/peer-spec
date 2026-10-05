@@ -310,10 +310,12 @@ fn continuation_during_acceptance_preparation_revokes_source_authority() {
     let app = fixture.app();
     let proposal = fixture.propose(&app);
     let prepared = {
-        let state = app.state().unwrap();
-        let retained = persistence::load(&state.store, &proposal.summary.proposal_id).unwrap();
+        let state = app.writer().unwrap();
+        let retained =
+            persistence::load(&state.store.connection, &proposal.summary.proposal_id).unwrap();
         preview::prepare(
-            &state.store,
+            persistence::operation(&state.store.connection, &proposal.summary.proposal_id).unwrap(),
+            state.store.objects(),
             &retained,
             fixture.root.join("spec").to_str().unwrap(),
         )
@@ -332,15 +334,15 @@ fn continuation_during_acceptance_preparation_revokes_source_authority() {
     app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
         .unwrap();
 
-    let state = app.state().unwrap();
     assert!(matches!(
         source_changes::apply(
-            &state.store,
+            &app.core,
             &prepared,
             fixture.root.join("spec").to_str().unwrap()
         ),
         Err(WorkbenchError::Conflict(_))
     ));
+    let state = app.writer().unwrap();
     assert_eq!(
         std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
         "# Original\r\nCafé 🚀\r\n"
@@ -362,7 +364,7 @@ fn committed_agent_answer_owns_suggestion_placement_and_draft_edits_keep_it_pend
     let app = fixture.app();
     let proposal = fixture.propose(&app);
     {
-        let state = app.state().unwrap();
+        let state = app.writer().unwrap();
         let transaction = state.store.connection.unchecked_transaction().unwrap();
         crate::conversations::append_agent_message(
             &transaction,
@@ -490,7 +492,7 @@ fn parallel_run(fixture: &Fixture, app: &Workbench) -> String {
         .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
         .unwrap();
     let run_id = uuid::Uuid::new_v4().to_string();
-    let state = app.state().unwrap();
+    let state = app.writer().unwrap();
     let (manifest, snapshot): (String, String) = state.store.connection.query_row(
         "SELECT c.manifest,r.snapshot FROM agent_captures c JOIN agent_runs r ON r.id=c.run_id WHERE r.id=?1",
         [&fixture.run_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();

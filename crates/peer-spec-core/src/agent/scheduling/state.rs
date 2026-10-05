@@ -135,7 +135,7 @@ pub(crate) fn require_editing_admission(store: &Store, id: &str) -> Result<(), W
     }
     Ok(())
 }
-pub(crate) fn generation(state: &State, id: &str) -> Result<i64, WorkbenchError> {
+pub(crate) fn generation(state: &WriterSection<'_>, id: &str) -> Result<i64, WorkbenchError> {
     let current: i64 = state.store.connection.query_row(
         "SELECT generation FROM editing_specs WHERE specification_id=?1",
         [id],
@@ -146,7 +146,7 @@ pub(crate) fn generation(state: &State, id: &str) -> Result<i64, WorkbenchError>
 /// Claims an explicit one-job bypass inside the caller's provider-admission transaction.
 /// The immutable admission is unchanged; the durable execution mode and event record the choice.
 pub(crate) fn claim_parallel_dispatch(
-    state: &State,
+    state: &WriterSection<'_>,
     run_id: &str,
     version: i64,
 ) -> Result<(), WorkbenchError> {
@@ -164,7 +164,7 @@ pub(crate) fn claim_parallel_dispatch(
         params![run_id,version], |row| row.get(0),
     ).optional()?.ok_or_else(stale)?;
     require_available(state, &id)?;
-    crate::review::require_no_reservation(&state.store, &id)?;
+    crate::review::require_no_reservation(&state.store.connection, &id)?;
     db.execute("UPDATE editing_jobs SET mode='ParallelSessions',state='Running',version=version+1 WHERE id=?1", [run_id])?;
     db.execute(
         "UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1",
@@ -176,7 +176,10 @@ pub(crate) fn claim_parallel_dispatch(
     )?;
     Ok(())
 }
-pub(crate) fn require_dispatch(state: &State, run_id: &str) -> Result<(), WorkbenchError> {
+pub(crate) fn require_dispatch(
+    state: &WriterSection<'_>,
+    run_id: &str,
+) -> Result<(), WorkbenchError> {
     let (id, status, mode): (String, String, String) = state.store.connection.query_row(
         "SELECT specification_id,state,mode FROM editing_jobs WHERE id=?1",
         [run_id],
@@ -204,12 +207,12 @@ pub(crate) fn require_dispatch(state: &State, run_id: &str) -> Result<(), Workbe
         )?,
     )?;
     require_available(state, &id)?;
-    crate::review::require_no_reservation(&state.store, &id)?;
+    crate::review::require_no_reservation(&state.store.connection, &id)?;
     Ok(())
 }
 /// Frozen input cannot authorize dispatch into a closed or unavailable project/specification.
-pub(crate) fn require_available(state: &State, id: &str) -> Result<(), WorkbenchError> {
-    let spec = crate::specification(state, id)?;
+pub(crate) fn require_available(state: &WriterSection<'_>, id: &str) -> Result<(), WorkbenchError> {
+    let spec = crate::specification(&state.catalog(), id)?;
     if !spec.available {
         return Err(WorkbenchError::Unavailable(
             "The specification is unavailable. Restore it before dispatch.".into(),
@@ -220,7 +223,7 @@ pub(crate) fn require_available(state: &State, id: &str) -> Result<(), Workbench
         .require_open_specification_project(&state.store.spec_identity(id)?)
 }
 pub(super) fn activity(
-    state: &State,
+    state: &WriterSection<'_>,
     id: &str,
     include_history: bool,
 ) -> Result<EditingActivity, WorkbenchError> {
@@ -356,7 +359,7 @@ pub(super) fn activity(
     })
 }
 pub(super) fn source_receipt(
-    state: &State,
+    state: &WriterSection<'_>,
     job: &EditingJob,
     outcome: EditingJobState,
 ) -> Result<serde_json::Value, WorkbenchError> {
@@ -382,7 +385,7 @@ pub(super) fn source_receipt(
     )
 }
 pub(super) fn settlement(
-    state: &State,
+    state: &WriterSection<'_>,
     job: &EditingJob,
 ) -> Result<EditingJobState, WorkbenchError> {
     source_outcome(&state.store, &job.run, job.proposal_id.as_deref())
@@ -542,8 +545,11 @@ pub(crate) fn origin_job_receipts(
 }
 
 /// Final source admission fences mode changes and later project closure against the captured generation.
-pub(crate) fn require_source_authority(store: &Store, run_id: &str) -> Result<(), WorkbenchError> {
-    let valid: bool=store.connection.query_row("SELECT COALESCE(json_extract(c.manifest,'$.editing_generation'),0)=e.generation AND NOT EXISTS(SELECT 1 FROM specifications s JOIN projects p ON p.id=s.project_id WHERE s.id=e.specification_id AND p.opened=0) FROM agent_runs r JOIN agent_captures c ON c.run_id=r.id JOIN editing_specs e ON e.specification_id=json_extract(r.snapshot,'$.specification_id') WHERE r.id=?1",[run_id],|r|r.get(0))?;
+pub(crate) fn require_source_authority(
+    connection: &rusqlite::Connection,
+    run_id: &str,
+) -> Result<(), WorkbenchError> {
+    let valid: bool=connection.query_row("SELECT COALESCE(json_extract(c.manifest,'$.editing_generation'),0)=e.generation AND NOT EXISTS(SELECT 1 FROM specifications s JOIN projects p ON p.id=s.project_id WHERE s.id=e.specification_id AND p.opened=0) FROM agent_runs r JOIN agent_captures c ON c.run_id=r.id JOIN editing_specs e ON e.specification_id=json_extract(r.snapshot,'$.specification_id') WHERE r.id=?1",[run_id],|r|r.get(0))?;
     if !valid {
         return Err(WorkbenchError::Conflict(
             "Editing authority changed after capture. Review the retained proposal explicitly."

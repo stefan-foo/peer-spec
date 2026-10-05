@@ -386,7 +386,7 @@ fn empty_specification_locations_disable_discovery_without_blocking_open() {
 }
 
 #[test]
-fn captures_asset_bytes_and_rejects_invalid_source_without_modifying_it() {
+fn references_live_asset_bytes_and_rejects_invalid_source_without_modifying_it() {
     let fixture = Fixture::new();
     fixture.write("spec/README.md", b"# Image\n\n![Original](image.png)\n");
     fixture.write("spec/image.png", b"original raster fixture");
@@ -394,7 +394,7 @@ fn captures_asset_bytes_and_rejects_invalid_source_without_modifying_it() {
     let app = fixture.app();
     let spec = app.open_specification(text(&fixture.path("spec"))).unwrap();
     let document = app.read_document(&spec.id, "README.md").unwrap();
-    let resource = document
+    let reference = document
         .html
         .split("peerspec-asset://")
         .nth(1)
@@ -402,11 +402,17 @@ fn captures_asset_bytes_and_rejects_invalid_source_without_modifying_it() {
         .split('"')
         .next()
         .unwrap();
-    fixture.write("spec/image.png", b"external replacement");
+    let original = app.read_asset(&spec.id, "image.png").unwrap();
+    assert_eq!(original.bytes, b"original raster fixture");
     assert_eq!(
-        app.read_captured_asset(resource).unwrap().bytes,
-        b"original raster fixture"
+        reference,
+        format!("{}/image.png?revision={}", spec.id, original.revision)
     );
+    // The reference names live source: a replaced image is served with its new revision.
+    fixture.write("spec/image.png", b"external replacement");
+    let replaced = app.read_asset(&spec.id, "image.png").unwrap();
+    assert_eq!(replaced.bytes, b"external replacement");
+    assert_ne!(replaced.revision, original.revision);
     assert!(matches!(
         app.read_document(&spec.id, "invalid.md"),
         Err(WorkbenchError::InvalidEncoding(_))

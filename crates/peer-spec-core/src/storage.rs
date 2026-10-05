@@ -4,18 +4,24 @@
 //! object store layout and the SQLite build assertion. Domain modules contribute their table
 //! definitions; only this module decides when they are created.
 pub(crate) mod data_directory;
+mod objects;
 mod settings;
 mod sqlite_build;
 
 pub(crate) use data_directory::DataDirectory;
+use objects::OBJECT_LAYOUT_FILE;
+#[cfg(test)]
+use objects::install_object;
+pub(crate) use objects::{ObjectEntry, ObjectStore, object_path};
 pub(crate) use settings::write_personal_settings;
 
 use crate::domain::*;
 use crate::files;
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::collections::HashSet;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// The baseline schema (ADR-002). Builds before the baseline wrote 0–10; a store with any lower
@@ -25,9 +31,10 @@ const SCHEMA_VERSION: i64 = 11;
 const OBJECT_LAYOUT: u32 = 1;
 const DATABASE_FILE: &str = "workbench.sqlite";
 pub(crate) const OBJECTS_DIRECTORY: &str = "objects";
-const OBJECT_LAYOUT_FILE: &str = "LAYOUT";
 /// Explicit wait for the writer lock instead of relying on the library default (C-15).
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Bytes a checkpointed write-ahead log may keep on disk (REQ-052.4).
+const JOURNAL_SIZE_LIMIT: i64 = 4 * 1024 * 1024;
 const SCHEMA: &str = "
 CREATE TABLE projects (
     id TEXT PRIMARY KEY, identity TEXT NOT NULL UNIQUE, path TEXT NOT NULL,
@@ -188,67 +195,6 @@ fn create_baseline(connection: &Connection) -> Result<(), WorkbenchError> {
     Ok(())
 }
 
-/// The only mapping from a content digest to its object file (layout 1). Installs, reads and any
-/// object enumeration derive paths here.
-pub(crate) fn object_path(directory: &Path, digest: &str) -> Result<PathBuf, WorkbenchError> {
-    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(WorkbenchError::RecoveryRequired(
-            "An object reference has an invalid digest.".into(),
-        ));
-    }
-    Ok(directory
-        .join(OBJECTS_DIRECTORY)
-        .join(&digest[..2])
-        .join(digest))
-}
-
-/// Installs content-addressed bytes at their layout-1 path. Staging is a unique sibling under
-/// `objects/.stage-*`; publication is a hard link that never replaces an existing object, so
-/// concurrent installs of one digest both succeed and an existing object is only verified.
-pub(crate) fn install_object(
-    directory: &Path,
-    digest: &str,
-    bytes: &[u8],
-) -> Result<(), WorkbenchError> {
-    let target = object_path(directory, digest)?;
-    if target.exists() {
-        if std::fs::read(&target)? != bytes {
-            return Err(WorkbenchError::RecoveryRequired(
-                "A retained content object failed verification.".into(),
-            ));
-        }
-        return Ok(());
-    }
-    let objects = directory.join(OBJECTS_DIRECTORY);
-    let shard = target.parent().ok_or_else(|| {
-        WorkbenchError::RecoveryRequired("An object path has no shard directory.".into())
-    })?;
-    std::fs::create_dir_all(shard)?;
-    let stage = objects.join(format!(".stage-{}", uuid::Uuid::new_v4()));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&stage)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    // Hard-link installation is atomic and refuses an existing object name.
-    match std::fs::hard_link(&stage, &target) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            if std::fs::read(&target)? != bytes {
-                return Err(WorkbenchError::RecoveryRequired(
-                    "A retained object changed during installation.".into(),
-                ));
-            }
-        }
-        Err(e) => return Err(e.into()),
-    }
-    std::fs::remove_file(stage)?;
-    std::fs::File::open(shard)?.sync_all()?;
-    std::fs::File::open(objects)?.sync_all()?;
-    Ok(())
-}
-
 /// One serialized writer, owned by the workbench; each connection configures durability explicitly.
 ///
 /// The store owns its [`DataDirectory`], so the exclusive lock lives exactly as long as the
@@ -256,6 +202,7 @@ pub(crate) fn install_object(
 pub(crate) struct Store {
     pub connection: Connection,
     pub directory: PathBuf,
+    objects: Arc<ObjectStore>,
     _ownership: DataDirectory,
 }
 impl Store {
@@ -297,6 +244,7 @@ impl Store {
             connection.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
         }
         connection.pragma_update(None, "journal_mode", "WAL")?;
+        connection.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT)?;
         if generation == StoreGeneration::Empty {
             create_baseline(&connection)?;
         }
@@ -318,6 +266,7 @@ impl Store {
         crate::conversations::repair_placeholder_titles(&connection)?;
         let store = Self {
             connection,
+            objects: Arc::new(ObjectStore::new(directory.clone())),
             directory,
             _ownership: ownership,
         };
@@ -407,44 +356,11 @@ impl Store {
         crate::catalog::sort_specs(&mut catalog.standalone_specs);
         Ok(catalog)
     }
-    pub fn refresh_activity(&self, catalog: &mut CatalogSnapshot) -> Result<(), WorkbenchError> {
-        let mut query = self.connection.prepare(
-            "SELECT id,last_activity_at FROM specifications WHERE last_activity_at IS NOT NULL",
-        )?;
-        let rows = query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-        let activity = rows.collect::<Result<std::collections::HashMap<_, _>, _>>()?;
-        for row in catalog
-            .projects
-            .iter_mut()
-            .flat_map(|p| &mut p.specifications)
-            .chain(&mut catalog.standalone_specs)
-        {
-            row.last_activity_at = activity.get(&row.id).cloned();
-        }
-        Ok(())
-    }
-
     pub fn project_identity(&self, id: &str) -> Result<String, WorkbenchError> {
-        self.connection
-            .query_row("SELECT identity FROM projects WHERE id=?", [id], |r| {
-                r.get(0)
-            })
-            .optional()?
-            .ok_or_else(|| {
-                WorkbenchError::Unavailable("The project is no longer registered.".into())
-            })
+        project_identity(&self.connection, id)
     }
     pub fn spec_identity(&self, id: &str) -> Result<String, WorkbenchError> {
-        self.connection
-            .query_row(
-                "SELECT identity FROM specifications WHERE id=?",
-                [id],
-                |r| r.get(0),
-            )
-            .optional()?
-            .ok_or_else(|| {
-                WorkbenchError::Unavailable("The specification is no longer registered.".into())
-            })
+        spec_identity(&self.connection, id)
     }
     pub fn spec_by_identity(&self, identity: &str) -> Result<Option<String>, WorkbenchError> {
         Ok(self
@@ -471,62 +387,141 @@ impl Store {
         }
         Ok(())
     }
-    pub fn retain_asset(&self, bytes: &[u8], mime: &str) -> Result<String, WorkbenchError> {
-        let digest = files::digest(bytes);
-        self.install_object(&digest, bytes)?;
-        let id = format!("{digest}-{}", mime.replace('/', "-"));
-        self.connection.execute(
-            "INSERT OR IGNORE INTO captured_assets(id,digest,mime_type) VALUES(?1,?2,?3)",
-            params![id, digest, mime],
-        )?;
-        Ok(id)
+    /// The object store shared with lock-free core paths.
+    pub fn objects(&self) -> &Arc<ObjectStore> {
+        &self.objects
     }
-    pub fn install_object(&self, digest: &str, bytes: &[u8]) -> Result<(), WorkbenchError> {
-        install_object(&self.directory, digest, bytes)
-    }
-    pub fn asset(&self, id: &str) -> Result<AssetData, WorkbenchError> {
-        let record = self
-            .connection
-            .query_row(
-                "SELECT digest,mime_type FROM captured_assets WHERE id=?",
-                [id],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-            )
-            .optional()?;
-        let (digest, mime_type) = record.ok_or_else(|| {
-            WorkbenchError::Unavailable(
-                "This image is not part of the captured reader resources.".into(),
-            )
-        })?;
-        let path = object_path(&self.directory, &digest)?;
-        if !matches!(
-            mime_type.as_str(),
-            "image/png" | "image/jpeg" | "image/gif" | "image/webp"
-        ) {
-            return Err(WorkbenchError::RecoveryRequired(
-                "A captured asset has an invalid media type.".into(),
-            ));
-        }
-        let mut bytes = Vec::new();
-        std::fs::File::open(path)?
-            .take(files::ASSET_LIMIT + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > files::ASSET_LIMIT {
-            return Err(WorkbenchError::RecoveryRequired(
-                "A captured image exceeds its permitted size.".into(),
-            ));
-        }
-        if files::digest(&bytes) != digest {
-            return Err(WorkbenchError::RecoveryRequired(
-                "The captured image failed verification.".into(),
-            ));
-        }
-        Ok(AssetData {
-            bytes,
-            mime_type,
-            revision: digest,
+    /// Truncates the write-ahead log after a full checkpoint (REQ-052.4). A reader that still
+    /// holds an older snapshot makes the checkpoint partial; that is reported, not an error.
+    pub fn checkpoint_wal(&self) -> Result<WalCheckpoint, WorkbenchError> {
+        let (busy, log, checkpointed) =
+            self.connection
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                })?;
+        Ok(WalCheckpoint {
+            complete: busy == 0 && log == checkpointed,
         })
     }
+    /// Returns every free page to the file system. The baseline creates the database with
+    /// `auto_vacuum=INCREMENTAL`, so this is a short write that maintenance runs on its own.
+    pub fn reclaim_free_pages(&self) -> Result<(), WorkbenchError> {
+        self.connection
+            .execute_batch("PRAGMA incremental_vacuum;")?;
+        Ok(())
+    }
+}
+
+/// The registered filesystem identity of a project, through any connection.
+pub(crate) fn project_identity(
+    connection: &Connection,
+    id: &str,
+) -> Result<String, WorkbenchError> {
+    connection
+        .query_row("SELECT identity FROM projects WHERE id=?", [id], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .ok_or_else(|| WorkbenchError::Unavailable("The project is no longer registered.".into()))
+}
+
+/// The registered folder identity of a specification, through any connection.
+pub(crate) fn spec_identity(connection: &Connection, id: &str) -> Result<String, WorkbenchError> {
+    connection
+        .query_row(
+            "SELECT identity FROM specifications WHERE id=?",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| {
+            WorkbenchError::Unavailable("The specification is no longer registered.".into())
+        })
+}
+
+/// Reads a deliberately captured image: the record through `connection`, then the object bytes
+/// with no connection held. Document rendering no longer creates captured assets; it references
+/// live specification files instead (REQ-052.1).
+pub(crate) fn captured_asset(
+    connection: impl std::ops::Deref<Target = Connection>,
+    directory: &Path,
+    id: &str,
+) -> Result<AssetData, WorkbenchError> {
+    let record = connection
+        .query_row(
+            "SELECT digest,mime_type FROM captured_assets WHERE id=?",
+            [id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    drop(connection);
+    let (digest, mime_type) = record.ok_or_else(|| {
+        WorkbenchError::Unavailable(
+            "This image is not part of the captured reader resources.".into(),
+        )
+    })?;
+    let path = object_path(directory, &digest)?;
+    if !matches!(
+        mime_type.as_str(),
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+    ) {
+        return Err(WorkbenchError::RecoveryRequired(
+            "A captured asset has an invalid media type.".into(),
+        ));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(files::ASSET_LIMIT + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > files::ASSET_LIMIT {
+        return Err(WorkbenchError::RecoveryRequired(
+            "A captured image exceeds its permitted size.".into(),
+        ));
+    }
+    if files::digest(&bytes) != digest {
+        return Err(WorkbenchError::RecoveryRequired(
+            "The captured image failed verification.".into(),
+        ));
+    }
+    Ok(AssetData {
+        bytes,
+        mime_type,
+        revision: digest,
+    })
+}
+
+/// Outcome of [`Store::checkpoint_wal`]: `complete` is false when a reader kept frames in the log.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WalCheckpoint {
+    pub complete: bool,
+}
+
+/// Opens one read-only connection to an opened baseline store for the read pool. It never writes,
+/// never changes the journal mode and sees only committed state.
+pub(crate) fn open_reader(directory: &Path) -> Result<Connection, WorkbenchError> {
+    let connection = Connection::open_with_flags(
+        directory.join(DATABASE_FILE),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    connection.pragma_update(None, "trusted_schema", "OFF")?;
+    connection.pragma_update(None, "query_only", "ON")?;
+    Ok(connection)
+}
+
+/// Last committed activity per specification, read without changing any published snapshot.
+pub(crate) fn specification_activity(
+    connection: &Connection,
+) -> Result<std::collections::HashMap<String, String>, WorkbenchError> {
+    let mut query = connection.prepare(
+        "SELECT id,last_activity_at FROM specifications WHERE last_activity_at IS NOT NULL",
+    )?;
+    let rows = query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// Converts SQLite's signed revision into the nonnegative native catalog contract without defaults.

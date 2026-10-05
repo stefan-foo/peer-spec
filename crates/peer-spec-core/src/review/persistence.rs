@@ -1,8 +1,11 @@
 //! Proposal/version and prepared-operation persistence shares the serialized workbench writer.
+//! Reads take any connection and object files are read by directory, so read-only callers can use
+//! the read pool and release it before touching files.
 use super::{types::*, *};
 use crate::{WorkbenchError, files, storage::Store};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::io::Read;
+use std::path::Path;
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE proposals (
@@ -33,9 +36,8 @@ CREATE TABLE proposals (
             operation_id TEXT NOT NULL UNIQUE REFERENCES source_operations(id)
         );";
 
-pub(super) fn load(store: &Store, id: &str) -> Result<Proposal, WorkbenchError> {
-    let record = store
-        .connection
+pub(super) fn load(connection: &Connection, id: &str) -> Result<Proposal, WorkbenchError> {
+    let record = connection
         .query_row(
             "SELECT ordinal,evidence,status FROM proposals WHERE id=?1",
             [id],
@@ -61,8 +63,7 @@ pub(super) fn load(store: &Store, id: &str) -> Result<Proposal, WorkbenchError> 
     }
     proposal.summary.ordinal = record.0;
     proposal.summary.status = serde_json::from_str(&record.2)?;
-    let answer: Option<String> = store
-        .connection
+    let answer: Option<String> = connection
         .query_row(
             "SELECT id FROM messages WHERE id=?1 AND conversation_id=?2",
             params![proposal.summary.run_id, proposal.summary.conversation_id],
@@ -72,7 +73,7 @@ pub(super) fn load(store: &Store, id: &str) -> Result<Proposal, WorkbenchError> 
     if answer.is_some() {
         proposal.summary.after_message_id = answer;
     }
-    if let Some(operation) = operation(store, id)? {
+    if let Some(operation) = operation(connection, id)? {
         // Applied partial decisions leave the remaining proposal available.
         proposal.summary.operation_status = if operation.status == SourceOperationStatus::Applied
             && operation.remaining.as_ref().is_some_and(|r| !r.is_empty())
@@ -90,11 +91,10 @@ pub(super) fn load(store: &Store, id: &str) -> Result<Proposal, WorkbenchError> 
 }
 
 pub(super) fn operation(
-    store: &Store,
+    connection: &Connection,
     proposal_id: &str,
 ) -> Result<Option<SourceOperation>, WorkbenchError> {
-    store
-        .connection
+    connection
         .query_row(
             "SELECT journal FROM source_operations WHERE proposal_id=?1 ORDER BY rowid DESC LIMIT 1",
             [proposal_id],
@@ -128,13 +128,8 @@ pub(super) fn set_status(
     Ok(())
 }
 
-pub(super) fn object(store: &Store, digest: &str) -> Result<Vec<u8>, WorkbenchError> {
-    object_at(&store.directory, digest)
-}
-pub(super) fn object_at(
-    directory: &std::path::Path,
-    digest: &str,
-) -> Result<Vec<u8>, WorkbenchError> {
+/// Reads and verifies one retained object of the data directory `directory`.
+pub(super) fn object(directory: &Path, digest: &str) -> Result<Vec<u8>, WorkbenchError> {
     if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(WorkbenchError::RecoveryRequired(
             "Invalid source object reference.".into(),
@@ -152,20 +147,55 @@ pub(super) fn object_at(
     Ok(bytes)
 }
 
-pub(super) fn detail(store: &Store, proposal: Proposal) -> Result<ProposalDetail, WorkbenchError> {
-    let accepted_block_count: i64 = store.connection.query_row(
-        "SELECT COALESCE(MAX(CAST(json_extract(journal,'$.accepted_block_count') AS INTEGER)),0)
-         FROM source_operations WHERE proposal_id=?1 AND json_extract(journal,'$.status')='Applied'",
-        [&proposal.summary.proposal_id], |row| row.get(0))?;
-    let accepted_block_count = u64::try_from(accepted_block_count).map_err(|_| {
-        WorkbenchError::RecoveryRequired("Invalid accepted block count in source history.".into())
-    })?;
+/// The database inputs of a proposal detail, read before any object file is opened.
+pub(super) struct DetailRecords {
+    accepted_block_count: u64,
+    conflict: Option<Vec<SourceEntry>>,
+}
+
+impl DetailRecords {
+    pub(super) fn read(connection: &Connection, proposal_id: &str) -> Result<Self, WorkbenchError> {
+        let accepted_block_count: i64 = connection.query_row(
+            "SELECT COALESCE(MAX(CAST(json_extract(journal,'$.accepted_block_count') AS INTEGER)),0)
+             FROM source_operations WHERE proposal_id=?1 AND json_extract(journal,'$.status')='Applied'",
+            [proposal_id], |row| row.get(0))?;
+        let accepted_block_count = u64::try_from(accepted_block_count).map_err(|_| {
+            WorkbenchError::RecoveryRequired(
+                "Invalid accepted block count in source history.".into(),
+            )
+        })?;
+        let conflict: Option<String> = connection
+            .query_row(
+                "SELECT inventory FROM proposal_conflicts WHERE proposal_id=?1 ORDER BY rowid DESC LIMIT 1",
+                [proposal_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(Self {
+            accepted_block_count,
+            conflict: conflict
+                .map(|inventory| serde_json::from_str(&inventory))
+                .transpose()?,
+        })
+    }
+}
+
+/// Builds a proposal detail from retained objects; reads files only.
+pub(super) fn detail(
+    directory: &Path,
+    proposal: Proposal,
+    records: DetailRecords,
+) -> Result<ProposalDetail, WorkbenchError> {
+    let DetailRecords {
+        accepted_block_count,
+        conflict,
+    } = records;
     let files = proposal
         .replacements
         .iter()
         .map(|replacement| {
             let source = |digest: &str| {
-                String::from_utf8(object(store, digest)?).map_err(|_| {
+                String::from_utf8(object(directory, digest)?).map_err(|_| {
                     WorkbenchError::RecoveryRequired(
                         "Retained proposal source is not UTF-8.".into(),
                     )
@@ -190,17 +220,8 @@ pub(super) fn detail(store: &Store, proposal: Proposal) -> Result<ProposalDetail
             })
         })
         .collect::<Result<Vec<_>, WorkbenchError>>()?;
-    let conflict: Option<String> = store
-        .connection
-        .query_row(
-            "SELECT inventory FROM proposal_conflicts WHERE proposal_id=?1 ORDER BY rowid DESC LIMIT 1",
-            [&proposal.summary.proposal_id],
-            |r| r.get(0),
-        )
-        .optional()?;
     let mut current_files = Vec::new();
-    if let Some(conflict) = conflict {
-        let inventory: Vec<SourceEntry> = serde_json::from_str(&conflict)?;
+    if let Some(inventory) = conflict {
         for replacement in &proposal.replacements {
             let current = inventory
                 .iter()
@@ -208,7 +229,7 @@ pub(super) fn detail(store: &Store, proposal: Proposal) -> Result<ProposalDetail
             current_files.push(ProposalCurrentFile {
                 relative_path: replacement.relative_path.clone(),
                 bytes: current
-                    .map(|entry| object(store, &entry.digest))
+                    .map(|entry| object(directory, &entry.digest))
                     .transpose()?,
                 revision: current.map(|entry| entry.digest.clone()),
             });

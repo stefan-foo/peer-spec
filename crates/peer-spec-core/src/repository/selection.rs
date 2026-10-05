@@ -24,7 +24,7 @@ impl Workbench {
     pub fn project_specification_selections(
         &self,
     ) -> Result<Vec<ProjectSpecificationSelection>, WorkbenchError> {
-        let state = self.state()?;
+        let state = self.writer()?;
         Ok(read(&state.store.directory)?
             .into_iter()
             .map(
@@ -43,8 +43,8 @@ impl Workbench {
         project_id: &str,
         relative_paths: Option<Vec<String>>,
     ) -> Result<(), WorkbenchError> {
-        let state = self.state()?;
-        project(&state, project_id)?;
+        let state = self.writer()?;
+        project(&state.catalog(), project_id)?;
         if let Some(paths) = &relative_paths {
             validate(project_id, paths)?;
         }

@@ -4,10 +4,11 @@ use std::fmt::Write;
 
 impl Workbench {
     /// Exports all current message versions in submission order and original inline source evidence.
-    /// A consistent read transaction excludes unposted input; limits fail instead of copying a partial thread.
+    /// A consistent read transaction on a read-pool connection excludes unposted input; limits fail
+    /// instead of copying a partial thread. The writer is not taken.
     pub fn export_discussion(&self, conversation_id: &str) -> Result<String, WorkbenchError> {
-        let state = self.state()?;
-        let transaction = state.store.connection.unchecked_transaction()?;
+        let reads = self.core.reads()?;
+        let transaction = reads.unchecked_transaction()?;
         let conversation = required_conversation(&transaction, conversation_id)?;
         deletion::require_live(&transaction, conversation_id)?;
         let location: String = transaction.query_row(
@@ -22,7 +23,11 @@ impl Workbench {
             location.replace(['\r', '\n'], " ")
         );
         if conversation.scope == DiscussionScope::Inline {
-            let anchor = crate::discussions::original_anchor(&state.store, conversation_id)?;
+            let anchor = crate::discussions::original_anchor(
+                &transaction,
+                self.core.directory(),
+                conversation_id,
+            )?;
             writeln!(output, "Original passage in {}:\n", anchor.relative_path()).unwrap();
             for line in anchor.selected_source().split('\n') {
                 writeln!(output, "> {}", line.trim_end_matches('\r')).unwrap();

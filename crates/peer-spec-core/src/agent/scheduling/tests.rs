@@ -42,7 +42,7 @@ fn unpause_without_dispatch(app: &Workbench, id: &str) {
     // Paused admissions may still have an exiting dispatcher. Join it before manually stepping
     // the queue so test scheduling cannot race the background lifetime that admission created.
     app.scheduling.stop_and_join().unwrap();
-    app.state()
+    app.writer()
         .unwrap()
         .store
         .connection
@@ -217,7 +217,7 @@ fn scheduling_idle_mode_switch_activates_without_restart_in_existing_instances()
         reverted.revision,
     )
     .unwrap();
-    let old_generation = generation(&old.state().unwrap(), &fixture.specification_id).unwrap();
+    let old_generation = generation(&old.writer().unwrap(), &fixture.specification_id).unwrap();
     drop(old);
     let new = fixture.app();
     let current = new.editing_activity(&fixture.specification_id).unwrap();
@@ -226,7 +226,7 @@ fn scheduling_idle_mode_switch_activates_without_restart_in_existing_instances()
     assert!(!current.mode_change_pending);
     assert_eq!(old_generation, current.generation);
     assert_eq!(
-        new.state()
+        new.writer()
             .unwrap()
             .store
             .connection
@@ -324,7 +324,7 @@ fn scheduling_pending_mode_preserves_parallel_review_through_restart_and_accepta
     assert!(pending.mode_change_pending);
     assert_eq!(pending.effective_mode, EditingMode::ParallelSessions);
     assert_eq!(pending.generation, initial.generation);
-    require_source_authority(&app.state().unwrap().store, &fixture.run_id).unwrap();
+    require_source_authority(&app.writer().unwrap().store.connection, &fixture.run_id).unwrap();
     drop(app);
     let app = fixture.app();
     let pending = app.editing_activity(&fixture.specification_id).unwrap();
@@ -395,7 +395,7 @@ fn scheduling_running_edit_keeps_source_generation_until_terminal_settlement() {
     let app = fixture.app();
     let mut run = app.agent_run(&fixture.run_id).unwrap();
     run.status = AgentRunStatus::Running;
-    persistence::save(&app.state().unwrap().store.connection, &run).unwrap();
+    persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
     let initial = app.editing_activity(&fixture.specification_id).unwrap();
     let pending = app
         .select_editing_mode(
@@ -406,9 +406,9 @@ fn scheduling_running_edit_keeps_source_generation_until_terminal_settlement() {
         .unwrap();
     assert!(pending.mode_change_pending);
     assert_eq!(pending.generation, initial.generation);
-    require_source_authority(&app.state().unwrap().store, &run.run_id).unwrap();
+    require_source_authority(&app.writer().unwrap().store.connection, &run.run_id).unwrap();
     run.status = AgentRunStatus::Completed;
-    let state = app.state().unwrap();
+    let state = app.writer().unwrap();
     persistence::save(&state.store.connection, &run).unwrap();
     settle_mode_transition(&state.store, &fixture.specification_id).unwrap();
     drop(state);
@@ -466,7 +466,7 @@ fn scheduling_receipt_retry_freezes_input_and_waiting_jobs_hold_no_capacity() {
         )
         .unwrap();
     assert_eq!(retry.run_id, first.run_id);
-    let state = app.state().unwrap();
+    let state = app.writer().unwrap();
     let frozen = persistence::admission(&state.store.connection, &first.run_id).unwrap();
     assert_eq!(frozen.instruction().unwrap(), "Suggest exact changes");
     assert!(
@@ -552,9 +552,9 @@ fn scheduling_dispatch_captures_predecessor_saved_source_and_waits_for_full_revi
     let mut run = action_tests::await_terminal(&app, &first.run_id);
     assert!(matches!(run.capture, AgentCaptureState::Ready { .. }));
     run.status = AgentRunStatus::Running;
-    persistence::save(&app.state().unwrap().store.connection, &run).unwrap();
+    persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
     let output=output::CompletedOutput::parse(&serde_json::json!({"answer":"Proposed first change","proposal":{"rationale":"Update title","predecessor_id":null,"edits":[{"relative_path":"README.md","expected_revision":crate::files::digest(b"# Original\r\nCaf\xc3\xa9 \xf0\x9f\x9a\x80\r\n"),"after_source":"# First saved result\r\nCafé 🚀\r\n"}]}}).to_string()).unwrap();
-    output::commit(&app.state().unwrap(), &run, &output).unwrap();
+    output::commit(&app.core, &run, &output).unwrap();
     assert!(
         app.dispatch_editing_head(&fixture.specification_id)
             .unwrap()
@@ -591,7 +591,7 @@ fn scheduling_single_worker_includes_origin_history_and_keeps_ask_context_separa
     let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
     action_tests::reply(&app, &fixture.conversation_id, "Exact worker instruction");
     let job = enqueue(&app, &fixture.conversation_id, None);
-    let state = app.state().unwrap();
+    let state = app.writer().unwrap();
     let frozen = persistence::admission(&state.store.connection, &job.run_id).unwrap();
     let value = serde_json::to_value(&frozen).unwrap();
     assert_eq!(value["manifest"]["messages"].as_array().unwrap().len(), 2);
@@ -684,7 +684,7 @@ fn scheduling_waiting_receipts_survive_cleanup_and_read_only_restarts() {
             .paused
     );
     let frozen =
-        persistence::admission(&app.state().unwrap().store.connection, &job.run_id).unwrap();
+        persistence::admission(&app.writer().unwrap().store.connection, &job.run_id).unwrap();
     assert_eq!(frozen.instruction().unwrap(), "Suggest exact changes");
     assert_eq!(
         app.agent_run(&job.run_id).unwrap().status,
@@ -721,7 +721,7 @@ fn scheduling_clean_merge_preserves_current_changes_and_identical_results_make_n
             .unwrap();
         }
         let satisfied = crate::review::apply_agent_proposal_with_policy(
-            &app.state().unwrap(),
+            &app.core,
             &proposal.summary.proposal_id,
             None,
             ConflictPolicy::CleanMerge,
@@ -765,15 +765,12 @@ fn scheduling_only_bounded_correspondence_failures_authorize_reconciliation() {
     )
     .unwrap();
     assert!(
-        crate::review::permits_agent_reconciliation(
-            &app.state().unwrap(),
-            &proposal.summary.proposal_id
-        )
-        .unwrap()
+        crate::review::permits_agent_reconciliation(&app.core, &proposal.summary.proposal_id)
+            .unwrap()
     );
     assert!(
         crate::review::apply_agent_proposal_with_policy(
-            &app.state().unwrap(),
+            &app.core,
             &proposal.summary.proposal_id,
             None,
             ConflictPolicy::CleanMerge
@@ -786,19 +783,13 @@ fn scheduling_only_bounded_correspondence_failures_authorize_reconciliation() {
     );
     std::fs::write(fixture.root.join("spec/README.md"), [0xff, 0x00]).unwrap();
     assert!(
-        !crate::review::permits_agent_reconciliation(
-            &app.state().unwrap(),
-            &proposal.summary.proposal_id
-        )
-        .unwrap()
+        !crate::review::permits_agent_reconciliation(&app.core, &proposal.summary.proposal_id)
+            .unwrap()
     );
     std::fs::remove_file(fixture.root.join("spec/README.md")).unwrap();
     assert!(
-        !crate::review::permits_agent_reconciliation(
-            &app.state().unwrap(),
-            &proposal.summary.proposal_id
-        )
-        .unwrap()
+        !crate::review::permits_agent_reconciliation(&app.core, &proposal.summary.proposal_id)
+            .unwrap()
     );
 }
 
@@ -807,7 +798,7 @@ fn scheduling_uncertain_worker_context_requires_explicit_fresh_request() {
     let fixture = ProposalFixture::new();
     let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
     let job = enqueue(&app, &fixture.conversation_id, None);
-    let state = app.state().unwrap();
+    let state = app.writer().unwrap();
     let mut input = persistence::admission(&state.store.connection, &job.run_id).unwrap();
     let context = worker_context(&state, &job.run_id, &input.configuration)
         .unwrap()
@@ -827,7 +818,7 @@ fn scheduling_uncertain_worker_context_requires_explicit_fresh_request() {
     app.next_worker_context(&fixture.specification_id, view.revision, false)
         .unwrap();
     let next = enqueue(&app, &fixture.conversation_id, None);
-    let state = app.state().unwrap();
+    let state = app.writer().unwrap();
     let input = persistence::admission(&state.store.connection, &next.run_id).unwrap();
     let fresh = worker_context(&state, &next.run_id, &input.configuration)
         .unwrap()
@@ -855,20 +846,20 @@ fn scheduling_reconciliation_is_one_fresh_attempt_and_rejects_scope_expansion() 
     let mut run = action_tests::await_terminal(&app, &job.run_id);
     app.stop_all_agents().unwrap();
     run.status = AgentRunStatus::Running;
-    persistence::save(&app.state().unwrap().store.connection, &run).unwrap();
+    persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
     std::fs::write(
         fixture.root.join("spec/README.md"),
         "# Competing title\r\nCafé 🚀\r\n",
     )
     .unwrap();
     let output=output::CompletedOutput::parse(&serde_json::json!({"answer":"Original proposal","proposal":{"rationale":"Change title","predecessor_id":null,"edits":[{"relative_path":"README.md","expected_revision":crate::files::digest(b"# Original\r\nCaf\xc3\xa9 \xf0\x9f\x9a\x80\r\n"),"after_source":"# Requested title\r\nCafé 🚀\r\n"}]}}).to_string()).unwrap();
-    output::commit(&app.state().unwrap(), &run, &output).unwrap();
+    output::commit(&app.core, &run, &output).unwrap();
     assert_eq!(
         app.agent_run(&run.run_id).unwrap().status,
         AgentRunStatus::Failed
     );
-    super::super::reconciliation::execute(&app.state, &run, &Cancellation::new()).unwrap();
-    super::super::reconciliation::execute(&app.state, &run, &Cancellation::new()).unwrap();
+    super::super::reconciliation::execute(&app.core, &run, &Cancellation::new()).unwrap();
+    super::super::reconciliation::execute(&app.core, &run, &Cancellation::new()).unwrap();
     let db = fixture.database();
     assert_eq!(
         db.query_row(
@@ -920,19 +911,19 @@ fn scheduling_reconciliation_is_one_fresh_attempt_and_rejects_scope_expansion() 
     );
     assert_eq!(manifest["conflict_policy"], "CleanMerge");
     child.status = AgentRunStatus::Running;
-    persistence::save(&app.state().unwrap().store.connection, &child).unwrap();
+    persistence::save(&app.writer().unwrap().store.connection, &child).unwrap();
     let expanded=output::CompletedOutput::parse(&serde_json::json!({"answer":"Invalid expansion","reconciliation_decision":"Compatible","proposal":{"rationale":"Expands scope","predecessor_id":original_proposal,"edits":[{"relative_path":"rules.yaml","expected_revision":crate::files::digest(b"enabled: false\n"),"after_source":"enabled: true\n"}]}}).to_string()).unwrap();
-    assert!(output::commit(&app.state().unwrap(), &child, &expanded).is_err());
+    assert!(output::commit(&app.core, &child, &expanded).is_err());
     assert_eq!(
         std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
         "enabled: false\n"
     );
     let clarify=output::CompletedOutput::parse(&serde_json::json!({"answer":"Which title must remain?","proposal":null,"reconciliation_decision":"NeedsClarification"}).to_string()).unwrap();
-    output::commit(&app.state().unwrap(), &child, &clarify).unwrap();
+    output::commit(&app.core, &child, &clarify).unwrap();
     let view = app.editing_activity(&fixture.specification_id).unwrap();
     let job = view.jobs.iter().find(|j| j.job_id == run.run_id).unwrap();
     assert_eq!(
-        settlement(&app.state().unwrap(), job).unwrap(),
+        settlement(&app.writer().unwrap(), job).unwrap(),
         EditingJobState::NeedsClarification
     );
     assert_eq!(
@@ -953,9 +944,9 @@ fn scheduling_partial_review_and_rejection_retain_saved_subset_and_block_depende
         .unwrap();
     let mut run = action_tests::await_terminal(&app, &first.run_id);
     run.status = AgentRunStatus::Running;
-    persistence::save(&app.state().unwrap().store.connection, &run).unwrap();
+    persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
     let output=output::CompletedOutput::parse(&serde_json::json!({"answer":"Review both files","proposal":{"rationale":"Complete result requires both changes","predecessor_id":null,"edits":fixture.edits()}}).to_string()).unwrap();
-    output::commit(&app.state().unwrap(), &run, &output).unwrap();
+    output::commit(&app.core, &run, &output).unwrap();
     app.dispatch_editing_head(&fixture.specification_id)
         .unwrap();
     let proposal = app.agent_run_proposal(&first.run_id).unwrap().unwrap();
@@ -1033,7 +1024,7 @@ fn scheduling_final_source_admission_refuses_cancellation_and_obsolete_generatio
     db.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,cancel_requested) VALUES(?1,?2,?3,'cancelled-owner',1)",params![fixture.run_id,fixture.conversation_id,fixture.specification_id]).unwrap();
     assert!(
         crate::review::apply_agent_proposal_with_policy(
-            &app.state().unwrap(),
+            &app.core,
             &proposal.summary.proposal_id,
             Some(&fixture.run_id),
             ConflictPolicy::CleanMerge
@@ -1045,7 +1036,7 @@ fn scheduling_final_source_admission_refuses_cancellation_and_obsolete_generatio
         .unwrap();
     assert!(
         crate::review::apply_agent_proposal_with_policy(
-            &app.state().unwrap(),
+            &app.core,
             &proposal.summary.proposal_id,
             Some(&fixture.run_id),
             ConflictPolicy::CleanMerge
@@ -1314,9 +1305,9 @@ fn scheduling_run_now_parallel_review_does_not_block_independent_queue_and_retai
     app.run_queued_edit_now(&first.run_id, 0).unwrap();
     let mut run = action_tests::await_terminal(&app, &first.run_id);
     run.status = AgentRunStatus::Running;
-    persistence::save(&app.state().unwrap().store.connection, &run).unwrap();
+    persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
     let result=output::CompletedOutput::parse(&serde_json::json!({"answer":"Proposed bypass change","proposal":{"rationale":"Update title","predecessor_id":null,"edits":[{"relative_path":"README.md","expected_revision":crate::files::digest("# Original\r\nCafé 🚀\r\n".as_bytes()),"after_source":"# Bypassed result\r\nCafé 🚀\r\n"}]}}).to_string()).unwrap();
-    output::commit(&app.state().unwrap(), &run, &result).unwrap();
+    output::commit(&app.core, &run, &result).unwrap();
     unpause_without_dispatch(&app, &fixture.specification_id);
     assert!(
         app.dispatch_editing_head(&fixture.specification_id)
@@ -1434,7 +1425,7 @@ fn scheduling_run_now_paused_cancellation_and_recovery_settle_without_replay() {
                 .remove(&run.run_id)
                 .unwrap();
             assert!(owner.worker.join().is_err());
-            let state = app.state().unwrap();
+            let state = app.writer().unwrap();
             persistence::recover(&state.store).unwrap();
             settle_mode_transition(&state.store, &fixture.specification_id).unwrap();
         }
@@ -1590,7 +1581,7 @@ fn scheduling_session_update_preserves_order_history_dependencies_and_latest_aut
         let stable = app
             .editing_queue_revision(&fixture.specification_id)
             .unwrap();
-        let changes = app.state().unwrap().store.connection.total_changes();
+        let changes = app.writer().unwrap().store.connection.total_changes();
         for _ in 0..3 {
             assert_eq!(
                 app.editing_queue_revision(&fixture.specification_id)
@@ -1599,7 +1590,7 @@ fn scheduling_session_update_preserves_order_history_dependencies_and_latest_aut
             );
         }
         assert_eq!(
-            app.state().unwrap().store.connection.total_changes(),
+            app.writer().unwrap().store.connection.total_changes(),
             changes
         );
         db.execute(
@@ -1651,7 +1642,7 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
         ask.status = AgentRunStatus::Running;
         persistence::save(&db, &ask).unwrap();
         output::commit(
-            &app.state().unwrap(),
+            &app.core,
             &ask,
             &output::CompletedOutput::parse(
                 r#"{"answer":"Ask answer: cancellation keeps verified history","proposal":null}"#,
@@ -1707,7 +1698,9 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
         );
         // Worker reuse includes unseen Ask answers, retaining the exact admission's authority.
         let mut input = persistence::admission(&db, &job.run_id).unwrap();
-        input.refresh_queued_session(&app.state().unwrap()).unwrap();
+        input
+            .refresh_queued_session(&app.writer().unwrap())
+            .unwrap();
         let capture = capture::build(
             &fixture.root.join("state"),
             &uuid::Uuid::new_v4().to_string(),
@@ -2286,8 +2279,8 @@ fn seed_native_editing_fixture() {
         .unwrap();
     let mut run = action_tests::await_terminal(&app, &run.run_id);
     run.status = AgentRunStatus::Running;
-    persistence::save(&app.state().unwrap().store.connection, &run).unwrap();
-    output::commit(&app.state().unwrap(), &run, &output::CompletedOutput::parse(
+    persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
+    output::commit(&app.core, &run, &output::CompletedOutput::parse(
         r###"{"answer":"## Goal\nRefine README.md cancellation and ordering rules.\n\n## Constraints\nPreserve source history and keep Ask context separate.\n\n## Acceptance criteria\nRetain rejected history and verify queue ordering.","proposal":null}"###).unwrap()).unwrap();
     let other = fixture.root.join("another-spec");
     std::fs::create_dir(&other).unwrap();

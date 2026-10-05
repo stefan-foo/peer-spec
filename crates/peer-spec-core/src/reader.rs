@@ -1,5 +1,5 @@
 //! Saved Markdown presentation. Source bytes remain authoritative; HTML never grants file authority.
-use crate::{Cancellation, domain::*, files, storage::Store};
+use crate::{Cancellation, domain::*, files};
 use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, TagEnd, html};
 use std::collections::HashSet;
 use std::fs::File;
@@ -236,15 +236,25 @@ fn resolve(document: &str, destination: &str) -> Result<PathBuf, WorkbenchError>
     }
     files::relative_path(&files::path_string(&result)?)
 }
-pub(crate) fn render_with_cancellation(
-    store: &Store,
-    root: &File,
-    spec_id: &str,
-    relative: &str,
-    cancellation: &Cancellation,
-) -> Result<DocumentSnapshot, WorkbenchError> {
-    cancellation.check()?;
-    let path = files::relative_path(relative)?;
+/// The live-asset reference placed in rendered HTML for a specification image (REQ-052.1):
+/// `peerspec-asset://<specification id>/<path>?revision=<content digest>`, where `<path>` is the
+/// specification-relative path with each segment percent-encoded (unreserved characters kept) and
+/// joined by `/`, and the revision is the lowercase SHA-256 of the bytes read while rendering.
+/// The interface serves it with `read_asset(specification id, decoded path)` and treats a
+/// returned revision that differs from the URL's as a changed image.
+fn asset_reference(spec_id: &str, relative: &str, revision: &str) -> String {
+    let path = relative
+        .split('/')
+        .map(encode)
+        .collect::<Vec<_>>()
+        .join("/");
+    format!(
+        "peerspec-asset://{}/{path}?revision={revision}",
+        encode(spec_id)
+    )
+}
+
+fn require_text_document(relative: &str) -> Result<DocumentKind, WorkbenchError> {
     let kind = files::kind(relative);
     if !matches!(kind, DocumentKind::Markdown | DocumentKind::SourceText) {
         return Err(WorkbenchError::InvalidInput(
@@ -252,6 +262,44 @@ pub(crate) fn render_with_cancellation(
                 .into(),
         ));
     }
+    Ok(kind)
+}
+
+/// The revision `render_with_cancellation` reports for the same saved bytes: one bounded,
+/// identity-verified read and its digest. Excluded inventory names are refused as the inventory
+/// would; nothing is rendered, no image is read and nothing is stored (REQ-050.7).
+pub(crate) fn revision_with_cancellation(
+    root: &File,
+    relative: &str,
+    cancellation: &Cancellation,
+) -> Result<String, WorkbenchError> {
+    cancellation.check()?;
+    let path = files::relative_path(relative)?;
+    require_text_document(relative)?;
+    if path
+        .components()
+        .any(|c| matches!(c, Component::Normal(name) if name.to_str().is_none_or(files::skipped)))
+    {
+        return Err(WorkbenchError::Unavailable(
+            "This document is outside the current inventory.".into(),
+        ));
+    }
+    let bytes =
+        files::read_verified_with_cancellation(root, &path, files::TEXT_LIMIT, cancellation)?;
+    Ok(files::digest(&bytes))
+}
+
+/// Renders saved Markdown or source text. Reads only the document and its inventory images; it
+/// takes no lock and stores nothing, so a read never retains objects (REQ-052.1).
+pub(crate) fn render_with_cancellation(
+    root: &File,
+    spec_id: &str,
+    relative: &str,
+    cancellation: &Cancellation,
+) -> Result<DocumentSnapshot, WorkbenchError> {
+    cancellation.check()?;
+    let path = files::relative_path(relative)?;
+    let kind = require_text_document(relative)?;
     let inventory = files::inventory_with_cancellation(root, cancellation)?;
     if !inventory.iter().any(|f| f.relative == relative) {
         return Err(WorkbenchError::Unavailable(
@@ -267,7 +315,6 @@ pub(crate) fn render_with_cancellation(
         )
     })?;
     cancellation.check()?;
-    store.install_object(&revision, &bytes)?;
     if matches!(kind, DocumentKind::SourceText) {
         if source.contains('\0') {
             return Err(WorkbenchError::InvalidEncoding(
@@ -420,7 +467,7 @@ pub(crate) fn render_with_cancellation(
                             "Image is outside the approved inventory.".into(),
                         ));
                     }
-                    let mime = files::mime(&target_text).ok_or_else(|| {
+                    files::mime(&target_text).ok_or_else(|| {
                         WorkbenchError::InvalidInput("This image format is not supported.".into())
                     })?;
                     let bytes = files::read_verified_with_cancellation(
@@ -429,12 +476,16 @@ pub(crate) fn render_with_cancellation(
                         files::ASSET_LIMIT,
                         cancellation,
                     )?;
-                    store.retain_asset(&bytes, mime)
+                    Ok(asset_reference(
+                        spec_id,
+                        &target_text,
+                        &files::digest(&bytes),
+                    ))
                 })();
                 match asset {
-                    Ok(resource) => Event::Start(Tag::Image {
+                    Ok(reference) => Event::Start(Tag::Image {
                         link_type,
-                        dest_url: CowStr::from(format!("peerspec-asset://{resource}")),
+                        dest_url: CowStr::from(reference),
                         title,
                         id,
                     }),

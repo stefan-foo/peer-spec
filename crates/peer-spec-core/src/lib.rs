@@ -18,32 +18,27 @@ pub mod review;
 pub mod source_diff;
 mod storage;
 pub mod storage_maintenance;
+mod workbench_state;
 pub use cancellation::Cancellation;
 pub use domain::*;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
+pub(crate) use workbench_state::{CoreState, WriterSection};
 
 /// Interface name recorded by [`Workbench::new`], the explicit-directory entry used by core tests
 /// and tools that do not name themselves.
 const CORE_INTERFACE: &str = "Peer Spec core";
 
-/// A local workbench owns one serialized SQLite writer and the in-memory catalog used for filtering.
+/// A local workbench: one serialized SQLite writer, a read pool and the published catalog used for
+/// filtering, shared with its agent workers and queue dispatchers (see [`CoreState`]).
 ///
-/// It exclusively holds its data directory from construction until the last clone of its state is
-/// dropped; see [`Workbench::open`].
+/// It exclusively holds its data directory from construction until the last clone of its core
+/// state is dropped; see [`Workbench::open`]. Native clients receive independent value snapshots.
 pub struct Workbench {
-    state: Arc<Mutex<State>>,
+    core: Arc<CoreState>,
     agents: Arc<agent::AgentRuntime>,
     scheduling: agent::scheduling::SchedulingRuntime,
     data_directory: PathBuf,
-}
-/// State never leaves the command boundary; native clients receive independent value snapshots.
-pub(crate) struct State {
-    store: storage::Store,
-    catalog: CatalogSnapshot,
-    creation_previews: HashMap<String, creation::PreparedCreation>,
-    pub(crate) transient_drafts: HashMap<String, conversations::TransientDraft>,
 }
 /// A baseline store opened by [`Workbench::start_fresh`], with the archived earlier directory.
 /// The core never opens, modifies or deletes the archive.
@@ -145,50 +140,55 @@ impl Workbench {
         }
         let data_directory = store.directory.clone();
         Ok(Self {
-            state: Arc::new(Mutex::new(State {
-                store,
-                catalog,
-                creation_previews: HashMap::new(),
-                transient_drafts: HashMap::new(),
-            })),
+            core: Arc::new(CoreState::new(store, catalog)?),
             agents: Arc::new(agent::AgentRuntime::default()),
             scheduling: agent::scheduling::SchedulingRuntime::default(),
             data_directory,
         })
     }
-    pub(crate) fn state(&self) -> Result<MutexGuard<'_, State>, WorkbenchError> {
-        self.state.lock().map_err(|_| {
-            WorkbenchError::RecoveryRequired(
-                "An interrupted core operation requires restarting the workbench.".into(),
-            )
-        })
+    /// Enters the serialized writer for one short section; see [`CoreState::writer`].
+    pub(crate) fn writer(&self) -> Result<WriterSection<'_>, WorkbenchError> {
+        self.core.writer()
     }
+    /// Returns the published catalog with each specification's last committed activity.
+    ///
+    /// The published snapshot itself is never modified by reading: activity is read through the
+    /// read pool into the returned copy (REQ-050.8).
     pub fn list_catalog(&self) -> Result<CatalogSnapshot, WorkbenchError> {
-        let mut state = self.state()?;
-        let State { store, catalog, .. } = &mut *state;
-        store.refresh_activity(catalog)?;
-        Ok(catalog.clone())
+        let mut catalog = (*self.core.catalog()).clone();
+        let activity = storage::specification_activity(&*self.core.reads()?)?;
+        for row in catalog
+            .projects
+            .iter_mut()
+            .flat_map(|p| &mut p.specifications)
+            .chain(&mut catalog.standalone_specs)
+        {
+            row.last_activity_at = activity.get(&row.id).cloned();
+        }
+        Ok(catalog)
     }
     /// Searches cached project and specification names and paths without reading source files.
     /// A matching project retains all children; a matching specification retains its parent.
     pub fn filter_catalog(&self, query: &str) -> Result<CatalogSnapshot, WorkbenchError> {
-        Ok(catalog::filter(&self.state()?.catalog, query))
+        Ok(catalog::filter(&self.list_catalog()?, query))
     }
     pub fn open_specification(&self, path: &str) -> Result<SpecificationRow, WorkbenchError> {
         let (path, identity) = files::canonical_directory(Path::new(path))?;
         let root = files::open_root(&path, Some(&identity))?;
         let observed =
             files::inspect_candidate_with_cancellation(&root, 0, &mut 0, &Cancellation::new())?;
-        let mut state = self.state()?;
+        let mut state = self.writer()?;
         files::open_root(&path, Some(&identity))?;
         state.store.require_open_specification_project(&identity)?;
+        let transaction = state.store.connection.unchecked_transaction()?;
         let id = catalog::register_spec(&state.store, &path, &identity, None, "")?;
-        state.store.connection.execute(
+        transaction.execute(
             "UPDATE specifications SET modified_at=?1 WHERE id=?2",
             rusqlite::params![observed.modified_at, id],
         )?;
-        reload(&mut state)?;
-        specification(&state, &id)
+        transaction.commit()?;
+        state.publish_catalog()?;
+        specification(&state.catalog(), &id)
     }
     /// Saves an explicit display name, including when it equals the current folder name.
     /// Subsequent discovery preserves it. This does not rename or write source files.
@@ -203,14 +203,14 @@ impl Workbench {
                 "Give the specification a name.".into(),
             ));
         }
-        let mut state = self.state()?;
-        specification(&state, specification_id)?;
+        let mut state = self.writer()?;
+        specification(&state.catalog(), specification_id)?;
         state.store.connection.execute(
             "UPDATE specifications SET title=?1,title_is_manual=1 WHERE id=?2",
             rusqlite::params![title, specification_id],
         )?;
-        reload(&mut state)?;
-        Ok(state.catalog.clone())
+        state.publish_catalog()?;
+        Ok((*state.catalog()).clone())
     }
 
     /// Repairs a locator only when the selected folder retains the exact registered filesystem identity.
@@ -220,7 +220,7 @@ impl Workbench {
         path: &str,
     ) -> Result<SpecificationRow, WorkbenchError> {
         let (path, actual) = files::canonical_directory(Path::new(path))?;
-        let mut state = self.state()?;
+        let mut state = self.writer()?;
         let expected = state.store.spec_identity(specification_id)?;
         if actual != expected {
             return Err(WorkbenchError::Conflict(
@@ -235,18 +235,20 @@ impl Workbench {
             [specification_id],
         )?;
         transaction.commit()?;
-        reload(&mut state)?;
-        specification(&state, specification_id)
+        state.publish_catalog()?;
+        specification(&state.catalog(), specification_id)
     }
+    /// Inspects the destination's parents without the writer, then remembers the plan.
     pub fn preview_creation(
         &self,
         project_id: &str,
         root: &str,
         folder: &str,
     ) -> Result<CreationPlan, WorkbenchError> {
-        let mut state = self.state()?;
-        let project = project(&state, project_id)?;
-        let prepared = creation::preview(&state.store, &project, root, folder)?;
+        let project = project(&self.core.catalog(), project_id)?;
+        let expected = storage::project_identity(&*self.core.reads()?, project_id)?;
+        let prepared = creation::preview(&project, &expected, root, folder)?;
+        let mut state = self.writer()?;
         if state.creation_previews.len() >= 64 {
             state.creation_previews.clear()
         }
@@ -264,9 +266,9 @@ impl Workbench {
         folder: &str,
         plan_id: &str,
     ) -> Result<SpecificationRow, WorkbenchError> {
-        let mut state = self.state()?;
-        let project = project(&state, project_id)?;
-        let prepared = state
+        let project = project(&self.core.catalog(), project_id)?;
+        let prepared = self
+            .writer()?
             .creation_previews
             .get(plan_id)
             .cloned()
@@ -280,10 +282,9 @@ impl Workbench {
                 "The creation draft changed after preview.".into(),
             ));
         }
-        let id = creation::create(&state.store, &project, &prepared, title)?;
-        state.creation_previews.remove(plan_id);
-        reload(&mut state)?;
-        specification(&state, &id)
+        let id = creation::create(&self.core, &project, &prepared, title)?;
+        self.writer()?.creation_previews.remove(plan_id);
+        specification(&self.core.catalog(), &id)
     }
     pub fn list_documents(
         &self,
@@ -297,14 +298,7 @@ impl Workbench {
         cancellation: &Cancellation,
     ) -> Result<Vec<DocumentEntry>, WorkbenchError> {
         cancellation.check()?;
-        let (row, expected) = {
-            let state = self.state()?;
-            (
-                specification(&state, specification_id)?,
-                state.store.spec_identity(specification_id)?,
-            )
-        };
-        let root = files::open_root(Path::new(&row.path), Some(&expected))?;
+        let root = self.specification_root(specification_id)?;
         Ok(files::inventory_with_cancellation(&root, cancellation)?
             .into_iter()
             .map(|file| DocumentEntry {
@@ -326,6 +320,8 @@ impl Workbench {
     ) -> Result<DocumentSnapshot, WorkbenchError> {
         self.read_document_with_cancellation(specification_id, relative_path, &Cancellation::new())
     }
+    /// Renders a saved document without any lock and without storing anything: images are
+    /// referenced by specification, path and content digest and served by [`Self::read_asset`].
     pub fn read_document_with_cancellation(
         &self,
         specification_id: &str,
@@ -333,17 +329,33 @@ impl Workbench {
         cancellation: &Cancellation,
     ) -> Result<DocumentSnapshot, WorkbenchError> {
         cancellation.check()?;
-        let state = self.state()?;
-        let row = specification(&state, specification_id)?;
-        let expected = state.store.spec_identity(specification_id)?;
-        let root = files::open_root(Path::new(&row.path), Some(&expected))?;
-        reader::render_with_cancellation(
-            &state.store,
-            &root,
+        let root = self.specification_root(specification_id)?;
+        reader::render_with_cancellation(&root, specification_id, relative_path, cancellation)
+    }
+    /// Reports the revision [`Self::read_document`] would report for the saved bytes, from one
+    /// bounded verified read and digest (REQ-050.7, SCN-202). It does not render, read images,
+    /// walk the specification inventory or store anything.
+    pub fn document_revision(
+        &self,
+        specification_id: &str,
+        relative_path: &str,
+    ) -> Result<String, WorkbenchError> {
+        self.document_revision_with_cancellation(
             specification_id,
             relative_path,
-            cancellation,
+            &Cancellation::new(),
         )
+    }
+    /// [`Self::document_revision`] with caller-owned cancellation.
+    pub fn document_revision_with_cancellation(
+        &self,
+        specification_id: &str,
+        relative_path: &str,
+        cancellation: &Cancellation,
+    ) -> Result<String, WorkbenchError> {
+        cancellation.check()?;
+        let root = self.specification_root(specification_id)?;
+        reader::revision_with_cancellation(&root, relative_path, cancellation)
     }
     /// Captures immutable evidence only if saved bytes still match the displayed
     /// revision, retaining its source object for later relocation.
@@ -365,9 +377,9 @@ impl Workbench {
             .map_err(anchor_error)?;
         let anchor =
             anchors::SourceAnchor::capture(&snapshot, range, kind).map_err(anchor_error)?;
-        self.state()?
-            .store
-            .install_object(expected_revision, snapshot.source())?;
+        self.core
+            .objects()
+            .install(expected_revision, snapshot.source())?;
         Ok(anchor)
     }
     /// Converts UTF-16 coordinates after checking the saved revision and retains
@@ -390,9 +402,9 @@ impl Workbench {
             .map_err(anchor_error)?;
         let anchor =
             anchors::SourceAnchor::capture_utf16(&snapshot, range, kind).map_err(anchor_error)?;
-        self.state()?
-            .store
-            .install_object(expected_revision, snapshot.source())?;
+        self.core
+            .objects()
+            .install(expected_revision, snapshot.source())?;
         Ok(anchor)
     }
     /// Resolves an anchor against a verified saved document using retained original bytes.
@@ -411,7 +423,7 @@ impl Workbench {
         )?;
         files::identity::RecordedIdentity::require_stable(anchor.original_file_identity())?;
         let source =
-            discussions::retained_source(&self.state()?.store, anchor.original_revision())?;
+            discussions::retained_source(self.core.directory(), anchor.original_revision())?;
         let checked = anchors::SourceAnchor::decode(&anchor.encode()?, &source)?;
         Ok(checked.resolve_current(&snapshot, Some(&source)))
     }
@@ -431,14 +443,7 @@ impl Workbench {
                     .into(),
             ));
         }
-        let (row, expected) = {
-            let state = self.state()?;
-            (
-                specification(&state, specification_id)?,
-                state.store.spec_identity(specification_id)?,
-            )
-        };
-        let root = files::open_root(Path::new(&row.path), Some(&expected))?;
+        let root = self.specification_root(specification_id)?;
         let path = files::relative_path(relative_path)?;
         if !files::inventory_with_cancellation(&root, cancellation)?
             .iter()
@@ -477,6 +482,8 @@ impl Workbench {
     ) -> Result<AssetData, WorkbenchError> {
         self.read_asset_with_cancellation(specification_id, relative_path, &Cancellation::new())
     }
+    /// Reads and verifies a live specification image from disk. Nothing is retained: the
+    /// returned revision is the content digest that rendered documents put in the image URL.
     pub fn read_asset_with_cancellation(
         &self,
         specification_id: &str,
@@ -484,10 +491,7 @@ impl Workbench {
         cancellation: &Cancellation,
     ) -> Result<AssetData, WorkbenchError> {
         cancellation.check()?;
-        let state = self.state()?;
-        let row = specification(&state, specification_id)?;
-        let expected = state.store.spec_identity(specification_id)?;
-        let root = files::open_root(Path::new(&row.path), Some(&expected))?;
+        let root = self.specification_root(specification_id)?;
         let path = files::relative_path(relative_path)?;
         if !files::inventory_with_cancellation(&root, cancellation)?
             .iter()
@@ -503,29 +507,38 @@ impl Workbench {
         let bytes =
             files::read_verified_with_cancellation(&root, &path, files::ASSET_LIMIT, cancellation)?;
         cancellation.check()?;
-        let resource = state.store.retain_asset(&bytes, mime)?;
-        state.store.asset(&resource)
+        Ok(AssetData {
+            revision: files::digest(&bytes),
+            bytes,
+            mime_type: mime.into(),
+        })
     }
+    /// Reads an image that was deliberately captured as evidence.
     pub fn read_captured_asset(&self, resource_id: &str) -> Result<AssetData, WorkbenchError> {
-        self.state()?.store.asset(resource_id)
+        storage::captured_asset(self.core.reads()?, self.core.directory(), resource_id)
+    }
+    /// Opens a registered specification's root with its recorded identity. The row comes from the
+    /// published catalog and the identity from the read pool; no lock is held while opening.
+    fn specification_root(&self, specification_id: &str) -> Result<std::fs::File, WorkbenchError> {
+        let row = specification(&self.core.catalog(), specification_id)?;
+        let expected = storage::spec_identity(&*self.core.reads()?, specification_id)?;
+        files::open_root(Path::new(&row.path), Some(&expected))
     }
 }
-fn project(state: &State, id: &str) -> Result<ProjectRow, WorkbenchError> {
-    state
-        .catalog
+fn project(catalog: &CatalogSnapshot, id: &str) -> Result<ProjectRow, WorkbenchError> {
+    catalog
         .projects
         .iter()
         .find(|p| p.id == id)
         .cloned()
         .ok_or_else(|| WorkbenchError::Unavailable("The project is no longer opened.".into()))
 }
-fn specification(state: &State, id: &str) -> Result<SpecificationRow, WorkbenchError> {
-    state
-        .catalog
+fn specification(catalog: &CatalogSnapshot, id: &str) -> Result<SpecificationRow, WorkbenchError> {
+    catalog
         .projects
         .iter()
         .flat_map(|p| &p.specifications)
-        .chain(&state.catalog.standalone_specs)
+        .chain(&catalog.standalone_specs)
         .find(|s| s.id == id)
         .cloned()
         .ok_or_else(|| {
@@ -540,19 +553,4 @@ fn anchor_error(error: anchors::AnchorError) -> WorkbenchError {
         }
         _ => WorkbenchError::InvalidInput(error.to_string()),
     }
-}
-fn reload(state: &mut State) -> Result<(), WorkbenchError> {
-    let previous: HashMap<_, _> = state
-        .catalog
-        .projects
-        .iter()
-        .map(|p| (p.id.clone(), p.warnings.clone()))
-        .collect();
-    state.catalog = state.store.catalog()?;
-    for row in &mut state.catalog.projects {
-        if let Some(warnings) = previous.get(&row.id) {
-            row.warnings = warnings.clone()
-        }
-    }
-    Ok(())
 }

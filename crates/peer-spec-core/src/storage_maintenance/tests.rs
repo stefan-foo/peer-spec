@@ -2,6 +2,7 @@
 use super::*;
 use crate::{agent::AgentRunStatus, review::test_support::ProposalFixture};
 use std::os::unix::fs::symlink;
+use std::time::Duration;
 
 fn row(usage: &StorageUsage, category: StorageCategory) -> &StorageUsageRow {
     usage
@@ -66,29 +67,30 @@ fn many_run_folders_refresh_and_clear_with_a_low_file_limit() {
 fn cleanup_rechecks_a_run_lease_acquired_after_inventory() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
-    let state = app.state().unwrap();
-    let temporary = TemporaryFilesLease::acquire(&state.store.directory, true)
+    let temporary = TemporaryFilesLease::acquire(app.core.directory(), true)
         .unwrap()
         .unwrap();
-    let transaction = rusqlite::Transaction::new_unchecked(
-        &state.store.connection,
-        TransactionBehavior::Immediate,
-    )
-    .unwrap();
-    let (_, candidates) = inventory(&state.store, true, &Cancellation::new()).unwrap();
-    let candidate = candidates
+    let sweep = ObjectSweep::plan(&app.core.reads().unwrap(), OBJECT_GRACE).unwrap();
+    let (_, candidates) = inventory(&app.core, true, &sweep, &Cancellation::new()).unwrap();
+    let (candidate, path) = candidates
         .iter()
-        .find(|candidate| candidate.run_id.as_deref() == Some(&fixture.run_id))
+        .find_map(|candidate| match candidate {
+            Candidate::Directory {
+                path,
+                run_id: Some(run_id),
+                ..
+            } if run_id == &fixture.run_id => Some((candidate, path)),
+            _ => None,
+        })
         .unwrap();
-    let live_owner = crate::agent::RunLease::acquire(&state.store.directory, &fixture.run_id)
+    let live_owner = crate::agent::RunLease::acquire(app.core.directory(), &fixture.run_id)
         .unwrap()
         .expect("Inventory must release each run lease");
-    assert!(!candidate.remove_if_idle(&state.store).unwrap());
-    assert!(candidate.path.is_dir());
+    assert!(candidate.remove(&app.core, &sweep).unwrap().is_none());
+    assert!(path.is_dir());
     drop(live_owner);
-    assert!(candidate.remove_if_idle(&state.store).unwrap());
-    assert!(!candidate.path.exists());
-    transaction.commit().unwrap();
+    assert!(candidate.remove(&app.core, &sweep).unwrap().is_some());
+    assert!(!path.exists());
     drop(temporary);
 }
 
@@ -98,7 +100,7 @@ fn cleanup_preserves_discussions_drafts_pending_proposals_and_history_after_rest
     let app = fixture.app();
     let proposal = fixture.propose(&app);
     {
-        let state = app.state().unwrap();
+        let state = app.writer().unwrap();
         let transaction = state.store.connection.unchecked_transaction().unwrap();
         crate::conversations::append_agent_message(
             &transaction,
@@ -389,8 +391,12 @@ fn cancelled_or_incomplete_inventory_deletes_nothing() {
             .join(&fixture.run_id)
             .exists()
     );
-    let mut entries = 0;
-    assert!(measure(&fixture.root, 0, &mut entries, &Cancellation::new()).is_err());
+    // Measurement has no entry cap; only the directory depth is bounded.
+    assert!(measure(&fixture.root, 0, &Cancellation::new()).is_ok());
+    assert!(matches!(
+        measure(&fixture.root, MAXIMUM_DEPTH + 1, &Cancellation::new()),
+        Err(WorkbenchError::Limit(_))
+    ));
 }
 
 #[test]
@@ -428,5 +434,168 @@ fn partial_deletion_failure_is_visible_and_retry_preserves_review_evidence() {
             .unwrap()
             .source
             .contains("Revised")
+    );
+}
+
+fn object_digests(data: &Path) -> std::collections::BTreeSet<String> {
+    let mut digests = std::collections::BTreeSet::new();
+    for shard in std::fs::read_dir(data.join("objects")).unwrap() {
+        let shard = shard.unwrap();
+        if shard.file_type().unwrap().is_dir() {
+            for object in std::fs::read_dir(shard.path()).unwrap() {
+                digests.insert(object.unwrap().file_name().into_string().unwrap());
+            }
+        }
+    }
+    digests
+}
+
+/// SCN-203: many image reads retain nothing; after cleanup only the objects that the anchor (and
+/// the run's retained records) reference remain, and orphan captured assets are removed.
+#[test]
+fn sweep_keeps_only_anchor_objects_after_many_image_reads() {
+    let fixture = ProposalFixture::new_inline();
+    let mut gallery = String::from("# Gallery\n");
+    for index in 0..20 {
+        std::fs::create_dir_all(fixture.root.join("spec/images")).unwrap();
+        std::fs::write(
+            fixture.root.join(format!("spec/images/{index}.png")),
+            format!("raster {index}"),
+        )
+        .unwrap();
+        gallery.push_str(&format!("![Image {index}](images/{index}.png)\n"));
+    }
+    std::fs::write(fixture.root.join("spec/gallery.md"), gallery).unwrap();
+    let app = fixture.app();
+    let data = fixture.root.join("state");
+    let anchored = object_digests(&data);
+    for _ in 0..5 {
+        app.read_document(&fixture.specification_id, "gallery.md")
+            .unwrap();
+        for index in 0..20 {
+            app.read_asset(&fixture.specification_id, &format!("images/{index}.png"))
+                .unwrap();
+        }
+    }
+    assert_eq!(object_digests(&data), anchored);
+    assert_eq!(
+        anchored,
+        [crate::files::digest("# Original\r\nCafé 🚀\r\n".as_bytes())].into()
+    );
+    // Evidence that no record references: an abandoned install and a legacy captured asset.
+    let orphan = b"abandoned evidence";
+    let digest = crate::files::digest(orphan);
+    app.core.objects().install(&digest, orphan).unwrap();
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "INSERT INTO captured_assets(id,digest,mime_type) VALUES(?1,?2,'image/png')",
+            rusqlite::params![format!("{digest}-image-png"), digest],
+        )
+        .unwrap();
+    // The default grace period protects the new orphan.
+    app.clear_temporary_storage(&Cancellation::new()).unwrap();
+    assert!(object_digests(&data).contains(&digest));
+    app.clear_storage(&Cancellation::new(), Duration::ZERO)
+        .unwrap();
+    assert_eq!(object_digests(&data), anchored);
+    let rows: i64 = app
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .query_row("SELECT COUNT(*) FROM captured_assets", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rows, 0);
+    assert!(
+        app.read_conversation_anchor(&fixture.conversation_id, None)
+            .unwrap()
+            .is_some()
+    );
+}
+
+/// The sweep is skipped while a source operation owns a reservation.
+#[test]
+fn sweep_waits_for_active_source_operations() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let proposal = fixture.propose(&app);
+    let orphan = b"unreferenced while a source operation runs";
+    let digest = crate::files::digest(orphan);
+    app.core.objects().install(&digest, orphan).unwrap();
+    let database = fixture.database();
+    database
+        .execute(
+            "INSERT INTO source_operations(id,proposal_id,specification_id,journal) VALUES('operation',?1,?2,'{}')",
+            rusqlite::params![proposal.summary.proposal_id, fixture.specification_id],
+        )
+        .unwrap();
+    database
+        .execute(
+            "INSERT INTO source_reservations(specification_id,operation_id) VALUES(?1,'operation')",
+            [&fixture.specification_id],
+        )
+        .unwrap();
+    app.clear_storage(&Cancellation::new(), Duration::ZERO)
+        .unwrap();
+    assert!(object_digests(&fixture.root.join("state")).contains(&digest));
+    database
+        .execute("DELETE FROM source_reservations", [])
+        .unwrap();
+    app.clear_storage(&Cancellation::new(), Duration::ZERO)
+        .unwrap();
+    assert!(!object_digests(&fixture.root.join("state")).contains(&digest));
+}
+
+/// SCN-178: ten thousand stored objects, most unreferenced: measurement succeeds, cleanup removes
+/// the unreferenced ones and every object a proposal references remains readable.
+#[test]
+fn ten_thousand_mostly_unreferenced_objects_are_measured_and_swept() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let proposal = fixture.propose(&app);
+    let data = fixture.root.join("state");
+    let referenced = object_digests(&data);
+    assert!(!referenced.is_empty());
+    for index in 0..10_000 {
+        let bytes = format!("unreferenced object {index}");
+        let path =
+            crate::storage::object_path(&data, &crate::files::digest(bytes.as_bytes())).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    let stale_stage = data.join("objects/.stage-interrupted");
+    std::fs::write(&stale_stage, "partial").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&stale_stage)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(2 * 60 * 60))
+        .unwrap();
+    let usage = app.storage_usage(&Cancellation::new()).unwrap();
+    let saved = row(&usage, StorageCategory::SavedHistory);
+    assert_eq!(saved.retained_items, referenced.len() as u64 + 10_000);
+    // The stale stage is older than its one-hour bound; new objects are within their grace.
+    assert_eq!(saved.removable_items, 1);
+    let sweep = ObjectSweep::plan(&app.core.reads().unwrap(), Duration::ZERO).unwrap();
+    let (usage, _) = inventory(&app.core, true, &sweep, &Cancellation::new()).unwrap();
+    assert_eq!(
+        row(&usage, StorageCategory::SavedHistory).removable_items,
+        10_001
+    );
+    let result = app
+        .clear_storage(&Cancellation::new(), Duration::ZERO)
+        .unwrap();
+    assert!(result.removed_items >= 10_001);
+    assert_eq!(object_digests(&data), referenced);
+    assert!(!stale_stage.exists());
+    assert!(data.join("objects/LAYOUT").exists());
+    let retained = app.read_proposal(&proposal.summary.proposal_id).unwrap();
+    assert_eq!(retained.files.len(), 2);
+    assert_eq!(
+        row(&result.usage, StorageCategory::SavedHistory).removable_items,
+        0
     );
 }
