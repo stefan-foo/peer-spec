@@ -183,16 +183,16 @@ fn affected(owners: &[ResolvedOwner], path: &str) -> Vec<WatchOwner> {
 
 /// An event affects an owner when it equals a source, lies under one or contains one; a sibling
 /// whose name merely starts with the source's name does not.
-#[cfg_attr(not(unix), ignore = "POSIX-absolute string fixtures (T1.18)")]
 #[test]
 fn events_match_sources_by_path_components() {
+    let a = crate::test_support::absolute;
     let catalog = CatalogSnapshot {
         projects: vec![
-            row("p", "/work/p", &["specs", "docs/api"]),
-            row("q", "/work/pq", &["specs"]),
-            row("none", "/work/none", &[]),
+            row("p", &a("/work/p"), &["specs", "docs/api"]),
+            row("q", &a("/work/pq"), &["specs"]),
+            row("none", &a("/work/none"), &[]),
         ],
-        standalone_specs: vec![standalone("s", "/solo/Spec")],
+        standalone_specs: vec![standalone("s", &a("/solo/Spec"))],
     };
     let owners = resolve_owners(&catalog);
     assert_eq!(owners.len(), 3, "an owner without sources is not resolved");
@@ -201,39 +201,45 @@ fn events_match_sources_by_path_components() {
     let solo = WatchOwner::StandaloneSpecifications;
 
     assert_eq!(
-        affected(&owners, "/work/p/specs/A/README.md"),
+        affected(&owners, &a("/work/p/specs/A/README.md")),
         std::slice::from_ref(&p)
     );
-    assert_eq!(affected(&owners, "/work/p/specs"), std::slice::from_ref(&p));
     assert_eq!(
-        affected(&owners, "/work/p/docs/api/x.md"),
+        affected(&owners, &a("/work/p/specs")),
+        std::slice::from_ref(&p)
+    );
+    assert_eq!(
+        affected(&owners, &a("/work/p/docs/api/x.md")),
         std::slice::from_ref(&p)
     );
     // An ancestor of a source: a removed or recreated parent.
-    assert_eq!(affected(&owners, "/work/p/docs"), std::slice::from_ref(&p));
-    assert_eq!(affected(&owners, "/work/p"), std::slice::from_ref(&p));
-    assert_eq!(affected(&owners, "/work"), [p.clone(), q.clone()]);
-    // Component-wise: `specs-old` is not `specs`, and `/work/pq` is not `/work/p`.
-    assert!(affected(&owners, "/work/p/specs-old/x").is_empty());
-    assert!(affected(&owners, "/work/p/docs/apix").is_empty());
-    assert_eq!(affected(&owners, "/work/pq/specs/x"), [q]);
-    assert!(affected(&owners, "/work/p2/specs/x").is_empty());
     assert_eq!(
-        affected(&owners, "/solo/Spec/README.md"),
+        affected(&owners, &a("/work/p/docs")),
+        std::slice::from_ref(&p)
+    );
+    assert_eq!(affected(&owners, &a("/work/p")), std::slice::from_ref(&p));
+    assert_eq!(affected(&owners, &a("/work")), [p.clone(), q.clone()]);
+    // Component-wise: `specs-old` is not `specs`, and `/work/pq` is not `/work/p`.
+    assert!(affected(&owners, &a("/work/p/specs-old/x")).is_empty());
+    assert!(affected(&owners, &a("/work/p/docs/apix")).is_empty());
+    assert_eq!(affected(&owners, &a("/work/pq/specs/x")), [q]);
+    assert!(affected(&owners, &a("/work/p2/specs/x")).is_empty());
+    assert_eq!(
+        affected(&owners, &a("/solo/Spec/README.md")),
         std::slice::from_ref(&solo)
     );
-    assert_eq!(affected(&owners, "/solo"), [solo]);
-    assert!(affected(&owners, "/solo/Specs").is_empty());
+    assert_eq!(affected(&owners, &a("/solo")), [solo]);
+    assert!(affected(&owners, &a("/solo/Specs")).is_empty());
     // Dot segments are resolved lexically before comparing.
     assert_eq!(
-        affected(&owners, "/work/p/specs/../../pq/specs/x"),
+        affected(&owners, &a("/work/p/specs/../../pq/specs/x")),
         [project_owner("q")]
     );
 }
 
-#[cfg_attr(not(unix), ignore = "POSIX-absolute string fixtures (T1.18)")]
 #[test]
 fn the_fence_changes_with_the_watched_sources_only() {
+    let a = crate::test_support::absolute;
     let fence_of = |catalog: &CatalogSnapshot, id: &str| {
         resolve_owners(catalog)
             .into_iter()
@@ -241,7 +247,7 @@ fn the_fence_changes_with_the_watched_sources_only() {
             .map(|owner| owner.fence)
     };
     let original = CatalogSnapshot {
-        projects: vec![row("p", "/work/p", &["specs"])],
+        projects: vec![row("p", &a("/work/p"), &["specs"])],
         standalone_specs: Vec::new(),
     };
     let mut renamed = original.clone();
@@ -252,19 +258,22 @@ fn the_fence_changes_with_the_watched_sources_only() {
     rerooted.projects[0].roots = vec!["docs".into()];
     assert_ne!(fence_of(&original, "p"), fence_of(&rerooted, "p"));
     let mut moved = original.clone();
-    moved.projects[0].path = "/elsewhere/p".into();
+    moved.projects[0].path = a("/elsewhere/p").into();
     assert_ne!(fence_of(&original, "p"), fence_of(&moved, "p"));
     assert_eq!(fence_of(&CatalogSnapshot::default(), "p"), None);
 }
 
-#[cfg_attr(not(unix), ignore = "POSIX-absolute string fixtures (T1.18)")]
 #[test]
 fn relative_or_unsupported_event_paths_are_not_absolute() {
+    let a = crate::test_support::absolute;
     assert_eq!(normalized("relative/path"), None);
     assert_eq!(normalized(""), None);
-    assert_eq!(normalized("/a/./b/../c"), Some(PathBuf::from("/a/c")));
-    assert_eq!(normalized("/a/b/"), Some(PathBuf::from("/a/b")));
-    assert_eq!(normalized("/../a"), Some(PathBuf::from("/a")));
+    assert_eq!(
+        normalized(&a("/a/./b/../c")),
+        Some(PathBuf::from(a("/a/c")))
+    );
+    assert_eq!(normalized(&a("/a/b/")), Some(PathBuf::from(a("/a/b"))));
+    assert_eq!(normalized(&a("/../a")), Some(PathBuf::from(a("/a"))));
 }
 
 // ---------------------------------------------------------------------------------------------

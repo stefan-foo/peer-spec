@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn pipe_setup_failure_terminates_and_reaps_the_owned_child() {
         for missing in ["stdin", "stdout", "stderr"] {
-            let mut command = fixtures::sleep_command(60);
+            let mut command = crate::test_support::fake_provider::sleep_command(60);
             command.stdin(if missing == "stdin" {
                 Stdio::null()
             } else {
@@ -233,7 +233,7 @@ mod tests {
 
     #[test]
     fn termination_drains_a_full_reader_queue_and_is_idempotent() {
-        let mut command = fixtures::sleep_command(60);
+        let mut command = crate::test_support::fake_provider::sleep_command(60);
         command.stdin(Stdio::piped());
         let mut tree = platform::ProcessTree::spawn(&mut command).unwrap();
         let owned = TestChild(tree.child().id());

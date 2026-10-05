@@ -736,7 +736,7 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
 fn real_codex_reads_repository_and_loads_nested_instructions() {
     let f = Fixture::new();
     assert!(
-        std::process::Command::new("/usr/bin/git")
+        std::process::Command::new("git")
             .args(["init", "-q"])
             .arg(&f.root)
             .status()

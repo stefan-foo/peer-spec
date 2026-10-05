@@ -1097,7 +1097,10 @@ fn scheduling_final_source_admission_refuses_cancellation_and_obsolete_generatio
     );
 }
 
-#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
+#[cfg_attr(
+    not(unix),
+    ignore = "fails on Windows, where the fixture lies inside an enclosing Git repository (T1.18)"
+)]
 #[test]
 fn scheduling_run_now_retains_frozen_input_and_replays_while_another_edit_is_active() {
     let fixture = ProposalFixture::new();
@@ -1649,7 +1652,10 @@ fn scheduling_session_update_preserves_order_history_dependencies_and_latest_aut
     }
 }
 
-#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
+#[cfg_attr(
+    not(unix),
+    ignore = "fails on Windows, where the fixture lies inside an enclosing Git repository (T1.18)"
+)]
 #[test]
 fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_frozen_authority() {
     for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
@@ -1978,7 +1984,10 @@ fn scheduling_session_legacy_dependencies_combine_only_without_inversion_or_lost
     }
 }
 
-#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
+#[cfg_attr(
+    not(unix),
+    ignore = "fails on Windows, where the fixture lies inside an enclosing Git repository (T1.18)"
+)]
 #[test]
 fn scheduling_session_run_now_keeps_updated_admission_and_refreshes_only_authorized_context() {
     let fixture = ProposalFixture::new();
@@ -2031,7 +2040,10 @@ fn scheduling_session_run_now_keeps_updated_admission_and_refreshes_only_authori
     );
 }
 
-#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
+#[cfg_attr(
+    not(unix),
+    ignore = "fails on Windows, where the fixture lies inside an enclosing Git repository (T1.18)"
+)]
 #[test]
 fn scheduling_session_legacy_admissions_keep_frozen_scope_until_explicit_update() {
     for update in [false, true] {
@@ -2373,7 +2385,10 @@ fn run_changed(run_id: &str) -> impl Fn(&ChangeKind) -> bool + '_ {
 
 /// REQ-050.10, SCN-246: a dispatcher waiting for its running head is woken by the commit that
 /// settles that run and starts the next job, without a fixed-interval re-check.
-#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
+#[cfg_attr(
+    not(unix),
+    ignore = "fails on Windows, where the fixture lies inside an enclosing Git repository (T1.18)"
+)]
 #[test]
 fn scheduling_dispatcher_starts_the_next_job_when_the_running_one_settles() {
     let fixture = ProposalFixture::new();
@@ -2434,7 +2449,10 @@ fn scheduling_dispatcher_starts_the_next_job_when_the_running_one_settles() {
 
 /// Failure-path obligation (T2.5): a dispatcher waiting for provider capacity is woken when a turn
 /// of another specification ends and releases its reservation.
-#[cfg_attr(not(unix), ignore = "needs the portable fake provider (T1.18)")]
+#[cfg_attr(
+    not(unix),
+    ignore = "fails on Windows, where the fixture lies inside an enclosing Git repository (T1.18)"
+)]
 #[test]
 fn scheduling_dispatcher_wakes_when_another_specification_releases_capacity() {
     let fixture = ProposalFixture::new();

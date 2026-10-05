@@ -2,11 +2,11 @@
 //! A slow stand-in process replaces Git where only the runner's timing matters.
 use super::policy::UserOperation;
 use super::*;
-use crate::platform::fixtures;
+use crate::test_support::fake_provider;
 
 /// A command that runs for about `seconds` seconds, with its output piped as Git's is.
 fn slow_command(seconds: u32) -> Command {
-    let mut command = fixtures::sleep_command(seconds);
+    let mut command = fake_provider::sleep_command(seconds);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -59,17 +59,7 @@ fn user_commands_outlast_the_short_limit_that_stops_inspection() {
 }
 
 fn git(root: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .args([
-            "-c",
-            "user.name=Peer Spec",
-            "-c",
-            "user.email=test@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "-C",
-        ])
-        .arg(root)
+    let output = crate::test_support::git::command(root)
         .args(args)
         .output()
         .unwrap();
