@@ -60,21 +60,25 @@ where
         .map_err(failure)
 }
 
-/// Runs a long, cancellable `job` registered under the interface-chosen `operation_id`; see
-/// `Workbench::run_operation`. `cancel_operation` with the same identifier cancels it.
+/// Runs a long, cancellable `job` on `workbench`, registered under the interface-chosen
+/// `operation_id`; see `Workbench::run_operation`. `cancel_operation` with the same identifier
+/// cancels it.
 async fn run_operation<T, F>(
-    workbench: &Workbench,
+    workbench: Arc<Workbench>,
     lane: Lane,
     operation_id: String,
     job: F,
 ) -> Result<T, WorkbenchFailure>
 where
     T: Send + 'static,
-    F: FnOnce(Cancellation) -> Result<T, WorkbenchError> + Send + 'static,
+    F: FnOnce(&Workbench, Cancellation) -> Result<T, WorkbenchError> + Send + 'static,
 {
     let operation = OperationId::new(operation_id).map_err(failure)?;
+    let job_workbench = Arc::clone(&workbench);
     workbench
-        .run_operation(lane, operation, job)
+        .run_operation(lane, operation, move |cancellation| {
+            job(&job_workbench, cancellation)
+        })
         .await
         .map_err(failure)
 }

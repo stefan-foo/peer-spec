@@ -32,14 +32,12 @@ pub async fn set_project_roots(
     project_id: String,
     roots: Vec<String>,
 ) -> Result<CatalogSnapshot, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    let job_workbench = workbench.clone();
     run_operation(
-        &workbench,
+        workbench(&launched)?,
         Lane::External,
         operation_id,
-        move |cancellation| {
-            job_workbench.set_project_roots_with_cancellation(&project_id, roots, &cancellation)
+        move |workbench, cancellation| {
+            workbench.set_project_roots_with_cancellation(&project_id, roots, &cancellation)
         },
     )
     .await
