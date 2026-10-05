@@ -244,6 +244,15 @@ export type FreshStarted = {
 	archived_directory: string,
 };
 
+/**
+ *  A specification image shown as a document of its own: the digest of its bytes, which names the
+ *  image in the asset protocol (`crate::content`) so that a changed file is refused, not served.
+ */
+export type ImageDocument = {
+	/**  Lowercase hex SHA-256 of the saved bytes. */
+	revision: string,
+};
+
 /**  How a registered operation settled. */
 export type OperationOutcome = "Succeeded" | 
 /**  Stopped at a cancellation checkpoint; nothing further was committed. */

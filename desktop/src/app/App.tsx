@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { SplitView } from "../components";
 import { ProjectSidebar, type SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
+import { ReaderControlsProvider, type ReaderDocument } from "../features/reader/ReaderControls";
 import { ReaderPlaceholder } from "../features/reader/ReaderPlaceholder";
 import { type HostState, loadHostState } from "../ipc/appInfo";
 import { currentPlatform } from "../theme/platform";
@@ -50,53 +51,70 @@ export function App() {
   useAppCommand("toggle_sidebar", toggleSidebar);
 
   const shownEntry = selection === null ? null : selectedEntry;
+  // The document the reader shows, which the toolbar's presentation and zoom controls act on.
+  const readerDocument = useMemo<ReaderDocument | null>(
+    () =>
+      shownEntry?.kind === "specification" && shownEntry.document !== undefined
+        ? {
+            key: { specificationId: shownEntry.specification.id, path: shownEntry.document.relative_path },
+            kind: shownEntry.document.kind,
+          }
+        : null,
+    [shownEntry],
+  );
+  // A link in the shown document selects the document it points to, like a click in the sidebar.
+  const openDocument = useCallback((specificationId: string, path: string) => {
+    setSelection({ kind: "document", specificationId, path });
+  }, []);
 
   return (
     <WorkbenchDataProvider>
-      <div className="shell" data-chrome={chrome}>
-        <SplitView
-          orientation="horizontal"
-          panes={[
-            {
-              id: "sidebar",
-              label: "Projects sidebar",
-              defaultSize: 310,
-              minSize: 250,
-              maxSize: 440,
-              collapsed: !sidebarVisible,
-              content: (
-                <div className="shell-sidebar">
-                  <SidebarTitleBar chrome={chrome} onToggleSidebar={toggleSidebar} />
-                  <ProjectSidebar
-                    selection={selection}
-                    onSelectionChange={setSelection}
-                    onSelectedEntryChange={setSelectedEntry}
-                  />
-                </div>
-              ),
-            },
-            {
-              id: "content",
-              label: "Reader",
-              minSize: 360,
-              content: (
-                <div className="shell-content">
-                  <WindowToolbar
-                    chrome={chrome}
-                    sidebarVisible={sidebarVisible}
-                    onToggleSidebar={toggleSidebar}
-                    selected={shownEntry}
-                    onSelect={setSelection}
-                    appearance={appearance}
-                    onAppearanceChange={setAppearance}
-                  />
-                  <ReaderPlaceholder host={host} selected={shownEntry} />
-                </div>
-              ),
-            },
-          ]}
-        />
-      </div>
+      <ReaderControlsProvider document={readerDocument}>
+        <div className="shell" data-chrome={chrome}>
+          <SplitView
+            orientation="horizontal"
+            panes={[
+              {
+                id: "sidebar",
+                label: "Projects sidebar",
+                defaultSize: 310,
+                minSize: 250,
+                maxSize: 440,
+                collapsed: !sidebarVisible,
+                content: (
+                  <div className="shell-sidebar">
+                    <SidebarTitleBar chrome={chrome} onToggleSidebar={toggleSidebar} />
+                    <ProjectSidebar
+                      selection={selection}
+                      onSelectionChange={setSelection}
+                      onSelectedEntryChange={setSelectedEntry}
+                    />
+                  </div>
+                ),
+              },
+              {
+                id: "content",
+                label: "Reader",
+                minSize: 360,
+                content: (
+                  <div className="shell-content">
+                    <WindowToolbar
+                      chrome={chrome}
+                      sidebarVisible={sidebarVisible}
+                      onToggleSidebar={toggleSidebar}
+                      selected={shownEntry}
+                      onSelect={setSelection}
+                      appearance={appearance}
+                      onAppearanceChange={setAppearance}
+                    />
+                    <ReaderPlaceholder host={host} selected={shownEntry} onOpenDocument={openDocument} />
+                  </div>
+                ),
+              },
+            ]}
+          />
+        </div>
+      </ReaderControlsProvider>
     </WorkbenchDataProvider>
   );
 }

@@ -5,12 +5,16 @@
   box-sizing: border-box;
 }
 
+/*
+ * The window never scrolls. `clip`, unlike `hidden`, also refuses programmatic scrolling: the
+ * content frame's scrollIntoView (revealing a heading) would otherwise scroll these ancestors too.
+ */
 html,
 body,
 #root {
   height: 100%;
   margin: 0;
-  overflow: hidden;
+  overflow: clip;
 }
 
 body {
@@ -50,6 +54,7 @@ body {
   min-width: 0;
   min-height: 0;
   container: content / inline-size;
+  overflow: clip;
   background: var(--color-content);
 }
 

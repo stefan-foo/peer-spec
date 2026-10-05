@@ -12,6 +12,21 @@
   <title>Peer Spec Reader</title>
   <link rel="stylesheet" href="vendor/highlight.css">
   <link rel="stylesheet" href="reader.css">
+  <style>
+    /* The host's theme (peerSpecSetPresentation). reader.css names the macOS system font and monospace stack,
+       which no other engine knows, so without these the text falls back to the engine's serif default. */
+    :root { font: 13px/1.55 var(--host-font-family, system-ui, sans-serif); }
+    code, pre { font-family: var(--host-monospace-family, ui-monospace, Consolas, monospace); }
+    /* A find match, and the selected one (the colours of the native discussion find). */
+    ::highlight(peer-spec-find) { background-color: #ffd65a; color: #151515; }
+    ::highlight(peer-spec-find-current) { background-color: #ff9632; color: #151515; }
+    .image-unavailable {
+      display: inline-block; margin-block: 1em; padding: 0.5em 0.8em; border-radius: 6px; font-size: 0.92em;
+      color: color-mix(in srgb, CanvasText 72%, transparent);
+      border: 1px solid color-mix(in srgb, CanvasText 24%, transparent);
+      background: color-mix(in srgb, CanvasText 3.5%, Canvas);
+    }
+  </style>
   <script src="host-definitions.js"></script>
   <script src="hosts/tauri.js"></script>
 </head>

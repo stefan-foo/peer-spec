@@ -251,6 +251,14 @@ control that opens them follows this design.
   are not reproduced; the gray "unfocused list" selection is.
 - **Icons** are Phosphor glyphs, because SF Symbols are not redistributable to other platforms
   (see Icons).
+- **Reader canvas in dark** is Chromium's dark `Canvas` (`#121212`) inside the content frame, not
+  the window's `#1e1e1e` content token: the shared renderer's colours are system keywords and
+  `color-mix` over `Canvas`, which a frame cannot restyle. The find bar and source view use the
+  token. Revisit by giving the renderer a host-supplied canvas colour.
+- **Body text** in the reader is 13 px (the native body size) in the platform UI font stack that
+  the theme names (`--font-family-ui`), sent to the frame with the appearance; code uses
+  `--font-family-mono`. The frame follows the appearance the app chose (light, dark or system), not
+  the system's.
 
 ## Icons
 
@@ -306,6 +314,26 @@ Each is a deliberate departure, with its reason:
     520 pt) read as too wide on Windows at 125–150 % scaling, where a two-field form stretches
     across half the window. Small form dialogs are 360 px, Add project is 400 px; list dialogs
     such as the archive keep their room.
+11. **Find shows "n of m" and highlights every match** (reader.md §4, §17 item 1). The native bar
+    says only "No matches". Matches use the colours of the native discussion find (`#ffd65a`, the
+    selected one `#ff9632`). Both views (rendered and source) do the same. Previous and next are
+    the same chevron turned over, so no new glyph is vendored.
+12. **Line numbers in the source view** (reader.md §11 says the native view has none). Requested
+    for T2.9; the source view is read-only CodeMirror 6 with markdown highlighting, in the
+    interface's own tokens.
+13. **Reading position kept through zoom** (reader.md §5). Changing the magnification keeps the
+    same fraction of the document at the top, instead of the same pixel offset.
+14. **Unavailable images say so** (reader.md §8). An image the asset protocol refuses, or the core
+    left without a reference, is a bordered "Image unavailable: <alternative text>" block, not the
+    engine's broken-image glyph.
+15. **Images and zoom** (reader.md §8). An image document is shown by the content frame, scaled to
+    fit the reader's width and magnified with the rest of the reader; the native viewer shows the
+    actual size in a two-axis scroll view.
+16. **Diagram zoom controls follow the visible part** (reader.md §3). The three controls sit at
+    the top-right of the part of the diagram that is on screen, so they stay reachable while a
+    tall diagram scrolls; they are not scaled by the document zoom.
+17. **Ctrl+F finds in the shown document** and Ctrl+= (also Ctrl++), Ctrl+- and Ctrl+0 zoom, from
+    the keyboard, the View menu and the toolbar alike (one command table, `appCommands.ts`).
 
 ## Implementation map
 
