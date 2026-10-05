@@ -14,18 +14,30 @@ export function shortCommit(commit: string): string {
   return commit.slice(0, 7);
 }
 
-/** The checked-out branch, `Detached at <sha>`, or `No commits`. */
-export function checkoutName(snapshot: RepositorySnapshot): string {
-  if (snapshot.branch !== null) {
-    return snapshot.branch;
+/** A checkout's branch, else `<detached><sha>` for a detached head, else `empty`. */
+function headName(branch: string | null, head: string | null, detached: string, empty: string): string {
+  if (branch !== null) {
+    return branch;
   }
-  return snapshot.head === null ? "No commits" : `Detached at ${shortCommit(snapshot.head)}`;
+  return head === null ? empty : `${detached}${shortCommit(head)}`;
 }
 
-/** Git lists the main worktree first; a checkout elsewhere is a linked worktree. */
-export function isLinkedWorktree(snapshot: RepositorySnapshot): boolean {
-  const main = snapshot.worktrees[0];
-  return main !== undefined && main.path !== snapshot.root;
+/** The checked-out branch, `Detached at <sha>`, or `No commits`. */
+export function checkoutName(snapshot: RepositorySnapshot): string {
+  return headName(snapshot.branch, snapshot.head, "Detached at ", "No commits");
+}
+
+/** Whether `path` is the main worktree, which Git lists first. */
+export function isMainWorktree(snapshot: RepositorySnapshot, path: string): boolean {
+  return snapshot.worktrees[0]?.path === path;
+}
+
+/** Whether the project's checkout is a linked worktree; false while no snapshot is known. */
+export function isLinkedWorktree(snapshot: RepositorySnapshot | null | undefined): boolean {
+  if (snapshot === null || snapshot === undefined || snapshot.worktrees.length === 0) {
+    return false;
+  }
+  return !isMainWorktree(snapshot, snapshot.root);
 }
 
 /**
@@ -41,10 +53,7 @@ export function footerTitle(entry: RepositoryEntry): string | null {
   if (snapshot === undefined) {
     return entry.failure === null ? "Git…" : "Git unavailable";
   }
-  if (snapshot.branch !== null) {
-    return snapshot.branch;
-  }
-  return snapshot.head === null ? "No commits" : `Detached · ${shortCommit(snapshot.head)}`;
+  return headName(snapshot.branch, snapshot.head, "Detached · ", "No commits");
 }
 
 function contains(text: string | null, query: string): boolean {
@@ -70,8 +79,5 @@ export function filterWorktrees(
 
 /** A worktree's title: its branch, `Detached at <sha>`, or `Bare repository`. */
 export function worktreeName(tree: RepositoryWorktree): string {
-  if (tree.branch !== null) {
-    return tree.branch;
-  }
-  return tree.head === null ? "Bare repository" : `Detached at ${shortCommit(tree.head)}`;
+  return headName(tree.branch, tree.head, "Detached at ", "Bare repository");
 }

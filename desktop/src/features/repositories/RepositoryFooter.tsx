@@ -31,10 +31,7 @@ export function RepositoryFooter({ project, entry, onOpen }: RepositoryFooterPro
       onClick={onOpen}
     >
       <span className="sidebar-footer-icon">
-        <WorktreeIcon
-          linked={snapshot !== undefined && snapshot !== null && isLinkedWorktree(snapshot)}
-          size={14}
-        />
+        <WorktreeIcon linked={isLinkedWorktree(snapshot)} size={14} />
       </span>
       <span className="sidebar-footer-label">{title}</span>
       {hasChanges && <span className="repository-changes-dot" role="img" aria-label="Local changes" />}

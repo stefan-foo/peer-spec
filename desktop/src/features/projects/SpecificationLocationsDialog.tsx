@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 
-import { Button, Icon, IconButton, InfoButton, InlineNotice } from "../../components";
+import { Button, Icon, IconButton, InfoButton, InlineNotice, ModalDialog } from "../../components";
 import type { ProjectRow } from "../../generated/bindings";
 import { describeFailure, failureCode } from "../../ipc/host";
 import {
@@ -10,7 +10,6 @@ import {
   setProjectRoots,
 } from "../../ipc/projects";
 import { completionFor } from "./locationCompletion";
-import { ModalDialog } from "./ModalDialog";
 
 interface SpecificationLocationsDialogProps {
   project: ProjectRow;

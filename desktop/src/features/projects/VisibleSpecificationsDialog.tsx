@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
 
-import { Button, InfoButton, InlineNotice } from "../../components";
+import { Button, InfoButton, InlineNotice, ModalDialog } from "../../components";
 import type { CatalogSort, ProjectRow } from "../../generated/bindings";
 import { catalogView } from "../../ipc/catalog";
 import { describeFailure } from "../../ipc/host";
 import { projectSpecificationSelections, saveProjectSpecificationSelection } from "../../ipc/projects";
-import { ModalDialog } from "./ModalDialog";
 
 interface VisibleSpecificationsDialogProps {
   project: ProjectRow;

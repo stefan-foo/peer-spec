@@ -1,4 +1,4 @@
-import { type RefObject, useLayoutEffect } from "react";
+import { type RefObject, useEffect, useLayoutEffect } from "react";
 
 /** Distance an overlay keeps from the window edges. */
 const windowMargin = 8;
@@ -35,6 +35,35 @@ export function useAnchoredOverlay(
       window.removeEventListener("scroll", place, true);
     };
   }, [open, overlay, anchor, align, gap]);
+}
+
+/**
+ * Calls `onDismiss` when a pointer press lands outside both the overlay and its anchor while
+ * `open`, so pressing the anchor toggles instead of closing and reopening.
+ */
+export function useDismissOnOutsidePress(
+  open: boolean,
+  overlay: RefObject<HTMLElement | null>,
+  anchor: RefObject<HTMLElement | null>,
+  onDismiss: () => void,
+): void {
+  useEffect(() => {
+    if (!open) return;
+    const handler = (event: PointerEvent): void => {
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        (overlay.current?.contains(target) === true || anchor.current?.contains(target) === true)
+      ) {
+        return;
+      }
+      onDismiss();
+    };
+    document.addEventListener("pointerdown", handler);
+    return () => {
+      document.removeEventListener("pointerdown", handler);
+    };
+  }, [open, overlay, anchor, onDismiss]);
 }
 
 function placeOverlay(overlay: HTMLElement, anchor: DOMRect, align: OverlayAlign, gap: number): void {
