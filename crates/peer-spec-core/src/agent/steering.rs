@@ -1,7 +1,11 @@
 //! Explicit posted-comment delivery to an existing live turn. Persistence owns retry identity;
 //! the run worker alone claims and sends requests, and recovery never replays uncertain input.
+//!
+//! Admission commits a `Queued` row (the durable record for receipts and recovery) and then sends
+//! a `Command::Steering` wake-up on the run's channel, so the worker claims it promptly instead of
+//! polling the database (C-06).
 use super::{AgentRun, AgentRunStatus, AgentSteering, AgentSteeringStatus, persistence};
-use crate::{Workbench, WorkbenchError};
+use crate::{CoreState, Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub(crate) const SCHEMA: &str = "
@@ -58,27 +62,22 @@ pub(super) fn register(
     Ok(())
 }
 
-impl Workbench {
-    /// Captures one posted human comment for explicit steering. An equal UUID retry returns its
-    /// existing delivery state; stale versions, completed turns and deleted discussions are refused.
-    pub fn steer_agent(
-        &self,
-        run_id: &str,
-        request_id: &str,
-        message_id: &str,
-        expected_message_version: i64,
-    ) -> Result<AgentSteering, WorkbenchError> {
-        for id in [run_id, request_id, message_id] {
-            crate::conversations::valid_id(id)?;
-        }
-        // Prepared without the writer: the template file and, when it needs paths, the run's
-        // repository walk. The admission transaction below requires the same specification.
-        let templates = super::prompts::load(self.core.directory())?;
-        let prepared_repository = if templates.steer.contains("{{repository_path}}")
+/// The steering template and, when it needs paths, the run's repository context, prepared
+/// without the writer. Admission requires the run's specification to be the prepared one.
+pub(super) struct PreparedSteering {
+    templates: super::prompts::AgentPromptTemplates,
+    repository: Option<(String, super::repository::RepositoryContext)>,
+}
+
+impl PreparedSteering {
+    /// Loads the template file and, when it names repository paths, walks the run's repository.
+    pub(super) fn prepare(core: &CoreState, run_id: &str) -> Result<Self, WorkbenchError> {
+        let templates = super::prompts::load(core.directory())?;
+        let repository = if templates.steer.contains("{{repository_path}}")
             || templates.steer.contains("{{specification_path}}")
         {
             let located = {
-                let reads = self.core.reads()?;
+                let reads = core.reads()?;
                 match persistence::load(&reads, run_id)? {
                     Some(run) => Some((
                         run.specification_id.clone(),
@@ -92,7 +91,7 @@ impl Workbench {
             };
             match located {
                 Some((specification_id, project)) => {
-                    let spec = crate::specification(&self.core.catalog(), &specification_id)?;
+                    let spec = crate::specification(&core.catalog(), &specification_id)?;
                     Some((
                         specification_id,
                         super::repository::RepositoryContext::resolve(
@@ -106,30 +105,109 @@ impl Workbench {
         } else {
             None
         };
+        Ok(Self {
+            templates,
+            repository,
+        })
+    }
+}
+
+/// The result of admitting a steering request inside the caller's transaction.
+pub(super) enum SteeringAdmission {
+    /// The request is retained (new `Queued`, or the stored receipt of an equal retry).
+    Admitted(AgentSteering),
+    /// The target run reached a terminal status; nothing was written.
+    Ended,
+}
+
+impl Workbench {
+    /// Captures one posted human comment for explicit steering. An equal UUID retry returns its
+    /// existing delivery state; stale versions, completed turns and deleted discussions are refused.
+    pub fn steer_agent(
+        &self,
+        run_id: &str,
+        request_id: &str,
+        message_id: &str,
+        expected_message_version: i64,
+    ) -> Result<AgentSteering, WorkbenchError> {
+        for id in [run_id, request_id, message_id] {
+            crate::conversations::valid_id(id)?;
+        }
+        let prepared = PreparedSteering::prepare(&self.core, run_id)?;
         let state = self.writer()?;
         let db = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
         )?;
-        if let Some(receipt) = load(&db, request_id)? {
-            if receipt.run_id != run_id
-                || receipt.message_id != message_id
-                || receipt.message_version != expected_message_version
-            {
-                return Err(WorkbenchError::Conflict(
-                    "This steering identity belongs to another comment or turn.".into(),
-                ));
-            }
-            return Ok(receipt);
-        }
-        let run = persistence::load(&db, run_id)?
-            .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
-        crate::conversations::deletion::require_live(&db, &run.conversation_id)?;
-        if run.status != AgentRunStatus::Running
-            || persistence::cancellation_requested(&db, run_id)?
+        let result = match admit(
+            &db,
+            &prepared,
+            run_id,
+            request_id,
+            message_id,
+            expected_message_version,
+        )? {
+            SteeringAdmission::Admitted(receipt) => receipt,
+            SteeringAdmission::Ended => return Err(not_accepting()),
+        };
+        db.commit()?;
+        persistence::publish_run(&state, run_id)?;
+        drop(state);
+        self.wake_steering(run_id);
+        Ok(result)
+    }
+
+    /// Reads a retained receipt without sending, retrying or starting provider activity.
+    pub fn agent_steering(
+        &self,
+        request_id: &str,
+    ) -> Result<Option<AgentSteering>, WorkbenchError> {
+        load(&self.writer()?.store.connection, request_id)
+    }
+}
+
+/// The refusal for a turn that is not accepting steering; the comment stays posted.
+fn not_accepting() -> WorkbenchError {
+    WorkbenchError::Conflict(
+        "This turn is not accepting steering. The comment remains posted; no new turn was started."
+            .into(),
+    )
+}
+
+/// Admits one steering request for `run_id` inside the caller's open transaction: an equal retry
+/// returns its receipt, a terminal run returns [`SteeringAdmission::Ended`], and an active run that
+/// cannot be steered (stopping, waiting for answers or not yet acknowledged) is refused.
+pub(super) fn admit(
+    db: &Connection,
+    prepared: &PreparedSteering,
+    run_id: &str,
+    request_id: &str,
+    message_id: &str,
+    expected_message_version: i64,
+) -> Result<SteeringAdmission, WorkbenchError> {
+    if let Some(receipt) = load(db, request_id)? {
+        if receipt.run_id != run_id
+            || receipt.message_id != message_id
+            || receipt.message_version != expected_message_version
         {
-            return Err(WorkbenchError::Conflict("This turn is not accepting steering. The comment remains posted; no new turn was started.".into()));
+            return Err(WorkbenchError::Conflict(
+                "This steering identity belongs to another comment or turn.".into(),
+            ));
         }
+        return Ok(SteeringAdmission::Admitted(receipt));
+    }
+    let run = persistence::load(db, run_id)?
+        .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
+    crate::conversations::deletion::require_live(db, &run.conversation_id)?;
+    if !run.status.is_active() && run.status != AgentRunStatus::Queued {
+        return Ok(SteeringAdmission::Ended);
+    }
+    if run.status != AgentRunStatus::Running || persistence::cancellation_requested(db, run_id)? {
+        return Err(not_accepting());
+    }
+    let templates = &prepared.templates;
+    let prepared_repository = &prepared.repository;
+    {
         let (thread, turn): (String, String) = db
             .query_row(
                 "SELECT thread_id,turn_id FROM agent_live_turns WHERE run_id=?1",
@@ -162,7 +240,7 @@ impl Workbench {
         let body = if templates.steer.contains("{{repository_path}}")
             || templates.steer.contains("{{specification_path}}")
         {
-            let repository = match &prepared_repository {
+            let repository = match prepared_repository {
                 Some((specification_id, repository))
                     if specification_id == &run.specification_id =>
                 {
@@ -184,20 +262,19 @@ impl Workbench {
             super::prompts::render(&templates.steer, &body, "", "")?
         };
         db.execute("INSERT INTO agent_steering(request_id,run_id,message_id,message_version,body,thread_id,turn_id,status) VALUES(?1,?2,?3,?4,?5,?6,?7,'Queued')",params![request_id,run_id,message_id,expected_message_version,body,thread,turn])?;
-        let result = load(&db, request_id)?
+        let result = load(db, request_id)?
             .ok_or_else(|| WorkbenchError::Storage("Steering receipt was not retained.".into()))?;
-        db.commit()?;
-        persistence::publish_run(&state, run_id)?;
-        Ok(result)
+        Ok(SteeringAdmission::Admitted(result))
     }
+}
 
-    /// Reads a retained receipt without sending, retrying or starting provider activity.
-    pub fn agent_steering(
-        &self,
-        request_id: &str,
-    ) -> Result<Option<AgentSteering>, WorkbenchError> {
-        load(&self.writer()?.store.connection, request_id)
-    }
+/// Whether `run_id` has steering waiting to be claimed. A read for the worker's fallback re-check.
+pub(super) fn has_queued(db: &Connection, run_id: &str) -> Result<bool, WorkbenchError> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_steering WHERE run_id=?1 AND status='Queued')",
+        [run_id],
+        |row| row.get(0),
+    )?)
 }
 
 /// A Sending marker commits before writing to the transport. Only the run's lease owner calls this.

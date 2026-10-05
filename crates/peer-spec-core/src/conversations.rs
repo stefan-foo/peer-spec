@@ -500,90 +500,106 @@ impl Workbench {
             }
             return Ok(existing);
         }
-        let draft = required_draft(&transaction, draft_id)?;
-        let already_submitted: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM submissions WHERE draft_id=?1 AND draft_revision=?2)",
+        let submission = post_submission(&transaction, draft_id, draft_revision, submission_id)?;
+        transaction.commit()?;
+        publish_changed(&state, &submission.conversation_id)?;
+        Ok(submission)
+    }
+}
+
+/// Posts `draft_revision` of `draft_id` as a new human message inside the caller's open
+/// transaction: creates the discussion for a first submission, records the `submissions` row
+/// under `submission_id` and clears the draft when that revision is still its current one.
+/// Commits nothing; the caller commits and publishes `ConversationChanged`.
+pub(crate) fn post_submission(
+    transaction: &Connection,
+    draft_id: &str,
+    draft_revision: i64,
+    submission_id: &str,
+) -> Result<Submission, WorkbenchError> {
+    let draft = required_draft(transaction, draft_id)?;
+    let already_submitted: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM submissions WHERE draft_id=?1 AND draft_revision=?2)",
+        params![draft_id, draft_revision],
+        |r| r.get(0),
+    )?;
+    if already_submitted {
+        return Err(conflict(
+            "This draft version was already submitted. Reconcile its original submission.",
+        ));
+    }
+    let (title, body): (String, String) = transaction
+        .query_row(
+            "SELECT title,body FROM draft_versions WHERE draft_id=?1 AND revision=?2",
             params![draft_id, draft_revision],
-            |r| r.get(0),
-        )?;
-        if already_submitted {
-            return Err(conflict(
-                "This draft version was already submitted. Reconcile its original submission.",
-            ));
-        }
-        let (title, body): (String, String) = transaction
-            .query_row(
-                "SELECT title,body FROM draft_versions WHERE draft_id=?1 AND revision=?2",
-                params![draft_id, draft_revision],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?
-            .ok_or_else(|| conflict("The submitted draft version does not exist."))?;
-        valid_text(&title, &body, true)?;
-        // A blank initial title uses the first comment until Codex supplies a thread name.
-        let title = if title.trim().is_empty()
-            || (draft.conversation_id.is_none()
-                && draft.scope == DiscussionScope::Inline
-                && title == "Source discussion")
-        {
-            initial_title(&body)
-        } else {
-            title
-        };
-        let conversation_id = match draft.conversation_id {
-            Some(id) => id,
-            None => {
-                let id = uuid::Uuid::new_v4().to_string();
-                transaction.execute(
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| conflict("The submitted draft version does not exist."))?;
+    valid_text(&title, &body, true)?;
+    // A blank initial title uses the first comment until Codex supplies a thread name.
+    let title = if title.trim().is_empty()
+        || (draft.conversation_id.is_none()
+            && draft.scope == DiscussionScope::Inline
+            && title == "Source discussion")
+    {
+        initial_title(&body)
+    } else {
+        title
+    };
+    let conversation_id = match draft.conversation_id {
+        Some(id) => id,
+        None => {
+            let id = uuid::Uuid::new_v4().to_string();
+            transaction.execute(
                     "INSERT INTO conversations(id,specification_id,title,title_origin,scope,composer_preferences) VALUES(?1,?2,?3,'fallback',?4,?5)",
                     params![id, draft.specification_id, title, draft.scope.as_str(), serde_json::to_string(&draft.composer_preferences)?],
                 )?;
-                transaction.execute(
-                    "UPDATE drafts SET conversation_id=?2 WHERE id=?1",
-                    params![draft_id, id],
-                )?;
-                if draft.scope == DiscussionScope::Inline {
-                    let inserted = transaction.execute(
+            transaction.execute(
+                "UPDATE drafts SET conversation_id=?2 WHERE id=?1",
+                params![draft_id, id],
+            )?;
+            if draft.scope == DiscussionScope::Inline {
+                let inserted = transaction.execute(
                         "INSERT INTO conversation_anchors(conversation_id,draft_id) SELECT ?1,draft_id FROM discussion_anchors WHERE draft_id=?2",
                         params![id, draft_id],
                     )?;
-                    if inserted != 1 {
-                        return Err(WorkbenchError::RecoveryRequired(
-                            "Inline draft has no original anchor.".into(),
-                        ));
-                    }
+                if inserted != 1 {
+                    return Err(WorkbenchError::RecoveryRequired(
+                        "Inline draft has no original anchor.".into(),
+                    ));
                 }
-                id
             }
-        };
-        let message_id = uuid::Uuid::new_v4().to_string();
-        post_question_answer(&transaction, &conversation_id, &message_id, &body)?;
-        transaction.execute(
-            "INSERT INTO submissions(id,draft_id,draft_revision,message_id) VALUES(?1,?2,?3,?4)",
-            params![submission_id, draft_id, draft_revision, message_id],
-        )?;
-        if draft.revision == draft_revision {
-            let revision = next_version(draft_revision)?;
-            transaction.execute(
-                "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,?2,?3,'')",
-                params![draft_id, revision, title],
-            )?;
-            transaction.execute(
-                "UPDATE drafts SET revision=?2 WHERE id=?1",
-                params![draft_id, revision],
-            )?;
+            id
         }
-        transaction.commit()?;
-        publish_changed(&state, &conversation_id)?;
-        Ok(Submission {
-            id: submission_id.to_owned(),
-            draft_id: draft_id.to_owned(),
-            draft_revision,
-            message_id,
-            conversation_id,
-        })
+    };
+    let message_id = uuid::Uuid::new_v4().to_string();
+    post_question_answer(transaction, &conversation_id, &message_id, &body)?;
+    transaction.execute(
+        "INSERT INTO submissions(id,draft_id,draft_revision,message_id) VALUES(?1,?2,?3,?4)",
+        params![submission_id, draft_id, draft_revision, message_id],
+    )?;
+    if draft.revision == draft_revision {
+        let revision = next_version(draft_revision)?;
+        transaction.execute(
+            "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,?2,?3,'')",
+            params![draft_id, revision, title],
+        )?;
+        transaction.execute(
+            "UPDATE drafts SET revision=?2 WHERE id=?1",
+            params![draft_id, revision],
+        )?;
     }
+    Ok(Submission {
+        id: submission_id.to_owned(),
+        draft_id: draft_id.to_owned(),
+        draft_revision,
+        message_id,
+        conversation_id,
+    })
+}
 
+impl Workbench {
     /// Fetches at most 50 conversations after a stable creation ordinal.
     pub fn list_conversations(
         &self,

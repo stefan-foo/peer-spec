@@ -29,6 +29,11 @@ fn every_error_variant_has_its_stable_code() {
             "mode_change_pending",
         ),
         (WorkbenchError::AgentCapacity(text()), "agent_capacity"),
+        (
+            WorkbenchError::SteeringTargetEnded(text()),
+            "steering_target_ended",
+        ),
+        (WorkbenchError::Closed(text()), "closed"),
     ];
     for (error, code) in cases {
         assert_eq!(error.code(), code, "{error:?}");

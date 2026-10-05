@@ -1,8 +1,23 @@
 //! Live provider-turn protocol ownership and routing.
-use super::{Command, check_cancelled, persist};
+//!
+//! Each loop iteration (REQ-050.6, REQ-054.3, design §5.1):
+//!
+//! 1. observes a stop: the in-memory token every iteration, the durable flag at most once per
+//!    `stop::DURABLE_INTERVAL` (through the read pool, never the writer);
+//! 2. persists the live run snapshot if it changed and at least [`SNAPSHOT_INTERVAL`] passed;
+//! 3. delivers the run's commands (answers, steering wake-ups);
+//! 4. processes every provider frame that has already arrived (C-07), and only then
+//! 5. judges acknowledgement deadlines, settles the turn and sends prepared steering;
+//! 6. waits up to 100 ms for the next frame.
+//!
+//! Steering is claimed when a `Command::Steering` wake-up arrives, after `turn/start` is
+//! acknowledged, and at a fallback re-check once per [`STEERING_RECHECK`] (a read-pool query, for
+//! wake-ups lost to a full command channel); there is no database poll per iteration.
+use super::{Command, persist};
 use crate::agent::{
     capture::Capture,
-    transport::{Frame, Transport, unavailable},
+    stop::StopCheckpoint,
+    transport::{Frame, LATE_FRAME_BOUND, Transport, unavailable},
     *,
 };
 use crate::{CoreState, WorkbenchError};
@@ -12,12 +27,21 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
+/// Live run snapshots are persisted at most this often while only the preview changes; status
+/// and question transitions are persisted at once.
+const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(1);
+/// Fallback re-check for queued steering whose wake-up was not delivered.
+const STEERING_RECHECK: Duration = Duration::from_secs(1);
+
 /// Routes turn events and independent request acknowledgements on one owned transport.
+///
+/// On failure the run's preview is brought up to date (not persisted), so the caller's terminal
+/// snapshot retains the latest provisional text.
 pub(super) fn drive_turn(
     state: &Arc<CoreState>,
     run: &mut AgentRun,
     capture: &Capture,
-    cancellation: &Cancellation,
+    stop: &StopCheckpoint,
     commands: &mpsc::Receiver<Command>,
     transport: Transport,
     thread_id: String,
@@ -26,30 +50,19 @@ pub(super) fn drive_turn(
     run.status = AgentRunStatus::Running;
     persist(state, run)?;
     let mut session = TurnSession::new(transport, thread_id, start_id);
-    loop {
-        session.stop_if_cancelled(state, run, cancellation)?;
-        session.flush_preview(state, run)?;
-        session.deliver_queued_answers(state, run, commands)?;
-        session.expire_pending_acknowledgements(state, run)?;
-        session.reject_unsubmitted_steering_after_terminal(state, run)?;
-        if let Some(completed) = session.finish_if_settled(state, run)? {
-            return Ok(completed);
-        }
-        session.prepare_steering(state, run, capture)?;
-        session.submit_prepared_steering(state, run)?;
-        let frame = match session.receive() {
-            Ok(Some(frame)) => frame,
-            Ok(None) => continue,
-            Err(_) if session.terminal_received && session.is_acknowledged() => {
-                return session.finish_after_terminal_disconnect(state, run);
-            }
-            Err(error) => return Err(error),
-        };
-        if session.correlate_response(state, run, capture, &frame)? {
-            continue;
-        }
-        session.handle_provider_frame(state, run, frame)?;
+    let result = session.drive(state, run, capture, stop, commands);
+    if result.is_err() {
+        session.decode_preview(run);
     }
+    result
+}
+
+/// The outcome of taking one provider frame.
+enum Received {
+    Frame(Frame),
+    Idle,
+    /// The provider disconnected after a confirmed terminal event and acknowledgement.
+    Finished(output::CompletedOutput),
 }
 
 /// The pinned provider's live user-input request. Required turn identities cannot be omitted.
@@ -99,8 +112,23 @@ struct TurnSession {
     pending_async_answers: HashMap<u64, (String, Instant)>,
     terminal_received: bool,
     output: output::OutputStream,
-    last_save: Instant,
-    preview_dirty: bool,
+    live: LiveRun,
+    /// Queued steering may exist; the next idle iteration claims it.
+    steering_wanted: bool,
+    next_steering_recheck: Instant,
+}
+
+/// The run worker's live-state bookkeeping (design §3.1 `LiveRun`): the worker alone owns the
+/// [`AgentRun`] it mutates, decodes the streaming preview lazily and persists snapshots at
+/// transitions and at most once per [`SNAPSHOT_INTERVAL`]. Readers get versioned snapshots
+/// through the persisted row and its `RunChanged` notices.
+struct LiveRun {
+    last_persisted: Instant,
+    /// Output deltas arrived since the preview was last decoded. Decoding reparses the answer
+    /// prefix, so it runs once per persisted snapshot instead of once per delta.
+    preview_stale: bool,
+    /// The run differs from its last persisted snapshot.
+    dirty: bool,
 }
 
 /// Distinguishes a request awaiting its durable acknowledgement from an active provider turn.
@@ -144,31 +172,155 @@ impl TurnSession {
             pending_async_answers: HashMap::new(),
             terminal_received: false,
             output: output::OutputStream::default(),
-            last_save: Instant::now(),
-            preview_dirty: false,
+            live: LiveRun {
+                last_persisted: Instant::now(),
+                preview_stale: false,
+                dirty: false,
+            },
+            steering_wanted: false,
+            next_steering_recheck: Instant::now() + STEERING_RECHECK,
         }
     }
 
-    /// Flushes throttled previews even when the provider pauses after its latest chunk.
+    /// The loop of the module documentation.
+    fn drive(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        capture: &Capture,
+        stop: &StopCheckpoint,
+        commands: &mpsc::Receiver<Command>,
+    ) -> Result<output::CompletedOutput, WorkbenchError> {
+        loop {
+            self.stop_if_cancelled(stop)?;
+            self.flush_preview(state, run)?;
+            self.deliver_commands(state, run, commands)?;
+            self.recheck_steering(state, run)?;
+            // C-07: frames already received are processed before any deadline is judged. A drain
+            // that reaches its bound skips the deadlines this iteration rather than judge them
+            // with frames still waiting.
+            let mut drained = true;
+            for taken in 0.. {
+                if taken == LATE_FRAME_BOUND {
+                    drained = false;
+                    break;
+                }
+                match self.take_frame(state, run, Duration::ZERO)? {
+                    Received::Frame(frame) => self.route(state, run, capture, frame)?,
+                    Received::Idle => break,
+                    Received::Finished(completed) => return Ok(completed),
+                }
+            }
+            if drained {
+                self.expire_pending_acknowledgements(state, run)?;
+            }
+            self.reject_unsubmitted_steering_after_terminal(state, run)?;
+            if let Some(completed) = self.finish_if_settled(state, run)? {
+                return Ok(completed);
+            }
+            self.prepare_steering(state, run, capture)?;
+            self.submit_prepared_steering(state, run)?;
+            match self.take_frame(state, run, Duration::from_millis(100))? {
+                Received::Frame(frame) => self.route(state, run, capture, frame)?,
+                Received::Idle => {}
+                Received::Finished(completed) => return Ok(completed),
+            }
+        }
+    }
+
+    fn take_frame(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        wait: Duration,
+    ) -> Result<Received, WorkbenchError> {
+        match self.transport.receive(wait) {
+            Ok(Some(frame)) => Ok(Received::Frame(frame)),
+            Ok(None) => Ok(Received::Idle),
+            Err(_) if self.terminal_received && self.is_acknowledged() => self
+                .finish_after_terminal_disconnect(state, run)
+                .map(Received::Finished),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn route(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        capture: &Capture,
+        frame: Frame,
+    ) -> Result<(), WorkbenchError> {
+        if self.correlate_response(state, run, capture, &frame)? {
+            return Ok(());
+        }
+        self.handle_provider_frame(state, run, frame)
+    }
+
+    /// Persists the live snapshot when it changed and the interval passed, also when the provider
+    /// pauses after its latest chunk.
     fn flush_preview(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+    ) -> Result<(), WorkbenchError> {
+        if !(self.live.dirty || self.live.preview_stale)
+            || self.live.last_persisted.elapsed() < SNAPSHOT_INTERVAL
+        {
+            return Ok(());
+        }
+        self.decode_preview(run);
+        if self.live.dirty {
+            persist(state, run)?;
+        }
+        self.live.dirty = false;
+        self.live.last_persisted = Instant::now();
+        Ok(())
+    }
+
+    /// Marks the preview stale; it is decoded at the next snapshot.
+    fn refresh_preview(&mut self, _run: &mut AgentRun) {
+        self.live.preview_stale = true;
+    }
+
+    /// Decodes the preview now, marking the run dirty when the visible text changed.
+    fn decode_preview(&mut self, run: &mut AgentRun) {
+        if !self.live.preview_stale {
+            return;
+        }
+        self.live.preview_stale = false;
+        let preview = self.output.provisional();
+        if run.provisional_text != preview {
+            run.provisional_text = preview;
+            self.live.dirty = true;
+        }
+    }
+
+    /// Records that a transition persisted the current snapshot.
+    fn persisted(&mut self) {
+        self.live.dirty = false;
+        self.live.last_persisted = Instant::now();
+    }
+
+    /// The fallback for steering wake-ups: once per [`STEERING_RECHECK`], a read-pool query for
+    /// queued steering of this run.
+    fn recheck_steering(
         &mut self,
         state: &Arc<CoreState>,
         run: &AgentRun,
     ) -> Result<(), WorkbenchError> {
-        if self.preview_dirty && self.last_save.elapsed() >= Duration::from_millis(200) {
-            persist(state, run)?;
-            self.last_save = Instant::now();
-            self.preview_dirty = false;
+        if self.steering_wanted
+            || !self.is_acknowledged()
+            || Instant::now() < self.next_steering_recheck
+        {
+            return Ok(());
         }
+        self.next_steering_recheck = Instant::now() + STEERING_RECHECK;
+        let reads = state
+            .reads()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        self.steering_wanted = steering::has_queued(&reads, &run.run_id)?;
         Ok(())
-    }
-
-    fn refresh_preview(&mut self, run: &mut AgentRun) {
-        let preview = self.output.provisional();
-        if run.provisional_text != preview {
-            run.provisional_text = preview;
-            self.preview_dirty = true;
-        }
     }
 
     fn turn_id(&self) -> Option<&str> {
@@ -210,13 +362,8 @@ impl TurnSession {
         matches!(self.steering, SteeringState::AwaitingReceipt { .. })
     }
 
-    fn stop_if_cancelled(
-        &mut self,
-        state: &Arc<CoreState>,
-        run: &AgentRun,
-        cancellation: &Cancellation,
-    ) -> Result<(), WorkbenchError> {
-        let Err(error) = check_cancelled(state, run, cancellation) else {
+    fn stop_if_cancelled(&mut self, stop: &StopCheckpoint) -> Result<(), WorkbenchError> {
+        let Err(error) = stop.check() else {
             return Ok(());
         };
         if let Some(turn_id) = self.turn_id().map(str::to_owned) {
@@ -229,7 +376,7 @@ impl TurnSession {
         Err(error)
     }
 
-    fn deliver_queued_answers(
+    fn deliver_commands(
         &mut self,
         state: &Arc<CoreState>,
         run: &mut AgentRun,
@@ -237,6 +384,7 @@ impl TurnSession {
     ) -> Result<(), WorkbenchError> {
         while let Ok(command) = commands.try_recv() {
             match command {
+                Command::Steering => self.steering_wanted = true,
                 Command::Answers {
                     request_id,
                     admission_id,
@@ -321,7 +469,9 @@ impl TurnSession {
                     }
                     run.question_request = None;
                     self.refresh_question_status(run);
+                    self.decode_preview(run);
                     persist(state, run)?;
+                    self.persisted();
                 }
             }
         }
@@ -435,6 +585,7 @@ impl TurnSession {
         {
             return Ok(None);
         }
+        self.decode_preview(run);
         let guard = state
             .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
@@ -443,6 +594,7 @@ impl TurnSession {
         run.status = AgentRunStatus::Running;
         persistence::save_published(&guard, run)?;
         drop(guard);
+        self.persisted();
         let completed = self.output.finish()?;
         self.transport.terminate();
         Ok(Some(completed))
@@ -454,7 +606,8 @@ impl TurnSession {
         run: &AgentRun,
         capture: &Capture,
     ) -> Result<(), WorkbenchError> {
-        if !self.is_acknowledged()
+        if !self.steering_wanted
+            || !self.is_acknowledged()
             || self.terminal_received
             || run.status != AgentRunStatus::Running
             || !self.steering_is_idle()
@@ -471,6 +624,8 @@ impl TurnSession {
             }
             delivery
         };
+        // Further queued requests are claimed one at a time while this one is prepared and sent.
+        self.steering_wanted = delivery.is_some();
         if let Some(delivery) = delivery {
             if delivery.thread_id != self.thread_id
                 || Some(delivery.turn_id.as_str()) != self.turn_id()
@@ -533,16 +688,13 @@ impl TurnSession {
         Ok(())
     }
 
-    fn receive(&mut self) -> Result<Option<Frame>, WorkbenchError> {
-        self.transport.receive(Duration::from_millis(100))
-    }
-
     fn finish_after_terminal_disconnect(
         &mut self,
         state: &Arc<CoreState>,
         run: &mut AgentRun,
     ) -> Result<output::CompletedOutput, WorkbenchError> {
         // A confirmed answer remains valid if only a later steering receipt was lost.
+        self.decode_preview(run);
         let guard = state
             .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
@@ -648,6 +800,8 @@ impl TurnSession {
             transaction.commit()?;
         }
         self.acknowledge(acknowledged_turn_id);
+        // Steering can be admitted from now on; look once instead of waiting for the fallback.
+        self.steering_wanted = true;
         Ok(true)
     }
 
@@ -809,6 +963,7 @@ impl TurnSession {
             is_async_message: false,
         });
         self.refresh_question_status(run);
+        self.decode_preview(run);
         let state = state
             .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
@@ -816,7 +971,10 @@ impl TurnSession {
         questions::record(&transaction, run)?;
         persistence::save(&transaction, run)?;
         transaction.commit()?;
-        persistence::publish_run(&state, &run.run_id)
+        persistence::publish_run(&state, &run.run_id)?;
+        drop(state);
+        self.persisted();
+        Ok(())
     }
 
     fn handle_notification(
@@ -909,13 +1067,14 @@ impl TurnSession {
             if item["questions"].is_null()
                 || item["questions"].as_array().is_some_and(Vec::is_empty)
             {
+                self.decode_preview(run);
                 if run.provisional_text.is_empty()
                     && let Some(text) = item["text"]
                         .as_str()
                         .filter(|text| text.len() <= 256 * 1024)
                 {
                     run.provisional_text = text.to_owned();
-                    persist(state, run)?;
+                    self.live.dirty = true;
                 }
                 return Ok(());
             }
@@ -936,6 +1095,7 @@ impl TurnSession {
                 ));
             }
             run.question_request = Some(request);
+            self.decode_preview(run);
             let guard = state
                 .writer()
                 .map_err(|_| unavailable("Workbench storage is unavailable."))?;
@@ -943,13 +1103,14 @@ impl TurnSession {
             questions::record(&transaction, run)?;
             persistence::save(&transaction, run)?;
             transaction.commit()?;
-            return persistence::publish_run(&guard, &run.run_id);
+            persistence::publish_run(&guard, &run.run_id)?;
+            drop(guard);
+            self.persisted();
+            return Ok(());
         }
+        // A completed message updates only the preview; it is persisted with the next snapshot.
         self.output.completed(item)?;
-        run.provisional_text = self.output.provisional();
-        persist(state, run)?;
-        self.preview_dirty = false;
-        self.last_save = Instant::now();
+        self.refresh_preview(run);
         Ok(())
     }
 }
@@ -1004,4 +1165,90 @@ fn async_question_request(item: &Value) -> Result<AgentQuestionRequest, Workbenc
         is_blocking: false,
         is_async_message: true,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::review::test_support::ProposalFixture;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// C-07: an acknowledgement that arrived while the worker was busy past the 30 s deadline is
+    /// processed before the deadline is judged, so the turn completes instead of failing.
+    #[test]
+    fn a_buffered_turn_start_acknowledgement_is_not_a_missed_deadline() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut run = app.agent_run(&fixture.run_id).unwrap();
+        let configuration = AgentConfiguration {
+            executable_path: "/fixture".into(),
+            model: "fixture".into(),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        };
+        let capture = {
+            let guard = app.writer().unwrap();
+            capture::prepare(
+                &guard,
+                &run.conversation_id,
+                run.captured_message_version,
+                &run.run_id,
+                &configuration,
+            )
+            .unwrap()
+        };
+        run.capture = AgentCaptureState::Ready {
+            digest: capture.digest.clone(),
+        };
+        run.status = AgentRunStatus::Running;
+        let executable = fixture.root.join("late-ack-provider.py");
+        std::fs::write(
+            &executable,
+            r#"#!/usr/bin/python3
+import json, sys
+thread = 'fixture-thread'; turn = 'fixture-turn'
+def emit(value): print(json.dumps(value), flush=True)
+for line in sys.stdin:
+    request = json.loads(line)
+    if request.get('method') == 'initialize':
+        emit({'id': request['id'], 'result': {}})
+    elif request.get('method') == 'turn/start':
+        emit({'id': request['id'], 'result': {'turn': {'id': turn}}})
+        item = {'id': 'final', 'type': 'agentMessage', 'phase': 'final_answer',
+            'text': json.dumps({'answer': 'Acknowledged late', 'proposal': None})}
+        emit({'method': 'item/completed', 'params': {'threadId': thread, 'turnId': turn, 'item': item}})
+        emit({'method': 'turn/completed', 'params': {'threadId': thread, 'turn': {'id': turn, 'status': 'completed'}}})
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let stop = StopCheckpoint::from(&Cancellation::new());
+        let mut transport = Transport::spawn(
+            &executable,
+            &fixture.root,
+            &capture.scratch,
+            &[],
+            &stop,
+            false,
+        )
+        .unwrap();
+        continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
+        let start_id = transport.begin_request("turn/start", json!({})).unwrap();
+        // The acknowledgement is received but not processed, and the deadline has passed.
+        transport.hold_received(1, Duration::from_secs(5));
+        let mut session = TurnSession::new(transport, "fixture-thread".into(), start_id);
+        session.start = StartState::Awaiting {
+            deadline: Instant::now() - Duration::from_secs(1),
+            observed_turn_id: None,
+        };
+        let (_commands, receiver) = mpsc::sync_channel(1);
+        let completed = session
+            .drive(&app.core, &mut run, &capture, &stop, &receiver)
+            .unwrap();
+        assert!(session.is_acknowledged());
+        drop(completed);
+    }
 }

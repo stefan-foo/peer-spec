@@ -95,7 +95,7 @@ for line in sys.stdin:
         &fixture.root,
         &capture.scratch,
         &[],
-        &cancellation,
+        &(&cancellation).into(),
         false,
     )
     .unwrap();
@@ -116,7 +116,7 @@ for line in sys.stdin:
             &worker_state,
             &mut run,
             &capture,
-            &cancel,
+            &crate::agent::stop::StopCheckpoint::from(&cancel),
             &receiver,
             transport,
             "fixture-thread".into(),
@@ -279,7 +279,7 @@ for line in sys.stdin:
         &fixture.root,
         &capture.scratch,
         &[],
-        &cancellation,
+        &(&cancellation).into(),
         false,
     )
     .unwrap();
@@ -303,7 +303,7 @@ for line in sys.stdin:
             &state,
             &mut run,
             &capture,
-            &cancel,
+            &crate::agent::stop::StopCheckpoint::from(&cancel),
             &receiver,
             transport,
             "fixture-thread".into(),
