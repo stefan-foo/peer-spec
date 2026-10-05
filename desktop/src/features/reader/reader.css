@@ -58,6 +58,18 @@
   background: var(--color-content);
 }
 
+/*
+ * The layer of the inline discussion card (T3.2). The card hangs under its block and moves with it,
+ * so the layer covers the frame and clips the card at the frame's edges instead of keeping it
+ * inside them (conversations-review.md section 4). Only the card takes pointer input.
+ */
+.discussion-card-layer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+}
+
 /* Diagram zoom controls (reader.md section 3): a small pill at the diagram's top-right. */
 .diagram-controls {
   position: absolute;

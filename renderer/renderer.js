@@ -1209,6 +1209,15 @@
     return true;
   };
 
+  // The host's card returns keyboard focus to the marker it opened from when it closes.
+  window.peerSpecFocusDiscussionMarker = function (markerID, generationID) {
+    if (String(generationID) !== sourceGeneration || typeof markerID !== "string") return false;
+    const marker = discussionMarkerForBlock(discussionHighlightElement(discussionSourceElement(markerID)));
+    if (!marker || marker.hidden) return false;
+    marker.focus({ preventScroll: true });
+    return true;
+  };
+
   // Reveal the measured native card once on opening, without moving its source attachment.
   window.peerSpecRevealDiscussionCard = function (markerID, generationID, height, viewportHeight) {
     if (String(generationID) !== sourceGeneration || markerID !== focusedDiscussionMarkerID
@@ -1511,7 +1520,8 @@
       positionDiscussionMarkers();
       positionDiscussionCreationControls();
     }
-    scheduleFocusedDiscussionPlacement();
+    // A scroll reports the placement itself (`scrolled`), in the frame that scrolled, not one later.
+    if (layoutChanged) scheduleFocusedDiscussionPlacement();
     scheduleInlineSlotGeometry();
     if (layoutChanged && overviewScrollingEnabled) {
       resizeBlocks = renderedSourceBlocks.map(({ node }) => {
@@ -1531,10 +1541,15 @@
     });
   }).observe(documentRoot);
 
-  window.addEventListener("scroll", () => scheduleReaderGeometry(false), { passive: true });
+  function scrolled() {
+    scheduleReaderGeometry(false);
+    scheduleFocusedDiscussionPlacement();
+  }
+
+  window.addEventListener("scroll", scrolled, { passive: true });
   window.addEventListener("resize", () => scheduleReaderGeometry(true));
   window.addEventListener("peer-spec-diagram-resize", () => scheduleReaderGeometry(true));
-  window.visualViewport?.addEventListener("scroll", () => scheduleReaderGeometry(false), { passive: true });
+  window.visualViewport?.addEventListener("scroll", scrolled, { passive: true });
   window.visualViewport?.addEventListener("resize", () => scheduleReaderGeometry(true));
 
   window.peerSpecRevealAnchor = function (anchor) {

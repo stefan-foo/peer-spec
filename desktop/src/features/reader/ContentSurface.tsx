@@ -1,9 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { InlineNotice } from "../../components";
 import type { RenderedSelection } from "../../generated/bindings";
 import { checkFrameMessage, rendererDocumentUrl } from "../../ipc/content";
 import { useResolvedTheme } from "../../theme/useResolvedTheme";
+import {
+  type BlockCardHost,
+  BlockCardHostContext,
+  PlacementFeed,
+  parseBlockPlacement,
+} from "./blockPlacement";
 import { ContentFrameChannel, type FrameDiagnostic } from "./contentFrame";
 import { type DiagramReport, DiagramControls, parseDiagramReport } from "./DiagramControls";
 import type { FindResult, FindStep, FindTarget } from "./FindBar";
@@ -43,6 +49,11 @@ export interface ContentDiscussions {
   onMarker: (ids: readonly string[]) => void;
   /** When set, blocks show the control that starts a discussion; the person's choice arrives here. */
   onStart: ((selection: RenderedSelection) => void) | null;
+  /**
+   * The card of the focused discussion, which hangs under its block and is clipped by the frame;
+   * `null` when no card is wanted. It reaches the frame through `useBlockCardHost`.
+   */
+  card: ReactNode;
 }
 
 interface ContentSurfaceProps {
@@ -61,6 +72,8 @@ interface ContentSurfaceProps {
   /** Where a view never read before starts: at its top (documents) or its end (transcripts). */
   startAt?: "top" | "end";
   discussions?: ContentDiscussions;
+  /** The height the content takes when it is not scrolled, reported as it changes (transcripts only). */
+  onContentHeight?: (height: number) => void;
 }
 
 /** Further than any view scrolls; the renderer clamps a saved position to the content. */
@@ -106,6 +119,7 @@ export function ContentSurface({
   onFindTarget,
   startAt = "top",
   discussions,
+  onContentHeight,
 }: ContentSurfaceProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const channelRef = useRef<ContentFrameChannel | null>(null);
@@ -115,10 +129,12 @@ export function ContentSurface({
   const [diagramReport, setDiagramReport] = useState<DiagramReport | null>(null);
   const theme = useResolvedTheme();
   // What the frame's messages need, without recreating the channel when it changes.
-  const latest = useRef({ positions, onOpenDocument, discussions });
+  const latest = useRef({ positions, onOpenDocument, discussions, onContentHeight });
   useEffect(() => {
-    latest.current = { positions, onOpenDocument, discussions };
+    latest.current = { positions, onOpenDocument, discussions, onContentHeight };
   });
+  // The focused discussion's block, as the frame reports it, for the card hanging under it.
+  const [placement] = useState(() => new PlacementFeed());
   // The document each renderer generation showed, to attribute its scroll reports.
   const generationDocuments = useRef(new Map<string, DocumentKey>());
 
@@ -168,6 +184,14 @@ export function ContentSurface({
                 end_offset: endOffset,
               });
             }
+          } else if (name === "focusedDiscussionPlacement") {
+            const reported = parseBlockPlacement(payload);
+            if (reported !== null && reported.markerId === latest.current.discussions?.focused) {
+              placement.publish(reported);
+            }
+          } else if (name === "contentHeight") {
+            const height = payloadField(payload, "height");
+            if (typeof height === "number") latest.current.onContentHeight?.(height);
           } else if (name === "diagramViewports") {
             setDiagramReport(parseDiagramReport(payload));
           } else if (name === "scrollPosition") {
@@ -194,7 +218,7 @@ export function ContentSurface({
       channel.dispose();
       channelRef.current = null;
     };
-  }, [report]);
+  }, [report, placement]);
 
   // The theme: appearance and fonts. Sent before the first render and again when the theme changes.
   useEffect(() => {
@@ -295,6 +319,13 @@ export function ContentSurface({
     if (!ready || channel === null || rendered === null) return;
     channel.call("setFocusedDiscussion", { markerID: focused }).catch(() => undefined);
   }, [ready, rendered, focused, markers]);
+  // A card follows one block; another block starts from no placement. A refresh of the same
+  // discussion, or a switch to another discussion on the same block, keeps the last one, so the card
+  // does not blink while the frame reports the new focus.
+  useEffect(() => {
+    if (focused !== null && placement.latest?.markerIds.includes(focused) === true) return;
+    placement.clear();
+  }, [focused, placement]);
 
   // A request to bring a discussion's block into view, once its document is shown with the marker.
   const discussionReveal = discussions?.reveal ?? null;
@@ -321,7 +352,8 @@ export function ContentSurface({
         markerID: discussionReveal.id,
         generationID: channel.generation,
         reveal: true,
-        reserveScrollSpace: false,
+        // The card hangs below the block, so even the last block needs room under it.
+        reserveScrollSpace: true,
       })
       .then(
         () => {
@@ -363,6 +395,36 @@ export function ContentSurface({
       onFindTarget(null);
     };
   }, [ready, onFindTarget]);
+
+  // What the card under the focused block may ask of the frame.
+  const cardHost = useMemo<BlockCardHost>(
+    () => ({
+      placement,
+      reveal: (height) => {
+        const channel = channelRef.current;
+        const shown = placement.latest;
+        if (channel === null || focused === null || shown === null || shown.viewport.height <= 0) return;
+        channel
+          .call("revealDiscussionCard", {
+            markerID: focused,
+            generationID: channel.generation,
+            height,
+            // The card's pixels are the frame's, so the renderer's scale is 1.
+            viewportHeight: shown.viewport.height,
+          })
+          .catch(() => undefined);
+      },
+      focusMarker: () => {
+        const channel = channelRef.current;
+        if (channel === null || focused === null) return;
+        frameRef.current?.focus();
+        channel
+          .call("focusDiscussionMarker", { markerID: focused, generationID: channel.generation })
+          .catch(() => undefined);
+      },
+    }),
+    [placement, focused],
+  );
 
   const zoomDiagram = (diagramId: string, factor: number) => {
     const channel = channelRef.current;
@@ -411,6 +473,11 @@ export function ContentSurface({
         />
         {diagramReport !== null && (
           <DiagramControls report={diagramReport} onZoom={zoomDiagram} onReset={resetDiagram} />
+        )}
+        {discussions?.card != null && focused !== null && (
+          <div className="discussion-card-layer">
+            <BlockCardHostContext.Provider value={cardHost}>{discussions.card}</BlockCardHostContext.Provider>
+          </div>
         )}
       </div>
     </div>
