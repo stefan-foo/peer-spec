@@ -489,7 +489,24 @@
 
 ### T1.19 Git hardening
 
-- [ ] Implemented
+- [x] Implemented
+- Status 2026-10-05 (merge `efb6909` of `09c0f8e` and `b33a41b`):
+  - `repository/policy.rs` applies the P7 `a069db3` flag list.
+  - **Git resolution:** Git is found on `PATH` (absolute entries only), then in the Git for Windows install locations (`platform::git_install_locations`). A version below 2.36 is refused with `Unavailable`, naming the minimum. Only success is cached, so installing Git needs no restart.
+  - **Environment:** commands run with an environment allowlist. All ambient `GIT_*` variables are dropped, except that commands the user starts keep `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_SSH_VARIANT`, `GIT_ASKPASS`, `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE` and `GIT_HTTP_PROXY_AUTHMETHOD` (D33). The hooks folder is an empty app-owned `<data dir>/empty-git-hooks`.
+  - **Drivers:** only drivers in local or worktree scope are reset. Names containing `=` go through `GIT_CONFIG_KEY_n`.
+  - **Inspection:** `--no-optional-locks`, every transport refused, and `GCM_INTERACTIVE=never`.
+  - **Fetch:** one run per remote with a pinned `--upload-pack`. A remote whose name starts with `-` is refused.
+  - **Tests:** policy unit tests, plus a hostile fixture with unguarded controls. In it no repository program runs, the global driver still runs, and inspection makes no connection.
+  - **Windows results (Git 2.42.0.windows.2):** repository tests 19 passed and 15 ignored. Thirteen are re-gated on T1.4/T1.5: `\?\` paths reach Git, and relative paths use native separators. The core library run gives 372 passed, 1 failed (the known change_feed test) and 112 ignored.
+  - **Verification:** the macOS-target type-check is clean, with no new clippy lints.
+  - **Open:**
+    - the Git 2.36 run;
+    - `%PROGRAMDATA%\Git\config`;
+    - Linux and macOS runs (`./scripts/test-core.sh -p peer-spec-core repository::`);
+    - whether a too-old Git needs its own error code rather than `Unavailable`, which would be an FFI contract change (SCN-227).
+  - **Still to do:** the Git part of T1.20 (progress, cancellation and lock detection), which needs a new `ChangeKind` variant.
+  - **Integration test:** `tests/references.rs` `citations_reject_ambiguity_missing_lines_escapes_and_symlinks` aborts on Windows. Its fixture's `Drop` runs `remove_dir_all` while the workbench still holds files (os error 32); probably pre-existing.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
