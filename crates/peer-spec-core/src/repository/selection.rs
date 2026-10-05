@@ -11,6 +11,7 @@ const FILE_LIMIT: u64 = 1024 * 1024;
 /// An explicit subset for one registered project; no record means all discovered specifications.
 /// An empty subset intentionally shows no specifications. Missing selected paths stay retained.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProjectSpecificationSelection {
     pub project_id: String,
     pub relative_paths: Vec<String>,

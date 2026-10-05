@@ -1,4 +1,11 @@
-import type { AddProjectResult, CatalogSnapshot, ChosenFolder } from "../generated/bindings";
+import type {
+  AddProjectResult,
+  CatalogSnapshot,
+  ChosenFolder,
+  CreationPlan,
+  ProjectSpecificationSelection,
+  SpecificationRow,
+} from "../generated/bindings";
 import { call } from "./host";
 
 /** `add_project`: registers a folder and discovers its specifications; cancellable. */
@@ -30,9 +37,60 @@ export function renameSpecification(specificationId: string, title: string): Pro
   return call("rename_specification", { specification_id: specificationId, title });
 }
 
-/** `choose_project_folder`: the native folder dialog; `null` when the user cancelled. */
-export function chooseProjectFolder(): Promise<ChosenFolder | null> {
-  return call("choose_project_folder");
+/** `choose_project_folder`: the native folder dialog (named by `title`); `null` when cancelled. */
+export function chooseProjectFolder(title?: string): Promise<ChosenFolder | null> {
+  return call("choose_project_folder", { title: title ?? null });
+}
+
+/** `complete_project_location`: project-relative folders that complete `prefix`, each ending in `/`. */
+export function completeProjectLocation(projectId: string, prefix: string): Promise<string[]> {
+  return call("complete_project_location", { project_id: projectId, prefix });
+}
+
+/** `set_project_roots`: saves a project's specification locations and rescans; cancellable. */
+export function setProjectRoots(
+  operationId: string,
+  projectId: string,
+  roots: string[],
+): Promise<CatalogSnapshot> {
+  return call("set_project_roots", { operation_id: operationId, project_id: projectId, roots });
+}
+
+/** `preview_creation`: the destination and parent folders a new specification would create. */
+export function previewCreation(projectId: string, root: string, folder: string): Promise<CreationPlan> {
+  return call("preview_creation", { project_id: projectId, root, folder });
+}
+
+/** `create_specification`: creates the specification an earlier preview described. */
+export function createSpecification(
+  projectId: string,
+  root: string,
+  title: string,
+  folder: string,
+  planId: string,
+): Promise<SpecificationRow> {
+  return call("create_specification", { project_id: projectId, root, title, folder, plan_id: planId });
+}
+
+/** `repair_specification`: points a specification at a folder with its recorded identity. */
+export function repairSpecification(specificationId: string, path: string): Promise<SpecificationRow> {
+  return call("repair_specification", { specification_id: specificationId, path });
+}
+
+/** `project_specification_selections`: the saved visible subsets; a project without one shows all. */
+export function projectSpecificationSelections(): Promise<ProjectSpecificationSelection[]> {
+  return call("project_specification_selections");
+}
+
+/** `save_project_specification_selection`: the visible specifications by path; `null` shows all. */
+export function saveProjectSpecificationSelection(
+  projectId: string,
+  relativePaths: string[] | null,
+): Promise<null> {
+  return call("save_project_specification_selection", {
+    project_id: projectId,
+    relative_paths: relativePaths,
+  });
 }
 
 /** `cancel_operation`: cancels a long operation started under `operationId`. */

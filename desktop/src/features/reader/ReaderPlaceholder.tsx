@@ -1,3 +1,4 @@
+import { LocateSpecificationButton } from "../projects/LocateSpecificationButton";
 import type { SelectedEntry } from "../projects/ProjectSidebar";
 import type { HostState } from "../../ipc/appInfo";
 import { DocumentReader } from "./DocumentReader";
@@ -49,7 +50,10 @@ export function ReaderPlaceholder({
           <h1 className="reader-selection-title">{selected.specification.title}</h1>
           <p className="reader-selection-detail">{selected.specification.path}</p>
           {!selected.specification.available && (
-            <p className="reader-selection-detail">The folder is not available at its recorded location.</p>
+            <>
+              <p className="reader-selection-detail">The folder is not available at its recorded location.</p>
+              <LocateSpecificationButton specification={selected.specification} />
+            </>
           )}
           {selected.specification.available && <p className="empty-state">Select a document to read it</p>}
         </section>
