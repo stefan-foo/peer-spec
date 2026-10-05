@@ -64,8 +64,8 @@ const NO_BROWSER_EXTENSIONS: &[&str] = &[
 
 /// Runtime attributes for Windows and Linux: CEF with its profile under `data_directory`, and no
 /// browser extensions ([`NO_BROWSER_EXTENSIONS`]). When
-/// the data directory is unknown (the workbench was refused without an explicit directory), CEF
-/// keeps its own default profile location.
+/// there is no open data directory (the core refused the workbench), CEF keeps its own default
+/// profile location, so no profile lands in a directory the core refused.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) fn runtime(data_directory: Option<&Path>) -> tauri_runtime_cef::Cef {
     let cef = tauri_runtime_cef::Cef::default().command_line_args(

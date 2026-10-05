@@ -1,0 +1,131 @@
+import { useEffect } from "react";
+
+import { listenAppCommands } from "../ipc/appCommands";
+import { type Shortcut, currentPlatform, shortcutLabel } from "../theme/platform";
+
+/**
+ * The application's commands and their one keymap (T2.7, D36). The primary modifier is Cmd on
+ * macOS and Ctrl elsewhere. A command runs the same handler whether it came from the keyboard, the
+ * host's application menu (`crates/peer-spec-desktop/src/menu.rs`, which lists the same
+ * accelerators) or a click on the control that registered it, so every route behaves alike.
+ */
+export type AppCommand = "add_project" | "refresh_project" | "search_projects" | "toggle_sidebar";
+
+/** The shortcut of each command. Change it together with `menu.rs`. */
+export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
+  add_project: { key: "o", shift: true },
+  refresh_project: { key: "r" },
+  search_projects: { key: "f", alt: true },
+  toggle_sidebar: { key: "s", alt: true },
+};
+
+const commands = Object.keys(appCommandShortcuts) as AppCommand[];
+
+/** The shortcut of `command` as this platform spells it (`Ctrl+Shift+O`, `⇧⌘O`). */
+export function commandShortcutLabel(command: AppCommand): string {
+  return shortcutLabel(appCommandShortcuts[command], currentPlatform);
+}
+
+function isAppCommand(id: string): id is AppCommand {
+  return (commands as readonly string[]).includes(id);
+}
+
+/** The command a key press triggers, or `undefined` when it triggers none. */
+export function commandForKeyboardEvent(event: KeyboardEvent): AppCommand | undefined {
+  // AltGr reports Ctrl and Alt on Windows; it types characters and is not a shortcut.
+  if (event.getModifierState("AltGraph") || !(event.ctrlKey || event.metaKey)) {
+    return undefined;
+  }
+  return commands.find((command) => {
+    const shortcut = appCommandShortcuts[command];
+    return (
+      event.shiftKey === (shortcut.shift === true) &&
+      event.altKey === (shortcut.alt === true) &&
+      // The key or its physical position: Alt can change the character a key types.
+      (event.key.toLowerCase() === shortcut.key || event.code === `Key${shortcut.key.toUpperCase()}`)
+    );
+  });
+}
+
+const handlers = new Map<AppCommand, () => void>();
+
+/** Where a command came from. */
+type CommandSource = "keyboard" | "menu" | "interface";
+
+/**
+ * A native accelerator can reach the interface twice, as the menu action and as the key press
+ * itself. The same command from the keyboard and the menu within this many milliseconds is one
+ * request.
+ */
+const SAME_REQUEST_MILLISECONDS = 120;
+let lastRequest: { command: AppCommand; source: CommandSource; at: number } | null = null;
+
+/** Makes `handler` the one that runs `command`, until the returned function is called. */
+function register(command: AppCommand, handler: () => void): () => void {
+  handlers.set(command, handler);
+  return () => {
+    if (handlers.get(command) === handler) {
+      handlers.delete(command);
+    }
+  };
+}
+
+function run(command: AppCommand, source: CommandSource): void {
+  const at = performance.now();
+  const duplicate =
+    lastRequest !== null &&
+    lastRequest.command === command &&
+    lastRequest.source !== source &&
+    at - lastRequest.at < SAME_REQUEST_MILLISECONDS;
+  lastRequest = { command, source, at };
+  if (!duplicate) {
+    handlers.get(command)?.();
+  }
+}
+
+/** Runs `command` for a control of the interface (a menu entry) that has no handler of its own. */
+export function runAppCommand(command: AppCommand): void {
+  run(command, "interface");
+}
+
+/** Registers `handler` for `command` while the calling component is mounted; the latest registration wins. */
+export function useAppCommand(command: AppCommand, handler: () => void): void {
+  useEffect(() => register(command, handler), [command, handler]);
+}
+
+/**
+ * Starts delivering commands from the keyboard and from the host menu. Mount once, in the main
+ * window. A shortcut is always taken (for example Ctrl+R must not reload the web view), whether or
+ * not a control handles it right now.
+ */
+export function useAppCommandSources(): void {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const command = commandForKeyboardEvent(event);
+      if (command !== undefined) {
+        event.preventDefault();
+        run(command, "keyboard");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+
+    let stopListening: (() => void) | null = null;
+    let active = true;
+    void listenAppCommands((id) => {
+      if (isAppCommand(id)) {
+        run(id, "menu");
+      }
+    }).then((stop) => {
+      if (active) {
+        stopListening = stop;
+      } else {
+        stop();
+      }
+    });
+    return () => {
+      active = false;
+      window.removeEventListener("keydown", onKeyDown);
+      stopListening?.();
+    };
+  }, []);
+}

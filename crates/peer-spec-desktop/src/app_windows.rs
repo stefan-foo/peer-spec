@@ -14,24 +14,71 @@
 //! mirrors this choice in `desktop/src/app/windowChrome.ts`.
 
 use tauri::webview::NewWindowResponse;
-use tauri::{App, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    App, AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, Url, WebviewUrl,
+    WebviewWindowBuilder,
+};
+
+use crate::state::LaunchedWorkbench;
+use crate::window_state::{self, Area, WindowStateTracker};
 
 /// Label of the main window.
 pub(crate) const MAIN: &str = "main";
 
-/// Creates the main window showing the packaged interface.
+/// Creates the main window showing the packaged interface, at the geometry the data directory
+/// remembers ([`window_state`]).
 pub(crate) fn create_main(app: &App) -> tauri::Result<()> {
     let development_server = tauri::is_dev()
         .then(|| app.config().build.dev_url.clone())
         .flatten();
+    let saved = app
+        .state::<LaunchedWorkbench>()
+        .opened_data_directory()
+        .and_then(|directory| window_state::load(&directory));
+    let monitors: Vec<Area> = app
+        .available_monitors()?
+        .iter()
+        .map(|monitor| {
+            let work = monitor.work_area();
+            Area {
+                x: work.position.x,
+                y: work.position.y,
+                width: work.size.width,
+                height: work.size.height,
+            }
+        })
+        .collect();
+    let restored = saved.and_then(|state| window_state::placement(state, &monitors));
+    app.manage(WindowStateTracker::starting_at(restored));
+
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("Peer Spec")
         .inner_size(1200.0, 800.0)
         .min_inner_size(720.0, 480.0)
         .on_navigation(move |url| is_application_origin(url, development_server.as_ref()))
         .on_new_window(|_, _| NewWindowResponse::Deny);
-    with_application_chrome(builder).build()?;
+    let window = with_application_chrome(builder).build()?;
+    if let Some(area) = restored {
+        window.set_size(PhysicalSize::new(area.width, area.height))?;
+        window.set_position(PhysicalPosition::new(area.x, area.y))?;
+    }
+    if saved.is_some_and(|state| state.maximized) {
+        window.maximize()?;
+    }
     Ok(())
+}
+
+/// Brings the main window to the front, restoring it when it is minimized. A second launch for the
+/// same data directory ends in this call (D25).
+pub(crate) fn focus_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let Some(window) = app.get_webview_window(MAIN) else {
+        return Ok(());
+    };
+    if window.is_minimized()? {
+        window.unminimize()?;
+    }
+    window.show()?;
+    window.set_focus()
 }
 
 /// Windows: no system title bar; the interface draws the toolbar and caption buttons, and the

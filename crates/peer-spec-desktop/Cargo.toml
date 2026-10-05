@@ -22,11 +22,12 @@ tauri-build.workspace = true
 peer-spec-core = { path = "../peer-spec-core", features = ["specta"] }
 rfd.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 specta.workspace = true
 tauri.workspace = true
+tauri-plugin-single-instance.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 # Exports src/generated for the interface; the drift test in `bindings` runs it (T2.2).
 specta-serde.workspace = true
 specta-typescript.workspace = true
