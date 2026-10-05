@@ -25,6 +25,7 @@ pub fn compile(arch: Arch, request: &CompileRequest<'_>) -> Result<CompileRecord
     ];
     clang_args.extend(request.defines.iter().map(|define| format!("-D{define}")));
     clang_args.extend([
+        format!("-I{}", path_text(request.include_dir)),
         "-c".into(),
         path_text(request.source),
         "-o".into(),

@@ -27,6 +27,8 @@ pub struct CompileRequest<'a> {
     pub runtime: MsvcRuntime,
     pub defines: &'a [String],
     pub source: &'a Path,
+    /// Directory holding the verified `sqlite3.h`/`sqlite3ext.h` copies, added to the include path.
+    pub include_dir: &'a Path,
     pub work_dir: &'a Path,
     pub archive: &'a Path,
 }

@@ -30,7 +30,7 @@ usage:
   sqlite-build verify [--repo <dir>]
 
   build   verify the vendored sources, compile them with the reviewed options, print the env
-  env     re-check an existing build's archive digest and print its env
+  env     re-check the sources, options, archive digest and provenance of a build, print its env
   verify  verify the vendored sources and the reviewed option list only
 
   --target  x86_64-pc-windows-msvc, aarch64-pc-windows-msvc, x86_64-unknown-linux-gnu,
@@ -133,9 +133,25 @@ fn run(arguments: Arguments) -> Result<(), Failure> {
                 &sources,
                 &options,
             )?;
-            environment::print(&prefix, arguments.target, arguments.format)
+            environment::print(
+                &prefix,
+                arguments.target,
+                arguments.format,
+                &sources,
+                &options,
+            )
         }
-        Command::Env => environment::print(&prefix, arguments.target, arguments.format),
+        Command::Env => {
+            let sources = vendored::verify(&arguments.repo)?;
+            let options = options::read(&arguments.repo)?;
+            environment::print(
+                &prefix,
+                arguments.target,
+                arguments.format,
+                &sources,
+                &options,
+            )
+        }
     }
 }
 
