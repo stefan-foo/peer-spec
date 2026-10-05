@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Button, Icon, IconButton, InfoButton, InlineNotice, ModalDialog } from "../../components";
 import type { ProjectRow } from "../../generated/bindings";
@@ -52,10 +52,25 @@ function LocationField({
     onChange(choice);
   };
 
+  // The latest completion request; an edit, losing focus or removing the field makes an answer to
+  // an earlier request stale, and it is dropped (the native field cancels the request instead).
+  const request = useRef(0);
+  useEffect(
+    () => () => {
+      request.current += 1;
+    },
+    [],
+  );
+
   const complete = () => {
     onFailure(null);
+    request.current += 1;
+    const current = request.current;
     completeProjectLocation(projectId, value).then(
       (candidates) => {
+        if (request.current !== current) {
+          return;
+        }
         const outcome = completionFor(value, candidates);
         if (outcome.kind === "complete") {
           onChange(outcome.value);
@@ -65,7 +80,9 @@ function LocationField({
         }
       },
       (error: unknown) => {
-        onFailure(describeFailure(error));
+        if (request.current === current) {
+          onFailure(describeFailure(error));
+        }
       },
     );
   };
@@ -85,15 +102,27 @@ function LocationField({
         aria-controls={listId}
         aria-autocomplete="list"
         onChange={(event) => {
+          request.current += 1;
           setChoices([]);
           onChange(event.target.value);
         }}
         onBlur={() => {
+          request.current += 1;
           setChoices([]);
         }}
         onKeyDown={(event) => {
           const open = choices.length > 0;
-          if (event.key === "Tab" && !event.shiftKey && value.trim() !== "") {
+          // Tab completes only with the caret at the end of the text, anywhere else it moves focus
+          // on, as in the native field. An empty field also moves on (the native one lists the
+          // project's folders there), so Tab never traps the keyboard in a field with no match.
+          const atEnd = event.currentTarget.selectionEnd === value.length;
+          if (
+            event.key === "Tab" &&
+            !event.shiftKey &&
+            value.trim() !== "" &&
+            atEnd &&
+            !event.nativeEvent.isComposing
+          ) {
             event.preventDefault();
             if (open) {
               const choice = choices[highlighted];
@@ -272,7 +301,7 @@ export function SpecificationLocationsDialog({
             </span>
           )}
           <Button onClick={cancel}>Cancel</Button>
-          <Button variant="prominent" disabled={saving || !valid} onClick={() => void save()}>
+          <Button variant="prominent" submit disabled={saving || !valid}>
             Save
           </Button>
         </div>

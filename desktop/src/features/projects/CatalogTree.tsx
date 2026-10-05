@@ -48,6 +48,29 @@ interface ProjectDrag {
 /** Pointer travel before a press on a project row becomes a drag, so a click still selects. */
 const DRAG_THRESHOLD_PX = 4;
 
+/** How long typed text is remembered for type-to-select. */
+const TYPE_AHEAD_PAUSE_MS = 800;
+
+/** The name a row is found by when typing. */
+function rowLabel(node: TreeNode): string {
+  switch (node.row.kind) {
+    case "project":
+      return node.row.project.label;
+    case "section":
+      return node.row.title;
+    case "specification":
+      return node.row.specification.title;
+    case "document":
+      return node.row.document.title;
+    case "show_more":
+      return "Show more";
+    case "show_less":
+      return "Show less";
+    case "notice":
+      return node.row.message;
+  }
+}
+
 function selectionOf(node: TreeNode): CatalogSelection | null {
   switch (node.row.kind) {
     case "project":
@@ -211,7 +234,34 @@ export function CatalogTree({
   };
 
   const hasMenu = (node: TreeNode) => node.row.kind === "project" || node.row.kind === "specification";
-  const canExpand = (node: TreeNode) => node.children.length > 0 || node.row.kind === "project";
+  // Projects and specifications always show a disclosure; expanding a specification selects it, so
+  // its documents are listed (the native outline does the same).
+  const canExpand = (node: TreeNode) =>
+    node.children.length > 0 || node.row.kind === "project" || node.row.kind === "specification";
+
+  // Type-to-select: typing the start of a row's name moves focus to the next matching row, as the
+  // native outline does; the typed text is forgotten after a pause.
+  const typed = useRef({ text: "", timer: 0 });
+  const typeAhead = (character: string) => {
+    window.clearTimeout(typed.current.timer);
+    typed.current.timer = window.setTimeout(() => {
+      typed.current.text = "";
+    }, TYPE_AHEAD_PAUSE_MS);
+    typed.current.text += character.toLocaleLowerCase();
+    const start = Math.max(
+      0,
+      rows.findIndex((row) => row.node.id === (focusedId ?? tabStop)),
+    );
+    // A repeated single letter steps through the rows that start with it.
+    const offset = typed.current.text.length === 1 ? 1 : 0;
+    for (let step = 0; step < rows.length; step += 1) {
+      const row = rows[(start + offset + step) % rows.length];
+      if (row !== undefined && rowLabel(row.node).toLocaleLowerCase().startsWith(typed.current.text)) {
+        focusRow(row.node.id);
+        return;
+      }
+    }
+  };
 
   const activate = (node: TreeNode) => {
     switch (node.row.kind) {
@@ -264,8 +314,15 @@ export function CatalogTree({
           focusRow(current.parentId ?? undefined);
         }
         break;
-      case "Enter":
       case " ":
+        if (typed.current.text !== "") {
+          // A space inside a name being typed.
+          typeAhead(" ");
+        } else {
+          activate(current.node);
+        }
+        break;
+      case "Enter":
         activate(current.node);
         break;
       case "ContextMenu":
@@ -278,6 +335,10 @@ export function CatalogTree({
         }
         break;
       default:
+        if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          typeAhead(event.key);
+          break;
+        }
         return;
     }
     event.preventDefault();

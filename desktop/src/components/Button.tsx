@@ -18,20 +18,32 @@ interface ButtonOwnProps {
 }
 
 /** Props of {@link Button}: every native button attribute except `type` and `className`. */
-export type ButtonProps = ButtonOwnProps & Omit<ComponentProps<"button">, "type" | "className">;
+export type ButtonProps = ButtonOwnProps & {
+  /** Makes the button the default action of its form (see {@link Button}). */
+  submit?: boolean;
+} & Omit<ComponentProps<"button">, "type" | "className">;
 
 /**
- * A text button. Labels use sentence case. The button never submits a form on its own; it always
- * has `type="button"`.
+ * A text button. Labels use sentence case. A button has `type="button"` and never submits a form
+ * on its own, except the default action of a dialog, which is marked `submit`: Return in any field
+ * of the form then chooses it (the form's `onSubmit` does the work, so give that button no
+ * `onClick`), and while it is disabled Return does nothing, as in the native sheets.
  */
 export function Button({
   variant = "bordered",
   size = "regular",
+  submit,
   children,
   ...rest
 }: ButtonProps): ReactElement {
   return (
-    <button type="button" className="ps-button" data-variant={variant} data-size={size} {...rest}>
+    <button
+      type={submit === true ? "submit" : "button"}
+      className="ps-button"
+      data-variant={variant}
+      data-size={size}
+      {...rest}
+    >
       {children}
     </button>
   );

@@ -254,6 +254,7 @@ export function DocumentReader({
         <FindBar
           target={mode === "source" ? sourceTarget : readTarget}
           focusRequest={find.focusRequest}
+          stepRequest={find.step}
           onClose={closeFind}
         />
       )}

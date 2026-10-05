@@ -88,6 +88,15 @@
   --line-height-body: 1.3;
   --line-height-tight: 1.15;
   --line-height-prose: 1.45;
+  /*
+   * Room above and below a single line of text that is clipped on its own line (overflow hidden
+   * with an ellipsis). The clip edge is the padding box, and a tight line box is shorter than the
+   * font's ascent plus descent, so descenders (g, p, y) and accents were cut off. The rule adds
+   * this as block padding and takes it back with a negative block margin, which keeps the layout
+   * the same: `padding-block: var(--clip-bleed); margin-block: calc(-1 * var(--clip-bleed));`.
+   * It is in em so it follows the element's font size.
+   */
+  --clip-bleed: 0.2em;
 
   /* Spacing in px; the half steps are the 6, 10 and 14 the Swift app uses often */
   --space-1: 2px;

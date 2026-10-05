@@ -207,6 +207,8 @@
 .sidebar-footer-label {
   flex: 1 1 auto;
   min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -332,12 +334,16 @@
 .tree-label {
   flex: 1 1 auto;
   min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .tree-secondary {
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
   overflow: hidden;
   font-size: var(--font-size-caption);
   color: var(--color-text-secondary);
@@ -479,6 +485,8 @@
 
 .dialog-subtitle-text {
   min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -640,8 +648,15 @@
 
 .archive-entry-text {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   min-width: 0;
+}
+
+/* The trailing chevron of the native archive rows: choosing one opens its retained history. */
+.archive-entry-chevron {
+  display: inline-flex;
+  flex: 0 0 auto;
 }
 
 .archive-entry-path {

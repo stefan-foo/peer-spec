@@ -1,6 +1,16 @@
-import { type KeyboardEvent, type ReactNode, Fragment, useCallback, useEffect, useId, useRef } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
-import { useAnchoredOverlay, useDismissOnOutsidePress } from "./anchoredOverlay";
+import { type OverlayAlign, useAnchoredOverlay, useDismissOnOutsidePress } from "./anchoredOverlay";
 import { type ButtonVariant, type ControlSize, IconButton } from "./Button";
 import { Icon } from "./icons/Icon";
 
@@ -8,20 +18,42 @@ import "./MenuButton.css";
 
 const menuGap = 4;
 
-/** One entry of a {@link MenuButton}. */
-export interface MenuAction {
+/** Padding of a menu panel (MenuButton.css): a submenu rises by it so its first entry lines up. */
+const menuPadding = 5;
+
+/** Distance from a parent entry to its submenu: the submenu overlaps the parent panel by 3 px. */
+const submenuGap = menuPadding - 3;
+
+/** How long the pointer rests on a submenu entry before it opens, or on another entry before it closes. */
+const submenuHoverDelayMilliseconds = 250;
+
+interface MenuEntry {
   /** Sentence-case label; a trailing ellipsis when the action asks for more input. */
   label: string;
-  onSelect: () => void;
   disabled?: boolean;
-  /** Shown as checked (a selected sort order or appearance). */
-  checked?: boolean;
   /** Draws a separator above this entry. */
   separated?: boolean;
-  /** A heading shown above the first entry of a group, for example "Sort projects". */
-  group?: string;
+}
+
+/** An entry that does something when chosen. */
+export interface MenuItemAction extends MenuEntry {
+  onSelect: () => void;
+  /** Shown as checked (the current choice of an order or appearance): a radio item. */
+  checked?: boolean;
   /** The shortcut as the platform spells it, shown at the end of the entry. */
   shortcut?: string | undefined;
+}
+
+/** An entry that opens a submenu beside it, for example "Sort projects" with its orders. */
+export interface MenuSubmenu extends MenuEntry {
+  submenu: readonly MenuItemAction[];
+}
+
+/** One entry of a {@link MenuButton}. */
+export type MenuAction = MenuItemAction | MenuSubmenu;
+
+function isSubmenu(action: MenuAction): action is MenuSubmenu {
+  return "submenu" in action;
 }
 
 /** Props of {@link MenuButton}. */
@@ -45,8 +77,10 @@ export interface MenuButtonProps {
 
 /**
  * A compact pop-up menu in the native style: an icon button and a list of actions (menu button
- * pattern). Arrow keys, Home and End move between actions, Return or a click chooses, Escape or
- * Tab closes and returns focus to the button. Checked entries are radio items.
+ * pattern). Arrow keys, Home and End move between entries, Return or a click chooses, Escape or
+ * Tab closes and returns focus to the button. Checked entries are radio items. An entry with a
+ * submenu shows a chevron; it opens beside the entry after the pointer rests on it, on a click, and
+ * with Right arrow or Return, and Left arrow or Escape closes it again to its entry.
  */
 export function MenuButton({
   label,
@@ -60,27 +94,157 @@ export function MenuButton({
   disabled,
   align = "end",
 }: MenuButtonProps) {
-  const menuId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLUListElement>(null);
-  useAnchoredOverlay(open, menuRef, buttonRef, align, menuGap);
+  // Holds the button and every panel, so a press inside a submenu is not outside the menu.
+  const wrapperRef = useRef<HTMLSpanElement>(null);
   const dismiss = useCallback(() => {
     onOpenChange(false);
   }, [onOpenChange]);
-  useDismissOnOutsidePress(open, menuRef, buttonRef, dismiss);
+  useDismissOnOutsidePress(open, wrapperRef, buttonRef, dismiss);
 
-  useEffect(() => {
-    if (open) {
-      menuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
-    }
-  }, [open]);
-
-  const close = () => {
+  const closeAll = () => {
     onOpenChange(false);
     buttonRef.current?.focus();
   };
 
-  const onMenuKeyDown = (event: KeyboardEvent) => {
+  return (
+    <span ref={wrapperRef} className="ps-menu-button">
+      <IconButton
+        ref={buttonRef}
+        variant={variant}
+        size={size}
+        label={label}
+        icon={icon}
+        disabled={disabled}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        tabIndex={excludeFromTabOrder === true ? -1 : undefined}
+        onClick={(event) => {
+          event.stopPropagation();
+          onOpenChange(!open);
+        }}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+        }}
+      />
+      {open && (
+        <MenuPanel
+          label={label}
+          actions={actions}
+          anchor={buttonRef}
+          below={align}
+          focusFirst
+          onCloseAll={closeAll}
+        />
+      )}
+    </span>
+  );
+}
+
+interface MenuPanelProps {
+  label: string;
+  actions: readonly MenuAction[];
+  /** The element the panel opens next to: the menu button, or the entry of the parent panel. */
+  anchor: RefObject<HTMLElement | null>;
+  /** Opens the panel under its anchor, lined up with this edge; absent for a submenu, which opens beside it. */
+  below?: OverlayAlign;
+  /** Moves focus into the panel when it opens (always for the menu, for a submenu only from the keyboard). */
+  focusFirst: boolean;
+  /** Closes the whole menu and returns focus to its button. */
+  onCloseAll: () => void;
+  /** Closes this submenu back to its entry; absent for the menu itself. */
+  onBack?: () => void;
+  /** The pointer entered this panel, so its parent must not close it. */
+  onPointerEnterPanel?: () => void;
+  id?: string;
+}
+
+/** One list of entries, a menu or a submenu, with the submenu that is open from it. */
+function MenuPanel({
+  label,
+  actions,
+  anchor,
+  below,
+  focusFirst,
+  onCloseAll,
+  onBack,
+  onPointerEnterPanel,
+  id,
+}: MenuPanelProps) {
+  const submenuId = useId();
+  const menuRef = useRef<HTMLUListElement>(null);
+  const entryRefs = useRef(new Map<string, HTMLButtonElement>());
+  // The entry the open submenu is anchored to.
+  const submenuAnchor = useRef<HTMLButtonElement | null>(null);
+  const hoverTimer = useRef<number | undefined>(undefined);
+  const [openSubmenu, setOpenSubmenu] = useState<{ label: string; focusFirst: boolean } | null>(null);
+
+  useAnchoredOverlay(
+    true,
+    menuRef,
+    anchor,
+    below ?? "start",
+    below === undefined ? submenuGap : menuGap,
+    below === undefined ? "beside" : "below",
+    menuPadding,
+  );
+
+  const cancelHover = useCallback(() => {
+    window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = undefined;
+  }, []);
+  useEffect(() => cancelHover, [cancelHover]);
+
+  useEffect(() => {
+    if (focusFirst) {
+      menuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    }
+  }, [focusFirst]);
+
+  // A submenu closed by the pointer takes the focus with it; keep the focus in the menu.
+  useLayoutEffect(() => {
+    if (
+      openSubmenu === null &&
+      (document.activeElement === null || document.activeElement === document.body)
+    ) {
+      submenuAnchor.current?.focus();
+    }
+  }, [openSubmenu]);
+
+  const openSubmenuOf = (entry: MenuSubmenu, fromKeyboard: boolean) => {
+    cancelHover();
+    submenuAnchor.current = entryRefs.current.get(entry.label) ?? null;
+    setOpenSubmenu({ label: entry.label, focusFirst: fromKeyboard });
+  };
+
+  const closeSubmenu = (focusEntry: boolean) => {
+    cancelHover();
+    setOpenSubmenu(null);
+    if (focusEntry) {
+      submenuAnchor.current?.focus();
+    }
+  };
+
+  /** After the hover delay, opens `entry`'s submenu, or closes the open one when `entry` has none. */
+  const hoverEntry = (entry: MenuAction) => {
+    cancelHover();
+    if (entry.disabled === true) {
+      return;
+    }
+    if (isSubmenu(entry)) {
+      if (openSubmenu?.label !== entry.label) {
+        hoverTimer.current = window.setTimeout(() => {
+          openSubmenuOf(entry, false);
+        }, submenuHoverDelayMilliseconds);
+      }
+    } else if (openSubmenu !== null) {
+      hoverTimer.current = window.setTimeout(() => {
+        closeSubmenu(false);
+      }, submenuHoverDelayMilliseconds);
+    }
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
     // The menu owns the keyboard while open; a row or tree around it must not act on these keys.
     event.stopPropagation();
     const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
@@ -99,9 +263,29 @@ export function MenuButton({
       case "End":
         focusAt(items.length - 1);
         break;
+      case "ArrowRight": {
+        const entry = actions.find((action) => entryRefs.current.get(action.label) === items[index]);
+        if (entry === undefined || !isSubmenu(entry)) {
+          return;
+        }
+        openSubmenuOf(entry, true);
+        break;
+      }
+      case "ArrowLeft":
+        if (onBack === undefined) {
+          return;
+        }
+        onBack();
+        break;
       case "Escape":
+        if (onBack === undefined) {
+          onCloseAll();
+        } else {
+          onBack();
+        }
+        break;
       case "Tab":
-        close();
+        onCloseAll();
         break;
       default:
         return;
@@ -109,75 +293,89 @@ export function MenuButton({
     event.preventDefault();
   };
 
+  const open =
+    openSubmenu === null ? undefined : actions.find((action) => action.label === openSubmenu.label);
+
   return (
-    <span className="ps-menu-button">
-      <IconButton
-        ref={buttonRef}
-        variant={variant}
-        size={size}
-        label={label}
-        icon={icon}
-        disabled={disabled}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        tabIndex={excludeFromTabOrder === true ? -1 : undefined}
-        onClick={(event) => {
-          event.stopPropagation();
-          onOpenChange(!open);
-        }}
-        onKeyDown={(event) => {
-          event.stopPropagation();
-        }}
-      />
-      {open && (
-        <ul
-          ref={menuRef}
-          id={menuId}
-          className="ps-menu"
-          role="menu"
-          aria-label={label}
-          onKeyDown={onMenuKeyDown}
-        >
-          {actions.map((action, index) => {
-            const heading = action.group !== undefined && action.group !== actions[index - 1]?.group;
-            // A separator goes above the group heading when there is one.
-            const separatedClass = action.separated === true ? "ps-menu-separated" : "";
-            return (
-              <Fragment key={`${action.group ?? ""}:${action.label}`}>
-                {heading && (
-                  <li role="presentation" className={`ps-menu-heading ${separatedClass}`}>
-                    {action.group}
-                  </li>
+    <>
+      <ul
+        ref={menuRef}
+        id={id}
+        className="ps-menu"
+        role="menu"
+        aria-label={label}
+        onKeyDown={onKeyDown}
+        onPointerEnter={onPointerEnterPanel}
+      >
+        {actions.map((action) => {
+          const submenu = isSubmenu(action);
+          return (
+            <li
+              key={action.label}
+              role="none"
+              className={action.separated === true ? "ps-menu-separated" : undefined}
+            >
+              <button
+                ref={(element) => {
+                  if (element === null) {
+                    entryRefs.current.delete(action.label);
+                  } else {
+                    entryRefs.current.set(action.label, element);
+                  }
+                }}
+                type="button"
+                className="ps-menu-item"
+                role={submenu || action.checked === undefined ? "menuitem" : "menuitemradio"}
+                aria-checked={submenu ? undefined : action.checked}
+                aria-haspopup={submenu ? "menu" : undefined}
+                aria-expanded={submenu ? openSubmenu?.label === action.label : undefined}
+                aria-controls={submenu && openSubmenu?.label === action.label ? submenuId : undefined}
+                disabled={action.disabled}
+                tabIndex={-1}
+                onPointerEnter={() => {
+                  hoverEntry(action);
+                }}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  if (isSubmenu(action)) {
+                    // Return and Space click with no pointer: those go into the submenu.
+                    openSubmenuOf(action, event.detail === 0);
+                  } else {
+                    onCloseAll();
+                    action.onSelect();
+                  }
+                }}
+              >
+                <span className="ps-menu-check" aria-hidden="true">
+                  {!submenu && action.checked === true ? <Icon name="check" size={12} /> : null}
+                </span>
+                <span className="ps-menu-label">{action.label}</span>
+                {submenu ? (
+                  <span className="ps-menu-submenu-indicator" aria-hidden="true">
+                    <Icon name="disclosure" size={10} />
+                  </span>
+                ) : action.shortcut === undefined ? null : (
+                  <span className="ps-menu-shortcut">{action.shortcut}</span>
                 )}
-                <li role="none" className={heading ? undefined : separatedClass || undefined}>
-                  <button
-                    type="button"
-                    className="ps-menu-item"
-                    role={action.checked === undefined ? "menuitem" : "menuitemradio"}
-                    aria-checked={action.checked}
-                    disabled={action.disabled}
-                    tabIndex={-1}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      close();
-                      action.onSelect();
-                    }}
-                  >
-                    <span className="ps-menu-check" aria-hidden="true">
-                      {action.checked === true ? <Icon name="check" size={12} /> : null}
-                    </span>
-                    <span className="ps-menu-label">{action.label}</span>
-                    {action.shortcut === undefined ? null : (
-                      <span className="ps-menu-shortcut">{action.shortcut}</span>
-                    )}
-                  </button>
-                </li>
-              </Fragment>
-            );
-          })}
-        </ul>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {open !== undefined && isSubmenu(open) && openSubmenu !== null && (
+        <MenuPanel
+          id={submenuId}
+          label={open.label}
+          actions={open.submenu}
+          anchor={submenuAnchor}
+          focusFirst={openSubmenu.focusFirst}
+          onCloseAll={onCloseAll}
+          onBack={() => {
+            closeSubmenu(true);
+          }}
+          onPointerEnterPanel={cancelHover}
+        />
       )}
-    </span>
+    </>
   );
 }
