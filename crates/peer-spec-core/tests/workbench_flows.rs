@@ -168,14 +168,56 @@ fn renders_collision_safe_heading_aliases_and_rewrites_authored_fragments_once()
     assert!(
         document
             .html
-            .contains("href=\"peerspec-document:///details.md#md-more-details\"")
+            .contains("<a data-ps-doc=\"details.md\" data-ps-doc-fragment=\"md-more-details\">")
     );
+    // Rust emits scheme-neutral references only; the host's shim maps them to URLs (REQ-071.2).
+    assert!(!document.html.contains("peerspec-"));
     assert!(
         document
             .outline
             .iter()
             .all(|entry| entry.anchor.starts_with("h-"))
     );
+}
+
+#[test]
+fn renders_images_and_document_links_as_scheme_neutral_references() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "spec/README.md",
+        b"# Refs\n\n![A *b* `c`](images/a.png \"Title\") ![Gone](missing.png)\n\n[Doc](notes/other.md \"Note\") [Plain](notes/other.md) [Up](#refs) [Out](https://example.com)\n",
+    );
+    fixture.write("spec/images/a.png", b"raster fixture");
+    fixture.write("spec/notes/other.md", b"# Other\n");
+    let app = fixture.app();
+    let spec = app.open_specification(text(&fixture.path("spec"))).unwrap();
+    let asset = app.read_asset(&spec.id, "images/a.png").unwrap();
+
+    let html = app.read_document(&spec.id, "README.md").unwrap().html;
+
+    assert!(
+        html.contains(&format!(
+            "<img data-ps-asset=\"images/a.png\" data-ps-asset-spec=\"{}\" data-ps-asset-revision=\"{}\" alt=\"A b c\" title=\"Title\">",
+            spec.id, asset.revision
+        )),
+        "{html}"
+    );
+    // A refused image keeps no reference, only its alternative text and a visible notice.
+    assert!(
+        html.contains("<img alt=\"Gone\" title=\"Image unavailable; see source\">"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<a data-ps-doc=\"notes/other.md\" title=\"Note\">"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<a data-ps-doc=\"notes/other.md\">"),
+        "{html}"
+    );
+    assert!(html.contains("href=\"#md-refs\""), "{html}");
+    assert!(!html.contains("peerspec-"), "{html}");
+    assert!(!html.contains("src="), "{html}");
 }
 
 #[test]
@@ -394,20 +436,19 @@ fn references_live_asset_bytes_and_rejects_invalid_source_without_modifying_it()
     let app = fixture.app();
     let spec = app.open_specification(text(&fixture.path("spec"))).unwrap();
     let document = app.read_document(&spec.id, "README.md").unwrap();
-    let reference = document
-        .html
-        .split("peerspec-asset://")
-        .nth(1)
-        .unwrap()
-        .split('"')
-        .next()
-        .unwrap();
     let original = app.read_asset(&spec.id, "image.png").unwrap();
     assert_eq!(original.bytes, b"original raster fixture");
-    assert_eq!(
-        reference,
-        format!("{}/image.png?revision={}", spec.id, original.revision)
+    // The reference is scheme-neutral (REQ-071.2): specification, raw path and revision, no URL.
+    assert!(
+        document.html.contains(&format!(
+            "<img data-ps-asset=\"image.png\" data-ps-asset-spec=\"{}\" data-ps-asset-revision=\"{}\" alt=\"Original\">",
+            spec.id, original.revision
+        )),
+        "{}",
+        document.html
     );
+    assert!(!document.html.contains("peerspec-"));
+    assert!(!document.html.contains("src="));
     // The reference names live source: a replaced image is served with its new revision.
     fixture.write("spec/image.png", b"external replacement");
     let replaced = app.read_asset(&spec.id, "image.png").unwrap();

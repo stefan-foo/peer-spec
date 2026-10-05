@@ -1,0 +1,368 @@
+{
+  "diagnostics": {
+    "rejectedMessageFunction": "peerSpecReportRejectedMessage"
+  },
+  "limits": {
+    "maximumAnchorSlugBytes": 4096,
+    "maximumDiagramCharacters": 100000,
+    "maximumDiagramScale": 8,
+    "maximumDiagramViewports": 128,
+    "maximumDiagrams": 20,
+    "maximumGeometryMagnitude": 1000000,
+    "maximumIdentifierBytes": 512,
+    "maximumInlineSlotHeight": 10000,
+    "maximumInlineSlotMarkupCharacters": 1000000,
+    "maximumInlineSlots": 128,
+    "maximumPlacementSequence": 9007199254740991,
+    "maximumReferencePathBytes": 4096,
+    "maximumRepairErrorBytes": 4096,
+    "maximumRepairErrorCharacters": 1024,
+    "maximumSpanIndex": 65535,
+    "maximumTextOffset": 2097152,
+    "minimumDiagramScale": 1
+  },
+  "messages": {
+    "contentHeight": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "height": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        }
+      },
+      "purpose": "The measured height of a message transcript, so the host can size its view."
+    },
+    "diagramViewports": {
+      "fields": {
+        "diagrams": {
+          "items": "diagramViewport",
+          "limit": "maximumDiagramViewports",
+          "type": "array"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "viewportHeight": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        },
+        "viewportWidth": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        }
+      },
+      "purpose": "Viewport rectangles and zoom scales of the rendered diagrams, visible ones first."
+    },
+    "discussionMarker": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "geometry": {
+          "nullable": true,
+          "record": "viewportRectangle",
+          "type": "record"
+        },
+        "markerID": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        },
+        "markerIDs": {
+          "items": "string",
+          "limit": "maximumIdentifierBytes",
+          "type": "array"
+        }
+      },
+      "purpose": "The user chose a discussion marker; markerIDs lists every marker on that block."
+    },
+    "focusedDiscussionPlacement": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "geometry": {
+          "nullable": true,
+          "record": "viewportRectangle",
+          "type": "record"
+        },
+        "inlineGeometry": {
+          "nullable": true,
+          "record": "documentPlacement",
+          "type": "record"
+        },
+        "markerID": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        },
+        "markerIDs": {
+          "items": "string",
+          "limit": "maximumIdentifierBytes",
+          "type": "array"
+        },
+        "sequence": {
+          "limit": "maximumPlacementSequence",
+          "type": "integer"
+        }
+      },
+      "purpose": "Where the focused discussion's source block is, for the native discussion card."
+    },
+    "inlineSlots": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "slots": {
+          "items": "inlineSlotRectangle",
+          "limit": "maximumInlineSlots",
+          "type": "array"
+        },
+        "viewportHeight": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        },
+        "viewportWidth": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        }
+      },
+      "purpose": "Rectangles of the native-owned inline slots the renderer laid out."
+    },
+    "repairDiagram": {
+      "fields": {
+        "error": {
+          "limit": "maximumRepairErrorBytes",
+          "type": "string"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "sourceSpan": {
+          "limit": "maximumSpanIndex",
+          "type": "integer"
+        }
+      },
+      "purpose": "The user asked the agent to fix a diagram that failed to render."
+    },
+    "scrollOverview": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "height": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        },
+        "markers": {
+          "type": "map",
+          "values": "markerBounds"
+        },
+        "offset": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        },
+        "requestID": {
+          "nullable": true,
+          "type": "string"
+        },
+        "viewport": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        }
+      },
+      "purpose": "Scroll position, viewport and document height, with the discussion marker extents as fractions."
+    },
+    "sourceSelection": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "geometry": {
+          "nullable": true,
+          "record": "viewportRectangle",
+          "type": "record"
+        },
+        "selection": {
+          "nullable": true,
+          "record": "selection",
+          "type": "record"
+        }
+      },
+      "purpose": "The reader's source selection changed; null clears it."
+    },
+    "startDiscussion": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "geometry": {
+          "nullable": true,
+          "record": "viewportRectangle",
+          "type": "record"
+        },
+        "selection": {
+          "record": "selection",
+          "type": "record"
+        }
+      },
+      "purpose": "The user asked to start a discussion on a source selection."
+    }
+  },
+  "protocolVersion": 1,
+  "records": {
+    "diagramViewport": {
+      "height": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "id": {
+        "limit": "maximumIdentifierBytes",
+        "type": "string"
+      },
+      "scale": {
+        "limit": "maximumDiagramScale",
+        "type": "number"
+      },
+      "width": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "x": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "y": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      }
+    },
+    "documentPlacement": {
+      "documentHeight": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "documentWidth": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "documentX": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "documentY": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "height": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "scrollX": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "scrollY": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "viewportHeight": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "viewportWidth": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "width": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "x": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "y": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      }
+    },
+    "inlineSlotRectangle": {
+      "height": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "id": {
+        "limit": "maximumIdentifierBytes",
+        "type": "string"
+      },
+      "width": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "x": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "y": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      }
+    },
+    "markerBounds": {
+      "end": {
+        "type": "fraction"
+      },
+      "start": {
+        "type": "fraction"
+      }
+    },
+    "selection": {
+      "endOffset": {
+        "limit": "maximumTextOffset",
+        "type": "integer"
+      },
+      "endSpan": {
+        "limit": "maximumSpanIndex",
+        "type": "integer"
+      },
+      "startOffset": {
+        "limit": "maximumTextOffset",
+        "type": "integer"
+      },
+      "startSpan": {
+        "limit": "maximumSpanIndex",
+        "type": "integer"
+      }
+    },
+    "viewportRectangle": {
+      "height": {
+        "type": "fraction"
+      },
+      "width": {
+        "type": "fraction"
+      },
+      "x": {
+        "type": "fraction"
+      },
+      "y": {
+        "type": "fraction"
+      }
+    }
+  },
+  "references": {
+    "asset": {
+      "attribute": "data-ps-asset",
+      "revisionAttribute": "data-ps-asset-revision",
+      "specificationAttribute": "data-ps-asset-spec"
+    },
+    "citation": {
+      "attribute": "data-ps-citation",
+      "lineAttribute": "data-ps-citation-line"
+    },
+    "document": {
+      "attribute": "data-ps-doc",
+      "fragmentAttribute": "data-ps-doc-fragment"
+    }
+  }
+}

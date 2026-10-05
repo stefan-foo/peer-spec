@@ -165,12 +165,19 @@ fn stored_messages_render_clickable_citations_without_loading_targets() {
         .unwrap();
     let page = f.app.list_messages(&receipt.conversation_id, 0).unwrap();
     let html = &page[0].html;
-    assert_eq!(html.matches("<a href=").count(), 6, "{html}");
-    assert!(html.contains("peerspec-document:///citation/payload-contract.md#L723"));
-    assert!(html.contains("peerspec-document:///citation/tasks.md#L93"));
-    assert!(html.contains("peerspec-document:///citation/src%2Fapp.rs#L2"));
-    assert!(html.contains("peerspec-document:///citation/%2Ftmp%2Fspace%20name.md#L2"));
-    assert!(html.contains("peerspec-document:///citation/..%2Fother.md#L3"));
+    // Citations are scheme-neutral references (REQ-071.2): raw path and line, no host URL.
+    assert_eq!(html.matches("<a data-ps-citation=").count(), 6, "{html}");
+    assert!(!html.contains("peerspec-"), "{html}");
+    assert!(!html.contains("href="), "{html}");
+    for reference in [
+        "data-ps-citation=\"payload-contract.md\" data-ps-citation-line=\"723\"",
+        "data-ps-citation=\"tasks.md\" data-ps-citation-line=\"93\"",
+        "data-ps-citation=\"src/app.rs\" data-ps-citation-line=\"2\"",
+        "data-ps-citation=\"/tmp/space name.md\" data-ps-citation-line=\"2\"",
+        "data-ps-citation=\"../other.md\" data-ps-citation-line=\"3\"",
+    ] {
+        assert!(html.contains(reference), "{reference} in {html}");
+    }
     assert!(!html.contains("href=\"https:"));
     assert!(!html.contains("<img"));
     assert!(!html.contains("#L5"));

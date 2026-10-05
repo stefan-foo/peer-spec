@@ -230,7 +230,7 @@ private final class MessageTypographyProbe: NSObject, WKNavigationDelegate {
                     return
                 }
                 let linksValid = try await webView.callAsyncJavaScript("""
-                    await window.peerSpecRender('<p><a href="peerspec-document:///citation/%2Ftmp%2Fspace%20name.md#L723">space name.md:723</a><a href="https://example.com">external</a></p>', 'citations', {});
+                    await window.peerSpecRender('<p><a data-ps-citation="/tmp/space name.md" data-ps-citation-line="723">space name.md:723</a><a href="https://example.com">external</a></p>', 'citations', {});
                     const links = document.querySelectorAll('#document a');
                     if (links.length !== 2 || !links[0].hasAttribute('href') || links[1].hasAttribute('href')) return false;
                     links[0].click();
@@ -1182,19 +1182,25 @@ private final class TextSelectionProbe: NSObject, WKNavigationDelegate, WKScript
     }
 }
 
-/// Injects the packaged WebKit host shim (`hosts/webkit.js`) exactly as the app does, so the renderer's
-/// `window.peerSpecHost.post` reaches the handlers a probe registers.
+/// Injects the packaged renderer protocol (`protocol.json`) and WebKit host shim (`hosts/webkit.js`) exactly
+/// as the app does, so the renderer's `window.peerSpecHost.post` reaches the handlers a probe registers.
 @MainActor
 private func installRendererHost(on configuration: WKWebViewConfiguration, rendererURL: URL) {
-    let shim = rendererURL.deletingLastPathComponent()
+    let directory = rendererURL.deletingLastPathComponent()
+    let shim = directory
         .appendingPathComponent("hosts", isDirectory: true)
         .appendingPathComponent("webkit.js", isDirectory: false)
+    let protocolFile = directory.appendingPathComponent("protocol.json", isDirectory: false)
     do {
+        let protocolJSON = try String(contentsOf: protocolFile, encoding: .utf8)
+        let definition = "Object.defineProperty(window, \"peerSpecProtocol\", { value: Object.freeze(\(protocolJSON)) });"
         let source = try String(contentsOf: shim, encoding: .utf8)
-        configuration.userContentController.addUserScript(
-            WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
-        )
+        for script in [definition, source] {
+            configuration.userContentController.addUserScript(
+                WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+            )
+        }
     } catch {
-        fatalError("renderer host shim is unavailable at \(shim.path): \(error.localizedDescription)")
+        fatalError("renderer protocol or host shim is unavailable in \(directory.path): \(error.localizedDescription)")
     }
 }
