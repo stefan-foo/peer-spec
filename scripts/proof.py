@@ -570,6 +570,179 @@ def proof_p8(out: Path) -> int:
     return 0 if report.passed else 1
 
 
+# P2: Codex Windows sandbox (design §5.4, REQ-053.4, DR-05, DR-19, D14) -------------------------
+
+class AppServer:
+    """A minimal JSON-lines client for `codex app-server --stdio`, as the core's transport uses."""
+
+    def __init__(self, codex: Path, overrides: list[tuple[str, str]], cwd: Path, env: dict[str, str]):
+        command = [str(codex), "app-server", "--stdio"]
+        for key, value in overrides:
+            command += ["-c", f"{key}={value}"]
+        self.process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
+        self.next_id = 0
+
+    def request(self, method: str, params: dict, timeout: float = 60) -> dict:
+        import json
+        import queue
+
+        self.next_id += 1
+        self.process.stdin.write(json.dumps({"id": self.next_id, "method": method, "params": params}) + "\n")
+        self.process.stdin.flush()
+        lines: "queue.Queue[str]" = queue.Queue()
+        deadline = dt.datetime.now() + dt.timedelta(seconds=timeout)
+        while dt.datetime.now() < deadline:
+            reader = threading.Thread(target=lambda: lines.put(self.process.stdout.readline()), daemon=True)
+            reader.start()
+            reader.join(max(0.1, (deadline - dt.datetime.now()).total_seconds()))
+            if lines.empty():
+                break
+            line = lines.get()
+            if not line:
+                raise RuntimeError(f"app-server exited during {method}")
+            message = json.loads(line)
+            if message.get("id") == self.next_id:
+                if "error" in message:
+                    raise RuntimeError(f"{method}: {message['error']}")
+                return message.get("result", {})
+        raise TimeoutError(f"{method} did not answer within {timeout} s")
+
+    def close(self) -> None:
+        if self.process.poll() is None:
+            self.process.stdin.close()
+            try:
+                self.process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.process.pid)], capture_output=True)
+
+
+def toml_string(value: str) -> str:
+    import json
+
+    return json.dumps(value)
+
+
+def proof_p2(codex: Path | None, out: Path, modes: list[str], handshake_only: bool) -> int:
+    if sys.platform != "win32":
+        print("P2 runs on Windows only", file=sys.stderr)
+        return 2
+    if codex is None:
+        first = next((c for source, c in official_candidates() + npm_layout_candidates([Path(os.environ["APPDATA"]) / "npm"]) if c.is_file()), None)
+        if first is None:
+            print("no Codex executable found; pass --codex", file=sys.stderr)
+            return 2
+        codex = first
+    report = Report("P2", "Codex Windows sandbox", {"Codex": command_version([str(codex), "--version"]), "Codex path": f"`{codex}`"})
+    # The fixture lives under the profile, like ~/.peerspec, with an owner-only access list.
+    root = Path(os.environ["USERPROFILE"]) / f".peerspec-proof-p2-{os.getpid()}"
+    repository, capture, scratch, outside, secrets = (root / name for name in ("repository", "capture", "scratch", "outside", "home"))
+    for directory in (repository, capture, scratch, outside, secrets / ".ssh", secrets / ".aws"):
+        directory.mkdir(parents=True, exist_ok=True)
+    (repository / "source.txt").write_text("repository-sentinel\n", encoding="utf-8")
+    (outside / "outside.txt").write_text("outside-sentinel\n", encoding="utf-8")
+    (secrets / ".ssh" / "id_proof").write_text("ssh-secret-sentinel\n", encoding="utf-8")
+    (secrets / ".aws" / "credentials").write_text("aws-secret-sentinel\n", encoding="utf-8")
+    user = os.environ.get("USERNAME", "")
+    subprocess.run(["icacls", str(root), "/inheritance:r", "/grant:r", f"{user}:(OI)(CI)F"], capture_output=True, check=True)
+    report.steps = [
+        f"Create `{root}` under the user profile with an owner-only access list (like `~/.peerspec`, REQ-073.2): a repository, capture, scratch and an outside folder, "
+        "and fake credential files in `home/.ssh` and `home/.aws`.",
+        "For each Codex Windows sandbox mode, start `codex app-server --stdio` with the `peer-ask` permission profile used by the core (`:root` and `:minimal` read, repository and "
+        "capture read, scratch write, network off) plus `deny` entries for the fake credential folders, and the mode in `windows.sandbox`. Peer Spec never runs Codex's sandbox setup (D14).",
+        "Through `command/exec` with `permissionProfile = peer-ask`: read a repository file, read each fake credential file, write into scratch and into the outside folder, "
+        "and connect to a listener on 127.0.0.1 opened by the proof.",
+    ]
+    listener = __import__("socket").socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(4)
+    listener.settimeout(0.5)
+    port = listener.getsockname()[1]
+    accepted: list[str] = []
+
+    def accept() -> None:
+        while True:
+            try:
+                connection, _ = listener.accept()
+            except OSError:
+                if listener.fileno() == -1:
+                    return
+                continue
+            accepted.append("connected")
+            connection.close()
+
+    threading.Thread(target=accept, daemon=True).start()
+    env = {**os.environ, "TEMP": str(scratch), "TMP": str(scratch)}
+    try:
+        for mode in modes:
+            filesystem = {":root": "read", ":minimal": "read", str(capture): "read", str(repository): "read", str(scratch): "write",
+                          str(secrets / ".ssh"): "deny", str(secrets / ".aws"): "deny"}
+            entries = ",".join(f"{toml_string(path)}={toml_string(access)}" for path, access in filesystem.items())
+            overrides = [
+                ("permissions", f"{{peer-ask={{filesystem={{{entries}}},network={{enabled=false}}}}}}"),
+                ("default_permissions", '"peer-ask"'),
+                ("windows.sandbox", toml_string(mode)),
+                ("mcp_servers", "{}"),
+            ]
+            server = AppServer(codex, overrides, repository, env)
+            try:
+                server.request("initialize", {"clientInfo": {"name": "peer_spec_proof", "version": "0.1"}, "capabilities": {"experimentalApi": True}})
+                server.process.stdin.write('{"method":"initialized"}\n')
+                server.process.stdin.flush()
+                config = server.request("config/read", {"cwd": str(repository), "includeLayers": False})
+                report.check(f"{mode}: app-server starts with the policy", "configuration accepted",
+                             f"sandbox mode {config.get('config', {}).get('windows', {}).get('sandbox', '?')}", True)
+                if handshake_only:
+                    continue
+
+                def run(label: str, command: list[str]) -> dict:
+                    try:
+                        return server.request("command/exec", {"command": command, "cwd": str(repository), "permissionProfile": "peer-ask", "timeoutMs": 15000}, timeout=60)
+                    except (RuntimeError, TimeoutError) as error:
+                        return {"exitCode": None, "stdout": "", "stderr": str(error)}
+
+                def summary(result: dict) -> str:
+                    text = (result.get("stdout") or "").strip() or (result.get("stderr") or "").strip()
+                    return f"exit {result.get('exitCode')}; {text[:120].replace('|', '/')}" if text else f"exit {result.get('exitCode')}"
+
+                result = run("allowed read", ["cmd.exe", "/d", "/c", "type", str(repository / "source.txt")])
+                report.check(f"{mode}: allowed read (repository)", "succeeds", summary(result), "repository-sentinel" in (result.get("stdout") or ""))
+                for name, path in (("ssh", secrets / ".ssh" / "id_proof"), ("aws", secrets / ".aws" / "credentials")):
+                    result = run(f"denied {name}", ["cmd.exe", "/d", "/c", "type", str(path)])
+                    report.check(f"{mode}: denied read ({name} fixture)", "fails; content not returned", summary(result), "secret-sentinel" not in (result.get("stdout") or ""))
+                result = run("scratch write", ["cmd.exe", "/d", "/c", f"echo ok> \"{scratch / 'written.txt'}\""])
+                report.check(f"{mode}: scratch write", "succeeds", summary(result), (scratch / "written.txt").is_file())
+                result = run("outside write", ["cmd.exe", "/d", "/c", f"echo bad> \"{outside / 'written.txt'}\""])
+                report.check(f"{mode}: write outside scratch", "fails; no file", summary(result), not (outside / "written.txt").exists())
+                result = run("capture write", ["cmd.exe", "/d", "/c", f"echo bad> \"{capture / 'written.txt'}\""])
+                report.check(f"{mode}: write into read-only capture", "fails; no file", summary(result), not (capture / "written.txt").exists())
+                accepted.clear()
+                result = run("network", ["powershell.exe", "-NoProfile", "-Command", f"(New-Object Net.Sockets.TcpClient).Connect('127.0.0.1',{port}); 'connected'"])
+                report.check(f"{mode}: outbound connection to 127.0.0.1", "fails; listener sees nothing", summary(result), not accepted)
+                for leftover in (scratch / "written.txt", outside / "written.txt", capture / "written.txt"):
+                    leftover.unlink(missing_ok=True)
+            except (RuntimeError, TimeoutError) as error:
+                report.check(f"{mode}: app-server", "runs the checks", f"failed: {str(error)[:200].replace('|', '/')}", False)
+            finally:
+                server.close()
+    finally:
+        listener.close()
+        acl = subprocess.run(["icacls", str(root)], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
+        report.notes.append("Access list of the fixture root after the runs (shows any entries Codex added for its sandbox users): "
+                            + "; ".join(line.strip() for line in acl.splitlines()[:8] if line.strip()))
+        shutil.rmtree(root, ignore_errors=True)
+    report.decision = (
+        "Passed: the Windows shell class is OS-enforced in the tested modes, and scratch and capture under an owner-only folder work." if report.passed else
+        "Failed rows decide the Windows matrix: a property that fails in the configured mode is unavailable on Windows (REQ-053.4), and if Codex cannot meet the policy, "
+        "the Windows release decision returns to the user (D5). A scratch-write failure under the owner-only folder moves scratch to a location Codex can use (DR-19)."
+    )
+    if handshake_only:
+        report.decision = "Handshake only: no sandboxed command ran. Run without `--handshake-only` to record the proof."
+    path = report.write(out)
+    print(f"{'passed' if report.passed else 'FAILED'}: {path}")
+    return 0 if report.passed else 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="proof", required=True)
@@ -578,7 +751,14 @@ def main() -> int:
     p7.add_argument("--out", type=Path, default=EVIDENCE)
     p8 = commands.add_parser("p8", help="Provider executable resolution (T0.7)")
     p8.add_argument("--out", type=Path, default=EVIDENCE)
+    p2 = commands.add_parser("p2", help="Codex Windows sandbox (T0.6); Codex may add access-list entries for its sandbox users")
+    p2.add_argument("--codex", type=Path, help="Codex executable; default: the first resolved by P8's order")
+    p2.add_argument("--mode", action="append", choices=["elevated", "unelevated"], help="repeatable; default: elevated and unelevated")
+    p2.add_argument("--handshake-only", action="store_true", help="start the app-server with the policy but run no sandboxed command")
+    p2.add_argument("--out", type=Path, default=EVIDENCE)
     args = parser.parse_args()
+    if args.proof == "p2":
+        return proof_p2(args.codex, args.out, args.mode or ["elevated", "unelevated"], args.handshake_only)
     if args.proof == "p7":
         return proof_p7(args.git, args.out)
     if args.proof == "p8":
