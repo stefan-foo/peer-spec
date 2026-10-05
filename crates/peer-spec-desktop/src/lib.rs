@@ -8,7 +8,8 @@
 //! desktop -> core, never the reverse.
 //!
 //! Security boundaries live in configuration: `capabilities/main.json` grants application commands
-//! to the main and discussion windows only, and `tauri.conf.json` restricts application windows to
+//! to the main and discussion windows only, `capabilities/window-chrome-*.json` grant the main
+//! window the few window commands of its drawn title bar, and `tauri.conf.json` restricts application windows to
 //! packaged assets. Builds with the `tauri/custom-protocol` feature load the packaged interface;
 //! without it (Tauri's development mode, whatever the Cargo profile) the window loads the
 //! development server named by `devUrl`, and `build.rs` refuses such a release build.
