@@ -61,7 +61,7 @@
   - `OperationId` deserializes under its constructor's rules. `DiscussionCursor` deserializes any string and stays opaque.
   - `SubmitRequest`, `AgentChoice` and `AgentIntegrations` refuse unknown fields and require every `Option` field, with `null` meaning none. This uses `required_option`, which moved from `agent/output.rs` to the new `wire` module. The module also documents the format and the 2^53 bound.
   - Tests are in `wire/tests.rs` and pin each JSON shape: round trips, absent vs null, unknown camelCase keys, and refused operation IDs.
-  - Follow-up (outside C4, which leaves the FFI unchanged): the FFI repeats `skill_mentions::locate` (`peer-spec-ffi/src/domain_rules.rs`) and the `WorkbenchFailure` mapping (`peer-spec-ffi/src/lib.rs`). It should call the core's versions in T1.x, so the two cannot drift.
+  - The FFI repeats `skill_mentions::locate` and the `WorkbenchFailure` mapping. This is accepted: the user prefers self-contained adapters over shared code (2026-10-05). The pinned wire tests and the FFI's own tests guard each copy.
   - Verification: `cargo check --workspace --locked --target aarch64-apple-darwin --all-targets` passed with the stub SQLite env, and `cargo fmt --check` passed. Clippy finds no new lint. The tests did not run (they need a Mac session or T1.28): `./scripts/test-core.sh -p peer-spec-core wire::`.
 - [ ] Verified on macOS
 - Objective: close the gaps in SPEC-007 §3.5's "DTOs defined once in Rust with serde". Add Serialize to `ChangeNotice`, `ChangeKind`, `OperationOutcome`, `ShutdownPreparation` and its five `Shutdown*` types, `RecoveryBlocker*`, `SkillMention`, `ReferenceTarget` and an error DTO carrying `code` and `message`. Add Deserialize to `SubmitRequest`, `OperationId` and the discussion filter, sort, cursor and scope types. Absent and null stay distinct. The FFI is unchanged.
@@ -221,7 +221,15 @@
 
 ### T1.3 Reviewed SQLite on every target
 
-- [ ] Implemented
+- [x] Implemented
+- Status 2026-10-05: `tools/sqlite-build` (`b413f75`).
+  - It is its own std-only workspace rather than `cargo xtask`, so it doesn't touch the root lock.
+  - It checks the SHA-256 and SHA3-256 hashes, version and source ID against `vendor/sqlite/SOURCE-MANIFEST.txt`. It compiles with the definitions in `reviewed-options.txt` (checked against `scripts/compile-sqlite.sh` until a Mac session switches that script to read the file) and refuses an archive that exports the extension-loading symbols.
+  - It prints the five variables in shell, PowerShell or `GITHUB_ENV` format, and writes `lib/pkgconfig/sqlite3.pc`.
+  - Windows run: the MSVC build passed; tampered sources were refused. A throwaway release program linked the archive, matched `PEERSPEC_SQLITE_SOURCE_ID` and passed the four `sqlite_build.rs` checks. Tool tests: fmt, clippy and 8 tests passed.
+  - CI runs the tool's tests in the gate job and builds SQLite before the core tests.
+  - Not run: Linux (gcc) and macOS (clang) builds; the core-level release store-open and refusal tests, which need the core to build on Windows and Linux.
+  - Risks: MSVC archives are not byte-reproducible (timestamps), so only the same build's manifest is checked. The macOS script writes `sqlite3.pc` only in `lib/`, so a Homebrew pkg-config could find a system SQLite; check this in the Mac session.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
