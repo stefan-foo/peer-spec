@@ -96,3 +96,35 @@ pub(crate) fn reap_child_group(pid: u32) {
 pub(crate) fn alternate_spelling(path: &Path) -> std::path::PathBuf {
     path.to_path_buf()
 }
+
+/// A file that cannot be opened while this value lives: its mode is `0o000` (the tests do not run
+/// as root). Dropping restores the mode so the fixture can be removed.
+pub(crate) struct UnreadableEntry(std::path::PathBuf);
+
+impl Drop for UnreadableEntry {
+    fn drop(&mut self) {
+        std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+}
+
+/// Makes the existing file `path` unreadable until the returned value is dropped.
+pub(crate) fn make_unreadable(path: &Path) -> UnreadableEntry {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    UnreadableEntry(path.to_path_buf())
+}
+
+/// Creates a file named `a\b.md` (a backslash is a legal name character here) in `dir` and
+/// returns its name.
+pub(crate) fn create_file_with_backslash(dir: &Path, contents: &str) -> String {
+    let name = "a\\b.md".to_owned();
+    std::fs::write(dir.join(&name), contents).unwrap();
+    name
+}
+
+/// Creates a file named `caf<0xE9>.md` (Latin-1, not UTF-8) in `dir`. Returns `false` when the
+/// filesystem refuses the name, as APFS does.
+pub(crate) fn create_non_unicode_file(dir: &Path, contents: &str) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::OsStr::from_bytes(b"caf\xe9.md");
+    std::fs::write(dir.join(name), contents).is_ok()
+}
