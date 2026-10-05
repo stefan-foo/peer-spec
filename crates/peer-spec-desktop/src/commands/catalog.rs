@@ -23,3 +23,21 @@ pub async fn catalog_view(
     })
     .await
 }
+
+/// The complete manual order to save after dragging `project_id` to the insertion gap
+/// `destination` (0 to the number of opened projects, counted in the displayed order). The core
+/// keeps the saved places of closed projects; the interface saves the result in the presentation
+/// preferences.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn moved_manual_order(
+    launched: State<'_, LaunchedWorkbench>,
+    sort: CatalogSort,
+    project_id: String,
+    destination: usize,
+) -> Result<Vec<String>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.moved_manual_order(&sort, &project_id, destination)
+    })
+    .await
+}

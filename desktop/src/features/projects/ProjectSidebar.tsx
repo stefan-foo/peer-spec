@@ -20,8 +20,13 @@ import { useRepositories } from "../repositories/useRepositories";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { CatalogTree } from "./CatalogTree";
 import { catalogSortFrom, projectSortOptions, specificationSortOptions } from "./catalogSort";
+import { locateSpecification } from "./locateSpecification";
+import { NewSpecificationDialog } from "./NewSpecificationDialog";
+import { stepGap } from "./projectReorder";
 import { RenameDialog } from "./RenameDialog";
 import { SpecificationArchiveDialog } from "./SpecificationArchiveDialog";
+import { SpecificationLocationsDialog } from "./SpecificationLocationsDialog";
+import { VisibleSpecificationsDialog } from "./VisibleSpecificationsDialog";
 import {
   type CatalogSelection,
   type DocumentListing,
@@ -63,6 +68,9 @@ type OpenDialog =
   | { kind: "rename_project"; project: ProjectRow }
   | { kind: "rename_specification"; specification: SpecificationRow }
   | { kind: "archive" }
+  | { kind: "locations"; project: ProjectRow }
+  | { kind: "new_specification"; projectId: string }
+  | { kind: "visibility"; project: ProjectRow }
   | { kind: "repository"; projectId: string }
   | null;
 
@@ -260,6 +268,73 @@ export function ProjectSidebar({
     }
   };
 
+  // Projects reorder only in the manual order and not while a search filters the list, as in the
+  // native sidebar; the core computes every new order (`moved_manual_order`).
+  const canReorder = sort?.projects === "Manual" && !searching && presentation !== null;
+  const [moving, setMoving] = useState(false);
+
+  const moveProject = useCallback(
+    async (project: ProjectRow, gap: number) => {
+      setMoving(true);
+      try {
+        await catalog.moveProject(project.id, gap);
+      } catch (error: unknown) {
+        setFailure(`${project.label} could not be moved: ${describeFailure(error)}`);
+      } finally {
+        setMoving(false);
+      }
+    },
+    [catalog],
+  );
+
+  /** Move up and Move down for `project`: the keyboard alternative to dragging its row. */
+  const moveActions = (project: ProjectRow): MenuAction[] => {
+    const projects = presentation?.projects ?? [];
+    const index = projects.findIndex((candidate) => candidate.id === project.id);
+    if (!canReorder || index < 0) {
+      return [];
+    }
+    return (["up", "down"] as const).map((direction, order) => {
+      const gap = stepGap(index, projects.length, direction);
+      return {
+        label: direction === "up" ? "Move up" : "Move down",
+        separated: order === 0,
+        disabled: moving || gap === undefined,
+        onSelect: () => {
+          if (gap !== undefined) {
+            void moveProject(project, gap);
+          }
+        },
+      };
+    });
+  };
+
+  /** Creating specifications and choosing where they are found and shown. */
+  const specificationSetupActions = (project: ProjectRow, busy: boolean): MenuAction[] => [
+    {
+      label: "Add specification…",
+      separated: true,
+      disabled: busy || project.roots.length === 0,
+      onSelect: () => {
+        setDialog({ kind: "new_specification", projectId: project.id });
+      },
+    },
+    {
+      label: project.roots.length === 0 ? "Configure specification locations…" : "Specification locations…",
+      disabled: busy,
+      onSelect: () => {
+        setDialog({ kind: "locations", project });
+      },
+    },
+    {
+      label: "Visible specifications…",
+      disabled: busy,
+      onSelect: () => {
+        setDialog({ kind: "visibility", project });
+      },
+    },
+  ];
+
   const projectActions = (project: ProjectRow): MenuAction[] => {
     const busy = busyProjects.has(project.id);
     return [
@@ -271,6 +346,7 @@ export function ProjectSidebar({
         },
       },
       { label: "Close project", disabled: busy, onSelect: () => void close(project) },
+      ...specificationSetupActions(project, busy),
       {
         label: "Refresh",
         disabled: busy,
@@ -278,7 +354,20 @@ export function ProjectSidebar({
         shortcut: selectedProject?.id === project.id ? refreshShortcut : undefined,
         onSelect: () => void refresh(project),
       },
+      ...moveActions(project),
     ];
+  };
+
+  const locate = async (specification: SpecificationRow) => {
+    try {
+      const repaired = await locateSpecification(specification);
+      if (repaired !== null) {
+        cache.refresh(entityKeys.catalog);
+        onSelectionChange({ kind: "specification", id: repaired.id });
+      }
+    } catch (error: unknown) {
+      setFailure(`${specification.title} could not be located: ${describeFailure(error)}`);
+    }
   };
 
   const specificationActions = (specification: SpecificationRow): MenuAction[] => [
@@ -288,6 +377,7 @@ export function ProjectSidebar({
         setDialog({ kind: "rename_specification", specification });
       },
     },
+    ...(specification.available ? [] : [{ label: "Locate…", onSelect: () => void locate(specification) }]),
   ];
 
   const saveOrder = (save: () => Promise<void>) => {
@@ -313,6 +403,7 @@ export function ProjectSidebar({
             disabled: busyProjects.has(selectedProject.id),
             onSelect: () => void close(selectedProject),
           },
+          ...specificationSetupActions(selectedProject, busyProjects.has(selectedProject.id)),
           {
             label: "Refresh project",
             separated: true,
@@ -320,6 +411,7 @@ export function ProjectSidebar({
             disabled: busyProjects.has(selectedProject.id),
             onSelect: () => void refresh(selectedProject),
           },
+          ...moveActions(selectedProject),
         ];
 
   const projectsMenu: MenuAction[] = [
@@ -485,6 +577,16 @@ export function ProjectSidebar({
         projectActions={projectActions}
         specificationActions={specificationActions}
         busyProjects={busyProjects}
+        {...(canReorder && !moving
+          ? {
+              onMoveProject: (projectId: string, gap: number) => {
+                const project = presentation.projects.find((candidate) => candidate.id === projectId);
+                if (project !== undefined) {
+                  void moveProject(project, gap);
+                }
+              },
+            }
+          : {})}
         projectBadge={(project) => {
           const entry = repositories.entries.get(project.id);
           return entry === undefined ? null : <WorktreeBadge entry={entry} />;
@@ -631,6 +733,49 @@ export function ProjectSidebar({
           initialName={dialog.specification.title}
           rename={(name) => renameSpecification(dialog.specification.id, name)}
           onRenamed={() => {
+            setDialog(null);
+            catalog.reload();
+          }}
+          onClose={() => {
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.kind === "locations" && (
+        <SpecificationLocationsDialog
+          project={dialog.project}
+          onSaved={() => {
+            setDialog(null);
+            catalog.reload();
+          }}
+          onCatalogMayHaveChanged={catalog.reload}
+          onClose={() => {
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.kind === "new_specification" && presentation !== null && (
+        <NewSpecificationDialog
+          projects={presentation.projects.filter((project) => project.roots.length > 0)}
+          initialProjectId={dialog.projectId}
+          onCreated={(specification) => {
+            setDialog(null);
+            if (specification.project_id !== null) {
+              setExpanded((current) => toggled(current, `project:${specification.project_id ?? ""}`, true));
+            }
+            catalog.reload();
+            onSelectionChange({ kind: "specification", id: specification.id });
+          }}
+          onClose={() => {
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.kind === "visibility" && sort !== undefined && (
+        <VisibleSpecificationsDialog
+          project={dialog.project}
+          sort={sort}
+          onSaved={() => {
             setDialog(null);
             catalog.reload();
           }}
