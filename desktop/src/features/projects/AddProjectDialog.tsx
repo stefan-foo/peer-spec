@@ -1,10 +1,18 @@
 import { useId, useState } from "react";
 
-import { Button, InlineNotice } from "../../components";
-import type { AddProjectResult } from "../../generated/bindings";
+import { Button, InfoButton, InlineNotice, SegmentedControl } from "../../components";
+import type { AddProjectResult, ProjectTrust } from "../../generated/bindings";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { addProject, cancelOperation, chooseProjectFolder, newOperationId } from "../../ipc/projects";
 import { ModalDialog } from "./ModalDialog";
+
+const trustSegments = [
+  { value: "Trusted", label: "Trust" },
+  { value: "Untrusted", label: "Don't trust" },
+] as const satisfies ReadonlyArray<{ value: ProjectTrust; label: string }>;
+
+const trustDetails =
+  "An untrusted project can be read and its Git status inspected, but agents and network Git (fetch, switch, new worktrees) are refused. You can trust it later from the project's menu.";
 
 interface AddProjectDialogProps {
   onAdded: (result: AddProjectResult) => void;
@@ -16,17 +24,19 @@ interface AddProjectDialogProps {
 /**
  * Add project (the native Add Project sheet): the name to show and a folder chosen in the native
  * dialog, or typed as an absolute path. Choosing a folder fills a blank name with the folder's
- * name. While the core scans the folder, Cancel stops the scan and keeps the form and its input.
+ * name. The trust question (D39) has no default: Add stays disabled until it is answered. While
+ * the core scans the folder, Cancel stops the scan and keeps the form and its input.
  */
 export function AddProjectDialog({ onAdded, onCatalogMayHaveChanged, onClose }: AddProjectDialogProps) {
   const [path, setPath] = useState("");
   const [label, setLabel] = useState("");
+  const [trust, setTrust] = useState<ProjectTrust | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [operationId, setOperationId] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
   const folderId = useId();
   const adding = operationId !== null;
-  const canAdd = !adding && path.trim() !== "" && label.trim() !== "";
+  const canAdd = !adding && path.trim() !== "" && label.trim() !== "" && trust !== null;
 
   const choose = async () => {
     setChoosing(true);
@@ -53,7 +63,7 @@ export function AddProjectDialog({ onAdded, onCatalogMayHaveChanged, onClose }: 
     setOperationId(id);
     setFailure(null);
     try {
-      onAdded(await addProject(id, path, label));
+      onAdded(await addProject(id, path, label, trust));
     } catch (error: unknown) {
       onCatalogMayHaveChanged();
       if (failureCode(error) !== "cancelled") {
@@ -119,6 +129,19 @@ export function AddProjectDialog({ onAdded, onCatalogMayHaveChanged, onClose }: 
               Choose…
             </Button>
           </span>
+        </div>
+        <div className="dialog-field">
+          <span className="dialog-field-row">
+            <span>Do you trust the files in this folder?</span>
+            <InfoButton title="About project trust" details={trustDetails} />
+          </span>
+          <SegmentedControl<ProjectTrust>
+            label="Do you trust the files in this folder?"
+            segments={trustSegments}
+            value={trust}
+            disabled={adding}
+            onChange={setTrust}
+          />
         </div>
         {failure !== null && <InlineNotice>{failure}</InlineNotice>}
         <div className="dialog-actions">

@@ -89,6 +89,7 @@ pub fn run() {
             commands::projects::add_project,
             commands::projects::refresh_project,
             commands::projects::rename_project,
+            commands::projects::set_project_trust,
             commands::projects::remove_project,
             commands::projects::rename_specification,
             commands::folders::choose_project_folder,

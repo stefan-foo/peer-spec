@@ -10,6 +10,10 @@ V1's sidebar automatically discovers specs under **`.specs` and `specs`** in eac
 
 Project rows provide Rename and Close Project. Closing preserves source and local history; Add Project reopens the same verified folder. Active Codex turns block project closure until explicitly stopped or completed. Source identities use persistent volume/file IDs so a remount does not create a false replacement. While Add Project or Specification locations scans a folder, **Cancel** stops the scan and keeps the form and your input.
 
+## Project trust
+
+Adding a project asks **Do you trust the files in this folder?** with no default. An untrusted project can be read, rendered and its Git status inspected, but agent runs, prompt refinement, editing jobs and fetch, branch switch and worktree creation are refused with a message naming the project's trust; no provider or Git process starts. The project menu offers **Trust project** and **Stop trusting project**; stopping trust refuses new work and does not stop work already running. Projects present before schema 12 are trusted. The desktop app shows an "Untrusted" caption on the project row; the native app asks in a later update and adds projects as trusted until then. Focused check: `./scripts/test-core.sh -p peer-spec-core --test project_trust`.
+
 ## Manual project order
 
 Projects → … → Sort projects → Manual order enables drag-and-drop ordering when catalog search is clear. Drag a project name above or below another project; expanded specification rows also provide a drop position after their project. The native insertion indicator shows the saved position, which survives restart. Run `scripts/test-native-project-ordering.sh` for focused native drop and persistence checks.
@@ -24,4 +28,4 @@ The Projects menu saves **Sort projects** (Last update time, Last activity, Manu
 
 ## Rename specifications
 
-Specification names follow folder renames until you choose **Rename…** from the specification row’s menu. A saved name stays fixed across disk renames and restart; a title supplied during creation is also manual. Local data lives in a baseline store (schema 11). A store from before the baseline is refused unmodified and can be archived with **Start fresh**; see [Settings and storage](settings-and-storage.md#data-directory). Use a separate `--data-directory` to retain state for an older build.
+Specification names follow folder renames until you choose **Rename…** from the specification row’s menu. A saved name stays fixed across disk renames and restart; a title supplied during creation is also manual. Local data lives in a schema 12 store; a schema 11 baseline store is upgraded in place in one transaction, after which older builds refuse it as newer. A store from before the baseline is refused unmodified and can be archived with **Start fresh**; see [Settings and storage](settings-and-storage.md#data-directory). Use a separate `--data-directory` to retain state for an older build.

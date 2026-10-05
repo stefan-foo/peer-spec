@@ -156,8 +156,12 @@ mod tests {
             independent.root,
             crate::platform::canonicalize(&spec).unwrap()
         );
-        app.add_project(base.join("project").to_str().unwrap(), "Project")
-            .unwrap();
+        app.add_project(
+            base.join("project").to_str().unwrap(),
+            "Project",
+            crate::ProjectTrust::Trusted,
+        )
+        .unwrap();
         let registered = RepositoryContext::resolve_registered(
             &app.writer().unwrap().store.connection,
             &id,

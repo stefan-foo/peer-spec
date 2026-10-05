@@ -124,7 +124,10 @@ fn older_unknown_and_newer_contents_are_classified_without_writes() {
 
     let newer = Scratch::new("newer");
     database(&newer.0)
-        .execute_batch("CREATE TABLE future(id TEXT); PRAGMA user_version=12;")
+        .execute_batch(&format!(
+            "CREATE TABLE future(id TEXT); PRAGMA user_version={};",
+            SCHEMA_VERSION + 1
+        ))
         .unwrap();
     assert_eq!(inspect(&newer.0).unwrap(), StoreGeneration::Newer);
 }
@@ -216,4 +219,105 @@ fn writer_transactions_begin_immediately() {
     assert!(other.execute_batch("BEGIN IMMEDIATE; ROLLBACK;").is_err());
     transaction.rollback().unwrap();
     other.execute_batch("BEGIN IMMEDIATE; ROLLBACK;").unwrap();
+}
+
+/// A schema 11 store as the baseline build left it: baseline tables, `objects/LAYOUT`, and a
+/// project, a specification and a bound agent context.
+fn populated_baseline(scratch: &Scratch) {
+    let db = database(&scratch.0);
+    db.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
+    create_baseline(&db).unwrap();
+    db.execute_batch(
+        "INSERT INTO projects(id,identity,path,label,roots,ordinal,catalog_generation)
+             VALUES('p1','identity-p1','/work/one','One','[\"specs\"]',0,4);
+         INSERT INTO specifications(id,identity,project_id,path,title,relative_path,available)
+             VALUES('s1','identity-s1','p1','/work/one/specs/A','A','specs/A',1);
+         INSERT INTO agent_continuity(context_id,provider_thread_id,boundary,sent_messages)
+             VALUES('c1','thread-1','{}','[\"m1\"]');",
+    )
+    .unwrap();
+    drop(db);
+    std::fs::create_dir_all(scratch.0.join("objects")).unwrap();
+    std::fs::write(scratch.0.join("objects/LAYOUT"), b"1").unwrap();
+}
+
+#[test]
+fn a_populated_schema_11_store_upgrades_to_12_preserving_data_with_projects_trusted() {
+    let scratch = Scratch::new("upgrade");
+    populated_baseline(&scratch);
+    assert_eq!(
+        database(&scratch.0)
+            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        BASELINE_VERSION
+    );
+    let store = scratch.open().unwrap();
+    // A schema 11 build refuses this store as newer (`version > SCHEMA_VERSION` in `inspect`).
+    assert_eq!(
+        store
+            .connection
+            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        12
+    );
+    // SCN-260: existing projects are trusted and keep their records.
+    let catalog = store.catalog().unwrap();
+    let project = &catalog.projects[0];
+    assert_eq!(
+        (
+            project.id.as_str(),
+            project.label.as_str(),
+            project.path.as_str()
+        ),
+        ("p1", "One", "/work/one")
+    );
+    assert_eq!(project.catalog_generation, 4);
+    assert_eq!(project.trust, ProjectTrust::Trusted);
+    assert_eq!(project.specifications[0].id, "s1");
+    // SCN-258: an existing context keeps its binding and records the initial policy version.
+    let context = store
+        .connection
+        .query_row(
+            "SELECT provider_thread_id,sent_messages,policy_version FROM agent_continuity WHERE context_id='c1'",
+            [],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(context, ("thread-1".into(), "[\"m1\"]".into(), 1));
+    drop(store);
+    drop(scratch.open().unwrap());
+}
+
+#[test]
+fn a_failed_upgrade_leaves_the_schema_11_store_unmodified() {
+    let scratch = Scratch::new("upgrade-failure");
+    populated_baseline(&scratch);
+    // A conflicting column makes the step's last statement fail after the trust column was added.
+    database(&scratch.0)
+        .execute_batch("ALTER TABLE agent_continuity ADD COLUMN policy_version INTEGER;")
+        .unwrap();
+    assert!(scratch.open().is_err());
+    let db = database(&scratch.0);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        BASELINE_VERSION
+    );
+    let trust_column: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('projects') WHERE name='trust')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(
+        !trust_column,
+        "the trust column rolled back with the failed step"
+    );
 }

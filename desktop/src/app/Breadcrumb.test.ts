@@ -25,6 +25,7 @@ const project: ProjectRow = {
   specifications: [specification],
   warnings: [],
   catalog_generation: 1,
+  trust: "Trusted",
 };
 
 describe("Breadcrumb", () => {

@@ -13,6 +13,7 @@ import {
   removeProject,
   renameProject,
   renameSpecification,
+  setProjectTrust,
 } from "../../ipc/projects";
 import { RepositoryDialog } from "../repositories/RepositoryDialog";
 import { RepositoryFooter, WorktreeBadge } from "../repositories/RepositoryFooter";
@@ -334,6 +335,23 @@ export function ProjectSidebar({
       },
     },
   ];
+  const changeTrust = async (project: ProjectRow) => {
+    const trust = project.trust === "Trusted" ? "Untrusted" : "Trusted";
+    try {
+      await setProjectTrust(project.id, trust);
+    } catch (error: unknown) {
+      setFailure(`The trust of ${project.label} could not be changed: ${describeFailure(error)}`);
+    } finally {
+      catalog.reload();
+    }
+  };
+
+  /** Trust project / Stop trusting project (D39); the core enforces the answer. */
+  const trustAction = (project: ProjectRow): MenuAction => ({
+    label: project.trust === "Trusted" ? "Stop trusting project" : "Trust project",
+    disabled: busyProjects.has(project.id),
+    onSelect: () => void changeTrust(project),
+  });
 
   const projectActions = (project: ProjectRow): MenuAction[] => {
     const busy = busyProjects.has(project.id);
@@ -347,6 +365,7 @@ export function ProjectSidebar({
       },
       { label: "Close project", disabled: busy, onSelect: () => void close(project) },
       ...specificationSetupActions(project, busy),
+      trustAction(project),
       {
         label: "Refresh",
         disabled: busy,
@@ -404,6 +423,7 @@ export function ProjectSidebar({
             onSelect: () => void close(selectedProject),
           },
           ...specificationSetupActions(selectedProject, busyProjects.has(selectedProject.id)),
+          trustAction(selectedProject),
           {
             label: "Refresh project",
             separated: true,

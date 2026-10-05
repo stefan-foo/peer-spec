@@ -224,6 +224,8 @@ impl Workbench {
         let conversation = crate::conversations::required_conversation(tx, conversation_id)?;
         crate::conversations::deletion::require_live(tx, conversation_id)?;
         let id = &conversation.specification_id;
+        // An untrusted project accepts no editing job (D39); dispatch checks again on admission.
+        crate::projects::require_trusted_specification(tx, id)?;
         let activated_generation = generation(state, id)?;
         let mode: EditingMode = decoded(tx.query_row(
             "SELECT effective_mode FROM editing_specs WHERE specification_id=?1",

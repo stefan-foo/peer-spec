@@ -49,6 +49,7 @@ fn project(id: &str, specifications: Vec<SpecificationRow>) -> ProjectRow {
         specifications,
         warnings: Vec::new(),
         catalog_generation: 1,
+        trust: crate::ProjectTrust::Trusted,
     }
 }
 
