@@ -46,6 +46,8 @@ Ready now:
 - Git progress and cancel: show `OperationProgressed` for fetch and switch (no progress for worktree creation), and make fetch/switch/worktree creation cancellable; they no longer stop after 30 s. Cancelled commands report leftover lock files in the error text (D38: no startup lock scan).
 - Inventory warnings (T1.13): unreadable or badly named files are now warnings; expose them in the sidebar if the FFI carries them by then.
 
+Project trust (D39, REQ-053.10, SCN-259/260; waits for T1.21's schema 12): the add-project sheet asks "Do you trust the files in this folder?"; untrusted projects show a badge and the project menu offers Trust/Stop trusting; the core's typed refusal for agent runs, refinement, editing jobs and fetch/switch/worktree creation in an untrusted project is shown with how to trust it. Existing projects arrive trusted after the upgrade. Ships in the same release as schema 12 (D18), so the macOS app never runs against a store whose trust it ignores.
+
 Waits for core tasks (T1.22–T1.26): integration labels and the newer-policy notice, the enforcement matrix and weakest label in run details and Settings, the new reference-opening results, the `ModelRef` selector. These land together with T1.23/T1.24 (DR-04).
 
 Suites: `build-app.sh`, `test-native-proposals.sh`, `test-native-conversations.sh`, `test-native-external-files.sh`, `test-native-repositories.sh`, `test-native-errors.sh`; record manual policy checks.
