@@ -29,7 +29,7 @@ The React and TypeScript interface of the Tauri desktop app (SPEC-008). The Taur
 From the repository root, in PowerShell 7:
 
 ```powershell
-pwsh scripts/run-desktop.ps1                    # build everything and launch with .build\demo-data
+pwsh scripts/run-desktop.ps1                    # build everything and launch with %LOCALAPPDATA%\peerspec-demo-data
 pwsh scripts/run-desktop.ps1 -DataDirectory C:\path	o\data -SkipFrontend -BuildOnly
 ```
 
