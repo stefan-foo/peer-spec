@@ -15,7 +15,7 @@ enum SkillCompletionScrollingChecks {
 
     private struct Composer: View {
         @ObservedObject var draft: Draft
-        let discover: @MainActor (OperationCancellation) async throws -> SkillCatalog
+        let discover: @MainActor () async throws -> SkillCatalog
 
         var body: some View {
             VStack {
@@ -36,7 +36,7 @@ enum SkillCompletionScrollingChecks {
         }
         let draft = Draft()
         var scans = 0
-        let host = NSHostingView(rootView: Composer(draft: draft, discover: { _ in
+        let host = NSHostingView(rootView: Composer(draft: draft, discover: {
             scans += 1
             return SkillCatalog(skills: skills, diagnostics: [])
         }))

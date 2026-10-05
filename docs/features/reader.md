@@ -21,3 +21,7 @@ A narrow overview unifies the reader's vertical scrollbar and inline chats. Its 
 ## Resize the floating discussion
 
 The floating discussion opened from the inline-chat sidebar can be resized using its left edge, bottom edge or bottom-left corner. Arrow keys work when a grip has focus. The chosen size stays available while switching discussions and documents in that window and fits within the current reader space. Run `scripts/test-native-reader-rail.sh --resize-only` for the focused mounted resize checks.
+
+## Images and changed files
+
+Images in a rendered document load from the saved file on disk, each bound to the revision the document was rendered against. If an image changed on disk after rendering, it shows as unavailable instead of silently differing from the text, and the reader offers the usual reload of the changed document. Checking whether the open document changed on disk compares only the saved file's revision; it does not render the document again. Run `scripts/test-native-reader.sh` for the image URL parsing checks.

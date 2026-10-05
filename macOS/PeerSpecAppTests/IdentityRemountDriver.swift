@@ -68,7 +68,7 @@ struct IdentityRemountDriver {
         )
 
         let workbench = try await Workbench(dataDirectory: dataDirectory, interface: "IdentityRemountDriver")
-        let added = try await workbench.addProject(path: projectPath, label: "Remount Fixture")
+        let added = try await workbench.addProject(operationId: UUID().uuidString, path: projectPath, label: "Remount Fixture")
         guard let project = added.catalog.projects.first(where: { $0.id == added.projectId }),
               project.specifications.count == 1,
               let specification = project.specifications.first else {
@@ -76,6 +76,7 @@ struct IdentityRemountDriver {
         }
 
         let document = try await workbench.readDocument(
+            operationId: UUID().uuidString,
             specificationId: specification.id,
             relativePath: "README.md"
         )
@@ -135,7 +136,7 @@ struct IdentityRemountDriver {
         let baselineData = try Data(contentsOf: baselinePath)
         let baseline = try JSONDecoder().decode(Baseline.self, from: baselineData)
         let workbench = try await Workbench(dataDirectory: dataDirectory, interface: "IdentityRemountDriver")
-        let reopened = try await workbench.addProject(path: projectPath, label: "Should Not Replace Label")
+        let reopened = try await workbench.addProject(operationId: UUID().uuidString, path: projectPath, label: "Should Not Replace Label")
         guard reopened.projectId == baseline.projectID else {
             throw DriverError.failure("addProject returned a new project identity after remount")
         }
@@ -151,6 +152,7 @@ struct IdentityRemountDriver {
         }
 
         let document = try await workbench.readDocument(
+            operationId: UUID().uuidString,
             specificationId: baseline.specificationID,
             relativePath: "README.md"
         )

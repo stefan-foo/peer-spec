@@ -72,7 +72,7 @@ final class ProposalReviewSession: ObservableObject {
     /// Reads a current preview for outstanding suggestions and retained evidence for decided versions.
     func readInlineSuggestion(_ proposal: ProposalSummary) async throws -> ProposalDetail {
         guard proposal.conversationId == conversationID else {
-            throw WorkbenchError.Conflict(message: "The suggestion belongs to a different discussion.")
+            throw WorkbenchError.conflict("The suggestion belongs to a different discussion.")
         }
         return try await workbench.previewProposal(proposalId: proposal.proposalId)
     }

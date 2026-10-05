@@ -20,8 +20,8 @@ import WebKit
         // One workbench may hold a data directory, so seed it in a scope that ends before the model opens it.
         let (added, second) = try await { () async throws -> (AddProjectResult, AddProjectResult) in
             let seeding = try await Workbench(dataDirectory: storage.path, interface: "NavigationControlsChecks setup")
-            return (try await seeding.addProject(path: project.path, label: "Navigation toolbar breadcrumb"),
-                    try await seeding.addProject(path: secondPath.path, label: "Second"))
+            return (try await seeding.addProject(operationId: UUID().uuidString, path: project.path, label: "Navigation toolbar breadcrumb"),
+                    try await seeding.addProject(operationId: UUID().uuidString, path: secondPath.path, label: "Second"))
         }()
         let model = WorkbenchViewModel(arguments: ["navigation-check", "--data-directory", storage.path])
         await model.start()

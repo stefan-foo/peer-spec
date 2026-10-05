@@ -106,6 +106,16 @@ struct WorkbenchAlert: Identifiable {
     let id = UUID()
     let title: String
     let message: String
+    var severity: WorkbenchErrorPresentation.Severity = .error
+}
+
+extension WorkbenchAlert {
+    /// Presents `error` by its stable code; `context` names what the failure applies to, such as a path.
+    init(title: String, error: Error, context: String? = nil) {
+        let presentation = WorkbenchErrorPresentation.present(error)
+        self.init(title: title, message: context.map { "\($0)\n\(presentation.text)" } ?? presentation.text,
+                  severity: presentation.severity)
+    }
 }
 
 /// Reads the explicit isolated data directory that native validation passes with `--data-directory`.
@@ -247,6 +257,10 @@ final class WorkbenchViewModel: ObservableObject {
     private var isStarting = false
     private(set) var isOpeningSpecification = false
     private var savingRootsProjectID: String?
+    /// Registers the running project scan with the core so Cancel can reach it; set only while Add runs.
+    private var addProjectOperationID: String?
+    /// Registers the running root-save scan with the core so Cancel can reach it; set only while Save runs.
+    private var saveRootsOperationID: String?
     private var creatingSpecificationProjectID: String?
     private var catalogLifecycle: UInt64 = 0
     private var searchTask: Task<Void, Never>?
@@ -418,7 +432,7 @@ final class WorkbenchViewModel: ObservableObject {
             }
             conversations?.navigateToEditingOrigin = { [weak self] session in
                 guard let self, let conversations, specification(id: session.saved.specificationId) != nil else {
-                    throw WorkbenchError.Unavailable(message: "Reopen the originating specification's project to view its chat.")
+                    throw WorkbenchError.unavailable("Reopen the originating specification's project to view its chat.")
                 }
                 select(.specification(session.saved.specificationId))
                 await documentListTask?.value
@@ -447,10 +461,10 @@ final class WorkbenchViewModel: ObservableObject {
             await reloadCatalog()
             await refreshRegisteredProjects()
             await refreshStandaloneSpecifications()
-        } catch is CancellationError {
+        } catch let error where Self.isCancellation(error) {
             return
         } catch {
-            if case let WorkbenchError.StoreRefused(refusal, _) = error {
+            if case let WorkbenchError.StoreRefused(refusal, _, _) = error {
                 storeRefusal = refusal
             } else if startingFresh {
                 // The refusal that offered Start fresh stays visible with the failure beside it.
@@ -505,7 +519,7 @@ final class WorkbenchViewModel: ObservableObject {
                 if orderingChanged { scheduleFilter() }
                 NSApp.appearance = selectedAppearance.nsAppearance
             } catch {
-                alert = WorkbenchAlert(title: "Unable to save preferences", message: Self.describe(error))
+                alert = WorkbenchAlert(title: "Unable to save preferences", error: error)
             }
         }
     }
@@ -542,7 +556,7 @@ final class WorkbenchViewModel: ObservableObject {
             let snapshot = try await workbench.listCatalog()
             guard generation == catalogGeneration, !Task.isCancelled else { return }
             acceptCatalog(snapshot)
-        } catch is CancellationError {
+        } catch let error where Self.isCancellation(error) {
             return
         } catch {
             guard generation == catalogGeneration else { return }
@@ -854,9 +868,7 @@ final class WorkbenchViewModel: ObservableObject {
             await reloadCatalog()
             return true
         } catch {
-            alert = WorkbenchAlert(
-                title: "Couldn’t remove project", message: Self.describe(error)
-            )
+            alert = WorkbenchAlert(title: "Couldn’t remove project", error: error)
             await reloadCatalog()
             return false
         }
@@ -880,24 +892,44 @@ final class WorkbenchViewModel: ObservableObject {
         guard let workbench, !isAddingProject, removingProjectIDs.isEmpty else { return }
         isAddingProject = true
         addProjectFailure = nil
+        let draft = addProjectDraft
+        let operationID = UUID().uuidString
+        addProjectOperationID = operationID
+        defer { addProjectOperationID = nil }
         do {
-            let result = try await workbench.addProject(
-                path: addProjectDraft.path,
-                label: addProjectDraft.label
-            )
+            let result = try await workbench.perform(operationID: operationID) { id in
+                try await workbench.addProject(operationId: id, path: draft.path, label: draft.label)
+            }
             invalidateCatalogRequests()
             await reloadCatalog()
             expandedProjectIDs.insert(result.projectId)
             select(.project(result.projectId))
             addProjectDraft = AddProjectDraft()
             isShowingAddProject = false
-        } catch is CancellationError {
+        } catch let error where Self.isCancellation(error) {
+            // A cancelled scan is not a failure: the form and its input stay open, and the catalog is
+            // reread because the core may have registered the project before it stopped.
             isAddingProject = false
+            invalidateCatalogRequests()
+            await reloadCatalog()
             return
         } catch {
             addProjectFailure = Self.describe(error)
         }
         isAddingProject = false
+    }
+
+    /// Cancels the project scan started by Add; the core settles it as cancelled and commits nothing further.
+    func cancelAddProject() {
+        guard let workbench, let addProjectOperationID else { return }
+        requestCancellation(of: addProjectOperationID, workbench: workbench)
+    }
+
+    /// Delivers a user-initiated cancel; the cancelled request settles through its own call.
+    private func requestCancellation(of operationID: String, workbench: Workbench) {
+        workbench.requestCancellation(of: operationID) { [weak self] error in
+            self?.alert = WorkbenchAlert(title: "Couldn’t cancel the operation", error: error)
+        }
     }
 
     func chooseAndOpenSpecification() {
@@ -936,11 +968,10 @@ final class WorkbenchViewModel: ObservableObject {
             invalidateCatalogRequests()
             await reloadCatalog()
             select(.specification(row.id))
-        } catch is CancellationError {
+        } catch let error where Self.isCancellation(error) {
             return
         } catch {
-            alert = WorkbenchAlert(title: "Couldn’t locate specification",
-                message: "\(path)\n\(Self.describe(error))")
+            alert = WorkbenchAlert(title: "Couldn’t locate specification", error: error, context: path)
         }
     }
 
@@ -953,11 +984,10 @@ final class WorkbenchViewModel: ObservableObject {
             invalidateCatalogRequests()
             await reloadCatalog()
             select(.specification(row.id))
-        } catch is CancellationError {
+        } catch let error where Self.isCancellation(error) {
             return
         } catch {
-            alert = WorkbenchAlert(title: "Couldn’t open specification",
-                message: "\(path)\n\(Self.describe(error))")
+            alert = WorkbenchAlert(title: "Couldn’t open specification", error: error, context: path)
         }
     }
 
@@ -981,21 +1011,37 @@ final class WorkbenchViewModel: ObservableObject {
         refreshTasks[draft.projectID]?.cancel()
         refreshTasks[draft.projectID] = nil
         refreshGenerations[draft.projectID] = (refreshGenerations[draft.projectID] ?? 0) &+ 1
+        let operationID = UUID().uuidString
+        saveRootsOperationID = operationID
+        defer { saveRootsOperationID = nil }
         do {
-            _ = try await workbench.setProjectRoots(
-                projectId: draft.projectID,
-                roots: draft.roots
-            )
+            _ = try await workbench.perform(operationID: operationID) { id in
+                try await workbench.setProjectRoots(
+                    operationId: id,
+                    projectId: draft.projectID,
+                    roots: draft.roots
+                )
+            }
             invalidateCatalogRequests()
             await reloadCatalog()
             rootSettingsDraft = nil
-        } catch is CancellationError {
+        } catch let error where Self.isCancellation(error) {
+            // A cancelled save is not a failure: the draft stays open and the catalog is reread to show
+            // whatever the core committed before it stopped.
             isSavingRoots = false
+            invalidateCatalogRequests()
+            await reloadCatalog()
             return
         } catch {
             rootSettingsFailure = Self.describe(error)
         }
         isSavingRoots = false
+    }
+
+    /// Cancels the scan started by Save; the core settles it as cancelled and commits nothing further.
+    func cancelSaveRootSettings() {
+        guard let workbench, let saveRootsOperationID else { return }
+        requestCancellation(of: saveRootsOperationID, workbench: workbench)
     }
 
     func showCreation(for preferredProject: ProjectRow? = nil) {
@@ -1058,7 +1104,7 @@ final class WorkbenchViewModel: ObservableObject {
             await reloadCatalog()
             isShowingCreation = false
             select(.specification(row.id))
-        } catch is CancellationError {
+        } catch let error where Self.isCancellation(error) {
             isCreatingSpecification = false
             return
         } catch {
@@ -1164,7 +1210,7 @@ final class WorkbenchViewModel: ObservableObject {
             try Task.checkCancellation()
             guard selectedSpecification?.id == targetID, referenceNavigationID == requestID else { return }
             guard documents.contains(where: { $0.relativePath == relativePath }) else {
-                throw WorkbenchError.Unavailable(message: "The referenced document is no longer available.")
+                throw WorkbenchError.unavailable("The referenced document is no longer available.")
             }
             selectDocument(path: relativePath)
             if let snapshot = documentSnapshot, snapshot.revision != revision {
@@ -1191,11 +1237,19 @@ final class WorkbenchViewModel: ObservableObject {
         requestedOutline = request
     }
 
-    func loadCapturedAsset(resourceID: String, generation: UInt64) async throws -> AssetData {
+    /// Serves one image of the displayed document to the renderer. The renderer names the revision it was
+    /// rendered against; a different revision on disk fails the request, so the image shows as unavailable
+    /// instead of silently differing from its text, and the existing changed-on-disk reload offer appears.
+    func loadDocumentAsset(_ request: ReaderAssetRequest, generation: UInt64) async throws -> AssetData {
+        guard generation == documentGeneration, let workbench else { throw CancellationError() }
+        let asset = try await workbench.readAsset(
+            specificationId: request.specificationID, relativePath: request.relativePath
+        )
         guard generation == documentGeneration else { throw CancellationError() }
-        guard let workbench else { throw CancellationError() }
-        let asset = try await workbench.readCapturedAsset(resourceId: resourceID)
-        guard generation == documentGeneration else { throw CancellationError() }
+        guard asset.revision == request.revision else {
+            documentChangedOnDisk = true
+            throw ReaderAssetError.revisionChanged(expected: request.revision, actual: asset.revision)
+        }
         return asset
     }
 
@@ -1261,7 +1315,7 @@ final class WorkbenchViewModel: ObservableObject {
                 visibleCatalog = orderedCatalog(filtered).currentSpecifications
                 catalogFailure = nil
                 isLoadingCatalog = false
-            } catch is CancellationError {
+            } catch let error where Self.isCancellation(error) {
                 return
             } catch {
                 guard generation == catalogGeneration else { return }
@@ -1298,11 +1352,13 @@ final class WorkbenchViewModel: ObservableObject {
                 loadDocuments(specificationID: specificationID)
                 return
             }
+            // The saved bytes' revision is read without rendering or loading images; the document is
+            // read again only when the displayed revision differs and the person adopts the change.
             let revision: String
             switch entry.kind {
             case .markdown, .sourceText:
-                revision = try await workbench.readDocument(
-                    specificationId: specificationID, relativePath: path).revision
+                revision = try await workbench.documentRevision(
+                    specificationId: specificationID, relativePath: path)
             case .image:
                 revision = try await workbench.readAsset(
                     specificationId: specificationID, relativePath: path).revision
@@ -1311,14 +1367,14 @@ final class WorkbenchViewModel: ObservableObject {
             }
             guard generation == documentGeneration, !Task.isCancelled else { return }
             documentChangedOnDisk = revision != displayedRevision
-        } catch is CancellationError {
+        } catch let error where Self.isCancellation(error) {
             return
         } catch {
             guard generation == documentGeneration, !Task.isCancelled else { return }
             if case WorkbenchError.NotFound = error {
                 reconcileMissingSource(specificationID: specificationID)
             } else {
-                alert = WorkbenchAlert(title: "Document check failed", message: Self.describe(error))
+                alert = WorkbenchAlert(title: "Document check failed", error: error)
             }
         }
     }
@@ -1371,7 +1427,7 @@ final class WorkbenchViewModel: ObservableObject {
                 } else {
                     selectedDocumentPath = nil
                 }
-            } catch is CancellationError {
+            } catch let error where Self.isCancellation(error) {
                 return
             } catch {
                 guard generation == documentListGeneration else { return }
@@ -1435,10 +1491,14 @@ final class WorkbenchViewModel: ObservableObject {
                     selectedAsset = asset
                     adoptedCurrentDocument = true
                 case .markdown, .sourceText:
-                    let snapshot = try await workbench.readDocument(
-                        specificationId: specificationID,
-                        relativePath: relativePath
-                    )
+                    // Cancelling this task, when a newer load supersedes it, cancels the core operation.
+                    let snapshot = try await workbench.perform { id in
+                        try await workbench.readDocument(
+                            operationId: id,
+                            specificationId: specificationID,
+                            relativePath: relativePath
+                        )
+                    }
                     guard generation == documentLoadGeneration, !Task.isCancelled else { return }
                     if retainsContent { documentGeneration &+= 1 }
                     documentSnapshot = snapshot
@@ -1449,7 +1509,7 @@ final class WorkbenchViewModel: ObservableObject {
                 case .none:
                     documentFailure = "The selected file is no longer in this specification’s document inventory."
                 }
-            } catch is CancellationError {
+            } catch let error where Self.isCancellation(error) {
                 return
             } catch {
                 guard generation == documentLoadGeneration, !Task.isCancelled else { return }
@@ -1493,7 +1553,7 @@ final class WorkbenchViewModel: ObservableObject {
                 guard generation == creationGeneration, creationDraft == draft, !Task.isCancelled else { return }
                 creationPlan = plan
                 creationFailure = nil
-            } catch is CancellationError {
+            } catch let error where Self.isCancellation(error) {
                 return
             } catch {
                 guard generation == creationGeneration, creationDraft == draft else { return }
@@ -1521,7 +1581,10 @@ final class WorkbenchViewModel: ObservableObject {
                 if refreshGenerations[projectID] == generation { refreshTasks[projectID] = nil }
             }
             do {
-                let snapshot = try await workbench.refreshProject(projectId: projectID)
+                // Cancelling this task, when a newer scan supersedes it, cancels the core operation.
+                let snapshot = try await workbench.perform { id in
+                    try await workbench.refreshProject(operationId: id, projectId: projectID)
+                }
                 guard refreshGenerations[projectID] == generation,
                       lifecycle == catalogLifecycle, !Task.isCancelled else { return }
                 acceptCatalog(snapshot)
@@ -1530,12 +1593,12 @@ final class WorkbenchViewModel: ObservableObject {
                     let specificationID = selectedSpecification.id
                     await reconcileOpenDocuments(specificationID: specificationID)
                 }
-            } catch is CancellationError {
+            } catch let error where Self.isCancellation(error) {
                 return
             } catch {
                 guard refreshGenerations[projectID] == generation,
                       lifecycle == catalogLifecycle, !Task.isCancelled else { return }
-                alert = WorkbenchAlert(title: failureTitle, message: Self.describe(error))
+                alert = WorkbenchAlert(title: failureTitle, error: error)
             }
         }
         refreshTasks[projectID] = task
@@ -1554,16 +1617,18 @@ final class WorkbenchViewModel: ObservableObject {
         guard let workbench else { return }
         let lifecycle = catalogLifecycle
         do {
-            let snapshot = try await workbench.refreshStandaloneSpecifications()
+            let snapshot = try await workbench.perform { id in
+                try await workbench.refreshStandaloneSpecifications(operationId: id)
+            }
             guard lifecycle == catalogLifecycle, !Task.isCancelled else { return }
             acceptCatalog(snapshot)
             if let specification = selectedSpecification, specification.projectId == nil {
                 await reconcileOpenDocuments(specificationID: specification.id)
             }
-        } catch is CancellationError {
+        } catch let error where Self.isCancellation(error) {
             return
         } catch {
-            alert = WorkbenchAlert(title: "Specification refresh failed", message: Self.describe(error))
+            alert = WorkbenchAlert(title: "Specification refresh failed", error: error)
         }
     }
 
@@ -1589,5 +1654,10 @@ final class WorkbenchViewModel: ObservableObject {
 
     private static func describe(_ error: Error) -> String {
         WorkbenchErrorPresentation.describe(error)
+    }
+
+    /// A cancelled operation, from the core or from task cancellation, is never shown as a failure here.
+    private static func isCancellation(_ error: Error) -> Bool {
+        WorkbenchErrorPresentation.isCancellation(error)
     }
 }

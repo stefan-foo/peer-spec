@@ -116,7 +116,7 @@ extension WorkbenchViewModel {
                                              geometry: geometry, generation: generation)
             } catch {
                 guard generation == documentGeneration, !Task.isCancelled else { return }
-                alert = WorkbenchAlert(title: "Selection unavailable", message: WorkbenchErrorPresentation.describe(error))
+                alert = WorkbenchAlert(title: "Selection unavailable", error: error)
             }
         }
     }

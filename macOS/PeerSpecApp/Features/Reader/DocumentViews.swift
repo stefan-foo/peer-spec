@@ -289,11 +289,8 @@ struct ReaderDetail: View {
                             set: { model.setReadingPosition($0, for: key, mode: .read) }
                         ),
                         zoom: Binding(get: { model.readerZoom }, set: { model.setReaderZoom($0) }),
-                        assetLoader: { resourceID, generation in
-                            try await model.loadCapturedAsset(
-                                resourceID: resourceID,
-                                generation: generation
-                            )
+                        assetLoader: { request, generation in
+                            try await model.loadDocumentAsset(request, generation: generation)
                         },
                         documentLink: { relativePath, fragment, generation in
                             model.openDocumentLink(

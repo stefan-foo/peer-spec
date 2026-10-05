@@ -76,7 +76,7 @@ final class PeerSpecLifecycle: NSObject, NSApplicationDelegate {
             } catch {
                 isTerminating = false
                 isRestarting = false
-                model?.alert = WorkbenchAlert(title: "Unable to check active sessions", message: WorkbenchErrorPresentation.describe(error))
+                model?.alert = WorkbenchAlert(title: "Unable to check active sessions", error: error)
                 return
             }
             do {
@@ -100,7 +100,7 @@ final class PeerSpecLifecycle: NSObject, NSApplicationDelegate {
                 conversations.cancelClose()
                 isTerminating = false
                 isRestarting = false
-                model?.alert = WorkbenchAlert(title: "Codex has not stopped", message: WorkbenchErrorPresentation.describe(error))
+                model?.alert = WorkbenchAlert(title: "Codex has not stopped", error: error)
                 return
             }
             var shouldQuit = saved
@@ -120,7 +120,7 @@ final class PeerSpecLifecycle: NSObject, NSApplicationDelegate {
                     try scheduleRelaunch(Bundle.main.bundleURL, directory)
                 } catch {
                     shouldQuit = false
-                    model?.alert = WorkbenchAlert(title: "Unable to restart Peer Spec", message: WorkbenchErrorPresentation.describe(error))
+                    model?.alert = WorkbenchAlert(title: "Unable to restart Peer Spec", error: error)
                 }
             }
             if !shouldQuit { conversations.cancelClose() }

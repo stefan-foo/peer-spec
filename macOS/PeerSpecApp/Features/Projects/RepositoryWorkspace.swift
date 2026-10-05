@@ -40,6 +40,8 @@ final class RepositoryWorkspace: ObservableObject {
     @Published private(set) var loadingIDs: Set<String> = []
     @Published private(set) var selections: [String: Set<String>] = [:]
     @Published private(set) var isWorking = false
+    /// The core operation behind `isWorking`, so Cancel can reach it; nil while no command runs.
+    @Published private(set) var runningOperationID: String?
     @Published var checkoutDraft: WorktreeCheckoutDraft?
     @Published var deletionDraft: WorktreeDeletionDraft?
     @Published private(set) var branchPreview: RepositoryBranchPreview?
@@ -97,13 +99,35 @@ final class RepositoryWorkspace: ObservableObject {
         }
     }
 
+    /// Runs one Git command under an operation identifier that `cancelRunningOperation` can reach.
+    private func perform<Value>(on workbench: Workbench, _ command: (String) async throws -> Value) async throws -> Value {
+        let operationID = UUID().uuidString
+        runningOperationID = operationID
+        defer { if runningOperationID == operationID { runningOperationID = nil } }
+        return try await workbench.perform(operationID: operationID, command)
+    }
+
+    /// Cancels the running Git command; it settles as cancelled, which is not shown as a failure.
+    func cancelRunningOperation() {
+        guard let operationID = runningOperationID, let workbench = model?.workbench else { return }
+        workbench.requestCancellation(of: operationID) { [weak self] error in
+            self?.model?.alert = WorkbenchAlert(title: "Couldn’t cancel the operation", error: error)
+        }
+    }
+
     func fetchBranches(project: ProjectRow) async {
         guard let workbench = model?.workbench, !isWorking else { return }
         isWorking = true
         failures[project.id] = nil
         defer { isWorking = false }
-        do { snapshots[project.id] = try await workbench.fetchRepositoryBranches(projectId: project.id) }
-        catch { failures[project.id] = WorkbenchErrorPresentation.describe(error) }
+        do {
+            snapshots[project.id] = try await perform(on: workbench) { id in
+                try await workbench.fetchRepositoryBranches(operationId: id, projectId: project.id)
+            }
+        } catch {
+            // A cancelled fetch leaves the displayed branches as they were.
+            if !WorkbenchErrorPresentation.isCancellation(error) { failures[project.id] = WorkbenchErrorPresentation.describe(error) }
+        }
     }
 
     func showBrowser(project: ProjectRow) async {
@@ -159,20 +183,24 @@ final class RepositoryWorkspace: ObservableObject {
             let paths = draft.showAll ? nil : draft.selectedPaths.sorted()
             let opened: AddProjectResult
             if let existing {
-                opened = try await workbench.openRepositoryWorktree(projectId: draft.project.id, path: existing)
+                opened = try await perform(on: workbench) { id in
+                    try await workbench.openRepositoryWorktree(operationId: id, projectId: draft.project.id, path: existing)
+                }
                 try await workbench.saveProjectSpecificationSelection(projectId: opened.projectId, relativePaths: paths)
             } else {
-                opened = try await workbench.createRepositoryWorktree(projectId: draft.project.id,
-                    expectedGeneration: draft.project.catalogGeneration, expectedRevision: draft.snapshot.revision,
-                    reference: draft.reference, expectedBranchHead: preview.head, relativePaths: paths,
-                    destination: nil, newBranch: draft.newBranch.isEmpty ? nil : draft.newBranch,
-                    detached: draft.detached)
+                opened = try await perform(on: workbench) { id in
+                    try await workbench.createRepositoryWorktree(operationId: id, projectId: draft.project.id,
+                        expectedGeneration: draft.project.catalogGeneration, expectedRevision: draft.snapshot.revision,
+                        reference: draft.reference, expectedBranchHead: preview.head, relativePaths: paths,
+                        destination: nil, newBranch: draft.newBranch.isEmpty ? nil : draft.newBranch,
+                        detached: draft.detached)
+                }
             }
             try await loadSelections(workbench: workbench)
             await model.reloadCatalog()
             model.expandedProjectIDs.insert(opened.projectId)
             guard let project = model.catalog?.projects.first(where: { $0.id == opened.projectId }) else {
-                throw WorkbenchError.Unavailable(message: "The worktree was opened but is no longer in the catalog. Reopen its folder.")
+                throw WorkbenchError.unavailable("The worktree was opened but is no longer in the catalog. Reopen its folder.")
             }
             let chosen = project.specifications.first { $0.available && (draft.showAll || draft.selectedPaths.contains($0.relativePath)) }
             if let chosen { model.select(.specification(chosen.id)) }
@@ -184,7 +212,8 @@ final class RepositoryWorkspace: ObservableObject {
             checkoutDraft = nil
             browserProjectID = nil
         } catch {
-            checkoutFailure = WorkbenchErrorPresentation.describe(error)
+            // A cancelled checkout is not a failure; the form stays open and the catalog is reread below.
+            if !WorkbenchErrorPresentation.isCancellation(error) { checkoutFailure = WorkbenchErrorPresentation.describe(error) }
             do { try await loadSelections(workbench: workbench) }
             catch { checkoutFailure = (checkoutFailure ?? "") + " Could not reload sidebar selections: " + WorkbenchErrorPresentation.describe(error) }
             await model.reloadCatalog()
@@ -217,10 +246,15 @@ final class RepositoryWorkspace: ObservableObject {
         }
         model.beginRepositoryCheckout(root: snapshot.root)
         do {
-            _ = try await workbench.switchRepositoryBranch(projectId: project.id,
-                expectedGeneration: project.catalogGeneration, expectedRevision: snapshot.revision,
-                reference: reference, newBranch: newBranch)
-        } catch { failures[project.id] = WorkbenchErrorPresentation.describe(error) }
+            _ = try await perform(on: workbench) { id in
+                try await workbench.switchRepositoryBranch(operationId: id, projectId: project.id,
+                    expectedGeneration: project.catalogGeneration, expectedRevision: snapshot.revision,
+                    reference: reference, newBranch: newBranch)
+            }
+        } catch {
+            // A cancelled switch is not a failure; the checkout is reconciled below either way.
+            if !WorkbenchErrorPresentation.isCancellation(error) { failures[project.id] = WorkbenchErrorPresentation.describe(error) }
+        }
         checkoutRoot = nil
         await model.finishRepositoryCheckout(root: snapshot.root)
         isWorking = false
@@ -271,9 +305,11 @@ final class RepositoryWorkspace: ObservableObject {
         }
         model.beginRepositoryCheckout(root: root)
         do {
-            _ = try await workbench.deleteRepositoryWorktree(projectId: draft.project.id,
-                expectedGeneration: draft.project.catalogGeneration, expectedRevision: draft.source.revision,
-                path: root, expectedWorktreeRevision: draft.target.revision)
+            _ = try await perform(on: workbench) { id in
+                try await workbench.deleteRepositoryWorktree(operationId: id, projectId: draft.project.id,
+                    expectedGeneration: draft.project.catalogGeneration, expectedRevision: draft.source.revision,
+                    path: root, expectedWorktreeRevision: draft.target.revision)
+            }
             deleted = true
             if model.selectedSpecification.map({ ids.contains($0.id) }) == true ||
                 affectedProjects.contains(where: { $0.id == model.selectedProject?.id }) {
@@ -285,7 +321,10 @@ final class RepositoryWorkspace: ObservableObject {
                 snapshots[project.id] = nil
                 inspectedIDs.remove(project.id)
             }
-        } catch { failures[draft.project.id] = WorkbenchErrorPresentation.describe(error) }
+        } catch {
+            // A cancelled deletion is not a failure; the worktree state is reconciled below either way.
+            if !WorkbenchErrorPresentation.isCancellation(error) { failures[draft.project.id] = WorkbenchErrorPresentation.describe(error) }
+        }
         checkoutRoot = nil
         await model.finishRepositoryCheckout(root: root)
         isWorking = false
@@ -300,17 +339,21 @@ final class RepositoryWorkspace: ObservableObject {
         failures[project.id] = nil
         defer { isWorking = false }
         do {
-            let opened = try await workbench.openRepositoryWorktree(projectId: project.id, path: path)
+            let opened = try await perform(on: workbench) { id in
+                try await workbench.openRepositoryWorktree(operationId: id, projectId: project.id, path: path)
+            }
             await model.reloadCatalog()
             guard let row = model.catalog?.projects.first(where: { $0.id == opened.projectId }) else {
-                throw WorkbenchError.Unavailable(message: "The opened worktree is no longer in the catalog.")
+                throw WorkbenchError.unavailable("The opened worktree is no longer in the catalog.")
             }
             model.expandedProjectIDs.insert(row.id)
             model.select(.project(row.id))
             showVisibility(project: row)
             isWorking = false
             await refresh(project: row)
-        } catch { failures[project.id] = WorkbenchErrorPresentation.describe(error) }
+        } catch {
+            if !WorkbenchErrorPresentation.isCancellation(error) { failures[project.id] = WorkbenchErrorPresentation.describe(error) }
+        }
     }
 
     func showVisibility(project: ProjectRow) {

@@ -40,7 +40,7 @@ struct ExternalFileOpeningDriver {
         // One workbench may hold a data directory, so seed it in a scope that ends before the model opens it.
         let specification = try await { () async throws -> SpecificationRow in
             let seeding = try await Workbench(dataDirectory: storage.path, interface: "ExternalFileOpeningDriver setup")
-            _ = try await seeding.addProject(path: project.path, label: "External file review")
+            _ = try await seeding.addProject(operationId: UUID().uuidString, path: project.path, label: "External file review")
             return try await seeding.openSpecification(path: folder.path)
         }()
         let model = WorkbenchViewModel(arguments: ["external-files-check", "--data-directory", storage.path])

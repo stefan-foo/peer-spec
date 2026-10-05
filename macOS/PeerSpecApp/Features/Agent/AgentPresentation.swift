@@ -59,7 +59,7 @@ final class AgentSettings: ObservableObject {
     @Published private(set) var editPreferencesFailure: String?
     @Published var failure: String?
 
-    var openEditingOrigin: @MainActor (String) async throws -> Void = { _ in throw WorkbenchError.Unavailable(message: "Originating chat is unavailable.") }
+    var openEditingOrigin: @MainActor (String) async throws -> Void = { _ in throw WorkbenchError.unavailable("Originating chat is unavailable.") }
     var sourceDidChange: @MainActor (String, Set<String>) -> Void = { _, _ in }
     init(workbench: Workbench) { self.workbench = workbench }
 
@@ -141,7 +141,7 @@ final class AgentSettings: ObservableObject {
         defer { isConfiguring = false }
         do {
             guard var configuration = try await workbench.agentConfiguration() else {
-                throw WorkbenchError.InvalidInput(message: "Save a default model and reasoning in Inline chat before changing provider preferences.")
+                throw WorkbenchError.invalidInput("Save a default model and reasoning in Inline chat before changing provider preferences.")
             }
             if let mcpServers { configuration.mcpServersEnabled = mcpServers }
             if let plugins { configuration.pluginsEnabled = plugins }
@@ -190,7 +190,7 @@ final class AgentSettings: ObservableObject {
         Task {
             defer { isDiscovering = false }
             do {
-                let result = try await workbench.discoverAgent()
+                let result = try await workbench.perform { id in try await workbench.discoverAgent(operationId: id) }
                 setup = result
                 editingActivities.values.forEach { $0.models = result.models }
                 executablePath = result.configuration?.executablePath ?? result.executablePath
