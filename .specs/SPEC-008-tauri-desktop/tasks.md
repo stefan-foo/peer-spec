@@ -498,7 +498,7 @@
   - **Inspection:** `--no-optional-locks`, every transport refused, and `GCM_INTERACTIVE=never`.
   - **Fetch:** one run per remote with a pinned `--upload-pack`. A remote whose name starts with `-` is refused.
   - **Tests:** policy unit tests, plus a hostile fixture with unguarded controls. In it no repository program runs, the global driver still runs, and inspection makes no connection.
-  - **Windows results (Git 2.42.0.windows.2):** repository tests 19 passed and 15 ignored. Thirteen are re-gated on T1.4/T1.5: `\?\` paths reach Git, and relative paths use native separators. The core library run gives 372 passed, 1 failed (the known change_feed test) and 112 ignored.
+  - **Windows results (Git 2.42.0.windows.2):** repository tests 19 passed and 15 ignored. Thirteen are re-gated on T1.4/T1.5: `\\?\` paths reach Git, and relative paths use native separators. The core library run gives 372 passed, 1 failed (the known change_feed test) and 112 ignored.
   - **Verification:** the macOS-target type-check is clean, with no new clippy lints.
   - **Open:**
     - the Git 2.36 run;
