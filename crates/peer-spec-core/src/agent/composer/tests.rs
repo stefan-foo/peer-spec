@@ -8,6 +8,7 @@ use crate::review::test_support::ProposalFixture;
 
 fn model(id: &str, efforts: &[&str]) -> AgentModel {
     AgentModel {
+        provider: ProviderKind::Codex,
         id: id.into(),
         display_name: id.into(),
         description: String::new(),
@@ -19,7 +20,7 @@ fn model(id: &str, efforts: &[&str]) -> AgentModel {
 fn configuration() -> AgentConfiguration {
     AgentConfiguration {
         executable_path: "/usr/bin/codex".into(),
-        model: "default-model".into(),
+        model: crate::agent::ModelRef::codex("default-model"),
         reasoning_effort: "medium".into(),
         mcp_servers_enabled: true,
         plugins_enabled: true,
@@ -31,11 +32,14 @@ fn configuration() -> AgentConfiguration {
 fn discovered() -> Provider {
     Provider::Configured {
         configuration: configuration(),
-        readiness: Readiness::Discovered(vec![
-            model("default-model", &["medium", "high"]),
-            model("saved-model", &["low"]),
-            model("worker-model", &["xhigh"]),
-        ]),
+        readiness: vec![(
+            ProviderKind::Codex,
+            Readiness::Discovered(vec![
+                model("default-model", &["medium", "high"]),
+                model("saved-model", &["low"]),
+                model("worker-model", &["xhigh"]),
+            ]),
+        )],
     }
 }
 
@@ -57,7 +61,7 @@ fn facts(mode: DiscussionComposerMode, effective: EditingMode) -> ComposerFacts 
 
 fn saved(model: &str, effort: &str) -> Option<InlineChatDefaults> {
     Some(InlineChatDefaults {
-        model: model.into(),
+        model: ModelRef::codex(model),
         reasoning_effort: effort.into(),
     })
 }
@@ -71,7 +75,10 @@ fn a_comment_needs_no_provider() {
         Provider::NotConfigured,
         Provider::Configured {
             configuration: configuration(),
-            readiness: Readiness::Unavailable("missing".into()),
+            readiness: vec![(
+                ProviderKind::Codex,
+                Readiness::Unavailable("missing".into()),
+            )],
         },
     ] {
         let mut facts = facts(Comment, SequentialSessions);
@@ -184,7 +191,10 @@ fn provider_reasons_follow_the_native_order() {
         reason(
             Provider::Configured {
                 configuration: configuration(),
-                readiness: Readiness::Unavailable("Choose an installed Codex.".into())
+                readiness: vec![(
+                    ProviderKind::Codex,
+                    Readiness::Unavailable("Choose an installed Codex.".into())
+                )]
             },
             None
         ),
@@ -196,7 +206,7 @@ fn provider_reasons_follow_the_native_order() {
         reason(
             Provider::Configured {
                 configuration: configuration(),
-                readiness: Readiness::Undiscovered
+                readiness: vec![(ProviderKind::Codex, Readiness::Undiscovered)]
             },
             None
         ),
@@ -224,10 +234,13 @@ fn provider_reasons_follow_the_native_order() {
 fn an_empty_default_model_is_reported_before_the_model_list_is_consulted() {
     let mut facts = facts(Ask, ParallelSessions);
     let mut empty = configuration();
-    empty.model = String::new();
+    empty.model.model_id = String::new();
     facts.provider = Provider::Configured {
         configuration: empty,
-        readiness: Readiness::Discovered(vec![model("default-model", &["medium"])]),
+        readiness: vec![(
+            ProviderKind::Codex,
+            Readiness::Discovered(vec![model("default-model", &["medium"])]),
+        )],
     };
     assert_eq!(
         compose(&facts).send_unavailable,
@@ -239,33 +252,33 @@ fn an_empty_default_model_is_reported_before_the_model_list_is_consulted() {
 fn the_selection_prefers_the_saved_choice_then_the_worker_override_for_worker_submissions() {
     let selection = |facts: &ComposerFacts| compose(facts).selection.unwrap();
     let mut facts = facts(Agent, SingleWorker);
-    facts.worker_override = Some(("worker-model".into(), "xhigh".into()));
+    facts.worker_override = Some((ModelRef::codex("worker-model"), "xhigh".into()));
     // A worker submission with no saved choice uses the worker override.
     assert_eq!(
         selection(&facts),
         ComposerSelection {
-            model: "worker-model".into(),
+            model: crate::agent::ModelRef::codex("worker-model"),
             reasoning_effort: "xhigh".into()
         }
     );
     assert_eq!(compose(&facts).send_unavailable, None);
     // The discussion's explicit choice wins over the override.
     facts.preferences.model = saved("saved-model", "low");
-    assert_eq!(selection(&facts).model, "saved-model");
+    assert_eq!(selection(&facts).model, ModelRef::codex("saved-model"));
     // A non-worker submission ignores the override and uses the defaults.
     facts.preferences.model = None;
     facts.preferences.mode = Ask;
     assert_eq!(
         selection(&facts),
         ComposerSelection {
-            model: "default-model".into(),
+            model: crate::agent::ModelRef::codex("default-model"),
             reasoning_effort: "medium".into()
         }
     );
     facts.preferences.mode = Agent;
     facts.effective_mode = SequentialSessions;
     facts.selected_mode = SequentialSessions;
-    assert_eq!(selection(&facts).model, "default-model");
+    assert_eq!(selection(&facts).model, ModelRef::codex("default-model"));
 }
 
 #[test]
@@ -316,7 +329,7 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
     assert_eq!(
         state.selection,
         Some(ComposerSelection {
-            model: "fixture".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
             reasoning_effort: "high".into()
         })
     );
@@ -337,7 +350,7 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
     assert_eq!(
         state.selection,
         Some(ComposerSelection {
-            model: "fixture".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
             reasoning_effort: "high".into()
         })
     );
@@ -361,7 +374,7 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
 
     set_composer_preferences(
         &fixture,
-        r#"{"mode":"ask","model":{"model":"retired","reasoning_effort":"high"}}"#,
+        r#"{"mode":"ask","model":{"model":{"provider":"Codex","model_id":"retired"},"reasoning_effort":"high"}}"#,
     );
     assert_eq!(
         app.composer_state(conversation).unwrap().send_unavailable,
@@ -371,7 +384,7 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
     );
     set_composer_preferences(
         &fixture,
-        r#"{"mode":"ask","model":{"model":"other","reasoning_effort":"high"}}"#,
+        r#"{"mode":"ask","model":{"model":{"provider":"Codex","model_id":"other"},"reasoning_effort":"high"}}"#,
     );
     assert_eq!(
         app.composer_state(conversation).unwrap().send_unavailable,
@@ -402,7 +415,7 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
         .unwrap();
     set_composer_preferences(
         &fixture,
-        r#"{"mode":"ask","model":{"model":"project-only","reasoning_effort":"high"}}"#,
+        r#"{"mode":"ask","model":{"model":{"provider":"Codex","model_id":"project-only"},"reasoning_effort":"high"}}"#,
     );
     assert_eq!(
         app.composer_state(conversation).unwrap().send_unavailable,

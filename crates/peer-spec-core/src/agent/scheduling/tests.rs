@@ -853,7 +853,7 @@ fn scheduling_uncertain_worker_context_requires_explicit_fresh_request() {
             params![context, job.run_id],
         )
         .unwrap();
-    input.configuration.model = "different model".into();
+    input.configuration.model = crate::agent::ModelRef::codex("different model");
     assert!(worker_context(&state, &job.run_id, &input.configuration).is_err());
     drop(state);
     let view = app.editing_activity(&fixture.specification_id).unwrap();

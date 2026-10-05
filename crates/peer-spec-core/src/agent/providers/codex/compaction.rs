@@ -1,12 +1,10 @@
 //! Explicit worker compaction waits for its own acknowledged item/turn lifecycle before submitting a job.
-use super::persist;
-use crate::agent::{
-    AgentRun,
-    capture::Capture,
-    continuity,
+use super::{
     provider_cache::ProtocolContract,
-    stop::StopCheckpoint,
-    transport::{Frame, LATE_FRAME_BOUND, Transport, unavailable},
+    transport::{Frame, LATE_FRAME_BOUND, Transport},
+};
+use crate::agent::{
+    AgentRun, capture::Capture, continuity, runner::persist, stop::StopCheckpoint, unavailable,
 };
 use crate::{CoreState, WorkbenchError};
 use rusqlite::params;
@@ -14,7 +12,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-pub(super) fn maintain(
+pub(in crate::agent) fn maintain(
     state: &Arc<CoreState>,
     run: &mut AgentRun,
     capture: &Capture,

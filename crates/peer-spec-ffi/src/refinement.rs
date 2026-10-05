@@ -38,7 +38,7 @@ impl Workbench {
                 model: value
                     .model
                     .map(|model| crate::preferences::InlineChatDefaults {
-                        model: model.model,
+                        model: model.model.into(),
                         reasoning_effort: model.reasoning_effort,
                     }),
             })
@@ -55,7 +55,7 @@ impl Workbench {
             inner.save_prompt_refinement_settings(core::PromptRefinementSettings {
                 instructions: settings.instructions,
                 model: settings.model.map(|model| InlineChatDefaults {
-                    model: model.model,
+                    model: model.model.into(),
                     reasoning_effort: model.reasoning_effort,
                 }),
             })?;

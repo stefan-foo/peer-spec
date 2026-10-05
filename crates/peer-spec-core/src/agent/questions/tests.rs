@@ -41,7 +41,7 @@ impl Fixture {
             captured_message_version: 1,
             context_id: uuid::Uuid::new_v4().to_string(),
             status: AgentRunStatus::WaitingForAnswers,
-            requested_model: "fixture".into(),
+            requested_model: crate::agent::ModelRef::codex("fixture"),
             requested_reasoning_effort: "high".into(),
             effective_model: None,
             effective_reasoning_effort: None,

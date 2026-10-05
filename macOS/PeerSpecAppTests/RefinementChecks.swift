@@ -38,7 +38,7 @@ enum RefinementChecks {
         settings.effort = "low"
         require(await settings.save(), "offline settings save")
         let restored = try await workbench.promptRefinementSettings()
-        require(restored.instructions == settings.instructions && restored.model?.model == settings.modelID, "global settings restored")
+        require(restored.instructions == settings.instructions && restored.model?.model.modelId == settings.modelID, "global settings restored")
         require(try await workbench.inlineChatDefaults() == nil, "refinement never changes chat defaults")
         settings.instructions = "Rewrite {{comment}} concisely."
         require(await settings.save(), "optional draft placeholder saves")

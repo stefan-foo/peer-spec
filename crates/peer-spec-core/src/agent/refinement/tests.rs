@@ -35,7 +35,7 @@ fn global_settings_round_trip_without_changing_chat_defaults_and_reject_corrupti
     let settings = PromptRefinementSettings {
         instructions: "Preserve intent. Use concise technical English.".into(),
         model: Some(InlineChatDefaults {
-            model: "refinement-model".into(),
+            model: crate::agent::ModelRef::codex("refinement-model"),
             reasoning_effort: "low".into(),
         }),
     };

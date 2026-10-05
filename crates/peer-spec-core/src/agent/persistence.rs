@@ -1,7 +1,7 @@
 //! Agent schema and transitions share the workbench's single serialized SQLite writer.
 use super::{
-    AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus, capture::FrozenInput,
-    ownership::RunLease,
+    AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus, ModelRef, ProviderKind,
+    capture::FrozenInput, ownership::RunLease,
 };
 use crate::recovery::RunRecoveryFailure;
 use crate::{ChangeKind, WorkbenchError, WriterSection, storage::Store};
@@ -45,7 +45,11 @@ pub(super) fn admission(
             "The immutable agent admission failed verification.".into(),
         ));
     }
-    Ok(serde_json::from_str(&input)?)
+    // Admissions are immutable (their digest covers the text), so one admitted before schema 12
+    // keeps its bare Codex model and is read as that Codex model.
+    let mut input: serde_json::Value = serde_json::from_str(&input)?;
+    super::legacy_model(&mut input, "/configuration/model");
+    Ok(serde_json::from_value(input)?)
 }
 pub(super) fn cancellation_requested(
     connection: &Connection,
@@ -101,14 +105,17 @@ pub(super) fn configuration_at<C: std::ops::Deref<Target = Connection>>(
 }
 
 /// Atomically writes only personal provider choices; review and source records remain in SQLite.
+/// The default model is written as its provider's identifier (`model_provider`) and model
+/// identifier (`model`).
 pub(super) fn save_configuration(
     store: &Store,
     configuration: &AgentConfiguration,
 ) -> Result<(), WorkbenchError> {
     let body = format!(
-        "# Peer Spec user settings. Other sections may be added without changing provider settings.\n\n[provider]\nexecutable_path = {}\nmodel = {}\nreasoning_effort = {}\nmcp_servers_enabled = {}\nplugins_enabled = {}\nskills_enabled = {}\ndebug_diagnostics = {}\n",
+        "# Peer Spec user settings. Other sections may be added without changing provider settings.\n\n[provider]\nexecutable_path = {}\nmodel_provider = {}\nmodel = {}\nreasoning_effort = {}\nmcp_servers_enabled = {}\nplugins_enabled = {}\nskills_enabled = {}\ndebug_diagnostics = {}\n",
         serde_json::to_string(&configuration.executable_path)?,
-        serde_json::to_string(&configuration.model)?,
+        serde_json::to_string(configuration.model.provider.id())?,
+        serde_json::to_string(&configuration.model.model_id)?,
         serde_json::to_string(&configuration.reasoning_effort)?,
         configuration.mcp_servers_enabled,
         configuration.plugins_enabled,
@@ -166,9 +173,22 @@ fn parse_configuration(source: &str) -> Result<AgentConfiguration, WorkbenchErro
                 })
             })
     };
+    // A file written before schema 12 has no `model_provider`: its model is a Codex model, the
+    // only provider then.
+    let provider = if values.contains_key("model_provider") {
+        let id: String = string("model_provider")?;
+        ProviderKind::from_id(&id).ok_or_else(|| {
+            WorkbenchError::InvalidInput(format!("Unknown model provider {id:?} in settings.toml."))
+        })?
+    } else {
+        ProviderKind::Codex
+    };
     Ok(AgentConfiguration {
         executable_path: string("executable_path")?,
-        model: string("model")?,
+        model: ModelRef {
+            provider,
+            model_id: string("model")?,
+        },
         reasoning_effort: string("reasoning_effort")?,
         mcp_servers_enabled: boolean("mcp_servers_enabled")?,
         plugins_enabled: boolean("plugins_enabled")?,
@@ -414,7 +434,7 @@ mod tests {
                 .unwrap();
         let expected = AgentConfiguration {
             executable_path: "/Applications/Codex.app/Contents/Resources/codex".into(),
-            model: "gpt-6-astra".into(),
+            model: ModelRef::codex("gpt-6-astra"),
             reasoning_effort: "high".into(),
             mcp_servers_enabled: false,
             plugins_enabled: true,
@@ -427,8 +447,19 @@ mod tests {
         assert!(source.contains("[provider]"));
         assert!(source.contains("mcp_servers_enabled = false"));
         assert!(source.contains("debug_diagnostics = true"));
+        assert!(source.contains("model_provider = \"codex\"\nmodel = \"gpt-6-astra\""));
         let legacy = source.replace("debug_diagnostics = true\n", "");
         assert!(!parse_configuration(&legacy).unwrap().debug_diagnostics);
+        // A file written before schema 12 names no provider: its model is a Codex model.
+        let before_providers = source.replace("model_provider = \"codex\"\n", "");
+        assert_eq!(
+            parse_configuration(&before_providers).unwrap().model,
+            ModelRef::codex("gpt-6-astra")
+        );
+        assert!(
+            parse_configuration(&source.replace("\"codex\"", "\"unknown\"")).is_err(),
+            "an unregistered provider is refused, not read as Codex"
+        );
         assert!(
             parse_configuration(
                 &source.replace("debug_diagnostics = true", "debug_diagnostics = invalid")
@@ -442,7 +473,7 @@ mod tests {
     #[test]
     fn saved_json_before_capability_switches_keeps_all_capabilities_enabled() {
         let configuration: AgentConfiguration = serde_json::from_str(
-            r#"{"executable_path":"/fixture/provider","model":"fixture","reasoning_effort":"high"}"#,
+            r#"{"executable_path":"/fixture/provider","model":{"provider":"Codex","model_id":"fixture"},"reasoning_effort":"high"}"#,
         ).unwrap();
         assert!(configuration.mcp_servers_enabled);
         assert!(configuration.plugins_enabled);
