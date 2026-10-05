@@ -262,9 +262,11 @@ fn versioned_notices_skip_versions_already_published() {
         run_id: "run".into(),
         version: 1,
     }));
+    // Unversioned notices are always published.
     assert!(feed.publish(recovery("spec")));
     assert!(feed.publish(recovery("spec")));
-    assert_eq!(feed.latest_sequence(), 4);
+    // Five notices were published: runs 2 and 3, the steering notice and both recovery notices.
+    assert_eq!(feed.latest_sequence(), 5);
 }
 
 /// A long-poll resolves empty at its timeout and early on a notice. While pending it holds no lane

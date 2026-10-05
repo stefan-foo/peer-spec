@@ -1,9 +1,22 @@
 //! Darwin file operations: `renameatx_np` exchange and no-replace renames, and `errno` access.
 use crate::platform::unix::c_name;
+use crate::platform::{HeldDirectoryRename, SourceReplacement};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
 use std::os::fd::AsRawFd;
+
+/// Darwin exchanges a target with its stage atomically (`RENAME_SWAP`).
+pub(crate) const SOURCE_REPLACEMENT: SourceReplacement = SourceReplacement::Exchange;
+
+/// A Darwin directory can be renamed while files inside it are open; an open lock file moves
+/// with it.
+pub(crate) const HELD_DIRECTORY_RENAME: HeldDirectoryRename = HeldDirectoryRename::WhileOpen;
+
+/// Darwin has no mandatory sharing modes: another process's open file never blocks a rename.
+pub(crate) fn is_sharing_violation(_error: &io::Error) -> bool {
+    false
+}
 
 /// Resets the calling thread's `errno`, so a following call that reports failure only through
 /// `errno` (such as `readdir`) can be told apart from success.

@@ -13,6 +13,13 @@ pub(crate) fn filesystem_kind(path: &Path) -> io::Result<FilesystemKind> {
     })
 }
 
+/// Whether the existing directory `_path` lies in a folder a cloud-file provider synchronizes, by
+/// signals other than its location. macOS has none the core reads: its cloud roots are known by
+/// their home-relative locations, which the data-directory rules check (SPEC-007 design §2.1).
+pub(crate) fn is_cloud_synced(_path: &Path) -> io::Result<bool> {
+    Ok(false)
+}
+
 /// Whether `statfs` flags describe a filesystem local to this computer.
 fn is_local_mount(flags: u32) -> bool {
     flags & libc::MNT_LOCAL as u32 != 0

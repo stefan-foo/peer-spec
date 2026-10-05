@@ -82,7 +82,7 @@ pub(crate) fn open_child(
     name: &str,
     directory: bool,
 ) -> Result<File, std::io::Error> {
-    platform::open_child(parent, name, directory)
+    platform::open_child(parent, name.as_ref(), directory)
 }
 /// Removes one named entry of a held directory: a file, or an empty directory when `directory`.
 /// Never recursive; a non-empty directory or a changed entry type fails.
@@ -91,9 +91,6 @@ pub(crate) fn remove_entry(
     name: &str,
     directory: bool,
 ) -> Result<(), WorkbenchError> {
-    if name.contains('\0') {
-        return Err(WorkbenchError::InvalidInput("Invalid file name.".into()));
-    }
     platform::remove_child(parent, name.as_ref(), directory)?;
     Ok(())
 }

@@ -173,3 +173,24 @@ impl Drop for ProposalFixture {
         std::fs::remove_dir_all(&self.root).unwrap();
     }
 }
+
+/// The journal step that starts replacing one file on this platform: the exchange intent, or the
+/// original-move intent of the move-aside path.
+pub(crate) fn replacement_intent() -> crate::journal::StepKind {
+    match crate::platform::SOURCE_REPLACEMENT {
+        crate::platform::SourceReplacement::Exchange => crate::journal::StepKind::SwapIntent,
+        crate::platform::SourceReplacement::MoveAsideThenInstall => {
+            crate::journal::StepKind::OriginalMoveIntent
+        }
+    }
+}
+
+/// The completion row recorded once one file is installed on this platform.
+pub(crate) fn installed_completion() -> crate::journal::StepKind {
+    match crate::platform::SOURCE_REPLACEMENT {
+        crate::platform::SourceReplacement::Exchange => crate::journal::StepKind::Swapped,
+        crate::platform::SourceReplacement::MoveAsideThenInstall => {
+            crate::journal::StepKind::Installed
+        }
+    }
+}
