@@ -1,19 +1,37 @@
-//! Owns private source-operation staging and retryable reclamation after durable completion.
-//! Cleanup follows journalled identities, never a filename-prefix scan or an active reservation.
-use super::{persistence, source_changes, source_changes::Journal, types::*};
-use crate::{WorkbenchError, files, storage::Store};
+//! Owns private source-operation staging (`.peer-spec/<operation ID>/`) and its reclamation after
+//! settlement. Creation and removal follow the operation's journal steps: the directory is created
+//! only after its `StagingIntent` row, and cleanup removes only journaled stage names whose
+//! identity and bytes are the operation's own, never by filename-prefix scan or while reserved.
+use super::{source_changes::Journal, types::*};
+use crate::journal::{Observation, StepKind, Steps};
+use crate::{Cancellation, WorkbenchError, files};
 use std::ffi::CString;
 use std::fs::File;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
 
-/// Creates a private operation directory and journals its identity before staging any source bytes.
+const CONTAINER: &str = ".peer-spec";
+
+/// The staging directory's specification-relative path, as journaled.
+pub(super) fn relative_path(operation: &SourceOperation) -> String {
+    format!("{CONTAINER}/{}", operation.id)
+}
+
+/// Creates the private operation directory after journaling `StagingIntent`, then journals its
+/// identity as `StagingCreated`. Returns the open directory.
 pub(super) fn create(
     journal: Journal<'_>,
     root: &File,
-    operation: &mut SourceOperation,
+    operation: &SourceOperation,
 ) -> Result<File, WorkbenchError> {
+    let name = operation_name(operation)?;
+    let path = relative_path(operation);
+    journal.record(
+        &operation.id,
+        StepKind::StagingIntent,
+        Some(&path),
+        &Observation::default(),
+    )?;
     let container_name = c".peer-spec";
     // SAFETY: the fixed single-component name is relative to the held source-root descriptor.
     if unsafe { libc::mkdirat(root.as_raw_fd(), container_name.as_ptr(), 0o700) } != 0 {
@@ -22,9 +40,8 @@ pub(super) fn create(
             return Err(error.into());
         }
     }
-    let container = files::open_child(root, ".peer-spec", true)?;
+    let container = files::open_child(root, CONTAINER, true)?;
     root.sync_all()?;
-    let name = operation_name(operation)?;
     // SAFETY: a validated UUID is one component below the no-follow container descriptor.
     if unsafe { libc::mkdirat(container.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
         return Err(std::io::Error::last_os_error().into());
@@ -32,34 +49,66 @@ pub(super) fn create(
     let directory = files::open_child(&container, &operation.id, true)?;
     directory.sync_all()?;
     container.sync_all()?;
-    operation.staging_directory_identity = Some(files::identity(&directory)?);
-    journal.save(operation)?;
+    journal.record(
+        &operation.id,
+        StepKind::StagingCreated,
+        Some(&path),
+        &Observation::identity(files::identity(&directory)?),
+    )?;
     Ok(directory)
 }
 
-pub(super) fn directory(root: &File, operation: &SourceOperation) -> Result<File, WorkbenchError> {
-    find_directory(root, operation)?.ok_or_else(|| {
-        WorkbenchError::RecoveryRequired("The private source staging directory is missing.".into())
+/// Opens the journaled staging directory, requiring the identity its `StagingCreated` row
+/// recorded. A missing directory or one whose identity was not recorded is an error.
+pub(super) fn directory(
+    root: &File,
+    operation: &SourceOperation,
+    steps: &Steps,
+) -> Result<File, WorkbenchError> {
+    find_directory(root, operation, steps)?.ok_or_else(|| {
+        WorkbenchError::RecoveryRequired(format!(
+            "The private staging directory {} is missing.",
+            relative_path(operation)
+        ))
     })
 }
 
-fn find_directory(
+/// Opens the staging directory if it exists. Its identity must match the `StagingCreated` row;
+/// without that row the directory cannot be attributed and is refused.
+pub(super) fn find_directory(
     root: &File,
     operation: &SourceOperation,
+    steps: &Steps,
 ) -> Result<Option<File>, WorkbenchError> {
+    let Some(directory) = open_existing(root, operation)? else {
+        return Ok(None);
+    };
+    let recorded = steps
+        .last(StepKind::StagingCreated, None)
+        .and_then(|step| step.observed.identity.as_deref())
+        .ok_or_else(|| {
+            WorkbenchError::RecoveryRequired(
+                "The staging directory identity was not journaled.".into(),
+            )
+        })?;
+    if recorded != files::identity(&directory)? {
+        return Err(WorkbenchError::Conflict(format!(
+            "The private staging directory {} changed; its contents are retained.",
+            relative_path(operation)
+        )));
+    }
+    Ok(Some(directory))
+}
+
+fn open_existing(root: &File, operation: &SourceOperation) -> Result<Option<File>, WorkbenchError> {
     operation_name(operation)?;
     let mut directory = root.try_clone()?;
-    for name in [".peer-spec", &operation.id] {
+    for name in [CONTAINER, &operation.id] {
         directory = match files::open_child(&directory, name, true) {
             Ok(directory) => directory,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         };
-    }
-    if operation.staging_directory_identity.as_deref() != Some(&files::identity(&directory)?) {
-        return Err(WorkbenchError::Conflict(
-            "The private source staging directory changed; its contents are retained.".into(),
-        ));
     }
     Ok(Some(directory))
 }
@@ -72,204 +121,212 @@ fn operation_name(operation: &SourceOperation) -> Result<CString, WorkbenchError
         .map_err(|_| WorkbenchError::RecoveryRequired("Invalid source operation identity.".into()))
 }
 
-/// Filesystem failure retains a retryable diagnostic without reversing a committed source result.
+/// Whether a settled operation still has to remove its staging: it settled `Applied`, `Failed` or
+/// `Reverted` (its `SettleIntent` is durable) and no `Settled` row exists yet. `Abandoned`
+/// operations keep their staging as evidence and are settled when released.
+pub(super) fn cleanup_pending(operation: &SourceOperation, steps: &Steps) -> bool {
+    matches!(
+        operation.status,
+        SourceOperationStatus::Applied
+            | SourceOperationStatus::Failed
+            | SourceOperationStatus::Reverted
+    ) && steps.has(StepKind::SettleIntent, None)
+        && !steps.has(StepKind::Settled, None)
+}
+
+/// Removes the operation's app-owned staging after settlement, then journals `Settled`. A
+/// failure keeps every unverified entry, records a retryable `cleanup_diagnostic` and never
+/// reverses the committed outcome. `root` is the specification root, opened by its identity.
 pub(super) fn cleanup(
     journal: Journal<'_>,
-    proposal: &Proposal,
     operation: &mut SourceOperation,
+    root: Result<File, WorkbenchError>,
 ) -> Result<(), WorkbenchError> {
-    if operation.staging_directory_identity.is_none()
-        || operation.cleanup_complete
-        || !matches!(
-            operation.status,
-            SourceOperationStatus::Applied | SourceOperationStatus::Failed
-        )
-    {
+    let steps = journal.with_store(|store| Steps::read(&store.connection, &operation.id))?;
+    if !cleanup_pending(operation, &steps) {
         return Ok(());
     }
-    #[cfg(test)]
-    BEFORE_CLEANUP.with(|hook| {
-        if let Some(hook) = hook.borrow_mut().take() {
-            hook();
-        }
-    });
-    match reclaim(journal, proposal, operation) {
+    match root.and_then(|root| reclaim(operation, &steps, &root)) {
         Ok(()) => {
-            operation.cleanup_complete = true;
             operation.cleanup_diagnostic = None;
+            let outcome = outcome_name(operation.status);
+            journal.with_store(|store| {
+                let transaction = rusqlite::Transaction::new_unchecked(
+                    &store.connection,
+                    rusqlite::TransactionBehavior::Immediate,
+                )?;
+                super::persistence::save_operation(store, operation)?;
+                crate::journal::record(
+                    &transaction,
+                    &store.directory,
+                    &operation.id,
+                    StepKind::Settled,
+                    Some(&relative_path(operation)),
+                    &Observation::outcome(outcome),
+                )?;
+                transaction.commit()?;
+                crate::journal::committed(&store.directory, &[StepKind::Settled]);
+                Ok(())
+            })
         }
         Err(error) => {
             operation.cleanup_diagnostic = Some(format!(
                 "Temporary source-file cleanup is pending: {error}. Retained files will be checked again on restart."
             ));
+            journal.save(operation)
         }
     }
-    journal.save(operation)
 }
 
-pub(super) fn resume_cleanup(
-    store: &Store,
-    specification_id: Option<&str>,
-) -> Result<(), WorkbenchError> {
-    let mut query = store.connection.prepare(
-        "SELECT journal FROM source_operations WHERE (?1 IS NULL OR specification_id=?1)
-         AND json_extract(journal,'$.staging_directory_identity') IS NOT NULL
-         AND COALESCE(json_extract(journal,'$.cleanup_complete'),0)=0
-         AND json_extract(journal,'$.status') IN ('Applied','Failed')",
-    )?;
-    let journals = query
-        .query_map([specification_id], |row| row.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    for journal in journals {
-        let mut operation: SourceOperation = serde_json::from_str(&journal)?;
-        let proposal = persistence::load(&store.connection, &operation.proposal_id)?;
-        let proposal = operation.application_proposal(&proposal);
-        cleanup(Journal::Held(store), &proposal, &mut operation)?;
+/// The journaled outcome name of a settled status.
+pub(super) fn outcome_name(status: SourceOperationStatus) -> &'static str {
+    match status {
+        SourceOperationStatus::Preparing => "Preparing",
+        SourceOperationStatus::Applied => "Applied",
+        SourceOperationStatus::Failed => "Failed",
+        SourceOperationStatus::RecoveryRequired => "RecoveryRequired",
+        SourceOperationStatus::Reverted => "Reverted",
+        SourceOperationStatus::Abandoned => "Abandoned",
     }
-    Ok(())
 }
 
-fn reclaim(
-    journal: Journal<'_>,
-    proposal: &Proposal,
-    operation: &mut SourceOperation,
-) -> Result<(), WorkbenchError> {
-    let (reserved, path): (bool, String) = journal.with_store(|store| {
-        Ok((
-            store.connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM source_reservations WHERE specification_id=?1)",
-                [&operation.specification_id],
-                |row| row.get(0),
-            )?,
-            store.connection.query_row(
-                "SELECT path FROM specifications WHERE id=?1",
-                [&operation.specification_id],
-                |row| row.get(0),
-            )?,
-        ))
-    })?;
-    if reserved {
-        return Err(WorkbenchError::RecoveryRequired(
-            "Source recovery is still pending.".into(),
-        ));
-    }
-    let root = files::open_root(Path::new(&path), Some(&proposal.root_identity))?;
-    operation.root_path = path;
-    if operation.exchanges.len() != proposal.replacements.len() {
-        return Err(WorkbenchError::RecoveryRequired(
-            "Incomplete source cleanup journal.".into(),
-        ));
-    }
-    let staging = match find_directory(&root, operation)? {
-        Some(directory) => directory,
-        None if operation.exchanges.iter().all(|exchange| exchange.cleaned) => {
-            // An interruption can occur after the empty directory is removed but before the
-            // final cleanup receipt commits. File receipts were committed before removal.
-            match files::open_child(&root, ".peer-spec", true) {
-                Ok(container) => container.sync_all()?,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => root.sync_all()?,
-                Err(error) => return Err(error.into()),
-            }
+/// Removes every journaled stage entry whose identity and bytes belong to the operation, then the
+/// empty staging directory. Intent rows without completion are resolved by observation: an
+/// existing directory at the journaled name with only journaled stage names is app-owned
+/// (F-08). Unknown entries, links, hard links and changed bytes are retained.
+fn reclaim(operation: &SourceOperation, steps: &Steps, root: &File) -> Result<(), WorkbenchError> {
+    let container = match files::open_child(root, CONTAINER, true) {
+        Ok(container) => container,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    let directory = match files::open_child(&container, &operation.id, true) {
+        Ok(directory) => directory,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            container.sync_all()?;
             return Ok(());
         }
-        None => {
-            return Err(WorkbenchError::RecoveryRequired(
-                "The private source staging directory is missing.".into(),
-            ));
-        }
+        Err(error) => return Err(error.into()),
     };
-    for index in 0..operation.exchanges.len() {
-        let exchange = &operation.exchanges[index];
-        if exchange.cleaned {
-            continue;
-        }
-        let replacement = &proposal.replacements[index];
-        if replacement.relative_path != exchange.relative_path
-            || exchange.stage_name != format!(".peer-spec-apply-{}-{index}", operation.id)
-        {
-            return Err(WorkbenchError::RecoveryRequired(
-                "Source cleanup paths differ from the journal.".into(),
-            ));
-        }
-        let (expected_identity, digest) = match operation.status {
-            SourceOperationStatus::Applied => {
-                let before = proposal
-                    .inventory
-                    .iter()
-                    .find(|entry| entry.relative_path == exchange.relative_path)
-                    .ok_or_else(|| {
-                        WorkbenchError::RecoveryRequired(
-                            "Missing displaced source evidence.".into(),
-                        )
-                    })?;
-                (Some(before.identity.as_str()), &replacement.before_digest)
-            }
-            SourceOperationStatus::Failed => (
-                exchange.stage_identity.as_deref(),
-                &replacement.after_digest,
-            ),
-            _ => {
-                return Err(WorkbenchError::RecoveryRequired(
-                    "Source operation is unresolved.".into(),
-                ));
-            }
-        };
-        persistence::object(journal.directory(), digest)?;
-        if exists(&staging, &exchange.stage_name)? {
-            let identity = expected_identity.ok_or_else(|| {
+    if !steps.has(StepKind::StagingIntent, None) {
+        return Err(WorkbenchError::RecoveryRequired(
+            "A staging directory exists without its journaled intent; it is retained.".into(),
+        ));
+    }
+    let recorded = steps
+        .last(StepKind::StagingCreated, None)
+        .and_then(|step| step.observed.identity.clone());
+    let identity = files::identity(&directory)?;
+    if recorded
+        .as_ref()
+        .is_some_and(|recorded| recorded != &identity)
+    {
+        return Err(WorkbenchError::Conflict(
+            "The private staging directory changed; its contents are retained.".into(),
+        ));
+    }
+    let names = files::names_with_cancellation(&directory, &Cancellation::new())?;
+    for name in &names {
+        let exchange = operation
+            .exchanges
+            .iter()
+            .find(|exchange| &exchange.stage_name == name)
+            .filter(|exchange| {
+                steps
+                    .last(StepKind::StageIntent, Some(&exchange.relative_path))
+                    .and_then(|step| step.observed.stage_name.as_deref())
+                    == Some(name.as_str())
+            })
+            .ok_or_else(|| {
+                WorkbenchError::Conflict(format!(
+                    "The private staging directory contains an unexpected entry \"{name}\"; it is retained."
+                ))
+            })?;
+        let replacement = operation
+            .application
+            .replacements
+            .iter()
+            .find(|replacement| replacement.relative_path == exchange.relative_path)
+            .ok_or_else(|| {
                 WorkbenchError::RecoveryRequired(
-                    "Staging identity was not recorded; the file is retained.".into(),
+                    "Source cleanup paths differ from the plan.".into(),
                 )
             })?;
-            source_changes::require_file(&staging, &exchange.stage_name, identity, digest)?;
-            let file = files::open_child(&staging, &exchange.stage_name, false)?;
-            if file.metadata()?.nlink() != 1 {
-                return Err(WorkbenchError::Conflict(
-                    "Hard-linked staging is retained.".into(),
-                ));
-            }
-            // Recheck the private directory's binding before removing its verified redundant entry.
-            directory(&root, operation)?;
-            remove(&staging, &exchange.stage_name, false)?;
+        let file = files::open_child(&directory, name, false)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || metadata.nlink() != 1 {
+            return Err(WorkbenchError::Conflict(format!(
+                "Staging entry \"{name}\" is not a private ordinary file; it is retained."
+            )));
         }
-        staging.sync_all()?;
-        operation.exchanges[index].cleaned = true;
-        journal.save(operation)?;
+        if !owned_stage(&directory, name, exchange, replacement, operation, steps)? {
+            return Err(WorkbenchError::Conflict(format!(
+                "Staging entry \"{name}\" holds bytes this operation did not write or displace; it is retained."
+            )));
+        }
+        // Recheck the private directory's binding before removing its verified redundant entry.
+        if files::identity(&files::open_child(&container, &operation.id, true)?)? != identity {
+            return Err(WorkbenchError::Conflict(
+                "The private staging directory changed; its contents are retained.".into(),
+            ));
+        }
+        files::remove_entry(&directory, name, false)?;
     }
-    directory(&root, operation)?;
-    let container = files::open_child(&root, ".peer-spec", true)?;
-    remove(&container, &operation.id, true)?;
+    directory.sync_all()?;
+    if files::identity(&files::open_child(&container, &operation.id, true)?)? != identity {
+        return Err(WorkbenchError::Conflict(
+            "The private staging directory changed; its contents are retained.".into(),
+        ));
+    }
+    files::remove_entry(&container, &operation.id, true)?;
     container.sync_all()?;
     Ok(())
 }
 
-fn exists(parent: &File, name: &str) -> Result<bool, WorkbenchError> {
-    match files::open_child(parent, name, false) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error.into()),
+/// A stage entry is the operation's own when it is the staged file (its `Staged` identity and
+/// the after bytes), the file an exchange displaced (the `Swapped` displaced identity and the
+/// before bytes), or a stage whose write was interrupted before `Staged` was journaled.
+fn owned_stage(
+    directory: &File,
+    name: &str,
+    exchange: &Exchange,
+    replacement: &Replacement,
+    operation: &SourceOperation,
+    steps: &Steps,
+) -> Result<bool, WorkbenchError> {
+    let Some(staged) = steps
+        .last(StepKind::Staged, Some(&exchange.relative_path))
+        .and_then(|step| step.observed.identity.as_deref())
+    else {
+        // Created after its intent row inside the private directory; the write did not finish.
+        return Ok(!steps.has(StepKind::SwapIntent, Some(&exchange.relative_path)));
+    };
+    let current = files::read_verified_file_with_cancellation(
+        directory,
+        &files::relative_path(name)?,
+        files::ASSET_LIMIT,
+        &Cancellation::new(),
+    )?;
+    let digest = files::digest(&current.bytes);
+    if current.identity == staged && digest == replacement.after_digest {
+        return Ok(true);
     }
-}
-
-fn remove(parent: &File, name: &str, directory: bool) -> Result<(), WorkbenchError> {
-    let name = CString::new(name)
-        .map_err(|_| WorkbenchError::InvalidInput("Invalid staging name.".into()))?;
-    // SAFETY: only a validated journal name relative to a held descriptor is unlinked. Directories
-    // must be empty; unknown contents are never recursively removed.
-    if unsafe {
-        libc::unlinkat(
-            parent.as_raw_fd(),
-            name.as_ptr(),
-            if directory { libc::AT_REMOVEDIR } else { 0 },
+    // The displaced original: the reviewed before bytes under the reviewed identity, or under the
+    // identity a `Swapped` row observed. A crash before `Swapped` leaves only the former.
+    let displaced = steps
+        .latest_of(
+            &[StepKind::Swapped, StepKind::Reverted],
+            &exchange.relative_path,
         )
-    } != 0
-    {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(super) static BEFORE_CLEANUP: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+        .filter(|step| step.kind == StepKind::Swapped)
+        .and_then(|step| step.observed.displaced_identity.as_deref());
+    let before = operation
+        .application
+        .inventory
+        .iter()
+        .find(|entry| entry.relative_path == exchange.relative_path);
+    Ok(before.is_some_and(|before| {
+        before.digest == digest
+            && (before.identity == current.identity || displaced == Some(current.identity.as_str()))
+    }))
 }

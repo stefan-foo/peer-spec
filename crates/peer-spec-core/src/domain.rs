@@ -312,6 +312,37 @@ impl WorkbenchError {
     }
 }
 
+impl WorkbenchError {
+    /// Appends `diagnostic` to this error's message, keeping its variant and code. Used when a
+    /// secondary failure (retaining evidence, computing a preview) must be reported without
+    /// replacing the primary error (REQ-049.6). A store refusal carries no free text and is
+    /// returned unchanged.
+    pub(crate) fn with_diagnostic(self, diagnostic: &str) -> Self {
+        let append = |message: String| format!("{message} {diagnostic}");
+        match self {
+            Self::InvalidInput(s) => Self::InvalidInput(append(s)),
+            Self::Unavailable(s) => Self::Unavailable(append(s)),
+            Self::Conflict(s) => Self::Conflict(append(s)),
+            Self::Limit(s) => Self::Limit(append(s)),
+            Self::Storage(s) => Self::Storage(append(s)),
+            Self::Io(s) => Self::Io(append(s)),
+            Self::InvalidEncoding(s) => Self::InvalidEncoding(append(s)),
+            Self::RecoveryRequired(s) => Self::RecoveryRequired(append(s)),
+            Self::NotFound(s) => Self::NotFound(append(s)),
+            Self::StoreRefused(refusal) => Self::StoreRefused(refusal),
+            Self::NotAdmitted(s) => Self::NotAdmitted(append(s)),
+            Self::Cancelled(s) => Self::Cancelled(append(s)),
+            Self::OutcomeUnknown(s) => Self::OutcomeUnknown(append(s)),
+            Self::GitFailed { kind, detail } => Self::GitFailed {
+                kind,
+                detail: append(detail),
+            },
+            Self::ModeChangePending(s) => Self::ModeChangePending(append(s)),
+            Self::AgentCapacity(s) => Self::AgentCapacity(append(s)),
+        }
+    }
+}
+
 impl std::fmt::Display for WorkbenchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let (kind, detail) = match self {

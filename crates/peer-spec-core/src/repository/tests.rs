@@ -407,7 +407,7 @@ fn deletion_refuses_pending_creation_in_an_affected_project() {
     let preview = f.deletion_preview(&path).unwrap();
     {
         let state = f.app().writer().unwrap();
-        state.store.connection.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents) VALUES('pending-delete',?1,'target','stage','prepared','[]')", [&added.project_id]).unwrap();
+        state.store.connection.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents,title,readme_digest) VALUES('pending-delete',?1,'target','stage','preparing','[]','Title','digest')", [&added.project_id]).unwrap();
     }
     assert!(matches!(
         f.delete(&preview),
@@ -934,7 +934,7 @@ fn repository_pending_creation_blocks_checkout_and_cancelled_commands_do_not_cre
     let before = f.snapshot();
     {
         let state = f.app().writer().unwrap();
-        state.store.connection.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents) VALUES('pending',?1,'target','stage','prepared','[]')", [&f.project_id]).unwrap();
+        state.store.connection.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents,title,readme_digest) VALUES('pending',?1,'target','stage','preparing','[]','Title','digest')", [&f.project_id]).unwrap();
     }
     assert!(matches!(
         f.app().switch_repository_branch(

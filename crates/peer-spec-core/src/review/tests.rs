@@ -319,15 +319,19 @@ fn external_edit_between_file_exchanges_keeps_partial_result_reserved_across_res
     let app = fixture.app();
     let proposal = fixture.propose(&app);
     let path = fixture.root.join("spec/rules.yaml");
-    source_changes::AFTER_EXCHANGE.with(|hook| {
-        *hook.borrow_mut() = Some(Box::new(move || {
-            std::fs::write(path, "external: retained\n").unwrap()
-        }))
-    });
+    // After the first file (README.md) was exchanged, an editor changes the second target.
+    let edited = crate::journal::faults::arm_action(
+        app.data_directory(),
+        crate::journal::StepKind::Swapped,
+        crate::journal::Phase::BeforeRecord,
+        1,
+        move || std::fs::write(path, "external: retained\n").unwrap(),
+    );
     assert!(matches!(
         fixture.accept(&app, &proposal),
         Err(WorkbenchError::RecoveryRequired(_))
     ));
+    assert!(edited.fired());
     drop(app);
     let app = fixture.app();
     assert_eq!(
@@ -366,15 +370,19 @@ fn edit_racing_the_atomic_exchange_is_preserved_in_displaced_file_and_never_acce
     let app = fixture.app();
     let proposal = fixture.propose(&app);
     let path = fixture.root.join("spec/README.md");
-    source_changes::BEFORE_EXCHANGE.with(|hook| {
-        *hook.borrow_mut() = Some(Box::new(move || {
-            std::fs::write(path, "Racing editor bytes\n").unwrap()
-        }))
-    });
+    // After the exchange of README.md is journaled and before it happens, an editor saves it.
+    let raced = crate::journal::faults::arm_action(
+        app.data_directory(),
+        crate::journal::StepKind::SwapIntent,
+        crate::journal::Phase::AfterRecord,
+        1,
+        move || std::fs::write(path, "Racing editor bytes\n").unwrap(),
+    );
     assert!(matches!(
         fixture.accept(&app, &proposal),
         Err(WorkbenchError::RecoveryRequired(_))
     ));
+    assert!(raced.fired());
     let displaced = std::fs::read_dir(fixture.root.join("spec/.peer-spec"))
         .unwrap()
         .flat_map(|entry| std::fs::read_dir(entry.unwrap().path()).unwrap())
