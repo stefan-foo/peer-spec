@@ -64,13 +64,13 @@ class PolicyTests(unittest.TestCase):
             errors = gate.check_consistency(gate.Policy.load(), deny)
         self.assertTrue(any('LGPL-2.1' in error for error in errors), errors)
 
-    def consistency_with(self, deny_edit=lambda text: text, policy_edit=lambda text: text, approvals_text=''):
+    def consistency_with(self, deny_edit=lambda text: text, policy_edit=lambda text: text, approvals_text=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             deny, policy, approvals = root / 'deny.toml', root / 'policy.toml', root / 'approvals.toml'
             deny.write_text(deny_edit(gate.DENY_PATH.read_text(encoding='utf-8')), encoding='utf-8')
             policy.write_text(policy_edit(gate.POLICY_PATH.read_text(encoding='utf-8')), encoding='utf-8')
-            approvals.write_text(approvals_text, encoding='utf-8')
+            approvals.write_text(gate.APPROVALS_PATH.read_text(encoding='utf-8') if approvals_text is None else approvals_text, encoding='utf-8')
             return gate.check_consistency(gate.Policy.load(policy, approvals), deny)
 
     def test_policy_cannot_admit_a_rejected_licence(self):
@@ -83,11 +83,27 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(any('allow-registry' in error for error in errors), errors)
 
     def test_ignored_advisory_needs_an_approval_record(self):
-        ignore = lambda text: text.replace('ignore = []', 'ignore = ["RUSTSEC-2099-0001"]')
-        errors = self.consistency_with(deny_edit=ignore)
-        self.assertTrue(any('advisory RUSTSEC-2099-0001' in error for error in errors), errors)
-        recorded = '[[deny-exception]]\nid = "advisory RUSTSEC-2099-0001"\nreason = "not reachable"\napproval = "user"\n'
+        ignore = lambda text: text.replace('ignore = [', 'ignore = [\n    "RUSTSEC-2099-0001",', 1)
+        current = gate.APPROVALS_PATH.read_text(encoding='utf-8')
+        errors = self.consistency_with(deny_edit=ignore, approvals_text=current)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn('advisory RUSTSEC-2099-0001', errors[0])
+        recorded = current + '\n[[deny-exception]]\nid = "advisory RUSTSEC-2099-0001"\nreason = "not reachable"\napproval = "user"\n'
         self.assertEqual(self.consistency_with(deny_edit=ignore, approvals_text=recorded), [])
+
+    BUILD_ONLY_ENTRY = ('\n[[build-only-license-exception]]\ncrate = "example@1.0.0"\nlicense = "Sleepycat"\n'
+                        'reason = "build only"\napproval = "user"\n')
+
+    def test_build_only_licence_exception_needs_a_policy_entry(self):
+        extra = '    { allow = ["Sleepycat"], crate = "example@1.0.0" },\n'
+        deny_edit = lambda text: text.replace('    { allow = ["bzip2-1.0.6"]', extra + '    { allow = ["bzip2-1.0.6"]', 1)
+        errors = self.consistency_with(deny_edit=deny_edit)
+        self.assertTrue(any('example@1.0.0' in error for error in errors), errors)
+        self.assertEqual(self.consistency_with(deny_edit=deny_edit, policy_edit=lambda text: text + self.BUILD_ONLY_ENTRY), [])
+
+    def test_policy_build_only_licence_exception_needs_a_deny_entry(self):
+        errors = self.consistency_with(policy_edit=lambda text: text + self.BUILD_ONLY_ENTRY)
+        self.assertTrue(any('example@1.0.0' in error for error in errors), errors)
 
     def test_webkitgtk_is_a_system_runtime_not_a_shipped_component(self):
         policy = gate.Policy.load()
