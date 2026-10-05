@@ -756,8 +756,17 @@
 
 ### T1.25 Provider executable resolution
 
-- [ ] Implemented
-- [ ] Verified on Windows
+- [x] Implemented
+- Status 2026-10-05:
+  - **Owner:** `agent/executable.rs` resolves, verifies and diagnoses; `policy.rs` no longer holds install locations. OS facts come from `platform::codex_locations`, `codex_relocation`, `native_program_refusal` and `NATIVE_TARGET_TRIPLE` (`platform/{macos,windows}/programs.rs`). T1.2 is not implemented, so these are the first executable search locations in the platform layer. The `windows-sys` feature `Win32_Storage_Packaging_Appx` is enabled (same pinned crate, no lock change).
+  - **Order (all OSes, fixed):** saved path, `CODEX_INSTALL_DIR`, official installer locations, `PATH` (`codex` plus the OS suffix, so only `codex.exe` on Windows), package-manager executables, then the npm layout from `@openai/codex/package.json` `optionalDependencies` to `vendor/<triple>/bin/`. Windows: the MSIX family `OpenAI.Codex_2p2nqsd0c76g0` via `GetPackagesByPackageFamily`, newest version first, then npm under `NPM_CONFIG_PREFIX` and `%APPDATA%\npm`. The unproven standalone-installer path is not searched. A Windows candidate must be named `.exe` (`.cmd`/`.bat`/`.ps1` are refused by name, never opened) and be a PE image for the target machine type. A saved path inside a replaced MSIX version is re-resolved.
+  - **macOS behaviour change:** the order moved from `PATH` first to §5.5: `CODEX_INSTALL_DIR`, then `~/.local/bin`, the Codex and ChatGPT bundles, then `PATH`, then Homebrew. `verify_binary` also refuses a file without an execute bit. Its not-found message adds installation guidance. The npm layout is not searched on macOS (unproven).
+  - **Refusal:** `verify_binary` has no OS refusal. The macOS-only containment check moved to `verify_runtime`, so Windows discovery, skills listing and schema checks run, but turns stay refused until T1.23/T1.24.
+  - **Configuration (fixed order and refuse; design §5.5 is silent):** when Codex fails to start during discovery, `features list` runs with the user's environment and then with a disposable empty `CODEX_HOME`. Failing only with the user's configuration returns `Unavailable` with update guidance. Turns run discovery first, so they are refused too. Other outcomes keep the original error.
+  - **Identity:** unchanged, the existing `provider_cache` `ExecutableIdentity` (path, size, mtime, SHA-256). Nothing new is persisted.
+  - **Windows tests:** `cargo test -p peer-spec-core --lib -- agent::executable platform::windows::programs` 10 passed. They include SCN-168 (`npm_only_install_resolves_the_native_binary_and_never_runs_a_shim`: fake `codex.exe` in the npm layout, discovery through it, marker-writing `.cmd`/`.bat`/`.ps1`/extensionless shims never run, each refused when named) and the configuration refusal with `fake-codex features list`. The core library suite passed 514, with 32 ignored. A one-off probe on this host resolved the MSIX `OpenAI.Codex_26.930.3930.0` `codex.exe`, matching P8. Also passed: `cargo clippy -p peer-spec-core` (no new lints), `cargo fmt --check`, `check-platform-boundary.py`, and `cargo check -p peer-spec-core --lib --tests --target aarch64-apple-darwin`.
+  - **Not run:** macOS tests, a real Codex older than the user's configuration (the refusal is proven with the fake only) and Linux (no platform module yet; it will follow the same code, unverified).
+- [x] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
 - Objective: per OS without a shell, in the T0.7 order, using the T1.2 search locations. `.cmd` and `.bat` are never executed or parsed. The executable identity is recorded. The macOS-only refusal in `agent/policy.rs` `verify_binary` is removed for verified targets.
