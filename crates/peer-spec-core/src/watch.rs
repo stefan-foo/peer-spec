@@ -4,8 +4,8 @@
 //!
 //! **Event sources are platform integration** (AGENTS.md). The native app keeps its FSEvents
 //! streams, configures them from [`Workbench::watch_roots`] and forwards the changed paths to
-//! [`Workbench::note_file_events`]. SPEC-008 adds in-core event sources for other platforms; they
-//! feed the same entry point.
+//! [`Workbench::note_file_events`]. The core's own `notify` source ([`Workbench::start_file_events`],
+//! SPEC-008 T1.16, D25) feeds the same entry point; see `file_events`.
 //!
 //! **Owners and sources.** An owner is a project or the set of standalone specifications. Its
 //! sources are the locations whose change can affect its catalog rows: a project's configured
@@ -51,6 +51,7 @@ use crate::{
     Cancellation, CatalogSnapshot, ChangeKind, CoreState, OperationOutcome, ProjectRow,
     SpecificationRow, Workbench, WorkbenchError, files, platform,
 };
+use file_events::FileEventSource;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
@@ -62,6 +63,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::{Duration, Instant};
+
+mod file_events;
 
 /// Quiet time after the last event of an owner before its refresh starts.
 const DEBOUNCE: Duration = Duration::from_millis(300);
@@ -135,6 +138,17 @@ impl Workbench {
         self.core.watch().note_file_events(&self.core, paths)
     }
 
+    /// Starts the core's file-event source (REQ-073.5, D25): it watches [`Self::watch_roots`]
+    /// recursively, follows catalog changes, and reports changes through the coalescing path of
+    /// [`Self::note_file_events`]. Interfaces that own an event source (the native app's FSEvents
+    /// streams) do not call it. Opening a workbench starts no watcher; call this once after
+    /// opening. Idempotent. The source stops on [`Self::close`] or when the workbench is dropped.
+    /// Fails with [`WorkbenchError::Io`] when the platform watcher cannot be created; a root that
+    /// cannot be watched is reported as a failed `file-watch:events` operation notice instead.
+    pub fn start_file_events(&self) -> Result<(), WorkbenchError> {
+        self.core.watch().start_file_events(&self.core)
+    }
+
     /// The directories an interface-owned event source should watch for the opened projects and
     /// standalone specifications. Reads the published catalog and checks the folders on disk
     /// without any lock; a folder that is missing, not a directory or reached through a link is
@@ -160,6 +174,8 @@ impl Workbench {
 /// holds the core until it settles, like a run worker.
 pub(crate) struct ProjectWatchSet {
     state: Mutex<WatchState>,
+    /// The core's file-event source once started; a leaf lock like `state`.
+    source: Mutex<Option<FileEventSource>>,
 }
 
 struct WatchState {
@@ -182,7 +198,30 @@ impl ProjectWatchSet {
                 armed: BTreeSet::new(),
                 open_documents: Vec::new(),
             }),
+            source: Mutex::new(None),
         }
+    }
+
+    /// Starts the file-event source unless it is running. See [`Workbench::start_file_events`].
+    pub(crate) fn start_file_events(&self, core: &Arc<CoreState>) -> Result<(), WorkbenchError> {
+        let mut source = recover_lock(&self.source);
+        if source.is_none() {
+            *source = Some(FileEventSource::start(core)?);
+        }
+        Ok(())
+    }
+
+    /// Tells a running source that the published catalog changed. Never blocks on file-system
+    /// work, so the publication that calls it is not delayed.
+    pub(crate) fn catalog_published(&self) {
+        if let Some(source) = recover_lock(&self.source).as_ref() {
+            source.roots_changed();
+        }
+    }
+
+    /// Stops the file-event source, if running.
+    pub(crate) fn stop_file_events(&self) {
+        recover_lock(&self.source).take();
     }
 
     fn lock(&self) -> MutexGuard<'_, WatchState> {
