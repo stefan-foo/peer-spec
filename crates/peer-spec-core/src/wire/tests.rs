@@ -225,6 +225,11 @@ fn errors_carry_code_message_and_typed_refusal() {
         failure.clone(),
         json!({"code": "conflict", "message": failure.message, "store_refusal": null}),
     );
+    let error = WorkbenchError::ProjectNotTrusted("Trust it first.".into());
+    pinned(
+        WorkbenchFailure::from(&error),
+        json!({"code": "project_not_trusted", "message": error.to_string(), "store_refusal": null}),
+    );
     let refusal = StoreRefusal::InUse {
         path: "/data".into(),
         holder: None,
@@ -237,6 +242,12 @@ fn errors_carry_code_message_and_typed_refusal() {
         json!({"code": "store_refused", "message": failure.message,
             "store_refusal": {"InUse": {"path": "/data", "holder": null}}}),
     );
+}
+
+#[test]
+fn project_trust_is_a_bare_variant_name() {
+    pinned(crate::ProjectTrust::Trusted, json!("Trusted"));
+    pinned(crate::ProjectTrust::Untrusted, json!("Untrusted"));
 }
 
 #[test]

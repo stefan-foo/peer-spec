@@ -18,7 +18,7 @@ enum RefinementChecks {
         try Data("---\nname: refine-fixture\ndescription: Improve prompt clarity while preserving the user's facts and constraints.\n---\nRewrite the draft clearly and concisely. Preserve blue lantern verbatim. Do not perform its task or ask questions.\n".utf8).write(to: skill.appendingPathComponent("SKILL.md"))
         try FileManager.default.copyItem(at: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".peerspec/settings.toml"), to: state.appendingPathComponent("settings.toml"))
         let workbench = try await Workbench(dataDirectory: state.path, interface: "RefinementChecks")
-        _ = try await workbench.addProject(operationId: UUID().uuidString, path: repo.path, label: "Refinement validation")
+        _ = try await workbench.addProject(operationId: UUID().uuidString, path: repo.path, label: "Refinement validation", trust: .trusted)
         let specification = try await workbench.openSpecification(path: spec.path)
         let draft = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
         _ = try await workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision, title: "Draft refinement", body:

@@ -25,8 +25,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// The baseline schema (ADR-002). Builds before the baseline wrote 0–10; a store with any lower
-/// version is refused, never migrated.
-const SCHEMA_VERSION: i64 = 11;
+/// version is refused, never migrated. The baseline definitions (`SCHEMA` and the domain modules'
+/// `SCHEMA` fragments) are frozen at this version: later changes are upgrade steps in [`UPGRADES`].
+const BASELINE_VERSION: i64 = 11;
+/// One schema upgrade step, run inside the caller's open transaction. Step `i` takes a store from
+/// `BASELINE_VERSION + i` to `BASELINE_VERSION + i + 1` and must preserve every existing row.
+type Upgrade = fn(&Connection) -> Result<(), WorkbenchError>;
+/// Upgrade steps in schema order; a new schema version appends one step.
+const UPGRADES: &[Upgrade] = &[upgrade_to_12];
+/// The schema this build writes. A store above it is refused as newer, unmodified.
+const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
 /// Object store layout: `objects/<first two hex digits>/<digest>`.
 const OBJECT_LAYOUT: u32 = 1;
 const DATABASE_FILE: &str = "workbench.sqlite";
@@ -81,7 +89,8 @@ END;";
 pub(crate) enum StoreGeneration {
     /// Nothing but the lock, holder record and an uninitialized database: create the baseline.
     Empty,
-    /// A baseline store. `layout_recorded` is false only when creation stopped after the database
+    /// A store at the baseline or a later schema this build knows; [`Store::open`] upgrades it to
+    /// [`SCHEMA_VERSION`]. `layout_recorded` is false only when creation stopped after the database
     /// committed and before `objects/LAYOUT` was written, with no objects installed yet.
     Baseline { layout_recorded: bool },
     /// A store from before the baseline: a Peer Spec database with an older schema.
@@ -115,7 +124,7 @@ pub(crate) fn inspect(directory: &Path) -> Result<StoreGeneration, WorkbenchErro
     if version > SCHEMA_VERSION {
         return Ok(StoreGeneration::Newer);
     }
-    if version < SCHEMA_VERSION {
+    if version < BASELINE_VERSION {
         let defined: i64 =
             inspection.query_row("SELECT COUNT(*) FROM sqlite_schema", [], |r| r.get(0))?;
         // An uninitialized database is what an interrupted baseline creation leaves behind; among
@@ -216,7 +225,7 @@ fn create_baseline(connection: &Connection) -> Result<(), WorkbenchError> {
     transaction.execute_batch(crate::conversations::deletion::SCHEMA)?;
     transaction.execute_batch(ACTIVITY_TRIGGERS)?;
     transaction.execute_batch(crate::agent::scheduling::SCHEMA)?;
-    transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    transaction.pragma_update(None, "user_version", BASELINE_VERSION)?;
     transaction.commit()?;
     let mut query = connection.prepare("PRAGMA quick_check")?;
     let findings = query
@@ -229,6 +238,47 @@ fn create_baseline(connection: &Connection) -> Result<(), WorkbenchError> {
         )));
     }
     Ok(())
+}
+
+/// Brings a store from its recorded schema to [`SCHEMA_VERSION`] in one immediate transaction:
+/// every pending step runs, then `user_version` is set, so a failure leaves the store at its
+/// earlier version, unmodified. A store already current is not written.
+fn upgrade(connection: &Connection) -> Result<(), WorkbenchError> {
+    let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version == SCHEMA_VERSION {
+        return Ok(());
+    }
+    let pending = usize::try_from(version - BASELINE_VERSION)
+        .ok()
+        .and_then(|first| UPGRADES.get(first..))
+        .ok_or_else(|| {
+            WorkbenchError::RecoveryRequired(format!(
+                "The local store records schema {version}, which this build cannot upgrade."
+            ))
+        })?;
+    let transaction = connection.unchecked_transaction()?;
+    for step in pending {
+        step(&transaction)?;
+    }
+    transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    transaction.commit()?;
+    Ok(())
+}
+
+/// Schema 11 → 12 (SPEC-008 D18). Project trust (D39): existing projects are trusted, so their
+/// work continues unchanged; the column default is the refusing state and every write names the
+/// trust explicitly. The policy version of agent contexts (D20) comes from the agent module.
+///
+/// The Windows journal step kinds of SPEC-008 T1.10 and their optional `original_name` need no
+/// DDL (`operation_steps.kind` is unconstrained text and `observed` is JSON); this version is
+/// what registers them, because older builds refuse a schema 12 store before reading a step.
+fn upgrade_to_12(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "ALTER TABLE projects ADD COLUMN trust TEXT NOT NULL DEFAULT 'Untrusted'
+             CHECK (trust IN ('Trusted','Untrusted'));
+         UPDATE projects SET trust='Trusted';",
+    )?;
+    crate::agent::upgrade_to_12(connection)
 }
 
 /// One serialized writer, owned by the workbench; each connection configures durability explicitly.
@@ -247,7 +297,8 @@ impl Store {
     /// Verifies the SQLite build, then applies the version gate before anything is written: an
     /// older store returns `NeedsFreshStart` and a newer one `CreatedByNewerVersion`, both
     /// unmodified. An empty directory receives the baseline schema in one immediate transaction,
-    /// which must pass `PRAGMA quick_check`, and then `objects/LAYOUT`.
+    /// which must pass `PRAGMA quick_check`, and then `objects/LAYOUT`. A baseline or later store
+    /// below [`SCHEMA_VERSION`] (including a new baseline) is then upgraded in one transaction.
     pub fn open(ownership: DataDirectory) -> Result<Self, WorkbenchError> {
         sqlite_build::verify()?;
         let directory = ownership.path().to_owned();
@@ -291,6 +342,7 @@ impl Store {
         if generation == StoreGeneration::Empty {
             create_baseline(&connection)?;
         }
+        upgrade(&connection)?;
         if matches!(
             generation,
             StoreGeneration::Empty
@@ -333,7 +385,7 @@ impl Store {
     pub fn retained_catalog(&self) -> Result<CatalogSnapshot, WorkbenchError> {
         let mut catalog = CatalogSnapshot::default();
         let mut query = self.connection.prepare(
-            "SELECT id,label,path,roots,catalog_generation,identity FROM projects ORDER BY ordinal,id",
+            "SELECT id,label,path,roots,catalog_generation,identity,trust FROM projects ORDER BY ordinal,id",
         )?;
         let rows = query.query_map([], |r| {
             Ok((
@@ -343,10 +395,11 @@ impl Store {
                 r.get::<_, String>(3)?,
                 catalog_generation(r, 4)?,
                 r.get::<_, String>(5)?,
+                project_trust(r, 6)?,
             ))
         })?;
         for row in rows {
-            let (id, label, path, roots, catalog_generation, identity) = row?;
+            let (id, label, path, roots, catalog_generation, identity, trust) = row?;
             let warnings = match files::identity::RecordedIdentity::require_stable(&identity) {
                 Ok(_) => Vec::new(),
                 Err(error) => vec![error.to_string()],
@@ -359,6 +412,7 @@ impl Store {
                 specifications: Vec::new(),
                 warnings,
                 catalog_generation,
+                trust,
             });
         }
         let mut query = self.connection.prepare(
@@ -520,6 +574,30 @@ pub(crate) fn specification_activity(
 pub(crate) fn catalog_generation(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<u64> {
     let value: i64 = row.get(index)?;
     u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, value))
+}
+
+/// The stored form of a project's trust (`projects.trust`).
+pub(crate) fn stored_trust(trust: ProjectTrust) -> &'static str {
+    match trust {
+        ProjectTrust::Trusted => "Trusted",
+        ProjectTrust::Untrusted => "Untrusted",
+    }
+}
+
+/// Reads `projects.trust`; a value outside the schema's CHECK is a conversion error, not a default.
+pub(crate) fn project_trust(
+    row: &rusqlite::Row<'_>,
+    index: usize,
+) -> rusqlite::Result<ProjectTrust> {
+    match row.get::<_, String>(index)?.as_str() {
+        "Trusted" => Ok(ProjectTrust::Trusted),
+        "Untrusted" => Ok(ProjectTrust::Untrusted),
+        other => Err(rusqlite::Error::FromSqlConversionFailure(
+            index,
+            rusqlite::types::Type::Text,
+            format!("unrecognized project trust {other:?}").into(),
+        )),
+    }
 }
 
 #[cfg(test)]

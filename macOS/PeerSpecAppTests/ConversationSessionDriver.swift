@@ -1463,7 +1463,7 @@ struct ConversationSessionDriver {
         let workbench = try await Workbench(dataDirectory: state.path, interface: "ConversationSessionDriver")
         let changes = WorkbenchChanges(workbench: workbench)
         defer { changes.stop() }
-        _ = try await workbench.addProject(operationId: UUID().uuidString, path: repo.path, label: "Bulk resolution validation")
+        _ = try await workbench.addProject(operationId: UUID().uuidString, path: repo.path, label: "Bulk resolution validation", trust: .trusted)
         let specification = try await workbench.openSpecification(path: specURL.path)
         let snapshot = try await workbench.readDocument(operationId: UUID().uuidString, specificationId: specification.id, relativePath: "README.md")
         var globals: [Conversation] = []

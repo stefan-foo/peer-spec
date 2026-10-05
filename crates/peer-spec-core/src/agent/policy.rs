@@ -10,6 +10,11 @@ use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+/// The containment policy version a new agent context records (D20). Version 1 is the initial
+/// policy, under which every context created before schema 12 ran; an existing context keeps
+/// resuming under the version it recorded.
+pub(super) const CONTAINMENT_POLICY_VERSION: i64 = 1;
+
 /// Metadata gathered before creating a thread. No secret-bearing config is retained or logged.
 #[derive(Clone)]
 pub(super) struct Discovery {

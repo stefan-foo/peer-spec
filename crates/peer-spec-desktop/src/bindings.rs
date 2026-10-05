@@ -20,7 +20,7 @@ use peer_spec_core::storage_maintenance::{
 };
 use peer_spec_core::{
     AddProjectResult, CatalogPresentation, CatalogSnapshot, CatalogSort, CatalogVisibility,
-    DocumentEntry, DocumentInventory, DocumentSnapshot, WorkbenchFailure,
+    DocumentEntry, DocumentInventory, DocumentSnapshot, ProjectTrust, WorkbenchFailure,
 };
 use specta::Type;
 use specta::Types;
@@ -45,6 +45,7 @@ fn types() -> Types {
         .register::<CatalogPresentation>()
         .register::<CatalogSnapshot>()
         .register::<AddProjectResult>()
+        .register::<ProjectTrust>()
         .register::<PresentationPreferences>()
         .register::<ChosenFolder>()
         .register::<FreshStarted>()

@@ -75,6 +75,11 @@ pub(crate) fn install_schema(connection: &rusqlite::Connection) -> Result<(), Wo
     Ok(())
 }
 
+/// The agent tables' part of the schema 11 → 12 upgrade, inside the caller's transaction.
+pub(crate) fn upgrade_to_12(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
+    continuity::upgrade_to_12(connection)
+}
+
 /// Owns bounded live processes independently of presentation. Drop cancels and joins every worker.
 ///
 /// The `active` map is recovered after a panic poisoned it: its entries are revalidated on use
@@ -523,6 +528,11 @@ impl Workbench {
         state
             .checkouts
             .require_unreserved(std::path::Path::new(&admitted_path))?;
+        // An untrusted project refuses new turns and queued dispatches before any process (D39).
+        crate::projects::require_trusted_specification(
+            transaction,
+            &admitted_conversation.specification_id,
+        )?;
         if action_request.0 == AgentActionIntent::RequestEdit {
             let conversation = &admitted_conversation;
             scheduling::generation(state, &conversation.specification_id)?;

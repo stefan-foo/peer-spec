@@ -29,7 +29,7 @@ struct RepositoryWorkflowDriver {
         // One workbench may hold a data directory, so seed it in a scope that ends before the model opens it.
         let added = try await { () async throws -> AddProjectResult in
             let setup = try await Workbench(dataDirectory: state.path, interface: "RepositoryWorkflowDriver setup")
-            return try await setup.addProject(operationId: UUID().uuidString, path: repository.path, label: "My repository")
+            return try await setup.addProject(operationId: UUID().uuidString, path: repository.path, label: "My repository", trust: .trusted)
         }()
         if CommandLine.arguments.contains("--setup-only") {
             print("REPOSITORY_GUI_FIXTURE=\(fixture.path)")

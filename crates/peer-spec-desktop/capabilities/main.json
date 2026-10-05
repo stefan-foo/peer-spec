@@ -12,6 +12,7 @@
     "allow-add-project",
     "allow-refresh-project",
     "allow-rename-project",
+    "allow-set-project-trust",
     "allow-remove-project",
     "allow-rename-specification",
     "allow-choose-project-folder",
