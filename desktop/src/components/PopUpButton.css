@@ -1,20 +1,35 @@
-/* Pop-up button: white or translucent rounded field with an accent chevron pill on the right. */
+/*
+ * Pop-up button: the macOS pop-up, a raised rounded field with an accent pill of up and down
+ * chevrons at the end. 22 px regular, 19 small, 16 mini.
+ */
 .ps-popup {
+  --ps-popup-pill: 16px;
+
   position: relative;
   display: inline-flex;
+  flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
+}
+
+.ps-popup[data-size="small"] {
+  --ps-popup-pill: 14px;
+}
+
+.ps-popup[data-size="mini"] {
+  --ps-popup-pill: 12px;
 }
 
 .ps-popup-select {
   box-sizing: border-box;
   flex: 1 1 auto;
   min-width: 0;
-  min-height: var(--size-control-height);
+  height: var(--size-control-height);
   margin: 0;
-  padding: 0 28px 0 var(--space-3);
+  padding: 0 calc(var(--ps-popup-pill) + 8px) 0 var(--space-3);
   font: inherit;
   font-size: var(--font-size-body);
+  line-height: 1;
   color: var(--color-text);
   background: var(--color-control);
   border: 0.5px solid var(--color-control-border);
@@ -27,8 +42,17 @@
 }
 
 .ps-popup[data-size="small"] .ps-popup-select {
-  min-height: var(--size-control-height-small);
-  font-size: var(--font-size-callout);
+  height: var(--size-control-height-small);
+  padding-left: var(--space-2-5);
+  font-size: var(--font-size-caption);
+  border-radius: 5px;
+}
+
+.ps-popup[data-size="mini"] .ps-popup-select {
+  height: var(--size-control-height-mini);
+  padding-left: var(--space-2);
+  font-size: var(--font-size-mini);
+  border-radius: var(--radius-small);
 }
 
 .ps-popup-select:hover:not(:disabled) {
@@ -47,17 +71,24 @@
 
 .ps-popup-chevrons {
   position: absolute;
-  top: 2px;
-  right: 2px;
-  bottom: 2px;
+  top: 2.5px;
+  right: 2.5px;
+  bottom: 2.5px;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
+  width: var(--ps-popup-pill);
   color: var(--color-accent-text);
   pointer-events: none;
   background: var(--color-accent);
   border-radius: var(--radius-small);
+}
+
+.ps-popup[data-size="mini"] .ps-popup-chevrons {
+  top: 2px;
+  right: 2px;
+  bottom: 2px;
+  border-radius: 3px;
 }
 
 .ps-popup[data-disabled="true"] .ps-popup-chevrons {

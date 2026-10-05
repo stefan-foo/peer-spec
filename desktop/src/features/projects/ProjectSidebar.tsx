@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useWorkbenchData } from "../../app/workbenchData";
-import { Button, IconButton, InlineNotice } from "../../components";
+import { Button, Icon, IconButton, InlineNotice, type MenuAction, MenuButton } from "../../components";
 import type { AddProjectResult, ProjectRow, SpecificationRow } from "../../generated/bindings";
 import { describeFailure, failureCode } from "../../ipc/host";
 import {
@@ -11,21 +11,26 @@ import {
   renameProject,
   renameSpecification,
 } from "../../ipc/projects";
-import { ActionMenu, type MenuAction } from "./ActionMenu";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { CatalogTree } from "./CatalogTree";
 import { catalogSortFrom, projectSortOptions, specificationSortOptions } from "./catalogSort";
-import { EllipsisIcon, FolderIcon, PlusIcon, SearchIcon } from "./icons";
 import { RenameDialog } from "./RenameDialog";
 import { SpecificationArchiveDialog } from "./SpecificationArchiveDialog";
 import { type CatalogSelection, type TreeNode, catalogTree } from "./treeModel";
+import { currentPlatform, shortcutLabel } from "../../theme/platform";
 import { useCatalog } from "./useCatalog";
 
 import "./projects.css";
 
-/** What the reader area shows for the current selection. */
+/** What the reader area and the title bar show for the current selection. */
 export type SelectedEntry =
-  { kind: "project"; project: ProjectRow } | { kind: "specification"; specification: SpecificationRow };
+  | { kind: "project"; project: ProjectRow }
+  // `project` is the specification's project, or `null` for an opened (standalone) specification.
+  | { kind: "specification"; specification: SpecificationRow; project: ProjectRow | null };
+
+const addProjectShortcut = shortcutLabel({ key: "o", shift: true }, currentPlatform);
+const searchShortcut = shortcutLabel({ key: "f", alt: true }, currentPlatform);
+const refreshShortcut = shortcutLabel({ key: "r" }, currentPlatform);
 
 interface ProjectSidebarProps {
   selection: CatalogSelection | null;
@@ -98,7 +103,11 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
         ...presentation.standalone_specs,
         ...presentation.archived,
       ].find((candidate) => candidate.id === target.id);
-      return specification === undefined ? null : { kind: "specification", specification };
+      if (specification === undefined) {
+        return null;
+      }
+      const project = presentation.projects.find((candidate) => candidate.id === specification.project_id);
+      return { kind: "specification", specification, project: project ?? null };
     },
     [presentation],
   );
@@ -167,7 +176,13 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
         },
       },
       { label: "Close project", disabled: busy, onSelect: () => void close(project) },
-      { label: "Refresh", disabled: busy, separated: true, onSelect: () => void refresh(project) },
+      {
+        label: "Refresh",
+        disabled: busy,
+        separated: true,
+        shortcut: selectedProject?.id === project.id ? refreshShortcut : undefined,
+        onSelect: () => void refresh(project),
+      },
     ];
   };
 
@@ -206,6 +221,7 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
           {
             label: "Refresh project",
             separated: true,
+            shortcut: refreshShortcut,
             disabled: busyProjects.has(selectedProject.id),
             onSelect: () => void refresh(selectedProject),
           },
@@ -304,12 +320,22 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
   const hasEntries =
     presentation !== null && (presentation.projects.length > 0 || presentation.standalone_specs.length > 0);
 
+  // Specifications the core matched while searching, so the field can say how many there are.
+  const matchCount =
+    presentation === null || !searching
+      ? null
+      : presentation.projects.reduce((count, project) => count + project.specifications.length, 0) +
+        presentation.standalone_specs.length;
+
   let content;
   if (feed.kind === "no_host") {
     content = <p className="sidebar-placeholder">Running without the desktop host</p>;
   } else if (presentation === null && catalog.catalogFailure !== null) {
     content = (
       <div className="sidebar-empty">
+        <span className="sidebar-empty-icon">
+          <Icon name="warning" size={28} />
+        </span>
         <p className="sidebar-empty-title">Projects unavailable</p>
         <InlineNotice>{catalog.catalogFailure}</InlineNotice>
         <Button onClick={catalog.reload}>Try again</Button>
@@ -320,19 +346,24 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
   } else if (!hasEntries && searching) {
     content = (
       <div className="sidebar-empty">
+        <span className="sidebar-empty-icon">
+          <Icon name="search" size={28} />
+        </span>
         <p className="sidebar-empty-title">No matches</p>
         <p className="sidebar-empty-text">No matching projects or specifications.</p>
-        <Button onClick={closeSearch}>Clear search</Button>
+        <Button size="small" onClick={closeSearch}>
+          Clear search
+        </Button>
       </div>
     );
   } else if (!hasEntries) {
     content = (
       <div className="sidebar-empty">
-        <span className="sidebar-empty-icon" aria-hidden="true">
-          <FolderIcon />
+        <span className="sidebar-empty-icon">
+          <Icon name="project" size={32} />
         </span>
         <p className="sidebar-empty-title">No projects</p>
-        <p className="sidebar-empty-text">Add a project or open a specification to begin.</p>
+        <p className="sidebar-empty-text">Add a project folder or open a specification to begin.</p>
         <Button
           variant="prominent"
           onClick={() => {
@@ -341,6 +372,7 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
         >
           Add project…
         </Button>
+        <p className="sidebar-empty-hint">{addProjectShortcut}</p>
       </div>
     );
   } else {
@@ -371,25 +403,29 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
       <div className="sidebar-header">
         <h2 className="sidebar-heading">Projects</h2>
         <IconButton
-          variant="borderless"
+          variant="toolbar"
           size="small"
           label="Search projects and specifications"
-          icon={<SearchIcon />}
+          shortcut={searchShortcut}
+          icon={<Icon name="search" size={15} />}
           disabled={!ready}
-          onClick={showSearch}
+          aria-pressed={searchVisible}
+          onClick={searchVisible ? closeSearch : showSearch}
         />
-        <ActionMenu
+        <MenuButton
           label="Project actions"
-          icon={<EllipsisIcon />}
+          icon={<Icon name="more" size={15} />}
+          variant="toolbar"
           actions={projectsMenu}
           open={menuOpen}
           onOpenChange={setMenuOpen}
         />
         <IconButton
-          variant="borderless"
+          variant="toolbar"
           size="small"
-          label="Add project"
-          icon={<PlusIcon />}
+          label="Add project…"
+          shortcut={addProjectShortcut}
+          icon={<Icon name="add" size={15} />}
           disabled={!ready}
           onClick={() => {
             setDialog({ kind: "add" });
@@ -398,30 +434,43 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
       </div>
       {searchVisible && (
         <div className="sidebar-search-row">
-          <input
-            ref={searchRef}
-            type="text"
-            className="sidebar-search"
-            placeholder="Search projects and specifications"
-            aria-label="Search projects and specifications"
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                closeSearch();
-              }
-            }}
-          />
-          <IconButton
-            variant="borderless"
-            size="small"
-            label="Clear and close search"
-            icon="×"
-            onClick={closeSearch}
-          />
+          <div className="search-field">
+            <span className="search-field-icon" aria-hidden="true">
+              <Icon name="search" size={12} />
+            </span>
+            <input
+              ref={searchRef}
+              type="search"
+              className="search-field-input"
+              placeholder="Search projects and specifications"
+              aria-label="Search projects and specifications"
+              aria-describedby={matchCount === null ? undefined : "sidebar-search-count"}
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  closeSearch();
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="search-field-clear"
+              aria-label="Clear and close search"
+              title="Clear and close search"
+              onClick={closeSearch}
+            >
+              <Icon name="clear" size={13} filled />
+            </button>
+          </div>
+          {matchCount !== null && (
+            <span id="sidebar-search-count" className="sidebar-search-count" role="status">
+              {matchCount === 1 ? "1 specification" : `${String(matchCount)} specifications`}
+            </span>
+          )}
         </div>
       )}
       {failure !== null && (
@@ -443,6 +492,21 @@ export function ProjectSidebar({ selection, onSelectionChange, onSelectedEntryCh
         <InlineNotice severity="warning">Changes on disk are no longer followed: {feed.message}</InlineNotice>
       )}
       <div className="sidebar-content">{content}</div>
+      {selectedProject !== undefined && (
+        <div className="sidebar-footer">
+          {/* The repository control (branch, local changes, Git browser) arrives with the Git work. */}
+          <button
+            type="button"
+            className="sidebar-footer-button"
+            title={`Git branches and worktrees · ${selectedProject.label} (not available in this version yet)`}
+            disabled
+          >
+            <Icon name="branch" size={14} />
+            <span className="sidebar-footer-label">Branches and worktrees</span>
+            <Icon name="disclosure" size={9} />
+          </button>
+        </div>
+      )}
       {dialog?.kind === "add" && (
         <AddProjectDialog
           onAdded={added}

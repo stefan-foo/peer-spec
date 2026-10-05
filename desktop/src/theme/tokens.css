@@ -16,7 +16,7 @@
   /* Surfaces (macOS: windowBackground, sidebar material, controlBackground, textBackground) */
   --color-window: light-dark(#ececec, #323232);
   --color-sidebar: light-dark(#f0f0f0, #282828);
-  --color-toolbar: light-dark(#f0f0f0, #282828);
+  --color-toolbar: light-dark(#fbfbfb, #232323);
   --color-content: light-dark(#ffffff, #1e1e1e);
   --color-list: light-dark(#fcfcfc, #262626);
   --color-field: light-dark(#ffffff, rgba(255, 255, 255, 0.06));
@@ -24,7 +24,7 @@
 
   /* Lines */
   --color-separator: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1));
-  --color-divider: light-dark(#d5d5d5, #000000);
+  --color-divider: light-dark(#dcdcdc, #0d0d0d);
   --color-field-border: light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.14));
 
   /* Text: macOS label colors; secondary is darker than the system value for 4.5:1 contrast */
@@ -46,7 +46,21 @@
   --color-control-pressed: light-dark(#e4e4e4, rgba(255, 255, 255, 0.4));
   --color-control-border: light-dark(rgba(0, 0, 0, 0.1), transparent);
   --shadow-control: 0 0.5px 1.5px light-dark(rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.35));
-  --color-borderless-hover: light-dark(rgba(0, 0, 0, 0.07), rgba(255, 255, 255, 0.12));
+  --color-borderless-hover: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.1));
+  --color-borderless-pressed: light-dark(rgba(0, 0, 0, 0.11), rgba(255, 255, 255, 0.16));
+  --color-row-hover: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.05));
+
+  /* Menus (macOS menu, Windows 11 context menu): popover fill, accent highlight */
+  --color-menu: light-dark(rgba(246, 246, 246, 0.98), rgba(44, 44, 44, 0.98));
+  --shadow-menu:
+    0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.6)),
+    0 8px 24px light-dark(rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.45));
+
+  /* Windows caption buttons (Windows 11 title bar) */
+  --color-caption-hover: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08));
+  --color-caption-pressed: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.05));
+  --color-caption-close: #c42b1c;
+  --color-caption-close-pressed: #c84031;
 
   /* Segmented control */
   --color-segment-track: light-dark(rgba(0, 0, 0, 0.07), rgba(255, 255, 255, 0.1));
@@ -59,6 +73,7 @@
   --color-notice-fill: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.035));
 
   /* Type: SwiftUI text styles at macOS point sizes, in rem so text scaling follows the root size */
+  --font-size-mini: 0.625rem; /* 10px; mini controls only */
   --font-size-caption: 0.6875rem; /* 11px; SwiftUI caption is 10, raised for legibility */
   --font-size-subheadline: 0.6875rem; /* 11px */
   --font-size-callout: 0.75rem; /* 12px */
@@ -94,7 +109,11 @@
   --radius-sheet: 12px;
 
   /* Layout */
-  --size-toolbar-height: 52px;
+  --size-toolbar-height: 40px; /* the unified title bar */
+  --size-toolbar-item: 28px; /* icon button hit area; small 24 */
+  --size-toolbar-item-small: 24px;
+  --size-traffic-lights: 76px; /* room the macOS window buttons need at the start */
+  --size-caption-button: 46px; /* Windows caption button width */
   --size-sidebar-width: 310px;
   --size-sidebar-min: 250px;
   --size-sidebar-max: 440px;
@@ -107,7 +126,9 @@
   --size-detail-min: 300px;
   --size-control-height: 22px;
   --size-control-height-small: 19px;
+  --size-control-height-mini: 16px;
   --size-row-height: 28px;
+  --size-row-height-two-line: 36px;
   --size-popover-width: 280px;
   --size-divider-hit: 9px;
 
@@ -116,19 +137,6 @@
   --motion-duration-medium: 180ms;
   --motion-duration-long: 220ms;
   --motion-easing-standard: ease-in-out;
-
-  /* Aliases kept for the application shell (src/app/shell.css) and earlier code */
-  --color-background: var(--color-content);
-  --color-background-sidebar: var(--color-sidebar);
-  --color-background-toolbar: var(--color-toolbar);
-  --color-surface: var(--color-control);
-  --color-surface-hover: var(--color-control-hover);
-  --color-surface-selected: var(--color-selection-active);
-  --color-border: var(--color-separator);
-  --color-danger: var(--color-error);
-  --font-size-small: var(--font-size-callout);
-  --font-size-title: var(--font-size-title3);
-  --font-size-heading: var(--font-size-title2);
 }
 
 :root[data-theme="light"] {

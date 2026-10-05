@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 
-import { InfoCircleIcon } from "./icons";
+import { Icon } from "./icons/Icon";
 
 import "./InfoButton.css";
 
@@ -132,7 +132,7 @@ export function InfoButton({ title, details }: InfoButtonProps): ReactElement {
           }
         }}
       >
-        <InfoCircleIcon size={16} />
+        <Icon name="information" size={16} />
       </button>
       <span id={descriptionId} className="ps-info-description">
         {details}

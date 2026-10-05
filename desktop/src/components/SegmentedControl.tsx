@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type ReactElement, useRef } from "react";
 
+import type { ControlSize } from "./Button";
 import { nextIndexForKey } from "./indexNavigation";
 
 import "./SegmentedControl.css";
@@ -20,6 +21,8 @@ export interface SegmentedControlProps<V extends string> {
   value: V;
   onChange: (value: V) => void;
   disabled?: boolean;
+  /** Regular (22 px) or small (19 px); mini is not a segmented size on macOS. */
+  size?: Exclude<ControlSize, "mini">;
 }
 
 /**
@@ -33,6 +36,7 @@ export function SegmentedControl<V extends string>({
   value,
   onChange,
   disabled = false,
+  size = "regular",
 }: SegmentedControlProps<V>): ReactElement {
   const groupRef = useRef<HTMLDivElement>(null);
   const enabled = segments.filter((segment) => segment.disabled !== true);
@@ -54,7 +58,9 @@ export function SegmentedControl<V extends string>({
     <div
       ref={groupRef}
       className="ps-segmented"
+      data-size={size}
       role="radiogroup"
+      aria-disabled={disabled || undefined}
       aria-label={label}
       onKeyDown={handleKeyDown}
     >

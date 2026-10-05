@@ -21,12 +21,17 @@
   overflow: auto;
 }
 
+.ps-split-pane[hidden] {
+  display: none;
+}
+
 .ps-split-pane[data-flexible="true"] {
   flex: 1 1 0;
 }
 
 .ps-split-divider {
   position: relative;
+  z-index: 1;
   flex: 0 0 1px;
   background: var(--color-divider);
   outline: none;

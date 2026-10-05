@@ -1,0 +1,123 @@
+/*
+ * Menus in the native style: a rounded translucent panel with a soft shadow, 22 px entries in body
+ * text, an accent highlight, a checkmark column and right-aligned shortcuts.
+ */
+.ps-menu-button {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.ps-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  box-sizing: border-box;
+  min-width: 200px;
+  max-width: 320px;
+  margin: 0;
+  padding: 5px;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-tight);
+  list-style: none;
+  background: var(--color-menu);
+  border-radius: var(--radius-field);
+  box-shadow: var(--shadow-menu);
+  backdrop-filter: blur(20px);
+  animation: ps-menu-appear var(--motion-duration-short) var(--motion-easing-standard);
+}
+
+.ps-menu[data-align="start"] {
+  right: auto;
+  left: 0;
+}
+
+.ps-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  min-height: 22px;
+  margin: 0;
+  padding: 0 var(--space-3-5) 0 var(--space-1);
+  font: inherit;
+  color: var(--color-text);
+  text-align: start;
+  white-space: nowrap;
+  cursor: default;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-small);
+}
+
+.ps-menu-item:hover:not(:disabled),
+.ps-menu-item:focus-visible {
+  color: var(--color-accent-text);
+  background: var(--color-accent);
+  outline: none;
+}
+
+.ps-menu-item:disabled {
+  color: var(--color-text-disabled);
+}
+
+.ps-menu-check {
+  display: inline-flex;
+  flex: 0 0 auto;
+  justify-content: center;
+  width: 16px;
+}
+
+.ps-menu-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ps-menu-shortcut {
+  flex: 0 0 auto;
+  margin-left: var(--space-6);
+  color: var(--color-text-secondary);
+}
+
+.ps-menu-item:hover:not(:disabled) .ps-menu-shortcut,
+.ps-menu-item:focus-visible .ps-menu-shortcut {
+  color: inherit;
+}
+
+.ps-menu-heading {
+  padding: var(--space-1) var(--space-3-5) var(--space-1) 21px;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+}
+
+.ps-menu-separated {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--color-separator);
+}
+
+@keyframes ps-menu-appear {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (forced-colors: active) {
+  .ps-menu {
+    border: 1px solid CanvasText;
+  }
+
+  .ps-menu-item:hover:not(:disabled),
+  .ps-menu-item:focus-visible {
+    color: HighlightText;
+    background: Highlight;
+  }
+}

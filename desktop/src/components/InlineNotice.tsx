@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from "react";
 
-import { XmarkIcon, NoticeIcon } from "./icons";
+import { Icon, type IconName } from "./icons/Icon";
 
 import "./InlineNotice.css";
 
@@ -17,6 +17,12 @@ export interface InlineNoticeProps {
   /** When given, shows a dismiss button that calls it. */
   onDismiss?: () => void;
 }
+
+const severityIcons: Readonly<Record<NoticeSeverity, IconName>> = {
+  error: "error",
+  warning: "warning",
+  information: "information",
+};
 
 const severityNames: Readonly<Record<NoticeSeverity, string>> = {
   error: "Error",
@@ -38,7 +44,7 @@ export function InlineNotice({
   return (
     <div className="ps-notice" data-severity={severity} role={severity === "error" ? "alert" : "status"}>
       <span className="ps-notice-icon">
-        <NoticeIcon severity={severity} />
+        <Icon name={severityIcons[severity]} filled />
       </span>
       <div className="ps-notice-body">
         <span className="ps-notice-prefix">{severityNames[severity]}: </span>
@@ -53,7 +59,7 @@ export function InlineNotice({
           title="Dismiss"
           onClick={onDismiss}
         >
-          <XmarkIcon size={14} />
+          <Icon name="close" size={12} />
         </button>
       )}
     </div>

@@ -1,7 +1,11 @@
-/* Buttons: macOS bordered rounded button, accent-filled prominent button, borderless icon button. */
+/*
+ * Buttons: macOS bordered rounded button (22 px regular, 19 small, 16 mini), accent-filled
+ * prominent button, borderless button and the borderless toolbar item.
+ */
 .ps-button {
   box-sizing: border-box;
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
@@ -19,23 +23,36 @@
   box-shadow: var(--shadow-control);
   cursor: default;
   user-select: none;
-  transition: background-color var(--motion-duration-short) var(--motion-easing-standard);
+  transition:
+    background-color var(--motion-duration-short) var(--motion-easing-standard),
+    color var(--motion-duration-short) var(--motion-easing-standard);
 }
 
 .ps-button[data-size="small"] {
   min-height: var(--size-control-height-small);
   padding: 0 var(--space-3);
-  font-size: var(--font-size-callout);
+  font-size: var(--font-size-caption);
+  border-radius: 5px;
+}
+
+.ps-button[data-size="mini"] {
+  min-height: var(--size-control-height-mini);
+  padding: 0 var(--space-2-5);
+  font-size: var(--font-size-mini);
+  border-radius: var(--radius-small);
 }
 
 .ps-button[data-icon-only="true"] {
   min-width: var(--size-control-height);
-  padding: 0 var(--space-2);
+  padding: 0 var(--space-1);
 }
 
 .ps-button[data-icon-only="true"][data-size="small"] {
   min-width: var(--size-control-height-small);
-  padding: 0 var(--space-2);
+}
+
+.ps-button[data-icon-only="true"][data-size="mini"] {
+  min-width: var(--size-control-height-mini);
 }
 
 .ps-button:hover:not(:disabled) {
@@ -77,23 +94,64 @@
   background: var(--color-control);
 }
 
-.ps-button[data-variant="borderless"] {
+.ps-button[data-variant="borderless"],
+.ps-button[data-variant="toolbar"] {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
 }
 
-.ps-button[data-variant="borderless"]:hover:not(:disabled) {
+.ps-button[data-variant="borderless"]:hover:not(:disabled),
+.ps-button[data-variant="toolbar"]:hover:not(:disabled) {
   background: var(--color-borderless-hover);
 }
 
-.ps-button[data-variant="borderless"]:active:not(:disabled) {
-  background: var(--color-control-pressed);
+.ps-button[data-variant="borderless"]:active:not(:disabled),
+.ps-button[data-variant="toolbar"]:active:not(:disabled),
+.ps-button[data-variant="toolbar"][aria-expanded="true"] {
+  background: var(--color-borderless-pressed);
+}
+
+/* Toolbar items: quiet secondary glyphs that darken on hover; a toggle that is on takes the accent. */
+.ps-button[data-variant="toolbar"] {
+  min-height: var(--size-toolbar-item);
+  padding: 0 var(--space-3);
+  color: var(--color-text-secondary);
+}
+
+.ps-button[data-variant="toolbar"][data-icon-only="true"] {
+  min-width: var(--size-toolbar-item);
+  padding: 0;
+}
+
+.ps-button[data-variant="toolbar"][data-size="small"] {
+  min-height: var(--size-toolbar-item-small);
+  font-size: var(--font-size-body);
+}
+
+.ps-button[data-variant="toolbar"][data-icon-only="true"][data-size="small"] {
+  min-width: var(--size-toolbar-item-small);
+}
+
+.ps-button[data-variant="toolbar"]:hover:not(:disabled) {
+  color: var(--color-text);
+}
+
+.ps-button[data-variant="toolbar"][aria-pressed="true"] {
+  color: var(--color-accent);
+}
+
+.ps-button[data-variant="toolbar"]:disabled {
+  color: var(--color-text-disabled);
 }
 
 @media (forced-colors: active) {
   .ps-button {
     border: 1px solid ButtonText;
+  }
+
+  .ps-button[data-variant="toolbar"] {
+    border-color: transparent;
   }
 
   .ps-button:disabled {
