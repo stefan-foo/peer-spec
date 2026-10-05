@@ -17,6 +17,9 @@ rust-version = "1.98.0"
 # tools/cef-fetch/cef-archives.json (CEF 152.0.6, the build metadata of 152.3.0+152.0.6).
 cef-dll-sys = { version = "=152.3.0", default-features = false }
 libc = "=0.2.189"
+# Core-owned file-event source (SPEC-008 T1.16, D25): inotify, FSEvents and ReadDirectoryChangesW
+# behind one API. Used only by the core's watch module.
+notify = "=8.2.0"
 pulldown-cmark = "=0.13.4"
 # Native folder dialog for the desktop host. On Linux it uses the XDG desktop portal only, so the
 # host links no GTK 3 (D29).
