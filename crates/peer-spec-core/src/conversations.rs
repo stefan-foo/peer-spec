@@ -2,13 +2,22 @@
 //! neither message text nor opening a draft can start a provider or change source.
 use crate::{ChangeKind, Workbench, WorkbenchError, WriterSection};
 use rusqlite::{Connection, OptionalExtension, params};
+mod actor;
 pub(crate) mod deletion;
 mod drafts;
 mod export;
 pub(crate) mod preferences;
+mod snapshot;
+mod summaries;
+pub use actor::Actor;
 pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
 pub(crate) use drafts::{TransientDraft, TransientInlineAnchor};
 pub use preferences::{ComposerPreferences, DiscussionComposerMode};
+pub use snapshot::{ConversationSnapshot, MESSAGE_PAGE_SIZE, MessagePage};
+pub use summaries::{
+    DISCUSSION_PAGE_SIZE, DiscussionCursor, DiscussionFilter, DiscussionPage, DiscussionSort,
+    DiscussionSummary,
+};
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE conversations (
@@ -156,7 +165,10 @@ pub struct Message {
     pub version: i64,
     pub body: String,
     pub html: String,
+    /// The stored author string (`local-human` or `<provider>:<model>`), kept for existing callers.
     pub actor: String,
+    /// The same author as a typed value derived from `actor`; no stored format changes.
+    pub author: Actor,
     pub recorded_at: String,
 }
 
@@ -1019,6 +1031,7 @@ fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
         html: crate::reader::render_message(&body),
         body,
         actor: r.get(5)?,
+        author: r.get(5)?,
         recorded_at: r.get(6)?,
     })
 }

@@ -7,6 +7,7 @@ mod catalog_watch;
 mod changes;
 mod conversations;
 mod deletion;
+mod domain_rules;
 mod preferences;
 mod prompts;
 mod references;

@@ -336,7 +336,7 @@
 
 ### T5.3 Discussions, actors and editable messages
 
-- [ ] Implemented
+- [x] Implemented
 - [ ] Verified on macOS
 - Objective: `discussion_summaries(spec, scope, filter, sort, cursor)` with `is_unread` and `has_more`; `Actor` enum; `editable_message_id` in the conversation snapshot; posting keeps the newest page visible.
 - Traceability: REQ-047.1, 047.3; SCN-215.
