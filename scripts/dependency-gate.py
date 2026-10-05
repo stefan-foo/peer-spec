@@ -45,6 +45,9 @@ class Policy:
     # has none. A package with no licence at all grants no rights and is never clarified.
     clarifications: dict[tuple[str, str, str], str]
     cargo_registries: frozenset[str]
+    # (crate "name@version", licence) of build-only per-crate licence exceptions: a licence outside
+    # the shipped allowlist that cargo-deny, which has no build-only class, can admit only per crate.
+    build_only_exceptions: frozenset[tuple[str, str]]
     deny_exceptions: frozenset[str]  # "advisory <id>", "clarify <crate>", "skip <crate>" approved in approvals.toml
 
     @staticmethod
@@ -72,6 +75,11 @@ class Policy:
                 if entry.get("license-files")
             },
             cargo_registries=frozenset(data["sources"]["cargo-registries"]),
+            build_only_exceptions=frozenset(
+                (entry["crate"], entry["license"])
+                for entry in data.get("build-only-license-exception", [])
+                if entry.get("reason") and entry.get("approval")
+            ),
             deny_exceptions=frozenset(entry["id"] for entry in recorded.get("deny-exception", []) if entry.get("reason")),
         )
 
@@ -160,14 +168,15 @@ def check_consistency(policy: Policy, deny_path: Path = DENY_PATH) -> list[str]:
         (entry["crate"], licence) for entry in deny["licenses"].get("exceptions", []) for licence in entry["allow"]
     }
     policy_exceptions = {(name, licence) for (eco, name), licence in policy.exceptions.items() if eco == "cargo"}
+    policy_exceptions |= policy.build_only_exceptions
     if deny_exceptions != policy_exceptions:
         errors.append(
-            "deny.toml licence exceptions differ from policy cargo exceptions: "
+            "deny.toml licence exceptions differ from policy cargo and build-only exceptions: "
             f"only in deny.toml {sorted(deny_exceptions - policy_exceptions)}, "
             f"only in policy {sorted(policy_exceptions - deny_exceptions)}"
         )
     # "Rejected" must stay true: no allowlist or exception may admit a rejected licence family.
-    admitted = policy.shipped | policy.build_only_extra | set(policy.exceptions.values()) | set(policy.clarifications.values())
+    admitted = policy.shipped | policy.build_only_extra | set(policy.exceptions.values()) | set(policy.clarifications.values()) | {licence for _, licence in policy.build_only_exceptions}
     for licence in sorted(admitted):
         if any(licence == rejected or licence.startswith(f"{rejected}-") or licence.startswith(f"{rejected}+") for rejected in policy.rejected):
             errors.append(f"supply-chain/policy.toml admits the rejected licence {licence}")

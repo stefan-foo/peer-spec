@@ -5,17 +5,96 @@
 //! The CEF binary distribution is pinned in `tools/cef-fetch/cef-archives.json` and checked by
 //! `build.rs`; `main.rs` hands CEF's helper processes to the runtime before [`crate::run`].
 
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
 #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
 compile_error!("peer-spec-desktop supports Windows, Linux and macOS only");
 
-/// Runtime attributes for Windows and Linux: CEF with its defaults.
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-pub(crate) fn runtime() -> tauri_runtime_cef::Cef {
-    tauri_runtime_cef::Cef::default()
+/// The web engine this build runs, for About and diagnostics (D31).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WebEngineInfo {
+    /// `Chromium (CEF)`, or `WebKit` on macOS.
+    pub name: String,
+    /// The pinned Chromium version; `None` for the system WebKit, whose version the OS owns.
+    pub version: Option<String>,
+    /// The pinned CEF build, for example `152.0.6+g708dc14+chromium-152.0.7977.83`.
+    pub cef_version: Option<String>,
 }
 
-/// Runtime attributes for macOS: the system WebKit through wry.
+/// The engine this build was compiled for.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) fn info() -> WebEngineInfo {
+    WebEngineInfo {
+        name: "Chromium (CEF)".to_owned(),
+        version: Some(env!("PEERSPEC_CHROMIUM_VERSION").to_owned()),
+        cef_version: Some(env!("PEERSPEC_CEF_VERSION").to_owned()),
+    }
+}
+
+/// The engine this build was compiled for.
 #[cfg(target_os = "macos")]
-pub(crate) fn runtime() -> tauri_runtime_wry::Wry {
+pub(crate) fn info() -> WebEngineInfo {
+    WebEngineInfo {
+        name: "WebKit".to_owned(),
+        version: None,
+        cef_version: None,
+    }
+}
+
+/// Where CEF keeps its profile and caches: under the data directory, so two data directories
+/// never share a Chromium profile (D25). Chromium's process singleton ends a second process that
+/// opens a profile another process uses, which would silently end a launch with a different
+/// `--data-directory`.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn cef_cache_directory(data_directory: &Path) -> PathBuf {
+    data_directory.join("webview").join("cef")
+}
+
+/// Runtime attributes for Windows and Linux: CEF with its profile under `data_directory`. When
+/// the data directory is unknown (the workbench was refused without an explicit directory), CEF
+/// keeps its own default profile location.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) fn runtime(data_directory: Option<&Path>) -> tauri_runtime_cef::Cef {
+    let cef = tauri_runtime_cef::Cef::default();
+    match data_directory {
+        Some(directory) => cef.root_cache_path(cef_cache_directory(directory)),
+        None => cef,
+    }
+}
+
+/// Runtime attributes for macOS: the system WebKit through wry, which keeps its website data in
+/// the system store until the macOS profile location is decided.
+#[cfg(target_os = "macos")]
+pub(crate) fn runtime(_data_directory: Option<&Path>) -> tauri_runtime_wry::Wry {
     tauri_runtime_wry::Wry::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cef_profile_lives_under_the_data_directory() {
+        let directory = Path::new("data");
+        assert_eq!(
+            cef_cache_directory(directory),
+            directory.join("webview").join("cef")
+        );
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[test]
+    fn engine_info_names_the_pinned_chromium() {
+        let info = info();
+        assert_eq!(info.name, "Chromium (CEF)");
+        let chromium = info.version.expect("CEF builds record a Chromium version");
+        assert!(chromium.chars().next().is_some_and(|c| c.is_ascii_digit()));
+        assert!(
+            info.cef_version
+                .expect("CEF builds record a CEF version")
+                .ends_with(&format!("chromium-{chromium}"))
+        );
+    }
 }
