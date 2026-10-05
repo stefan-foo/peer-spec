@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+
+import type { CatalogPresentation, ProjectRow, SpecificationRow } from "../../generated/bindings";
+import { catalogTree, visibleRows } from "./treeModel";
+
+function specification(id: string, projectId: string | null): SpecificationRow {
+  return {
+    id,
+    project_id: projectId,
+    title: id,
+    path: `/p/${id}`,
+    relative_path: `.specs/${id}`,
+    available: true,
+    modified_at: null,
+    last_activity_at: null,
+  };
+}
+
+function project(id: string, count: number, warnings: string[] = []): ProjectRow {
+  return {
+    id,
+    label: id,
+    path: `/p/${id}`,
+    roots: [".specs"],
+    specifications: Array.from({ length: count }, (_, index) => specification(`${id}-s${String(index)}`, id)),
+    warnings,
+    catalog_generation: 1,
+  };
+}
+
+function presentation(projects: ProjectRow[], standalone: SpecificationRow[] = []): CatalogPresentation {
+  return { catalog_generation: 1, projects, standalone_specs: standalone, archived: [] };
+}
+
+const compact = { searching: false, expandedLists: new Set<string>(), selection: null };
+
+describe("catalogTree", () => {
+  it("keeps the core's order and shows five specifications with Show more", () => {
+    const [node] = catalogTree(presentation([project("a", 7)]), compact);
+    expect(node?.children.map((child) => child.id)).toEqual([
+      "specification:a-s0",
+      "specification:a-s1",
+      "specification:a-s2",
+      "specification:a-s3",
+      "specification:a-s4",
+      "show-more:a",
+    ]);
+  });
+
+  it("keeps a selected specification beyond the first five visible", () => {
+    const [node] = catalogTree(presentation([project("a", 7)]), {
+      ...compact,
+      selection: { kind: "specification", id: "a-s6" },
+    });
+    expect(node?.children.map((child) => child.id)).toContain("specification:a-s6");
+  });
+
+  it("shows every specification with Show less once expanded, and all without either while searching", () => {
+    const expanded = catalogTree(presentation([project("a", 7)]), {
+      ...compact,
+      expandedLists: new Set(["a"]),
+    });
+    expect(expanded[0]?.children).toHaveLength(8);
+    expect(expanded[0]?.children.at(-1)?.id).toBe("show-less:a");
+
+    const searching = catalogTree(presentation([project("a", 7)]), { ...compact, searching: true });
+    expect(searching[0]?.children).toHaveLength(7);
+  });
+
+  it("lists project warnings and opened specifications", () => {
+    const nodes = catalogTree(
+      presentation([project("a", 1, ["Folder missing"])], [specification("x", null)]),
+      compact,
+    );
+    expect(nodes[0]?.children.map((child) => child.row.kind)).toEqual(["specification", "notice"]);
+    expect(nodes[1]?.row).toEqual({ kind: "section", title: "Opened specifications" });
+    expect(nodes[1]?.children.map((child) => child.id)).toEqual(["specification:x"]);
+  });
+});
+
+describe("visibleRows", () => {
+  it("skips the children of collapsed rows", () => {
+    const nodes = catalogTree(presentation([project("a", 2), project("b", 1)]), compact);
+    const rows = visibleRows(nodes, new Set(["project:a"]));
+    expect(rows.map((row) => [row.node.id, row.level])).toEqual([
+      ["project:a", 1],
+      ["project:b", 1],
+      ["specification:b-s0", 2],
+    ]);
+  });
+});
