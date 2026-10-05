@@ -591,8 +591,18 @@ struct ProposalReviewDriver {
         // Startup metadata discovery uses the installed provider without any model turn.
         try await waitUntil { !workspace.agentSettings.isDiscovering }
         guard let providerModel = workspace.agentSettings.setup?.models.first else { fatalError("Worker submission check requires installed provider metadata") }
+        // Discovery alone does not configure the core. Save the fixture's provider choice before asking
+        // composer_state for admission advice; the paused queue ensures no model turn starts.
+        workspace.agentSettings.modelID = providerModel.id
+        workspace.agentSettings.reasoningEffort = providerModel.defaultReasoningEffort
+        guard await workspace.agentSettings.configure() else {
+            fatalError("Worker submission requires saved provider settings: \(workspace.agentSettings.failure ?? "no failure")")
+        }
         session.selectModel(providerModel.id)
         session.selectReasoningEffort(providerModel.defaultReasoningEffort)
+        try await waitUntil { !session.isSaving }
+        await session.refreshComposerState()
+        guard session.canSubmitComposerMessage else { fatalError("Worker fixture is not ready to submit: \(session.composerSendHelp)") }
         let count = activity.snapshot?.jobs.count
         session.activateComposerAction()
         try await waitUntil { !session.isPosting && !session.isAdmittingAgentAction && session.body.isEmpty }

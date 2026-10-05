@@ -13,7 +13,8 @@ struct ProjectLifecycleDriver {
             return
         }
         // Without an explicit directory the core chooses it; the app never computes a default.
-        precondition(try WorkbenchLaunchConfiguration(arguments: ["PeerSpec"]).dataDirectory == nil)
+        let defaultLaunch = try WorkbenchLaunchConfiguration(arguments: ["PeerSpec"])
+        precondition(defaultLaunch.dataDirectory == nil)
         let fixture = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("peer-spec-native-projects-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: fixture) }

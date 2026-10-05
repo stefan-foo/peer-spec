@@ -416,7 +416,7 @@ final class WorkbenchViewModel: ObservableObject {
     /// Reloads the catalog a `CatalogChanged` notice announced, then reads the open specification's document
     /// inventory again, because the core's background scans that follow file events publish only that notice.
     private func reloadCatalogAndReconcileOpenDocuments() async {
-        await reloadCatalog()
+        await readCatalog()
         guard let specificationID = selectedSpecification?.id else { return }
         await reconcileOpenDocuments(specificationID: specificationID)
     }
@@ -693,22 +693,27 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     func reloadCatalog() async {
+        await catalogRefresh.refresh()
+    }
+
+    /// Serial catalog reads share the notice refresh. Search generations affect only the sidebar
+    /// presentation; a mutation invalidates the snapshot through its catalog lifetime.
+    private func readCatalog() async {
         guard let workbench else { return }
-        catalogGeneration &+= 1
-        let generation = catalogGeneration
+        let lifecycle = catalogLifecycle
         isLoadingCatalog = true
         catalogFailure = nil
         do {
             let snapshot = try await workbench.listCatalog()
-            guard generation == catalogGeneration, !Task.isCancelled else { return }
+            guard lifecycle == catalogLifecycle, !Task.isCancelled else { return }
             await acceptCatalog(snapshot).value
         } catch let error where Self.isCancellation(error) {
             return
         } catch {
-            guard generation == catalogGeneration else { return }
+            guard lifecycle == catalogLifecycle else { return }
             catalogFailure = Self.describe(error)
         }
-        if generation == catalogGeneration { isLoadingCatalog = false }
+        if lifecycle == catalogLifecycle { isLoadingCatalog = false }
     }
 
     func setSearchQuery(_ value: String) {
