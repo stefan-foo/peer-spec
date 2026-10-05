@@ -1,6 +1,7 @@
 //! Process groups behind [`ProcessTree`], the child's signal mask and exit status.
 use std::io;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus};
 
 /// A spawned child that leads its own process group, so [`Self::kill`] reaches the child and
@@ -38,6 +39,12 @@ impl ProcessTree {
             libc::kill(-(self.child.id() as i32), libc::SIGKILL);
         }
     }
+}
+
+/// Where Git is installed outside `PATH`. Unix targets resolve Git from `PATH` only
+/// (design §6), so there are none.
+pub(crate) fn git_install_locations() -> Vec<PathBuf> {
+    Vec::new()
 }
 
 /// Unblocks child-exit signals in the started process only; the caller's mask is unchanged.

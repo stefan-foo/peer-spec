@@ -31,7 +31,6 @@ fn post(app: &Workbench, draft: &Draft, body: &str) -> Submission {
         .unwrap()
 }
 
-#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn discussion_deletion_removes_live_data_without_source_or_provenance_loss_and_never_resurrects() {
     for inline in [false, true] {
@@ -306,7 +305,6 @@ fn draft_deletion_is_exact_atomic_and_cannot_expand_to_a_posted_discussion() {
     }
 }
 
-#[cfg_attr(not(unix), ignore = "needs the Windows install steps (T1.10)")]
 #[test]
 fn discussion_preview_refuses_new_input_changed_proposal_recovery_and_partial_database_deletion() {
     let fixture = ProposalFixture::new();

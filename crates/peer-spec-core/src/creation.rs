@@ -120,9 +120,6 @@ pub(crate) fn preview(
 }
 
 fn mkdir(parent: &File, name: &str) -> Result<(), WorkbenchError> {
-    if name.contains('\0') {
-        return Err(WorkbenchError::InvalidInput("Invalid folder name.".into()));
-    }
     platform::create_child_directory(parent, name.as_ref(), AccessMode::SHARED_DIRECTORY)?;
     platform::sync_directory(parent)?;
     Ok(())
@@ -379,13 +376,7 @@ fn publish(
     stage_identity: &str,
 ) -> Result<(), WorkbenchError> {
     let from = record.stage_name()?;
-    if from.contains('\0') {
-        return Err(WorkbenchError::InvalidInput("Invalid stage name.".into()));
-    }
     let folder = file_name(&record.target)?;
-    if folder.contains('\0') {
-        return Err(WorkbenchError::InvalidInput("Invalid destination.".into()));
-    }
     writer.record(
         &record.id,
         StepKind::PublishIntent,
