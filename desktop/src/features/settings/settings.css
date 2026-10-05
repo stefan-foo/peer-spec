@@ -1,0 +1,310 @@
+/*
+ * Settings panel, after the native Settings window (desktop/design/swift-reference/app-shell.md
+ * §7: 720 x 480, left navigation 175 wide, content padding 24) and the design tokens.
+ */
+
+.settings-dialog {
+  box-sizing: border-box;
+  width: min(720px, calc(100vw - 2 * var(--space-6)));
+  height: min(480px, calc(100vh - 2 * var(--space-6)));
+  padding: 0;
+  color: var(--color-text);
+  background: var(--color-window);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-sheet);
+  overflow: hidden;
+}
+
+.settings-dialog[open] {
+  display: flex;
+}
+
+.settings-dialog::backdrop {
+  background: rgb(0 0 0 / 25%);
+}
+
+.settings-nav {
+  flex: 0 0 175px;
+  box-sizing: border-box;
+  padding: var(--space-4) 0;
+  background: var(--color-sidebar);
+  border-right: 1px solid var(--color-separator);
+}
+
+.settings-nav .ps-list {
+  background: transparent;
+}
+
+.settings-nav-row {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  font-size: var(--font-size-body);
+}
+
+.settings-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--space-6);
+  overflow-y: auto;
+}
+
+.settings-header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-5);
+}
+
+.settings-header h2 {
+  margin: 0;
+  font-size: var(--font-size-title3);
+  font-weight: var(--font-weight-semibold);
+}
+
+.settings-pane-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  font-size: var(--font-size-body);
+}
+
+.settings-lead,
+.settings-body,
+.settings-caption,
+.settings-note {
+  margin: 0;
+}
+
+.settings-lead,
+.settings-secondary,
+.settings-caption {
+  color: var(--color-text-secondary);
+}
+
+.settings-caption {
+  font-size: var(--font-size-caption);
+}
+
+.settings-note {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+}
+
+.settings-rule {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--color-separator);
+}
+
+.settings-heading {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.settings-heading h3,
+.settings-subheading {
+  margin: 0;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+}
+
+.settings-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-3) var(--space-5);
+  margin: 0;
+}
+
+.settings-facts dt {
+  color: var(--color-text-secondary);
+}
+
+.settings-facts dd {
+  margin: 0;
+  min-width: 0;
+  user-select: text;
+}
+
+.settings-path {
+  overflow-wrap: anywhere;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-callout);
+}
+
+.settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding-left: var(--space-5);
+  user-select: text;
+}
+
+.settings-actions {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.settings-spacer {
+  flex: 1 1 auto;
+}
+
+.storage-totals {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.storage-total {
+  font-size: var(--font-size-title2);
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.storage-table th,
+.storage-table td {
+  padding: var(--space-2) var(--space-4) var(--space-2) 0;
+  text-align: start;
+}
+
+.storage-table th {
+  font-weight: var(--font-weight-semibold);
+}
+
+.storage-number {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Appearance cards: height 88, inner radius 8, outer ring radius 12 (2 accent when selected). */
+.appearance-choices {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-5);
+}
+
+.appearance-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: stretch;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: default;
+}
+
+.appearance-card {
+  display: block;
+  padding: 4px;
+  border: 1px solid light-dark(rgba(0, 0, 0, 0.25), rgba(255, 255, 255, 0.25));
+  border-radius: 12px;
+}
+
+.appearance-choice[data-selected="true"] .appearance-card {
+  border: 2px solid var(--color-accent);
+  padding: 3px;
+}
+
+.appearance-choice:focus-visible .appearance-card {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.appearance-label {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-size-callout);
+}
+
+.appearance-choice[data-selected="true"] .appearance-label .ps-icon {
+  color: var(--color-accent);
+}
+
+.appearance-preview {
+  position: relative;
+  display: block;
+  height: 88px;
+  overflow: hidden;
+  border-radius: 8px;
+}
+
+.appearance-window {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.appearance-window[data-preview="light"] {
+  --preview-bar: #e8e8e8;
+  --preview-sidebar: #f0f0f0;
+  --preview-page: #ffffff;
+  --preview-line: #c9c9c9;
+}
+
+.appearance-window[data-preview="dark"] {
+  --preview-bar: #3a3a3a;
+  --preview-sidebar: #2a2a2a;
+  --preview-page: #1e1e1e;
+  --preview-line: #555555;
+}
+
+.appearance-window-bar {
+  flex: 0 0 14px;
+  background: var(--preview-bar);
+}
+
+.appearance-window-body {
+  display: flex;
+  flex: 1 1 auto;
+}
+
+.appearance-window-sidebar {
+  flex: 0 0 28%;
+  background: var(--preview-sidebar);
+}
+
+.appearance-window-page {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  background: var(--preview-page);
+}
+
+.appearance-window-page span {
+  display: block;
+  height: 5px;
+  background: var(--preview-line);
+  border-radius: 2px;
+}
+
+.appearance-window-page span:last-child {
+  width: 60%;
+}
+
+/* The System card shows the light window with the dark one on its right half. */
+.appearance-preview-dark-half {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 0 0 50%);
+}

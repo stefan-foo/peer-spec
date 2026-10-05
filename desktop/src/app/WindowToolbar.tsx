@@ -1,12 +1,9 @@
-import { useState } from "react";
-
-import { Icon, IconButton, MenuButton, SegmentedControl } from "../components";
+import { Icon, IconButton, SegmentedControl } from "../components";
 import type { SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
 import { useReaderControls } from "../features/reader/ReaderControls";
 import { zoomLabel, zoomLimits } from "../features/reader/readerState";
-import { type AppearancePreference, appearanceOptions } from "../theme/appearance";
-import { commandShortcutLabel, runAppCommand } from "./appCommands";
+import { commandShortcutLabel } from "./appCommands";
 import { Breadcrumb } from "./Breadcrumb";
 import { WindowControls } from "./WindowControls";
 import type { WindowChrome } from "./windowChrome";
@@ -61,8 +58,6 @@ interface WindowToolbarProps {
   /** The selected project or specification, shown as the location. */
   selected: SelectedEntry | null;
   onSelect: (selection: CatalogSelection) => void;
-  appearance: AppearancePreference;
-  onAppearanceChange: (preference: AppearancePreference) => void;
 }
 
 const readerModes = [
@@ -75,8 +70,7 @@ const readerModes = [
  * location, then the document tools. The presentation (Read or Source) and the zoom work on the
  * shown document (T2.9). Tools of features that are not built yet (discussions, notifications,
  * activity, open in editor, outline) are present but disabled, so the layout is final and nothing
- * pretends to work. The trailing More menu holds
- * the appearance until Settings exist. On Windows the caption buttons end the bar.
+ * pretends to work. On Windows the caption buttons end the bar.
  */
 export function WindowToolbar({
   chrome,
@@ -84,10 +78,7 @@ export function WindowToolbar({
   onToggleSidebar,
   selected,
   onSelect,
-  appearance,
-  onAppearanceChange,
 }: WindowToolbarProps) {
-  const [moreOpen, setMoreOpen] = useState(false);
   const reader = useReaderControls();
 
   return (
@@ -167,37 +158,6 @@ export function WindowToolbar({
         </div>
         <div className="toolbar-group" role="group" aria-label="View">
           <IconButton variant="toolbar" label="Show outline" icon={<Icon name="outline" />} disabled />
-          <MenuButton
-            label="View options"
-            icon={<Icon name="more" />}
-            variant="toolbar"
-            size="regular"
-            open={moreOpen}
-            onOpenChange={setMoreOpen}
-            actions={[
-              {
-                label: sidebarVisible ? "Hide sidebar" : "Show sidebar",
-                shortcut: sidebarShortcut,
-                onSelect: onToggleSidebar,
-              },
-              {
-                label: "Search projects and specifications",
-                shortcut: commandShortcutLabel("search_projects"),
-                onSelect: () => {
-                  runAppCommand("search_projects");
-                },
-              },
-              ...appearanceOptions.map((option, index) => ({
-                label: option.label,
-                group: "Appearance",
-                separated: index === 0,
-                checked: appearance === option.value,
-                onSelect: () => {
-                  onAppearanceChange(option.value);
-                },
-              })),
-            ]}
-          />
         </div>
       </div>
       {chrome === "custom" && <WindowControls />}
