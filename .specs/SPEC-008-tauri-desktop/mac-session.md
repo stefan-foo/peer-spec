@@ -1,0 +1,74 @@
+# Mac session checklist — SPEC-008
+
+Everything on branch `feature/SPEC-004-tauri-desktop` that needs a Mac. It collects the macOS work spread across [tasks.md](tasks.md); tasks.md stays the authoritative record, so tick boxes and add dated status bullets there, and write evidence under `evidence/`.
+
+Written 2026-10-05 on the Windows host. Since the SPEC-008 baseline `078dc87`, the core changed in 124 files (+11k lines). The FFI surface changed only additively (`ChangeKind::OperationProgressed` and the `OperationProgress` record; Swift ignores the case in `App/WorkbenchChanges.swift`). The core and FFI were type-checked for `aarch64-apple-darwin` from Windows, but no core test, Swift build or native suite has run on macOS since `078dc87`.
+
+## 0. Setup
+
+- Apple Silicon Mac, Rust from `rust-toolchain.toml`, Swift 6, Python 3.11+, Command Line Tools, Git 2.36 or newer on `PATH` (T1.19 resolves Git from `PATH` now, not `/usr/bin/git`).
+- Check out `feature/SPEC-004-tauri-desktop`. Commands below run from the repository root.
+
+## 1. Verify what exists (do first)
+
+This is C1 plus the macOS boxes of the increment-1 tasks. Fix regressions under SPEC-008 with a focused test each.
+
+1. Build the native app (rustfmt check, UniFFI bindings, Swift build, bundle):
+   `CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh`
+   - Regenerated `macOS/PeerSpecApp/Generated*/` must compile; the only expected FFI difference is `OperationProgressed`.
+   - T1.3: `scripts/compile-sqlite.sh` still compiles its own option list; switch it to read `tools/sqlite-build/reviewed-options.txt`. Check that the build cannot pick up a Homebrew SQLite through pkg-config (the script writes `sqlite3.pc` only in `lib/`).
+2. Full core tests: `./scripts/test-core.sh`. Areas changed on Windows and never run on macOS:
+   - T1.1 platform extraction (`platform/unix`, `platform/macos`): process groups, `flock` via std `try_lock`, identities.
+   - T1.4/T1.5 `SpecPath` and path normalization: `./scripts/test-core.sh -p peer-spec-core files::`
+   - T1.13 inventory warnings, including the Unix-only tests (backslash name, Latin-1 name; APFS refuses the latter, so it returns early): `./scripts/test-core.sh -p peer-spec-core inventory_tests`
+   - T1.16 `notify` file events (FSEvents backend): `./scripts/test-core.sh -p peer-spec-core watch::`
+   - T1.19/T1.20 Git policy, limits, SIGTERM-then-kill cancellation (only type-checked on Unix), progress, lock reports: `./scripts/test-core.sh -p peer-spec-core repository::`
+   - C4 wire format: `./scripts/test-core.sh -p peer-spec-core wire::`
+   - Renderer protocol (new host and frame messages): `./scripts/test-core.sh -p peer-spec-core renderer_protocol`
+   - Known suspects: `change_feed::tests::versioned_notices_skip_versions_already_published` (failed once on Windows, later passed), `review::presentation::tests::a_person_message_after_the_suggestion_collapses_it_in_the_presentation` (re-gated; fails on every OS).
+3. Native suites (need step 1):
+   - `./scripts/test-native-projects.sh`, `test-native-project-ordering.sh`, `test-native-storage.sh`
+   - `test-native-reader.sh`, `test-native-reader-rail.sh`, `test-native-transcript.sh`, `test-diagram-zoom.sh` — `renderer/protocol.json` gained entries (T2.4, T2.9) and `build-app.sh` now also copies the unused `renderer/hosts/tauri.*`.
+   - `test-native-repositories.sh`, `test-native-errors.sh` — Git changes (T1.19, T1.20).
+   - `test-native-proposals.sh`, `test-native-conversations.sh`, `test-native-external-files.sh`
+4. The macOS CI workflow on the branch (after the user pushes).
+5. Record results in `evidence/spec-007-verification.md` (C1) and tick the macOS boxes of T1.1, T1.3, T1.4, T1.5, T1.13, T1.16, T1.19, T1.20 and C4 that passed.
+
+## 2. Carried SPEC-007 items
+
+- **C2:** SCN-162 load with lock-hold and queue-wait instrumentation → `evidence/budgets-macos.md`; ask the user to confirm the budgets.
+- **C3:** parity ledger baseline `.specs/PARITY-LEDGER.md` with native evidence. Required before more increment 2–4 work counts as done (REQ-046.1).
+
+## 3. Native adoption (T1.27)
+
+Ready now:
+- Replace FSEvents (`App/FileEventStream.swift`) with the core source: call `Workbench::start_file_events()` after open (needs an FFI method), stop calling `note_file_events`, delete the FSEvents watch set. The desktop host does the same in `crates/peer-spec-desktop/src/state.rs`.
+- Git progress and cancel: show `OperationProgressed` for fetch and switch (no progress for worktree creation), and make fetch/switch/worktree creation cancellable; they no longer stop after 30 s. Cancelled commands report leftover lock files in the error text (D38: no startup lock scan).
+- Inventory warnings (T1.13): unreadable or badly named files are now warnings; expose them in the sidebar if the FFI carries them by then.
+
+Waits for core tasks (T1.22–T1.26): integration labels and the newer-policy notice, the enforcement matrix and weakest label in run details and Settings, the new reference-opening results, the `ModelRef` selector. These land together with T1.23/T1.24 (DR-04).
+
+Suites: `build-app.sh`, `test-native-proposals.sh`, `test-native-conversations.sh`, `test-native-external-files.sh`, `test-native-repositories.sh`, `test-native-errors.sh`; record manual policy checks.
+
+## 4. Proofs on macOS
+
+- **P1 (T0.5):** deny-within-broad-read and the scoped-read set → `evidence/proof-p1-macos.md`. `scripts/proof.py` has no `p1` command yet (T0.5 not implemented); the Linux run comes first.
+- **P5 (T0.10):** WKWebView content frame under D37 — no usable Tauri bridge in the frame, Isolation pattern on, CSP blocks inline script and remote loads, Mermaid works.
+- **P6 (T1.12):** iCloud Drive placeholders; dataless I/O policy and `SF_DATALESS` check.
+- **P7 (T0.8):** Git neutralisation (`python scripts/proof.py p7`).
+- **P8 (T0.7):** provider executable resolution (`python scripts/proof.py p8`).
+- APFS remount identity check only if deliberately chosen: `python3 scripts/test-identity-remount.py`.
+
+## 5. Tauri desktop app on macOS (WKWebView, D29)
+
+Never built on macOS. Code exists but is untested:
+- `menu.rs` native menu bar (Quit, View items, accelerators `CmdOrCtrl+=`, `-`, `0`, Find); the overlay title bar (T2.7).
+- Single instance through the plugin's macOS path; window-state restore; the data-directory key (`/var` vs `/private/var`, see the review fixes).
+- The renderer and asset custom protocols, CSP and Isolation pattern on WKWebView (T2.4); the reader (T2.9): Source view, find, zoom, links, images, diagram zoom.
+- Shortcut handling: `desktop/src/app/appCommands.ts` de-duplicates a keydown and the native menu accelerator within 120 ms; check that no command runs twice (review finding 7, deferred to a Mac).
+- Build: no macOS script exists yet; `scripts/run-desktop.ps1` is Windows-only. Add a macOS run script as part of this work.
+
+## 6. Later (increment 5)
+
+- **T5.8 Mac session B:** signing and notarization of the macOS Tauri build, installed-app checks, Tauri macOS ledger evidence and the native regression suites.
+- Per-task macOS boxes of T1.21 (schema 12 upgrade: both macOS apps writing schema 12 release together, D18), T1.22–T1.26, T2.x and T5.x.
