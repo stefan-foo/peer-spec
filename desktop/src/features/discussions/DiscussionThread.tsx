@@ -5,6 +5,7 @@ import type { Conversation, DiscussionAnchor } from "../../generated/bindings";
 import {
   exportDiscussion,
   markConversationRead,
+  openDiscussionWindow,
   renameConversation,
   setConversationResolved,
 } from "../../ipc/discussions";
@@ -27,8 +28,12 @@ const shownRevisionCharacters = 8;
 /** The tallest the transcript of an inline card grows before it scrolls (`conversations-review.md` §4). */
 const inlineTranscriptMaximumHeight = 250;
 
-/** Where a thread is shown; the presentations share this component, as the native editor does. */
-export type ThreadPresentation = "pane" | "inline";
+/**
+ * Where a thread is shown; the presentations share this component, as the native editor does. The
+ * pane and the detached window's page are the standard presentation (title, actions, source
+ * evidence, transcript); the card is the compact one.
+ */
+export type ThreadPresentation = "pane" | "inline" | "page";
 
 /** What an inline card adds around its thread: the card's own header actions and block tabs. */
 export interface InlineThreadChrome {
@@ -42,16 +47,26 @@ export interface InlineThreadChrome {
   onReady: () => void;
 }
 
+/** What the detached window adds around its thread: what the window does when the discussion changes. */
+export interface PageThreadChrome {
+  /** The discussion no longer exists (it was deleted); the window has nothing left to show. */
+  onGone: () => void;
+  /** The discussion's current title, for the window's title. */
+  onTitle: (title: string) => void;
+}
+
 /**
- * One discussion's thread (`conversations-review.md` §3, §4, §5, §9), in the Discussions pane or
- * in the inline card under its block. The pane shows the title with Rename, the actions (Show in
+ * One discussion's thread (`conversations-review.md` §3, §4, §5, §9), in the Discussions pane, in
+ * a detached window or in the inline card under its block. The pane shows the title with Rename, the actions (Show in
  * document, Edit comment, Copy, Resolve or Reopen, Delete), for an inline discussion its source
  * evidence and attachment with Reattach, a find bar, and the transcript. The card shows a compact
  * header (close, Resolve or Reopen, Delete), the block's tabs, a find bar and a transcript at most
  * 250 px tall. All messages are one document in the shared content surface, so find, selection and
  * the reading position work across them; the reading position of each discussion is kept while
  * another is shown. Showing a discussion acknowledges the messages read, which the core turns into
- * the list's unread state. Composing and sending are the next increment.
+ * the list's unread state. The detached window shows the pane's thread over the full window, as the
+ * native app's discussion window does, without what needs the main window's reader (Show in
+ * document, Reattach, document links). Composing and sending are the next increment.
  */
 export function DiscussionThread({
   conversationId: selectedId,
@@ -60,6 +75,7 @@ export function DiscussionThread({
   scope,
   onOpenDocument,
   inline,
+  page,
 }: {
   /** The discussion to show; `null` shows the pane's empty state. */
   conversationId: string | null;
@@ -68,9 +84,12 @@ export function DiscussionThread({
   shown: boolean;
   /** The element around the thread, so Ctrl+F finds in the thread only while focus is inside it. */
   scope: RefObject<HTMLElement | null>;
-  onOpenDocument: (specificationId: string, path: string) => void;
+  /** Selects a document in the main window; absent in the detached window, which has no reader. */
+  onOpenDocument?: (specificationId: string, path: string) => void;
   /** Required for the `inline` presentation. */
   inline?: InlineThreadChrome;
+  /** Required for the `page` presentation. */
+  page?: PageThreadChrome;
 }) {
   const discussions = useDiscussions();
   const { specificationId, anchors } = discussions;
@@ -79,6 +98,7 @@ export function DiscussionThread({
   const controls = useReaderControls();
   const { transcript } = state;
   const conversation = transcript?.snapshot.conversation ?? null;
+  const standard = presentation !== "inline";
   const anchor: DiscussionAnchor | undefined =
     selectedId === null ? undefined : anchors.anchors.get(selectedId);
   const attachment = anchor === undefined ? undefined : attachmentOf(anchor);
@@ -102,12 +122,13 @@ export function DiscussionThread({
   }
 
   // Ctrl+F, Ctrl+G and Ctrl+Shift+G act on the discussion while focus is in it; elsewhere they act
-  // on the document.
+  // on the document. The detached window has no other document: they always act on its thread.
   const { addFindOverride } = controls;
   useEffect(
     () =>
       addFindOverride((request) => {
-        const inside = shown && scope.current?.contains(document.activeElement) === true;
+        const inside =
+          shown && (presentation === "page" || scope.current?.contains(document.activeElement) === true);
         if (!inside || selectedId === null) return false;
         setFind((current) =>
           request !== "open" && current.open
@@ -116,8 +137,20 @@ export function DiscussionThread({
         );
         return true;
       }),
-    [addFindOverride, shown, scope, selectedId],
+    [addFindOverride, shown, presentation, scope, selectedId],
   );
+
+  // The detached window follows its discussion: a deleted one leaves it nothing to show, and a
+  // rename is the window's title.
+  const onGone = page?.onGone;
+  useEffect(() => {
+    if (state.gone) onGone?.();
+  }, [state.gone, onGone]);
+  const onTitle = page?.onTitle;
+  const title = conversation?.title;
+  useEffect(() => {
+    if (title !== undefined) onTitle?.(displayTitle(title));
+  }, [title, onTitle]);
 
   // The messages of an open discussion are acknowledged as read once they are shown.
   const acknowledged = useRef<string | null>(null);
@@ -157,6 +190,10 @@ export function DiscussionThread({
   const openLink = useCallback(
     (path: string) => {
       if (specificationId === null) return;
+      if (onOpenDocument === undefined) {
+        setActionFailure(`Documents open in the main window. Follow this link there: ${path}`);
+        return;
+      }
       listDocuments(specificationId).then(
         (entries) => {
           if (entries.some((entry) => entry.relative_path === path)) {
@@ -219,6 +256,13 @@ export function DiscussionThread({
       });
   };
 
+  const openInWindow = () => {
+    setActionFailure(null);
+    openDiscussionWindow(selectedId).catch((error: unknown) => {
+      setActionFailure(`The discussion could not be opened in a window: ${describeFailure(error)}`);
+    });
+  };
+
   const saveTitle = () => {
     if (conversation === null || renaming === null) return;
     const title = renaming.trim();
@@ -239,10 +283,11 @@ export function DiscussionThread({
           onDelete={() => {
             setDeleting(true);
           }}
+          onOpenInWindow={openInWindow}
         />
       )}
       {presentation === "inline" && inline?.tabs}
-      {presentation === "pane" && (
+      {standard && (
         <header className="discussion-thread-header">
           <div className="discussion-title-row">
             {renaming !== null ? (
@@ -299,7 +344,7 @@ export function DiscussionThread({
             )}
           </div>
           <div className="discussion-actions">
-            {attachment?.kind === "attached" && (
+            {presentation === "pane" && attachment?.kind === "attached" && (
               <Button
                 size="small"
                 title="Open this discussion at its passage in the document"
@@ -329,6 +374,14 @@ export function DiscussionThread({
               icon={<Icon name="copy" size={12} />}
               onClick={copyDiscussion}
             />
+            {presentation === "pane" && (
+              <IconButton
+                size="small"
+                label="Open in window"
+                icon={<Icon name="openExternally" size={12} />}
+                onClick={openInWindow}
+              />
+            )}
             {conversation !== null && (
               <Button
                 size="small"
@@ -356,21 +409,23 @@ export function DiscussionThread({
           </div>
         </header>
       )}
-      {presentation === "pane" &&
-        anchor !== undefined &&
-        conversation !== null &&
-        specificationId !== null && (
-          <SourceEvidence
-            anchor={anchor}
-            onReattach={() => {
-              discussions.beginReattach({
-                conversationId: conversation.id,
-                specificationId,
-                anchorVersion: anchor.attachment_version,
-              });
-            }}
-          />
-        )}
+      {standard && anchor !== undefined && conversation !== null && specificationId !== null && (
+        <SourceEvidence
+          anchor={anchor}
+          // Reattaching asks the reader for a new passage, which only the main window has.
+          onReattach={
+            presentation === "pane"
+              ? () => {
+                  discussions.beginReattach({
+                    conversationId: conversation.id,
+                    specificationId,
+                    anchorVersion: anchor.attachment_version,
+                  });
+                }
+              : undefined
+          }
+        />
+      )}
       {(state.failure !== null || actionFailure !== null) && (
         <div className="discussion-thread-notices">
           {state.failure !== null && (
@@ -398,7 +453,7 @@ export function DiscussionThread({
           }}
         />
       )}
-      {presentation === "pane" && transcript !== null && transcript.messages.length === 0 && (
+      {standard && transcript !== null && transcript.messages.length === 0 && (
         <p className="empty-state discussion-empty">No messages yet</p>
       )}
       <div
@@ -448,6 +503,7 @@ export function DiscussionThread({
             setDeleting(false);
             if (discussions.selectedId === selectedId) discussions.select(null);
             if (discussions.inline?.conversationId === selectedId) discussions.closeInline();
+            page?.onGone();
           }}
           onClose={() => {
             setDeleting(false);
@@ -463,7 +519,14 @@ export function DiscussionThread({
  * core finds the passage now. A passage the core cannot place is a visible warning with Reattach,
  * which asks the reader for a new block (the core appends it as evidence).
  */
-function SourceEvidence({ anchor, onReattach }: { anchor: DiscussionAnchor; onReattach: () => void }) {
+function SourceEvidence({
+  anchor,
+  onReattach,
+}: {
+  anchor: DiscussionAnchor;
+  /** Absent where the reader that selects the new passage is not available (the detached window). */
+  onReattach: (() => void) | undefined;
+}) {
   const attachment = attachmentOf(anchor);
   const original = anchor.original;
   return (
@@ -476,16 +539,18 @@ function SourceEvidence({ anchor, onReattach }: { anchor: DiscussionAnchor; onRe
           {attachment.kind === "unattached"
             ? `This discussion no longer matches the document: ${attachment.reason}.`
             : attachment.message}
-          <span className="discussion-source-action">
-            <Button
-              size="small"
-              onClick={onReattach}
-              title="Select a new passage to reattach this discussion"
-            >
-              <Icon name="unattached" size={12} />
-              Reattach
-            </Button>
-          </span>
+          {onReattach !== undefined && (
+            <span className="discussion-source-action">
+              <Button
+                size="small"
+                onClick={onReattach}
+                title="Select a new passage to reattach this discussion"
+              >
+                <Icon name="unattached" size={12} />
+                Reattach
+              </Button>
+            </span>
+          )}
         </InlineNotice>
       )}
       <details className="discussion-source-details">
@@ -503,7 +568,7 @@ function SourceEvidence({ anchor, onReattach }: { anchor: DiscussionAnchor; onRe
                 ? `Unattached: ${attachment.reason}`
                 : `Source unavailable: ${attachment.message}`}
           </span>
-          {attachment.kind === "attached" && (
+          {attachment.kind === "attached" && onReattach !== undefined && (
             <Button
               size="small"
               onClick={onReattach}
@@ -520,19 +585,21 @@ function SourceEvidence({ anchor, onReattach }: { anchor: DiscussionAnchor; onRe
 
 /**
  * The header of an inline card (`conversations-review.md` §4): close, the discussion's title when
- * the card has no tabs, and the borderless Resolve or Reopen, Delete and Show in pane actions. The
- * pane's rename, copy and source evidence stay in the pane, one action away.
+ * the card has no tabs, and the borderless Resolve or Reopen, Delete, Show in pane and Open in
+ * window actions. The pane's rename, copy and source evidence stay in the pane, one action away.
  */
 function InlineThreadHeader({
   chrome,
   conversation,
   onResolve,
   onDelete,
+  onOpenInWindow,
 }: {
   chrome: InlineThreadChrome;
   conversation: Conversation;
   onResolve: () => void;
   onDelete: () => void;
+  onOpenInWindow: () => void;
 }) {
   return (
     <header className="discussion-card-header">
@@ -567,6 +634,13 @@ function InlineThreadHeader({
         label="Show in Discussions pane"
         icon={<Icon name="discussions" size={12} />}
         onClick={chrome.onShowInPane}
+      />
+      <IconButton
+        variant="borderless"
+        size="small"
+        label="Open in window"
+        icon={<Icon name="openExternally" size={12} />}
+        onClick={onOpenInWindow}
       />
     </header>
   );

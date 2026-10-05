@@ -45,7 +45,8 @@
         "application",
         "window-chrome-windows",
         "app-commands",
-        "window-chrome-macos"
+        "window-chrome-macos",
+        "window-discussion"
       ]
     }
   },
