@@ -25,6 +25,15 @@ struct SkillCompletionToken: Equatable {
     }
 }
 
+/// The two core operations a skill-aware editor completes with: discovery of the catalog and its ranking for a
+/// query. The editor owns neither rule; it only presents what the core returns.
+struct SkillCompletionSource: Sendable {
+    /// Discovers metadata without starting a model turn; cancelling the calling task cancels the discovery.
+    let discover: @MainActor () async throws -> SkillCatalog
+    /// Orders the discovered skills that match a completion query, best first.
+    let rank: @MainActor (_ skills: [AgentSkill], _ query: String) async throws -> [AgentSkill]
+}
+
 /// Prepares one editor's skill catalog and retains it across completion requests. Metadata discovery
 /// never starts a model turn; generation checks reject results after the editor is removed.
 @MainActor
@@ -45,7 +54,10 @@ final class SkillCompletionController: ObservableObject {
     private var generation = UUID()
     private var loaded = false
     private var filteredQuery: String?
-    var discover: (@MainActor () async throws -> SkillCatalog)?
+    /// A newer completion query supersedes the ranking still running for an older one.
+    private var rankingTask: Task<Void, Never>?
+    private var rankingGeneration: UInt64 = 0
+    var source: SkillCompletionSource?
 
     /// Opening the composer prepares metadata quietly, before the first dollar token is typed.
     func prepare() {
@@ -55,88 +67,6 @@ final class SkillCompletionController: ObservableObject {
 
     var listHeight: CGFloat {
         min(260, max(54, CGFloat(max(1, matches.count)) * 48 + 8 + (diagnostic == nil ? 0 : 44)))
-    }
-
-    static func filtered(_ skills: [AgentSkill], query: String) -> [AgentSkill] {
-        struct Match {
-            let skill: AgentSkill
-            let bucket: Int
-            let detail: Int
-        }
-
-        func folded(_ value: String) -> String {
-            value.folding(options: [.caseInsensitive, .diacriticInsensitive],
-                          locale: Locale(identifier: "en_US_POSIX"))
-        }
-
-        func tokens(_ value: String) -> [String] {
-            var result: [String] = []
-            var token = ""
-            for scalar in value.unicodeScalars {
-                if CharacterSet.alphanumerics.contains(scalar) {
-                    token.unicodeScalars.append(scalar)
-                } else if !token.isEmpty {
-                    result.append(token)
-                    token.removeAll(keepingCapacity: true)
-                }
-            }
-            if !token.isEmpty { result.append(token) }
-            return result
-        }
-
-        func tokenMatch(_ queryTokens: [String], in nameTokens: [String]) -> Int? {
-            guard !queryTokens.isEmpty else { return nil }
-            var nextNameToken = 0
-            var skippedTokens = 0
-            var partialMatches = 0
-            for queryToken in queryTokens {
-                guard let matchIndex = nameTokens.indices.dropFirst(nextNameToken).first(where: {
-                    nameTokens[$0].hasPrefix(queryToken)
-                }) else { return nil }
-                skippedTokens += matchIndex - nextNameToken
-                if nameTokens[matchIndex] != queryToken { partialMatches += 1 }
-                nextNameToken = matchIndex + 1
-            }
-            // Earlier, exact tokens are more useful than a later or partial token match.
-            return skippedTokens * 10 + partialMatches
-        }
-
-        let foldedQuery = folded(query)
-        let queryTokens = tokens(foldedQuery)
-        let matches = skills.compactMap { skill -> Match? in
-            let name = folded(skill.name)
-            let nameTokens = tokens(name)
-
-            if foldedQuery.isEmpty {
-                return Match(skill: skill, bucket: 0, detail: 0)
-            }
-            if name == foldedQuery { return Match(skill: skill, bucket: 0, detail: 0) }
-            if name.hasPrefix(foldedQuery) {
-                return Match(skill: skill, bucket: 1, detail: name.count - foldedQuery.count)
-            }
-            if let detail = tokenMatch(queryTokens, in: nameTokens) {
-                return Match(skill: skill, bucket: 2, detail: detail)
-            }
-            if let range = name.range(of: foldedQuery) {
-                return Match(skill: skill, bucket: 3, detail: name.distance(from: name.startIndex,
-                                                                          to: range.lowerBound))
-            }
-
-            let metadata = folded("\(skill.description) \(skill.origin)")
-            guard metadata.contains(foldedQuery) ||
-                    (!queryTokens.isEmpty && queryTokens.allSatisfy({ metadata.contains($0) })) else {
-                return nil
-            }
-            return Match(skill: skill, bucket: 4, detail: 0)
-        }
-
-        return matches.sorted {
-            if $0.skill.isProject != $1.skill.isProject { return $0.skill.isProject }
-            if $0.bucket != $1.bucket { return $0.bucket < $1.bucket }
-            if $0.detail != $1.detail { return $0.detail < $1.detail }
-            let order = $0.skill.name.localizedStandardCompare($1.skill.name)
-            return order == .orderedSame ? $0.skill.path < $1.skill.path : order == .orderedAscending
-        }.map(\.skill)
     }
 
     func update(editor: NSTextView, allowDiscovery: Bool) {
@@ -155,23 +85,52 @@ final class SkillCompletionController: ObservableObject {
         token = current
         if filteredQuery != current.query {
             filteredQuery = current.query
-            matches = Self.filtered(catalog, query: current.query)
-            if selectedIndex != 0 { selectedIndex = 0 }
-            resultsRevision &+= 1
+            rankMatches(for: current.query)
         }
         prepare()
         if loaded { show(editor: editor) }
     }
 
+    /// Orders the catalog for `query` with the core's ranking. The matches shown stay as they are until the
+    /// answer for the newest query arrives; a superseded or cancelled ranking is dropped.
+    private func rankMatches(for query: String) {
+        rankingTask?.cancel()
+        rankingGeneration &+= 1
+        let generation = rankingGeneration
+        guard let source, !catalog.isEmpty else {
+            publish([])
+            return
+        }
+        let skills = catalog
+        rankingTask = Task { [weak self] in
+            do {
+                let ranked = try await source.rank(skills, query)
+                guard let self, self.rankingGeneration == generation else { return }
+                self.publish(ranked)
+            } catch {
+                guard let self, self.rankingGeneration == generation,
+                      !WorkbenchErrorPresentation.isCancellation(error) else { return }
+                self.diagnostic = WorkbenchErrorPresentation.describe(error)
+                self.publish([])
+            }
+        }
+    }
+
+    private func publish(_ ranked: [AgentSkill]) {
+        matches = ranked
+        if selectedIndex != 0 { selectedIndex = 0 }
+        resultsRevision &+= 1
+    }
+
     private func load() {
-        guard let discover else { return }
+        guard let source else { return }
         isLoading = true
         diagnostic = nil
         let request = UUID()
         generation = request
         discoveryTask = Task { [weak self] in
             do {
-                let result = try await discover()
+                let result = try await source.discover()
                 guard let self, self.generation == request else { return }
                 self.catalog = result.skills
                 self.filteredQuery = nil
@@ -238,6 +197,8 @@ final class SkillCompletionController: ObservableObject {
         if isVisible { isVisible = false }
         token = nil
         filteredQuery = nil
+        rankingTask?.cancel()
+        rankingGeneration &+= 1
         // An unavailable catalog can be retried with the next explicit completion request.
         if loaded, catalog.isEmpty, diagnostic != nil { loaded = false }
         if resetSuppression { dismissedToken = nil }
@@ -260,13 +221,13 @@ struct SkillMessageInput: View {
     var focusRequest: UUID? = nil
     var submitsOnReturn = true
     let send: @MainActor () -> Void
-    var discoverSkills: (@MainActor () async throws -> SkillCatalog)? = nil
+    var skills: SkillCompletionSource? = nil
     @StateObject private var completion = SkillCompletionController()
 
     var body: some View {
         HumanMessageComposer(text: $text, isEnabled: isEnabled, focusRequest: focusRequest,
                              submitsOnReturn: submitsOnReturn,
-                             send: send, discoverSkills: discoverSkills, completion: completion)
+                             send: send, skills: skills, completion: completion)
             .fixedSize(horizontal: false, vertical: true)
             .background(Color(nsColor: .textBackgroundColor),
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -277,7 +238,7 @@ struct SkillMessageInput: View {
             }
             .background(SkillCompletionPopup(controller: completion))
             .task {
-                completion.discover = discoverSkills
+                completion.source = skills
                 completion.prepare()
             }
             .onDisappear { completion.endEditing() }

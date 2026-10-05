@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Presents retained local records separately from the current filesystem catalog.
-/// It never restores files or joins histories merely because their paths match.
+/// It never restores files or joins histories merely because their paths match. The core decides which
+/// specifications are archived (`CatalogPresentation.archived`).
 struct SpecificationArchive: View {
     @ObservedObject var model: WorkbenchViewModel
 
@@ -43,27 +44,5 @@ struct SpecificationArchive: View {
         .padding(20)
         .frame(minWidth: 580, idealWidth: 680, minHeight: 360)
         .accessibilityIdentifier("specification-archive")
-    }
-}
-
-extension CatalogSnapshot {
-    /// The main tree shows current source only; the complete snapshot remains available for history and selection.
-    var currentSpecifications: CatalogSnapshot {
-        var snapshot = self
-        snapshot.projects = projects.map { project in
-            var current = project
-            current.specifications = project.specifications.filter(\.available)
-            return current
-        }
-        snapshot.standaloneSpecs = standaloneSpecs.filter(\.available)
-        return snapshot
-    }
-}
-
-extension WorkbenchViewModel {
-    var archivedSpecifications: [SpecificationRow] {
-        guard let catalog else { return [] }
-        return (catalog.projects.flatMap(\.specifications) + catalog.standaloneSpecs)
-            .filter { !$0.available }
     }
 }

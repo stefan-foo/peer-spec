@@ -96,7 +96,7 @@ Activity uses a compact description of the specification's execution mode. Its s
 
 ## Blocked queues
 
-If a queued request blocks later work, Activity identifies the blocking status and offers **Show request**. **Skip and resume** marks the listed blockers as skipped and resumes other queued work; requests depending on them remain blocked. Old parallel-session failures remain in history and do not trigger this queue warning.
+If a queued request blocks later work, Activity identifies the blocking status and offers **Show request**. **Skip and resume** marks the listed blockers as skipped and resumes other queued work; requests depending on them remain blocked. Old parallel-session failures remain in history and do not trigger this queue warning. The core decides the blocker: a request that needs attention, needs recovery, or needs resubmission each blocks the queue with its own explanation, and **Skip and resume** is offered only for requests that need attention.
 
 ## Agent mode selector and quit warning
 

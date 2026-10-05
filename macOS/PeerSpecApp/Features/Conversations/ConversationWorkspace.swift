@@ -1,5 +1,33 @@
 import SwiftUI
 
+/// One list of a specification's posted discussions as the core serves it: a scope and a filter, always
+/// latest activity first.
+struct DiscussionListKey: Hashable {
+    let specificationID: String
+    let scope: DiscussionScope
+    let filter: DiscussionListFilter
+}
+
+/// The loaded pages of one core discussion list. Order, filtering and paging are the core's; the page size is
+/// not known here.
+struct DiscussionListing {
+    var conversationIDs: [String]
+    var hasMore: Bool
+    var pageCount: Int
+}
+
+extension Conversation {
+    /// The persisted state a discussion summary carries, which is the whole of it.
+    init(_ summary: DiscussionSummary) {
+        self.init(
+            scope: summary.scope, readMessageVersion: summary.readMessageVersion, id: summary.id,
+            specificationId: summary.specificationId, title: summary.title, ordinal: summary.ordinal,
+            messageVersion: summary.messageVersion, resolutionVersion: summary.resolutionVersion,
+            resolved: summary.resolved, latestMessageOrdinal: summary.latestMessageOrdinal
+        )
+    }
+}
+
 /// Retains loaded composer sessions for the window lifetime so navigation and
 /// detached presentation share input without creating empty conversations.
 @MainActor
@@ -17,9 +45,16 @@ final class ConversationWorkspace: ObservableObject {
     @Published private(set) var sessions: [String: ConversationSession] = [:]
     @Published private(set) var draftIDs: [String: [String]] = [:]
     @Published private(set) var discussionSummaries: [String: Conversation] = [:]
+    /// The core's lists of posted discussions, by specification, scope and filter. A list holds only the pages
+    /// shown so far.
+    @Published private(set) var discussionListings: [DiscussionListKey: DiscussionListing] = [:]
+    /// Discussions with messages beyond the version the person last read, as the core reports them.
+    @Published private(set) var unreadConversationIDs: Set<String> = []
+    /// Discussions first seen through a session rather than through a core list. They stay among the composers
+    /// until the next read of the lists, so a first post does not vanish from the navigator for a moment.
+    @Published private(set) var awaitingListing: Set<String> = []
     @Published var failure: String?
     @Published var selectedDraftIDs: [String: String] = [:]
-    @Published private(set) var hasMoreDrafts: [String: Bool] = [:]
     @Published private(set) var isClosing = false
     @Published private(set) var resolvingSpecificationIDs: Set<String> = []
     private var resolutionTasks: [String: Task<Void, Never>] = [:]
@@ -29,7 +64,8 @@ final class ConversationWorkspace: ObservableObject {
     @Published private(set) var suspendedSpecifications: Set<String> = []
     private var pendingCreations: [UUID: (specificationID: String, task: Task<String?, Never>)] = [:]
     private var loadGenerations: [String: UInt64] = [:]
-    private var discussionLoadGenerations: [String: UInt64] = [:]
+    private var listingGenerations: [DiscussionListKey: UInt64] = [:]
+    private var listingRefreshes: [String: CoalescedRefresh] = [:]
     private var deletingDraftIDs: Set<String> = []
     /// The last changed mode seeds only newly created discussions during this window's lifetime.
     private var newDiscussionMode: ComposerMode = .note
@@ -180,74 +216,250 @@ final class ConversationWorkspace: ObservableObject {
         detachedWindows[session.id]?.window.makeKeyAndOrderFront(nil)
     }
 
-    func load(specificationID: String, nextPage: Bool = false) async {
+    /// Loads a specification's composers and the first page of its posted discussions in each scope. The
+    /// discussions arrive ordered by the core; other filters and later pages are read with `loadDiscussions`
+    /// and `loadMoreDiscussions`.
+    func load(specificationID: String) async {
         guard !isClosing, !suspendedSpecifications.contains(specificationID) else { return }
-        guard nextPage || !loadedSpecifications.contains(specificationID) else { return }
+        guard !loadedSpecifications.contains(specificationID) else { return }
         guard !loading.contains(specificationID) else { return }
         loading.insert(specificationID)
         let generation = loadGenerations[specificationID, default: 0]
         defer { loading.remove(specificationID) }
         do {
-            // Activity can move a previous cursor. Rescan to the first page with unseen
-            // drafts so a reply or first submission cannot skip an older discussion.
-            var cursor = ""
-            var page: [Draft]
-            repeat {
-                page = try await workbench.listDrafts(specificationId: specificationID, afterId: cursor)
-                guard generation == loadGenerations[specificationID, default: 0],
-                      !isClosing, !suspendedSpecifications.contains(specificationID) else { return }
-                if let last = page.last { cursor = last.id }
-            } while nextPage && page.count == 50 && page.allSatisfy({ sessions[$0.id] != nil })
-            guard generation == loadGenerations[specificationID, default: 0],
-                  !isClosing, !suspendedSpecifications.contains(specificationID) else { return }
-            for draft in page where sessions[draft.id] == nil {
-                let session = makeSession(draft)
-                sessions[draft.id] = session
-                // Observe active runs even when their discussion has never had a mounted editor.
-                if let conversationID = draft.conversationId {
-                    await session.agent.load(conversationID: conversationID)
-                    await session.review.load(conversationID: conversationID)
-                    await session.refreshConversationTitle()
-                    guard generation == loadGenerations[specificationID, default: 0],
-                          !isClosing, !suspendedSpecifications.contains(specificationID) else { return }
-                }
+            try await retainUnpostedComposers(specificationID: specificationID, generation: generation)
+            for scope in [DiscussionScope.global, .inline] {
+                try await readListing(
+                    DiscussionListKey(specificationID: specificationID, scope: scope, filter: .all), pages: 1)
             }
-            let existing = draftIDs[specificationID] ?? []
+            guard isCurrent(specificationID, generation) else { return }
             loadedSpecifications.insert(specificationID)
-            draftIDs[specificationID] = existing + page.map(\.id).filter { !existing.contains($0) }
-            hasMoreDrafts[specificationID] = page.count == 50
-            reorderDiscussions(specificationID: specificationID)
-            if selectedDraftIDs[specificationID] == nil { selectedDraftIDs[specificationID] = page.first?.id }
+            if selectedDraftIDs[specificationID] == nil {
+                selectedDraftIDs[specificationID] = defaultSelection(specificationID: specificationID)
+            }
         } catch {
             guard generation == loadGenerations[specificationID, default: 0] else { return }
             failure = WorkbenchErrorPresentation.describe(error)
         }
     }
 
-    /// Loads the bounded persisted thread summaries used for scope and state filtering.
+    /// Reads the first page of one core list, replacing what it showed, so a changed scope or filter starts
+    /// from the core's current order.
+    func loadDiscussions(specificationID: String, scope: DiscussionScope, filter: DiscussionListFilter) async {
+        await showListing(DiscussionListKey(specificationID: specificationID, scope: scope, filter: filter), pages: 1)
+    }
+
+    /// Reads one more page of a core list, continuing from the pages already shown.
+    func loadMoreDiscussions(specificationID: String, scope: DiscussionScope, filter: DiscussionListFilter) async {
+        let key = DiscussionListKey(specificationID: specificationID, scope: scope, filter: filter)
+        await showListing(key, pages: (discussionListings[key]?.pageCount ?? 0) + 1)
+    }
+
+    /// Whether the core has discussions beyond the pages of this list that are shown.
+    func hasMoreDiscussions(specificationID: String, scope: DiscussionScope, filter: DiscussionListFilter) -> Bool {
+        discussionListings[DiscussionListKey(specificationID: specificationID, scope: scope, filter: filter)]?.hasMore == true
+    }
+
+    /// Reads again every list of the specification that is shown, keeping the pages already loaded, so order,
+    /// filtering and unread state follow what changed. A list that was never loaded stays unloaded.
     func loadDiscussionSummaries(specificationID: String) async {
         guard !isClosing, !suspendedSpecifications.contains(specificationID) else { return }
-        discussionLoadGenerations[specificationID, default: 0] &+= 1
-        let generation = discussionLoadGenerations[specificationID, default: 0]
+        for key in discussionListings.keys where key.specificationID == specificationID {
+            guard await showListing(key, pages: discussionListings[key]?.pageCount ?? 1) else { return }
+        }
+        awaitingListing = awaitingListing.filter { discussionSummaries[$0]?.specificationId != specificationID }
+    }
+
+    /// Reads the lists of a specification once however many changes arrive while a read runs.
+    private func requestListingRefresh(specificationID: String) {
+        let refresh = listingRefreshes[specificationID] ?? CoalescedRefresh { [weak self] in
+            await self?.loadDiscussionSummaries(specificationID: specificationID)
+        }
+        listingRefreshes[specificationID] = refresh
+        refresh.request()
+    }
+
+    /// Whether a read started for `generation` still belongs to a specification that is open and not closing.
+    private func isCurrent(_ specificationID: String, _ generation: UInt64) -> Bool {
+        generation == loadGenerations[specificationID, default: 0]
+            && !isClosing && !suspendedSpecifications.contains(specificationID)
+    }
+
+    /// Reads a list and shows a failure instead of throwing it. Returns whether the read completed.
+    @discardableResult
+    private func showListing(_ key: DiscussionListKey, pages: Int) async -> Bool {
         do {
-            async let globals = workbench.listDiscussions(
-                specificationId: specificationID, scope: .global, after: 0
-            )
-            async let inlines = workbench.listDiscussions(
-                specificationId: specificationID, scope: .inline, after: 0
-            )
-            let (globalSummaries, inlineSummaries) = try await (globals, inlines)
-            let summaries = globalSummaries + inlineSummaries
-            guard generation == discussionLoadGenerations[specificationID, default: 0],
-                  !isClosing, !suspendedSpecifications.contains(specificationID) else { return }
-            for summary in summaries { discussionSummaries[summary.id] = summary }
-            reorderDiscussions(specificationID: specificationID)
+            try await readListing(key, pages: pages)
             failure = nil
+            return true
         } catch {
-            guard generation == discussionLoadGenerations[specificationID, default: 0] else { return }
             failure = WorkbenchErrorPresentation.describe(error)
+            return false
         }
     }
+
+    /// Reads `pages` pages of one core list from its start and retains a session for every discussion on them.
+    /// A newer read of the same list, a deletion or a closing project supersedes it.
+    private func readListing(_ key: DiscussionListKey, pages: Int) async throws {
+        let specificationID = key.specificationID
+        guard !isClosing, !suspendedSpecifications.contains(specificationID) else { return }
+        listingGenerations[key, default: 0] &+= 1
+        let listingGeneration = listingGenerations[key, default: 0]
+        let generation = loadGenerations[specificationID, default: 0]
+        var items: [DiscussionSummary] = []
+        var cursor: String?
+        var read = 0
+        var hasMore = false
+        repeat {
+            let page = try await workbench.discussionSummaries(
+                specificationId: specificationID, scope: key.scope, filter: key.filter,
+                sort: .latestActivity, cursor: cursor)
+            read += 1
+            items += page.items
+            cursor = page.nextCursor
+            hasMore = page.hasMore
+        } while hasMore && read < pages
+        guard isCurrent(specificationID, generation), listingGenerations[key] == listingGeneration else { return }
+        for summary in items {
+            discussionSummaries[summary.id] = Conversation(summary)
+            if summary.isUnread { unreadConversationIDs.insert(summary.id) } else { unreadConversationIDs.remove(summary.id) }
+        }
+        try await retainSessions(forConversations: items.map { $0.id }, specificationID: specificationID,
+                                 generation: generation)
+        guard isCurrent(specificationID, generation), listingGenerations[key] == listingGeneration else { return }
+        discussionListings[key] = DiscussionListing(
+            conversationIDs: items.map { $0.id }, hasMore: hasMore, pageCount: read)
+        applyUnreadState()
+    }
+
+    /// Retains a session for each unposted composer. The core's composer list puts them before every posted
+    /// discussion, so reading stops at the first page that reaches one.
+    private func retainUnpostedComposers(specificationID: String, generation: UInt64) async throws {
+        var cursor = ""
+        while true {
+            let page = try await workbench.listDrafts(specificationId: specificationID, afterId: cursor)
+            guard isCurrent(specificationID, generation) else { return }
+            guard let last = page.last else { return }
+            cursor = last.id
+            for draft in page where draft.conversationId == nil && sessions[draft.id] == nil {
+                guard await retain(draft, specificationID: specificationID, generation: generation) else { return }
+            }
+            if last.conversationId != nil { return }
+        }
+    }
+
+    /// The conversations among `ids` that no retained session shows yet.
+    private func unretained(_ ids: Set<String>) -> Set<String> {
+        ids.subtracting(sessions.values.compactMap { $0.saved.conversationId })
+    }
+
+    /// Retains the composers of the listed discussions that have none yet, with every other saved composer of the
+    /// same discussions found beside them, so no saved input stays out of reach. The composer list is read from
+    /// its start because activity moves its boundaries. A discussion without any composer gets a reply composer,
+    /// as when its chat is opened from Activity.
+    private func retainSessions(forConversations conversationIDs: [String], specificationID: String,
+                                generation: UInt64) async throws {
+        let listed = Set(conversationIDs)
+        var cursor = ""
+        while !unretained(listed).isEmpty {
+            let page = try await workbench.listDrafts(specificationId: specificationID, afterId: cursor)
+            guard isCurrent(specificationID, generation) else { return }
+            guard let last = page.last else { break }
+            cursor = last.id
+            for draft in page where sessions[draft.id] == nil {
+                if let conversationID = draft.conversationId, !listed.contains(conversationID) { continue }
+                guard await retain(draft, specificationID: specificationID, generation: generation) else { return }
+            }
+        }
+        for conversationID in conversationIDs where unretained([conversationID]).contains(conversationID) {
+            let draft = try await workbench.startReplyDraft(conversationId: conversationID, draftId: UUID().uuidString)
+            guard isCurrent(specificationID, generation) else { return }
+            guard await retain(draft, specificationID: specificationID, generation: generation) else { return }
+        }
+    }
+
+    /// Creates the session of one saved composer and observes its runs even when its discussion has never had a
+    /// mounted editor. Returns false when the specification stopped being current while it loaded.
+    private func retain(_ draft: Draft, specificationID: String, generation: UInt64) async -> Bool {
+        let session = makeSession(draft)
+        sessions[draft.id] = session
+        if let conversationID = draft.conversationId {
+            await session.agent.load(conversationID: conversationID)
+            await session.review.load(conversationID: conversationID)
+            await session.refreshConversationTitle()
+            guard isCurrent(specificationID, generation) else { return false }
+        }
+        draftIDs[specificationID, default: []].append(draft.id)
+        return true
+    }
+
+    /// The composer or discussion shown first when nothing is selected: an unposted composer, else the discussion
+    /// with the newest message of either scope.
+    private func defaultSelection(specificationID: String) -> String? {
+        let retained = (draftIDs[specificationID] ?? []).compactMap { sessions[$0] }
+        if let composer = retained.first(where: { $0.saved.conversationId == nil }) { return composer.id }
+        var newest: ConversationSession?
+        var newestOrdinal: Int64?
+        for scope in [DiscussionScope.global, .inline] {
+            let key = DiscussionListKey(specificationID: specificationID, scope: scope, filter: .all)
+            guard let conversationID = discussionListings[key]?.conversationIDs.first,
+                  let session = retained.first(where: { $0.saved.conversationId == conversationID }) else { continue }
+            let ordinal = discussionSummaries[conversationID]?.latestMessageOrdinal
+            if newest == nil || (ordinal ?? 0) > (newestOrdinal ?? 0) {
+                newest = session
+                newestOrdinal = ordinal
+            }
+        }
+        return (newest ?? retained.first)?.id
+    }
+
+    /// The sessions a navigator shows for one core list: composers that are not discussions yet, then the listed
+    /// discussions in the core's order. Composers belong to no core list, so only their own state places them.
+    func displayedSessions(specificationID: String, scope: DiscussionScope, filter: DiscussionListFilter) -> [ConversationSession] {
+        let retained = (draftIDs[specificationID] ?? []).compactMap { sessions[$0] }
+        var shown = Set<String>()
+        var result: [ConversationSession] = []
+        for session in retained where session.saved.scope == scope && isComposerEntry(session, filter: filter) {
+            if shown.insert(session.id).inserted { result.append(session) }
+        }
+        // Every saved composer of a listed discussion is shown, so none of them leaves unsent input out of sight.
+        var byConversation: [String: [ConversationSession]] = [:]
+        for session in retained {
+            if let conversationID = session.saved.conversationId { byConversation[conversationID, default: []].append(session) }
+        }
+        let key = DiscussionListKey(specificationID: specificationID, scope: scope, filter: filter)
+        for conversationID in discussionListings[key]?.conversationIDs ?? [] {
+            for session in byConversation[conversationID] ?? [] where shown.insert(session.id).inserted {
+                result.append(session)
+            }
+        }
+        return result
+    }
+
+    /// Whether a composer with no listed discussion yet appears under a filter: new, so open and unresolved, and
+    /// never unread. An inline composer is unattached while its passage has no verified current location.
+    private func isComposerEntry(_ session: ConversationSession, filter: DiscussionListFilter) -> Bool {
+        let isComposer = session.saved.conversationId.map { awaitingListing.contains($0) } ?? true
+        guard isComposer else { return false }
+        switch filter {
+        case .all, .open:
+            return true
+        case .unattached:
+            guard session.saved.scope == .inline, let anchor = session.anchor else { return false }
+            if case .attached = anchor.attachment { return false }
+            return true
+        case .unread, .resolved:
+            return false
+        }
+    }
+
+    /// Gives every retained session the core's unread state of its discussion.
+    private func applyUnreadState() {
+        for session in sessions.values {
+            session.applyUnread(session.saved.conversationId.map { unreadConversationIDs.contains($0) } ?? false)
+        }
+    }
+
 
     /// Resolves all posted open discussions in the selected scope, including unloaded pages.
     /// Captured versions commit together; concurrent changes leave the entire set unchanged.
@@ -262,23 +474,24 @@ final class ConversationWorkspace: ObservableObject {
             }
             do {
                 var targets: [ResolutionTarget] = []
-                var cursor: Int64 = 0
-                var page: [Conversation]
+                var cursor: String?
+                var hasMore = false
                 repeat {
-                    page = try await workbench.listDiscussions(
-                        specificationId: specificationID, scope: scope, after: cursor
+                    let page = try await workbench.discussionSummaries(
+                        specificationId: specificationID, scope: scope, filter: .open,
+                        sort: .oldestCreated, cursor: cursor
                     )
-                    targets += page.filter { !$0.resolved }.map {
+                    targets += page.items.map {
                         ResolutionTarget(conversationId: $0.id, messageVersion: $0.messageVersion,
                                          resolutionVersion: $0.resolutionVersion)
                     }
-                    if let last = page.last { cursor = last.ordinal }
-                } while page.count == 50
+                    cursor = page.nextCursor
+                    hasMore = page.hasMore
+                } while hasMore
                 guard !isClosing, !suspendedSpecifications.contains(specificationID) else { return }
                 let resolved = try await workbench.resolveDiscussions(
                     specificationId: specificationID, scope: scope, targets: targets
                 )
-                discussionLoadGenerations[specificationID, default: 0] &+= 1
                 for updated in resolved {
                     if let current = discussionSummaries[updated.id] {
                         if current.messageVersion <= updated.messageVersion,
@@ -294,6 +507,8 @@ final class ConversationWorkspace: ObservableObject {
                         session.applyResolutionReceipt(updated)
                     }
                 }
+                // Resolved discussions leave the core's open lists and change its unread state.
+                await loadDiscussionSummaries(specificationID: specificationID)
                 activityDidChange()
                 failure = nil
             } catch {
@@ -317,28 +532,6 @@ final class ConversationWorkspace: ObservableObject {
         return discussionSummaries[conversationID]
     }
 
-    /// Sorts posted discussions by core-owned message order while retaining new composers
-    /// above them and preserving stable ties. Selection and transcript state use draft IDs.
-    private func reorderDiscussions(specificationID: String) {
-        let ids = draftIDs[specificationID] ?? []
-        let ordered = ids.enumerated().sorted { left, right in
-            guard let lhs = sessions[left.element], let rhs = sessions[right.element] else {
-                return left.offset < right.offset
-            }
-            let leftUnposted = lhs.saved.conversationId == nil
-            let rightUnposted = rhs.saved.conversationId == nil
-            if leftUnposted != rightUnposted { return leftUnposted }
-            let leftActivity = summary(for: lhs.saved.conversationId)?.latestMessageOrdinal
-            let rightActivity = summary(for: rhs.saved.conversationId)?.latestMessageOrdinal
-            if leftActivity != rightActivity {
-                if let leftActivity, let rightActivity { return leftActivity > rightActivity }
-                return leftActivity != nil
-            }
-            return left.offset < right.offset
-        }.map(\.element)
-        if ordered != ids { draftIDs[specificationID] = ordered }
-    }
-
     /// Selects one retained composer then acknowledges only its observed message version as read.
     func selectDiscussion(specificationID: String, draftID: String, refreshMessages: Bool = true) {
         guard let session = sessions[draftID], session.saved.specificationId == specificationID else { return }
@@ -357,6 +550,8 @@ final class ConversationWorkspace: ObservableObject {
                 guard sessions[session.id] === session else { return }
                 session.applyReadReceipt(updated)
                 discussionSummaries[updated.id] = updated
+                // The core decides what is unread, so its lists are read again after the acknowledgement.
+                requestListingRefresh(specificationID: specificationID)
                 failure = nil
             } catch {
                 guard sessions[session.id] === session else { return }
@@ -522,9 +717,7 @@ final class ConversationWorkspace: ObservableObject {
         let deletedSessions = deletionSessions(for: session)
         let deletedIDs = deletedSessions.map(\.id)
         loadGenerations[specificationID, default: 0] &+= 1
-        discussionLoadGenerations[specificationID, default: 0] &+= 1
         loadedSpecifications.remove(specificationID)
-        hasMoreDrafts[specificationID] = false
         for id in deletedIDs {
             sessions[id]?.completeDeletion()
             detachedWindows[id]?.closeForDeletion()
@@ -537,7 +730,14 @@ final class ConversationWorkspace: ObservableObject {
         if let selectedID = selectedDraftIDs[specificationID], deletedIDs.contains(selectedID) {
             selectedDraftIDs[specificationID] = nil
         }
-        if let conversationID = session.saved.conversationId { discussionSummaries.removeValue(forKey: conversationID) }
+        if let conversationID = session.saved.conversationId {
+            discussionSummaries.removeValue(forKey: conversationID)
+            unreadConversationIDs.remove(conversationID)
+            awaitingListing.remove(conversationID)
+            for key in discussionListings.keys where key.specificationID == specificationID {
+                discussionListings[key]?.conversationIDs.removeAll { $0 == conversationID }
+            }
+        }
         for deletedSession in deletedSessions { didDelete(deletedSession) }
         failure = nil
     }
@@ -605,9 +805,16 @@ final class ConversationWorkspace: ObservableObject {
             guard let self else { return }
             let previous = self.discussionSummaries[updated.id]
             self.discussionSummaries[updated.id] = updated
-            self.reorderDiscussions(specificationID: updated.specificationId)
+            if previous == nil { self.awaitingListing.insert(updated.id) }
             if previous?.messageVersion != updated.messageVersion || previous?.resolutionVersion != updated.resolutionVersion {
                 self.activityDidChange()
+            }
+            // Order, filtering and unread state are the core's: read its lists again after a change to the
+            // discussion's messages, resolution or read state, or when it was not listed before.
+            if previous == nil || previous?.messageVersion != updated.messageVersion
+                || previous?.resolutionVersion != updated.resolutionVersion
+                || previous?.readMessageVersion != updated.readMessageVersion {
+                self.requestListingRefresh(specificationID: updated.specificationId)
             }
         }
         session.openReference = { [weak self] specificationID, reference in

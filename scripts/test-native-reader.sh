@@ -17,7 +17,6 @@ python3 -B "$script_dir/build-native-test.py" -O -parse-as-library -swift-versio
   "$repo_root/macOS/PeerSpecApp/Generated/peer_spec_ffi.swift" \
   "$repo_root/macOS/PeerSpecApp/App/WorkbenchErrorPresentation.swift" \
   "$repo_root/macOS/PeerSpecApp/Features/Review/ProposalDiff.swift" \
-  "$repo_root/macOS/PeerSpecApp/Features/Review/ProposalFlowContent.swift" \
   "$repo_root/macOS/PeerSpecAppTests/ProposalDiffDriver.swift" \
   -o "$build_root/proposal-diff-driver"
 "$build_root/proposal-diff-driver"

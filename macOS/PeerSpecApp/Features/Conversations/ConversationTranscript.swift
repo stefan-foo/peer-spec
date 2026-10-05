@@ -28,8 +28,7 @@ struct ConversationTranscript: View {
                         measuredMessages.insert(message.id)
                     })
                     .background(TranscriptMessageAnchor(messageID: message.id).allowsHitTesting(false))
-                    ConversationProposalRows(session: session, review: session.review, messageID: message.id,
-                        hasFollowingMessage: session.messages.contains { $0.ordinal > message.ordinal && $0.actor == "local-human" })
+                    ConversationProposalRows(session: session, review: session.review, messageID: message.id)
                 }
                 ConversationProposalHistoryPaging(review: session.review)
             }
@@ -56,11 +55,10 @@ private struct ConversationProposalRows: View {
     let session: ConversationSession
     @ObservedObject var review: ProposalReviewSession
     let messageID: String
-    let hasFollowingMessage: Bool
 
     var body: some View {
         ForEach(review.suggestions(after: messageID), id: \.proposalId) { proposal in
-            InlineProposalSuggestion(session: session, review: review, proposal: proposal, hasFollowingMessage: hasFollowingMessage)
+            InlineProposalSuggestion(session: session, review: review, proposal: proposal)
         }
     }
 }
@@ -340,7 +338,7 @@ private struct ConversationMessageRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            Image(systemName: message.actor == "local-human" ? "person.fill" : "sparkles")
+            Image(systemName: message.author.isLocalHuman ? "person.fill" : "sparkles")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Color.accentColor)
                 .frame(width: avatarSize, height: avatarSize)
@@ -350,7 +348,7 @@ private struct ConversationMessageRow: View {
                 .padding(.top, 8)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 6) {
-                    Text(message.actor.hasPrefix("codex:") ? "Codex" : ConversationSession.actorLabel(message.actor))
+                    Text(ConversationSession.actorLabel(message.author))
                         .font(.callout.weight(.semibold))
                     Text(ConversationSession.messageTimestamp(message.recordedAt).display)
                         .font(.caption).foregroundStyle(.secondary)

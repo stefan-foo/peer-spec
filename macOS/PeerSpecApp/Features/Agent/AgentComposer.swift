@@ -142,7 +142,7 @@ struct AgentComposer: View {
                 get: { session.body },
                 set: { if !session.isClosing && !session.isPosting { session.body = $0 } }
             ), isEnabled: !session.isPosting && !session.isClosing, focusRequest: session.composerFocus,
-                send: { session.activateComposerAction() }, discoverSkills: session.discoverSkills)
+                send: { session.activateComposerAction() }, skills: session.skillCompletion)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel("Comment")
             ViewThatFits(in: .horizontal) {
@@ -172,7 +172,9 @@ struct AgentComposer: View {
         .onDisappear { activity.endObservingQueue(queueObserver) }
         .onChange(of: activity.snapshot?.revision) { _, _ in
             agent.observeEditingQueue(conversationID: session.saved.conversationId)
+            session.composerInputsDidChange()
         }
+        .onChange(of: settings.providerRevision) { _, _ in session.composerInputsDidChange() }
         .onChange(of: agent.latestRun?.status) { _, status in
             guard let status, !status.isActive else { return }
             Task { await session.loadMessages(after: session.pageAfter) }
