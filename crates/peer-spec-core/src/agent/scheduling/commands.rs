@@ -242,7 +242,7 @@ impl Workbench {
             }
             let (count,bytes):(i64,i64)=tx.query_row("SELECT COUNT(*),COALESCE(SUM(length(CAST(input AS BLOB))),0) FROM editing_jobs WHERE specification_id=?1 AND state IN('Queued','Running','WaitingForReview','NeedsResubmission','RecoveryRequired')",[id],|r|Ok((r.get(0)?,r.get(1)?)))?;
             if count >= 100 || bytes + input.len() as i64 > 8 * 1024 * 1024 {
-                return Err(WorkbenchError::InvalidInput("This specification's queue exceeds 100 unsettled jobs or 8 MiB. Settle or remove waiting work first.".into()));
+                return Err(WorkbenchError::Limit("This specification's queue exceeds 100 unsettled jobs or 8 MiB. Settle or remove waiting work first.".into()));
             }
             let context_id = tx
                 .query_row(
@@ -468,9 +468,7 @@ impl Workbench {
             let input = serde_json::to_string(&frozen)?;
             let bytes:i64=tx.query_row("SELECT COALESCE(SUM(length(CAST(input AS BLOB))),0) FROM editing_jobs WHERE specification_id=?1 AND state IN('Queued','Running','WaitingForReview','NeedsResubmission','RecoveryRequired') AND id!=?2",params![spec,id],|r|r.get(0))?;
             if bytes + input.len() as i64 > 8 * 1024 * 1024 {
-                return Err(WorkbenchError::InvalidInput(
-                    "Queue input exceeds 8 MiB.".into(),
-                ));
+                return Err(WorkbenchError::Limit("Queue input exceeds 8 MiB.".into()));
             }
             let changed=tx.execute("UPDATE editing_specs SET revision=revision+1 WHERE specification_id=?1 AND revision=?2",params![spec,queue_revision])?;
             if changed != 1 {

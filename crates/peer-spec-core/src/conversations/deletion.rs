@@ -5,7 +5,7 @@ use crate::storage::Store;
 use sha2::{Digest, Sha256};
 
 /// Exact local discussion scope and retained evidence, protected by an opaque optimistic token.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct DiscussionDeletionPreview {
     pub conversation_id: String,
     pub specification_id: String,
@@ -20,7 +20,7 @@ pub struct DiscussionDeletionPreview {
 }
 
 /// An unposted draft's exact saved version. Posted drafts require the full discussion preview.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct DraftDeletionPreview {
     pub draft_id: String,
     pub specification_id: String,

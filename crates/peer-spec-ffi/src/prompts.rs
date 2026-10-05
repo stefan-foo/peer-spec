@@ -1,6 +1,6 @@
 //! Native access to core-owned prompt template validation and file persistence.
-use crate::{Workbench, WorkbenchError, dispatch};
-use peer_spec_core::{Cancellation, agent::prompts as core};
+use crate::{Workbench, WorkbenchError, run};
+use peer_spec_core::{Lane, agent::prompts as core};
 
 /// Editable wording for explicit comment actions; application policy remains core-owned.
 #[derive(uniffi::Record)]
@@ -32,14 +32,14 @@ pub struct AgentPromptSettings {
 impl Workbench {
     pub async fn agent_prompt_settings(&self) -> Result<AgentPromptSettings, WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
+        run(Lane::Interactive, move |_| {
             let value = inner.agent_prompt_settings()?;
             Ok(AgentPromptSettings {
                 templates: value.templates.into(),
                 defaults: value.defaults.into(),
                 file_path: value.file_path,
             })
-        })?
+        })
         .await
     }
 
@@ -48,14 +48,14 @@ impl Workbench {
         templates: AgentPromptTemplates,
     ) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
+        run(Lane::Mutation, move |_| {
             inner.save_agent_prompt_templates(core::AgentPromptTemplates {
                 ask: templates.ask,
                 request_edit: templates.request_edit,
                 steer: templates.steer,
             })?;
             Ok(())
-        })?
+        })
         .await
     }
 
@@ -65,9 +65,9 @@ impl Workbench {
         comment: String,
     ) -> Result<String, WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
-            Ok(inner.preview_agent_prompt(template, comment)?)
-        })?
+        run(Lane::Interactive, move |_| {
+            inner.preview_agent_prompt(template, comment)
+        })
         .await
     }
 }

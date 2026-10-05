@@ -263,7 +263,7 @@ fn scheduling_mode_switch_preserves_waiting_jobs_and_blocks_only_new_editing_inp
     let version = app.read_conversation(&other).unwrap().message_version;
     assert!(matches!(
         app.begin_agent_action(&other, &uuid::Uuid::new_v4().to_string(), version, &trigger.id, AgentActionIntent::RequestEdit, None),
-        Err(WorkbenchError::Unavailable(message)) if message.contains("existing editing requests")
+        Err(WorkbenchError::ModeChangePending(message)) if message.contains("existing editing requests")
     ));
     let ask = app
         .begin_agent_action(

@@ -87,6 +87,8 @@ impl Workbench {
             let reservation = state.reserve_checkout(Path::new(path))?;
             (affected, specifications, reservation)
         };
+        // Scans under the removed worktree can no longer publish; stop them now.
+        self.core.operations().cancel_scans_under(Path::new(path));
         let result = process::run(
             Path::new(&source.root),
             &["worktree".into(), "remove".into(), "--".into(), path.into()],
@@ -112,10 +114,17 @@ impl Workbench {
         reconciled.map_err(|e| WorkbenchError::RecoveryRequired(format!(
             "Git removal was attempted for {path}, but catalog reconciliation failed. Restart and refresh the repository. {e}")))?;
         state.publish_catalog()?;
-        result.map_err(|e| {
-            WorkbenchError::Conflict(format!(
-                "Could not finish deleting worktree {path}. Refresh its status before retrying. {e}"
-            ))
+        result.map_err(|error| match error {
+            // Keep Git's classification (network, conflict, interrupted) for the interface.
+            WorkbenchError::GitFailed { kind, detail } => WorkbenchError::GitFailed {
+                kind,
+                detail: format!(
+                    "Could not finish deleting worktree {path}. Refresh its status before retrying. {detail}"
+                ),
+            },
+            other => WorkbenchError::Conflict(format!(
+                "Could not finish deleting worktree {path}. Refresh its status before retrying. {other}"
+            )),
         })?;
         Ok((*state.catalog()).clone())
     }

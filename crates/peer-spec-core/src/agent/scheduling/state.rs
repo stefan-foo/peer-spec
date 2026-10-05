@@ -131,7 +131,7 @@ pub(crate) fn require_editing_admission(store: &Store, id: &str) -> Result<(), W
         |row| row.get(0),
     )?;
     if pending {
-        return Err(WorkbenchError::Unavailable("Finish or withdraw the existing editing requests and resolve their changes before submitting work in the selected mode. Personal Ask remains available.".into()));
+        return Err(WorkbenchError::ModeChangePending("Finish or withdraw the existing editing requests and resolve their changes before submitting work in the selected mode. Personal Ask remains available.".into()));
     }
     Ok(())
 }

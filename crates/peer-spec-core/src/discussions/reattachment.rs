@@ -9,7 +9,7 @@ use crate::{
 use rusqlite::{OptionalExtension, params};
 
 /// Immutable user-selected replacement evidence, ordered by a thread-local optimistic version.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct DiscussionReattachment {
     pub request_id: String,
     pub conversation_id: String,

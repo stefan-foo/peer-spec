@@ -143,7 +143,7 @@ for line in sys.stdin:
         cancellation.cancel();
         wait_for(|| worker.is_finished());
         let (run, outcome) = worker.join().unwrap();
-        assert!(matches!(outcome, Err(WorkbenchError::Unavailable(_))));
+        assert!(matches!(outcome, Err(WorkbenchError::Cancelled(_))));
         assert_eq!(run.provisional_text, "Completed before");
         assert_eq!(
             app.list_messages(&fixture.conversation_id, 0)

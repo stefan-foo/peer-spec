@@ -1,6 +1,6 @@
 //! Click-time file citation resolution; native clients own navigation and editor launching.
-use crate::{Workbench, WorkbenchError, dispatch};
-use peer_spec_core::{Cancellation, references::ReferenceTarget as CoreTarget};
+use crate::{Workbench, WorkbenchError, run};
+use peer_spec_core::{Lane, references::ReferenceTarget as CoreTarget};
 
 /// A current, checked text location for internal reveal or an explicit external editor launch.
 #[derive(uniffi::Enum)]
@@ -27,7 +27,7 @@ impl Workbench {
         reference: String,
     ) -> Result<ReferenceTarget, WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |cancellation| {
+        run(Lane::Interactive, move |cancellation| {
             Ok(
                 match inner.resolve_reference(&specification_id, &reference, &cancellation)? {
                     CoreTarget::Specification {
@@ -46,7 +46,7 @@ impl Workbench {
                     CoreTarget::External { path, line } => ReferenceTarget::External { path, line },
                 },
             )
-        })?
+        })
         .await
     }
 }

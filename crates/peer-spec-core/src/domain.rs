@@ -37,7 +37,7 @@ pub struct SpecificationRow {
 }
 
 /// Supported presentation kinds; unsupported files remain explicit inventory entries.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub enum DocumentKind {
     Markdown,
     Image,
@@ -46,7 +46,7 @@ pub enum DocumentKind {
 }
 
 /// A regular file in the bounded specification inventory.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DocumentEntry {
     pub relative_path: String,
     pub title: String,
@@ -55,7 +55,7 @@ pub struct DocumentEntry {
 }
 
 /// Exact saved UTF-8 document source and its escaped presentation, bound to a byte digest.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DocumentSnapshot {
     pub specification_id: String,
     pub relative_path: String,
@@ -67,14 +67,14 @@ pub struct DocumentSnapshot {
 }
 
 /// A renderer location is either text with UTF-16 endpoints or a complete diagram source block.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SourceSpanKind {
     Text,
     Diagram,
 }
 
 /// App-generated source map; its index is valid only for this exact document revision.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SourceSpan {
     pub start_utf8: u64,
     pub end_utf8: u64,
@@ -83,7 +83,7 @@ pub struct SourceSpan {
 }
 
 /// Untrusted renderer endpoints; the core resolves them against a freshly verified source map.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RenderedSelection {
     pub start_span: u32,
     pub start_offset: u64,
@@ -92,7 +92,7 @@ pub struct RenderedSelection {
 }
 
 /// Verified source coordinates ready for a separately revision-checked discussion creation.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DocumentSelection {
     pub start_utf16: u64,
     pub end_utf16: u64,
@@ -100,7 +100,7 @@ pub struct DocumentSelection {
 }
 
 /// A heading points to UTF-8 source coordinates and a generated presentation anchor.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct OutlineEntry {
     pub title: String,
     pub level: u32,
@@ -110,7 +110,7 @@ pub struct OutlineEntry {
 }
 
 /// A creation preview names every new directory before the explicit create command.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CreationPlan {
     pub plan_id: String,
     pub destination: String,
@@ -118,7 +118,7 @@ pub struct CreationPlan {
 }
 
 /// Bounded raster bytes from a verified source or retained immutable renderer object.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AssetData {
     pub bytes: Vec<u8>,
     pub mime_type: String,
@@ -138,7 +138,7 @@ pub struct DataDirectoryHolder {
 
 /// Why the core refused to open a data directory. Every refusal happens before recovery, scans,
 /// watchers or providers start, and leaves the directory's existing contents unmodified.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StoreRefusal {
     /// Another process holds the directory's lock. `holder` is `None` when its record is unreadable.
     InUse {
@@ -201,7 +201,10 @@ impl std::fmt::Display for StoreRefusal {
     }
 }
 
-/// Failures preserve the distinction between unavailable source, conflict and unsaved state.
+/// Failures crossing the interface boundary, as a stable typed taxonomy (REQ-047.4).
+///
+/// Interfaces select presentation by [`WorkbenchError::code`], never by message text. The
+/// message (`Display`) is for people and may change.
 #[derive(Debug)]
 pub enum WorkbenchError {
     InvalidInput(String),
@@ -216,7 +219,99 @@ pub enum WorkbenchError {
     NotFound(String),
     /// The data directory was refused before the store was opened; interfaces present the typed reason.
     StoreRefused(StoreRefusal),
+    /// The execution lane stayed full for its admission bound after the retry budget; the request
+    /// did not run and can be sent again unchanged.
+    NotAdmitted(String),
+    /// The operation observed its cancellation and committed nothing after its last completed step.
+    Cancelled(String),
+    /// A side effect may or may not have happened. Query its receipt before retrying.
+    OutcomeUnknown(String),
+    /// A Git command failed. `kind` comes from Git's exit status and diagnostics; `detail` keeps
+    /// Git's own words for people.
+    GitFailed {
+        kind: GitFailureKind,
+        detail: String,
+    },
+    /// Editing input was refused because the specification's selected editing mode is not yet
+    /// effective. It becomes effective once existing editing work settles.
+    ModeChangePending(String),
+    /// Every provider turn that may run at once is in use; retry after one finishes.
+    AgentCapacity(String),
 }
+
+/// How a Git command failed. `Other` is the explicit unclassified case, used when Git's
+/// diagnostics match none of the known patterns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GitFailureKind {
+    /// A remote could not be reached: name resolution, refused or timed-out connections.
+    Network,
+    /// A remote refused the credentials, or credentials were needed but prompts are disabled.
+    Authentication,
+    /// Git refused because of local or remote state: local changes, an existing branch or
+    /// worktree, a rejected update or another running Git process.
+    Conflict,
+    /// The command was stopped by cancellation, a time limit or a signal before it finished.
+    Interrupted,
+    Other,
+}
+
+impl GitFailureKind {
+    /// The stable code of a Git failure of this kind; see [`WorkbenchError::code`].
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Network => "git_network",
+            Self::Authentication => "git_authentication",
+            Self::Conflict => "git_conflict",
+            Self::Interrupted => "git_interrupted",
+            Self::Other => "git_failed",
+        }
+    }
+}
+
+impl WorkbenchError {
+    /// A stable identifier of the error variant (and Git failure kind). Codes are never derived
+    /// from message text and are never renamed; a new variant gets a new code.
+    ///
+    /// | Code | Variant |
+    /// |---|---|
+    /// | `invalid_input` | [`Self::InvalidInput`] |
+    /// | `unavailable` | [`Self::Unavailable`] |
+    /// | `conflict` | [`Self::Conflict`] |
+    /// | `limit` | [`Self::Limit`] |
+    /// | `storage` | [`Self::Storage`] |
+    /// | `io` | [`Self::Io`] |
+    /// | `invalid_encoding` | [`Self::InvalidEncoding`] |
+    /// | `recovery_required` | [`Self::RecoveryRequired`] |
+    /// | `not_found` | [`Self::NotFound`] |
+    /// | `store_refused` | [`Self::StoreRefused`] |
+    /// | `not_admitted` | [`Self::NotAdmitted`] |
+    /// | `cancelled` | [`Self::Cancelled`] |
+    /// | `outcome_unknown` | [`Self::OutcomeUnknown`] |
+    /// | `git_network`, `git_authentication`, `git_conflict`, `git_interrupted`, `git_failed` | [`Self::GitFailed`] by [`GitFailureKind`] |
+    /// | `mode_change_pending` | [`Self::ModeChangePending`] |
+    /// | `agent_capacity` | [`Self::AgentCapacity`] |
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidInput(_) => "invalid_input",
+            Self::Unavailable(_) => "unavailable",
+            Self::Conflict(_) => "conflict",
+            Self::Limit(_) => "limit",
+            Self::Storage(_) => "storage",
+            Self::Io(_) => "io",
+            Self::InvalidEncoding(_) => "invalid_encoding",
+            Self::RecoveryRequired(_) => "recovery_required",
+            Self::NotFound(_) => "not_found",
+            Self::StoreRefused(_) => "store_refused",
+            Self::NotAdmitted(_) => "not_admitted",
+            Self::Cancelled(_) => "cancelled",
+            Self::OutcomeUnknown(_) => "outcome_unknown",
+            Self::GitFailed { kind, .. } => kind.code(),
+            Self::ModeChangePending(_) => "mode_change_pending",
+            Self::AgentCapacity(_) => "agent_capacity",
+        }
+    }
+}
+
 impl std::fmt::Display for WorkbenchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let (kind, detail) = match self {
@@ -232,6 +327,21 @@ impl std::fmt::Display for WorkbenchError {
             Self::StoreRefused(refusal) => {
                 return write!(f, "Local data unavailable: {refusal}");
             }
+            Self::NotAdmitted(s) => ("Busy", s),
+            Self::Cancelled(s) => ("Cancelled", s),
+            Self::OutcomeUnknown(s) => ("Outcome unknown", s),
+            Self::GitFailed { kind, detail } => {
+                let kind = match kind {
+                    GitFailureKind::Network => "Network unavailable",
+                    GitFailureKind::Authentication => "Git authentication failed",
+                    GitFailureKind::Conflict => "Git refused the operation",
+                    GitFailureKind::Interrupted => "Git was interrupted",
+                    GitFailureKind::Other => "Git failed",
+                };
+                (kind, detail)
+            }
+            Self::ModeChangePending(s) => ("Editing mode change pending", s),
+            Self::AgentCapacity(s) => ("Limit reached", s),
         };
         write!(f, "{kind}: {detail}")
     }
@@ -254,7 +364,7 @@ impl From<serde_json::Error> for WorkbenchError {
 }
 
 /// Registration returns the canonical focus identity, including when an alias reopens an existing project.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AddProjectResult {
     pub project_id: String,
     pub catalog: CatalogSnapshot,

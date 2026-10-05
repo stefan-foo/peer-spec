@@ -1,6 +1,6 @@
 //! Native snapshots for core-owned personal preferences and agent edit approval.
-use crate::{Workbench, WorkbenchError, dispatch};
-use peer_spec_core::{Cancellation, preferences as core};
+use crate::{Workbench, WorkbenchError, run};
+use peer_spec_core::{Lane, preferences as core};
 
 /// Saved app-wide approval for automatic application of completed agent edit requests.
 #[derive(uniffi::Record)]
@@ -32,11 +32,11 @@ pub struct PresentationPreferences {
 impl Workbench {
     pub async fn agent_edit_preferences(&self) -> Result<AgentEditPreferences, WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
+        run(Lane::Interactive, move |_| {
             Ok(AgentEditPreferences {
                 automatically_apply: inner.agent_edit_preferences()?.automatically_apply,
             })
-        })?
+        })
         .await
     }
 
@@ -45,13 +45,11 @@ impl Workbench {
         preferences: AgentEditPreferences,
     ) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
-            Ok(
-                inner.save_agent_edit_preferences(core::AgentEditPreferences {
-                    automatically_apply: preferences.automatically_apply,
-                })?,
-            )
-        })?
+        run(Lane::Mutation, move |_| {
+            inner.save_agent_edit_preferences(core::AgentEditPreferences {
+                automatically_apply: preferences.automatically_apply,
+            })
+        })
         .await
     }
 
@@ -59,14 +57,14 @@ impl Workbench {
         &self,
     ) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
+        run(Lane::Interactive, move |_| {
             Ok(inner
                 .diagram_repair_defaults()?
                 .map(|value| InlineChatDefaults {
                     model: value.model,
                     reasoning_effort: value.reasoning_effort,
                 }))
-        })?
+        })
         .await
     }
 
@@ -75,27 +73,25 @@ impl Workbench {
         defaults: InlineChatDefaults,
     ) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
-            Ok(
-                inner.save_diagram_repair_defaults(core::InlineChatDefaults {
-                    model: defaults.model,
-                    reasoning_effort: defaults.reasoning_effort,
-                })?,
-            )
-        })?
+        run(Lane::Mutation, move |_| {
+            inner.save_diagram_repair_defaults(core::InlineChatDefaults {
+                model: defaults.model,
+                reasoning_effort: defaults.reasoning_effort,
+            })
+        })
         .await
     }
 
     pub async fn inline_chat_defaults(&self) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
+        run(Lane::Interactive, move |_| {
             Ok(inner
                 .inline_chat_defaults()?
                 .map(|value| InlineChatDefaults {
                     model: value.model,
                     reasoning_effort: value.reasoning_effort,
                 }))
-        })?
+        })
         .await
     }
 
@@ -104,12 +100,12 @@ impl Workbench {
         defaults: InlineChatDefaults,
     ) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
-            Ok(inner.save_inline_chat_defaults(core::InlineChatDefaults {
+        run(Lane::Mutation, move |_| {
+            inner.save_inline_chat_defaults(core::InlineChatDefaults {
                 model: defaults.model,
                 reasoning_effort: defaults.reasoning_effort,
-            })?)
-        })?
+            })
+        })
         .await
     }
 
@@ -117,7 +113,7 @@ impl Workbench {
         &self,
     ) -> Result<PresentationPreferences, WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
+        run(Lane::Interactive, move |_| {
             let value = inner.presentation_preferences()?;
             Ok(PresentationPreferences {
                 appearance: value.appearance,
@@ -129,7 +125,7 @@ impl Workbench {
                 specification_sort: value.specification_sort,
                 manual_project_order: value.manual_project_order,
             })
-        })?
+        })
         .await
     }
 
@@ -138,20 +134,18 @@ impl Workbench {
         preferences: PresentationPreferences,
     ) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
-        dispatch(Cancellation::new(), move |_| {
-            Ok(
-                inner.save_presentation_preferences(core::PresentationPreferences {
-                    appearance: preferences.appearance,
-                    external_application_path: preferences.external_application_path,
-                    inline_discussion_tab_layout: preferences.inline_discussion_tab_layout,
-                    inline_chat_rail_docked: preferences.inline_chat_rail_docked,
-                    inline_chat_rail_expanded: preferences.inline_chat_rail_expanded,
-                    project_sort: preferences.project_sort,
-                    specification_sort: preferences.specification_sort,
-                    manual_project_order: preferences.manual_project_order,
-                })?,
-            )
-        })?
+        run(Lane::Mutation, move |_| {
+            inner.save_presentation_preferences(core::PresentationPreferences {
+                appearance: preferences.appearance,
+                external_application_path: preferences.external_application_path,
+                inline_discussion_tab_layout: preferences.inline_discussion_tab_layout,
+                inline_chat_rail_docked: preferences.inline_chat_rail_docked,
+                inline_chat_rail_expanded: preferences.inline_chat_rail_expanded,
+                project_sort: preferences.project_sort,
+                specification_sort: preferences.specification_sort,
+                manual_project_order: preferences.manual_project_order,
+            })
+        })
         .await
     }
 }

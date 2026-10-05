@@ -100,7 +100,7 @@ impl EditingJobState {
     }
 }
 /// Durable originating-chat receipt; provider completion and the actual source result are inspectable separately.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct EditingJob {
     pub job_id: String,
     pub conversation_id: String,
@@ -118,7 +118,7 @@ pub struct EditingJob {
     pub proposal_id: Option<String>,
 }
 /// Current and saved policy plus an ordered, attributable view of this specification's editing work.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct EditingActivity {
     pub specification_id: String,
     pub effective_mode: EditingMode,

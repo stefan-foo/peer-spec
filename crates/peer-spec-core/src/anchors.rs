@@ -378,14 +378,14 @@ impl SourceAnchor {
 }
 
 /// A conservative current attachment result that preserves the original anchor either way.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub enum AnchorResolution {
     Attached(AnchorAttachment),
     Unattached(UnattachedReason),
 }
 
 /// A separately returned current attachment; it never replaces original anchor evidence.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct AnchorAttachment {
     relative_path: String,
     revision: String,
@@ -413,14 +413,14 @@ impl AnchorAttachment {
 }
 
 /// Why a returned attachment refers to the current snapshot.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub enum AttachmentBasis {
     SameRevision,
     UniqueChangedRevision,
 }
 
 /// Explicit absence of a safe current attachment.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub enum UnattachedReason {
     UnverifiedFileIdentity,
     DifferentFileIdentity,

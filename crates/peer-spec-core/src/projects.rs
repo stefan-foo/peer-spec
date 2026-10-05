@@ -1,7 +1,9 @@
 //! Project lifecycle and discovery commands own opened state and stale-observation rejection.
 //! Catalog inspection uses files without any lock; publication and retained settings commit in
 //! short writer sections that revalidate generations and identities (prepare → commit).
+//! Every scan registers its supersession key (`operations::ScanKind`) for as long as it runs.
 mod root_completion;
+use crate::operations::ScanKind;
 use crate::{
     AddProjectResult, Cancellation, CatalogSnapshot, Workbench, WorkbenchError, catalog, creation,
     files, project, storage, storage::Store,
@@ -84,7 +86,8 @@ impl Workbench {
         self.add_project_with_cancellation(path, label, &Cancellation::new())
     }
     /// Registers a project before observing it; cancellation never claims to undo that durable registration.
-    /// A known verified identity reopens with its retained label, roots and history.
+    /// A known verified identity reopens with its retained label, roots and history. The scan is
+    /// a user mutation: it supersedes the project's background scans.
     pub fn add_project_with_cancellation(
         &self,
         path: &str,
@@ -101,7 +104,7 @@ impl Workbench {
             state.publish_catalog()?;
             id
         };
-        let catalog = self.refresh_project_with_cancellation(&id, cancellation)?;
+        let catalog = self.scan_project(ScanKind::UserMutation, &id, cancellation)?;
         Ok(AddProjectResult {
             project_id: id,
             catalog,
@@ -112,12 +115,40 @@ impl Workbench {
     }
     /// Observes without any lock and publishes only the same uncancelled project configuration.
     /// A scan that overlaps a running Git checkout is refused; the checkout refreshes afterwards.
+    ///
+    /// This is a background scan: a newer background scan of the project cancels it, and it
+    /// never cancels a running root save or other user mutation of the project.
     pub fn refresh_project_with_cancellation(
         &self,
         project_id: &str,
         cancellation: &Cancellation,
     ) -> Result<CatalogSnapshot, WorkbenchError> {
         cancellation.check()?;
+        self.scan_project(ScanKind::Background, project_id, cancellation)
+    }
+
+    /// Scans one project under the supersession key `kind`; see [`crate::operations`].
+    pub(crate) fn scan_project(
+        &self,
+        kind: ScanKind,
+        project_id: &str,
+        cancellation: &Cancellation,
+    ) -> Result<CatalogSnapshot, WorkbenchError> {
+        let path = project(&self.core.catalog(), project_id)?.path;
+        let _scan =
+            self.core
+                .operations()
+                .begin_scan(kind, project_id, Path::new(&path), cancellation);
+        self.observe_and_publish(project_id, cancellation)
+    }
+
+    /// Observes the project's roots without a lock, then publishes the scan if the project's
+    /// generation is unchanged and no checkout reserves its folder.
+    fn observe_and_publish(
+        &self,
+        project_id: &str,
+        cancellation: &Cancellation,
+    ) -> Result<CatalogSnapshot, WorkbenchError> {
         let observed_project = project(&self.core.catalog(), project_id)?;
         let expected = storage::project_identity(&*self.core.reads()?, project_id)?;
         let mut scan = catalog::observe_project(&observed_project, &expected, cancellation)?;
@@ -143,8 +174,11 @@ impl Workbench {
     ) -> Result<CatalogSnapshot, WorkbenchError> {
         self.set_project_roots_with_cancellation(project_id, roots, &Cancellation::new())
     }
-    /// Saves validated roots before discovery; cancellation can stop only the later observation.
+    /// Saves validated roots before discovery. Cancellation before the save commits nothing; after
+    /// it, cancellation stops only the observation and the saved roots remain.
     /// Root folders are inspected without the writer; the save revalidates the project generation.
+    /// The save and its discovery are one user mutation: they cancel the project's background
+    /// scans and an older root save, and no background scan cancels them.
     pub fn set_project_roots_with_cancellation(
         &self,
         project_id: &str,
@@ -154,6 +188,12 @@ impl Workbench {
         cancellation.check()?;
         let roots = catalog::validate_roots(&roots)?;
         let project = project(&self.core.catalog(), project_id)?;
+        let _scan = self.core.operations().begin_scan(
+            ScanKind::UserMutation,
+            project_id,
+            Path::new(&project.path),
+            cancellation,
+        );
         let identity = storage::project_identity(&*self.core.reads()?, project_id)?;
         let root = files::open_root(Path::new(&project.path), Some(&identity))?;
         let mut existing_identities = Vec::new();
@@ -205,14 +245,17 @@ impl Workbench {
                     )?;
                 }
             }
+            cancellation.check()?;
             transaction.commit()?;
             state.publish_catalog()?;
         }
-        self.refresh_project_with_cancellation(project_id, cancellation)
+        self.observe_and_publish(project_id, cancellation)
     }
 
     /// Commits the trimmed display label only when the opened project's observed generation is current.
     /// Source paths, identities, discovery roots, ordering and retained history are unchanged.
+    /// Running scans of the project are cancelled first, because the new generation would make
+    /// their publication stale.
     pub fn rename_project(
         &self,
         project_id: &str,
@@ -220,6 +263,7 @@ impl Workbench {
         expected_generation: u64,
     ) -> Result<CatalogSnapshot, WorkbenchError> {
         let label = project_label(label)?;
+        self.core.operations().cancel_project_scans(project_id);
         let mut state = self.writer()?;
         let transaction = state.store.connection.unchecked_transaction()?;
         require_generation(&state.store, project_id, expected_generation)?;
@@ -234,12 +278,13 @@ impl Workbench {
 
     /// Hides the project and its children while preserving all records and files.
     /// A stale command, unfinished creation or running Git checkout refuses removal; native callers
-    /// first settle their drafts.
+    /// first settle their drafts. Running scans of the project are cancelled first.
     pub fn remove_project(
         &self,
         project_id: &str,
         expected_generation: u64,
     ) -> Result<CatalogSnapshot, WorkbenchError> {
+        self.core.operations().cancel_project_scans(project_id);
         let mut state = self.writer()?;
         let specification_ids = {
             let mut query = state
