@@ -152,8 +152,9 @@
 
 ### T0.9 Codex tool-class inventory
 
-- [ ] Implemented
-- [ ] Verified on Windows
+- [x] Implemented
+- [x] Verified on Windows
+- Status 2026-10-05: `evidence/codex-tool-classes.md` for Codex 0.160.0 (source tag, generated app-server schema and `features list` on this host). Findings for T1.23/T1.24: hosted web search, apps and image generation have no Peer Spec switch and are labelled not sandboxed when effective (D19 keeps web search as configured); `features.plugins=false` does not disable apps; `apply_patch` and `view_image` run in the Codex process and stay provider-enforced until their OS enforcement is traced; `skills/list` discovery lacks the MCP override; `orchestrator.skills.enabled` is unconfirmed for 0.160.0. OS enforcement on Linux and macOS is from source and documentation only.
 - Objective: for the pinned Codex version, list every tool the model can invoke (command execution, `apply_patch`, `view_image`, web search, MCP and others) and every provider spawn in the core: turns, refinement, probe, discovery, `skills/list` and `generate-json-schema`. Assign each to a tool class with its expected enforcement label, and state what the probe can verify for each. This defines the matrix rows (DR-07). Starting point from Codex 0.160.0: `apply_patch` and `view_image` use a sandboxed helper unless the profile grants full-disk access; MCP stdio servers and web search run outside the command sandbox; `process/spawn` has no sandbox.
 - Traceability: REQ-053.1, 053.4, 053.8; DR-07.
 - Evidence: `evidence/codex-tool-classes.md`.
