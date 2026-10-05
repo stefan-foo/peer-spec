@@ -103,6 +103,7 @@ impl LaunchedWorkbench {
         let explicit =
             launch::data_directory_argument(self.arguments.iter().cloned()).map_err(failure)?;
         let fresh = Workbench::start_fresh(explicit.as_deref(), INTERFACE_NAME).map_err(failure)?;
+        follow_file_events(&fresh.workbench);
         *self
             .opened
             .write()
@@ -114,8 +115,19 @@ impl LaunchedWorkbench {
 fn open_workbench(arguments: &[OsString]) -> Result<Arc<Workbench>, WorkbenchFailure> {
     launch::data_directory_argument(arguments.iter().cloned())
         .and_then(|data_directory| Workbench::open(data_directory.as_deref(), INTERFACE_NAME))
+        .inspect(follow_file_events)
         .map(Arc::new)
         .map_err(|error| WorkbenchFailure::from(&error))
+}
+
+/// Starts the core's file-event source for an opened workbench (T1.16, D25): this interface owns
+/// no event source of its own. A watcher that cannot be created does not refuse the open, because
+/// the workbench stays usable with explicit refresh; the failure is reported on stderr like the
+/// host's other non-fatal failures.
+fn follow_file_events(workbench: &Workbench) {
+    if let Err(error) = workbench.start_file_events() {
+        eprintln!("Peer Spec could not watch project folders for changes: {error}");
+    }
 }
 
 #[cfg(test)]
