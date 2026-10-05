@@ -1,0 +1,119 @@
+//! The application menu and its keymap (T2.7, D36): one set of accelerators written with
+//! `CmdOrCtrl`, so the shortcut is Cmd on macOS and Ctrl on Windows and Linux. Menu items only
+//! name an action; the main window's interface performs it (`desktop/src/app/appCommands.ts`), the
+//! same code a click in the interface runs, so the menu cannot diverge from the toolbar and
+//! sidebar. Quit is the one action the host performs itself.
+//!
+//! The actions are the ones the interface has today: add a project, refresh the selected project,
+//! search, and show or hide the sidebar. Later features add their items here, with their
+//! accelerators, in the same place.
+
+use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::{AppHandle, Emitter, Runtime};
+
+use crate::app_windows::MAIN;
+
+/// The event the interface listens to: its payload is the id of a menu action.
+pub(crate) const APP_COMMAND_EVENT: &str = "app-command";
+
+/// The action ids the interface understands (`desktop/src/app/appCommands.ts`).
+const ADD_PROJECT: &str = "add_project";
+const REFRESH_PROJECT: &str = "refresh_project";
+const SEARCH_PROJECTS: &str = "search_projects";
+const TOGGLE_SIDEBAR: &str = "toggle_sidebar";
+#[cfg(not(target_os = "macos"))]
+const QUIT: &str = "quit";
+
+/// Builds the menu: File and View everywhere, with the application and Edit menus macOS needs for
+/// its standard window and text commands.
+pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+    let add_project = MenuItem::with_id(
+        app,
+        ADD_PROJECT,
+        "Add project…",
+        true,
+        Some("CmdOrCtrl+Shift+O"),
+    )?;
+    let refresh = MenuItem::with_id(
+        app,
+        REFRESH_PROJECT,
+        "Refresh project",
+        true,
+        Some("CmdOrCtrl+R"),
+    )?;
+    let toggle_sidebar = MenuItem::with_id(
+        app,
+        TOGGLE_SIDEBAR,
+        "Show or hide sidebar",
+        true,
+        Some("CmdOrCtrl+Alt+S"),
+    )?;
+    let search = MenuItem::with_id(
+        app,
+        SEARCH_PROJECTS,
+        "Search projects and specifications",
+        true,
+        Some("CmdOrCtrl+Alt+F"),
+    )?;
+
+    #[cfg(target_os = "macos")]
+    let application = Submenu::with_items(
+        app,
+        "Peer Spec",
+        true,
+        &[
+            &PredefinedMenuItem::about(app, None, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::hide(app, None)?,
+            &PredefinedMenuItem::hide_others(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::quit(app, None)?,
+        ],
+    )?;
+    let file = Submenu::with_items(app, "File", true, &[&add_project, &refresh])?;
+    #[cfg(not(target_os = "macos"))]
+    {
+        file.append(&PredefinedMenuItem::separator(app)?)?;
+        file.append(&MenuItem::with_id(
+            app,
+            QUIT,
+            "Quit Peer Spec",
+            true,
+            None::<&str>,
+        )?)?;
+    }
+    #[cfg(target_os = "macos")]
+    let edit = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+        ],
+    )?;
+    let view = Submenu::with_items(app, "View", true, &[&toggle_sidebar, &search])?;
+
+    #[cfg(target_os = "macos")]
+    return Menu::with_items(app, &[&application, &file, &edit, &view]);
+    #[cfg(not(target_os = "macos"))]
+    Menu::with_items(app, &[&file, &view])
+}
+
+/// Forwards a chosen menu action to the main window's interface; quits for Quit.
+pub(crate) fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
+    let id = event.id().as_ref();
+    #[cfg(not(target_os = "macos"))]
+    if id == QUIT {
+        app.exit(0);
+        return;
+    }
+    if let Err(error) = app.emit_to(MAIN, APP_COMMAND_EVENT, id) {
+        eprintln!("Peer Spec could not deliver the menu action {id}: {error}");
+    }
+}

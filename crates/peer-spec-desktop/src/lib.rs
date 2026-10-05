@@ -22,9 +22,14 @@ mod app_windows;
 #[cfg(test)]
 mod bindings;
 mod commands;
+mod instance;
 mod launch;
+// The drawn title bar replaces a window menu bar on Windows; the interface offers the same commands.
+#[cfg(not(target_os = "windows"))]
+mod menu;
 mod state;
 mod web_engine;
+mod window_state;
 
 // Lane panic containment in the core catches unwinding panics; with `panic = "abort"` a panic in
 // one lane would end the whole application instead (T2.1).
@@ -47,9 +52,30 @@ pub fn run() {
     use tauri::Manager as _;
 
     let launched = state::LaunchedWorkbench::open(std::env::args_os().skip(1));
-    let runtime = web_engine::runtime(launched.data_directory());
-    tauri::Builder::default()
-        .runtime(runtime)
+    let runtime = web_engine::runtime(launched.opened_data_directory().as_deref());
+    let mut context = tauri::generate_context!();
+    let mut builder = tauri::Builder::default().runtime(runtime);
+    // One instance per data directory (D25): the identifier the plugin keys on carries the
+    // directory. A launch whose arguments are invalid has no directory and shows that error.
+    if let Ok(data_directory) = launched.resolved_data_directory() {
+        let identifier = instance::identifier(&context.config().identifier, &data_directory);
+        context.config_mut().identifier = identifier;
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            // The plugin calls this on the main thread, inside the second launch's blocking
+            // message to it; window calls wait for the main thread, so they run elsewhere.
+            let app = app.clone();
+            std::thread::spawn(move || {
+                if let Err(error) = app_windows::focus_main(&app) {
+                    eprintln!("Peer Spec could not focus its window: {error}");
+                }
+            });
+        }));
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        builder = builder.menu(menu::build).on_menu_event(menu::on_menu_event);
+    }
+    builder
         .manage(launched)
         .manage(commands::changes::ChangeFeeds::default())
         .invoke_handler(tauri::generate_handler![
@@ -66,8 +92,12 @@ pub fn run() {
             commands::operations::cancel_operation,
             commands::changes::latest_change_sequence,
             commands::changes::follow_changes,
+            commands::startup::retry_open,
+            commands::startup::start_fresh,
+            commands::startup::quit_application,
         ])
         .on_window_event(|window, event| {
+            window_state::on_window_event(window, event);
             if let tauri::WindowEvent::Destroyed = event {
                 window
                     .state::<commands::changes::ChangeFeeds>()
@@ -75,6 +105,6 @@ pub fn run() {
             }
         })
         .setup(|app| Ok(app_windows::create_main(app)?))
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("the Tauri application starts");
 }

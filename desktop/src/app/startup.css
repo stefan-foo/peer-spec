@@ -1,0 +1,111 @@
+/*
+ * Startup screens (T2.7): the gate that decides between the application and a refusal, and the
+ * refusal screen, a centered column under the same title bar as the application (the native app's
+ * ContentUnavailableView). Design tokens only.
+ */
+.startup-gate {
+  position: relative;
+  height: 100%;
+}
+
+.startup-gate-content {
+  height: 100%;
+}
+
+/* The archive notice floats over the application, so the title bar stays at the window edge. */
+.startup-gate-notice {
+  position: absolute;
+  right: var(--space-5);
+  bottom: var(--space-5);
+  z-index: 10;
+  width: min(560px, calc(100% - 2 * var(--space-5)));
+  box-shadow: 0 4px 16px rgb(0 0 0 / 30%);
+}
+
+.startup-loading {
+  height: 100%;
+  background: var(--color-content);
+}
+
+.startup {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--color-content);
+}
+
+.titlebar-startup {
+  padding: 0 0 0 var(--space-5);
+  background: var(--color-toolbar);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.startup[data-chrome="overlay"] .titlebar-startup {
+  padding-left: var(--size-traffic-lights);
+}
+
+.startup-body {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: var(--space-6);
+  overflow: auto;
+}
+
+.startup-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  align-items: center;
+  width: min(520px, 100%);
+  margin: auto;
+  text-align: center;
+}
+
+.startup-icon {
+  display: inline-flex;
+  color: var(--color-text-secondary);
+}
+
+.startup-title {
+  margin: 0;
+  font-size: var(--font-size-title1);
+  font-weight: var(--font-weight-semibold);
+}
+
+.startup-explanation {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+/* The directory, holder or reason, selectable and unabbreviated so it can be copied. */
+.startup-detail {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  overflow-wrap: anywhere;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-callout);
+  text-align: left;
+  white-space: pre-wrap;
+  user-select: text;
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+}
+
+.startup-card .ps-notice {
+  width: 100%;
+  text-align: left;
+}
+
+.startup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: center;
+}

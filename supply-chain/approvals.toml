@@ -187,6 +187,17 @@ purpose = "Generates the context, command permissions and capability schemas (bu
 approval = "D27 standing approval; D29, 2026-10-05"
 
 [[dependency]]
+name = "tauri-plugin-single-instance"
+ecosystem = "cargo"
+version = "3.0.0-alpha.2"
+class = "shipped"
+license = "Apache-2.0 OR MIT"
+source = "crates.io, Cargo.lock; requires tauri ^3.0.0-alpha.2; brings zbus 5 and its async stack on Linux only, and windows-sys 0.60 on Windows"
+maintenance = "Tauri Programme; the official plugin, released 2026-09-30 beside 2.5.2 for Tauri 2"
+purpose = "One instance per data directory (D25, T2.7): a second launch for the same data directory focuses the existing window and exits. The host keys it by replacing the application identifier with one derived from the data directory"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
 name = "tauri-runtime-cef"
 ecosystem = "cargo"
 version = "3.0.0-alpha.5"
