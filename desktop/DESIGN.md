@@ -482,6 +482,33 @@ Each is a deliberate departure, with its reason:
     project or specification row adds "Needs recovery" to the row's accessible name (the name
     replaces the row's content). A failure to read the blockers shows in the reader (native: an
     alert).
+51. **Git commands show Git's progress and their own Cancel** (T4.3, `RepositoryControls.swift`). Fetch
+    and branch switch show the phase and percentage Git reports (`Receiving objects 45%`, a bar that is
+    determinate while Git knows the total) from the core's `OperationProgressed` notices, read through
+    the window's cache and its one change feed (the store skeleton re-reads snapshots; a progress
+    sample carries its own payload, so the hook observes the cache's notices directly, before the
+    command starts, and nothing polls). The native sheets show an indeterminate spinner until T1.27.
+    Cancel and Escape stop the command; Done is disabled while it runs. A stopped Git command is
+    shown as the core's `git_interrupted` message as it is (it names leftover `index.lock` and ref
+    locks), not as a quiet cancellation.
+52. **The Git dialog is 520 px wide** (native 600) so Switch branch, New worktree… and the selection's
+    name share one row; the worktree sheet is 560 px. Fetch branches has no arrow glyph: `arrow.down`
+    has no vendored Phosphor equivalent.
+53. **Source branch is a native pop-up** (type-ahead, local branches first, remote after), not the
+    native searchable popover. The Branches tab's search and selection still lead into the sheet, so a
+    long remote list is filtered there; a searchable popover can replace the pop-up when a shared
+    popover component exists.
+54. **Delete worktree asks the core before it asks you.** The confirmation opens only after
+    `preview_repository_worktree_deletion` accepted the target (local data, unreachable commits and
+    running agents refuse there), shows the folder and what is kept, starts on Cancel, and the delete
+    then runs in the Git dialog with progress and Cancel (native: an alert over the sheet).
+55. **Not yet carried over from the native sheets (T4.3):** the freezing of reading and drafts across a
+    branch switch or deletion (`repositoryMembership`, `prepareToRemove`, `beginRepositoryCheckout`).
+    The core still refuses a switch or deletion while an agent turn or a creation runs, and a
+    discussion's composer saves its draft after a pause; unsaved correction or question input
+    is not flushed first, and an open reader is not paused while Git rewrites files. Closing a
+    project already works the same way. Needs `repository_membership` in the host and a
+    window-level checkout state.
 
 ## Implementation map
 

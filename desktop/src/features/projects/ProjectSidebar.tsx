@@ -12,7 +12,13 @@ import {
   MenuButton,
   type MenuItemAction,
 } from "../../components";
-import type { AddProjectResult, DocumentEntry, ProjectRow, SpecificationRow } from "../../generated/bindings";
+import type {
+  AddProjectResult,
+  CatalogSnapshot,
+  DocumentEntry,
+  ProjectRow,
+  SpecificationRow,
+} from "../../generated/bindings";
 import { documentInventory } from "../../ipc/documents";
 import { describeFailure, failureCode } from "../../ipc/host";
 import {
@@ -28,8 +34,9 @@ import { placesNeedingRecovery } from "../recovery/recoveryModel";
 import { useRecovery } from "../recovery/useRecoveryBlockers";
 import { RepositoryDialog } from "../repositories/RepositoryDialog";
 import { RepositoryFooter, WorktreeBadge } from "../repositories/RepositoryFooter";
-import { worktreeLabel } from "../repositories/repositoryModel";
+import { firstChosenSpecification, worktreeLabel } from "../repositories/repositoryModel";
 import { useRepositories } from "../repositories/useRepositories";
+import type { OpenedWorktree } from "../repositories/WorktreeCheckoutDialog";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { CatalogTree } from "./CatalogTree";
 import { catalogSortFrom, projectSortOptions, specificationSortOptions } from "./catalogSort";
@@ -602,6 +609,37 @@ export function ProjectSidebar({
     onSelectionChange({ kind: "project", id: result.project_id });
   };
 
+  // A worktree opened from the Git dialog is a new project: show it, select its first chosen
+  // specification (as the native app does) or ask which specifications to show.
+  const worktreeOpened = ({ result, paths, chooseVisibility }: OpenedWorktree) => {
+    const opened = result.catalog.projects.find((project) => project.id === result.project_id);
+    const chosen = chooseVisibility ? undefined : firstChosenSpecification(opened, paths);
+    setExpanded((current) => toggled(current, `project:${result.project_id}`, true));
+    catalog.reload();
+    onSelectionChange(
+      chosen === undefined
+        ? { kind: "project", id: result.project_id }
+        : { kind: "specification", id: chosen.id },
+    );
+    setDialog(chooseVisibility && opened !== undefined ? { kind: "visibility", project: opened } : null);
+    repositories.refresh(result.project_id);
+    if (repositoryProject !== undefined) {
+      repositories.refresh(repositoryProject.id);
+    }
+  };
+
+  // The projects inside a deleted worktree closed with it; leave a selection that vanished.
+  const worktreeDeleted = (remaining: CatalogSnapshot) => {
+    if (
+      selectedProject !== undefined &&
+      repositoryProject !== undefined &&
+      !remaining.projects.some((project) => project.id === selectedProject.id)
+    ) {
+      onSelectionChange({ kind: "project", id: repositoryProject.id });
+    }
+    catalog.reload();
+  };
+
   const hasEntries =
     presentation !== null && (presentation.projects.length > 0 || presentation.standalone_specs.length > 0);
 
@@ -937,6 +975,9 @@ export function ProjectSidebar({
           onRefresh={() => {
             repositories.refresh(repositoryProject.id);
           }}
+          onCatalogChanged={catalog.reload}
+          onWorktreeOpened={worktreeOpened}
+          onWorktreeDeleted={worktreeDeleted}
           onClose={() => {
             setDialog(null);
           }}
