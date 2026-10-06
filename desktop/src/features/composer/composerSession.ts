@@ -1,17 +1,23 @@
 import type {
+  AgentActionIntent,
   AgentChoice,
+  AgentRun,
+  AgentSteering,
   ComposerPreferences,
   ComposerState,
+  ConversationSnapshot,
   DiscussionComposerMode,
   Draft,
   InlineChatDefaults,
   LocatedSkillMention,
+  Message,
+  MessagePage,
   SubmitMode,
   SubmitReceipt,
   SubmitRequest,
 } from "../../generated/bindings";
 import { describeFailure, failureCode } from "../../ipc/host";
-import { steersTurn } from "./composerAdvice";
+import { canResumeConversation, resumeIntent, steersTurn } from "./composerAdvice";
 import { type Projection, projectBody, sourceOf } from "./mentionProjection";
 import { submissionDigest } from "./submissionDigest";
 import { type SubmissionApi, failureWording, submitOnce } from "./submitFlow";
@@ -23,8 +29,22 @@ export interface ComposerApi extends SubmissionApi {
   saveComposerPreferences: (draftId: string, preferences: ComposerPreferences) => Promise<unknown>;
   composerState: (conversationId: string) => Promise<ComposerState>;
   composerStateForDraft: (draftId: string) => Promise<ComposerState>;
-  /** The discussion’s newest personal run whose provider turn is in progress, if any. */
-  activeRunId: (conversationId: string) => Promise<string | null>;
+  /** The discussion with its turn in progress and newest personal run (`active_run_id`, `latest_run_id`). */
+  conversationSnapshot: (conversationId: string) => Promise<ConversationSnapshot>;
+  /** The newest posted comment of a person: the target of Continue conversation. */
+  latestHumanMessage: (conversationId: string) => Promise<Message | null>;
+  beginAgentAction: (
+    conversationId: string,
+    runId: string,
+    expectedMessageVersion: number,
+    triggerMessageId: string,
+    intent: AgentActionIntent,
+  ) => Promise<AgentRun>;
+  /** The run with this identity, or `null`; an error is not absence. */
+  findAgentRun: (runId: string) => Promise<AgentRun | null>;
+  stopAgent: (runId: string) => Promise<unknown>;
+  agentSteering: (requestId: string) => Promise<AgentSteering | null>;
+  messagePageContaining: (conversationId: string, messageId: string) => Promise<MessagePage>;
   locateSkillMentions: (body: string) => Promise<LocatedSkillMention[]>;
   validateSkillMentions: (operationId: string, specificationId: string, body: string) => Promise<unknown>;
   refinePrompt: (operationId: string, specificationId: string, draft: string) => Promise<string>;
@@ -40,6 +60,8 @@ export interface ComposerDeps {
   later: (action: () => void, milliseconds: number) => () => void;
   /** Told about every submission the core recorded, whether or not a view still shows the composer. */
   posted?: (draftId: string, receipt: SubmitReceipt) => void;
+  /** Told about every turn the core admitted for an explicit action on a posted comment. */
+  admitted?: (draftId: string, run: AgentRun) => void;
 }
 
 /** How long typing pauses before the draft is saved (the native composer's 200 ms). */
@@ -51,6 +73,41 @@ export type RefinementState =
   | { kind: "running" }
   // The draft was replaced by its refinement; `original` is what Undo puts back.
   | { kind: "done"; original: Projection };
+
+/**
+ * An explicit action on a posted comment (Continue conversation), retained under its own run
+ * identity until the core acknowledges it, so a retry can never start a second run. It has no
+ * draft: it acts on a comment that is already posted.
+ */
+export interface PendingAgentAction {
+  /** The identity the core admits the run under (a UUID chosen here, kept across retries). */
+  runId: string;
+  conversationId: string;
+  /** The discussion revision displayed when the action was chosen; the core refuses a stale one. */
+  expectedMessageVersion: number;
+  triggerMessageId: string;
+  intent: AgentActionIntent;
+  /** A request is in flight. */
+  admitting: boolean;
+  /** The action is known not to have reached the core, so it can be retired and chosen again. */
+  mayRetire: boolean;
+  /** Why the action is still pending; `null` while it is being admitted. */
+  notice: { text: string; severity: "error" | "information" } | null;
+}
+
+/** The delivery of the comment a send steered into the turn in progress (`conversations-review.md` §6). */
+export interface SteeringView {
+  /** The submission's identity, which keys the core's delivery evidence. */
+  requestId: string;
+  runId: string;
+  /** The steering comment; `null` until it was read. */
+  comment: Message | null;
+  /** The core's delivery evidence; `null` until it was read. */
+  status: AgentSteering | null;
+  failure: string | null;
+  /** Delivery is not settled: a change notice or Check steering delivery reads the evidence again. */
+  following: boolean;
+}
 
 /** A composer's state for its view. A new object whenever anything in it changed. */
 export interface ComposerSnapshot {
@@ -68,6 +125,19 @@ export interface ComposerSnapshot {
   stateFailure: string | null;
   /** The discussion’s own turn in progress, which the next Ask or Agent message steers. */
   activeRunId: string | null;
+  /** The discussion’s own newest run of any status, which the run area shows. */
+  latestRunId: string | null;
+  /** The discussion revision the state was read at; the displayed version an explicit action captures. */
+  messageVersion: number | null;
+  /** The newest posted comment of a person, the target of Continue conversation. */
+  latestHuman: Message | null;
+  /** The explicit action on a posted comment that the core has not acknowledged, if any. */
+  pendingAction: PendingAgentAction | null;
+  steering: SteeringView | null;
+  /** Why the last Stop could not be requested. */
+  stopFailure: string | null;
+  /** A stop request is in flight; the run's own state then settles it. */
+  stopping: boolean;
   posting: boolean;
   /** A submission whose outcome is not known is retained, so the next send can only replay it. */
   submissionPending: boolean;
@@ -133,6 +203,10 @@ export class ComposerSession {
   private stateRead: { promise: Promise<void>; again: boolean } | null = null;
   private stateChoices: string | null = null;
   private state: ComposerState | null = null;
+  /** The newest comment of a person as last read, with the discussion revision it was read at. */
+  private humanRead: { conversationId: string; version: number; message: Message | null } | null = null;
+  private steeringRead: { promise: Promise<void>; again: boolean } | null = null;
+  private enteredCoreAdmission = false;
   private refinementOperation: string | null = null;
   /** Counts edits, so a refinement of older text is never applied over newer text. */
   private edits = 0;
@@ -165,6 +239,13 @@ export class ComposerSession {
       state: null,
       stateFailure: null,
       activeRunId: null,
+      latestRunId: null,
+      messageVersion: null,
+      latestHuman: null,
+      pendingAction: null,
+      steering: null,
+      stopFailure: null,
+      stopping: false,
       posting: false,
       submissionPending: false,
       failure: null,
@@ -357,13 +438,32 @@ export class ComposerSession {
     const choices = preferencesKey(this.savedPreferences);
     const conversationId = this.current.draft.conversation_id;
     try {
-      const [state, activeRunId] = await Promise.all([
+      const [state, discussion] = await Promise.all([
         conversationId === null ? api.composerStateForDraft(this.draftId) : api.composerState(conversationId),
-        conversationId === null ? Promise.resolve(null) : api.activeRunId(conversationId),
+        conversationId === null ? Promise.resolve(null) : api.conversationSnapshot(conversationId),
       ]);
+      // The newest comment of a person changes only with the discussion's messages.
+      let latestHuman: Message | null = null;
+      if (conversationId !== null && discussion !== null) {
+        const version = discussion.conversation.message_version;
+        if (this.humanRead?.conversationId !== conversationId || this.humanRead.version !== version) {
+          this.humanRead = {
+            conversationId,
+            version,
+            message: await api.latestHumanMessage(conversationId),
+          };
+        }
+        latestHuman = this.humanRead.message;
+      }
       this.state = state;
       this.stateChoices = choices;
-      this.patch({ stateFailure: null, activeRunId });
+      this.patch({
+        stateFailure: null,
+        activeRunId: discussion?.active_run_id ?? null,
+        latestRunId: discussion?.latest_run_id ?? null,
+        messageVersion: discussion?.conversation.message_version ?? null,
+        latestHuman,
+      });
     } catch (error: unknown) {
       this.state = null;
       this.stateChoices = null;
@@ -520,8 +620,230 @@ export class ComposerSession {
     this.frozen = null;
     this.patch({ failure: null });
     this.requestState();
+    if (receipt.action !== "None" && receipt.action.Steered !== undefined) {
+      this.followSteering(receipt, receipt.action.Steered.run_id);
+    }
     this.deps.posted?.(this.draftId, receipt);
     this.posted?.(receipt);
+  }
+
+  // --- the turn in progress: stop and steering -----------------------------------------------------
+
+  /** Requests a stop of the discussion's turn in progress and returns at once; the outcome is a run change. */
+  async stopRun(): Promise<void> {
+    const { activeRunId, stopping } = this.current;
+    if (activeRunId === null || stopping) return;
+    this.patch({ stopping: true, stopFailure: null });
+    try {
+      await this.deps.api.stopAgent(activeRunId);
+      this.requestState();
+    } catch (error: unknown) {
+      this.patch({ stopFailure: describeFailure(error) });
+    } finally {
+      this.patch({ stopping: false });
+    }
+  }
+
+  /** Dismisses the failure of the last Stop. */
+  dismissStopFailure(): void {
+    this.patch({ stopFailure: null });
+  }
+
+  /**
+   * Follows the delivery of the comment a send steered into a live turn. The request identity is
+   * the submission's, and `SteeringChanged` notices for the run drive each reading
+   * ({@link requestSteering}); nothing polls.
+   */
+  private followSteering(receipt: SubmitReceipt, runId: string): void {
+    this.patch({
+      steering: {
+        requestId: receipt.submission_id,
+        runId,
+        comment: null,
+        status: null,
+        failure: null,
+        following: true,
+      },
+    });
+    this.deps.api.messagePageContaining(receipt.conversation_id, receipt.message_id).then(
+      (page) => {
+        const comment = page.messages.find((message) => message.id === receipt.message_id) ?? null;
+        this.patchSteering(receipt.submission_id, { comment });
+      },
+      (error: unknown) => {
+        this.patch({
+          failure: `Comment was sent, but it could not be shown beside its steering status: ${describeFailure(error)}`,
+        });
+      },
+    );
+    this.requestSteering();
+  }
+
+  /**
+   * Reads the retained delivery evidence of the steering comment once however many requests arrive:
+   * a change notice for the run, or Check steering delivery. A failed read is shown and leaves later
+   * notices, and the check, able to read again; it never resends the comment.
+   */
+  requestSteering(): void {
+    if (this.steeringRead !== null) {
+      this.steeringRead.again = true;
+      return;
+    }
+    const read = { promise: Promise.resolve(), again: false };
+    this.steeringRead = read;
+    read.promise = this.readSteering().finally(() => {
+      this.steeringRead = null;
+      if (read.again) this.requestSteering();
+    });
+  }
+
+  private async readSteering(): Promise<void> {
+    const steering = this.current.steering;
+    if (steering === null) return;
+    try {
+      const status = await this.deps.api.agentSteering(steering.requestId);
+      if (status === null) {
+        this.patchSteering(steering.requestId, {
+          failure: "No steering receipt is available. The comment has not been resent.",
+        });
+        return;
+      }
+      this.patchSteering(steering.requestId, {
+        status,
+        failure: null,
+        // Delivered and rejected are settled; queued, sending and uncertain are read again.
+        following: status.status !== "Delivered" && status.status !== "Rejected",
+      });
+    } catch (error: unknown) {
+      this.patchSteering(steering.requestId, {
+        failure: `Steering status is unavailable: ${describeFailure(error)}`,
+      });
+    }
+  }
+
+  private patchSteering(requestId: string, change: Partial<SteeringView>): void {
+    const steering = this.current.steering;
+    if (steering?.requestId !== requestId) return;
+    this.patch({ steering: { ...steering, ...change } });
+  }
+
+  /** Removes the settled steering lines from the composer. */
+  dismissSteering(): void {
+    if (this.current.steering?.following === true) return;
+    this.patch({ steering: null });
+  }
+
+  // --- Continue conversation: an explicit action on a posted comment ----------------------------------
+
+  /**
+   * Asks Codex about the newest posted comment with an empty draft: there is no draft to submit,
+   * so the explicit action goes to the core under its own retained run identity. The comment and
+   * the discussion revision are those displayed now; the core refuses a stale revision.
+   */
+  continueConversation(): void {
+    const snapshot = this.current;
+    const { latestHuman, messageVersion } = snapshot;
+    const conversationId = snapshot.draft.conversation_id;
+    if (
+      !canResumeConversation(snapshot) ||
+      latestHuman === null ||
+      messageVersion === null ||
+      conversationId === null
+    ) {
+      return;
+    }
+    this.enteredCoreAdmission = false;
+    this.patch({
+      pendingAction: {
+        runId: this.deps.newId(),
+        conversationId,
+        expectedMessageVersion: messageVersion,
+        triggerMessageId: latestHuman.id,
+        intent: resumeIntent(snapshot.mode),
+        admitting: false,
+        mayRetire: false,
+        notice: null,
+      },
+    });
+    void this.admitPendingAction();
+  }
+
+  /** Retries only the retained action identity; it can neither post another comment nor capture a newer one. */
+  retryAgentAction(): void {
+    const pending = this.current.pendingAction;
+    if (pending === null || pending.admitting) return;
+    void this.admitPendingAction();
+  }
+
+  /** Retires an action known not to have reached the core, so a later click can capture newer state. */
+  retireAgentAction(): void {
+    const pending = this.current.pendingAction;
+    if (pending === null || !pending.mayRetire || pending.admitting) return;
+    this.enteredCoreAdmission = false;
+    this.patch({ pendingAction: null });
+  }
+
+  private patchPending(change: Partial<PendingAgentAction>): void {
+    const pending = this.current.pendingAction;
+    if (pending !== null) this.patch({ pendingAction: { ...pending, ...change } });
+  }
+
+  private async admitPendingAction(): Promise<void> {
+    const pending = this.current.pendingAction;
+    if (pending === null || pending.admitting) return;
+    this.patchPending({ admitting: true, notice: null });
+    const { api } = this.deps;
+    if (!this.enteredCoreAdmission) {
+      // The core resolves the provider choice from the discussion's saved model, so it is saved first.
+      await this.save();
+      if (this.hasUnsaved()) {
+        this.patchPending({ admitting: false, mayRetire: true });
+        return;
+      }
+    }
+    this.enteredCoreAdmission = true;
+    let admitted: AgentRun;
+    try {
+      admitted = await api.beginAgentAction(
+        pending.conversationId,
+        pending.runId,
+        pending.expectedMessageVersion,
+        pending.triggerMessageId,
+        pending.intent,
+      );
+    } catch (error: unknown) {
+      const message = describeFailure(error);
+      // A persisted identity may be the exact admission; only the core's confirmed absence makes the
+      // action known not to have reached it.
+      const absent = await api.findAgentRun(pending.runId).then(
+        (found) => found === null,
+        () => false,
+      );
+      this.patchPending(
+        absent
+          ? {
+              admitting: false,
+              mayRetire: true,
+              notice: {
+                text: `Agent action was refused: ${message} Retire it, then choose an action again.`,
+                severity: "error",
+              },
+            }
+          : {
+              admitting: false,
+              mayRetire: false,
+              notice: {
+                text: `Agent action was not confirmed: ${message} Retry its retained identity to reconcile it.`,
+                severity: "error",
+              },
+            },
+      );
+      return;
+    }
+    this.enteredCoreAdmission = false;
+    this.patch({ pendingAction: null });
+    this.requestState();
+    this.deps.admitted?.(this.draftId, admitted);
   }
 
   private async locateOrNone(body: string): Promise<LocatedSkillMention[]> {

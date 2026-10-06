@@ -22,6 +22,7 @@ pub(crate) const ACTIVE_RUN: &str =
 
 /// A run snapshot with the classification the interface needs.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentRunSummary {
     pub run: AgentRun,
     /// A specification's Single worker executes this run; it is not one of the discussion's own.
