@@ -1,4 +1,5 @@
 import type { AgentModel, ConflictPolicy, EditingOptions, ModelRef } from "../../generated/bindings";
+import { agentModelKey, modelKey } from "./agentChoice";
 
 /**
  * The choices of the Agent edits page as values and pure rules over `EditingOptions`, so the page
@@ -56,16 +57,6 @@ export function withWorker(options: EditingOptions, selection: WorkerSelection):
   return { ...options, worker_model: selection.model, worker_reasoning: selection.reasoning };
 }
 
-/** A model's identity as a pop-up value. */
-export function modelKey(model: ModelRef): string {
-  return `${model.provider}/${model.model_id}`;
-}
-
-/** The pop-up value of an advertised model; equal to {@link modelKey} of the reference that names it. */
-export function advertisedKey(model: AgentModel): string {
-  return modelKey({ provider: model.provider, model_id: model.id });
-}
-
 /** Same as discussions: no worker override. */
 export const sameAsDiscussions = "";
 
@@ -84,7 +75,7 @@ export function workerModelChoices(
   const choices = [{ value: sameAsDiscussions, label: "Same as discussions" }];
   for (const model of models ?? []) {
     choices.push({
-      value: advertisedKey(model),
+      value: agentModelKey(model),
       label: model.display_name,
     });
   }
