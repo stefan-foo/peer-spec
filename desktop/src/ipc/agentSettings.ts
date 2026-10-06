@@ -41,6 +41,14 @@ export function containmentStatus(operationId: string): Promise<ContainmentStatu
 /** The tail of the queued {@link updateAgentConfiguration} and {@link updateAgentSwitches} calls. */
 let configurationUpdates: Promise<unknown> = Promise.resolve();
 
+/** Runs `task` after every update queued before it; its own failure goes to its caller only. */
+function serialized<T>(task: () => Promise<T>): Promise<T> {
+  const update = configurationUpdates.then(task);
+  // The queue only orders the updates; each caller still receives its own failure.
+  configurationUpdates = update.catch(() => undefined);
+  return update;
+}
+
 /**
  * Changes part of the saved provider selection: reads it (`null` when none is saved) with the
  * saved switches, applies `change` and saves the result with {@link configureAgent}, because the
@@ -51,15 +59,12 @@ let configurationUpdates: Promise<unknown> = Promise.resolve();
 export function updateAgentConfiguration(
   change: (saved: AgentConfiguration | null, switches: AgentSwitches) => AgentConfiguration,
 ): Promise<AgentConfiguration> {
-  const update = configurationUpdates.then(async () => {
+  return serialized(async () => {
     const [saved, switches] = await Promise.all([agentConfiguration(), agentSwitches()]);
     const next = change(saved, switches);
     await configureAgent(next);
     return next;
   });
-  // The queue only orders the updates; each caller still receives its own failure.
-  configurationUpdates = update.catch(() => undefined);
-  return update;
 }
 
 /**
@@ -68,13 +73,11 @@ export function updateAgentConfiguration(
  * and a model saved together never undo each other. Resolves with the saved switches.
  */
 export function updateAgentSwitches(change: (saved: AgentSwitches) => AgentSwitches): Promise<AgentSwitches> {
-  const update = configurationUpdates.then(async () => {
+  return serialized(async () => {
     const next = change(await agentSwitches());
     await saveAgentSwitches(next);
     return next;
   });
-  configurationUpdates = update.catch(() => undefined);
-  return update;
 }
 
 /** `inline_chat_defaults`: the saved default model of new discussions; `null` when none is saved. */

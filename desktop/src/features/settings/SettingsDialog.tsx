@@ -98,20 +98,12 @@ export function SettingsDialog({ appearance, host, selected, onClose }: Settings
   const [pageId, setPageId] = useState("general");
   const registry = useDraftRegistry();
   const guard = useDirtyGuard(registry, onClose, setPageId);
-  useModalDialog(dialogRef);
+  const handlers = useModalDialog(dialogRef, { onCancel: guard.requestClose });
 
   const current = pages.find((candidate) => candidate.id === pageId) ?? pages[0];
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="modal-sheet settings-dialog"
-      aria-labelledby={titleId}
-      onCancel={(event) => {
-        event.preventDefault();
-        guard.requestClose();
-      }}
-    >
+    <dialog ref={dialogRef} className="modal-sheet settings-dialog" aria-labelledby={titleId} {...handlers}>
       <nav className="settings-nav" aria-label="Settings pages">
         <SelectableList
           label="Settings pages"

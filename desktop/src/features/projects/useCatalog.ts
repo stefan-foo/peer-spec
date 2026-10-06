@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
+import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { useWorkbenchData } from "../../app/workbenchData";
 import type {
   CatalogPresentation,
+  CatalogSort,
   PresentationPreferences,
   ProjectSort,
   SpecificationSort,
@@ -15,7 +17,7 @@ import {
   updatePresentationPreferences,
 } from "../../ipc/catalog";
 import { describeFailure } from "../../ipc/host";
-import { catalogSortFrom, withProjectSort, withSpecificationSort } from "./catalogSort";
+import { catalogSortFrom, sameCatalogSort, withProjectSort, withSpecificationSort } from "./catalogSort";
 
 /** How long a search waits for further typing before it asks the core. */
 const SEARCH_DELAY_MS = 100;
@@ -54,7 +56,10 @@ export function useCatalog(query: string): CatalogModel {
   const [reloads, setReloads] = useState(0);
   const latestRequest = useRef(0);
 
-  const [preferenceLoads, setPreferenceLoads] = useState(0);
+  // Any window saved the presentation preferences, this one included: read the orders again.
+  const preferencesRevision = useSettingsRevision("Presentation");
+  // The saved orders, replaced only when a read changed one, so the catalog is not asked for again.
+  const [sort, setSort] = useState<CatalogSort | undefined>(undefined);
 
   useEffect(() => {
     if (!ready) {
@@ -65,10 +70,14 @@ export function useCatalog(query: string): CatalogModel {
       .then((loaded) => {
         if (current) {
           setPreferences(loaded);
+          const loadedSort = catalogSortFrom(loaded);
+          setSort((held) =>
+            held !== undefined && loadedSort !== undefined && sameCatalogSort(held, loadedSort)
+              ? held
+              : loadedSort,
+          );
           setPreferencesFailure(
-            catalogSortFrom(loaded) === undefined
-              ? "The saved project or specification order is not recognised."
-              : null,
+            loadedSort === undefined ? "The saved project or specification order is not recognised." : null,
           );
         }
       })
@@ -80,26 +89,12 @@ export function useCatalog(query: string): CatalogModel {
     return () => {
       current = false;
     };
-  }, [ready, preferenceLoads]);
-
-  const sort = useMemo(
-    () => (preferences === null ? undefined : catalogSortFrom(preferences)),
-    [preferences],
-  );
+  }, [ready, preferencesRevision]);
 
   useEffect(
     () =>
       cache.subscribe(entityKeys.catalog, () => {
         setReloads((count) => count + 1);
-      }),
-    [cache],
-  );
-
-  // Another window saved the orders: read them again, and the catalog follows from the new sort.
-  useEffect(
-    () =>
-      cache.subscribe(entityKeys.settings("Presentation"), () => {
-        setPreferenceLoads((count) => count + 1);
       }),
     [cache],
   );
@@ -148,9 +143,9 @@ export function useCatalog(query: string): CatalogModel {
     setReloads((count) => count + 1);
   }, []);
 
+  // The save publishes a settings notice, which reads the orders again.
   const save = useCallback(async (change: (saved: PresentationPreferences) => PresentationPreferences) => {
     await updatePresentationPreferences(change);
-    setPreferenceLoads((count) => count + 1);
   }, []);
 
   const saveProjectSort = useCallback(

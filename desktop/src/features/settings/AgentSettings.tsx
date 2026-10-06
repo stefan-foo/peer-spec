@@ -1,6 +1,6 @@
 import { type ReactElement, useCallback, useEffect, useState } from "react";
 
-import { useSettingsChanged } from "../../app/useSettingsChanged";
+import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { Button, InfoButton, InlineNotice } from "../../components";
 import {
   diagramRepairDefaults,
@@ -57,14 +57,12 @@ export function AgentSettings(): ReactElement {
   const [refiner, setRefiner] = useState<ModelPair | null | undefined>(undefined);
   const [diagram, setDiagram] = useState<ModelPair | null | undefined>(undefined);
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
-  const [reads, setReads] = useState(0);
   // Another window saved one of the model choices.
-  const reread = useCallback(() => {
-    setReads((count) => count + 1);
-  }, []);
-  useSettingsChanged("InlineChatDefaults", reread);
-  useSettingsChanged("PromptRefinement", reread);
-  useSettingsChanged("DiagramRepairDefaults", reread);
+  const settingsRevision = useSettingsRevision(
+    "InlineChatDefaults",
+    "PromptRefinement",
+    "DiagramRepairDefaults",
+  );
 
   useEffect(() => {
     if (!hasHost()) return;
@@ -83,7 +81,7 @@ export function AgentSettings(): ReactElement {
     return () => {
       current = false;
     };
-  }, [reads]);
+  }, [settingsRevision]);
 
   const discussionPair = discussionChoice(discussion, configuration);
 

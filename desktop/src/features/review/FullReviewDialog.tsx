@@ -5,17 +5,18 @@ import {
   Icon,
   type IconName,
   IconButton,
-  InlineNotice,
   LoadingStatus,
   ModalDialog,
   PopUpButton,
   SegmentedControl,
 } from "../../components";
 import type { ProposalPresentation, ProposalStatus } from "../../generated/bindings";
-import { decisionHelp, decodeCurrentFile, fileCount, isDecided, statusLabels } from "./reviewModel";
+import { decodeCurrentFile, fileCount, isDecided, statusLabels } from "./reviewModel";
+import { DecisionButtons } from "./DecisionButtons";
 import type { DiscussionReview, ReviewView } from "./reviewStore";
 import { SuggestionNotices } from "./SuggestionCard";
 import { SuggestionFile } from "./SuggestionFile";
+import { SuggestionFailure, SuggestionUnavailable } from "./SuggestionStatus";
 
 /** What the content area shows; the source a decision sends never depends on it. */
 type Display = "changes" | "before" | "after" | "current";
@@ -64,23 +65,14 @@ export function FullReviewDialog({
 
   return (
     <ModalDialog title="Suggested changes" onCancel={onClose} busy={busy} className="proposal-review">
-      {presentation === undefined && readFailure === null && (
-        <LoadingStatus>Loading suggestion…</LoadingStatus>
-      )}
-      {presentation === undefined && readFailure !== null && (
-        <>
-          <InlineNotice>{readFailure}</InlineNotice>
-          <div className="proposal-decisions">
-            <Button
-              disabled={busy}
-              onClick={() => {
-                void review.refreshPresentation(proposalId);
-              }}
-            >
-              Try again
-            </Button>
-          </div>
-        </>
+      {presentation === undefined && (
+        <SuggestionUnavailable
+          proposalId={proposalId}
+          review={review}
+          readFailure={readFailure}
+          busy={busy}
+          size="regular"
+        />
       )}
       {presentation !== undefined && (
         <ReviewContent
@@ -90,24 +82,17 @@ export function FullReviewDialog({
           acceptUnavailable={view.acceptUnavailable.get(proposalId) ?? null}
         />
       )}
-      {failure !== null && (
-        <InlineNotice
-          onDismiss={() => {
-            review.dismissFailure();
-          }}
-        >
-          {failure}
-        </InlineNotice>
-      )}
+      {failure !== null && <SuggestionFailure message={failure} review={review} />}
       <div className="proposal-review-footer">
         {busy && <LoadingStatus>Deciding…</LoadingStatus>}
         <span className="proposal-decisions-spacer" />
         {presentation !== undefined && !isDecided(presentation) && (
-          <Decisions
+          <DecisionButtons
             presentation={presentation}
             review={review}
             busy={busy}
             acceptUnavailable={view.acceptUnavailable.get(proposalId) ?? null}
+            layout="footer"
           />
         )}
         <Button disabled={busy} onClick={onClose}>
@@ -268,60 +253,4 @@ function CurrentSource({ bytes, fontSize }: { bytes: number[] | null; fontSize: 
     );
   }
   return <ExactSource source={text} fontSize={fontSize} />;
-}
-
-/** Reject, Refresh and the prominent Accept all of the full review. */
-function Decisions({
-  presentation,
-  review,
-  busy,
-  acceptUnavailable,
-}: {
-  presentation: ProposalPresentation;
-  review: DiscussionReview;
-  busy: boolean;
-  acceptUnavailable: string | null;
-}): ReactElement {
-  const { decisions } = presentation;
-  const id = presentation.detail.summary.proposal_id;
-  return (
-    <>
-      <Button
-        disabled={busy || decisions.reject !== "Available"}
-        title={decisionHelp(decisions.reject, "Reject this suggestion without changing source files")}
-        onClick={() => {
-          void review.decide(presentation, { kind: "reject" });
-        }}
-      >
-        <Icon name="close" size={14} />
-        Reject
-      </Button>
-      <Button
-        disabled={busy || decisions.refresh !== "Available"}
-        title={decisionHelp(decisions.refresh, "Check current files and recalculate non-conflicting changes")}
-        onClick={() => {
-          void review.refreshPresentation(id);
-        }}
-      >
-        Refresh
-      </Button>
-      <Button
-        variant="prominent"
-        disabled={busy || decisions.accept_all !== "Available" || acceptUnavailable !== null}
-        title={
-          acceptUnavailable ??
-          decisionHelp(
-            decisions.accept_all,
-            "Accept all remaining changes in this suggestion, across all files",
-          )
-        }
-        onClick={() => {
-          void review.decide(presentation, { kind: "acceptAll" });
-        }}
-      >
-        <Icon name="check" size={14} />
-        Accept all
-      </Button>
-    </>
-  );
 }

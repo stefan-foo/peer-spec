@@ -32,7 +32,7 @@ mod submission;
 mod text_edits;
 mod types;
 use crate::execution::recover_lock;
-use crate::{Cancellation, ChangeKind, SettingsArea, Workbench, WorkbenchError, WriterSection};
+use crate::{Cancellation, SettingsArea, Workbench, WorkbenchError, WriterSection};
 pub use choice::{AgentChoice, AgentIntegrations};
 pub use composer::{ComposerSelection, ComposerState, EditingAction, SendUnavailableReason};
 pub(crate) use continuity::discussion_notice as containment_notice;
@@ -276,14 +276,11 @@ impl Workbench {
     /// Saves the provider switches without a model: they need no default model and no discovery.
     /// The saved model selection, when there is one, keeps its model and executable. New agent
     /// contexts and provider spawns use the switches; running contexts keep theirs. Publishes
-    /// [`ChangeKind::SettingsChanged`].
+    /// [`crate::ChangeKind::SettingsChanged`].
     pub fn save_agent_switches(&self, switches: AgentSwitches) -> Result<(), WorkbenchError> {
         let state = self.writer()?;
         persistence::save_switches(&state.store, switches)?;
-        state.publish(ChangeKind::SettingsChanged {
-            area: SettingsArea::Agent,
-        })?;
-        Ok(())
+        state.publish_settings_changed(SettingsArea::Agent)
     }
 
     /// Explicit setup discovers supported models without starting a model turn.
@@ -389,10 +386,7 @@ impl Workbench {
     fn save_selection(&self, configuration: &AgentConfiguration) -> Result<(), WorkbenchError> {
         let state = self.writer()?;
         persistence::save_configuration(&state.store, configuration)?;
-        state.publish(ChangeKind::SettingsChanged {
-            area: SettingsArea::Agent,
-        })?;
-        Ok(())
+        state.publish_settings_changed(SettingsArea::Agent)
     }
     /// Admits an explicit action from a posted human comment and the displayed conversation revision.
     /// Returns Preparing/Pending after freezing its input; owned source capture continues off-lock.

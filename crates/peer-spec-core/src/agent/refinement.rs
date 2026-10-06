@@ -4,8 +4,7 @@
 use super::{ProviderKind, persistence, providers, repository::RepositoryContext};
 use crate::platform::{self, OpenGuard};
 use crate::{
-    Cancellation, ChangeKind, SettingsArea, Workbench, WorkbenchError,
-    preferences::InlineChatDefaults,
+    Cancellation, SettingsArea, Workbench, WorkbenchError, preferences::InlineChatDefaults,
 };
 use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
@@ -76,12 +75,7 @@ impl Workbench {
             settings,
         })?;
         let state = self.writer()?;
-        let directory = &state.store.directory;
-        crate::storage::write_personal_settings(directory, FILE_NAME, &bytes)?;
-        state.publish(ChangeKind::SettingsChanged {
-            area: SettingsArea::PromptRefinement,
-        })?;
-        Ok(())
+        state.save_personal_settings(FILE_NAME, &bytes, SettingsArea::PromptRefinement)
     }
 
     /// Explicitly refines an unsent draft in a fresh provider thread using global settings.

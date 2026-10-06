@@ -110,7 +110,7 @@ export function JobDetail({
       {failure !== null && <InlineNotice severity={diagnosticSeverity(job.state)}>{failure}</InlineNotice>}
       {job.run.provisional_text !== "" && <ProvisionalText text={job.run.provisional_text} />}
       {job.proposal_id !== null && (
-        <JobChanges proposalId={job.proposal_id} conversationId={job.conversation_id} state={job.state} />
+        <JobChanges proposalId={job.proposal_id} conversationId={job.conversation_id} />
       )}
       {active && questionFailure !== null && (
         <InlineNotice title="Couldn’t read the questions">{questionFailure}</InlineNotice>

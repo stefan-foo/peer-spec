@@ -50,7 +50,7 @@
 //! writer revalidates generations, revisions and identities before it commits.
 use crate::agent::ProviderCache;
 use crate::agent::scheduling::QueueWakeups;
-use crate::change_feed::{ChangeFeed, ChangeKind};
+use crate::change_feed::{ChangeFeed, ChangeKind, SettingsArea};
 use crate::instrumentation::{Histogram, HistogramSnapshot};
 use crate::operations::OperationRegistry;
 use crate::recovery::RecoveryRegistry;
@@ -421,6 +421,29 @@ impl<'a> WriterSection<'a> {
     pub(crate) fn publish(&self, kind: ChangeKind) -> Result<bool, WorkbenchError> {
         self.require_committed("A change notice")?;
         Ok(self.core.changes.publish(kind))
+    }
+
+    /// Replaces the personal settings file `filename` of the data directory (see
+    /// [`storage::write_personal_settings`]) and announces that the saved settings of `area`
+    /// changed. The notice follows the write, so a reader that reacts to it finds the new file.
+    pub(crate) fn save_personal_settings(
+        &self,
+        filename: &str,
+        bytes: &[u8],
+        area: SettingsArea,
+    ) -> Result<(), WorkbenchError> {
+        storage::write_personal_settings(&self.store.directory, filename, bytes)?;
+        self.publish_settings_changed(area)
+    }
+
+    /// Announces that the saved settings of `area` changed, for settings written elsewhere (the
+    /// database, or a file the agent persistence owns). Call after the write committed.
+    pub(crate) fn publish_settings_changed(
+        &self,
+        area: SettingsArea,
+    ) -> Result<(), WorkbenchError> {
+        self.publish(ChangeKind::SettingsChanged { area })?;
+        Ok(())
     }
 
     /// The wake signals of running queue dispatchers, raised by commits that can make a queue's

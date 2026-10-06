@@ -12,10 +12,7 @@ impl Workbench {
             "UPDATE editing_defaults SET options=?1 WHERE id=1",
             [serde_json::to_string(&value)?],
         )?;
-        state.publish(ChangeKind::SettingsChanged {
-            area: SettingsArea::AgentEdits,
-        })?;
-        Ok(())
+        state.publish_settings_changed(SettingsArea::AgentEdits)
     }
     /// Saves inheritable job configuration; None explicitly restores use of app defaults.
     pub fn save_specification_editing_options(
