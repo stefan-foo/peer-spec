@@ -26,6 +26,9 @@ type RendererWindow = Window & {
   peerSpecHost?: unknown;
   mermaid?: MermaidStub;
   peerSpecRender: (markup: string, generation: string, markers: object) => Promise<RenderResult>;
+  peerSpecSetDiscussionMarkers: (markers: Record<string, number>, generation: string) => boolean;
+  peerSpecSetFocusedDiscussion: (markerID: string | null) => boolean;
+  peerSpecSetDiscussionCreationEnabled: (enabled: boolean, generation: string) => boolean;
 };
 
 const rendererWindow = window as unknown as RendererWindow;
@@ -163,5 +166,76 @@ describe("Mermaid configuration (SCN-174)", () => {
 
     expect(stub.render).toHaveBeenCalledOnce();
     expect(documentRoot().querySelector(".mermaid-diagram svg")).not.toBeNull();
+  });
+});
+
+describe("Rendering a document again", () => {
+  it("copies a diagram rendered before instead of running Mermaid again", async () => {
+    const markup = diagram("flowchart TD\nCached-->Again");
+    const stub = mermaidStub();
+    await renderWithMermaid(markup, stub);
+
+    const result = await renderWithMermaid(markup, stub);
+
+    expect(stub.render).toHaveBeenCalledOnce();
+    expect(result.diagrams).toBe(1);
+    expect(documentRoot().querySelector(".mermaid-diagram svg")).not.toBeNull();
+  });
+
+  it("renders an equal second diagram of one document anew, so no two SVGs share an id", async () => {
+    const definition = "flowchart TD\nTwice-->Shown";
+    const stub = mermaidStub();
+    await renderWithMermaid(diagram(definition), stub);
+
+    await renderWithMermaid(diagram(definition) + diagram(definition), stub);
+
+    const ids = Array.from(documentRoot().querySelectorAll(".mermaid-diagram svg"), (svg) => svg.id);
+    expect(stub.render).toHaveBeenCalledTimes(2);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+  });
+});
+
+describe("Source blocks after a new render", () => {
+  const paragraphs = (spans: number[]) =>
+    "\n" +
+    spans
+      .map((span) => `<p id="block-${String(span)}"><span data-ps-source="${String(span)}">Text</span></p>`)
+      .join("");
+
+  it("focuses the block that now holds a discussion's span, not the one that held it before", async () => {
+    await rendererWindow.peerSpecRender(paragraphs([0, 1, 2]), "blocks-1", {});
+    rendererWindow.peerSpecSetDiscussionMarkers({ marker: 2 }, "blocks-1");
+    rendererWindow.peerSpecSetFocusedDiscussion("marker");
+    expect(documentRoot().querySelector(".discussion-source-focused")?.id).toBe("block-2");
+
+    await rendererWindow.peerSpecRender(
+      '\n<h2 id="moved"><span data-ps-source="2">Moved</span></h2>' + paragraphs([0, 1]),
+      "blocks-2",
+      { marker: 2 },
+    );
+    rendererWindow.peerSpecSetFocusedDiscussion("marker");
+
+    expect(documentRoot().querySelectorAll(".discussion-source-focused")).toHaveLength(1);
+    expect(documentRoot().querySelector(".discussion-source-focused")?.id).toBe("moved");
+    expect(documentRoot().querySelectorAll(".discussion-marker")).toHaveLength(1);
+  });
+
+  it("offers one start control per source block", async () => {
+    await rendererWindow.peerSpecRender(paragraphs([0, 1, 2, 3]), "controls", {});
+
+    rendererWindow.peerSpecSetDiscussionCreationEnabled(true, "controls");
+
+    const controls = Array.from(
+      documentRoot().querySelectorAll<HTMLButtonElement>("button.discussion-start-control"),
+    );
+    expect(controls.map((control) => control.dataset.peerSpecDiscussionCreationFirstSpan)).toEqual([
+      "0",
+      "1",
+      "2",
+      "3",
+    ]);
+    expect(controls.every((control) => !control.hidden)).toBe(true);
+    expect(documentRoot().querySelectorAll(".discussion-start-description")).toHaveLength(4);
   });
 });

@@ -64,14 +64,19 @@
       this.viewport.appendChild(this.canvas);
       container.appendChild(this.viewport);
       container.dataset.peerSpecDiagramId = id;
-      this.resize(previous);
+      this.previous = previous;
+    }
+
+    // Sizes the viewport to `width` (its measured width) and starts following its size and the pointer.
+    start(width) {
+      this.resize(this.previous, width);
+      this.previous = null;
       this.resizeObserver = new ResizeObserver(() => this.resize());
       this.resizeObserver.observe(this.viewport);
       this.bindPan();
     }
 
-    resize(previous) {
-      const width = this.viewport.clientWidth;
+    resize(previous, width = this.viewport.clientWidth) {
       if (width <= 0 || (width === this.width && !previous)) return;
       const height = Math.min(480, Math.max(96, this.naturalHeight * Math.min(1, width / this.naturalWidth)));
       const old = previous?.definition === this.definition ? previous : this;
@@ -204,7 +209,7 @@
 
     release() {
       this.endDrag();
-      this.resizeObserver.disconnect();
+      this.resizeObserver?.disconnect();
     }
   }
 
@@ -219,15 +224,26 @@
       schedule();
     },
     install(container, id, definition, value) {
-      if (String(value) !== generation) return false;
-      const svg = container.querySelector("svg");
-      const bounds = svg?.viewBox?.baseVal;
-      if (!bounds || !Number.isFinite(bounds.width) || !Number.isFinite(bounds.height)
-        || bounds.width <= 0 || bounds.height <= 0) return false;
-      const previous = viewports.get(id);
-      previous?.release();
-      viewports.set(id, new DiagramViewport(container, svg, id, definition, previous));
-      return true;
+      return this.installAll([{ container, diagramID: id, definition }], value)[0];
+    },
+    // Installs several viewports and says, for each, whether it was installed. Their widths are measured
+    // together, after every viewport is in the document: one layout for all of them, not one per diagram.
+    installAll(entries, value) {
+      const installed = entries.map(({ container, diagramID: id, definition }) => {
+        if (String(value) !== generation) return null;
+        const svg = container.querySelector("svg");
+        const bounds = svg?.viewBox?.baseVal;
+        if (!bounds || !Number.isFinite(bounds.width) || !Number.isFinite(bounds.height)
+          || bounds.width <= 0 || bounds.height <= 0) return null;
+        const previous = viewports.get(id);
+        previous?.release();
+        const viewport = new DiagramViewport(container, svg, id, definition, previous);
+        viewports.set(id, viewport);
+        return viewport;
+      });
+      const widths = installed.map(viewport => viewport?.viewport.clientWidth);
+      installed.forEach((viewport, index) => viewport?.start(widths[index]));
+      return installed.map(viewport => viewport !== null);
     },
     pruneDetached() {
       for (const [id, entry] of viewports) {
