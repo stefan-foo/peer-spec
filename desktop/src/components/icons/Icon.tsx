@@ -58,6 +58,7 @@ const glyphs = {
   outline: "TextIndent", // list.bullet.indent
   pin: "PushPin", // pin, pin.fill
   send: "ArrowUp", // arrow.up
+  moveUp: "ArrowUp", // arrow.up; drawn upside down for moving later
   model: "Cpu", // cpu
   // Settings
   settings: "Gear", // gearshape
