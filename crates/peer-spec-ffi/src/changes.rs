@@ -54,9 +54,25 @@ pub enum ChangeKind {
     RecoveryChanged {
         specification_id: String,
     },
+    /// An application setting was saved; re-read the settings of `area`. Not versioned.
+    SettingsChanged {
+        area: SettingsArea,
+    },
     /// Notices were missed; re-read every visible snapshot, then continue from this notice's
     /// sequence.
     Resync,
+}
+
+/// The saved settings a `SettingsChanged` notice names.
+#[derive(uniffi::Enum)]
+pub enum SettingsArea {
+    Presentation,
+    Agent,
+    InlineChatDefaults,
+    DiagramRepairDefaults,
+    AgentEdits,
+    Prompts,
+    PromptRefinement,
 }
 
 /// How a long operation registered under an interface-chosen identifier settled.
@@ -142,6 +158,19 @@ impl From<core::ChangeKind> for ChangeKind {
             core::ChangeKind::RecoveryChanged { specification_id } => {
                 Self::RecoveryChanged { specification_id }
             }
+            core::ChangeKind::SettingsChanged { area } => Self::SettingsChanged {
+                area: match area {
+                    core::SettingsArea::Presentation => SettingsArea::Presentation,
+                    core::SettingsArea::Agent => SettingsArea::Agent,
+                    core::SettingsArea::InlineChatDefaults => SettingsArea::InlineChatDefaults,
+                    core::SettingsArea::DiagramRepairDefaults => {
+                        SettingsArea::DiagramRepairDefaults
+                    }
+                    core::SettingsArea::AgentEdits => SettingsArea::AgentEdits,
+                    core::SettingsArea::Prompts => SettingsArea::Prompts,
+                    core::SettingsArea::PromptRefinement => SettingsArea::PromptRefinement,
+                },
+            },
             core::ChangeKind::Resync => Self::Resync,
         }
     }

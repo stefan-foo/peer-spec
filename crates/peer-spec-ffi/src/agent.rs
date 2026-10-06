@@ -406,6 +406,38 @@ impl Workbench {
             .map(Into::into))
     }
 
+    /// The saved provider switches; they exist without a default model.
+    pub async fn agent_switches(&self) -> Result<AgentSwitches, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(run(Lane::Interactive, move |_| inner.agent_switches())
+            .await?
+            .into())
+    }
+
+    /// Saves the provider switches without a model or a discovery; publishes `SettingsChanged`.
+    pub async fn save_agent_switches(&self, switches: AgentSwitches) -> Result<(), WorkbenchError> {
+        let inner = self.inner.clone();
+        run(Lane::External, move |_| {
+            inner.save_agent_switches(switches.into())
+        })
+        .await
+    }
+
+    /// The protection new agent contexts get, with what the provider reports. Starts only
+    /// Codex's metadata read, never a turn or the enforcement probe; cancellable.
+    pub async fn containment_status(
+        &self,
+        operation_id: String,
+    ) -> Result<ContainmentStatus, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(self
+            .run_operation(Lane::External, operation_id, move |cancellation| {
+                inner.containment_status(&cancellation)
+            })
+            .await?
+            .into())
+    }
+
     pub async fn discover_agent(&self, operation_id: String) -> Result<AgentSetup, WorkbenchError> {
         let inner = self.inner.clone();
         Ok(self
@@ -672,7 +704,6 @@ pub enum ContainmentProperty {
     DeniedReads,
     ScratchOnlyWrites,
     NoNetwork,
-    EnvironmentAllowlist,
     DisabledIntegrations,
 }
 impl From<core::ContainmentProperty> for ContainmentProperty {
@@ -681,7 +712,6 @@ impl From<core::ContainmentProperty> for ContainmentProperty {
             core::ContainmentProperty::DeniedReads => Self::DeniedReads,
             core::ContainmentProperty::ScratchOnlyWrites => Self::ScratchOnlyWrites,
             core::ContainmentProperty::NoNetwork => Self::NoNetwork,
-            core::ContainmentProperty::EnvironmentAllowlist => Self::EnvironmentAllowlist,
             core::ContainmentProperty::DisabledIntegrations => Self::DisabledIntegrations,
         }
     }
@@ -854,6 +884,82 @@ impl From<core::RunContainment> for RunContainment {
             probe_version: value.probe_version,
             properties: value.properties.into_iter().map(Into::into).collect(),
             integrations: value.integrations.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Whether the provider's own sandbox is set up for Peer Spec's policy.
+#[derive(uniffi::Enum)]
+pub enum SandboxState {
+    Elevated,
+    NotElevated,
+    NotApplicable,
+}
+
+/// What the provider reported when the containment status was read.
+#[derive(uniffi::Enum)]
+pub enum ProviderState {
+    /// The provider answered; its integrations are in `ContainmentStatus.expected`.
+    Read {
+        sandbox: SandboxState,
+    },
+    Unavailable {
+        reason: String,
+    },
+}
+
+/// The protection new agent contexts get on this computer (REQ-053.8): the expected matrix shaped
+/// as a run's record, and what the provider reports. No turn and no probe ran.
+#[derive(uniffi::Record)]
+pub struct ContainmentStatus {
+    pub expected: RunContainment,
+    pub provider: ProviderState,
+}
+impl From<core::ContainmentStatus> for ContainmentStatus {
+    fn from(value: core::ContainmentStatus) -> Self {
+        Self {
+            expected: value.expected.into(),
+            provider: match value.provider {
+                core::ProviderState::Read { sandbox } => ProviderState::Read {
+                    sandbox: match sandbox {
+                        core::SandboxState::Elevated => SandboxState::Elevated,
+                        core::SandboxState::NotElevated => SandboxState::NotElevated,
+                        core::SandboxState::NotApplicable => SandboxState::NotApplicable,
+                    },
+                },
+                core::ProviderState::Unavailable { reason } => {
+                    ProviderState::Unavailable { reason }
+                }
+            },
+        }
+    }
+}
+
+/// The provider switches that exist without a default model.
+#[derive(uniffi::Record)]
+pub struct AgentSwitches {
+    pub mcp_servers_enabled: bool,
+    pub plugins_enabled: bool,
+    pub skills_enabled: bool,
+    pub debug_diagnostics: bool,
+}
+impl From<AgentSwitches> for core::AgentSwitches {
+    fn from(v: AgentSwitches) -> Self {
+        Self {
+            mcp_servers_enabled: v.mcp_servers_enabled,
+            plugins_enabled: v.plugins_enabled,
+            skills_enabled: v.skills_enabled,
+            debug_diagnostics: v.debug_diagnostics,
+        }
+    }
+}
+impl From<core::AgentSwitches> for AgentSwitches {
+    fn from(v: core::AgentSwitches) -> Self {
+        Self {
+            mcp_servers_enabled: v.mcp_servers_enabled,
+            plugins_enabled: v.plugins_enabled,
+            skills_enabled: v.skills_enabled,
+            debug_diagnostics: v.debug_diagnostics,
         }
     }
 }

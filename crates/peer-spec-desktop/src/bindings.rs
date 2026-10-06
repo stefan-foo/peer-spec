@@ -19,7 +19,7 @@ use peer_spec_core::agent::scheduling::{
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
     AgentAction, AgentActionIntent, AgentAnswer, AgentConfiguration, AgentQuestionDraft, AgentRun,
-    AgentSetup, AgentSteering, ComposerState, SubmitReceipt, SubmitRequest,
+    AgentSetup, AgentSteering, AgentSwitches, ComposerState, SubmitReceipt, SubmitRequest,
 };
 use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason};
 use peer_spec_core::conversations::{
@@ -51,6 +51,7 @@ use specta::Types;
 use specta::datatype::{DataType, Fields, Primitive};
 
 use crate::commands::agent_runs::RunContainmentView;
+use crate::commands::agent_settings::ContainmentStatusView;
 use crate::commands::app::AppInfo;
 use crate::commands::changes::ChangeFeedEvent;
 use crate::commands::documents::ImageDocument;
@@ -115,6 +116,8 @@ fn types() -> Types {
         .register::<SubmitReceipt>()
         .register::<AgentConfiguration>()
         .register::<AgentSetup>()
+        .register::<AgentSwitches>()
+        .register::<ContainmentStatusView>()
         .register::<InlineChatDefaults>()
         .register::<AgentSkill>()
         .register::<SkillCatalog>()

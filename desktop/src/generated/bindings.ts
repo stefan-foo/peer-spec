@@ -203,6 +203,26 @@ export type AgentSteering = {
 /**  Durable steering acknowledgement; queued or sending never implies model delivery. */
 export type AgentSteeringStatus = "Queued" | "Sending" | "Delivered" | "Rejected" | "Uncertain";
 
+/**
+ *  The provider switches of `settings.toml` that do not depend on a model: the integrations
+ *  provider sessions may use and the diagnostics output. They are saved on their own
+ *  ([`crate::Workbench::save_agent_switches`]), so they work before a default model is chosen.
+ *  Every provider spawn applies them (turns, refinement, discovery, skill listing); an
+ *  [`AgentConfiguration`] carries the same four values for the turns that use it.
+ * 
+ *  [`Default`] is the state of a store that never saved them: integrations on, diagnostics off.
+ */
+export type AgentSwitches = {
+	/**  Allows configured direct MCP servers in provider sessions. */
+	mcp_servers_enabled: boolean,
+	/**  Allows installed Codex plugins and their bundled capabilities in provider sessions. */
+	plugins_enabled: boolean,
+	/**  Allows the Codex skills catalog and skill invocation in provider sessions. */
+	skills_enabled: boolean,
+	/**  Opt-in troubleshooting output for newly started provider processes. */
+	debug_diagnostics: boolean,
+};
+
 /**  A separately returned current attachment; it never replaces original anchor evidence. */
 export type AnchorAttachment = {
 	relative_path: string,
@@ -313,7 +333,7 @@ export type ChangeKind =
 /**  The published catalog changed; `generation` is its publication generation. */
 ({ CatalogChanged: {
 	generation: number,
-} }) & { ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
+} }) & { ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  The core changed or learned of a change to a document's saved bytes; `revision` is the
  *  content digest that `Workbench::document_revision` reports for them.
@@ -322,7 +342,7 @@ export type ChangeKind =
 	specification_id: string,
 	relative_path: string,
 	revision: string,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  A discussion's messages, resolution, title, read state or composer selection changed;
  *  `version` is its committed change version.
@@ -330,7 +350,7 @@ export type ChangeKind =
 ({ ConversationChanged: {
 	conversation_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  An agent run's snapshot changed (including `Queued` and `Applying` statuses and previews);
  *  `version` is its committed snapshot version.
@@ -338,7 +358,7 @@ export type ChangeKind =
 ({ RunChanged: {
 	run_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  A steering request of a run was admitted or changed status; `version` counts the run's
  *  committed steering changes.
@@ -346,7 +366,7 @@ export type ChangeKind =
 ({ SteeringChanged: {
 	run_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never } | 
 /**
  *  A specification's editing mode, options, queue, job state or pause reason changed;
  *  `revision` is the value `Workbench::editing_queue_revision` returns.
@@ -354,12 +374,12 @@ export type ChangeKind =
 ({ EditingChanged: {
 	specification_id: string,
 	revision: number,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**  A long operation registered under an interface-chosen identifier settled. */
 ({ OperationSettled: {
 	operation_id: string,
 	outcome: OperationOutcome,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  A long operation registered under an interface-chosen identifier reported progress
  *  (fetch and branch switch; design §6, DR-18). Not tied to a commit and not versioned;
@@ -368,14 +388,22 @@ export type ChangeKind =
 ({ OperationProgressed: {
 	operation_id: string,
 	progress: OperationProgress,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  A specification's recovery state changed: a source operation needs or finished recovery,
  *  or its editing queue could not record why it stopped. Re-read its recovery and activity.
  */
 ({ RecoveryChanged: {
 	specification_id: string,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RunChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+/**
+ *  An application setting was saved (by this or another window of the person's interface):
+ *  re-read the settings of `area`. Not versioned and not tied to a specification; every save
+ *  publishes one, and an interface that made the save may ignore its own notice.
+ */
+({ SettingsChanged: {
+	area: SettingsArea,
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
 /**  Notices were missed or cannot be described; re-read every visible snapshot. */
 "Resync";
 
@@ -457,10 +485,17 @@ export type ContainmentProperty =
 "ScratchOnlyWrites" | 
 /**  Commands cannot open network connections. */
 "NoNetwork" | 
-/**  Commands receive only the environment allowlist. */
-"EnvironmentAllowlist" | 
 /**  Integrations the user disabled are absent from the provider session. */
 "DisabledIntegrations";
+
+/**
+ *  The protection new agent contexts get on this computer: the expected matrix as a run's record,
+ *  with the core's weakest label beside it, and what the provider reported.
+ */
+export type ContainmentStatusView = {
+	expected: RunContainmentView,
+	provider: ProviderState,
+};
 
 /**  Stable conversation identity and independent message/resolution concurrency tokens. */
 export type Conversation = {
@@ -1077,6 +1112,23 @@ export type ProposalSummary = {
  */
 export type ProviderKind = "Codex";
 
+/**  What the provider reported when the status was read. */
+export type ProviderState = 
+/**
+ *  The provider answered `config/read`; the integrations are in
+ *  [`ContainmentStatus::expected`].
+ */
+({ Read: {
+	sandbox: SandboxState,
+} }) & { Unavailable?: never } | 
+/**
+ *  The provider could not be asked (not installed, cannot start, cancelled). `reason` is the
+ *  core's text; the expected labels are still those of this OS.
+ */
+({ Unavailable: {
+	reason: string,
+} }) & { Read?: never };
+
 /**  The jobs that hold a paused ordered queue, and why. */
 export type QueueBlocker = {
 	job_ids: string[],
@@ -1223,6 +1275,21 @@ export type RunContainmentView = {
 } & RunContainment;
 
 /**
+ *  Whether the provider's own sandbox is set up for Peer Spec's policy (D14). Peer Spec never
+ *  runs that setup.
+ */
+export type SandboxState = 
+/**  Codex's elevated Windows sandbox is set up. */
+"Elevated" | 
+/**
+ *  Codex's Windows sandbox is not in elevated mode; agent turns are refused until it is set
+ *  up in Codex ([`WorkbenchError::ProviderSetupRequired`]).
+ */
+"NotElevated" | 
+/**  This OS needs no setup the provider reports. */
+"NotApplicable";
+
+/**
  *  Why the composer cannot send now. Interfaces map each reason to text and, where it applies, to
  *  the action that resolves it; none is a transient interface state.
  */
@@ -1258,6 +1325,27 @@ export type SendUnavailableReason =
 ({ ModeChangePending: {
 	selected_mode: EditingMode,
 } }) & { EffortUnsupported?: never; ModelNotAdvertised?: never; ProviderUnavailable?: never };
+
+/**
+ *  The saved settings a [`ChangeKind::SettingsChanged`] notice names, one per file of the
+ *  person's settings (the data directory's personal settings files) or the app-level table that
+ *  holds them.
+ */
+export type SettingsArea = 
+/**  Appearance, orders, discussion tab layout and the other presentation preferences. */
+"Presentation" | 
+/**  The provider selection: executable, default model and the switches (`settings.toml`). */
+"Agent" | 
+/**  The default model of new discussions. */
+"InlineChatDefaults" | 
+/**  The model of diagram repair. */
+"DiagramRepairDefaults" | 
+/**  Auto-approval of agent changes and the app-level editing options. */
+"AgentEdits" | 
+/**  The comment prompt templates. */
+"Prompts" | 
+/**  The prompt refiner's model and instructions. */
+"PromptRefinement";
 
 /**
  *  A live composer with unsaved text, which closing would lose. A composer with no content yet
