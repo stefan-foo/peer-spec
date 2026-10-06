@@ -147,3 +147,15 @@ Written on the Windows host; nothing here was built or run on macOS. This block 
 
 **Check on the Mac**
 `./scripts/test-core.sh -p peer-spec-core agent::policy agent::probe providers::codex persistence change_feed`, then `./scripts/test-core.sh -p peer-spec-probe`; the ignored real-profile test (`real_profile_allows_external_reads_and_denies_writes`) to confirm Seatbelt accepts the deny entries without the environment overrides; then build the app and exercise the switches with no default model saved.
+
+## 10. 2026-10-06: Diagnostics export and the application log (T5.6)
+
+Written on the Windows host; nothing here was built or run on macOS (`cargo check -p peer-spec-core -p peer-spec-ffi --target aarch64-apple-darwin` passes).
+
+**New FFI surface (additive; regenerate the bindings with `build-app.sh`)**
+- `Workbench.exportDiagnostics(host: HostDiagnosticFacts)` returns `DiagnosticsExport { path, fileName, sizeBytes, generatedAt }`; `HostDiagnosticFacts` has `applicationVersion`, `interface`, `webEngine` (use `WebKit`) and `rendererSandbox` (the system WebKit sandbox; free text). `Workbench.diagnosticsExportPath(path:)` returns the path to reveal (`NSWorkspace.activateFileViewerSelecting`) and refuses any file that is not a bundle the core wrote. A Swift Settings page can offer the same Export diagnostics... button; the bundle is `<data directory>/diagnostics/peer-spec-diagnostics-<UTC>.json`.
+- Free function `recordApplicationEvent(level:component:message:)` (`LogLevel.warning` / `.error`): the Swift app should send its own non-fatal failures there instead of `print` or `NSLog`, with codes and error kinds only, never document or discussion text.
+
+**Effects of the `eprintln!` replacement (core, inherited by Swift)**
+- The core's runtime warnings (provider teardown detached, stop request unreadable, provider workers detached at drop, source-operation recovery notes, unreviewed SQLite build in debug builds, shutdown checkpoint) are now also written to `<data directory>/logs/peer-spec.log` (1 MiB, one previous file, redacted). Standard error still gets each one as `Peer Spec (<component>): <message>`; the wording changed slightly (no `Warning:` prefix), so any native check that matched the old stderr text needs the new text. The log folder is created on first use, owner-only; a data directory without it is normal.
+- **Checks on the Mac:** `./scripts/test-core.sh -p peer-spec-core diagnostics` (log redaction and rotation, bundle contents and the absence of seeded specification, discussion and prompt text), then `build-app.sh` to regenerate the bindings.

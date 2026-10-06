@@ -8,6 +8,8 @@ mod catalog_view;
 mod change_feed;
 pub mod conversations;
 mod creation;
+mod diagnostics;
+mod diagnostics_log;
 mod digest;
 pub mod discussions;
 pub mod domain;
@@ -45,6 +47,8 @@ pub use change_feed::{
     ChangeKind, ChangeNotice, LONGEST_WAIT, OperationOutcome, OperationProgress, SUBSCRIBER_QUEUE,
     SettingsArea,
 };
+pub use diagnostics::{DiagnosticsExport, HostDiagnosticFacts};
+pub use diagnostics_log::{LogLevel, record_application_event};
 pub use domain::*;
 pub use execution::{Executor, ExecutorConfig, Lane, LaneLimits};
 pub use instrumentation::HistogramSnapshot;
@@ -176,6 +180,8 @@ impl Workbench {
     /// for its specification, project or discussion ([`Workbench::recovery_blockers`]) and never
     /// prevents opening. Only a store that cannot be read at all refuses to open.
     fn from_store(store: storage::Store) -> Result<Self, WorkbenchError> {
+        // First, so the warnings recovery reports are logged in this directory.
+        diagnostics_log::attach(&store.directory);
         let runs = agent::recover(&store)?.failures;
         let operations = review::recover(&store)?
             .into_iter()

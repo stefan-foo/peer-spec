@@ -229,9 +229,15 @@ pub(crate) fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     if target == MAIN
         && let Err(error) = focus_main(app)
     {
-        eprintln!("Peer Spec could not show its window: {error}");
+        crate::log::warning(
+            "desktop.menu",
+            format_args!("could not show its window: {error}"),
+        );
     }
     if let Err(error) = app.emit_to(target, APP_COMMAND_EVENT, id) {
-        eprintln!("Peer Spec could not deliver the menu action {id}: {error}");
+        crate::log::warning(
+            "desktop.menu",
+            format_args!("could not deliver the menu action {id}: {error}"),
+        );
     }
 }

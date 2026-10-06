@@ -195,7 +195,10 @@ pub(crate) fn on_main_window_event<R: Runtime>(window: &tauri::Window<R>, event:
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             if let Err(error) = window.hide() {
-                eprintln!("Peer Spec could not hide its window: {error}");
+                crate::log::warning(
+                    "desktop.window",
+                    format_args!("could not hide its window: {error}"),
+                );
             }
         }
         WindowEvent::Destroyed => window.app_handle().exit(0),
@@ -210,7 +213,10 @@ pub(crate) fn reopen<R: Runtime>(app: &AppHandle<R>, has_visible_windows: bool) 
         return;
     }
     if let Err(error) = focus_main(app) {
-        eprintln!("Peer Spec could not show its window: {error}");
+        crate::log::warning(
+            "desktop.window",
+            format_args!("could not show its window: {error}"),
+        );
     }
 }
 

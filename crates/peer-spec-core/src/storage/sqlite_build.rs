@@ -78,7 +78,10 @@ pub(crate) fn verify() -> Result<(), WorkbenchError> {
     }
     let difference = differences.join("; ");
     if cfg!(debug_assertions) {
-        eprintln!("Warning: unreviewed SQLite build: {difference}");
+        crate::diagnostics_log::warning(
+            "storage.sqlite",
+            format_args!("unreviewed SQLite build: {difference}"),
+        );
         return Ok(());
     }
     Err(WorkbenchError::StoreRefused(StoreRefusal::SqliteMismatch {

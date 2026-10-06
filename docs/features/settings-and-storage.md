@@ -23,6 +23,20 @@ The desktop app (Windows and Linux) opens Settings in the window (Ctrl+, or the 
 
 Validate with `cargo test -p peer-spec-desktop` (command permissions, bindings) and, in `desktop/`, `npm run typecheck`, `npm run lint` and `npm test`.
 
+## Diagnostics export and application log
+
+Peer Spec sends no telemetry and no crash reports. Settings → Storage and diagnostics has **Export diagnostics…** (desktop app) to write one file you can attach to a report. The button shows a busy state, then the file's path and **Show in folder**; a failure keeps its text with **Retry**. The bundle is `<data directory>/diagnostics/peer-spec-diagnostics-<UTC time>.json` and holds:
+
+- **Versions:** application, interface and core versions, the database schema and containment policy versions, the operating system, the web engine with its pinned Chromium and CEF versions and the renderer sandbox state (on Windows the CEF runtime runs without Chromium's renderer sandbox). The Codex version is listed as not recorded, because reading it would start Codex.
+- **Settings without secrets:** an explicit field list (appearance and sorting, provider switches, default agent and model choices, whether prompt templates and refinement instructions are customised, agent edit defaults). Prompt and instruction text is never included. A settings file that cannot be read is named by error code.
+- **Logs:** the application log and, when you turned on Debug diagnostics, the newest provider startup traces, all redacted.
+
+Never included: specification, discussion, draft and message text, or credentials. Exporting reads settings files and logs and writes one file; it starts no agent or provider and makes no network request. Redaction replaces your home folder with `~` and removes bearer, API-key, token and password values; review the file before you share it. Bundles stay until you delete them.
+
+The core keeps one application log at `<data directory>/logs/peer-spec.log` (and one previous file, `peer-spec.log.1`), rotated at 1 MiB. It records runtime warnings and errors from the core and the desktop host as single redacted lines with codes, identifiers and error kinds, never document or discussion text. Clear temporary files does not remove it.
+
+Validate with `./scripts/test-core.sh -p peer-spec-core diagnostics` (redaction, rotation, bundle contents and the absence of seeded specification, discussion and prompt text), `cargo test -p peer-spec-desktop` and, in `desktop/`, `npm test`.
+
 ## Error notices
 
 Errors use consistent nonmodal notices with selectable text, a muted accent and an accessible severity icon in light and dark appearances. Forms keep feedback beside their controls; application and external-opening failures use a dismissible workbench banner. Long banner messages scroll without displacing the reader, and drafts and recovery actions remain available. Warnings and informational diagnostics have distinct accents; diagram errors retain their source and repair action. Every core failure carries a stable code, and one presenter chooses its severity and wording by that code, never by its message text; the core's own message stays as detail. A busy core shows a calm "try again" notice, Git failures say whether to check the network connection, credentials, a conflict or an interruption, and a cancelled operation you stopped is not shown as an error. Run `scripts/test-native-errors.sh` after building for focused native error presentation checks.

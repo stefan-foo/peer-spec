@@ -27,6 +27,7 @@ mod commands;
 mod content;
 mod instance;
 mod launch;
+mod log;
 // The drawn title bar replaces a window menu bar on Windows; the interface offers the same commands.
 #[cfg(not(target_os = "windows"))]
 mod menu;
@@ -70,7 +71,10 @@ pub fn run() {
             let app = app.clone();
             std::thread::spawn(move || {
                 if let Err(error) = app_windows::focus_main(&app) {
-                    eprintln!("Peer Spec could not focus its window: {error}");
+                    log::warning(
+                        "desktop.window",
+                        format_args!("could not focus its window: {error}"),
+                    );
                 }
             });
         }));
@@ -107,6 +111,8 @@ pub fn run() {
             commands::content::check_frame_message,
             commands::storage::storage_usage,
             commands::storage::clear_temporary_storage,
+            commands::diagnostics::export_diagnostics,
+            commands::diagnostics::reveal_diagnostics_export,
             commands::repositories::repository_snapshot,
             commands::repositories::repository_branch_preview,
             commands::references::open_reference,
