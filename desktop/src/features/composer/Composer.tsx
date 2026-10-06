@@ -15,9 +15,18 @@ import {
 import type { AgentModel, DiscussionComposerMode, Draft, SubmitReceipt } from "../../generated/bindings";
 import { discoverSkills } from "../../ipc/composer";
 import { AgentRunArea } from "../agent/AgentRunArea";
+import { useActivityPresenter } from "../editing/ActivityPresenter";
+import { EditingReceipt } from "../editing/EditingReceipt";
 import { useAgentRun } from "../agent/useRunData";
 import { useAgentModels } from "./AgentModels";
-import { composerModes, hasComposerActiveRun, modeLabel, placeholderFor, sendAdvice } from "./composerAdvice";
+import {
+  composerModes,
+  hasComposerActiveRun,
+  isModeChangePending,
+  modeLabel,
+  placeholderFor,
+  sendAdvice,
+} from "./composerAdvice";
 import type { ComposerSession } from "./composerSession";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
 import { SkillInput } from "./SkillInput";
@@ -52,6 +61,7 @@ export function Composer({
   const session = useComposerSession(draft);
   const snapshot = useComposerSnapshot(session);
   const models = useAgentModels();
+  const activityPresenter = useActivityPresenter();
   const { cache } = useWorkbenchData();
   const [pasteFailure, setPasteFailure] = useState<string | null>(null);
   const conversationId = snapshot.draft.conversation_id;
@@ -132,6 +142,7 @@ export function Composer({
   return (
     <div className="composer" data-presentation={presentation}>
       {models.failure !== null && <InlineNotice>{models.failure}</InlineNotice>}
+      <EditingReceipt specificationId={draft.specification_id} conversationId={conversationId} />
       <AgentRunArea session={session} snapshot={snapshot} run={run} readFailure={runReadFailure} />
       {snapshot.refinementFailure !== null && (
         <InlineNotice
@@ -143,7 +154,24 @@ export function Composer({
           {snapshot.refinementFailure}
         </InlineNotice>
       )}
-      {advice.notice !== null && <InlineNotice severity="information">{advice.notice}</InlineNotice>}
+      {advice.notice !== null && (
+        <InlineNotice severity="information">
+          {advice.notice}
+          {activityPresenter !== null && isModeChangePending(snapshot.state?.send_unavailable ?? null) && (
+            <span className="composer-notice-action">
+              <Button
+                size="small"
+                variant="borderless"
+                onClick={() => {
+                  activityPresenter.show();
+                }}
+              >
+                Show activity
+              </Button>
+            </span>
+          )}
+        </InlineNotice>
+      )}
       {snapshot.saveFailure !== null && (
         <InlineNotice title="Not saved">
           {snapshot.saveFailure}

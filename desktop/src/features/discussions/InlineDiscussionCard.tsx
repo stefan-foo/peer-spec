@@ -21,6 +21,7 @@ import {
   resizedCardWidth,
   useBlockCardHost,
 } from "../reader/blockPlacement";
+import { useQueuePositions } from "../editing/QueueBadge";
 import { type BlockTab, BlockDiscussionTabs } from "./BlockDiscussionTabs";
 import { useDiscussions } from "./DiscussionsContext";
 import { DiscussionThread, type InlineThreadChrome } from "./DiscussionThread";
@@ -66,6 +67,7 @@ export function InlineDiscussionCard({
   const discussions = useDiscussions();
   const { anchors, openInline, closeInline, closeInlineDraft, openDiscussion, setInlineCardWidth } =
     discussions;
+  const queuePositions = useQueuePositions(discussions.specificationId);
   const subjectId = subject.kind === "conversation" ? subject.conversationId : subject.draft.id;
   const root = useRef<HTMLDivElement>(null);
   const preferredWidth = useRef(discussions.inlineCardWidth);
@@ -153,9 +155,18 @@ export function InlineDiscussionCard({
     () =>
       blockIds.flatMap((id) => {
         const summary = anchors.summaries.get(id);
-        return summary === undefined ? [] : [{ id, title: summary.title, unread: summary.is_unread }];
+        return summary === undefined
+          ? []
+          : [
+              {
+                id,
+                title: summary.title,
+                unread: summary.is_unread,
+                queuePosition: queuePositions.get(id) ?? null,
+              },
+            ];
       }),
-    [blockIds, anchors.summaries],
+    [blockIds, anchors.summaries, queuePositions],
   );
 
   const tabStrip =

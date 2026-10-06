@@ -72,6 +72,7 @@ impl EditingOptions {
 }
 /// Scheduling and source settlement remain distinct; review and recovery never imply provider activity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum EditingJobState {
     Queued,
     Running,
@@ -105,6 +106,7 @@ impl EditingJobState {
 }
 /// Durable originating-chat receipt; provider completion and the actual source result are inspectable separately.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct EditingJob {
     pub job_id: String,
     pub conversation_id: String,
@@ -136,6 +138,7 @@ pub struct EditingJob {
 }
 /// Current and saved policy plus an ordered, attributable view of this specification's editing work.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct EditingActivity {
     pub specification_id: String,
     pub effective_mode: EditingMode,

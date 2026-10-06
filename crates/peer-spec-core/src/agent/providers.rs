@@ -31,6 +31,7 @@ pub enum ProviderKind {
 
 /// Whether a provider can perform one worker-context maintenance action (REQ-062.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum Capability {
     /// The provider performs it and confirms it with a correlated success; an uncertain outcome
     /// blocks the request that needed it.
