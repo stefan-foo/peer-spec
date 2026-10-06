@@ -60,9 +60,9 @@ pub(crate) use macos::{
 pub(crate) use unix::{
     ProcessTree, access_mode, canonicalize, create_child_directory, create_directory_with,
     create_file, create_new_child_file, exit_signal, git_install_locations, grants_group_or_other,
-    inherit_access, is_executable, link_count, modified_time, open_child, open_directory,
-    open_directory_following, open_guarded, open_refusal, operating_system_release, path_stat,
-    read_directory, remove_child, reported_path, set_access_mode, set_file_access_mode,
+    inherit_access, is_executable, link_count, modified_time, open_child, open_child_metadata,
+    open_directory, open_directory_following, open_guarded, open_refusal, operating_system_release,
+    path_stat, read_directory, remove_child, reported_path, set_access_mode, set_file_access_mode,
     set_modified_time, sync_directory, sync_directory_path, unblock_child_exit_signal,
     user_folders,
 };
@@ -73,10 +73,11 @@ pub(crate) use windows::{
     create_directory_with, create_file, create_new_child_file, exchange, exit_signal,
     filesystem_kind, git_install_locations, grants_group_or_other, inherit_access, is_cloud_synced,
     is_executable, is_sharing_violation, link_count, modified_time, name_case,
-    native_program_refusal, object_identity, open_child, open_directory, open_directory_following,
-    open_guarded, open_refusal, operating_system_release, path_stat, read_directory, remove_child,
-    rename_no_replace, reported_path, set_access_mode, set_file_access_mode, set_modified_time,
-    sync_directory, sync_directory_path, unblock_child_exit_signal, user_folders,
+    native_program_refusal, object_identity, open_child, open_child_metadata, open_directory,
+    open_directory_following, open_guarded, open_refusal, operating_system_release, path_stat,
+    read_directory, remove_child, rename_no_replace, reported_path, set_access_mode,
+    set_file_access_mode, set_modified_time, sync_directory, sync_directory_path,
+    unblock_child_exit_signal, user_folders,
 };
 
 /// Symbolic links, for tests that build link fixtures. Since the enforcement probe (T1.24)

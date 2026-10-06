@@ -343,6 +343,24 @@ fn cleanup_reclaims_orphans_without_following_links_or_deleting_unknown_files() 
     assert!(fixture.root.join("spec/README.md").exists());
 }
 
+#[cfg_attr(
+    not(windows),
+    ignore = "only Windows share modes let another process hold a file exclusively"
+)]
+#[test]
+fn files_another_process_holds_exclusively_are_still_measured() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    // As the web view holds its cookie store inside the data directory.
+    let profile = fixture.root.join("state/webview/cef/Network");
+    std::fs::create_dir_all(&profile).unwrap();
+    let cookies = profile.join("Cookies");
+    std::fs::write(&cookies, [b'c'; 4096]).unwrap();
+    let _held = crate::platform::fixtures::make_unreadable(&cookies);
+    let usage = app.storage_usage(&Cancellation::new()).unwrap();
+    assert!(row(&usage, StorageCategory::Other).bytes >= 4096);
+}
+
 #[test]
 fn temporary_providers_fence_cleanup_and_can_recreate_cleared_directories() {
     let fixture = ProposalFixture::new();
