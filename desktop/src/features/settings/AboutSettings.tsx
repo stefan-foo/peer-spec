@@ -51,6 +51,12 @@ export function AboutSettings({ host }: { host: HostState }) {
             : "The Chromium engine built into Peer Spec shows documents and may make its own background requests, such as certificate checks. Peer Spec disables its extensions."}
         </li>
       </ul>
+      <hr className="settings-rule" />
+      <h3 className="settings-subheading">Licences</h3>
+      <p className="settings-body">
+        The third-party notices and the software bill of materials are installed with Peer Spec, in the
+        THIRD_PARTY_NOTICES folder of its installation folder.
+      </p>
     </SettingsPage>
   );
 }
