@@ -198,7 +198,7 @@ function RecoveryConfirmation({
             Cancel
           </Button>
           <Button
-            variant={destructive ? "bordered" : "prominent"}
+            variant={destructive ? "destructive" : "prominent"}
             autoFocus={!destructive}
             disabled={working}
             onClick={() => {

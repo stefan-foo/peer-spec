@@ -17,6 +17,9 @@ export type AppCommand =
   | "refresh_project"
   | "search_projects"
   | "toggle_sidebar"
+  | "toggle_discussions"
+  | "show_notifications"
+  | "show_activity"
   | "find_in_document"
   | "find_next"
   | "find_previous"
@@ -37,6 +40,10 @@ export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
   refresh_project: { key: "r" },
   search_projects: { key: "f", alt: true },
   toggle_sidebar: { key: "s", alt: true },
+  // The panel commands are keyboard-only until `menu.rs` lists them.
+  toggle_discussions: { key: "d", shift: true },
+  show_notifications: { key: "n", shift: true },
+  show_activity: { key: "a", shift: true },
   find_in_document: { key: "f" },
   find_next: { key: "g" },
   find_previous: { key: "g", shift: true },

@@ -72,6 +72,8 @@
   --color-error: light-dark(#9e403d, #e0918c);
   --color-warning: light-dark(#885e29, #d9b06e);
   --color-information: var(--color-text-secondary);
+  /* Destructive buttons: macOS systemRed, darkened for 4.5:1 on a white control, lightened on a dark one */
+  --color-destructive: light-dark(#d70015, #ff8a80);
   --color-notice-fill: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.035));
 
   /* Type: SwiftUI text styles at macOS point sizes, in rem so text scaling follows the root size */

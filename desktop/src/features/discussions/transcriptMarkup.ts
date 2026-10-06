@@ -19,14 +19,38 @@ function escapeText(text: string): string {
   return text.replace(/[&<>"]/g, (character) => escapes[character] ?? character);
 }
 
-/** The short local time of a recorded instant, and its full date and time for the tooltip. */
-export function messageTimes(recordedAt: string): { short: string; full: string } {
+function sameLocalDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+/**
+ * The short local label of a recorded instant, and its full date and time for the tooltip. A
+ * message from today shows its time only ("14:05"); one from yesterday adds "Yesterday", an older
+ * one its date ("3 Oct 14:05"), with the year when it is not this year, so a discussion that
+ * spans days reads unambiguously. `now` is the current instant.
+ */
+export function messageTimes(recordedAt: string, now: Date = new Date()): { short: string; full: string } {
   const instant = new Date(recordedAt);
   if (Number.isNaN(instant.getTime())) {
     return { short: "", full: "" };
   }
+  const time = instant.toLocaleTimeString(undefined, { timeStyle: "short" });
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  let day: string;
+  if (sameLocalDay(instant, now)) {
+    day = "";
+  } else if (sameLocalDay(instant, yesterday)) {
+    const word = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(-1, "day");
+    day = word.charAt(0).toLocaleUpperCase() + word.slice(1);
+  } else {
+    day = instant.toLocaleDateString(undefined, {
+      day: "numeric",
+      month: "short",
+      ...(instant.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+    });
+  }
   return {
-    short: instant.toLocaleTimeString(undefined, { timeStyle: "short" }),
+    short: day === "" ? time : `${day} ${time}`,
     full: instant.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "long" }),
   };
 }
