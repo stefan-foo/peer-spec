@@ -137,6 +137,26 @@ describe("QuestionSession saving and sending", () => {
     expect(answerSaveMilliseconds).toBe(150);
   });
 
+  it("ignores a draft read that started before a save or send finished", async () => {
+    const host = fakeHost(draft());
+    const { session: form, timers } = session(host);
+    form.selectOption("a", "Narrow");
+    timers.fire();
+    await settle();
+    expect(form.getSnapshot().saved.revision).toBe(2);
+
+    form.refresh(draft(), true);
+    expect(form.getSnapshot().saved.revision).toBe(2);
+    expect(form.getSnapshot().values["a"]).toEqual(["Narrow"]);
+
+    form.setAnswer("b", 0, "because");
+    form.setAnswer("c", 0, "no");
+    await form.submit();
+    const stale = { ...form.getSnapshot().saved, submitted: false, delivery: null };
+    form.refresh(stale, true);
+    expect(form.getSnapshot().saved.submitted).toBe(true);
+  });
+
   it("allows a send only when every question has a nonempty answer, and sends exactly the saved revision", async () => {
     const host = fakeHost(draft());
     const { session: form } = session(host);
