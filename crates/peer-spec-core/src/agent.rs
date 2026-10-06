@@ -67,7 +67,7 @@ pub use shutdown::{
 };
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -114,10 +114,15 @@ pub(crate) fn upgrade_to_12(connection: &rusqlite::Connection) -> Result<(), Wor
 ///
 /// `in_flight` counts submissions and prompt refinements that are running now, for shutdown
 /// preparation (they replace the interface's own "posting" and "admitting" flags).
+///
+/// `closing` is set once by the owning workbench when it is closed or dropped, under the writer:
+/// a worker settling its discussion's follow-ups checks it under the writer and then delivers
+/// nothing, and no editing queue dispatcher starts.
 #[derive(Default)]
 pub(crate) struct AgentRuntime {
     active: Mutex<HashMap<String, ActiveRun>>,
     in_flight: Mutex<InFlight>,
+    closing: AtomicBool,
 }
 /// One worker exclusively owns its provider transport; commands are bounded and run-bound.
 struct ActiveRun {
@@ -215,28 +220,57 @@ impl Drop for AgentRuntime {
     /// own reference to the core state, so the store and the data-directory lock stay held until
     /// it exits, and [`Workbench::close`] refuses to release them while a worker is stopping.
     fn drop(&mut self) {
-        let active = self
-            .active
-            .get_mut()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        for run in active.values() {
-            run.cancellation.cancel();
-        }
+        self.stop_and_join_workers();
+    }
+}
+impl AgentRuntime {
+    /// Whether the owning workbench is closing; see the type's documentation.
+    pub(crate) fn is_closing(&self) -> bool {
+        self.closing.load(Ordering::Acquire)
+    }
+
+    /// Marks the runtime closing inside the writer section (when the store still has one), so
+    /// every follow-up settlement after it sees the flag before it admits anything.
+    pub(crate) fn begin_closing(&self, core: &crate::CoreState) {
+        let _writer = core.writer().ok();
+        self.closing.store(true, Ordering::Release);
+    }
+
+    /// Cancels every live worker, including one that only settles follow-ups and one a settlement
+    /// launched meanwhile, and joins those that stop within [`SHUTDOWN_JOIN_BOUND`]. The map is
+    /// never held during a join (a settling worker takes it). Must not run on a worker thread;
+    /// the owning workbench's drop and the runtime's own drop call it.
+    pub(crate) fn stop_and_join_workers(&self) {
         let started = Instant::now();
-        while active.values().any(|run| !run.worker.is_finished())
-            && started.elapsed() < SHUTDOWN_JOIN_BOUND
-        {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let mut detached = 0;
-        for (_, run) in active.drain() {
-            if run.worker.is_finished() {
+        loop {
+            let finished: Vec<ActiveRun> = {
+                let mut active = recover_lock(&self.active);
+                for run in active.values() {
+                    run.cancellation.cancel();
+                }
+                let ids: Vec<String> = active
+                    .iter()
+                    .filter(|(_, run)| run.worker.is_finished())
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                ids.iter().filter_map(|id| active.remove(id)).collect()
+            };
+            for run in finished {
                 // A worker panic was already contained and recorded by its run; nothing to add.
                 let _ = run.worker.join();
-            } else {
-                detached += 1;
             }
+            if recover_lock(&self.active).is_empty() || started.elapsed() >= SHUTDOWN_JOIN_BOUND {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
+        // A worker still running after the bound is detached with a diagnostic.
+        let detached = {
+            let mut active = recover_lock(&self.active);
+            let count = active.len();
+            active.clear();
+            count
+        };
         if detached > 0 {
             crate::diagnostics_log::warning(
                 "agent.shutdown",
@@ -846,7 +880,13 @@ impl Workbench {
                 return Ok(run);
             }
         };
-        recover_lock(&self.agents.active).insert(
+        let mut active = recover_lock(&self.agents.active);
+        // A turn admitted just before closing began is stopped at once; the closing workbench
+        // joins it with the others.
+        if self.agents.is_closing() {
+            cancellation.cancel();
+        }
+        active.insert(
             run.run_id.clone(),
             ActiveRun {
                 conversation_id: run.conversation_id.clone(),
@@ -858,6 +898,7 @@ impl Workbench {
                 phase,
             },
         );
+        drop(active);
         Ok(run)
     }
 
@@ -1067,6 +1108,9 @@ impl Workbench {
             return Ok(());
         }
         let deadline = Instant::now() + CLOSE_WAIT;
+        // From here no follow-up is delivered and no queue dispatcher starts; waiting follow-ups
+        // are held when the store opens again.
+        self.agents.begin_closing(&self.core);
         self.stop_all_agents()?;
         // A dispatcher that was admitting its head when it was signalled can still start that
         // turn after the first stop; stop again once every dispatcher has exited.

@@ -74,6 +74,23 @@ pub struct Workbench {
     scheduling: agent::scheduling::SchedulingRuntime,
     data_directory: PathBuf,
 }
+impl Drop for Workbench {
+    /// The owning workbench (the one [`Workbench::open`] returned, not the handles its queue
+    /// dispatchers and run workers use) stops everything that writes to its store before its
+    /// state is released: it marks the runtime closing, so no follow-up is delivered and no queue
+    /// starts, then cancels and joins the queue dispatchers (none admits a turn afterwards), then
+    /// cancels and joins every run worker, including one that is settling follow-ups. Handles
+    /// stop and join nothing, so no thread ever joins itself.
+    fn drop(&mut self) {
+        if !self.scheduling.is_owner() {
+            return;
+        }
+        self.agents.begin_closing(&self.core);
+        self.scheduling.shut_down();
+        self.agents.stop_and_join_workers();
+    }
+}
+
 /// A baseline store opened by [`Workbench::start_fresh`], with the archived earlier directory.
 /// The core never opens, modifies or deletes the archive.
 pub struct FreshStart {

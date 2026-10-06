@@ -340,3 +340,70 @@ fn without_a_turn_the_text_is_submitted_now_and_deleting_the_discussion_removes_
         .unwrap();
     assert_eq!(remaining, 0);
 }
+
+#[test]
+fn a_closing_workbench_delivers_nothing_and_leaves_follow_ups_for_the_next_open() {
+    let fixture = ProposalFixture::new();
+    configure(&fixture);
+    let app = fixture.app();
+    let turn = running(&app, &fixture);
+    let draft = reply_draft(&app, &fixture.conversation_id, "Not after closing");
+    app.queue_follow_up(request(
+        &draft,
+        &uuid::Uuid::new_v4().to_string(),
+        FollowUpMode::Ask,
+    ))
+    .unwrap();
+    record(&app, &fixture, AgentRunStatus::Completed);
+    drop(turn);
+    app.agents.begin_closing(&app.core);
+    settle(&app, &fixture);
+
+    assert_eq!(follow_ups(&app, &fixture)[0].state, FollowUpState::Waiting);
+    assert_eq!(
+        app.list_agent_runs(&fixture.conversation_id).unwrap().len(),
+        1,
+        "no turn was started"
+    );
+    drop(app);
+    let app = fixture.app();
+    assert!(matches!(
+        follow_ups(&app, &fixture)[0].state,
+        FollowUpState::Held {
+            reason: FollowUpHoldReason::Restarted,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn dropping_the_workbench_joins_a_worker_that_is_settling_follow_ups() {
+    for _ in 0..5 {
+        let fixture = ProposalFixture::new();
+        configure(&fixture);
+        let app = fixture.app();
+        let draft = reply_draft(&app, &fixture.conversation_id, "Ask once");
+        let receipt = app
+            .queue_follow_up(request(
+                &draft,
+                &uuid::Uuid::new_v4().to_string(),
+                FollowUpMode::Ask,
+            ))
+            .unwrap();
+        let FollowUpReceipt::Submitted { receipt } = receipt else {
+            panic!("expected a submission: {receipt:?}");
+        };
+        let SubmitAction::TurnStarted { run_id } = receipt.action else {
+            panic!("expected a started turn: {receipt:?}");
+        };
+        // The run has ended; its worker may still be settling the discussion's follow-ups.
+        await_terminal(&app, &run_id);
+        let core = std::sync::Arc::downgrade(&app.core);
+        drop(app);
+        assert!(
+            core.upgrade().is_none(),
+            "a worker kept the store open after its workbench was dropped"
+        );
+        // The fixture's drop deletes the data directory, which fails while anything holds it.
+    }
+}
