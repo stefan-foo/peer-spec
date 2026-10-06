@@ -3741,6 +3741,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "notify",
+ "peer-spec-probe",
  "pulldown-cmark",
  "rusqlite",
  "serde",
@@ -3781,6 +3782,10 @@ dependencies = [
  "peer-spec-core",
  "uniffi",
 ]
+
+[[package]]
+name = "peer-spec-probe"
+version = "0.1.0"
 
 [[package]]
 name = "percent-encoding"
