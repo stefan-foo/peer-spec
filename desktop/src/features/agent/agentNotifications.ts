@@ -15,8 +15,6 @@ export interface NotificationApi {
   agentAction: (runId: string) => Promise<AgentAction>;
   agentRunProposal: (runId: string) => Promise<ProposalSummary | null>;
   conversationSnapshot: (conversationId: string) => Promise<ConversationSnapshot>;
-  /** The title of a registered specification, or `null` once the catalog no longer holds it. */
-  specificationTitle: (specificationId: string) => Promise<string | null>;
 }
 
 /** A confirmed agent result kept for the window's lifetime; reading it accepts nothing (`AgentNotifications.swift`). */
@@ -25,8 +23,6 @@ export interface AgentNotification {
   id: string;
   conversationId: string;
   specificationId: string;
-  /** The specification's title; `null` when the catalog no longer holds the specification. */
-  specificationTitle: string | null;
   scope: DiscussionScope;
   /** The discussion's title. */
   title: string;
@@ -165,17 +161,15 @@ export class AgentNotificationStore {
       this.settled.add(runId);
       if (!wasWatched || run.status !== "Completed") return;
       if (this.isShown(run.conversation_id)) return;
-      const [action, proposal, discussion, specificationTitle] = await Promise.all([
+      const [action, proposal, discussion] = await Promise.all([
         this.api.agentAction(runId),
         this.api.agentRunProposal(runId),
         this.api.conversationSnapshot(run.conversation_id),
-        this.api.specificationTitle(run.specification_id),
       ]);
       const notification: AgentNotification = {
         id: runId,
         conversationId: run.conversation_id,
         specificationId: run.specification_id,
-        specificationTitle,
         scope: discussion.conversation.scope,
         title: discussion.conversation.title,
         detail: completionDetail(action.intent, action.intent === "RequestEdit" ? proposal : null),
