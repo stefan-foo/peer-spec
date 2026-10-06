@@ -94,10 +94,12 @@ impl StopCheckpoint {
                     return Err(error);
                 }
                 if failed == 1 {
+                    // The code only: an error's text can name paths and database rows.
                     crate::diagnostics_log::warning(
                         "agent.stop",
                         format_args!(
-                            "the stop request of a running turn could not be read ({error}); retrying."
+                            "the stop request of a running turn could not be read ({}); retrying.",
+                            error.code()
                         ),
                     );
                 }

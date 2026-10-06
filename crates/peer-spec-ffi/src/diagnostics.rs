@@ -30,13 +30,14 @@ pub enum LogLevel {
 #[uniffi::export]
 impl Workbench {
     /// Writes a redacted diagnostics bundle (versions, settings without secrets, application log)
-    /// and returns where it is. Starts no agent, provider process or network call.
+    /// and returns where it is. Starts no agent, provider process or network call. Runs on the
+    /// interactive lane, not the external one, so it does not wait behind Git.
     pub async fn export_diagnostics(
         &self,
         host: HostDiagnosticFacts,
     ) -> Result<DiagnosticsExport, WorkbenchError> {
         let inner = self.inner.clone();
-        run(Lane::External, move |_| {
+        run(Lane::Interactive, move |_| {
             let export = inner.export_diagnostics(&core::HostDiagnosticFacts {
                 application_version: host.application_version,
                 interface: host.interface,

@@ -271,3 +271,78 @@ fn only_a_bundle_the_core_wrote_can_be_revealed() {
         );
     }
 }
+
+#[test]
+fn the_newest_traces_come_from_all_run_folders_and_each_is_redacted() {
+    let fixture = Fixture::new();
+    let home = home().to_string_lossy().into_owned();
+    let base = SystemTime::now() - std::time::Duration::from_secs(10_000);
+    let runs = TRACE_COUNT + 4;
+    for number in 0..runs {
+        let scratch = fixture
+            .data()
+            .join(format!("agent-runs/run-{number:02}/scratch"));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let trace = scratch.join(format!("provider-startup-{number}.jsonl"));
+        std::fs::write(
+            &trace,
+            format!("{{\"event\":\"{number}\",\"cwd\":{home:?}}}\n"),
+        )
+        .unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&trace)
+            .unwrap()
+            .set_modified(base + std::time::Duration::from_secs(60 * number as u64))
+            .unwrap();
+        // Run folders are ordered by their own modification time.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    let (_, text, bundle) = fixture.export();
+
+    let files: Vec<&str> = bundle["logs"]["provider_startup_traces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|trace| trace["file"].as_str().unwrap())
+        .collect();
+    let expected: Vec<String> = (runs - TRACE_COUNT..runs)
+        .rev()
+        .map(|number| format!("provider-startup-{number}.jsonl"))
+        .collect();
+    assert_eq!(files, expected);
+    assert!(!text.contains(&home.replace('\\', "\\\\")));
+}
+
+#[test]
+fn a_trace_that_cannot_be_read_is_reported_by_code_and_a_vanished_one_is_not() {
+    let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    let report = unreadable_trace(Some("provider-startup-1.jsonl"), denied).unwrap();
+    assert_eq!(report["file"], "provider-startup-1.jsonl");
+    assert_eq!(report["unreadable"], true);
+    assert!(report["error_code"].is_string());
+    assert!(report.get("message").is_none());
+    assert!(unreadable_trace(None, std::io::ErrorKind::NotFound.into()).is_none());
+}
+
+#[test]
+fn a_second_bundle_in_the_same_second_gets_a_numbered_name_and_replaces_nothing() {
+    let folder = std::env::temp_dir().join(format!("peer-bundles-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut names = Vec::new();
+    for _ in 0..3 {
+        let name = unused_file_name(&folder, "20261006T100803Z").unwrap();
+        std::fs::write(folder.join(&name), "{}").unwrap();
+        names.push(name);
+    }
+    assert_eq!(
+        names,
+        [
+            "peer-spec-diagnostics-20261006T100803Z.json",
+            "peer-spec-diagnostics-20261006T100803Z-2.json",
+            "peer-spec-diagnostics-20261006T100803Z-3.json",
+        ]
+    );
+    std::fs::remove_dir_all(folder).unwrap();
+}

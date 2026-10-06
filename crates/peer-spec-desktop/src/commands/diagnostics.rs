@@ -14,13 +14,14 @@ use super::{failure, submit, workbench};
 use crate::state::LaunchedWorkbench;
 use crate::{INTERFACE_NAME, web_engine};
 
-/// Writes a diagnostics bundle under the data directory and returns where it is.
+/// Writes a diagnostics bundle under the data directory and returns where it is. It runs on the
+/// interactive lane, not the external one, so it does not wait behind Git.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn export_diagnostics(
     launched: State<'_, LaunchedWorkbench>,
 ) -> Result<DiagnosticsExport, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
-    submit(Lane::External, move |_| {
+    submit(Lane::Interactive, move |_| {
         workbench.export_diagnostics(&HostDiagnosticFacts {
             application_version: env!("CARGO_PKG_VERSION").to_owned(),
             interface: INTERFACE_NAME.to_owned(),
