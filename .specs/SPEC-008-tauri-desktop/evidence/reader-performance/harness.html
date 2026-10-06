@@ -1,0 +1,145 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>harness</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  #scroller { position: absolute; inset: 0; overflow: auto; }
+  iframe { display: block; width: 100%; height: 900px; border: 0; }
+</style></head>
+<body>
+<div id="scroller"><iframe id="frame" sandbox="allow-scripts" src="/r/tauri.html"></iframe></div>
+<script>
+const frame = document.getElementById("frame");
+const scroller = document.getElementById("scroller");
+const pending = new Map();
+let nextId = 1;
+let heightReports = 0;
+let lastHeight = 0;
+let appliedScroll = 0;
+let diagramWatch = null;
+let probeWaiters = [];
+const log = [];
+window.__log = log;
+let readyResolve;
+const ready = new Promise(resolve => { readyResolve = resolve; });
+
+function call(name, args) {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    frame.contentWindow.postMessage({ peerSpecProtocol: 1, kind: "call", id, name, arguments: args }, "*");
+  });
+}
+function probe(request) {
+  return new Promise(resolve => {
+    probeWaiters.push(resolve);
+    frame.contentWindow.postMessage({ probe: request }, "*");
+  });
+}
+let viewportTimer = null;
+function syncViewport() {
+  call("setReaderViewport", { y: scroller.scrollTop, height: scroller.clientHeight, scrollSequence: appliedScroll });
+}
+scroller.addEventListener("scroll", () => {
+  clearTimeout(viewportTimer);
+  viewportTimer = setTimeout(syncViewport, 100);
+});
+window.addEventListener("message", event => {
+  if (event.source !== frame.contentWindow) return;
+  const data = event.data;
+  if (data && data.probeResult !== undefined) { probeWaiters.shift()(data.probeResult); return; }
+  if (data.kind === "ready") { readyResolve(); return; }
+  if (data.kind === "result") {
+    const entry = pending.get(data.id);
+    pending.delete(data.id);
+    if (data.ok) entry.resolve(data.value); else entry.reject(new Error(data.error));
+    return;
+  }
+  if (data.kind === "message") {
+    const { name, payload } = data;
+    if (name === "documentHeight") {
+      heightReports++;
+      lastHeight = payload.height;
+      frame.style.height = payload.height + "px";
+      if (payload.scrollTo !== null) {
+        appliedScroll = payload.sequence;
+        scroller.scrollTo({ top: payload.scrollTo, behavior: "instant" });
+      }
+    } else if (name === "diagramViewports" && diagramWatch) {
+      if (payload.diagrams.length >= diagramWatch.count) { diagramWatch.resolve(performance.now()); diagramWatch = null; }
+    }
+  }
+});
+const frames = n => new Promise(resolve => { const step = () => (n-- <= 0 ? resolve() : requestAnimationFrame(step)); step(); });
+const idle = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+window.__run = async function (documentName, options = {}) {
+  const documentData = await (await fetch("/markup/" + documentName)).json();
+  await ready;
+  syncViewport();
+  await call("setPresentation", { appearance: "light", fontFamily: "Segoe UI", monospaceFamily: "Consolas" });
+  const result = {};
+  if (location.hash === "#warm") {
+    // Mermaid already loaded by an earlier document, as in a frame that showed one before.
+    await call("render", { markup: '<pre data-ps-source="0"><code class="language-mermaid">flowchart TD\nW--&gt;X</code></pre>', generationID: "0", discussionMarkers: {}, preservePosition: false, savedPosition: { x: 0, y: 0 } });
+    await probe("marks");
+  }
+  const expected = Math.min(20, documentData.diagrams);
+  const allDiagrams = new Promise(resolve => { diagramWatch = { count: expected, resolve }; });
+  heightReports = 0;
+  let t0 = performance.now();
+  await call("render", { markup: documentData.markup, generationID: "1", discussionMarkers: {}, preservePosition: false, savedPosition: { x: 0, y: 0 } });
+  result.renderCall = performance.now() - t0;
+  await frames(2);
+  result.firstPaint = performance.now() - t0;
+  result.marksOpen = await probe("marks");
+  result.allDiagrams = (await Promise.race([allDiagrams, idle(60000).then(() => NaN)])) - t0;
+  await idle(300);
+  result.heightReportsDuringOpen = heightReports;
+  result.height = lastHeight;
+
+  t0 = performance.now();
+  await call("setDiscussionCreationEnabled", { enabled: true, generationID: "1" });
+  await frames(2);
+  result.enableDiscussionCreation = performance.now() - t0;
+
+  // Scroll to the middle and read again there.
+  t0 = performance.now();
+  scroller.scrollTop = lastHeight / 2;
+  syncViewport();
+  await frames(2);
+  result.scrollToMiddle = performance.now() - t0;
+  await idle(400);
+
+  // A change on disk: one word differs, same document, the place is kept.
+  const changed = documentData.markup.replace("Section 200", "Section 200 changed");
+  heightReports = 0;
+  const before = scroller.scrollTop;
+  t0 = performance.now();
+  await call("render", { markup: changed, generationID: "2", discussionMarkers: {}, preservePosition: true, savedPosition: null });
+  result.liveRerender = performance.now() - t0;
+  await frames(2);
+  result.liveRerenderPaint = performance.now() - t0;
+  result.marksRerender = await probe("marks");
+  await idle(300);
+  result.positionDrift = scroller.scrollTop - before;
+  await call("setDiscussionCreationEnabled", { enabled: true, generationID: "2" });
+
+  t0 = performance.now();
+  const found = await call("findInDocument", { query: "renderer", step: "first" });
+  result.findFirst = performance.now() - t0;
+  result.findCount = found.count;
+  t0 = performance.now();
+  await call("findInDocument", { query: "renderer", step: "next" });
+  result.findNext = performance.now() - t0;
+  await call("clearFind", {});
+
+  t0 = performance.now();
+  const revealed = await call("revealAnchor", { anchor: options.anchor || "h-60000" });
+  await frames(2);
+  result.revealAnchor = performance.now() - t0;
+  result.revealed = revealed;
+  result.long = await probe("longtasks");
+  return result;
+};
+</script>
+</body></html>
