@@ -150,6 +150,13 @@ impl AgentRunStatus {
             Self::Preparing | Self::Running | Self::WaitingForAnswers | Self::Applying
         )
     }
+
+    /// The turn ended without a confirmed outcome for a reason other than the person's Stop: it
+    /// failed, or its owner stopped before the outcome was confirmed (`Interrupted`). The SQL form
+    /// is [`ENDED_WITHOUT_RESULT`](super::run_summaries::ENDED_WITHOUT_RESULT).
+    pub fn ended_without_result(self) -> bool {
+        matches!(self, Self::Failed | Self::Interrupted)
+    }
 }
 /// A provider option is untrusted text presented without executing it.
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -47,6 +47,8 @@ const glyphs = {
   reopen: "ArrowUUpLeft", // arrow.uturn.backward
   attached: "Link", // link
   unattached: "LinkBreak", // link.badge.plus
+  question: "Question", // questionmark.bubble, an agent question waiting for an answer
+  review: "PencilSimple", // pencil, a suggestion waiting for review
   showInDocument: "CrosshairSimple", // text.viewfinder
   person: "User", // person.fill
   agent: "Sparkle", // sparkles
