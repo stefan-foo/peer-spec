@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
 
-import type { RepositorySnapshot } from "../../generated/bindings";
-import { type RepositoryEntry, filterBranches, footerTitle, isLinkedWorktree } from "./repositoryModel";
+import type { ChangeNotice, RepositorySnapshot, RepositoryWorktree } from "../../generated/bindings";
+import {
+  type CheckoutDraft,
+  type RepositoryEntry,
+  branchCheckedOutElsewhere,
+  canSubmitCheckout,
+  chosenPaths,
+  deletionUnavailableReason,
+  existingWorktreeFor,
+  filterBranches,
+  footerTitle,
+  isLinkedWorktree,
+  progressForOperation,
+  progressText,
+} from "./repositoryModel";
 
 const snapshot: RepositorySnapshot = {
   root: "C:/repo",
@@ -61,5 +74,111 @@ describe("repository lists", () => {
   it("treats a checkout away from Git's first worktree as linked", () => {
     expect(isLinkedWorktree(snapshot)).toBe(false);
     expect(isLinkedWorktree({ ...snapshot, root: "C:/repo-topic" })).toBe(true);
+  });
+});
+
+const tree = (change: Partial<RepositoryWorktree>): RepositoryWorktree => ({
+  path: "C:/repo-topic",
+  branch: "topic",
+  head: null,
+  bare: false,
+  locked: false,
+  prunable: false,
+  ...change,
+});
+
+describe("deleting a worktree", () => {
+  const worktrees = [
+    tree({ path: "C:/repo", branch: "main" }),
+    tree({ path: "C:/repo-topic" }),
+    tree({ path: "C:/repo-other", branch: "other" }),
+    tree({ path: "C:/repo-locked", locked: true }),
+    tree({ path: "C:/repo-gone", prunable: true }),
+  ];
+  const linked = { ...snapshot, root: "C:/repo-topic", worktrees };
+
+  it("explains why the current, main, locked and missing worktrees cannot be deleted", () => {
+    expect(deletionUnavailableReason(linked, worktrees, undefined)).toBe("Select a worktree");
+    expect(deletionUnavailableReason(linked, worktrees, "C:/repo-topic")).toMatch(/current worktree/);
+    expect(deletionUnavailableReason(linked, worktrees, "C:/repo")).toMatch(/main worktree/);
+    expect(deletionUnavailableReason(linked, worktrees, "C:/repo-locked")).toMatch(/Unlock/);
+    expect(deletionUnavailableReason(linked, worktrees, "C:/repo-gone")).toMatch(/prune/);
+  });
+
+  it("leaves another linked worktree to the core's preview", () => {
+    expect(deletionUnavailableReason(linked, worktrees, "C:/repo-other")).toBeNull();
+  });
+});
+
+describe("Git progress", () => {
+  const progressed = (operationId: string, completed: number, total: number | null): ChangeNotice => ({
+    sequence: completed,
+    kind: {
+      OperationProgressed: {
+        operation_id: operationId,
+        progress: { phase: "Receiving objects", completed, total },
+      },
+    },
+  });
+
+  it("takes the newest sample of the operation and ignores other operations", () => {
+    const notices = [progressed("a", 10, 100), progressed("b", 99, 100), progressed("a", 45, 100)];
+    expect(progressForOperation(notices, "a")?.completed).toBe(45);
+    expect(progressForOperation(notices, "c")).toBeNull();
+  });
+
+  it("shows the label until Git reports, then a percentage or a count", () => {
+    expect(progressText("Fetching branches…", null)).toBe("Fetching branches…");
+    expect(
+      progressText("Fetching branches…", { phase: "Receiving objects", completed: 45, total: 100 }),
+    ).toBe("Receiving objects 45%");
+    expect(
+      progressText("Fetching branches…", { phase: "Counting objects", completed: 812, total: null }),
+    ).toBe("Counting objects (812)");
+  });
+});
+
+describe("the worktree sheet", () => {
+  const draft = (change: Partial<CheckoutDraft>): CheckoutDraft => ({
+    reference: "refs/heads/topic",
+    newBranch: "",
+    detached: false,
+    useExisting: true,
+    showAll: false,
+    selectedPaths: new Set(),
+    ...change,
+  });
+  const inUse = {
+    reference: "refs/heads/topic",
+    name: "topic",
+    remote: false,
+    worktree_path: "C:/repo-topic",
+  };
+  const free = { reference: "refs/heads/free", name: "free", remote: false, worktree_path: null };
+
+  it("opens the branch's own worktree unless a new branch or a detached copy is asked for", () => {
+    expect(existingWorktreeFor(draft({}), inUse)).toBe("C:/repo-topic");
+    expect(existingWorktreeFor(draft({ newBranch: "next" }), inUse)).toBeNull();
+    expect(existingWorktreeFor(draft({ detached: true }), inUse)).toBeNull();
+    expect(existingWorktreeFor(draft({ useExisting: false }), free)).toBeNull();
+  });
+
+  it("refuses a branch that is checked out elsewhere until another way is chosen", () => {
+    const again = draft({ useExisting: false, showAll: true });
+    expect(branchCheckedOutElsewhere(again, inUse)).toBe(true);
+    expect(canSubmitCheckout(again, inUse, true)).toBe(false);
+    expect(canSubmitCheckout({ ...again, detached: true }, inUse, true)).toBe(true);
+    expect(canSubmitCheckout({ ...again, newBranch: "next" }, inUse, true)).toBe(true);
+  });
+
+  it("needs a loaded preview and at least one specification, or all of them", () => {
+    expect(canSubmitCheckout(draft({ useExisting: false }), free, true)).toBe(false);
+    expect(canSubmitCheckout(draft({ showAll: true }), free, false)).toBe(false);
+    expect(canSubmitCheckout(draft({ selectedPaths: new Set(["specs/a"]) }), free, true)).toBe(true);
+    expect(chosenPaths(draft({ selectedPaths: new Set(["specs/b", "specs/a"]) }))).toEqual([
+      "specs/a",
+      "specs/b",
+    ]);
+    expect(chosenPaths(draft({ showAll: true }))).toBeNull();
   });
 });

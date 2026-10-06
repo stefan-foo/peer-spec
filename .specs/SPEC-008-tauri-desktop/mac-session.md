@@ -167,3 +167,11 @@ Written on the Windows host; nothing here was built or run on macOS (`cargo chec
 **Effects of the `eprintln!` replacement (core, inherited by Swift)**
 - The core's runtime warnings (provider teardown detached, stop request unreadable, provider workers detached at drop, source-operation recovery notes, unreviewed SQLite build in debug builds, shutdown checkpoint) are now also written to `<data directory>/logs/peer-spec.log` (1 MiB, one previous file, redacted). Standard error still gets each one as `Peer Spec (<component>): <message>`; the wording changed slightly (no `Warning:` prefix), so any native check that matched the old stderr text needs the new text. The log folder is created on first use, owner-only; a data directory without it is normal.
 - **Checks on the Mac:** `./scripts/test-core.sh -p peer-spec-core diagnostics` (log redaction and rotation, bundle contents and the absence of seeded specification, discussion and prompt text), then `build-app.sh` to regenerate the bindings.
+
+## 12. T4.3 Repository mutations (added 2026-10-06)
+
+Written on the Windows host; no core or FFI change, nothing was built on macOS.
+
+- **Progress (T1.27):** the desktop dialog shows Git's phase and percentage for fetch and branch switch from `ChangeKind.operationProgressed(operationId:progress:)`, matching the operation id it passed. `RepositoryBrowserSheet` only shows an indeterminate spinner; adopting the notice (a determinate bar and the phase text next to Cancel) is the same item as the T1.27 case that Swift currently ignores.
+- **Parity notes (desktop vs native):** a stopped fetch, switch or create comes back as `git_interrupted` with the leftover-lock text; the desktop shows it as the failure it is (native `WorkbenchErrorPresentation` does the same). The desktop does not yet freeze drafts and readers across a switch or deletion (`RepositoryWorkspace.switchBranch` / `deleteWorktree`), and its source-branch control is a pop-up, not the searchable popover.
+- **Check on the Mac:** none needed for this task; `scripts/test-native-repositories.sh` still covers the native flows.
