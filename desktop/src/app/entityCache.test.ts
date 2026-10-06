@@ -132,6 +132,18 @@ describe("EntityCache", () => {
     expect(cache.read(key)?.stale).toBe(true);
   });
 
+  it("shows every batch of notices to an observer, until it unsubscribes", () => {
+    const cache = new EntityCache();
+    const seen: number[] = [];
+    const stop = cache.observeNotices((notices) => seen.push(notices.length));
+
+    cache.apply([notice({ RunChanged: { run_id: "r1", version: 2 } }), catalogChanged(1)]);
+    stop();
+    cache.apply([catalogChanged(2)]);
+
+    expect(seen).toEqual([2]);
+  });
+
   it("stops notifying after unsubscribe", () => {
     const cache = new EntityCache();
     cache.store(entityKeys.catalog, "v1", 1, cache.requestToken());
