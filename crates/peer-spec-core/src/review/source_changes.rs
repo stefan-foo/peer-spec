@@ -1215,10 +1215,12 @@ pub(super) fn recover_at_startup(
     for operation_id in cleanup_candidates(store, None)? {
         if let Err(error) = resume_cleanup(store, &operation_id) {
             // The settled outcome stands; the cleanup diagnostic could not be saved either.
+            // The code only: an error's text can name specification files and database rows.
             crate::diagnostics_log::warning(
                 "review.recovery",
                 format_args!(
-                    "staging cleanup of source operation {operation_id} could not record its state: {error}"
+                    "staging cleanup of source operation {operation_id} could not record its state ({}).",
+                    error.code()
                 ),
             );
         }
@@ -1681,10 +1683,12 @@ fn abandon_unreadable(
         [operation_id],
     )?;
     transaction.commit()?;
+    // The code only: a decoding error's text can quote the unreadable record.
     crate::diagnostics_log::warning(
         "review.recovery",
         format_args!(
-            "abandoned source operation {operation_id} whose record is unreadable: {error}"
+            "abandoned source operation {operation_id} whose record is unreadable ({}).",
+            error.code()
         ),
     );
     Ok(())
