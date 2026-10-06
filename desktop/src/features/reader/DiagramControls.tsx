@@ -16,7 +16,7 @@ export interface DiagramReport {
   diagrams: DiagramViewport[];
 }
 
-/** A diagram whose visible part is smaller than this gets no controls (`reader.md` section 3). */
+/** A diagram smaller than this gets no controls (`reader.md` section 3). */
 const minimumWidth = 78;
 const minimumHeight = 30;
 
@@ -55,10 +55,12 @@ export function parseDiagramReport(payload: unknown): DiagramReport | null {
 }
 
 /**
- * The zoom controls over each visible diagram (`reader.md` section 3): zoom out, fit and zoom in,
- * at the top-right of the diagram's visible part. They sit over the content frame and do not scale
- * with the document's magnification. Positions are fractions of the frame's viewport, so they do
- * not depend on how the frame scales its pixels.
+ * The zoom controls over each diagram (`reader.md` section 3): zoom out, fit and zoom in, at the
+ * top-right of the diagram's visible part. They lie in the content surface's scroll container over
+ * the frame, which is sized to its document, so a diagram's document rectangle is where its
+ * controls go and they scroll with it; within that rectangle they stick to the top of the view
+ * (`position: sticky`), so they stay reachable while a tall diagram scrolls. They do not scale with
+ * the document's magnification.
  */
 export function DiagramControls({
   report,
@@ -69,55 +71,54 @@ export function DiagramControls({
   onZoom: (diagramId: string, factor: number) => void;
   onReset: (diagramId: string) => void;
 }) {
-  const { viewportWidth, viewportHeight } = report;
   return (
     <div className="diagram-controls" role="group" aria-label="Diagram zoom controls">
       {report.diagrams.map((diagram) => {
-        const left = Math.max(diagram.x, 0);
-        const right = Math.min(diagram.x + diagram.width, viewportWidth);
-        const top = Math.max(diagram.y, 0);
-        const bottom = Math.min(diagram.y + diagram.height, viewportHeight);
-        if (right - left < minimumWidth || bottom - top < minimumHeight) return null;
+        if (diagram.width < minimumWidth || diagram.height < minimumHeight) return null;
         return (
           <div
             key={diagram.id}
-            className="diagram-controls-hud"
+            className="diagram-controls-anchor"
             style={{
-              right: `calc(${String((1 - right / viewportWidth) * 100)}% + 4px)`,
-              top: `calc(${String((top / viewportHeight) * 100)}% + 4px)`,
+              left: `${String(diagram.x)}px`,
+              top: `${String(diagram.y)}px`,
+              width: `${String(diagram.width)}px`,
+              height: `${String(diagram.height)}px`,
             }}
           >
-            <IconButton
-              variant="borderless"
-              size="mini"
-              label="Zoom out diagram"
-              icon={<Icon name="remove" size={12} />}
-              onClick={() => {
-                onZoom(diagram.id, 1 / 1.2);
-              }}
-            />
-            <IconButton
-              variant="borderless"
-              size="mini"
-              label="Fit diagram"
-              icon={
-                <span className="diagram-controls-fit">
-                  <Icon name="refresh" size={12} />
-                </span>
-              }
-              onClick={() => {
-                onReset(diagram.id);
-              }}
-            />
-            <IconButton
-              variant="borderless"
-              size="mini"
-              label="Zoom in diagram"
-              icon={<Icon name="add" size={12} />}
-              onClick={() => {
-                onZoom(diagram.id, 1.2);
-              }}
-            />
+            <div className="diagram-controls-hud">
+              <IconButton
+                variant="borderless"
+                size="mini"
+                label="Zoom out diagram"
+                icon={<Icon name="remove" size={12} />}
+                onClick={() => {
+                  onZoom(diagram.id, 1 / 1.2);
+                }}
+              />
+              <IconButton
+                variant="borderless"
+                size="mini"
+                label="Fit diagram"
+                icon={
+                  <span className="diagram-controls-fit">
+                    <Icon name="refresh" size={12} />
+                  </span>
+                }
+                onClick={() => {
+                  onReset(diagram.id);
+                }}
+              />
+              <IconButton
+                variant="borderless"
+                size="mini"
+                label="Zoom in diagram"
+                icon={<Icon name="add" size={12} />}
+                onClick={() => {
+                  onZoom(diagram.id, 1.2);
+                }}
+              />
+            </div>
           </div>
         );
       })}
