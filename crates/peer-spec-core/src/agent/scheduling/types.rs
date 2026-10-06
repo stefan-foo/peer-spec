@@ -11,6 +11,7 @@ pub enum EditingMode {
 }
 /// Additional captured authority, independent of edit approval and execution order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ConflictPolicy {
     #[default]
     CurrentBehavior,
@@ -20,6 +21,7 @@ pub enum ConflictPolicy {
 /// Defaults for subsequently submitted jobs; specification overrides replace this explicit snapshot.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct EditingOptions {
     pub default_mode: EditingMode,
     pub conflict_policy: ConflictPolicy,
