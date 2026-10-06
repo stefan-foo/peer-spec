@@ -4,8 +4,7 @@ import { PlacementFeed, cardFrame, parseBlockPlacement, resizedCardWidth } from 
 
 /**
  * A `focusedDiscussionPlacement` payload as the renderer posts it: the block at (100, 550) of the
- * document in a 900 px wide frame. The scroll fields are the frame's own, which the host-scrolled
- * frame never uses; a value other than 0 shows that the placement does not depend on them.
+ * document in a 900 px wide frame that is sized to its document, so it does not scroll vertically.
  */
 function payload(sequence: number, overrides: Record<string, unknown> = {}) {
   return {
@@ -24,7 +23,7 @@ function payload(sequence: number, overrides: Record<string, unknown> = {}) {
       documentWidth: 600,
       documentHeight: 40,
       scrollX: 0,
-      scrollY: 250,
+      scrollY: 0,
       viewportWidth: 900,
       viewportHeight: 2400,
     },
@@ -43,6 +42,13 @@ describe("parseBlockPlacement", () => {
     expect(placed().block).toEqual({ left: 100, top: 550, width: 600, height: 40 });
     expect(placed().frame).toEqual({ width: 900, height: 2400 });
     expect(placed().markerIds).toEqual(["a", "b"]);
+  });
+
+  it("moves the block left by the frame's horizontal scroll, for a document wider than the frame", () => {
+    const scrolled = parseBlockPlacement(
+      payload(2, { inlineGeometry: { ...payload(2).inlineGeometry, scrollX: 60 } }),
+    );
+    expect(scrolled?.block).toEqual({ left: 40, top: 550, width: 600, height: 40 });
   });
 
   it("keeps a report without geometry as a block that cannot be placed", () => {

@@ -540,7 +540,11 @@ Each is a deliberate departure, with its reason:
     (CEF rasterizes only the visible part), a 1 to 2 frame window when a different document opens in
     which the new text can show at the old offset before the surface applies the restored one, and
     keyboard scrolling with focus inside the frame is the shim's (lines of 40 px, pages of 87.5 % of
-    the view, Home and End), not the engine's.
+    the view, Home and End; Shift extends a selection instead, except Shift+Space, and nothing
+    scrolls while text is selected), not the engine's. The frame's own scroll requests are its
+    offset until the surface reports having applied the latest (`setReaderViewport`'s
+    `scrollSequence`), so a held key does not jump back; the card still follows a horizontal
+    scroll of a wide document by report.
 
 ## Implementation map
 

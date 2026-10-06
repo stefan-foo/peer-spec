@@ -140,6 +140,9 @@
             renderedGeneration = String(values.generationID);
             markUnavailableImages();
             reportDocumentHeight(null, false, true);
+            // The host keeps the new document's reading position only once it applied these reports: the
+            // core checks this result and them asynchronously, so the result can arrive first.
+            value = { ...value, heightSequence, scrollSequence: scrollRequestSequence };
           }
           if (!send("result", { id, ok: true, value: value === undefined ? null : value, error: null })) {
             fail(`the result of "${call.name}" could not be sent`);
@@ -252,14 +255,17 @@
   // compositor moves both and the card cannot lag behind its block. This frame never scrolls vertically
   // (tauri.html hides its vertical overflow). It posts "documentHeight" when the document's layout changes,
   // never because the host scrolled, and with scrollTo when it asks the host to scroll. The host tells it the
-  // visible range (peerSpecSetReaderViewport) when that changes; offset() is that range, moved ahead by this
-  // frame's own scroll requests until the host's next report. The host keeps the reading positions.
+  // visible range (peerSpecSetReaderViewport) when scrolling rests. This frame's own scroll requests are the
+  // one source of the offset until the host says it applied the latest of them (scrollSequence): an earlier
+  // report still shows where the host was before, and would undo steps of a held key. The host keeps the
+  // reading positions.
   let renderedGeneration = "";
   let renderingGeneration = "";
   let pendingRenders = 0;
   let hostOffset = 0;
   let hostHeight = window.innerHeight;
   let heightSequence = 0;
+  let scrollRequestSequence = 0;
   let reportedHeight = -1;
   const maximumGeometryMagnitude = protocol.limits.maximumGeometryMagnitude;
 
@@ -279,9 +285,11 @@
     const height = documentHeight();
     if (scrollTo === null && !force && height === reportedHeight) return;
     reportedHeight = height;
+    heightSequence++;
+    if (scrollTo !== null) scrollRequestSequence = heightSequence;
     send("message", {
       name: "documentHeight",
-      payload: { generation, sequence: ++heightSequence, height, scrollTo, smooth }
+      payload: { generation, sequence: heightSequence, height, scrollTo, smooth }
     });
   }
 
@@ -294,12 +302,13 @@
     reportDocumentHeight(target, smooth, true);
   }
 
-  window.peerSpecSetReaderViewport = function (y, height) {
+  window.peerSpecSetReaderViewport = function (y, height, scrollSequence) {
     if (typeof y !== "number" || !Number.isFinite(y) || y < 0
-        || typeof height !== "number" || !Number.isFinite(height) || height < 0) {
-      throw new Error("a reader viewport needs a non-negative offset and height");
+        || typeof height !== "number" || !Number.isFinite(height) || height < 0
+        || !Number.isInteger(scrollSequence) || scrollSequence < 0) {
+      throw new Error("a reader viewport needs a non-negative offset, height and scroll sequence");
     }
-    hostOffset = y;
+    if (scrollSequence >= scrollRequestSequence) hostOffset = y;
     hostHeight = height;
     return true;
   };
@@ -309,10 +318,14 @@
   }, { once: true });
 
   // Keyboard scrolling with focus in this frame, which cannot scroll itself: the keys a browser scrolls with,
-  // unless a control or editable text takes them, scroll the host, smoothly as the browser would.
+  // unless a control or editable text takes them, scroll the host, smoothly as the browser would. Shift with an
+  // arrow, page or Home/End key extends a selection, and a selection is kept, as in a browser: only Shift+Space
+  // (a page up) scrolls with Shift.
   const lineStep = 40;
   window.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.altKey || event.metaKey || event.isComposing) return;
+    if (event.shiftKey && event.key !== " ") return;
+    if (window.getSelection()?.isCollapsed === false) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target && target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
     const page = Math.max(lineStep, hostHeight * 0.875);
