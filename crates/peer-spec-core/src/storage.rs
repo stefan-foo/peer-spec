@@ -34,7 +34,7 @@ type Upgrade = fn(&Connection) -> Result<(), WorkbenchError>;
 /// Upgrade steps in schema order; a new schema version appends one step.
 const UPGRADES: &[Upgrade] = &[upgrade_to_12];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
-const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
+pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
 /// Object store layout: `objects/<first two hex digits>/<digest>`.
 const OBJECT_LAYOUT: u32 = 1;
 const DATABASE_FILE: &str = "workbench.sqlite";

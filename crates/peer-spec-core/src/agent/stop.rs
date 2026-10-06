@@ -94,8 +94,11 @@ impl StopCheckpoint {
                     return Err(error);
                 }
                 if failed == 1 {
-                    eprintln!(
-                        "Peer Spec: the stop request of a running turn could not be read ({error}); retrying."
+                    crate::diagnostics_log::warning(
+                        "agent.stop",
+                        format_args!(
+                            "the stop request of a running turn could not be read ({error}); retrying."
+                        ),
                     );
                 }
                 Ok(())

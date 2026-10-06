@@ -43,6 +43,35 @@ pub(crate) fn info() -> WebEngineInfo {
     }
 }
 
+/// The engine and its pinned versions on one line, for a diagnostics bundle (D31).
+pub(crate) fn describe() -> String {
+    let info = info();
+    match (info.version, info.cef_version) {
+        (Some(version), Some(cef)) => format!("{} {version}, CEF {cef}", info.name),
+        (Some(version), None) => format!("{} {version}", info.name),
+        _ => format!("{} (version provided by the operating system)", info.name),
+    }
+}
+
+/// The renderer sandbox state this build knows, for a diagnostics bundle (D35). Chromium does not
+/// report it to the host, so the Windows state is the documented limitation of the CEF runtime.
+#[cfg(target_os = "windows")]
+pub(crate) fn renderer_sandbox() -> &'static str {
+    "Off: Tauri's CEF runtime runs Chromium renderers without Chromium's sandbox on Windows (accepted alpha risk, D35)"
+}
+
+/// The renderer sandbox state this build knows, for a diagnostics bundle (D35).
+#[cfg(target_os = "linux")]
+pub(crate) fn renderer_sandbox() -> &'static str {
+    "Not reported by the host; the Linux package is checked for a working sandbox when it is built (D35)"
+}
+
+/// The renderer sandbox state this build knows, for a diagnostics bundle (D35).
+#[cfg(target_os = "macos")]
+pub(crate) fn renderer_sandbox() -> &'static str {
+    "Not applicable: the system WebKit runs its own sandboxed web content process"
+}
+
 /// Where CEF keeps its profile and caches: under the data directory, so two data directories
 /// never share a Chromium profile (D25). Chromium's process singleton ends a second process that
 /// opens a profile another process uses, which would silently end a launch with a different

@@ -1,0 +1,526 @@
+//! The persistent application log and the redaction every diagnostic text passes through
+//! (SPEC-008 REQ-058.6, DR-35).
+//!
+//! The core owns one size-bounded log file, `<data directory>/logs/peer-spec.log`, and one
+//! previous file `peer-spec.log.1`: when an entry would take the current file past
+//! [`ROTATE_AT`], the previous file is removed and the current one becomes the previous one, so
+//! the log never holds more than about two rotation sizes. Entries are single lines
+//! (`<UTC time> <level> <component> <message>`) that carry codes, identifiers, counts and error
+//! kinds, never specification, discussion, prompt or provider message text.
+//!
+//! Every entry is redacted when it is written ([`Redactor`]): the user's home folder becomes `~`
+//! and anything that looks like a credential becomes `[redacted]`. The diagnostics export
+//! redacts again, so a log file edited or copied from elsewhere never leaks into a bundle.
+//!
+//! Warnings the core and the desktop host cannot return to a caller go through
+//! [`record_application_event`]. The process has one current log (the latest workbench opened);
+//! an event recorded before any workbench is open waits in a short bounded buffer and is written
+//! when one opens. Each entry is also echoed to standard error for development builds. A write
+//! failure is reported on standard error only, because a log cannot report its own failure.
+//!
+//! The file is opened for each entry and never kept open, so it cannot keep the data directory
+//! from being renamed (Start fresh archives it on Windows). Dependency direction: uses
+//! `platform` and the data-directory UTC calendar; used by every module that reports a runtime
+//! warning and by [`crate::diagnostics`].
+use crate::execution::recover_lock;
+use crate::platform::{self, AccessMode, FileCreation};
+use crate::storage::data_directory::utc_fields;
+use std::fmt;
+use std::fs::{DirBuilder, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// The data-directory folder of the log.
+pub(crate) const LOG_DIRECTORY: &str = "logs";
+/// The current log file.
+pub(crate) const LOG_FILE: &str = "peer-spec.log";
+/// The file the previous rotation left.
+pub(crate) const PREVIOUS_LOG_FILE: &str = "peer-spec.log.1";
+/// The size at which the current file rotates.
+const ROTATE_AT: u64 = 1024 * 1024;
+/// The longest message of one entry, in characters; a longer one is cut.
+const MESSAGE_LIMIT: usize = 1024;
+/// The longest component name of one entry, in characters.
+const COMPONENT_LIMIT: usize = 48;
+/// Events kept for a workbench that is not open yet. Standard error has the rest.
+const PENDING_LIMIT: usize = 64;
+/// The text a removed credential or path value is replaced with.
+const REDACTED: &str = "[redacted]";
+
+/// How serious an application log entry is. Only runtime warnings and errors are logged, so the
+/// log stays actionable and quiet on hot paths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogLevel {
+    /// Something unexpected that the application recovered from or continued past.
+    Warning,
+    /// Something that failed and that the user may notice.
+    Error,
+}
+
+impl LogLevel {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Warning => "WARN",
+            Self::Error => "ERROR",
+        }
+    }
+}
+
+/// The log of one data directory. Holds no open file; writes are serialized by an internal lock.
+pub(crate) struct ApplicationLog {
+    directory: PathBuf,
+    redactor: Redactor,
+    rotate_at: u64,
+    write: Mutex<()>,
+}
+
+/// One log file's redacted text, for the diagnostics bundle.
+pub(crate) struct LogFileText {
+    pub file_name: &'static str,
+    pub text: String,
+}
+
+impl ApplicationLog {
+    /// The log under `data_directory`, which must already exist.
+    pub(crate) fn new(data_directory: &Path) -> Self {
+        Self::with_limit(data_directory, ROTATE_AT)
+    }
+
+    pub(crate) fn with_limit(data_directory: &Path, rotate_at: u64) -> Self {
+        Self {
+            directory: data_directory.join(LOG_DIRECTORY),
+            redactor: Redactor::current_user(),
+            rotate_at,
+            write: Mutex::new(()),
+        }
+    }
+
+    /// Appends one redacted, single-line entry, rotating first when the file would pass its limit.
+    /// Creates the `logs` folder (never the data directory) and the owner-only file on first use.
+    pub(crate) fn record(&self, level: LogLevel, component: &str, message: &str) -> io::Result<()> {
+        let line = format!(
+            "{} {} {} {}\n",
+            utc_timestamp(SystemTime::now()),
+            level.label(),
+            sanitize_component(component),
+            self.redactor.entry_text(message)
+        );
+        let _write = recover_lock(&self.write);
+        match platform::create_directory_with(
+            &mut DirBuilder::new(),
+            AccessMode::OWNER_ONLY_DIRECTORY,
+        )
+        .create(&self.directory)
+        {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+            _ => {}
+        }
+        let current = self.directory.join(LOG_FILE);
+        let size = match std::fs::metadata(&current) {
+            Ok(metadata) => metadata.len(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+            Err(error) => return Err(error),
+        };
+        if size > 0 && size + line.len() as u64 > self.rotate_at {
+            let previous = self.directory.join(PREVIOUS_LOG_FILE);
+            match std::fs::remove_file(&previous) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+            std::fs::rename(&current, &previous)?;
+        }
+        if !current.try_exists()? {
+            platform::create_file(&current, FileCreation::New, AccessMode::OWNER_READ_WRITE)?;
+        }
+        OpenOptions::new()
+            .append(true)
+            .open(&current)?
+            .write_all(line.as_bytes())
+    }
+
+    /// The previous and the current file, oldest first, redacted again. A file that does not
+    /// exist is left out; a file that cannot be read is an error.
+    pub(crate) fn files(&self) -> io::Result<Vec<LogFileText>> {
+        let mut files = Vec::new();
+        for file_name in [PREVIOUS_LOG_FILE, LOG_FILE] {
+            let Some(bytes) = read_bounded(&self.directory.join(file_name), self.rotate_at * 2)?
+            else {
+                continue;
+            };
+            files.push(LogFileText {
+                file_name,
+                text: self.redactor.text(&String::from_utf8_lossy(&bytes)),
+            });
+        }
+        Ok(files)
+    }
+
+    pub(crate) fn redactor(&self) -> &Redactor {
+        &self.redactor
+    }
+}
+
+/// Reads at most `limit` bytes of `path`, or `None` when it does not exist.
+pub(crate) fn read_bounded(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
+}
+
+fn sanitize_component(component: &str) -> String {
+    let name: String = component
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        .take(COMPONENT_LIMIT)
+        .collect();
+    if name.is_empty() {
+        "unknown".into()
+    } else {
+        name
+    }
+}
+
+/// UTC time as `2026-10-06T10:08:03Z`.
+pub(crate) fn utc_timestamp(now: SystemTime) -> String {
+    let (year, month, day, hour, minute, second) = utc_fields(epoch_seconds(now));
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+/// UTC time as `20261006T100803Z`, for file names.
+pub(crate) fn utc_file_stamp(now: SystemTime) -> String {
+    let (year, month, day, hour, minute, second) = utc_fields(epoch_seconds(now));
+    format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}Z")
+}
+
+/// Whole seconds since the Unix epoch. A clock before 1970 reads as the epoch itself: a log entry
+/// or file name must not fail because of the clock.
+fn epoch_seconds(now: SystemTime) -> u64 {
+    now.duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs())
+}
+
+/// Removes the user's home folder and credentials from text. Best effort by construction: it
+/// recognizes the common credential shapes, and the log's real protection is that entries carry
+/// codes and identifiers rather than content.
+pub(crate) struct Redactor {
+    /// Spellings of the home folder, longest first.
+    home: Vec<String>,
+}
+
+impl Redactor {
+    /// A redactor for the signed-in user's home folder, when the OS names one.
+    pub(crate) fn current_user() -> Self {
+        Self::new(platform::user_folders().home.as_deref())
+    }
+
+    pub(crate) fn new(home: Option<&Path>) -> Self {
+        let mut spellings = Vec::new();
+        if let Some(home) = home {
+            let text = home
+                .to_string_lossy()
+                .trim_end_matches(['/', '\\'])
+                .to_owned();
+            // A one-character "home" (the root) would erase every path separator.
+            if text.chars().count() > 1 {
+                // The third spelling is the home folder inside JSON text.
+                for spelling in [
+                    text.replace('\\', "/"),
+                    text.replace('/', "\\"),
+                    text.replace('/', "\\").replace('\\', "\\\\"),
+                    text.clone(),
+                ] {
+                    if !spellings.contains(&spelling) {
+                        spellings.push(spelling);
+                    }
+                }
+            }
+        }
+        spellings.sort_by_key(|spelling| std::cmp::Reverse(spelling.len()));
+        Self { home: spellings }
+    }
+
+    /// `text` with the home folder as `~` and credentials removed. Applying it twice changes
+    /// nothing more.
+    pub(crate) fn text(&self, text: &str) -> String {
+        let mut text = text.to_owned();
+        for home in &self.home {
+            text = replace_path_prefix(&text, home);
+        }
+        remove_credentials(&text)
+    }
+
+    /// One log entry's message: redacted, on one line and bounded.
+    fn entry_text(&self, message: &str) -> String {
+        let single_line: String = self
+            .text(message)
+            .chars()
+            .filter_map(|c| match c {
+                '\r' | '\n' | '\t' => Some(' '),
+                c if c.is_control() => None,
+                c => Some(c),
+            })
+            .collect();
+        if single_line.chars().count() <= MESSAGE_LIMIT {
+            return single_line;
+        }
+        let mut cut: String = single_line.chars().take(MESSAGE_LIMIT).collect();
+        cut.push('…');
+        cut
+    }
+
+    /// Redacts every string in `value`, keys and structure kept.
+    pub(crate) fn value(&self, value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::String(text) => *text = self.text(text),
+            serde_json::Value::Array(items) => items.iter_mut().for_each(|item| self.value(item)),
+            serde_json::Value::Object(map) => map.values_mut().for_each(|item| self.value(item)),
+            _ => {}
+        }
+    }
+}
+
+/// Replaces each occurrence of `home` (compared without regard to ASCII case, as the Windows
+/// and default macOS filesystems do) that ends at a path boundary with `~`.
+fn replace_path_prefix(text: &str, home: &str) -> String {
+    let (text_bytes, home_bytes) = (text.as_bytes(), home.as_bytes());
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut index = 0;
+    while index + home_bytes.len() <= text_bytes.len() {
+        let candidate = &text_bytes[index..index + home_bytes.len()];
+        let ends_at_boundary = text_bytes.get(index + home_bytes.len()).is_none_or(|next| {
+            !(next.is_ascii_alphanumeric() || matches!(next, b'_' | b'-' | b'.'))
+        });
+        if candidate.eq_ignore_ascii_case(home_bytes) && ends_at_boundary {
+            out.push_str(&text[copied..index]);
+            out.push('~');
+            index += home_bytes.len();
+            copied = index;
+        } else {
+            index += 1;
+        }
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+fn is_token_character(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '-' | '+' | '/' | '=' | '.' | '~' | '%')
+}
+
+/// Names that mark the value after them as a credential.
+fn is_secret_name(name: &str) -> bool {
+    let name: String = name
+        .chars()
+        .filter(|c| !matches!(c, '_' | '-'))
+        .flat_map(char::to_lowercase)
+        .collect();
+    [
+        "apikey",
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "authorization",
+        "credential",
+        "privatekey",
+    ]
+    .iter()
+    .any(|marker| name.contains(marker))
+}
+
+/// What the next token is, given the token before it.
+enum Expect {
+    Nothing,
+    /// After a name such as `api_key`, a value follows when `:` or `=` comes next.
+    ValueAfterName,
+    /// After `Bearer` or `Basic`, the credential follows after blanks.
+    ValueAfterScheme,
+    /// The next token is the value.
+    Value,
+}
+
+/// Replaces credentials in `text`: values after secret names (`token=…`, `"password": "…"`),
+/// `Bearer`/`Basic` credentials and tokens of well-known shapes.
+fn remove_credentials(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut expect = Expect::Nothing;
+    while !rest.is_empty() {
+        let separator_end = rest.find(is_token_character).unwrap_or(rest.len());
+        let (separator, after) = rest.split_at(separator_end);
+        out.push_str(separator);
+        expect = match expect {
+            Expect::ValueAfterName
+                if separator.contains([':', '=']) && separator.chars().all(is_value_lead) =>
+            {
+                Expect::Value
+            }
+            Expect::ValueAfterScheme
+                if !separator.is_empty() && separator.chars().all(|c| c == ' ' || c == '\t') =>
+            {
+                Expect::Value
+            }
+            Expect::Value if separator.chars().all(is_value_lead) => Expect::Value,
+            _ => Expect::Nothing,
+        };
+        if after.is_empty() {
+            break;
+        }
+        let token_end = after
+            .find(|c| !is_token_character(c))
+            .unwrap_or(after.len());
+        let (token, next) = after.split_at(token_end);
+        rest = next;
+        let scheme = token.eq_ignore_ascii_case("bearer") || token.eq_ignore_ascii_case("basic");
+        if matches!(expect, Expect::Value) && !scheme {
+            out.push_str(REDACTED);
+            expect = Expect::Nothing;
+            continue;
+        }
+        if let Some((name, value)) = token.split_once('=')
+            && !name.is_empty()
+            && is_secret_name(name)
+        {
+            out.push_str(name);
+            out.push('=');
+            if value.is_empty() {
+                expect = Expect::Value;
+            } else {
+                out.push_str(REDACTED);
+            }
+            continue;
+        }
+        if looks_like_credential(token) {
+            out.push_str(REDACTED);
+            continue;
+        }
+        out.push_str(token);
+        expect = if scheme {
+            Expect::ValueAfterScheme
+        } else if is_secret_name(token) {
+            Expect::ValueAfterName
+        } else {
+            Expect::Nothing
+        };
+    }
+    out
+}
+
+/// The characters between a secret name and its value: `:`, `=`, quotes and blanks.
+fn is_value_lead(c: char) -> bool {
+    matches!(c, ':' | '=' | '"' | '\'' | ' ' | '\t')
+}
+
+/// Tokens of the shapes credentials commonly have: well-known prefixes, JSON web tokens and long
+/// unbroken mixed letter-and-digit strings. UUIDs and paths are shorter or contain separators,
+/// so identifiers and file names in entries stay readable.
+fn looks_like_credential(token: &str) -> bool {
+    let prefixed =
+        |prefix: &str, minimum: usize| token.starts_with(prefix) && token.len() >= minimum;
+    if prefixed("sk-", 20)
+        || prefixed("ghp_", 20)
+        || prefixed("gho_", 20)
+        || prefixed("ghu_", 20)
+        || prefixed("ghs_", 20)
+        || prefixed("ghr_", 20)
+        || prefixed("github_pat_", 30)
+        || prefixed("AIza", 35)
+    {
+        return true;
+    }
+    if token.len() == 20
+        && token.starts_with("AKIA")
+        && token
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    {
+        return true;
+    }
+    if token.starts_with("xox")
+        && token
+            .as_bytes()
+            .get(3)
+            .is_some_and(|c| b"baprs".contains(c))
+        && token.as_bytes().get(4) == Some(&b'-')
+    {
+        return true;
+    }
+    if token.starts_with("eyJ") && token.matches('.').count() == 2 {
+        return true;
+    }
+    token.len() >= 40
+        && token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '='))
+        && token.chars().any(|c| c.is_ascii_digit())
+        && token.chars().any(|c| c.is_ascii_alphabetic())
+}
+
+/// Where events go: a buffer until a workbench opens, then its log.
+enum Sink {
+    Pending(Vec<(LogLevel, String, String)>),
+    Attached(Arc<ApplicationLog>),
+}
+
+static SINK: Mutex<Sink> = Mutex::new(Sink::Pending(Vec::new()));
+
+/// Makes the log under `data_directory` the process's current log and writes the events that
+/// waited for it. Called when a workbench opens.
+pub(crate) fn attach(data_directory: &Path) {
+    let log = Arc::new(ApplicationLog::new(data_directory));
+    let waiting = {
+        let mut sink = recover_lock(&SINK);
+        match std::mem::replace(&mut *sink, Sink::Attached(Arc::clone(&log))) {
+            Sink::Pending(events) => events,
+            Sink::Attached(_) => Vec::new(),
+        }
+    };
+    for (level, component, message) in waiting {
+        write(&log, level, &component, &message);
+    }
+}
+
+/// Records one runtime event in the application log and on standard error.
+///
+/// Callers pass codes, identifiers, counts and error kinds, never specification, discussion,
+/// prompt or provider message text. The desktop host reports its own warnings and errors here, so
+/// the application has one log. Never blocks on anything but the log's own write.
+pub fn record_application_event(level: LogLevel, component: &str, message: &str) {
+    eprintln!("Peer Spec ({component}): {message}");
+    let log = {
+        let mut sink = recover_lock(&SINK);
+        match &mut *sink {
+            Sink::Attached(log) => Arc::clone(log),
+            Sink::Pending(events) => {
+                if events.len() < PENDING_LIMIT {
+                    events.push((level, component.to_owned(), message.to_owned()));
+                }
+                return;
+            }
+        }
+    };
+    write(&log, level, component, message);
+}
+
+/// A runtime warning from the core.
+pub(crate) fn warning(component: &str, message: impl fmt::Display) {
+    record_application_event(LogLevel::Warning, component, &message.to_string());
+}
+
+fn write(log: &ApplicationLog, level: LogLevel, component: &str, message: &str) {
+    if let Err(error) = log.record(level, component, message) {
+        eprintln!("Peer Spec: the application log could not be written: {error}");
+    }
+}
+
+#[cfg(test)]
+#[path = "diagnostics_log_tests.rs"]
+mod tests;
