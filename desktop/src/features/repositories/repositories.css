@@ -30,7 +30,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  --modal-width: 420px;
+  /* Wide enough for the three buttons that sit under a list; the native sheet is 600. */
+  --modal-width: 520px;
 }
 
 .repository-dialog .modal-dialog-title {
@@ -165,4 +166,169 @@
 
 .repository-spacer {
   flex: 1 1 auto;
+}
+
+/* The buttons under a list: the selection's name, then its commands. */
+.repository-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.repository-selection {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  font-weight: var(--font-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repository-new-branch > summary {
+  cursor: default;
+  font-size: var(--font-size-callout);
+}
+
+.repository-new-branch-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+}
+
+/* Text fields of the Git dialogs: the native rounded-border field, 22 px, like the search field. */
+.repository-text-field {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--size-control-height);
+  padding: 0 var(--space-2-5);
+  font: inherit;
+  color: inherit;
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+}
+
+.repository-text-field:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+/* The core's message as it is: Git's own text and lock guidance can run long, so it scrolls. */
+.repository-failure {
+  max-height: 96px;
+  overflow: auto;
+}
+
+.repository-operation {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.repository-operation-text {
+  min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repository-progress {
+  flex: 0 0 auto;
+  width: 72px;
+  height: 6px;
+}
+
+/* New and open worktree sheet. */
+.worktree-checkout-dialog {
+  --modal-width: 560px;
+}
+
+.repository-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.repository-field-label {
+  flex: 0 0 auto;
+}
+
+.repository-existing {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.repository-existing-path {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.repository-specs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.repository-specs-title {
+  font-weight: var(--font-weight-semibold);
+}
+
+.repository-spec-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 200px;
+  margin: 0;
+  padding: var(--space-2);
+  overflow: auto;
+  list-style: none;
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+}
+
+.repository-spec-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Delete worktree confirmation. */
+.worktree-deletion-dialog {
+  --modal-width: 420px;
+}
+
+.repository-deletion-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.repository-deletion-text p {
+  margin: 0;
+}
+
+.repository-deletion-lead {
+  font-weight: var(--font-weight-semibold);
+}
+
+.repository-deletion-path {
+  overflow-wrap: anywhere;
+  user-select: text;
 }
