@@ -1,7 +1,7 @@
 /*
  * Settings panel, after the native Settings window (desktop/design/swift-reference/app-shell.md
  * §7: left navigation 175 wide, content padding 24) and the design tokens. The panel is 720 x 560
- * and never taller than the window minus 48 (the window minimum is 720 x 480), so the page content
+ * and never taller than the window minus 48 (the window minimum is 900 x 600, so it is 552 high there), so the page content
  * scrolls inside the panel and nothing clips.
  */
 

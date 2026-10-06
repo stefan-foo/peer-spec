@@ -122,9 +122,14 @@ function availableWidth(left: number, viewportWidth: number): number {
   return Math.max(0, viewportWidth - left - edgeMargin);
 }
 
+/** The widest the card can be beside its block: the frame's right edge less the margin. */
+export function maximumCardWidth(placement: BlockPlacement): number {
+  return availableWidth(placement.block?.left ?? 0, placement.viewport.width);
+}
+
 /** The width after the person drags or nudges the card's edge by `delta` pixels. */
 export function resizedCardWidth(placement: BlockPlacement, currentWidth: number, delta: number): number {
-  const available = availableWidth(placement.block?.left ?? 0, placement.viewport.width);
+  const available = maximumCardWidth(placement);
   return Math.min(available, Math.max(Math.min(minimumCardWidth, available), currentWidth + delta));
 }
 

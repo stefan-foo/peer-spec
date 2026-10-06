@@ -70,7 +70,7 @@ export function DeleteDiscussionDialog({
       <div className="dialog-form">
         {preview !== null && (
           <p className="dialog-note">
-            {`This ${scope} discussion's ${plural(preview.message_count, "message")} and ${plural(preview.draft_count, "draft")} will be deleted. Source files stay unchanged. Retained history: ${plural(preview.retained_run_count, "agent run")}, ${plural(preview.retained_proposal_count, "suggestion")}, ${plural(preview.retained_source_operation_count, "source operation")}.`}
+            {`This ${scope} discussion’s ${plural(preview.message_count, "message")} and ${plural(preview.draft_count, "draft")} will be deleted. Source files stay unchanged. Retained history: ${plural(preview.retained_run_count, "agent run")}, ${plural(preview.retained_proposal_count, "suggestion")}, ${plural(preview.retained_source_operation_count, "source operation")}.`}
           </p>
         )}
         {failure !== null && <InlineNotice>{failure}</InlineNotice>}

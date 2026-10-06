@@ -58,19 +58,20 @@ export function ReaderPlaceholder({
           {selected.specification.available && <p className="empty-state">Select a document to read it</p>}
         </section>
       )}
-      <p className="host-status" role="status">
-        {describeHost(host)}
-      </p>
+      {host.kind !== "ready" && (
+        <p className="host-status" role="status">
+          {describeHost(host)}
+        </p>
+      )}
     </main>
   );
 }
 
-function describeHost(host: HostState): string {
+/** What is wrong with the host; a working host needs no line (About lists the versions). */
+function describeHost(host: Exclude<HostState, { kind: "ready" }>): string {
   switch (host.kind) {
     case "loading":
       return "Connecting to the workbench…";
-    case "ready":
-      return `${host.info.interface} ${host.info.version}`;
     case "failed":
       return host.failure.message;
     case "ipc_failed":

@@ -7,6 +7,10 @@
   min-height: 0;
 }
 
+.ps-split[data-dragging] {
+  user-select: none;
+}
+
 .ps-split[data-orientation="vertical"] {
   flex-direction: column;
 }

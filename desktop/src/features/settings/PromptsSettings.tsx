@@ -123,6 +123,7 @@ export function PromptsSettings(): ReactElement {
       setProjection: (projection: Projection) => {
         latestInstructions.current = projection;
         editRefiner(projection);
+        return true;
       },
     }),
     [editRefiner],

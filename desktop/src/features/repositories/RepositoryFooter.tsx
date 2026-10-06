@@ -1,6 +1,6 @@
 import type { ProjectRow } from "../../generated/bindings";
 import { Icon } from "../../components";
-import { type RepositoryEntry, checkoutName, footerTitle, isLinkedWorktree } from "./repositoryModel";
+import { type RepositoryEntry, footerTitle, isLinkedWorktree, worktreeLabel } from "./repositoryModel";
 import { WorktreeIcon } from "./WorktreeIcon";
 
 interface RepositoryFooterProps {
@@ -46,16 +46,15 @@ export function WorktreeBadge({ entry }: { entry: RepositoryEntry }) {
   if (snapshot === null || snapshot === undefined) {
     return null;
   }
-  const linked = isLinkedWorktree(snapshot);
-  const location = linked ? "Linked worktree" : "Main worktree";
+  const label = worktreeLabel(snapshot);
   return (
     <span
       className="tree-badge"
       role="img"
-      title={`${location} · ${checkoutName(snapshot)}\n${snapshot.root}`}
-      aria-label={`${location}, ${checkoutName(snapshot)}, ${snapshot.root}`}
+      title={`${label}\n${snapshot.root}`}
+      aria-label={`${label}, ${snapshot.root}`}
     >
-      <WorktreeIcon linked={linked} />
+      <WorktreeIcon linked={isLinkedWorktree(snapshot)} />
     </span>
   );
 }

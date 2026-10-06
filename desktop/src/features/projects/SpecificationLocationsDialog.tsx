@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { Button, Icon, IconButton, InfoButton, InlineNotice, ModalDialog } from "../../components";
+import { useAnchoredOverlay } from "../../components/anchoredOverlay";
 import type { ProjectRow } from "../../generated/bindings";
 import { describeFailure, failureCode } from "../../ipc/host";
 import {
@@ -46,6 +47,19 @@ function LocationField({
   const listId = useId();
   const [choices, setChoices] = useState<readonly string[]>([]);
   const [highlighted, setHighlighted] = useState(0);
+  const open = choices.length > 0;
+  const optionId = (index: number) => `${listId}-option-${String(index)}`;
+
+  // The choices are a fixed popup under the field, as wide as the field, so the scrolling list of
+  // locations cannot clip them.
+  const field = useRef<HTMLSpanElement>(null);
+  const popup = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    if (open && popup.current !== null && field.current !== null) {
+      popup.current.style.width = `${String(field.current.offsetWidth)}px`;
+    }
+  }, [open]);
+  useAnchoredOverlay(open, popup, field, "start", 2);
 
   const choose = (choice: string) => {
     setChoices([]);
@@ -88,9 +102,10 @@ function LocationField({
   };
 
   return (
-    <span className="location-field">
+    <span ref={field} className="location-field">
       <input
         type="text"
+        autoComplete="off"
         value={value}
         aria-label={label}
         placeholder="Relative location"
@@ -98,8 +113,9 @@ function LocationField({
         disabled={disabled}
         autoFocus={autoFocus}
         role="combobox"
-        aria-expanded={choices.length > 0}
+        aria-expanded={open}
         aria-controls={listId}
+        aria-activedescendant={open ? optionId(highlighted) : undefined}
         aria-autocomplete="list"
         onChange={(event) => {
           request.current += 1;
@@ -111,7 +127,6 @@ function LocationField({
           setChoices([]);
         }}
         onKeyDown={(event) => {
-          const open = choices.length > 0;
           // Tab completes only with the caret at the end of the text, anywhere else it moves focus
           // on, as in the native field. An empty field also moves on (the native one lists the
           // project's folders there), so Tab never traps the keyboard in a field with no match.
@@ -151,11 +166,16 @@ function LocationField({
           }
         }}
       />
-      {choices.length > 0 && (
-        <ul id={listId} role="listbox" className="location-choices" aria-label="Matching folders">
+      {/* Mounted always, so the count is announced when the choices open. */}
+      <span className="ps-visually-hidden" role="status">
+        {open ? `${String(choices.length)} matching folders` : ""}
+      </span>
+      {open && (
+        <ul ref={popup} id={listId} role="listbox" className="location-choices" aria-label="Matching folders">
           {choices.map((choice, index) => (
             <li
               key={choice}
+              id={optionId(index)}
               role="option"
               aria-selected={index === highlighted}
               data-highlighted={index === highlighted}
@@ -295,11 +315,9 @@ export function SpecificationLocationsDialog({
         </div>
         {failure !== null && <InlineNotice>{failure}</InlineNotice>}
         <div className="dialog-actions">
-          {saving && (
-            <span className="dialog-status" role="status">
-              Scanning locations…
-            </span>
-          )}
+          <span className="dialog-status" role="status">
+            {saving ? "Scanning locations…" : ""}
+          </span>
           <Button onClick={cancel}>Cancel</Button>
           <Button variant="prominent" submit disabled={saving || !valid}>
             Save
