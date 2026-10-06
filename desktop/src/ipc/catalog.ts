@@ -16,10 +16,11 @@ export function catalogView(
 }
 
 /**
- * The title of a registered specification (the complete catalog, whether or not its source is
- * available), or `null` when the catalog does not hold it, for example once its project is closed.
+ * The titles of every registered specification (the complete catalog, whether or not its source is
+ * available), by specification id, from one catalog read. A closed project's specifications are
+ * absent.
  */
-export async function specificationTitle(specificationId: string): Promise<string | null> {
+export async function specificationTitles(): Promise<ReadonlyMap<string, string>> {
   const catalog = await catalogView(
     { projects: "LastUpdate", specifications: "LastUpdate", manual_project_order: [] },
     "",
@@ -30,7 +31,7 @@ export async function specificationTitle(specificationId: string): Promise<strin
     ...catalog.standalone_specs,
     ...catalog.archived,
   ];
-  return rows.find((row) => row.id === specificationId)?.title ?? null;
+  return new Map(rows.map((row) => [row.id, row.title]));
 }
 
 /** `moved_manual_order`: the complete manual order after dragging a project to an insertion gap. */

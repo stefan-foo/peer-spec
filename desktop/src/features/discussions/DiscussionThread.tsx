@@ -205,14 +205,15 @@ export function DiscussionThread({
   });
 
   // The messages keep their identity across a reading that found no change, so the transcript is
-  // rendered again only when a message did.
+  // rendered again only when a message did, or when a new day changes what "today" means.
   const messages = transcript?.messages;
+  const today = useLocalDay();
   const content = useMemo(
     () =>
       selectedId === null || messages === undefined || messages.length === 0
         ? null
-        : { document: transcriptKey(selectedId), markup: transcriptMarkup(messages) },
-    [selectedId, messages],
+        : { document: transcriptKey(selectedId), markup: transcriptMarkup(messages, today) },
+    [selectedId, messages, today],
   );
 
   // A link in a message to another document of the specification.
@@ -737,4 +738,27 @@ function InlineThreadHeader({
       />
     </header>
   );
+}
+
+/** The start of the current local day, renewed at each local midnight by one timer. */
+function useLocalDay(): Date {
+  const [today, setToday] = useState(startOfToday);
+  useEffect(() => {
+    const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+    const timer = window.setTimeout(
+      () => {
+        setToday(startOfToday());
+      },
+      Math.max(0, tomorrow.getTime() - Date.now()),
+    );
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [today]);
+  return today;
+}
+
+function startOfToday(): Date {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
 }
