@@ -1,13 +1,15 @@
 /**
- * Where the open discussion's source block is in the content frame, and where a card hanging under
- * that block goes (`conversations-review.md` section 4). The renderer reports the block's rectangle
- * once per animation frame while the block's discussion is focused (`focusedDiscussionPlacement`,
- * `inlineGeometry`); the card is host-side and follows it. This file holds the arithmetic and the
- * hand-off, not the card.
+ * Where the open discussion's source block is in the content frame's document, and where a card
+ * hanging under that block goes (`conversations-review.md` section 4). The renderer reports the
+ * block's rectangle while the block's discussion is focused (`focusedDiscussionPlacement`,
+ * `inlineGeometry`) when the frame's layout changes; scrolling changes nothing here, because the
+ * card lies in the content surface's scroll container beside the frame, which is sized to its
+ * document (`hostScrolling.ts`), so document coordinates are the card's own. This file holds the
+ * arithmetic and the hand-off, not the card.
  */
 import { createContext, useContext } from "react";
 
-/** A rectangle in CSS pixels of the content frame's viewport; it may lie partly or wholly outside it. */
+/** A rectangle in CSS pixels of the frame's document, which are those of the surface's scroll content. */
 export interface BlockRect {
   left: number;
   top: number;
@@ -25,7 +27,8 @@ export interface BlockPlacement {
   sequence: number;
   /** The block, or `null` when the renderer cannot place the discussion on the shown document. */
   block: BlockRect | null;
-  viewport: { width: number; height: number };
+  /** The frame's size, which is the document's: the card is as wide as the frame's right edge allows. */
+  frame: { width: number; height: number };
 }
 
 /** The gap between a block's bottom edge and its card. */
@@ -60,71 +63,63 @@ export function parseBlockPlacement(payload: unknown): BlockPlacement | null {
   ) {
     return null;
   }
+  // The frame never scrolls vertically (its host does), so the document coordinates are the
+  // placement; `scrollX` and `scrollY` describe the frame's own scrolling for the native app.
   const geometry = field(payload, "inlineGeometry");
   const documentX = finite(field(geometry, "documentX"));
   const documentY = finite(field(geometry, "documentY"));
-  const scrollX = finite(field(geometry, "scrollX"));
-  const scrollY = finite(field(geometry, "scrollY"));
   const width = finite(field(geometry, "documentWidth"));
   const height = finite(field(geometry, "documentHeight"));
-  const viewportWidth = finite(field(geometry, "viewportWidth"));
-  const viewportHeight = finite(field(geometry, "viewportHeight"));
+  const frameWidth = finite(field(geometry, "viewportWidth"));
+  const frameHeight = finite(field(geometry, "viewportHeight"));
   if (
     documentX === null ||
     documentY === null ||
-    scrollX === null ||
-    scrollY === null ||
     width === null ||
     height === null ||
-    viewportWidth === null ||
-    viewportHeight === null
+    frameWidth === null ||
+    frameHeight === null
   ) {
-    return { markerId, markerIds, sequence, block: null, viewport: { width: 0, height: 0 } };
+    return { markerId, markerIds, sequence, block: null, frame: { width: 0, height: 0 } };
   }
   return {
     markerId,
     markerIds,
     sequence,
-    block: { left: documentX - scrollX, top: documentY - scrollY, width, height },
-    viewport: { width: viewportWidth, height: viewportHeight },
+    block: { left: documentX, top: documentY, width, height },
+    frame: { width: frameWidth, height: frameHeight },
   };
 }
 
-/** Where a card goes and whether any of it is inside the frame. */
+/** Where a card goes in the surface's scroll content, and whether it has a block to hang under. */
 export interface CardFrame {
   left: number;
   top: number;
   width: number;
-  visible: boolean;
+  placed: boolean;
 }
 
 /**
  * The card under `placement`'s block: its left edge at the block's, `cardGap` below the block's
  * bottom edge, as wide as `preferredWidth` (or the default) allows before the frame's right edge.
- * It is clipped by the frame, not clamped into it: scrolling carries it away with its block, and it
- * is not visible once none of it is inside the frame (`cardHeight` tells how far it reaches).
+ * The scroll container clips it, so scrolling carries it away with its block.
  */
-export function cardFrame(
-  placement: BlockPlacement,
-  preferredWidth: number | null,
-  cardHeight: number,
-): CardFrame {
-  const { block, viewport } = placement;
-  if (block === null) return { left: 0, top: 0, width: preferredWidth ?? defaultCardWidth, visible: false };
+export function cardFrame(placement: BlockPlacement, preferredWidth: number | null): CardFrame {
+  const { block, frame } = placement;
+  if (block === null) return { left: 0, top: 0, width: preferredWidth ?? defaultCardWidth, placed: false };
   const left = block.left;
   const top = block.top + block.height + cardGap;
-  const width = Math.min(availableWidth(left, viewport.width), preferredWidth ?? defaultCardWidth);
-  const visible = top < viewport.height && top + cardHeight > 0 && left < viewport.width && left + width > 0;
-  return { left, top, width, visible };
+  const width = Math.min(availableWidth(left, frame.width), preferredWidth ?? defaultCardWidth);
+  return { left, top, width, placed: true };
 }
 
-function availableWidth(left: number, viewportWidth: number): number {
-  return Math.max(0, viewportWidth - left - edgeMargin);
+function availableWidth(left: number, frameWidth: number): number {
+  return Math.max(0, frameWidth - left - edgeMargin);
 }
 
 /** The widest the card can be beside its block: the frame's right edge less the margin. */
 export function maximumCardWidth(placement: BlockPlacement): number {
-  return availableWidth(placement.block?.left ?? 0, placement.viewport.width);
+  return availableWidth(placement.block?.left ?? 0, placement.frame.width);
 }
 
 /** The width after the person drags or nudges the card's edge by `delta` pixels. */
@@ -135,7 +130,7 @@ export function resizedCardWidth(placement: BlockPlacement, currentWidth: number
 
 /**
  * The latest placement of the focused discussion, handed from the content surface to a card
- * without rendering anything per frame: the card subscribes and moves its element itself. A report
+ * without rendering anything: the card subscribes and moves its element itself. A report
  * older than one already seen (checking a message is asynchronous, so reports can arrive out of
  * order) is dropped.
  */
@@ -178,7 +173,7 @@ export class PlacementFeed {
 /** What a card hanging under a focused block can ask of the content surface that shows the block. */
 export interface BlockCardHost {
   placement: PlacementFeed;
-  /** Scrolls the document, once as the card opens, so that a card of this height fits below its block. */
+  /** Scrolls the surface, once as the card opens, so that a card of this height under its block is in view. */
   reveal: (height: number) => void;
   /** Gives keyboard focus back to the block's marker in the document. */
   focusMarker: () => void;
