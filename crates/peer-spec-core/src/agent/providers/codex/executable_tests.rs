@@ -301,6 +301,18 @@ fn configuration_refusal_needs_a_failure_that_only_the_user_configuration_causes
     }));
 }
 
+/// A program that cannot start is inconclusive, so the caller keeps its own start error.
+#[test]
+fn configuration_refusal_is_inconclusive_when_the_program_cannot_start() {
+    let scratch = Scratch::new();
+    let missing = scratch.0.join("no-such-codex");
+    assert!(
+        configuration_refusal(&missing, &scratch.0, &stop())
+            .unwrap()
+            .is_none()
+    );
+}
+
 /// A Codex that cannot load the user's configuration exits before it answers; discovery, which
 /// every turn runs first, reports update guidance instead of the disconnect.
 #[test]

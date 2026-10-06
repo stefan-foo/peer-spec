@@ -29,6 +29,16 @@ function Page({ write }: { write: (text: string) => Promise<void> }): ReactEleme
       },
       "Edit",
     ),
+    h(
+      "button",
+      {
+        id: "edit-again",
+        onClick: () => {
+          draft.edit("changed again");
+        },
+      },
+      "Edit again",
+    ),
     h(DraftFooter, {
       dirty: draft.dirty,
       saving: draft.saving,
@@ -136,6 +146,26 @@ describe("a page with a text draft and the dirty guard", () => {
     await settle();
     expect(write).toHaveBeenCalledExactlyOnceWith("changed");
     expect(onClose).toHaveBeenCalledOnce();
+    view.unmount();
+  });
+
+  it("keeps an edit made while Save is writing as the new draft", async () => {
+    let finish: () => void = () => undefined;
+    const write = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { view, press, pressByText } = setup(write);
+    press("#edit");
+    pressByText("Save");
+    press("#edit-again");
+    finish();
+    await settle();
+    expect(write).toHaveBeenCalledExactlyOnceWith("changed");
+    expect(query(view.container, "#value").textContent).toBe("changed again");
+    expect(query(view.container, "#dirty-pages").textContent).toBe("prompts");
     view.unmount();
   });
 

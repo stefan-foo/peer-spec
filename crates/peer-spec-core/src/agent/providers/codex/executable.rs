@@ -117,6 +117,8 @@ enum Outcome {
     Failed,
     /// The run did not finish within [`FEATURES_TIMEOUT`].
     TimedOut,
+    /// The program could not be started.
+    NotStarted,
 }
 
 /// Runs `executable features list` in `cwd`, with `CODEX_HOME` overridden when given. Output is
@@ -138,7 +140,10 @@ fn features_list(
     if let Some(home) = codex_home {
         command.env("CODEX_HOME", home);
     }
-    let mut tree = platform::ProcessTree::spawn(&mut command)?;
+    // A program that cannot start here is inconclusive: the caller's own start error says more.
+    let Ok(mut tree) = platform::ProcessTree::spawn(&mut command) else {
+        return Ok(Outcome::NotStarted);
+    };
     let deadline = Instant::now() + FEATURES_TIMEOUT;
     let outcome = loop {
         match tree.child_mut().try_wait() {
