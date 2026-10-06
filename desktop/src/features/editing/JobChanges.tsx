@@ -1,46 +1,33 @@
 import { type ReactElement, useEffect, useState } from "react";
 
-import { Icon, InlineNotice, LoadingStatus } from "../../components";
-import type {
-  EditingJobState,
-  ProposalDetail,
-  ProposalDiffRow,
-  ProposalDiffRowKind,
-  ProposalFile,
-} from "../../generated/bindings";
+import { Button, Icon, InlineNotice, LoadingStatus } from "../../components";
+import type { EditingJobState, ProposalDetail, ProposalFile } from "../../generated/bindings";
 import { previewProposal } from "../../ipc/editingActivity";
 import { describeFailure } from "../../ipc/host";
-
-/** The words for a proposal's review state. */
-const statusLabels = {
-  Pending: "Pending",
-  Accepted: "Accepted",
-  Rejected: "Rejected",
-  Conflicted: "Conflicted",
-} as const;
-
-/** The marker and the spoken word of a changed line, so a change is never told by color alone. */
-const rowMarkers: Readonly<Record<ProposalDiffRowKind, { marker: string; spoken: string }>> = {
-  Context: { marker: " ", spoken: "" },
-  Removed: { marker: "−", spoken: "Removed: " },
-  Added: { marker: "+", spoken: "Added: " },
-};
+import { FullReviewDialog } from "../review/FullReviewDialog";
+import { ProposalDiffBlock } from "../review/ProposalDiff";
+import { statusLabels } from "../review/reviewModel";
+import { useDiscussionReview } from "../review/useDiscussionReview";
 
 /**
  * The changes a request retained, read for the selected request only (`agent.md` §2.5): the
  * proposal's review state, the core's note about the source, and for each file its changed
  * passages as numbered lines (removed and added lines marked), or the whole before and after
  * where the core could not compute a comparison. Reading previews the files against the current
- * source and decides nothing; acceptance belongs to the review surface. Read again when the
- * request's state changes.
+ * source and decides nothing; Full review opens the suggestion's review, where it is accepted or
+ * rejected. Read again when the request's state changes.
  */
 export function JobChanges({
   proposalId,
+  conversationId,
   state,
 }: {
   proposalId: string;
+  /** The discussion the request came from, whose review holds the suggestion. */
+  conversationId: string;
   state: EditingJobState;
 }): ReactElement {
+  const [reviewing, setReviewing] = useState(false);
   const key = `${proposalId}/${state}`;
   const [read, setRead] = useState<{
     key: string;
@@ -80,8 +67,42 @@ export function JobChanges({
           {shown.detail.files.length === 0 && <p className="activity-caption">No retained file changes</p>}
         </>
       )}
+      <div>
+        <Button
+          size="small"
+          onClick={() => {
+            setReviewing(true);
+          }}
+        >
+          Full review
+        </Button>
+      </div>
+      {reviewing && (
+        <JobFullReview
+          proposalId={proposalId}
+          conversationId={conversationId}
+          onClose={() => {
+            setReviewing(false);
+          }}
+        />
+      )}
     </section>
   );
+}
+
+/** The full review of the request's suggestion, following its discussion's review while open. */
+function JobFullReview({
+  proposalId,
+  conversationId,
+  onClose,
+}: {
+  proposalId: string;
+  conversationId: string;
+  onClose: () => void;
+}): ReactElement | null {
+  const state = useDiscussionReview(conversationId);
+  if (state.review === null) return null;
+  return <FullReviewDialog proposalId={proposalId} view={state} review={state.review} onClose={onClose} />;
 }
 
 function ChangedFile({ file }: { file: ProposalFile }): ReactElement {
@@ -92,17 +113,11 @@ function ChangedFile({ file }: { file: ProposalFile }): ReactElement {
         <span>{file.relative_path}</span>
       </p>
       {file.blocks.map((block) => (
-        <div
+        <ProposalDiffBlock
           key={block.id}
-          className="activity-diff"
-          role="group"
-          tabIndex={0}
-          aria-label={`Changed lines of ${file.relative_path}`}
-        >
-          {block.rows.map((row, index) => (
-            <DiffRow key={index} row={row} />
-          ))}
-        </div>
+          rows={block.rows}
+          label={`Changed lines of ${file.relative_path}`}
+        />
       ))}
       {file.blocks.length === 0 && file.before_source !== file.after_source && (
         <>
@@ -116,27 +131,6 @@ function ChangedFile({ file }: { file: ProposalFile }): ReactElement {
           </details>
         </>
       )}
-    </div>
-  );
-}
-
-function DiffRow({ row }: { row: ProposalDiffRow }): ReactElement {
-  const { marker, spoken } = rowMarkers[row.kind];
-  return (
-    <div className="activity-diff-row" data-kind={row.kind}>
-      <span className="activity-diff-number" aria-hidden="true">
-        {row.before_line_number ?? ""}
-      </span>
-      <span className="activity-diff-number" aria-hidden="true">
-        {row.after_line_number ?? ""}
-      </span>
-      <span className="activity-diff-marker" aria-hidden="true">
-        {marker}
-      </span>
-      <span className="activity-diff-source">
-        {spoken !== "" && <span className="ps-visually-hidden">{spoken}</span>}
-        {row.source}
-      </span>
     </div>
   );
 }

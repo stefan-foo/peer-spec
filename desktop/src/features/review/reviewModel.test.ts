@@ -1,0 +1,163 @@
+import { describe, expect, it } from "vitest";
+
+import { EntityCache } from "../../app/entityCache";
+import type { ProposalDetail, ProposalPresentation, ProposalStatus } from "../../generated/bindings";
+import { CommandError } from "../../ipc/host";
+import { decisionRefusal, decisionRequest } from "./reviewModel";
+import { DiscussionReview, type ReviewApi } from "./reviewStore";
+
+function detail(status: ProposalStatus = "Pending", acceptedBlocks = 0): ProposalDetail {
+  return {
+    summary: {
+      ordinal: 1,
+      proposal_id: "proposal-1",
+      predecessor_id: null,
+      conversation_id: "conversation-1",
+      specification_id: "specification-1",
+      run_id: "run-1",
+      rationale: "Clarify the scope.",
+      group_digest: "group-digest",
+      base_revision: "base-revision",
+      affected_paths: ["requirements.md"],
+      status,
+      operation_status: null,
+      diagnostic: null,
+      after_message_id: "message-1",
+    },
+    files: [],
+    current_files: [],
+    acceptance_digest: status === "Pending" ? "acceptance-digest" : null,
+    changed_paths: [],
+    acceptance_diagnostic: null,
+    accepted_block_count: acceptedBlocks,
+  };
+}
+
+function presentation(evidence: ProposalDetail = detail()): ProposalPresentation {
+  const decided = evidence.summary.status === "Accepted" || evidence.summary.status === "Rejected";
+  const available = decided ? { Blocked: { reason: "AlreadyDecided" as const } } : ("Available" as const);
+  return {
+    detail: evidence,
+    decisions: {
+      accept_all:
+        evidence.acceptance_digest === null && !decided
+          ? { Blocked: { reason: "NoCurrentPreview" } }
+          : available,
+      accept_block: available,
+      reject: available,
+      refresh: available,
+    },
+    transcript: {
+      after_message_id: "message-1",
+      has_following_person_message: false,
+      starts_collapsed: decided,
+      offers_inline_decisions: !decided,
+    },
+    files: [],
+  };
+}
+
+function failure(code: string, message: string): CommandError {
+  return new CommandError({ kind: "workbench", failure: { code, message, store_refusal: null } });
+}
+
+describe("decision requests", () => {
+  it("bind the exact displayed evidence", () => {
+    const shown = {
+      proposal_id: "proposal-1",
+      group_digest: "group-digest",
+      expected_base_revision: "base-revision",
+    };
+    expect(decisionRequest(presentation(), { kind: "acceptAll" })).toEqual({
+      kind: "acceptAll",
+      shown,
+      acceptanceDigest: "acceptance-digest",
+    });
+    expect(
+      decisionRequest(presentation(), {
+        kind: "acceptBlock",
+        relativePath: "requirements.md",
+        blockId: "b1",
+      }),
+    ).toEqual({
+      kind: "acceptBlock",
+      shown,
+      acceptanceDigest: "acceptance-digest",
+      relativePath: "requirements.md",
+      blockId: "b1",
+    });
+    expect(decisionRequest(presentation(), { kind: "reject" })).toEqual({ kind: "reject", shown });
+  });
+
+  it("are not built for a decision the core blocked", () => {
+    const decided = presentation(detail("Accepted"));
+    expect(decisionRequest(decided, { kind: "reject" })).toBeNull();
+    expect(decisionRequest(decided, { kind: "acceptAll" })).toBeNull();
+    // No current preview: accepting is blocked, rejecting is not.
+    const stale = presentation({ ...detail("Conflicted"), acceptance_digest: null });
+    expect(decisionRequest(stale, { kind: "acceptAll" })).toBeNull();
+    expect(decisionRequest(stale, { kind: "reject" })).not.toBeNull();
+  });
+});
+
+describe("decision refusals", () => {
+  it("show accepting as unavailable with the core's reason when the platform cannot write (SCN-217)", () => {
+    const reason = "Unavailable: The volume does not provide a persistent file identity.";
+    expect(decisionRefusal({ kind: "acceptAll" }, "unavailable", reason, detail(), detail())).toEqual({
+      failure: null,
+      acceptUnavailable: reason,
+    });
+  });
+
+  it("show nothing when the retained evidence confirms the decision", () => {
+    expect(decisionRefusal({ kind: "reject" }, "storage", "lost", detail(), detail("Rejected"))).toEqual({
+      failure: null,
+      acceptUnavailable: null,
+    });
+    const block = { kind: "acceptBlock", relativePath: "requirements.md", blockId: "b1" } as const;
+    expect(decisionRefusal(block, "storage", "lost", detail(), detail("Pending", 1)).failure).toBeNull();
+  });
+
+  it("report any other refusal as not confirmed", () => {
+    expect(
+      decisionRefusal({ kind: "acceptAll" }, "conflict", "Source changed: refresh", detail(), detail()),
+    ).toEqual({
+      failure: "Decision not confirmed: Source changed: refresh",
+      acceptUnavailable: null,
+    });
+    expect(
+      decisionRefusal({ kind: "reject" }, "unavailable", "Unavailable: closed", detail(), detail()).failure,
+    ).toBe("Decision not confirmed: Unavailable: closed");
+  });
+});
+
+describe("a discussion's review", () => {
+  it("keeps accepting unavailable after the core refused it, until the suggestion is refreshed", async () => {
+    const sent: string[] = [];
+    const api: ReviewApi = {
+      list: () => Promise.resolve([]),
+      latest: () => Promise.resolve(null),
+      presentation: () => Promise.resolve(presentation()),
+      decide: (request) => {
+        sent.push(request.kind);
+        return Promise.reject(failure("unavailable", "Unavailable: exFAT has no persistent file identity."));
+      },
+    };
+    const review = new DiscussionReview("conversation-1", new EntityCache(), api);
+    const shown = presentation();
+
+    await review.decide(shown, { kind: "acceptAll" });
+    expect(review.getSnapshot().acceptUnavailable.get("proposal-1")).toBe(
+      "Unavailable: exFAT has no persistent file identity.",
+    );
+    expect(review.getSnapshot().failure).toBeNull();
+
+    // Accepting is not sent again; rejecting still is.
+    await review.decide(shown, { kind: "acceptBlock", relativePath: "requirements.md", blockId: "b1" });
+    await review.decide(shown, { kind: "reject" });
+    expect(sent).toEqual(["acceptAll", "reject"]);
+
+    await review.refreshPresentation("proposal-1");
+    expect(review.getSnapshot().acceptUnavailable.has("proposal-1")).toBe(false);
+  });
+});
