@@ -171,13 +171,21 @@
 /* The buttons under a list: the selection's name, then its commands. */
 .repository-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
 }
 
+/* In a narrow window the commands wrap under each other instead of overflowing the sheet. */
+.repository-dialog .dialog-actions,
+.worktree-checkout-dialog .dialog-actions {
+  flex-wrap: wrap;
+}
+
 .repository-selection {
-  flex: 1 1 auto;
-  min-width: 0;
+  /* Takes the room the buttons leave and ellipsizes; wraps to its own line only below 6em. */
+  flex: 1 1 0;
+  min-width: 6em;
   padding-block: var(--clip-bleed);
   margin-block: calc(-1 * var(--clip-bleed));
   overflow: hidden;

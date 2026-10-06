@@ -153,19 +153,21 @@ export function progressForOperation(
   return latest;
 }
 
-/**
- * The status line of a running Git command: `label` until Git reports, then its phase with a
- * percentage when it knows the total (`Receiving objects 45%`) or a count when it does not.
- */
-export function progressText(label: string, progress: OperationProgress | null): string {
+/** The phase of a running Git command: `label` until Git reports, then Git's own phase name. */
+export function progressPhase(label: string, progress: OperationProgress | null): string {
+  return progress === null ? label : progress.phase;
+}
+
+/** How far the phase is: a percentage when Git knows the total (`45%`), else a count (`(812)`); `null` before Git reports. */
+export function progressFigure(progress: OperationProgress | null): string | null {
   if (progress === null) {
-    return label;
+    return null;
   }
   if (progress.total !== null && progress.total > 0) {
     const percent = Math.min(100, Math.floor((progress.completed / progress.total) * 100));
-    return `${progress.phase} ${String(percent)}%`;
+    return `${String(percent)}%`;
   }
-  return `${progress.phase} (${String(progress.completed)})`;
+  return `(${String(progress.completed)})`;
 }
 
 /** What the New worktree sheet has collected: the source branch, how it is checked out and the visible specifications. */
@@ -180,12 +182,17 @@ export interface CheckoutDraft {
   selectedPaths: ReadonlySet<string>;
 }
 
+/** The new branch name as the core receives it: trimmed, blank when none is asked for. */
+export function newBranchName(draft: CheckoutDraft): string {
+  return draft.newBranch.trim();
+}
+
 /** The worktree that already has the draft's branch checked out and will be opened instead of created, if any. */
 export function existingWorktreeFor(
   draft: CheckoutDraft,
   branch: RepositoryBranch | undefined,
 ): string | null {
-  if (!draft.useExisting || draft.newBranch !== "" || draft.detached) {
+  if (!draft.useExisting || newBranchName(draft) !== "" || draft.detached) {
     return null;
   }
   return branch?.worktree_path ?? null;
@@ -200,7 +207,7 @@ export function branchCheckedOutElsewhere(
     branch !== undefined &&
     branch.worktree_path !== null &&
     existingWorktreeFor(draft, branch) === null &&
-    draft.newBranch === "" &&
+    newBranchName(draft) === "" &&
     !draft.detached
   );
 }

@@ -68,6 +68,8 @@ describe("the diagnostics export row", () => {
     expect(view.container.textContent).not.toContain("Show in folder");
 
     click(button(view.container, "Retry"));
+    // Retry leaves with the failure notice; focus is on the export button, not lost.
+    expect(document.activeElement).toBe(button(view.container, "Export diagnostics…"));
     await settle();
     expect(exportBundle).toHaveBeenCalledTimes(2);
     expect(view.container.textContent).toContain(bundle.path);
