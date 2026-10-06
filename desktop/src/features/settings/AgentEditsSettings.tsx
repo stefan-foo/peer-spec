@@ -11,12 +11,10 @@ import {
 import { describeFailure, hasHost } from "../../ipc/host";
 import { useAgentModels } from "../composer/AgentModels";
 import {
-  advertisedKey,
   conflictChoices,
   idleChoices,
   idleMinutes,
   idleValue,
-  modelKey,
   sameAsDiscussions,
   selectionForModel,
   type WorkerSelection,
@@ -25,6 +23,7 @@ import {
   workerReasoningChoices,
   workerSelectionOf,
 } from "./agentEdits";
+import { agentModelKey, modelKey } from "./agentChoice";
 import { type RowStatus, useSavedChoice } from "./savedChoice";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsRow } from "./SettingsRow";
@@ -125,7 +124,7 @@ export function AgentEditsSettings(): ReactElement {
   const selectedModel =
     savedModel === null
       ? null
-      : (available?.find((model) => advertisedKey(model) === modelKey(savedModel)) ?? null);
+      : (available?.find((model) => agentModelKey(model) === modelKey(savedModel)) ?? null);
 
   const chooseWorkerModel = (key: string): void => {
     if (savedModel !== null && key === modelKey(savedModel)) return;
@@ -134,7 +133,7 @@ export function AgentEditsSettings(): ReactElement {
       worker.choose(selectionForModel(null));
       return;
     }
-    const chosen = available?.find((model) => advertisedKey(model) === key);
+    const chosen = available?.find((model) => agentModelKey(model) === key);
     if (chosen !== undefined) worker.choose(selectionForModel(chosen));
   };
 

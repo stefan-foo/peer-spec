@@ -1,8 +1,7 @@
 import { type ReactElement, useEffect } from "react";
 
 import { Switch } from "../../components";
-import { agentConfiguration } from "../../ipc/composer";
-import { configureAgent } from "../../ipc/agentSettings";
+import { updateAgentConfiguration } from "../../ipc/agentSettings";
 import { useAgentModels } from "../composer/AgentModels";
 import { type IntegrationField, integrationValue, withIntegration } from "./agentChoice";
 import { useSavedChoice } from "./savedChoice";
@@ -36,10 +35,10 @@ export function IntegrationSwitchRow({
   const { configuration, configurationSaved, noteFailure } = models;
   const choice = useSavedChoice<boolean>(async (enabled) => {
     try {
-      const saved = await agentConfiguration();
-      if (saved === null) throw new Error(chooseDefaultModelFirst);
-      const next = withIntegration(saved, field, enabled);
-      await configureAgent(next);
+      const next = await updateAgentConfiguration((saved) => {
+        if (saved === null) throw new Error(chooseDefaultModelFirst);
+        return withIntegration(saved, field, enabled);
+      });
       configurationSaved(next);
     } catch (error: unknown) {
       noteFailure(error);

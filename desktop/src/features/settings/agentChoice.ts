@@ -15,7 +15,8 @@ export function modelKey(model: ModelRef): string {
   return `${model.provider}:${model.model_id}`;
 }
 
-function agentModelKey(model: AgentModel): string {
+/** The pop-up value of an advertised model; equal to {@link modelKey} of the reference that names it. */
+export function agentModelKey(model: AgentModel): string {
   return modelKey({ provider: model.provider, model_id: model.id });
 }
 
