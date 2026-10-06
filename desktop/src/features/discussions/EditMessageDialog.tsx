@@ -38,17 +38,27 @@ export function EditMessageDialog({
     );
   };
 
+  const canSave = !saving && body.trim() !== "";
+
   return (
     <ModalDialog title="Edit message" onCancel={onClose} busy={saving} className="edit-message-dialog">
       <div className="dialog-form">
         <textarea
           className="edit-message-text"
           aria-label="Message"
+          autoComplete="off"
           value={body}
           autoFocus
           disabled={saving}
           onChange={(event) => {
             setBody(event.target.value);
+          }}
+          onKeyDown={(event) => {
+            // Return adds a line here, so Ctrl or Cmd with Return saves (never while composing text).
+            if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              if (canSave) save();
+            }
           }}
         />
         {failure !== null && <InlineNotice>{failure}</InlineNotice>}
@@ -56,7 +66,7 @@ export function EditMessageDialog({
           <Button disabled={saving} onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="prominent" disabled={saving || body.trim() === ""} onClick={save}>
+          <Button variant="prominent" disabled={!canSave} onClick={save}>
             Save
           </Button>
         </div>

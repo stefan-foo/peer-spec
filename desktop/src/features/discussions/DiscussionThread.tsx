@@ -106,6 +106,8 @@ export function DiscussionThread({
   const { transcript } = state;
   const conversation = transcript?.snapshot.conversation ?? null;
   const standard = presentation !== "inline";
+  // The detached window's page has no heading above the discussion, so its title is the page's h1.
+  const Title = presentation === "page" ? "h1" : "h2";
   const anchor: DiscussionAnchor | undefined =
     selectedId === null ? undefined : anchors.anchors.get(selectedId);
   const attachment = anchor === undefined ? undefined : attachmentOf(anchor);
@@ -322,8 +324,10 @@ export function DiscussionThread({
   const saveTitle = () => {
     if (conversation === null || renaming === null) return;
     const title = renaming.trim();
+    // An empty title is not saved; the field stays open (Save is disabled meanwhile).
+    if (title === "") return;
     closeRename();
-    if (title === "" || title === conversation.title) return;
+    if (title === conversation.title) return;
     run(() => renameConversation(conversation.id, conversation.title, title));
   };
 
@@ -371,7 +375,12 @@ export function DiscussionThread({
                     }
                   }}
                 />
-                <Button size="small" variant="prominent" onClick={saveTitle}>
+                <Button
+                  size="small"
+                  variant="prominent"
+                  disabled={renaming.trim() === ""}
+                  onClick={saveTitle}
+                >
                   Save
                 </Button>
                 <Button
@@ -385,9 +394,9 @@ export function DiscussionThread({
               </form>
             ) : (
               <>
-                <h2 className="discussion-title" title={conversation?.title}>
+                <Title className="discussion-title" title={conversation?.title}>
                   {conversation === null ? "" : displayTitle(conversation.title)}
-                </h2>
+                </Title>
                 <IconButton
                   ref={renameButton}
                   variant="borderless"
@@ -634,10 +643,16 @@ export function SourceEvidence({
         </InlineNotice>
       )}
       <details className="discussion-source-details">
-        <summary>{`Source: ${original.relative_path}`}</summary>
-        <pre className="discussion-source-text">{original.selected_source}</pre>
+        <summary>
+          Source: <span translate="no">{original.relative_path}</span>
+        </summary>
+        {/* Scrollable, so it takes focus: a keyboard user can scroll a long passage. */}
+        <pre className="discussion-source-text" tabIndex={0} role="region" aria-label="Original passage">
+          {original.selected_source}
+        </pre>
         <p className="discussion-source-caption">
-          {`Original revision: ${original.original_revision.slice(0, shownRevisionCharacters)}`}
+          Original revision:{" "}
+          <span translate="no">{original.original_revision.slice(0, shownRevisionCharacters)}</span>
         </p>
         <div className="discussion-source-status">
           <Icon name={attachment.kind === "attached" ? "attached" : "unattached"} size={12} />
