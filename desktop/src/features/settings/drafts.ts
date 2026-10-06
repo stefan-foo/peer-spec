@@ -143,7 +143,8 @@ export function useDraftState<T>(
     }
     if (mounted.current) {
       setStored(draft.value);
-      setDraft(null);
+      // An edit made while the write was in flight stays as the new draft.
+      setDraft((current) => (current === draft ? null : current));
       setSaving(false);
     }
     return true;
