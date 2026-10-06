@@ -159,4 +159,10 @@ describe("notificationAge", () => {
     expect(notificationAge(0, 24 * 60 * minute)).toBe("Yesterday");
     expect(notificationAge(0, 3 * 24 * 60 * minute)).toMatch(/3 days ago/);
   });
+
+  it("counts calendar days once a day has passed", () => {
+    const sundayLate = new Date(2026, 9, 4, 23, 0).getTime();
+    const tuesdayMorning = new Date(2026, 9, 6, 8, 0).getTime();
+    expect(notificationAge(sundayLate, tuesdayMorning)).toMatch(/2 days ago/);
+  });
 });

@@ -1,5 +1,7 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
 
+import { surfaceEndClassName } from "../reader/ContentSurface";
+
 /**
  * How long the newest message stays in view, in a focused window, before the discussion counts as
  * read. Moving the selection through the list (selection follows focus) cancels it, so arrowing
@@ -7,11 +9,8 @@ import { type RefObject, useEffect, useRef, useState } from "react";
  */
 export const readDwellMilliseconds = 800;
 
-/**
- * The element at the end of a content surface's scroll content, which is in view only when the
- * transcript is scrolled to its end (`ContentSurface` keeps it after the frame).
- */
-const transcriptEndSelector = ".content-surface-trailing-space";
+/** The end of the transcript's content surface, in view only when it is scrolled to its end. */
+const transcriptEndSelector = `.${surfaceEndClassName}`;
 
 /** What decides whether the newest message of a discussion counts as seen. */
 export interface ReadAcknowledgementState {

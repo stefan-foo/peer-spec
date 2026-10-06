@@ -206,9 +206,16 @@ const minuteMilliseconds = 60_000;
 const hourMilliseconds = 60 * minuteMilliseconds;
 const dayMilliseconds = 24 * hourMilliseconds;
 
+/** Local midnight of an instant, in milliseconds since the Unix epoch. */
+function startOfLocalDay(instant: number): number {
+  const date = new Date(instant);
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
 /**
  * How long ago a result was recorded, in words ("Just now", "5 minutes ago", "3 hours ago",
- * "Yesterday", "2 days ago"), for the row; its full date and time is the tooltip.
+ * "Yesterday", "2 days ago"), for the row; its full date and time is the tooltip. From a day on,
+ * days are calendar days, as the message headers count them.
  */
 export function notificationAge(recordedAt: number, now: number): string {
   const elapsed = Math.max(0, now - recordedAt);
@@ -217,5 +224,7 @@ export function notificationAge(recordedAt: number, now: number): string {
   if (elapsed < minuteMilliseconds) return "Just now";
   if (elapsed < hourMilliseconds) return words.format(-Math.floor(elapsed / minuteMilliseconds), "minute");
   if (elapsed < dayMilliseconds) return words.format(-Math.floor(elapsed / hourMilliseconds), "hour");
-  return sentence(words.format(-Math.floor(elapsed / dayMilliseconds), "day"));
+  // Rounded: a day across a daylight saving change is 23 or 25 hours long.
+  const days = Math.round((startOfLocalDay(now) - startOfLocalDay(recordedAt)) / dayMilliseconds);
+  return sentence(words.format(-days, "day"));
 }
