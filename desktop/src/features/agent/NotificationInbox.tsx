@@ -17,7 +17,8 @@ import { useWorkbenchData } from "../../app/workbenchData";
 import { Button, Icon, IconButton } from "../../components";
 import { useAnchoredOverlay, useDismissOnOutsidePress } from "../../components/anchoredOverlay";
 import { agentAction, agentRun, agentRunProposal } from "../../ipc/agentRuns";
-import { specificationTitle } from "../../ipc/catalog";
+import { specificationTitles } from "../../ipc/catalog";
+import { describeFailure } from "../../ipc/host";
 import { conversationSnapshot } from "../../ipc/discussions";
 import { useComposerRegistry } from "../composer/ComposerSessions";
 import { useDiscussions } from "../discussions/DiscussionsContext";
@@ -30,7 +31,7 @@ import {
 
 import "./notifications.css";
 
-const hostApi = { agentRun, agentAction, agentRunProposal, conversationSnapshot, specificationTitle };
+const hostApi = { agentRun, agentAction, agentRunProposal, conversationSnapshot };
 
 const notificationsShortcut = commandShortcutLabel("show_notifications");
 
@@ -137,6 +138,32 @@ export function NotificationBell({ onOpen }: { onOpen: (notification: AgentNotif
   useAppCommand("show_notifications", toggle);
   useAnchoredOverlay(open, popover, button, "end", 6);
 
+  // The rows name their specifications from one catalog read each time the popover opens, so
+  // recording a result never depends on the catalog, and a failed read loses no result.
+  const [titles, setTitles] = useState<
+    { kind: "read"; titles: ReadonlyMap<string, string> } | { kind: "failed"; message: string } | null
+  >(null);
+  useEffect(() => {
+    if (!open) return;
+    let current = true;
+    specificationTitles().then(
+      (read) => {
+        if (current) setTitles({ kind: "read", titles: read });
+      },
+      (error: unknown) => {
+        if (current) {
+          setTitles({
+            kind: "failed",
+            message: `Specification names could not be read: ${describeFailure(error)}`,
+          });
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [open]);
+
   // The first row, or Clear all when empty, takes focus when the popover opens.
   useEffect(() => {
     if (open) popover.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
@@ -201,6 +228,7 @@ export function NotificationBell({ onOpen }: { onOpen: (notification: AgentNotif
             </Button>
           </div>
           {failure !== null && <p className="notification-failure">{failure}</p>}
+          {titles?.kind === "failed" && <p className="notification-failure">{titles.message}</p>}
           {count === 0 ? (
             <div className="notification-empty">
               <Icon name="notifications" size={28} />
@@ -223,7 +251,14 @@ export function NotificationBell({ onOpen }: { onOpen: (notification: AgentNotif
                     <span className="notification-text">
                       <span className="notification-detail">{notification.detail}</span>
                       <span className="notification-subject">{notification.title}</span>
-                      <NotificationMeta notification={notification} />
+                      <NotificationMeta
+                        notification={notification}
+                        specificationTitle={
+                          titles?.kind === "read"
+                            ? (titles.titles.get(notification.specificationId) ?? null)
+                            : null
+                        }
+                      />
                     </span>
                     <Icon name="disclosure" size={12} />
                   </button>
@@ -253,18 +288,25 @@ export function NotificationBell({ onOpen }: { onOpen: (notification: AgentNotif
 }
 
 /**
- * Which specification a result belongs to and how long ago it finished, with its full date and
- * time as the tooltip. The age is as of the moment the list was opened, as a row mounts with it.
+ * Which specification a result belongs to (`null` while the names are read, when they could not
+ * be, or once its project is closed) and how long ago it finished, with its full date and time as
+ * the tooltip. The age is as of the moment the list was opened, as a row mounts with it.
  */
-function NotificationMeta({ notification }: { notification: AgentNotification }) {
+function NotificationMeta({
+  notification,
+  specificationTitle,
+}: {
+  notification: AgentNotification;
+  specificationTitle: string | null;
+}) {
   const [now] = useState(Date.now);
   const recorded = new Date(notification.recordedAt);
   return (
     <span className="notification-meta">
-      {notification.specificationTitle !== null && (
+      {specificationTitle !== null && (
         <>
           <span className="notification-specification" translate="no">
-            {notification.specificationTitle}
+            {specificationTitle}
           </span>
           <span aria-hidden="true">·</span>
         </>

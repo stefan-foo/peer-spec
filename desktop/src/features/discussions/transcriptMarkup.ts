@@ -55,10 +55,10 @@ export function messageTimes(recordedAt: string, now: Date = new Date()): { shor
   };
 }
 
-function messageMarkup(message: Message): string {
+function messageMarkup(message: Message, now: Date): string {
   const author = authorName(message.author);
   const model = message.author === "LocalHuman" ? "" : ` (${message.author.Provider.model})`;
-  const times = messageTimes(message.recorded_at);
+  const times = messageTimes(message.recorded_at, now);
   return (
     `<article class="discussion-message"><header>` +
     `<span class="discussion-avatar" title="${escapeText(author + model)}">${escapeText(author.charAt(0))}</span>` +
@@ -68,7 +68,11 @@ function messageMarkup(message: Message): string {
   );
 }
 
-/** The transcript of `messages` in their given (submission) order. */
-export function transcriptMarkup(messages: ReadonlyArray<Message>): string {
-  return `<section class="discussion-transcript">${messages.map(messageMarkup).join("")}</section>`;
+/**
+ * The transcript of `messages` in their given (submission) order; `now` decides which messages are
+ * from today or yesterday (see {@link messageTimes}).
+ */
+export function transcriptMarkup(messages: ReadonlyArray<Message>, now: Date = new Date()): string {
+  const articles = messages.map((message) => messageMarkup(message, now)).join("");
+  return `<section class="discussion-transcript">${articles}</section>`;
 }

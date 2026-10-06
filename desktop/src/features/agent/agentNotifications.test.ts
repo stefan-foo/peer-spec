@@ -34,7 +34,6 @@ function fakeApi() {
       Promise.resolve({
         conversation: { scope: "Global", title: "Naming", id: "c1" },
       } as unknown as ConversationSnapshot),
-    specificationTitle: () => Promise.resolve("Checkout flow"),
   };
   return { api, statuses };
 }
@@ -65,7 +64,6 @@ describe("AgentNotificationStore", () => {
         id: "r1",
         conversationId: "c1",
         specificationId: "s1",
-        specificationTitle: "Checkout flow",
         scope: "Global",
         title: "Naming",
         detail: "Agent finished answering",
