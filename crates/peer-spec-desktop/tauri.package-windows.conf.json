@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/3.0.0-alpha.4",
+  "build": {
+    "beforeBuildCommand": ""
+  },
+  "bundle": {
+    "resources": {
+      "../../.build/release/x86_64-pc-windows-msvc/stage/peer-spec-probe.exe": "peer-spec-probe.exe",
+      "../../.build/release/x86_64-pc-windows-msvc/THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES/THIRD_PARTY_NOTICES.txt",
+      "../../.build/release/x86_64-pc-windows-msvc/RUST_NOTICES.txt": "THIRD_PARTY_NOTICES/RUST_NOTICES.txt",
+      "../../.build/release/x86_64-pc-windows-msvc/sbom.cdx.json": "THIRD_PARTY_NOTICES/sbom.cdx.json",
+      "../../.build/release/x86_64-pc-windows-msvc/cef/CREDITS.html": "THIRD_PARTY_NOTICES/cef/CREDITS.html"
+    }
+  }
+}

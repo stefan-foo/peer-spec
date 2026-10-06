@@ -53,6 +53,12 @@ export function AboutSettings({ host }: { host: HostState }) {
             : "The Chromium engine built into Peer Spec shows documents. Peer Spec turns off its background services (component updates, Safe Browsing, sync and usage reporting) and its extensions, so the engine makes no connections of its own while the application is idle. Spell checking may download a dictionary the first time it checks a language the system does not provide."}
         </li>
       </ul>
+      <hr className="settings-rule" />
+      <h3 className="settings-subheading">Licences</h3>
+      <p className="settings-body">
+        The third-party notices and the software bill of materials are installed with Peer Spec, in the
+        THIRD_PARTY_NOTICES folder of its installation folder.
+      </p>
     </SettingsPage>
   );
 }
