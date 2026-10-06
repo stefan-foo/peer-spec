@@ -278,26 +278,17 @@ export class SpecificationEditing {
 
   /** Removes a waiting request. */
   remove(job: EditingJob): Promise<boolean> {
-    return this.command(async () => {
-      await this.api.cancel(job.job_id, job.version);
-      return undefined;
-    });
+    return this.command(() => this.api.cancel(job.job_id, job.version).then(() => undefined));
   }
 
   /** Starts a waiting Sequential request now; the caller has confirmed the warning. */
   runNow(job: EditingJob): Promise<boolean> {
-    return this.command(async () => {
-      await this.api.runNow(job.job_id, job.version);
-      return undefined;
-    });
+    return this.command(() => this.api.runNow(job.job_id, job.version).then(() => undefined));
   }
 
   /** Stops the request's running turn; the outcome arrives as a run change. */
   stop(job: EditingJob): Promise<boolean> {
-    return this.command(async () => {
-      await this.api.stop(job.run.run_id);
-      return undefined;
-    });
+    return this.command(() => this.api.stop(job.run.run_id).then(() => undefined));
   }
 
   /** Supersedes a request with a revised one under `newId`; resolves true when the core took it. */
