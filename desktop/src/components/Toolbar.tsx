@@ -10,7 +10,7 @@ export interface ToolbarProps {
 }
 
 /**
- * The window toolbar: a 52 px bar with the title at the start and groups of controls. Compose it
+ * The window toolbar: a 40 px bar with the title at the start and groups of controls. Compose it
  * from {@link ToolbarGroup}, {@link ToolbarTitle} and {@link ToolbarSpacer}. Its controls are ordinary
  * tab stops, in reading order.
  */

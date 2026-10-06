@@ -24,7 +24,7 @@ const draftPrefix = "draft:";
 const entryId = (entry: Entry): string =>
   entry.kind === "draft" ? `${draftPrefix}${entry.draft.id}` : entry.summary.id;
 
-/** The longest first line of an unposted discussion's text shown in its row. */
+/** The longest first line of an unposted discussion’s text shown in its row. */
 const draftPreviewCharacters = 80;
 
 /**
@@ -114,7 +114,7 @@ export function DiscussionList() {
       )}
       {list.failure !== null && (
         <div className="discussion-list-notice">
-          <InlineNotice title="Couldn't load discussions">{list.failure}</InlineNotice>
+          <InlineNotice title="Couldn’t load discussions">{list.failure}</InlineNotice>
         </div>
       )}
       {anchors.failure !== null && scope === "Inline" && (

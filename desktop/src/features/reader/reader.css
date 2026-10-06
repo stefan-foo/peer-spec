@@ -22,6 +22,18 @@
   min-height: 0;
 }
 
+/* "Loading document…" over the area while the first reading of a document is pending. */
+.reader-views > .ps-loading-status {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  pointer-events: none;
+}
+
 .content-surface {
   display: flex;
   flex: 1 1 auto;

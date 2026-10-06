@@ -50,6 +50,7 @@ export function RenameDialog({ title, initialName, rename, onRenamed, onClose }:
           <span>Name</span>
           <input
             type="text"
+            autoComplete="off"
             value={name}
             disabled={renaming}
             autoFocus

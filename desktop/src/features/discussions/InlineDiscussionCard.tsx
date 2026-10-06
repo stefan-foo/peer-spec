@@ -12,7 +12,15 @@ import {
 import { Icon, IconButton } from "../../components";
 import type { Draft } from "../../generated/bindings";
 import { Composer } from "../composer/Composer";
-import { type BlockPlacement, cardFrame, resizedCardWidth, useBlockCardHost } from "../reader/blockPlacement";
+import {
+  type BlockPlacement,
+  cardFrame,
+  defaultCardWidth,
+  maximumCardWidth,
+  minimumCardWidth,
+  resizedCardWidth,
+  useBlockCardHost,
+} from "../reader/blockPlacement";
 import { type BlockTab, BlockDiscussionTabs } from "./BlockDiscussionTabs";
 import { useDiscussions } from "./DiscussionsContext";
 import { DiscussionThread, type InlineThreadChrome } from "./DiscussionThread";
@@ -61,7 +69,12 @@ export function InlineDiscussionCard({
   const subjectId = subject.kind === "conversation" ? subject.conversationId : subject.draft.id;
   const root = useRef<HTMLDivElement>(null);
   const preferredWidth = useRef(discussions.inlineCardWidth);
+  const resizeHandle = useRef<HTMLDivElement>(null);
   const [blockIds, setBlockIds] = useState<readonly string[]>([subjectId]);
+  // An element that is not visible cannot take focus, so a card that wants it waits for `place` to
+  // show it (the renderer's first block report).
+  const draftCard = subject.kind === "draft";
+  const focusWhenShown = useRef(!draftCard);
 
   const place = useCallback((placement: BlockPlacement | null) => {
     const element = root.current;
@@ -74,6 +87,12 @@ export function InlineDiscussionCard({
     element.style.width = `${String(frame.width)}px`;
     element.style.transform = `translate(${String(snapped(frame.left))}px, ${String(snapped(frame.top))}px)`;
     element.style.visibility = frame.visible ? "visible" : "hidden";
+    resizeHandle.current?.setAttribute("aria-valuenow", String(Math.round(frame.width)));
+    resizeHandle.current?.setAttribute("aria-valuemax", String(Math.round(maximumCardWidth(placement))));
+    if (frame.visible && focusWhenShown.current) {
+      focusWhenShown.current = false;
+      element.focus({ preventScroll: true });
+    }
   }, []);
 
   // Follows the block: every report moves the element directly, with no render in between.
@@ -101,10 +120,11 @@ export function InlineDiscussionCard({
 
   // The card takes focus when it opens, so Escape reaches it; a card with a new composer leaves the
   // focus to the composer's text.
-  const draftCard = subject.kind === "draft";
   useEffect(() => {
-    if (!draftCard) root.current?.focus({ preventScroll: true });
-  }, [draftCard]);
+    if (draftCard) return;
+    focusWhenShown.current = true;
+    place(host.placement.latest);
+  }, [draftCard, host, place]);
 
   const close = useCallback(() => {
     host.focusMarker();
@@ -214,10 +234,13 @@ export function InlineDiscussionCard({
         )}
       </div>
       <div
+        ref={resizeHandle}
         className="inline-card-resize"
         role="separator"
         aria-orientation="vertical"
         aria-label="Discussion width"
+        aria-valuemin={minimumCardWidth}
+        aria-valuenow={defaultCardWidth}
         tabIndex={0}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}

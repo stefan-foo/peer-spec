@@ -79,6 +79,13 @@ interface ContentSurfaceProps {
 /** Further than any view scrolls; the renderer clamps a saved position to the content. */
 const endOfContent = 1_000_000;
 
+/** A rejection handler that shows what failed on the surface, like the calls that await their result. */
+function failureOf(report: (diagnostic: FrameDiagnostic) => void, what: string): (error: unknown) => void {
+  return (error) => {
+    report({ kind: "failed", message: `${what}: ${String(error)}` });
+  };
+}
+
 function isFindResult(value: unknown): value is FindResult {
   const result = value as Partial<Record<keyof FindResult, unknown>> | null;
   return typeof result?.count === "number" && typeof result.current === "number";
@@ -317,8 +324,10 @@ export function ContentSurface({
   useEffect(() => {
     const channel = channelRef.current;
     if (!ready || channel === null || rendered === null) return;
-    channel.call("setFocusedDiscussion", { markerID: focused }).catch(() => undefined);
-  }, [ready, rendered, focused, markers]);
+    channel
+      .call("setFocusedDiscussion", { markerID: focused })
+      .catch(failureOf(report, "The focused discussion could not be marked"));
+  }, [ready, rendered, focused, markers, report]);
   // A card follows one block; another block starts from no placement. A refresh of the same
   // discussion, or a switch to another discussion on the same block, keeps the last one, so the card
   // does not blink while the frame reports the new focus.
@@ -373,8 +382,8 @@ export function ContentSurface({
     if (!ready || channel === null || rendered === null) return;
     channel
       .call("setDiscussionCreationEnabled", { enabled: creating, generationID: channel.generation })
-      .catch(() => undefined);
-  }, [ready, rendered, creating]);
+      .catch(failureOf(report, "The start control could not be updated"));
+  }, [ready, rendered, creating, report]);
 
   // The find bar's view of this surface.
   useEffect(() => {
@@ -387,14 +396,14 @@ export function ContentSurface({
         return result;
       },
       clear: () => {
-        channel.call("clearFind", {}).catch(() => undefined);
+        channel.call("clearFind", {}).catch(failureOf(report, "The find highlights could not be cleared"));
       },
     };
     onFindTarget(target);
     return () => {
       onFindTarget(null);
     };
-  }, [ready, onFindTarget]);
+  }, [ready, onFindTarget, report]);
 
   // What the card under the focused block may ask of the frame.
   const cardHost = useMemo<BlockCardHost>(
@@ -412,7 +421,7 @@ export function ContentSurface({
             // The card's pixels are the frame's, so the renderer's scale is 1.
             viewportHeight: shown.viewport.height,
           })
-          .catch(() => undefined);
+          .catch(failureOf(report, "The discussion card could not be brought into view"));
       },
       focusMarker: () => {
         const channel = channelRef.current;
@@ -420,7 +429,7 @@ export function ContentSurface({
         frameRef.current?.focus();
         channel
           .call("focusDiscussionMarker", { markerID: focused, generationID: channel.generation })
-          .catch(() => undefined);
+          .catch(failureOf(report, "The discussion marker could not be focused"));
       },
       startOnFocusedBlock: () => {
         const channel = channelRef.current;

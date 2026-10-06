@@ -45,12 +45,13 @@ function offlineSession(): ComposerSession {
   );
 }
 
-function mountInput(send: () => void) {
+function mountInput(send: () => void, readOnly = false) {
   return mount(
     h(SkillInput, {
       session: offlineSession(),
       projection: { text: "hello", mentions: [] },
       disabled: false,
+      readOnly,
       label: "Comment",
       placeholder: "Add a comment",
       specificationId: "s1",
@@ -85,6 +86,14 @@ describe("SkillInput", () => {
     pressKey(field, "Enter");
     expect(send).not.toHaveBeenCalled();
     fire(field, "compositionend");
+    view.unmount();
+  });
+
+  it("stays focusable while the message is sent, so focus is not lost with Send", () => {
+    const view = mountInput(vi.fn(), true);
+    const field = queryOf(view.container, "textarea", HTMLTextAreaElement);
+    expect(field.readOnly).toBe(true);
+    expect(field.disabled).toBe(false);
     view.unmount();
   });
 

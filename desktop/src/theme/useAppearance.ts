@@ -22,14 +22,16 @@ export interface AppearanceModel {
  * Holds the appearance preference, loaded from the saved presentation preferences, and keeps the
  * root element's `data-theme` in step with it and, for the system preference, with the system
  * appearance. Outside the Tauri host (interface development in a browser) nothing is loaded or
- * saved.
+ * saved. The preference is read once `read` is true (the store is open). `loaded` turns true once
+ * it was read (or failed to read), so the startup gate can apply it before the first screen.
  */
-export function useAppearance(): AppearanceModel {
+export function useAppearance(read = true): AppearanceModel & { loaded: boolean } {
   const [preference, setLocalPreference] = useState<AppearancePreference>("system");
   const [failure, setFailure] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(!hasHost());
 
   useEffect(() => {
-    if (!hasHost()) {
+    if (!read || !hasHost()) {
       return;
     }
     let current = true;
@@ -49,11 +51,16 @@ export function useAppearance(): AppearanceModel {
         if (current) {
           setFailure(describeFailure(error));
         }
+      })
+      .finally(() => {
+        if (current) {
+          setLoaded(true);
+        }
       });
     return () => {
       current = false;
     };
-  }, []);
+  }, [read]);
 
   useEffect(() => {
     const query = window.matchMedia(darkSchemeQuery);
@@ -77,5 +84,5 @@ export function useAppearance(): AppearanceModel {
     }
   }, []);
 
-  return { preference, setPreference, failure };
+  return { preference, setPreference, loaded, failure };
 }

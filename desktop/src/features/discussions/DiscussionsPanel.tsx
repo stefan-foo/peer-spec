@@ -11,6 +11,9 @@ import "./discussions.css";
 /** The smallest the pane can be: the list's minimum and the thread's minimum. */
 export const discussionsPaneMinimum = 480;
 
+/** The id of the toolbar button that shows and hides the pane; Escape returns focus to it. */
+export const discussionsToggleId = "discussions-toggle";
+
 /**
  * The Discussions pane beside the reader (`conversations-review.md` §2): the list on the left and
  * the open discussion on the right. Escape closes it, unless a find bar, a dialog or a menu took the
@@ -36,6 +39,7 @@ export function DiscussionsPanel({
     if (event.key === "Escape" && !event.defaultPrevented && !inDialog) {
       event.preventDefault();
       setPanelOpen(false);
+      document.getElementById(discussionsToggleId)?.focus();
     }
   };
 

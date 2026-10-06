@@ -10,10 +10,18 @@ import { ReaderPlaceholder } from "../features/reader/ReaderPlaceholder";
 import { SettingsDialog } from "../features/settings/SettingsDialog";
 import { type HostState, loadHostState } from "../ipc/appInfo";
 import { currentPlatform } from "../theme/platform";
-import { useAppearance } from "../theme/useAppearance";
+import type { AppearanceModel } from "../theme/useAppearance";
 import { SidebarTitleBar, WindowToolbar } from "./WindowToolbar";
 import { windowChromeFor } from "./windowChrome";
 import { commandShortcutLabel, useAppCommand, useAppCommandSources } from "./appCommands";
+import {
+  readerMinimum,
+  sidebarFitsBesideDiscussions,
+  sidebarMaximum,
+  sidebarMaximumBesideDiscussions,
+  sidebarMinimum,
+  useWindowWidth,
+} from "./discussionsRoom";
 import { WorkbenchDataProvider } from "./workbenchData";
 
 const chrome = windowChromeFor(currentPlatform);
@@ -23,40 +31,12 @@ const chrome = windowChromeFor(currentPlatform);
  * title-bar toolbar, as in the native app. The sidebar column carries its own part of the title
  * bar (the sidebar toggle), so the divider runs through the whole window height; the content
  * column carries the location and the document controls. Hiding the sidebar keeps it mounted, so
- * the tree keeps its expansion, search and width.
+ * the tree keeps its expansion, search and width. `appearance` is the saved appearance the
+ * startup gate already applied; Settings changes it.
  */
-export function App() {
-  const appearance = useAppearance();
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [sidebarVisible, setSidebarVisible] = useState(true);
-  const [host, setHost] = useState<HostState>({ kind: "loading" });
+export function App({ appearance }: { appearance: AppearanceModel }) {
   const [selection, setSelection] = useState<CatalogSelection | null>(null);
   const [selectedEntry, setSelectedEntry] = useState<SelectedEntry | null>(null);
-
-  useEffect(() => {
-    let current = true;
-    void loadHostState().then((state) => {
-      if (current) {
-        setHost(state);
-      }
-    });
-    return () => {
-      current = false;
-    };
-  }, []);
-
-  const toggleSidebar = useCallback(() => {
-    setSidebarVisible((visible) => !visible);
-  }, []);
-
-  // The commands of the keymap (Ctrl+Alt+S shows or hides the sidebar, like View > Show or hide
-  // sidebar) reach the controls that registered them from the keyboard and the host menu.
-  useAppCommandSources();
-  useAppCommand("toggle_sidebar", toggleSidebar);
-  const openSettings = useCallback(() => {
-    setSettingsOpen(true);
-  }, []);
-  useAppCommand("open_settings", openSettings);
 
   const shownEntry = selection === null ? null : selectedEntry;
   // The document the reader shows, which the toolbar's presentation and zoom controls act on.
@@ -82,71 +62,148 @@ export function App() {
     <WorkbenchDataProvider>
       <DiscussionsProvider specificationId={discussionsSpecificationId} openDocument={openDocument}>
         <ReaderControlsProvider document={readerDocument}>
-          <div className="shell" data-chrome={chrome}>
-            <SplitView
-              orientation="horizontal"
-              panes={[
-                {
-                  id: "sidebar",
-                  label: "Projects sidebar",
-                  defaultSize: 310,
-                  minSize: 250,
-                  maxSize: 440,
-                  collapsed: !sidebarVisible,
-                  content: (
-                    <div className="shell-sidebar">
-                      <SidebarTitleBar chrome={chrome} onToggleSidebar={toggleSidebar} />
-                      <ProjectSidebar
-                        selection={selection}
-                        onSelectionChange={setSelection}
-                        onSelectedEntryChange={setSelectedEntry}
-                        footerLeading={
-                          // macOS opens Settings from the app menu.
-                          currentPlatform === "macos" ? undefined : (
-                            <IconButton
-                              label="Settings"
-                              shortcut={commandShortcutLabel("open_settings")}
-                              icon={<Icon name="settings" />}
-                              onClick={openSettings}
-                            />
-                          )
-                        }
-                      />
-                    </div>
-                  ),
-                },
-                {
-                  id: "content",
-                  label: "Reader",
-                  minSize: 360,
-                  content: (
-                    <div className="shell-content">
-                      <WindowToolbar
-                        chrome={chrome}
-                        sidebarVisible={sidebarVisible}
-                        onToggleSidebar={toggleSidebar}
-                        selected={shownEntry}
-                        onSelect={setSelection}
-                      />
-                      <ContentArea host={host} selected={shownEntry} onOpenDocument={openDocument} />
-                    </div>
-                  ),
-                },
-              ]}
-            />
-            {settingsOpen && (
-              <SettingsDialog
-                appearance={appearance}
-                host={host}
-                onClose={() => {
-                  setSettingsOpen(false);
-                }}
-              />
-            )}
-          </div>
+          <Workbench
+            appearance={appearance}
+            selection={selection}
+            onSelectionChange={setSelection}
+            onSelectedEntryChange={setSelectedEntry}
+            shownEntry={shownEntry}
+            onOpenDocument={openDocument}
+          />
         </ReaderControlsProvider>
       </DiscussionsProvider>
     </WorkbenchDataProvider>
+  );
+}
+
+/**
+ * The window layout inside the providers. The reader needs 360 px and the open Discussions pane
+ * 480 px, more than the window minimum leaves beside a sidebar, so while Discussions is open and
+ * the window has no room for all three the sidebar gives way (the native split view also drops a
+ * column that no longer fits) and returns when Discussions closes; showing it meanwhile closes
+ * Discussions.
+ */
+function Workbench({
+  appearance,
+  selection,
+  onSelectionChange,
+  onSelectedEntryChange,
+  shownEntry,
+  onOpenDocument,
+}: {
+  appearance: AppearanceModel;
+  selection: CatalogSelection | null;
+  onSelectionChange: (selection: CatalogSelection | null) => void;
+  onSelectedEntryChange: (entry: SelectedEntry | null) => void;
+  shownEntry: SelectedEntry | null;
+  onOpenDocument: (specificationId: string, path: string) => void;
+}) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sidebarVisible, setSidebarVisible] = useState(true);
+  const [host, setHost] = useState<HostState>({ kind: "loading" });
+  const { panelOpen, setPanelOpen } = useDiscussions();
+  const windowWidth = useWindowWidth();
+  const roomForSidebar = sidebarFitsBesideDiscussions(windowWidth);
+
+  useEffect(() => {
+    let current = true;
+    void loadHostState().then((state) => {
+      if (current) {
+        setHost(state);
+      }
+    });
+    return () => {
+      current = false;
+    };
+  }, []);
+
+  // The sidebar the person wants (`sidebarVisible`) and the one shown: it gives way while Discussions
+  // is open in a window too narrow for both, and returns when Discussions closes.
+  const gaveWay = panelOpen && !roomForSidebar;
+  const sidebarShown = sidebarVisible && !gaveWay;
+
+  const toggleSidebar = useCallback(() => {
+    if (gaveWay) {
+      // No room for both: showing the sidebar closes Discussions.
+      setPanelOpen(false);
+      setSidebarVisible(true);
+    } else {
+      setSidebarVisible((visible) => !visible);
+    }
+  }, [gaveWay, setPanelOpen]);
+
+  // The commands of the keymap (Ctrl+Alt+S shows or hides the sidebar, like View > Show or hide
+  // sidebar) reach the controls that registered them from the keyboard and the host menu.
+  useAppCommandSources();
+  useAppCommand("toggle_sidebar", toggleSidebar);
+  const openSettings = useCallback(() => {
+    setSettingsOpen(true);
+  }, []);
+  useAppCommand("open_settings", openSettings);
+
+  return (
+    <div className="shell" data-chrome={chrome}>
+      <SplitView
+        orientation="horizontal"
+        panes={[
+          {
+            id: "sidebar",
+            label: "Projects sidebar",
+            defaultSize: 310,
+            minSize: sidebarMinimum,
+            maxSize: panelOpen ? sidebarMaximumBesideDiscussions(windowWidth) : sidebarMaximum,
+            collapsed: !sidebarShown,
+            content: (
+              <div className="shell-sidebar">
+                <SidebarTitleBar chrome={chrome} onToggleSidebar={toggleSidebar} />
+                <ProjectSidebar
+                  selection={selection}
+                  onSelectionChange={onSelectionChange}
+                  onSelectedEntryChange={onSelectedEntryChange}
+                  footerLeading={
+                    // macOS opens Settings from the app menu.
+                    currentPlatform === "macos" ? undefined : (
+                      <IconButton
+                        label="Settings"
+                        shortcut={commandShortcutLabel("open_settings")}
+                        icon={<Icon name="settings" />}
+                        onClick={openSettings}
+                      />
+                    )
+                  }
+                />
+              </div>
+            ),
+          },
+          {
+            id: "content",
+            label: "Reader",
+            minSize: readerMinimum,
+            content: (
+              <div className="shell-content">
+                <WindowToolbar
+                  chrome={chrome}
+                  sidebarVisible={sidebarShown}
+                  onToggleSidebar={toggleSidebar}
+                  selected={shownEntry}
+                  onSelect={onSelectionChange}
+                />
+                <ContentArea host={host} selected={shownEntry} onOpenDocument={onOpenDocument} />
+              </div>
+            ),
+          },
+        ]}
+      />
+      {settingsOpen && (
+        <SettingsDialog
+          appearance={appearance}
+          host={host}
+          onClose={() => {
+            setSettingsOpen(false);
+          }}
+        />
+      )}
+    </div>
   );
 }
 
@@ -172,7 +229,7 @@ function ContentArea({
         {
           id: "reader",
           label: "Reader",
-          minSize: 360,
+          minSize: readerMinimum,
           content: <ReaderPlaceholder host={host} selected={selected} onOpenDocument={onOpenDocument} />,
         },
         {

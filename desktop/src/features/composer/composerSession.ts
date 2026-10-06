@@ -23,7 +23,7 @@ export interface ComposerApi extends SubmissionApi {
   saveComposerPreferences: (draftId: string, preferences: ComposerPreferences) => Promise<unknown>;
   composerState: (conversationId: string) => Promise<ComposerState>;
   composerStateForDraft: (draftId: string) => Promise<ComposerState>;
-  /** The discussion's newest personal run whose provider turn is in progress, if any. */
+  /** The discussion’s newest personal run whose provider turn is in progress, if any. */
   activeRunId: (conversationId: string) => Promise<string | null>;
   locateSkillMentions: (body: string) => Promise<LocatedSkillMention[]>;
   validateSkillMentions: (operationId: string, specificationId: string, body: string) => Promise<unknown>;
@@ -60,13 +60,13 @@ export interface ComposerSnapshot {
   draft: Draft;
   projection: Projection;
   mode: DiscussionComposerMode;
-  /** The discussion's own model choice; `null` follows the Settings defaults. */
+  /** The discussion’s own model choice; `null` follows the Settings defaults. */
   model: InlineChatDefaults | null;
   /** The core's answer for the choices shown now; `null` while unknown (not yet read, or a choice just changed). */
   state: ComposerState | null;
   /** Why the core's answer could not be read. */
   stateFailure: string | null;
-  /** The discussion's own turn in progress, which the next Ask or Agent message steers. */
+  /** The discussion’s own turn in progress, which the next Ask or Agent message steers. */
   activeRunId: string | null;
   posting: boolean;
   /** A submission whose outcome is not known is retained, so the next send can only replay it. */
@@ -175,7 +175,7 @@ export class ComposerSession {
     };
   }
 
-  /** The draft's identity. */
+  /** The draft’s identity. */
   get draftId(): string {
     return this.current.draft.id;
   }
@@ -198,7 +198,7 @@ export class ComposerSession {
       try {
         located = await this.deps.api.locateSkillMentions(body);
       } catch (error: unknown) {
-        failure = `The draft's skill selections could not be read: ${describeFailure(error)} They are shown as text.`;
+        failure = `The draft’s skill selections could not be read: ${describeFailure(error)} They are shown as text.`;
       }
     }
     if (this.current.loaded) return;
@@ -214,9 +214,12 @@ export class ComposerSession {
 
   // --- text and choices ---------------------------------------------------------------------
 
-  /** The person edited the text, or a skill or a paste was inserted. Cancels a refinement of older text. */
-  setProjection(projection: Projection): void {
-    if (this.current.posting || projection === this.current.projection) return;
+  /**
+   * The person edited the text, or a skill or a paste was inserted. Cancels a refinement of older
+   * text. Returns whether the text changed: an edit while the message is being posted is ignored.
+   */
+  setProjection(projection: Projection): boolean {
+    if (this.current.posting || projection === this.current.projection) return false;
     this.edits += 1;
     this.cancelRunningRefinement();
     this.patch({
@@ -225,6 +228,7 @@ export class ComposerSession {
       ...(this.current.saveFailure === null ? {} : { saveFailure: null }),
     });
     this.scheduleSave();
+    return true;
   }
 
   setMode(mode: DiscussionComposerMode): void {
@@ -310,7 +314,7 @@ export class ComposerSession {
         const saved = await api.saveDraft(this.draftId, expected, this.current.draft.title, body);
         this.patch({ draft: saved, saveFailure: null, unsaved: this.hasUnsaved() });
       } catch (error: unknown) {
-        // A save whose answer was lost may still have landed: the draft's head decides.
+        // A save whose answer was lost may still have landed: the draft’s head decides.
         try {
           const head = await api.readDraft(this.draftId);
           if (head.revision === expected + 1 && head.body === body) {
