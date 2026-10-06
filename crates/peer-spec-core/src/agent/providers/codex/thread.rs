@@ -85,7 +85,12 @@ pub(in crate::agent) fn turn(
         persistence::record_containment(
             &guard.store.connection,
             &run.run_id,
-            &RunContainment::new(&policy, opened.integrations.clone()),
+            &RunContainment::new(
+                ProviderKind::Codex,
+                &policy,
+                opened.properties.clone(),
+                opened.integrations.clone(),
+            ),
         )?;
     }
     let mut transport = opened.transport;

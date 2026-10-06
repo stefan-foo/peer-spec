@@ -528,7 +528,8 @@ pub(crate) fn set_modified_time(path: &Path, time: SystemTime) -> io::Result<()>
 
 /// Creates a symbolic link at `link` that points to `target`: a directory link when the target
 /// (resolved against the link's directory when relative) is a directory. Needs Developer Mode or
-/// the symbolic-link privilege.
+/// the symbolic-link privilege. Test fixtures only.
+#[cfg(test)]
 pub(crate) fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
     let (target, link) = (target.as_ref(), link.as_ref());
     let resolved = match link.parent() {

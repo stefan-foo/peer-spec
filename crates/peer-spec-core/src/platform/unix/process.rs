@@ -80,3 +80,26 @@ pub(crate) fn unblock_child_exit_signal(command: &mut Command) -> &mut Command {
 pub(crate) fn exit_signal(status: &ExitStatus) -> Option<i32> {
     status.signal()
 }
+
+/// The running kernel as `<sysname> <release> <version>` from `uname`. A changed kernel can
+/// change what the provider's sandbox enforces (SPEC-008 T1.24, DR-07).
+pub(crate) fn operating_system_release() -> io::Result<String> {
+    // SAFETY: zero is a valid bit pattern for `utsname`, a structure of character arrays.
+    let mut name: libc::utsname = unsafe { std::mem::zeroed() };
+    // SAFETY: `name` is a live, writable `utsname`.
+    if unsafe { libc::uname(&mut name) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let field = |value: &[libc::c_char]| {
+        // SAFETY: `uname` NUL-terminates each field within its array.
+        unsafe { std::ffi::CStr::from_ptr(value.as_ptr()) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    Ok(format!(
+        "{} {} {}",
+        field(&name.sysname),
+        field(&name.release),
+        field(&name.version)
+    ))
+}
