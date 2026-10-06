@@ -91,17 +91,78 @@ const NO_BROWSER_EXTENSIONS: &[&str] = &[
     "--disable-component-extensions-with-background-pages",
 ];
 
-/// Runtime attributes for Windows and Linux: CEF with its profile under `data_directory`, and no
-/// browser extensions ([`NO_BROWSER_EXTENSIONS`]). When
-/// there is no open data directory (the core refused the workbench), CEF keeps its own default
-/// profile location, so no profile lands in a directory the core refused.
+/// Chromium switches that stop its background network services (REQ-058.5, D8). The browser
+/// process applies them; none loads or blocks a page the application shows. Each is a switch
+/// name in the pinned libcef (CEF 152, checked against its binary); the sources are Chromium's.
+///
+/// - `--disable-background-networking`: `chrome/common/chrome_switches.cc`, "Disables several
+///   subsystems which run network requests in the background"; the browser-side services that
+///   would otherwise contact their servers while the application idles.
+/// - `--disable-domain-reliability`: `components/domain_reliability`, no reliability beacons.
+/// - `--disable-sync`: `components/sync`, no Chrome Sync; there is no signed-in profile.
+/// - `--no-pings`: `chrome/common/chrome_switches.cc`, no hyperlink-auditing `ping` requests.
+/// - `--metrics-recording-only`: `chrome/common/chrome_switches.cc`, metrics are recorded but
+///   never reported, in case a build ever turns reporting on.
+///
+/// The component updater (`Cef::component_updates`) and Safe Browsing (`Cef::safe_browsing`) have
+/// their own runtime settings and are set in [`runtime`]. Crash reporting needs no switch: CEF
+/// uploads nothing unless the application ships a `crash_reporter.cfg`, and this one does not.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+const NO_BACKGROUND_NETWORKING: &[&str] = &[
+    "--disable-background-networking",
+    "--disable-domain-reliability",
+    "--disable-sync",
+    "--no-pings",
+    "--metrics-recording-only",
+];
+
+/// Chromium features switched off because they contact a server on their own (names from
+/// Chromium's `base::Feature` definitions, present in the pinned libcef; the same set Chrome
+/// automation tools such as Puppeteer and Playwright disable). Merged into `--disable-features`
+/// by the runtime so CEF's own entries survive.
+///
+/// - `Translate`: `components/translate`, language detection and the translate-script fetch.
+/// - `MediaRouter`, `DialMediaRouteProvider`: `chrome/browser/media/router`, Cast and DIAL device
+///   discovery on the local network.
+/// - `OptimizationHints`, `OptimizationHintsFetching`: `components/optimization_guide`, the hints
+///   component and per-navigation hint fetches.
+/// - `AutofillServerCommunication`: `components/autofill`, form-field classification queries.
+/// - `PrivacySandboxSettings4`: `components/privacy_sandbox`, the Privacy Sandbox consent and
+///   Topics/Attribution services.
+/// - `NetworkTimeServiceQuerying`: `components/network_time`, the periodic query of Google's
+///   time server.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+const DISABLED_BACKGROUND_FEATURES: &[&str] = &[
+    "Translate",
+    "MediaRouter",
+    "DialMediaRouteProvider",
+    "OptimizationHints",
+    "OptimizationHintsFetching",
+    "AutofillServerCommunication",
+    "PrivacySandboxSettings4",
+    "NetworkTimeServiceQuerying",
+];
+
+/// Runtime attributes for Windows and Linux: CEF with its profile under `data_directory`, no
+/// browser extensions ([`NO_BROWSER_EXTENSIONS`]) and no background network services
+/// ([`NO_BACKGROUND_NETWORKING`], [`DISABLED_BACKGROUND_FEATURES`], the component updater and Safe
+/// Browsing off), so the web engine makes no connection of its own while the application idles.
+/// Spell checking stays on, because the composer uses it; Chromium may fetch a dictionary the
+/// first time it checks a language the system does not provide. When there is no open data
+/// directory (the core refused the workbench), CEF keeps its own default profile location, so no
+/// profile lands in a directory the core refused.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) fn runtime(data_directory: Option<&Path>) -> tauri_runtime_cef::Cef {
-    let cef = tauri_runtime_cef::Cef::default().command_line_args(
-        NO_BROWSER_EXTENSIONS
-            .iter()
-            .map(|switch| (*switch, None::<&str>)),
-    );
+    let cef = tauri_runtime_cef::Cef::default()
+        .command_line_args(
+            NO_BROWSER_EXTENSIONS
+                .iter()
+                .chain(NO_BACKGROUND_NETWORKING)
+                .map(|switch| (*switch, None::<&str>)),
+        )
+        .component_updates(false)
+        .safe_browsing(false)
+        .disable_features(DISABLED_BACKGROUND_FEATURES.iter().copied());
     match data_directory {
         Some(directory) => cef.root_cache_path(cef_cache_directory(directory)),
         None => cef,
@@ -126,6 +187,25 @@ mod tests {
             cef_cache_directory(directory),
             directory.join("webview").join("cef")
         );
+    }
+
+    /// The runtime appends a bare name that lacks its `--` prefix as a positional argument, so a
+    /// misspelled entry would silently do nothing.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[test]
+    fn chromium_switches_are_spelled_as_switches_and_features_as_names() {
+        for switch in NO_BROWSER_EXTENSIONS.iter().chain(NO_BACKGROUND_NETWORKING) {
+            assert!(
+                switch.starts_with("--") && !switch.contains('='),
+                "{switch}"
+            );
+        }
+        for feature in DISABLED_BACKGROUND_FEATURES {
+            assert!(
+                !feature.is_empty() && !feature.contains([',', '-', '=', ' ']),
+                "{feature}"
+            );
+        }
     }
 
     #[cfg(any(target_os = "windows", target_os = "linux"))]
