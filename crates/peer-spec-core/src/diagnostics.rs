@@ -11,21 +11,27 @@
 //! refinement instructions) appear only as "customised or not".
 //!
 //! Exporting reads the settings files and the log, writes one file and starts nothing: no agent,
-//! provider process, network call or source scan. A setting that cannot be read is reported in its
-//! section by error code, not text, and never stops the export, so a corrupt settings file is
-//! itself diagnosable. The home folder and credential-like text are redacted from every string of
+//! provider process, network call or source scan. A setting or provider trace that cannot be read
+//! is reported in its section by error code, not text, and never stops the export, so a corrupt
+//! settings file is itself diagnosable; a run folder that vanishes during the export is skipped.
+//! Exports are serialized and never replace an earlier bundle: a second export in the same second
+//! gets a numbered file name. The home folder and credential-like text are redacted from every string of
 //! the bundle once more before it is written. No zip library is a dependency, so the bundle is
 //! one file; bundles are kept until the user removes them.
 //!
 //! Dependency direction: uses the settings accessors of [`Workbench`] and the log; used by the
 //! desktop host and the FFI crate.
-use crate::diagnostics_log::{ApplicationLog, read_bounded, utc_file_stamp, utc_timestamp};
+use crate::diagnostics_log::{
+    ApplicationLog, Redactor, read_bounded, utc_file_stamp, utc_timestamp,
+};
+use crate::execution::recover_lock;
 use crate::platform::{self, AccessMode};
 use crate::{Workbench, WorkbenchError};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::fs::DirBuilder;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::SystemTime;
 
 /// The data-directory folder bundles are written to.
@@ -40,6 +46,9 @@ const TRACE_COUNT: usize = 3;
 const TRACE_RUN_LIMIT: usize = 200;
 /// The most bytes of one startup trace; the trace's own writer stops at the same size.
 const TRACE_LIMIT: u64 = 512 * 1024;
+
+/// Held while a bundle's file name is chosen and written, so two exports cannot pick one name.
+static EXPORT: Mutex<()> = Mutex::new(());
 
 /// What only the interface's host knows, passed to the export. Text for people: the core records
 /// it as given (after redaction) and interprets none of it.
@@ -77,14 +86,16 @@ impl Workbench {
     ) -> Result<DiagnosticsExport, WorkbenchError> {
         let now = SystemTime::now();
         let directory = self.core.directory();
-        let log = ApplicationLog::new(directory);
+        // Events still queued for the log's writer belong in the bundle.
+        self.core.application_log().flush();
+        let log = self.core.application_log().log();
         let mut bundle = json!({
             "format": "peer-spec-diagnostics",
             "format_version": FORMAT_VERSION,
             "generated_at": utc_timestamp(now),
             "versions": versions(host),
             "settings": self.settings_report(),
-            "logs": logs(&log, directory)?,
+            "logs": logs(log, directory)?,
             "not_included": [
                 "Specification, discussion, draft and message text",
                 "Prompt template and refinement instruction text",
@@ -106,7 +117,8 @@ impl Workbench {
             }
             _ => {}
         }
-        let file_name = format!("{FILE_PREFIX}{}{FILE_SUFFIX}", utc_file_stamp(now));
+        let _exporting = recover_lock(&EXPORT);
+        let file_name = unused_file_name(&folder, &utc_file_stamp(now))?;
         crate::storage::write_personal_settings(&folder, &file_name, &bytes)?;
         Ok(DiagnosticsExport {
             path: folder.join(&file_name).to_string_lossy().into_owned(),
@@ -217,6 +229,21 @@ impl Workbench {
     }
 }
 
+/// `peer-spec-diagnostics-<stamp>.json`, or with `-2`, `-3`, ... after the stamp when that file
+/// exists, so a bundle is never replaced.
+fn unused_file_name(folder: &Path, stamp: &str) -> Result<String, WorkbenchError> {
+    for number in 1_u32.. {
+        let file_name = match number {
+            1 => format!("{FILE_PREFIX}{stamp}{FILE_SUFFIX}"),
+            number => format!("{FILE_PREFIX}{stamp}-{number}{FILE_SUFFIX}"),
+        };
+        if !folder.join(&file_name).try_exists()? {
+            return Ok(file_name);
+        }
+    }
+    unreachable!("a counter that reaches u32::MAX takes longer than the process lives")
+}
+
 fn versions(host: &HostDiagnosticFacts) -> Value {
     json!({
         "application": host.application_version,
@@ -247,53 +274,102 @@ fn logs(log: &ApplicationLog, directory: &Path) -> Result<Value, WorkbenchError>
         .into_iter()
         .map(|file| json!({"file": file.file_name, "lines": lines(&file.text)}))
         .collect();
-    let traces: Vec<Value> = startup_traces(directory)?
-        .into_iter()
-        .map(|(name, bytes)| {
-            json!({"file": name, "lines": lines(&log.redactor().text(&String::from_utf8_lossy(&bytes)))})
-        })
-        .collect();
-    Ok(json!({"application": application, "provider_startup_traces": traces}))
+    Ok(json!({
+        "application": application,
+        "provider_startup_traces": startup_traces(directory, log.redactor()),
+    }))
 }
 
 fn lines(text: &str) -> Vec<&str> {
     text.lines().collect()
 }
 
+/// A trace, or the trace folder (`file` is `None`), that could not be listed or read, by error
+/// code. A file that vanished meanwhile is no problem: it is simply not there.
+fn unreadable_trace(file: Option<&str>, error: std::io::Error) -> Option<Value> {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        return None;
+    }
+    Some(json!({
+        "file": file,
+        "unreadable": true,
+        "error_code": WorkbenchError::from(error).code(),
+    }))
+}
+
 /// The newest opt-in provider startup traces of run folders (`agent-runs/<id>/scratch`), which
-/// hold only lifecycle fields (see the Codex provider's `StartupTrace`). Run folders and traces
-/// that are not regular files are skipped; an absent folder means none.
-fn startup_traces(directory: &Path) -> Result<Vec<(String, Vec<u8>)>, WorkbenchError> {
+/// hold only lifecycle fields (see the Codex provider's `StartupTrace`), redacted. Of the
+/// [`TRACE_RUN_LIMIT`] newest run folders, the [`TRACE_COUNT`] newest traces that are regular
+/// files are read; an absent folder means none. Never fails: what cannot be read is reported by
+/// error code (at most [`TRACE_COUNT`] such reports).
+fn startup_traces(directory: &Path, redactor: &Redactor) -> Vec<Value> {
+    let mut problems = Vec::new();
+    let mut problem = |file: Option<&str>, error: std::io::Error| {
+        if problems.len() < TRACE_COUNT
+            && let Some(report) = unreadable_trace(file, error)
+        {
+            problems.push(report);
+        }
+    };
     let runs = match std::fs::read_dir(directory.join("agent-runs")) {
         Ok(runs) => runs,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error.into()),
+        Err(error) => {
+            problem(None, error);
+            return problems;
+        }
     };
+    // Listing a run folder is one `stat`; the newest ones are searched, not an arbitrary 200.
+    let mut run_folders = Vec::new();
+    for run in runs {
+        match run.and_then(|run| Ok((run.metadata()?.modified()?, run.path()))) {
+            Ok(folder) => run_folders.push(folder),
+            Err(error) => problem(None, error),
+        }
+    }
+    run_folders.sort_by(|a, b| b.0.cmp(&a.0));
     let mut found = Vec::new();
-    for run in runs.take(TRACE_RUN_LIMIT) {
-        let scratch = run?.path().join("scratch");
-        let Ok(entries) = std::fs::read_dir(&scratch) else {
-            continue;
+    for (_, run) in run_folders.into_iter().take(TRACE_RUN_LIMIT) {
+        let entries = match std::fs::read_dir(run.join("scratch")) {
+            Ok(entries) => entries,
+            // A run without a scratch folder has no trace.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                problem(None, error);
+                continue;
+            }
         };
         for entry in entries {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with("provider-startup-")
-                && name.ends_with(".jsonl")
-                && entry.file_type()?.is_file()
-            {
-                found.push((entry.metadata()?.modified()?, entry.path(), name));
+            let candidate = entry.and_then(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with("provider-startup-")
+                    && name.ends_with(".jsonl")
+                    && entry.file_type()?.is_file()
+                {
+                    return Ok(Some((entry.metadata()?.modified()?, entry.path(), name)));
+                }
+                Ok(None)
+            });
+            match candidate {
+                Ok(Some(trace)) => found.push(trace),
+                Ok(None) => {}
+                Err(error) => problem(None, error),
             }
         }
     }
     found.sort_by(|a, b| b.0.cmp(&a.0));
     let mut traces = Vec::new();
     for (_, path, name) in found.into_iter().take(TRACE_COUNT) {
-        if let Some(bytes) = read_bounded(&path, TRACE_LIMIT)? {
-            traces.push((name, bytes));
+        match read_bounded(&path, TRACE_LIMIT) {
+            Ok(Some(bytes)) => traces.push(json!({
+                "file": name,
+                "lines": lines(&redactor.text(&String::from_utf8_lossy(&bytes))),
+            })),
+            Ok(None) => {}
+            Err(error) => problem(Some(&name), error),
         }
     }
-    Ok(traces)
+    traces.extend(problems);
+    traces
 }
 
 #[cfg(test)]

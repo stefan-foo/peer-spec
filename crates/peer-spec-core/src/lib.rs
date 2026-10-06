@@ -180,8 +180,9 @@ impl Workbench {
     /// for its specification, project or discussion ([`Workbench::recovery_blockers`]) and never
     /// prevents opening. Only a store that cannot be read at all refuses to open.
     fn from_store(store: storage::Store) -> Result<Self, WorkbenchError> {
-        // First, so the warnings recovery reports are logged in this directory.
-        diagnostics_log::attach(&store.directory);
+        // First, so the warnings recovery reports are logged in this directory. The core state
+        // keeps the hold; a failed open releases it here.
+        let log = diagnostics_log::attach(&store.directory);
         let runs = agent::recover(&store)?.failures;
         let operations = review::recover(&store)?
             .into_iter()
@@ -231,6 +232,7 @@ impl Workbench {
                 store,
                 catalog,
                 recovery::RecoveryRegistry::new(session),
+                log,
             )?),
             agents: Arc::new(agent::AgentRuntime::default()),
             scheduling: agent::scheduling::SchedulingRuntime::default(),
