@@ -111,29 +111,6 @@
   border-top: 1px solid var(--color-separator);
 }
 
-.activity-blocker {
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  gap: var(--space-3) var(--space-5);
-  align-items: center;
-  padding: 0 var(--space-6) var(--space-4);
-}
-
-.activity-blocker-text {
-  display: inline-flex;
-  gap: var(--space-3);
-  align-items: center;
-  min-width: 0;
-  font-size: var(--font-size-caption);
-  color: var(--color-text-secondary);
-}
-
-.activity-blocker-text svg {
-  flex: 0 0 auto;
-  color: var(--color-warning);
-}
-
 .activity-pane-spacer {
   flex: 1 1 0;
   min-width: 0;
@@ -180,22 +157,9 @@
   color: var(--color-text-secondary);
 }
 
-.activity-flip {
-  display: inline-flex;
-  transform: scaleY(-1);
-}
-
 .activity-row {
   min-width: 0;
   border-radius: var(--radius-small);
-}
-
-.activity-row[draggable="true"] {
-  cursor: grab;
-}
-
-.activity-row[data-drop-target="true"] {
-  box-shadow: 0 -2px 0 0 var(--color-accent);
 }
 
 .activity-row-state {
@@ -281,13 +245,6 @@
 .activity-textarea:focus-visible {
   outline: var(--size-focus-ring) solid var(--color-focus-ring);
   outline-offset: -1px;
-}
-
-.activity-field {
-  display: flex;
-  gap: var(--space-4);
-  align-items: center;
-  font-size: var(--font-size-caption);
 }
 
 .activity-events {
@@ -438,6 +395,104 @@
 }
 
 /* The receipt above a composer. */
+/* What a composer shows about its agent requests: the paused indicator, the pending items and
+   the status line, stacked above the input. */
+.editing-receipt-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* The paused-queue indicator, in Activity and above an affected composer (DESIGN.md 60). */
+.queue-paused {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-small);
+  font-size: var(--font-size-caption);
+}
+
+.activity-popover > .queue-paused {
+  flex: 0 0 auto;
+  margin: 0 var(--space-6) var(--space-4);
+}
+
+.queue-paused-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--color-warning);
+}
+
+.queue-paused-text {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  min-width: 0;
+  /* The caption keeps Segoe UI's descenders inside its line box. */
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+}
+
+.queue-paused-title {
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.queue-paused-detail {
+  color: var(--color-text-secondary);
+}
+
+.queue-paused-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: var(--space-2);
+  align-items: center;
+  margin-inline-start: auto;
+}
+
+/* A discussion's waiting requests, as pending items above its composer (DESIGN.md 60). */
+.pending-requests {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pending-request {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
+  border: 1px dashed var(--color-separator);
+  border-radius: var(--radius-small);
+  font-size: var(--font-size-caption);
+}
+
+.pending-request-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+}
+
+.pending-request-position {
+  flex: 0 0 auto;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
 .editing-receipt {
   display: flex;
   flex-wrap: wrap;

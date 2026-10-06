@@ -18,7 +18,7 @@ import type {
 } from "../../generated/bindings";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { canResumeConversation, resumeIntent, steersTurn } from "./composerAdvice";
-import { type Projection, projectBody, sourceOf } from "./mentionProjection";
+import { type Projection, joinProjections, projectBody, sourceOf } from "./mentionProjection";
 import { submissionDigest } from "./submissionDigest";
 import { type SubmissionApi, failureWording, submitOnce } from "./submitFlow";
 
@@ -313,6 +313,17 @@ export class ComposerSession {
     });
     this.scheduleSave();
     return true;
+  }
+
+  /**
+   * Puts the text of a request taken back out of the queue (Edit on a pending request) into the
+   * draft, before any text the input already holds, so nothing typed is lost; its skill mentions
+   * show as names again. Ignored while a message is being posted.
+   */
+  async restoreQueued(instruction: string): Promise<void> {
+    const restored = projectBody(instruction, await this.locateOrNone(instruction));
+    const current = this.current.projection;
+    this.setProjection(current.text.trim() === "" ? restored : joinProjections(restored, "\n\n", current));
   }
 
   setMode(mode: DiscussionComposerMode): void {

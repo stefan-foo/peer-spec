@@ -82,10 +82,7 @@ pub(crate) fn activate(store: &Store) -> Result<Vec<(String, String)>, Workbench
             let mut diagnostic = format!(
                 "The editing queue could not be activated after restart: {error}. Nothing was dispatched."
             );
-            let paused = store.connection.execute(
-                "UPDATE editing_specs SET paused=1,reason='Queue activation failed after restart',revision=revision+1 WHERE specification_id=?1",
-                [&id],
-            );
+            let paused = pause_queue(&store.connection, &id, QueuePauseReason::RestoreFailed);
             if let Err(pause) = paused {
                 diagnostic.push_str(&format!(" The queue could not be paused either: {pause}."));
             }
@@ -108,7 +105,16 @@ fn activate_specification(store: &Store, id: &str) -> Result<(), WorkbenchError>
     let _: EditingMode = decoded(selected)?;
     let _: EditingMode = decoded(effective)?;
     if let Some(_lease) = super::ownership::RunLease::acquire(&store.directory, id)? {
-        tx.execute("UPDATE editing_specs SET paused=1,reason='Queue paused after restart',revision=revision+1 WHERE specification_id=?1 AND EXISTS(SELECT 1 FROM editing_jobs WHERE specification_id=?1 AND state IN('Queued','Running','WaitingForReview','NeedsResubmission','RecoveryRequired'))",[id])?;
+        // A queue that is already paused keeps its reason (a failure, the person's Pause, the
+        // shutdown pause), so Resume answers the pause the person sees.
+        let unsettled: bool = tx.query_row(
+            &format!("SELECT paused=0 AND EXISTS(SELECT 1 FROM editing_jobs WHERE specification_id=?1 AND state IN{UNSETTLED_STATES}) FROM editing_specs WHERE specification_id=?1"),
+            [id],
+            |row| row.get(0),
+        )?;
+        if unsettled {
+            pause_queue(&tx, id, QueuePauseReason::Restart)?;
+        }
     }
     settle_mode_transition(store, id)?;
     tx.commit()?;
@@ -134,6 +140,9 @@ pub(crate) fn settle_mode_transition(store: &Store, id: &str) -> Result<(), Work
     } else {
         None
     };
+    // Unlike `UNSETTLED_STATES`, Running and WaitingForReview jobs count here by their live
+    // evidence (an active run, a pending proposal), which also covers Parallel sessions that
+    // have no job row, so a job the paused claim has not settled yet does not hold the switch.
     let work_remains: bool = store.connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM editing_jobs j JOIN agent_runs r ON r.id=j.id WHERE j.specification_id=?1 AND (j.state IN('Queued','NeedsResubmission','RecoveryRequired','NeedsClarification') OR (j.state='Running' AND json_extract(r.snapshot,'$.status')='Queued')))
          OR EXISTS(SELECT 1 FROM conversations origin JOIN agent_runs r ON r.conversation_id=origin.id LEFT JOIN agent_admissions a ON a.run_id=r.id LEFT JOIN agent_captures c ON c.run_id=r.id WHERE origin.specification_id=?1 AND json_extract(r.snapshot,'$.status') IN('Preparing','Running','WaitingForAnswers','Applying') AND COALESCE(json_extract(a.input,'$.manifest.action.intent'),json_extract(c.manifest,'$.action.intent'))='RequestEdit')
@@ -338,6 +347,9 @@ pub(super) fn activity(
             can_run_now: false,
             can_move_earlier: false,
             can_move_later: false,
+            can_revise: false,
+            can_retry: false,
+            prerequisite_choices: Vec::new(),
         };
         if job.mode == EditingMode::ParallelSessions && !job.run.status.is_active() {
             job.state = settlement(state, &job)?;
@@ -395,6 +407,9 @@ pub(super) fn activity(
             can_run_now: false,
             can_move_earlier: false,
             can_move_later: false,
+            can_revise: false,
+            can_retry: false,
+            prerequisite_choices: Vec::new(),
         };
         if !job.run.status.is_active() {
             job.state = settlement(state, &job)?;
@@ -414,9 +429,17 @@ pub(super) fn activity(
         &state.store.connection,
         id,
         effective_mode,
+        effective != selected,
         paused,
         &mut jobs,
     )?;
+    let pause_reason = if paused {
+        reason.as_deref().map(QueuePauseReason::from_stored)
+    } else {
+        None
+    };
+    let needs_attention = jobs.iter().any(|job| job.needs_attention)
+        || (paused && pause_reason != Some(QueuePauseReason::User));
     Ok(EditingActivity {
         specification_id: id.into(),
         effective_mode,
@@ -425,6 +448,8 @@ pub(super) fn activity(
         revision,
         paused,
         reason,
+        pause_reason,
+        needs_attention,
         mode_change_pending: effective != selected,
         options,
         uses_app_default,

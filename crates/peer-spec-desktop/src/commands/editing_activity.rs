@@ -134,6 +134,23 @@ pub async fn cancel_queued_edit(
     .await
 }
 
+/// Runs a request that ended without a result again (Retry) under the interface-chosen `new_id`
+/// (a UUID): the same input at the same queue position. The core resumes the queue when nothing
+/// else holds it and the person did not pause it.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn retry_editing_job(
+    launched: State<'_, LaunchedWorkbench>,
+    job_id: String,
+    version: i64,
+    new_id: String,
+) -> Result<EditingActivity, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.retry_editing_job(&job_id, version, &new_id)
+    })
+    .await
+}
+
 /// Starts one eligible waiting Sequential request now, alongside other sessions, keeping its
 /// frozen input. The core checks the request's version, prerequisites, a pending mode change,
 /// capacity and source fences again.

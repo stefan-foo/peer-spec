@@ -36,6 +36,9 @@ export function job(id: string, overrides: Partial<EditingJob> = {}): EditingJob
     can_run_now: false,
     can_move_earlier: false,
     can_move_later: false,
+    can_revise: false,
+    can_retry: false,
+    prerequisite_choices: [],
     ...overrides,
   };
 }
@@ -50,6 +53,8 @@ export function activity(jobs: EditingJob[], overrides: Partial<EditingActivity>
     revision: 1,
     paused: false,
     reason: null,
+    pause_reason: null,
+    needs_attention: false,
     mode_change_pending: false,
     options: {
       default_mode: "SequentialSessions",
