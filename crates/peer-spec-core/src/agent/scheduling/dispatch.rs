@@ -295,9 +295,22 @@ impl Drop for SchedulingRuntime {
     /// Cancels and joins every dispatcher, also after a panic poisoned the task map: dispatchers
     /// write to the store, so none is ever detached.
     fn drop(&mut self) {
-        if !self.owner {
-            return;
+        if self.owner {
+            self.shut_down();
         }
+    }
+}
+impl SchedulingRuntime {
+    /// Whether this is the workbench's own runtime rather than a [`Self::shared`] handle.
+    pub(crate) fn is_owner(&self) -> bool {
+        self.owner
+    }
+
+    /// Cancels and joins every dispatcher now, also after a panic poisoned the task map:
+    /// dispatchers write to the store, so none is ever detached. The owning workbench calls it
+    /// when it is dropped, before it joins the run workers, so no dispatcher admits a turn after
+    /// that join.
+    pub(crate) fn shut_down(&self) {
         // Taken out of the map first, so a shared handle never waits for the map while a join runs.
         let tasks: Vec<QueueTask> = crate::execution::recover_lock(&self.tasks)
             .drain()
@@ -315,10 +328,15 @@ impl Drop for SchedulingRuntime {
 }
 impl Workbench {
     /// Starts the dispatcher of `id`, or wakes the running one. Called only by commands that
-    /// authorize dispatch (admission and resume).
+    /// authorize dispatch (admission and resume). Once the workbench is closing no dispatcher
+    /// starts: the queued job stays queued, and the queue is paused when the store opens again.
     pub(in crate::agent) fn wake_editing_queue(&self, id: &str) -> Result<(), WorkbenchError> {
         // Entries are revalidated below (exited dispatchers are joined), so a poisoned map is usable.
         let mut tasks = crate::execution::recover_lock(&self.scheduling.tasks);
+        // Checked under the task map: closing is set before the owner drains it.
+        if self.agents.is_closing() {
+            return Ok(());
+        }
         if tasks.get(id).is_some_and(|task| task.signal.raise()) {
             return Ok(());
         }
