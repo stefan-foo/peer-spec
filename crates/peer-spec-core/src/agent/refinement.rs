@@ -17,6 +17,7 @@ const FILE_LIMIT: u64 = (TEXT_LIMIT * 6 + 4096) as u64;
 /// An absent model requires explicit global setup; discussion model choices never substitute for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct PromptRefinementSettings {
     pub instructions: String,
     pub model: Option<InlineChatDefaults>,

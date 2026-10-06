@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { AgentSkill } from "../../generated/bindings";
-import { discoverSkills, rankSkills } from "../../ipc/composer";
+import type { AgentSkill, SkillCatalog } from "../../generated/bindings";
+import { rankSkills } from "../../ipc/composer";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { cancelOperation, newOperationId } from "../../ipc/projects";
 import { type SkillToken, findSkillToken } from "./skillToken";
@@ -29,14 +29,21 @@ export interface SkillCompletion {
 const sameToken = (a: SkillToken | null, b: SkillToken | null): boolean =>
   a === b || (a !== null && b !== null && a.start === b.start && a.end === b.end && a.query === b.query);
 
+/** Discovers the selectable skills as a cancellable operation under `operationId`. */
+export type SkillCatalogSource = (operationId: string) => Promise<SkillCatalog>;
+
 /**
- * The skill suggestions of one composer. The catalog is discovered once, when the first `$` token
- * is typed (discovery starts the provider's metadata discovery, so it never happens because a view
- * rendered), and again after a failed discovery when the next token starts. Ranking is the core's
- * (`rank_skills`); the matches shown stay until the answer for the newest query arrives, and a
- * superseded answer is dropped.
+ * The skill suggestions of one text input (a composer, or the refiner's instructions). The catalog
+ * is discovered once from `source`, when the first `$` token is typed (discovery starts the
+ * provider's metadata discovery, so it never happens because a view rendered), and again after a
+ * failed discovery when the next token starts. Ranking is the core's (`rank_skills`); the matches
+ * shown stay until the answer for the newest query arrives, and a superseded answer is dropped.
  */
-export function useSkillCompletion(specificationId: string): SkillCompletion {
+export function useSkillCompletion(source: SkillCatalogSource): SkillCompletion {
+  const sourceRef = useRef(source);
+  useEffect(() => {
+    sourceRef.current = source;
+  }, [source]);
   const [token, setToken] = useState<SkillToken | null>(null);
   const [catalog, setCatalog] = useState<ReadonlyArray<AgentSkill> | null>(null);
   const [loading, setLoading] = useState(false);
@@ -62,7 +69,7 @@ export function useSkillCompletion(specificationId: string): SkillCompletion {
     discovery.current = operation;
     setLoading(true);
     setDiagnostic(null);
-    discoverSkills(operation, specificationId).then(
+    sourceRef.current(operation).then(
       (result) => {
         discovery.current = null;
         setLoading(false);
@@ -77,7 +84,7 @@ export function useSkillCompletion(specificationId: string): SkillCompletion {
         setDiagnostic(describeFailure(error));
       },
     );
-  }, [specificationId]);
+  }, []);
 
   const query = token?.query ?? null;
   useEffect(() => {

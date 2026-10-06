@@ -366,7 +366,15 @@
 
 .settings-row-control {
   display: flex;
+  gap: var(--space-3);
+  align-items: center;
   justify-content: flex-end;
+}
+
+/* The pop-up of a row is 250 wide, so the pop-ups of a page line up. */
+.settings-row-control .ps-popup {
+  flex: 0 0 250px;
+  width: 250px;
 }
 
 .settings-row-info {

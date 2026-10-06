@@ -4,10 +4,12 @@ import { Icon, IconButton, type IconName, SelectableList, useModalDialog } from 
 import type { HostState } from "../../ipc/appInfo";
 import type { AppearanceModel } from "../../theme/useAppearance";
 import { AboutSettings } from "./AboutSettings";
+import { AgentEditsSettings } from "./AgentEditsSettings";
 import { useDirtyGuard } from "./DirtyGuard";
 import { DraftRegistryContext, useDraftRegistry } from "./drafts";
 import { GeneralSettings } from "./GeneralSettings";
 import { PendingSettings } from "./PendingSettings";
+import { PromptsSettings } from "./PromptsSettings";
 import { StorageSettings } from "./StorageSettings";
 
 import "./settings.css";
@@ -54,10 +56,7 @@ const pages: ReadonlyArray<PageDefinition> = [
     id: "agent-edits",
     title: "Agent edits",
     icon: "rename",
-    content: pending(
-      "Agent edits",
-      "Settings for agent edits appear here when the agent is set up on this computer.",
-    ),
+    content: () => <AgentEditsSettings />,
   },
   {
     id: "agent-safety",
@@ -72,7 +71,7 @@ const pages: ReadonlyArray<PageDefinition> = [
     id: "prompts",
     title: "Prompts",
     icon: "inlineDiscussion",
-    content: pending("Prompts", "Prompt settings appear here when the agent is set up on this computer."),
+    content: () => <PromptsSettings />,
   },
   {
     id: "storage",

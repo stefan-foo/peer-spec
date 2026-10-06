@@ -11,6 +11,9 @@
 //! `desktop/src/ipc/` are written by hand, because tauri-specta, which would generate them, has no
 //! release for Tauri 3.
 
+use peer_spec_core::agent::prompts::{AgentPromptSettings, AgentPromptTemplates};
+use peer_spec_core::agent::refinement::PromptRefinementSettings;
+use peer_spec_core::agent::scheduling::{ConflictPolicy, EditingOptions};
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
     AgentConfiguration, AgentSetup, ComposerState, SubmitReceipt, SubmitRequest,
@@ -22,7 +25,7 @@ use peer_spec_core::conversations::{
     Draft, Message, MessagePage, ResolutionTarget,
 };
 use peer_spec_core::discussions::DiscussionAnchor;
-use peer_spec_core::preferences::PresentationPreferences;
+use peer_spec_core::preferences::{AgentEditPreferences, PresentationPreferences};
 use peer_spec_core::references::ReferenceTarget;
 use peer_spec_core::renderer_protocol::FrameMessage;
 use peer_spec_core::repository::{
@@ -107,6 +110,12 @@ fn types() -> Types {
         .register::<AgentSkill>()
         .register::<SkillCatalog>()
         .register::<LocatedSkillMention>()
+        .register::<AgentPromptTemplates>()
+        .register::<AgentPromptSettings>()
+        .register::<PromptRefinementSettings>()
+        .register::<AgentEditPreferences>()
+        .register::<ConflictPolicy>()
+        .register::<EditingOptions>()
 }
 
 /// The generated `bindings.ts`.
