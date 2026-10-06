@@ -121,6 +121,19 @@ export class ComposerRegistry {
   saveAll(): Promise<unknown> {
     return Promise.all([...this.sessions.values()].map((session) => session.save()));
   }
+
+  /**
+   * Saves every session before quitting and tells whether nothing would be lost: no unsaved text or
+   * choice, no submission whose outcome is unknown and no explicit agent action the core has not
+   * acknowledged (what the native app checks before it quits).
+   */
+  async prepareToQuit(): Promise<boolean> {
+    await this.saveAll();
+    return [...this.sessions.values()].every((session) => {
+      const snapshot = session.getSnapshot();
+      return !snapshot.unsaved && !snapshot.submissionPending && snapshot.pendingAction === null;
+    });
+  }
 }
 
 const ComposerRegistryContext = createContext<ComposerRegistry | null>(null);

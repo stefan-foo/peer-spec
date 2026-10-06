@@ -39,6 +39,7 @@ pub(crate) mod projects;
 pub(crate) mod prompts;
 pub(crate) mod references;
 pub(crate) mod repositories;
+pub(crate) mod shutdown;
 pub(crate) mod specifications;
 pub(crate) mod startup;
 pub(crate) mod storage;
