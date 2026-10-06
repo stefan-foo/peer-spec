@@ -78,15 +78,16 @@ export function ResolveAllDialog({
   return (
     <ModalDialog title={`Resolve all ${noun} discussions?`} onCancel={onClose} busy={resolving}>
       <div className="dialog-form">
-        <p className="dialog-note">
-          {targets === null
-            ? failure === null
+        {/* One status line from counting to the result; a failed count shows only the notice. */}
+        {(targets !== null || failure === null) && (
+          <p className="dialog-note" role="status">
+            {targets === null
               ? "Counting open discussions…"
-              : ""
-            : count === 0
-              ? `There are no open ${noun} discussions.`
-              : `${String(count)} open ${noun} ${count === 1 ? "discussion" : "discussions"} will be resolved, including those the list has not loaded. Source files and history stay unchanged.`}
-        </p>
+              : count === 0
+                ? `There are no open ${noun} discussions.`
+                : `${String(count)} open ${noun} ${count === 1 ? "discussion" : "discussions"} will be resolved, including those the list has not loaded. Source files and history stay unchanged.`}
+          </p>
+        )}
         {failure !== null && <InlineNotice>{failure}</InlineNotice>}
         <div className="dialog-actions">
           <Button disabled={resolving} onClick={onClose}>

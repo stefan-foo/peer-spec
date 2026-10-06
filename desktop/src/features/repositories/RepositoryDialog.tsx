@@ -9,6 +9,7 @@ import {
   ModalDialog,
   SegmentedControl,
   SelectableList,
+  useFocusAfterBusy,
 } from "../../components";
 import type {
   CatalogSnapshot,
@@ -56,8 +57,19 @@ type Preview =
 /** The sheet shown over the Git dialog, if any. */
 type Overlay =
   | { kind: "checkout"; reference: string; useExisting: boolean }
-  // `source` is the repository the deletion was previewed against; the core checks its revision.
-  | { kind: "deletion"; target: RepositorySnapshot; source: RepositorySnapshot };
+  // `source` is the repository the deletion was previewed against, and `generation` the catalog
+  // generation then; the core checks both.
+  | { kind: "deletion"; target: RepositorySnapshot; source: RepositorySnapshot; generation: number };
+
+/**
+ * A failed command's message. `settledRevision` is the repository revision of the first read after
+ * it (the refresh the failure itself triggers), `null` until that read ends; the message is stale
+ * once a later read has another revision.
+ */
+interface CommandFailure {
+  message: string;
+  settledRevision: { revision: string | undefined } | null;
+}
 
 interface RepositoryDialogProps {
   project: ProjectRow;
@@ -103,7 +115,7 @@ export function RepositoryDialog({
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [creatingBranch, setCreatingBranch] = useState(false);
   const [newBranch, setNewBranch] = useState("");
-  const [commandFailure, setCommandFailure] = useState<string | null>(null);
+  const [commandFailure, setCommandFailure] = useState<CommandFailure | null>(null);
   const [previewingDeletion, setPreviewingDeletion] = useState(false);
   const operation = useRepositoryOperation();
 
@@ -118,10 +130,28 @@ export function RepositoryDialog({
   const selectedTree = worktrees.find((tree) => tree.path === shownWorktree);
 
   const working = operation.running !== null || previewingDeletion;
+  // Buttons and fields are disabled while a command or a read runs; focus returns when it ends.
+  useFocusAfterBusy(working || entry.loading);
+
+  // A failure is about the repository as it was: once a later read shows another revision it no
+  // longer describes it (state adjusted while rendering, as React documents for derived state).
+  const revision = readable ? snapshot.revision : undefined;
+  if (commandFailure !== null && !entry.loading) {
+    if (commandFailure.settledRevision === null) {
+      setCommandFailure({ ...commandFailure, settledRevision: { revision } });
+    } else if (commandFailure.settledRevision.revision !== revision) {
+      setCommandFailure(null);
+    }
+  }
+
+  const refresh = () => {
+    setCommandFailure(null);
+    onRefresh();
+  };
 
   const finish = (result: { kind: "done" } | { kind: "cancelled" } | { kind: "failed"; message: string }) => {
     if (result.kind === "failed") {
-      setCommandFailure(result.message);
+      setCommandFailure({ message: result.message, settledRevision: null });
     }
     onRefresh();
     return result.kind === "done";
@@ -180,26 +210,23 @@ export function RepositoryDialog({
     setPreviewingDeletion(true);
     try {
       const target = await previewRepositoryWorktreeDeletion(project.id, path);
-      setOverlay({ kind: "deletion", target, source: snapshot });
+      setOverlay({ kind: "deletion", target, source: snapshot, generation: project.catalog_generation });
     } catch (error: unknown) {
-      setCommandFailure(describeFailure(error));
+      setCommandFailure({ message: describeFailure(error), settledRevision: null });
     } finally {
       setPreviewingDeletion(false);
     }
   };
 
-  const deleteWorktree = async (target: RepositorySnapshot, source: RepositorySnapshot) => {
+  const deleteWorktree = async (
+    target: RepositorySnapshot,
+    source: RepositorySnapshot,
+    generation: number,
+  ) => {
     setOverlay(null);
     setCommandFailure(null);
     const result = await operation.run("Deleting worktree…", (id) =>
-      deleteRepositoryWorktree(
-        id,
-        project.id,
-        project.catalog_generation,
-        source.revision,
-        target.root,
-        target.revision,
-      ),
+      deleteRepositoryWorktree(id, project.id, generation, source.revision, target.root, target.revision),
     );
     if (result.kind === "done") {
       onWorktreeDeleted(result.value);
@@ -219,7 +246,7 @@ export function RepositoryDialog({
 
   const deletionReason = readable ? deletionUnavailableReason(snapshot, worktrees, shownWorktree) : null;
   const busy = entry.loading;
-  const shownFailure = commandFailure ?? entry.failure;
+  const shownFailure = commandFailure?.message ?? entry.failure;
   return (
     <>
       <ModalDialog title="Git" onCancel={closeOrStop} className="repository-dialog">
@@ -235,7 +262,7 @@ export function RepositoryDialog({
             label="Refresh branches and worktrees"
             icon={<Icon name="refresh" size={13} />}
             disabled={busy || working}
-            onClick={onRefresh}
+            onClick={refresh}
           />
         </div>
         {!readable ? (
@@ -401,7 +428,7 @@ export function RepositoryDialog({
                       className="repository-new-branch-row"
                       onSubmit={(event) => {
                         event.preventDefault();
-                        void switchBranch(current.reference, newBranch).then((done) => {
+                        void switchBranch(current.reference, newBranch.trim()).then((done) => {
                           if (done) {
                             setNewBranch("");
                             setCreatingBranch(false);
@@ -438,14 +465,16 @@ export function RepositoryDialog({
               </>
             ) : (
               <div className="repository-actions">
+                {/* aria-disabled while working, not disabled: the deletion sheet returns focus here. */}
                 <Button
-                  disabled={working || deletionReason !== null || selectedTree === undefined}
+                  disabled={deletionReason !== null || selectedTree === undefined}
+                  aria-disabled={working}
                   title={
                     deletionReason ??
                     "Delete the selected worktree folder; keep its branch and discussion history"
                   }
                   onClick={() => {
-                    if (selectedTree !== undefined) {
+                    if (!working && selectedTree !== undefined) {
                       void requestDeletion(selectedTree.path);
                     }
                   }}
@@ -482,7 +511,7 @@ export function RepositoryDialog({
         {shownFailure !== null && (
           <div className="repository-failure">
             {commandFailure !== null ? (
-              <InlineNotice>{commandFailure}</InlineNotice>
+              <InlineNotice>{commandFailure.message}</InlineNotice>
             ) : (
               <InlineNotice
                 title={snapshot === undefined ? "Git unavailable" : "Couldn’t read the repository"}
@@ -504,12 +533,10 @@ export function RepositoryDialog({
             Fetch branches
           </Button>
           <span className="repository-spacer" />
-          <OperationControls operation={operation} />
-          {previewingDeletion && (
-            <span className="repository-operation" role="status">
-              Reading worktree…
-            </span>
-          )}
+          <OperationControls
+            operation={operation}
+            idleStatus={previewingDeletion ? "Reading worktree…" : ""}
+          />
           <Button variant="prominent" onClick={onClose} disabled={working} autoFocus>
             Done
           </Button>
@@ -535,7 +562,7 @@ export function RepositoryDialog({
         <WorktreeDeletionDialog
           target={overlay.target}
           onConfirm={() => {
-            void deleteWorktree(overlay.target, overlay.source);
+            void deleteWorktree(overlay.target, overlay.source, overlay.generation);
           }}
           onCancel={() => {
             setOverlay(null);

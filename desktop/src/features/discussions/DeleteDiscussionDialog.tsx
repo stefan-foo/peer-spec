@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { Button, InlineNotice, ModalDialog } from "../../components";
+import { Button, InlineNotice, LoadingStatus, ModalDialog } from "../../components";
 import type { DiscussionDeletionPreview } from "../../generated/bindings";
 import { deleteDiscussion, previewDiscussionDeletion } from "../../ipc/discussions";
 import { describeFailure } from "../../ipc/host";
@@ -68,6 +68,7 @@ export function DeleteDiscussionDialog({
       className="delete-discussion-dialog"
     >
       <div className="dialog-form">
+        {preview === null && failure === null && <LoadingStatus>Reading discussion…</LoadingStatus>}
         {preview !== null && (
           <p className="dialog-note">
             {`This ${scope} discussion’s ${plural(preview.message_count, "message")} and ${plural(preview.draft_count, "draft")} will be deleted. Source files stay unchanged. Retained history: ${plural(preview.retained_run_count, "agent run")}, ${plural(preview.retained_proposal_count, "suggestion")}, ${plural(preview.retained_source_operation_count, "source operation")}.`}

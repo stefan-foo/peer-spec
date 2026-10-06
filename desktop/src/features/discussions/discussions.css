@@ -481,9 +481,25 @@
   border-radius: 7px;
 }
 
+.block-tab:hover {
+  background: color-mix(in srgb, var(--color-text) 9%, transparent);
+}
+
+.block-tab:active {
+  background: color-mix(in srgb, var(--color-text) 13%, transparent);
+}
+
 .block-tab[aria-current="true"] {
   background: color-mix(in srgb, var(--color-accent) 18%, transparent);
   border-color: color-mix(in srgb, var(--color-accent) 70%, transparent);
+}
+
+.block-tab[aria-current="true"]:hover {
+  background: color-mix(in srgb, var(--color-accent) 24%, transparent);
+}
+
+.block-tab[aria-current="true"]:active {
+  background: color-mix(in srgb, var(--color-accent) 30%, transparent);
 }
 
 .block-tab:focus-visible {
