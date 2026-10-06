@@ -25,6 +25,24 @@ describe("DocumentHeightOrder", () => {
     expect(order.take(heightReport(5, 8800, 3000))).toEqual({ height: null, scrollTo: 3000 });
   });
 
+  it("tells when the reports a render's result names were applied, which they may not be yet", () => {
+    const order = new DocumentHeightOrder();
+    // The render restored the position (5) and reported its height (6); its result came first.
+    expect(order.covers(6, 5)).toBe(false);
+    order.take(heightReport(6, 9000));
+    expect(order.covers(6, 5)).toBe(false);
+    order.take(heightReport(5, 8800, 3000));
+    expect(order.covers(6, 5)).toBe(true);
+    expect(order.appliedScroll).toBe(5);
+  });
+
+  it("counts from the start again for a reloaded frame", () => {
+    const order = new DocumentHeightOrder();
+    order.take(heightReport(40, 9000, 100));
+    order.reset();
+    expect(order.take(heightReport(1, 500, 20))).toEqual({ height: 500, scrollTo: 20 });
+  });
+
   it("drops a stale height and a stale scroll request", () => {
     const order = new DocumentHeightOrder();
     expect(order.take(heightReport(2, 500, 100))).toEqual({ height: 500, scrollTo: 100 });

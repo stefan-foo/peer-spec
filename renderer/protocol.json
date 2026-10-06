@@ -405,17 +405,24 @@
       "arguments": [
         {
           "limit": "maximumGeometryMagnitude",
+          "minimum": 0,
           "name": "y",
           "type": "number"
         },
         {
           "limit": "maximumGeometryMagnitude",
+          "minimum": 0,
           "name": "height",
           "type": "number"
+        },
+        {
+          "limit": "maximumPlacementSequence",
+          "name": "scrollSequence",
+          "type": "integer"
         }
       ],
       "function": "peerSpecSetReaderViewport",
-      "purpose": "Tells a frame whose host owns scrolling which part of the document is visible: the offset of its top and its height, in document CSS pixels. Sent when that changes. Defined by the Tauri host's shim only."
+      "purpose": "Tells a frame whose host owns scrolling which part of the document is visible: the offset of its top and its height, in document CSS pixels, with the sequence of the last documentHeight scroll request the host applied (the frame keeps its own offset until the host applied its latest request). Sent when that changes. Defined by the Tauri host's shim only."
     },
     "startDiscussionOnFocusedBlock": {
       "arguments": [
@@ -548,10 +555,12 @@
         },
         "height": {
           "limit": "maximumGeometryMagnitude",
+          "minimum": 0,
           "type": "number"
         },
         "scrollTo": {
           "limit": "maximumGeometryMagnitude",
+          "minimum": 0,
           "nullable": true,
           "type": "number"
         },
