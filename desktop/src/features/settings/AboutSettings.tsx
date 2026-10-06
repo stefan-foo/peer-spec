@@ -35,20 +35,22 @@ export function AboutSettings({ host }: { host: HostState }) {
       <hr className="settings-rule" />
       <h3 className="settings-subheading">Network activity</h3>
       <p className="settings-body">
-        Peer Spec itself makes no network connections while no agent turn is running. Two kinds of traffic
-        come from components it does not control:
+        Peer Spec sends no telemetry or crash reports and does not check for updates; to update, install a
+        newer release over the existing one. It connects to the network only for Git operations you run. Two
+        kinds of traffic come from components it does not control:
       </p>
       <ul className="settings-list">
         <li>
-          <strong>Agent provider.</strong> When an agent turn runs, Codex sends your prompts and the document
-          context it needs to its model provider. The tools and integrations it uses, such as web search, MCP
-          servers and plugins, may make their own requests, following your Codex configuration.
+          <strong>Agent provider.</strong> Only when you start an agent turn, Codex sends your prompts and the
+          document context it needs to its model provider (OpenAI unless your Codex configuration says
+          otherwise). The tools and integrations it uses, such as web search, MCP servers and plugins, may
+          make their own requests, following your Codex configuration.
         </li>
         <li>
           <strong>Web engine.</strong>{" "}
           {host.kind === "ready" && host.info.web_engine.version === null
             ? "The operating system's WebKit shows documents and may make its own background requests, such as certificate checks."
-            : "The Chromium engine built into Peer Spec shows documents and may make its own background requests, such as certificate checks. Peer Spec disables its extensions."}
+            : "The Chromium engine built into Peer Spec shows documents. Peer Spec turns off its background services (component updates, Safe Browsing, sync and usage reporting) and its extensions, so the engine makes no connections of its own while the application is idle. Spell checking may download a dictionary the first time it checks a language the system does not provide."}
         </li>
       </ul>
     </SettingsPage>
