@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 /// A provider turn that holds a reservation.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ShutdownRun {
     pub run_id: String,
     pub conversation_id: String,
@@ -24,6 +25,7 @@ pub struct ShutdownRun {
 /// One specification's editing queue with work that quitting would pause.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ShutdownQueue {
     pub specification_id: String,
     /// Jobs whose provider turn or source settlement is running, in queue order.
@@ -36,6 +38,7 @@ pub struct ShutdownQueue {
 /// A source operation (proposal application) holding its specification's reservation.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ShutdownSourceOperation {
     pub specification_id: String,
     pub operation_id: String,
@@ -46,6 +49,7 @@ pub struct ShutdownSourceOperation {
 /// loses nothing the user typed.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ShutdownDraft {
     pub draft_id: String,
     pub specification_id: String,
@@ -55,6 +59,7 @@ pub struct ShutdownDraft {
 /// A long operation (scan, Git command, discovery, maintenance) running under an operation ID.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ShutdownOperation {
     pub operation_id: String,
     pub lane: Lane,
@@ -63,6 +68,7 @@ pub struct ShutdownOperation {
 /// Everything in flight that quitting would stop or interrupt.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ShutdownPreparation {
     pub running_turns: Vec<ShutdownRun>,
     pub editing_queues: Vec<ShutdownQueue>,

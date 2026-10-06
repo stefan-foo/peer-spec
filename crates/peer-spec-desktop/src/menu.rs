@@ -2,7 +2,9 @@
 //! `CmdOrCtrl`, so the shortcut is Cmd on macOS and Ctrl on Windows and Linux. Menu items only
 //! name an action; the focused application window's interface performs it (`desktop/src/app/appCommands.ts`), the
 //! same code a click in the interface runs, so the menu cannot diverge from the toolbar and
-//! sidebar. Quit is the one action the host performs itself.
+//! sidebar. Quit goes to the main window's quit flow (T3.5), which asks before interrupting work;
+//! the host exits directly only when no workbench is open, because then nothing can be interrupted
+//! and the refusal screen has no flow.
 //!
 //! The actions are the ones the interface has today: add a project or a specification, rename,
 //! close and refresh the selected project, search, show or hide the sidebar, and the reader's
@@ -12,7 +14,8 @@
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager as _, Runtime};
 
-use crate::app_windows::{MAIN, is_application_window};
+use crate::app_windows::{MAIN, focus_main, is_application_window};
+use crate::state::LaunchedWorkbench;
 
 /// The event the interface listens to: its payload is the id of a menu action.
 pub(crate) const APP_COMMAND_EVENT: &str = "app-command";
@@ -34,7 +37,6 @@ const ZOOM_IN: &str = "zoom_in";
 const ZOOM_OUT: &str = "zoom_out";
 const ZOOM_ACTUAL: &str = "zoom_actual";
 const OPEN_SETTINGS: &str = "open_settings";
-#[cfg(not(target_os = "macos"))]
 const QUIT: &str = "quit";
 
 /// Builds the menu: File and View everywhere, with the application and Edit menus macOS needs for
@@ -117,6 +119,7 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let settings = MenuItem::with_id(app, OPEN_SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?;
     let zoom_actual =
         MenuItem::with_id(app, ZOOM_ACTUAL, "Actual size", true, Some("CmdOrCtrl+0"))?;
+    let quit = MenuItem::with_id(app, QUIT, "Quit Peer Spec", true, Some("CmdOrCtrl+Q"))?;
 
     #[cfg(target_os = "macos")]
     let application = Submenu::with_items(
@@ -130,7 +133,8 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &PredefinedMenuItem::hide(app, None)?,
             &PredefinedMenuItem::hide_others(app, None)?,
             &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::quit(app, None)?,
+            // Not the predefined Quit: it would end the process without the quit flow.
+            &quit,
         ],
     )?;
     let file = Submenu::with_items(
@@ -154,13 +158,7 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     #[cfg(not(target_os = "macos"))]
     {
         file.append(&PredefinedMenuItem::separator(app)?)?;
-        file.append(&MenuItem::with_id(
-            app,
-            QUIT,
-            "Quit Peer Spec",
-            true,
-            None::<&str>,
-        )?)?;
+        file.append(&quit)?;
     }
     #[cfg(target_os = "macos")]
     let edit = Submenu::with_items(
@@ -205,23 +203,34 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 }
 
 /// Forwards a chosen menu action to the interface of the focused application window (the main
-/// window when none is focused, for example while the menu has the focus); quits for Quit. A
+/// window when none is focused, for example while the menu has the focus); Quit always goes to the
+/// main window. A
 /// detached discussion window acts on its own discussion, so Find and Zoom must not reach the
 /// main window's reader.
 pub(crate) fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     let id = event.id().as_ref();
-    #[cfg(not(target_os = "macos"))]
-    if id == QUIT {
-        app.exit(0);
-        return;
+    let target = if id == QUIT {
+        // The quit flow lives in the main window, whichever window has the focus.
+        if app.state::<LaunchedWorkbench>().workbench().is_err() {
+            app.exit(0);
+            return;
+        }
+        MAIN.to_owned()
+    } else {
+        app.webview_windows()
+            .into_iter()
+            .find(|(label, window)| {
+                is_application_window(label) && window.is_focused().unwrap_or(false)
+            })
+            .map_or_else(|| MAIN.to_owned(), |(label, _)| label)
+    };
+    // The main window may be hidden (macOS keeps running after its window closed): a command
+    // for it shows it first, so its dialog or warning is seen.
+    if target == MAIN
+        && let Err(error) = focus_main(app)
+    {
+        eprintln!("Peer Spec could not show its window: {error}");
     }
-    let target = app
-        .webview_windows()
-        .into_iter()
-        .find(|(label, window)| {
-            is_application_window(label) && window.is_focused().unwrap_or(false)
-        })
-        .map_or_else(|| MAIN.to_owned(), |(label, _)| label);
     if let Err(error) = app.emit_to(target, APP_COMMAND_EVENT, id) {
         eprintln!("Peer Spec could not deliver the menu action {id}: {error}");
     }

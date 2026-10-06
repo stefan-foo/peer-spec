@@ -102,6 +102,9 @@
     "allow-read-agent-question-draft",
     "allow-save-agent-question-draft",
     "allow-answer-agent-questions",
-    "allow-agent-steering"
+    "allow-agent-steering",
+    "allow-prepare-shutdown",
+    "allow-stop-all-agents",
+    "allow-release-and-quit"
   ]
 }

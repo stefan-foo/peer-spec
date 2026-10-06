@@ -745,6 +745,17 @@ export type IntegrationState = "Enabled" | "Disabled" |
 /**  The provider did not report it, so its own default applies. */
 "NotReported";
 
+/**  The kind of work a request performs, which selects the lane it runs on (see the module table). */
+export type Lane = 
+/**  Reads that should answer quickly while other work runs. */
+"Interactive" | 
+/**  Commands that change durable state in short writer transactions. */
+"Mutation" | 
+/**  Git, scans, storage maintenance and provider processes. */
+"External" | 
+/**  Stop, cancel and shutdown preparation. Always admitted. */
+"Control";
+
 /**
  *  One active mention of a body as an interface receives it. The `utf8` offsets index the body's
  *  bytes and the `utf16` offsets its UTF-16 code units (JavaScript string and TextKit indices),
@@ -1089,6 +1100,82 @@ export type SendUnavailableReason =
 ({ ModeChangePending: {
 	selected_mode: EditingMode,
 } }) & { EffortUnsupported?: never; ModelNotAdvertised?: never; ProviderUnavailable?: never };
+
+/**
+ *  A live composer with unsaved text, which closing would lose. A composer with no content yet
+ *  (including an inline composer holding only its captured selection) is not listed: quitting
+ *  loses nothing the user typed.
+ */
+export type ShutdownDraft = {
+	draft_id: string,
+	specification_id: string,
+	conversation_id: string | null,
+};
+
+/**  A long operation (scan, Git command, discovery, maintenance) running under an operation ID. */
+export type ShutdownOperation = {
+	operation_id: string,
+	lane: Lane,
+};
+
+/**  Everything in flight that quitting would stop or interrupt. */
+export type ShutdownPreparation = {
+	running_turns: ShutdownRun[],
+	editing_queues: ShutdownQueue[],
+	/**  Checkout roots reserved by a running Git branch switch or worktree change. */
+	git_checkouts: string[],
+	source_operations: ShutdownSourceOperation[],
+	unsaved_drafts: ShutdownDraft[],
+	operations: ShutdownOperation[],
+	/**  Submissions (`submit_and_act`) that have not returned yet. */
+	submissions_in_flight: string[],
+	refinements_in_flight: number,
+};
+
+/**  One specification's editing queue with work that quitting would pause. */
+export type ShutdownQueue = {
+	specification_id: string,
+	/**  Jobs whose provider turn or source settlement is running, in queue order. */
+	running_job_ids: string[],
+	/**  Jobs waiting for dispatch (`Queued` or `NeedsResubmission`), in queue order. */
+	queued_job_ids: string[],
+	paused: boolean,
+};
+
+/**
+ *  What quitting would stop or interrupt, with the core's two answers about it, so that the
+ *  interface never decides itself whether work is in flight.
+ */
+export type ShutdownReport = {
+	/**
+	 *  Running turns or editing jobs exist: confirming stops agent sessions and pauses queues
+	 *  ([`ShutdownPreparation::requires_agent_stop`]).
+	 */
+	requires_agent_stop: boolean,
+	/**
+	 *  Nothing at all is in flight; quitting needs no confirmation
+	 *  ([`ShutdownPreparation::is_idle`]).
+	 */
+	idle: boolean,
+} & ShutdownPreparation;
+
+/**  A provider turn that holds a reservation. */
+export type ShutdownRun = {
+	run_id: string,
+	conversation_id: string,
+	specification_id: string,
+	status: AgentRunStatus,
+	/**  The turn belongs to a specification's Single worker context. */
+	editing_worker: boolean,
+	/**  A stop was already requested; the worker is settling. */
+	stop_requested: boolean,
+};
+
+/**  A source operation (proposal application) holding its specification's reservation. */
+export type ShutdownSourceOperation = {
+	specification_id: string,
+	operation_id: string,
+};
 
 /**  Metadata discovery reports unavailable packages individually rather than hiding failed work. */
 export type SkillCatalog = {
