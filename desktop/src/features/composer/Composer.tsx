@@ -146,7 +146,15 @@ export function Composer({
       <RecoveryBlockerList
         placement={conversationId === null ? null : { kind: "discussion", id: conversationId }}
       />
-      <EditingReceipt specificationId={draft.specification_id} conversationId={conversationId} />
+      <EditingReceipt
+        specificationId={draft.specification_id}
+        conversationId={conversationId}
+        onEditQueued={(instruction) => {
+          void session.restoreQueued(instruction).then(() => {
+            setReturnedFocus((count) => count + 1);
+          });
+        }}
+      />
       <AgentRunArea session={session} snapshot={snapshot} run={run} readFailure={runReadFailure} />
       {snapshot.refinementFailure !== null && (
         <InlineNotice
