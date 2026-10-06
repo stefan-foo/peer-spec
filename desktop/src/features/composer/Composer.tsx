@@ -27,7 +27,7 @@ import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
 import { useAgentRun } from "../agent/useRunData";
 import { useAgentModels } from "./AgentModels";
 import { runAppCommand } from "../../app/appCommands";
-import { currentPlatform } from "../../theme/platform";
+import { currentPlatform, shortcutLabel } from "../../theme/platform";
 import {
   canSteerNow,
   composerModes,
@@ -36,6 +36,7 @@ import {
   modeLabel,
   needsAgentSettings,
   placeholderFor,
+  queuesForNextTurn,
   sendAdvice,
   turnHints,
 } from "./composerAdvice";
@@ -45,7 +46,7 @@ import { FollowUpList, useFollowUps } from "./FollowUps";
 import { SkillInput } from "./SkillInput";
 
 /** The steering shortcut as this platform spells it. */
-const steerShortcut = currentPlatform === "macos" ? "⌘Return" : "Ctrl+Enter";
+const steerShortcut = shortcutLabel({ key: "enter" }, currentPlatform);
 
 import "./composer.css";
 
@@ -151,8 +152,7 @@ export function Composer({
 
   const followUps = useFollowUps(conversationId);
   const steerable = canSteerNow(advice, snapshot, runStatus);
-  // Send keeps an Ask or Agent message for the next turn while the discussion's own turn runs.
-  const queues = running && hasText && snapshot.mode !== "comment";
+  const queues = queuesForNextTurn(snapshot);
   const hints = turnHints({ snapshot, steerable, followUps: followUps.followUps.length > 0, steerShortcut });
 
   const send = () => {

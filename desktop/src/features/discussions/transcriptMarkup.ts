@@ -1,3 +1,4 @@
+import { calendarDaysBetween, shortDate, yesterdayWord } from "../../components/localTime";
 import type { Message } from "../../generated/bindings";
 import { authorName } from "./discussionModel";
 
@@ -19,9 +20,8 @@ function escapeText(text: string): string {
   return text.replace(/[&<>"]/g, (character) => escapes[character] ?? character);
 }
 
-function sameLocalDay(a: Date, b: Date): boolean {
-  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-}
+const messageTime = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+const messageFullTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "long" });
 
 /**
  * The short local label of a recorded instant, and its full date and time for the tooltip. A
@@ -34,24 +34,12 @@ export function messageTimes(recordedAt: string, now: Date = new Date()): { shor
   if (Number.isNaN(instant.getTime())) {
     return { short: "", full: "" };
   }
-  const time = instant.toLocaleTimeString(undefined, { timeStyle: "short" });
-  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-  let day: string;
-  if (sameLocalDay(instant, now)) {
-    day = "";
-  } else if (sameLocalDay(instant, yesterday)) {
-    const word = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(-1, "day");
-    day = word.charAt(0).toLocaleUpperCase() + word.slice(1);
-  } else {
-    day = instant.toLocaleDateString(undefined, {
-      day: "numeric",
-      month: "short",
-      ...(instant.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
-    });
-  }
+  const time = messageTime.format(instant);
+  const days = calendarDaysBetween(instant.getTime(), now.getTime());
+  const day = days === 0 ? "" : days === 1 ? yesterdayWord() : shortDate(instant, now);
   return {
     short: day === "" ? time : `${day} ${time}`,
-    full: instant.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "long" }),
+    full: messageFullTime.format(instant),
   };
 }
 

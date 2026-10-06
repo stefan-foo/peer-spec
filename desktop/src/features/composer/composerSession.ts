@@ -28,8 +28,8 @@ import {
   type SubmissionApi,
   type SubmissionOutcome,
   failureWording,
-  mayHaveTakenEffect,
   submitOnce,
+  triageFailure,
 } from "./submitFlow";
 
 /**
@@ -685,14 +685,13 @@ export class ComposerSession {
         ? { kind: "committed", receipt: receipt.Submitted.receipt }
         : { kind: "queued" };
     } catch (error: unknown) {
-      const code = failureCode(error);
-      const message = failureWording(error);
-      return mayHaveTakenEffect(code)
-        ? {
+      const failure = triageFailure(error);
+      return failure.kind === "refused"
+        ? failure
+        : {
             kind: "unconfirmed",
-            message: `Follow-up not confirmed: ${message} Your draft is kept; send again to check it.`,
-          }
-        : { kind: "refused", code, message };
+            message: `Follow-up not confirmed: ${failure.message} Your draft is kept; send again to check it.`,
+          };
     }
   }
 

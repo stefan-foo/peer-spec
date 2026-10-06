@@ -340,7 +340,7 @@
     source.appendChild(sourceCode);
     container.append(heading, explanation, source);
     code.parentElement.replaceWith(container);
-    invalidateSourceElements();
+    invalidateSourceElementsUnder(container);
   }
 
   // Mermaid embeds theme colors in SVG. Only that SVG needs replacement when appearance changes.
@@ -437,7 +437,7 @@
       container.dataset.peerSpecAppearance = result.appearance;
       diagramSources.set(container, definition);
       code.parentElement.replaceWith(container);
-      invalidateSourceElements();
+      invalidateSourceElementsUnder(container);
       if (pendingViewports) {
         pendingViewports.push({ container, diagramID, definition });
       } else if (!window.peerSpecDiagramViewports.install(container, diagramID, definition, sourceGeneration)) {
@@ -694,6 +694,11 @@
   function invalidateSourceElements() {
     sourceElementIndex = null;
   }
+  // After replacing a node: only a change in the shown document can stale the index. A document render changes
+  // its detached stage and invalidates once the stage is shown.
+  function invalidateSourceElementsUnder(node) {
+    if (documentRoot.contains(node)) invalidateSourceElements();
+  }
   function indexSourceElements() {
     sourceElementIndex = new Map();
     documentRoot.querySelectorAll("[data-ps-source]").forEach(candidate => {
@@ -707,7 +712,7 @@
     const key = String(spanIndex);
     if (sourceElementIndex === null) indexSourceElements();
     let element = sourceElementIndex.get(key);
-    if (element && !(element.isConnected && documentRoot.contains(element)
+    if (element && !(documentRoot.contains(element)
         && element.getAttribute("data-ps-source") === key && !element.closest(ownedInlineSlotSelector))) {
       indexSourceElements();
       element = sourceElementIndex.get(key);
@@ -919,19 +924,18 @@
     return discussionCreationSelectionForSources(discussionCreationSources(block));
   }
 
-  function discussionMarkerForBlock(block) {
-    return Array.from(documentRoot.querySelectorAll('.discussion-marker[data-peer-spec-discussion-marker-owned="true"]'))
-      .find(marker => discussionHighlightElement(discussionSourceElement(marker.dataset.discussionMarkerId)) === block) || null;
-  }
-
-  // Each block's first marker, as discussionMarkerForBlock finds it, for one pass over many blocks.
+  // Each block's first marker in document order, in one pass over the markers.
   function discussionMarkersByBlock() {
     const markers = new Map();
     documentRoot.querySelectorAll('.discussion-marker[data-peer-spec-discussion-marker-owned="true"]').forEach(marker => {
       const block = discussionHighlightElement(discussionSourceElement(marker.dataset.discussionMarkerId));
-      if (block && !markers.has(block)) markers.set(block, marker);
+      if (!markers.has(block)) markers.set(block, marker);
     });
     return markers;
+  }
+
+  function discussionMarkerForBlock(block) {
+    return discussionMarkersByBlock().get(block) || null;
   }
 
   function setDiscussionStartVisibility(control, visible) {
