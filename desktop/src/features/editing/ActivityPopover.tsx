@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 
+import { commandShortcutLabel, useAppCommand } from "../../app/appCommands";
 import {
   Button,
   Icon,
@@ -34,6 +35,8 @@ import { type EditingState, useSpecificationEditing } from "./useEditing";
 
 import "./activity.css";
 
+const activityShortcut = commandShortcutLabel("show_activity");
+
 /**
  * The toolbar's Activity button and the popover under it (`agent.md` §2): a 720 by 520 panel for
  * the selected specification's agent mode, request queue and options. It is the same state the
@@ -51,12 +54,18 @@ export function ActivityButton(): ReactElement {
   const open = presenter?.open === true && specificationId !== null;
   const attention = editing.activity?.needs_attention === true;
   const paused = editing.activity?.paused === true && editing.activity.effective_mode !== "ParallelSessions";
+  // Ctrl+Shift+A shows or hides the activity, as the button does while a specification is selected.
+  const toggleActivity = useCallback(() => {
+    if (specificationId !== null) presenter?.toggle();
+  }, [specificationId, presenter]);
+  useAppCommand("show_activity", toggleActivity);
   return (
     <>
       <IconButton
         ref={button}
         variant="toolbar"
         label={activityLabel(attention, paused)}
+        shortcut={activityShortcut}
         icon={
           <span className="activity-button-icon">
             <Icon name="activity" />

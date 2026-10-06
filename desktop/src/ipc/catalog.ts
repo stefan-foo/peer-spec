@@ -15,6 +15,24 @@ export function catalogView(
   return call("catalog_view", { sort, query, visibility });
 }
 
+/**
+ * The title of a registered specification (the complete catalog, whether or not its source is
+ * available), or `null` when the catalog does not hold it, for example once its project is closed.
+ */
+export async function specificationTitle(specificationId: string): Promise<string | null> {
+  const catalog = await catalogView(
+    { projects: "LastUpdate", specifications: "LastUpdate", manual_project_order: [] },
+    "",
+    "Complete",
+  );
+  const rows = [
+    ...catalog.projects.flatMap((project) => project.specifications),
+    ...catalog.standalone_specs,
+    ...catalog.archived,
+  ];
+  return rows.find((row) => row.id === specificationId)?.title ?? null;
+}
+
 /** `moved_manual_order`: the complete manual order after dragging a project to an insertion gap. */
 export function movedManualOrder(
   sort: CatalogSort,

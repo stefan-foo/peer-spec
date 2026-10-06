@@ -2,7 +2,7 @@ import type { ReactElement } from "react";
 
 import { Button, Icon } from "../../components";
 import type { ProposalPresentation } from "../../generated/bindings";
-import { decisionHelp } from "./reviewModel";
+import { acceptAllLabel, decisionHelp } from "./reviewModel";
 import type { DiscussionReview } from "./reviewStore";
 
 /**
@@ -76,7 +76,7 @@ export function DecisionButtons({
       }}
     >
       <Icon name="check" size={iconSize} />
-      Accept all
+      {acceptAllLabel(presentation.detail)}
     </Button>
   );
   if (!inline) {
