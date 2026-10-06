@@ -76,10 +76,10 @@ export function DeleteDiscussionDialog({
         )}
         {failure !== null && <InlineNotice>{failure}</InlineNotice>}
         <div className="dialog-actions">
-          <Button disabled={deleting} onClick={onClose}>
+          <Button autoFocus disabled={deleting} onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="prominent" disabled={preview === null || deleting} onClick={confirm}>
+          <Button variant="destructive" disabled={preview === null || deleting} onClick={confirm}>
             Delete
           </Button>
         </div>

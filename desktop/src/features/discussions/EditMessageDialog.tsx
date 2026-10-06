@@ -41,7 +41,7 @@ export function EditMessageDialog({
   const canSave = !saving && body.trim() !== "";
 
   return (
-    <ModalDialog title="Edit message" onCancel={onClose} busy={saving} className="edit-message-dialog">
+    <ModalDialog title="Edit comment" onCancel={onClose} busy={saving} className="edit-message-dialog">
       <div className="dialog-form">
         <textarea
           className="edit-message-text"
