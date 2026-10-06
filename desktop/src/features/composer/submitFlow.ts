@@ -50,6 +50,7 @@ const refusalCodes: ReadonlySet<string> = new Set([
   "closed",
   "cancelled",
   "project_not_trusted",
+  "provider_setup_required",
 ]);
 
 /** Whether a call that failed with `code` may still have taken effect (see {@link refusalCodes}). */
