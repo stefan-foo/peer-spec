@@ -184,6 +184,8 @@ impl Workbench {
         // keeps the hold; a failed open releases it here.
         let log = diagnostics_log::attach(&store.directory);
         let runs = agent::recover(&store)?.failures;
+        // Follow-ups are never sent automatically after a restart; the person sends them again.
+        agent::hold_follow_ups_after_restart(&store.connection)?;
         let operations = review::recover(&store)?
             .into_iter()
             .map(|unrecorded| {

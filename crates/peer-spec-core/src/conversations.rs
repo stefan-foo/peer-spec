@@ -11,7 +11,7 @@ mod snapshot;
 mod summaries;
 pub use actor::Actor;
 pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
-pub(crate) use drafts::{TransientDraft, TransientInlineAnchor};
+pub(crate) use drafts::{TransientDraft, TransientInlineAnchor, append_to_reply};
 pub use preferences::{ComposerPreferences, DiscussionComposerMode};
 pub(crate) use snapshot::has_following_person_message;
 pub use snapshot::{ConversationSnapshot, MESSAGE_PAGE_SIZE, MessagePage};
@@ -587,15 +587,7 @@ pub(crate) fn post_submission(
         params![submission_id, draft_id, draft_revision, message_id],
     )?;
     if draft.revision == draft_revision {
-        let revision = next_version(draft_revision)?;
-        transaction.execute(
-            "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,?2,?3,'')",
-            params![draft_id, revision, title],
-        )?;
-        transaction.execute(
-            "UPDATE drafts SET revision=?2 WHERE id=?1",
-            params![draft_id, revision],
-        )?;
+        clear_taken_draft(transaction, draft_id, draft_revision, &title)?;
     }
     Ok(Submission {
         id: submission_id.to_owned(),
@@ -604,6 +596,50 @@ pub(crate) fn post_submission(
         message_id,
         conversation_id,
     })
+}
+
+/// Empties a draft whose current revision `draft_revision` was taken (posted, or kept as a
+/// discussion's follow-up), inside the caller's open transaction: its next revision has no text
+/// and keeps `title`.
+pub(crate) fn clear_taken_draft(
+    transaction: &Connection,
+    draft_id: &str,
+    draft_revision: i64,
+    title: &str,
+) -> Result<(), WorkbenchError> {
+    let revision = next_version(draft_revision)?;
+    transaction.execute(
+        "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,?2,?3,'')",
+        params![draft_id, revision, title],
+    )?;
+    transaction.execute(
+        "UPDATE drafts SET revision=?2 WHERE id=?1",
+        params![draft_id, revision],
+    )?;
+    Ok(())
+}
+
+/// The saved text of revision `draft_revision` of a posted discussion's reply draft, validated
+/// as a message a person may post: its discussion, title and body.
+pub(crate) fn reply_text(
+    connection: &Connection,
+    draft_id: &str,
+    draft_revision: i64,
+) -> Result<(String, String, String), WorkbenchError> {
+    let draft = required_draft(connection, draft_id)?;
+    let conversation_id = draft.conversation_id.ok_or_else(|| {
+        WorkbenchError::InvalidInput("Only a reply in a posted discussion can wait.".into())
+    })?;
+    let (title, body): (String, String) = connection
+        .query_row(
+            "SELECT title,body FROM draft_versions WHERE draft_id=?1 AND revision=?2",
+            params![draft_id, draft_revision],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| conflict("The submitted draft version does not exist."))?;
+    valid_text(&title, &body, true)?;
+    Ok((conversation_id, title, body))
 }
 
 impl Workbench {

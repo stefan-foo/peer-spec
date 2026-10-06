@@ -32,7 +32,7 @@ const BASELINE_VERSION: i64 = 11;
 /// `BASELINE_VERSION + i` to `BASELINE_VERSION + i + 1` and must preserve every existing row.
 type Upgrade = fn(&Connection) -> Result<(), WorkbenchError>;
 /// Upgrade steps in schema order; a new schema version appends one step.
-const UPGRADES: &[Upgrade] = &[upgrade_to_12];
+const UPGRADES: &[Upgrade] = &[upgrade_to_12, upgrade_to_13];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
 /// Object store layout: `objects/<first two hex digits>/<digest>`.
@@ -290,6 +290,13 @@ fn upgrade_to_12(connection: &Connection) -> Result<(), WorkbenchError> {
          UPDATE projects SET trust='Trusted';",
     )?;
     crate::agent::upgrade_to_12(connection)
+}
+
+/// Schema 12 → 13 (SPEC-008 D42): a discussion's follow-ups, their change versions and queue
+/// receipts, from the agent module. No existing row changes. Builds before schema 13 refuse an
+/// upgraded store as newer.
+fn upgrade_to_13(connection: &Connection) -> Result<(), WorkbenchError> {
+    crate::agent::upgrade_to_13(connection)
 }
 
 /// One serialized writer, owned by the workbench; each connection configures durability explicitly.
