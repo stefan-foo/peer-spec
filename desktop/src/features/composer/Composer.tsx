@@ -12,6 +12,7 @@ import {
   type PopUpOption,
 } from "../../components";
 import type { AgentModel, DiscussionComposerMode, Draft, SubmitReceipt } from "../../generated/bindings";
+import { discoverSkills } from "../../ipc/composer";
 import { useAgentModels } from "./AgentModels";
 import { composerModes, modeLabel, placeholderFor, sendAdvice } from "./composerAdvice";
 import type { ComposerSession } from "./composerSession";
@@ -136,13 +137,13 @@ export function Composer({
         </InlineNotice>
       )}
       <SkillInput
-        session={session}
+        editor={session}
         projection={snapshot.projection}
         disabled={!snapshot.loaded}
         readOnly={busy}
         label="Comment"
         placeholder={placeholderFor(snapshot.mode, snapshot.state)}
-        specificationId={draft.specification_id}
+        catalog={(operationId) => discoverSkills(operationId, draft.specification_id)}
         focusRequest={focusRequest + returnedFocus}
         onSend={() => {
           if (advice.canSend) void session.submit();
