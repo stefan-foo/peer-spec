@@ -147,3 +147,11 @@ Written on the Windows host; nothing here was built or run on macOS. This block 
 
 **Check on the Mac**
 `./scripts/test-core.sh -p peer-spec-core agent::policy agent::probe providers::codex persistence change_feed`, then `./scripts/test-core.sh -p peer-spec-probe`; the ignored real-profile test (`real_profile_allows_external_reads_and_denies_writes`) to confirm Seatbelt accepts the deny entries without the environment overrides; then build the app and exercise the switches with no default model saved.
+
+## 10. T5.1 Notices and SBOM in `build-app.sh` (added 2026-10-06)
+
+Written on the Windows host; `build-app.sh` was not run there. It no longer calls `prepare-renderer.sh` or `prepare-rust-licenses.py` (both removed). It now runs `python3 scripts/release-inventory.py verify-renderer` and `all --target aarch64-apple-darwin --cargo "$cargo_bin" --out .build/release/aarch64-apple-darwin`, then copies `RUST_NOTICES.txt` to the same bundle path as before and adds `third-party-notices.txt` and `sbom.cdx.json` under `Resources/THIRD_PARTY_NOTICES/`.
+- Before the build: `cargo fetch --locked` (the step reads the locked crates' `.crate` archives from `~/.cargo/registry/cache`; it never needs an extracted source cache). `cargo metadata --offline` also needs the registry index that `cargo fetch` caches.
+- Check: `python3 scripts/test-release-inventory.py`, then `python3 scripts/release-inventory.py all --target aarch64-apple-darwin` alone (about 103 registry crates plus 3 first-party, no npm, WKWebView listed as external, eight UniFFI MPL-2.0 packages) before the full build. Expected Windows-side numbers are in the T5.1 status note.
+- After `build-app.sh`: the bundle holds `Contents/Resources/THIRD_PARTY_NOTICES/rust/RUST_NOTICES.txt`, `third-party-notices.txt` and `sbom.cdx.json`; `.build/release/aarch64-apple-darwin/` holds `inventory.json` too. Confirm the macOS bundle contains no `peer-spec-desktop` entry in the SBOM (the native app ships `peer-spec-ffi` and `peer-spec-probe`); if a macOS desktop package ships later, change its `[[release-target]]` in `supply-chain/policy.toml`.
+- Tick the macOS box of T5.1 when both pass.
