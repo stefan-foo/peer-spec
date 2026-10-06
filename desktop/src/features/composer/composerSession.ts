@@ -189,6 +189,9 @@ export class ComposerSession {
 
   readonly getSnapshot = (): ComposerSnapshot => this.current;
 
+  /** The text as shown, for the text input that edits it. */
+  readonly getProjection = (): Projection => this.current.projection;
+
   /** Shows the saved text with its skill mentions, which only the core's codec can find. */
   async load(): Promise<void> {
     const body = this.current.draft.body;

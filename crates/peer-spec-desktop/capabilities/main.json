@@ -73,6 +73,16 @@
     "allow-discover-skills",
     "allow-validate-skill-mentions",
     "allow-rank-skills",
-    "allow-locate-skill-mentions"
+    "allow-locate-skill-mentions",
+    "allow-agent-prompt-settings",
+    "allow-save-agent-prompt-templates",
+    "allow-preview-agent-prompt",
+    "allow-prompt-refinement-settings",
+    "allow-save-prompt-refinement-settings",
+    "allow-discover-refinement-skills",
+    "allow-agent-edit-preferences",
+    "allow-save-agent-edit-preferences",
+    "allow-editing-options",
+    "allow-save-editing-options"
   ]
 }
