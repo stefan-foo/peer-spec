@@ -16,6 +16,12 @@ use std::collections::HashSet;
 pub(super) const HOLDS_QUEUE_UNTIL_SKIPPED: &str =
     "state IN('Failed','Rejected','NeedsClarification')";
 
+/// The SQL condition, for an `editing_jobs` row aliased `j` joined with its `editing_specs` row
+/// aliased `e`, that the job holds its paused ordered queue: the queue is paused in an ordered
+/// mode and the job is an ordered request in a state [`EditingJobState::holds_paused_queue`]
+/// names, which is every state [`blocker`] reports. The state list and the predicate change together.
+pub(crate) const HOLDS_PAUSED_QUEUE: &str = "e.paused=1 AND e.effective_mode!='ParallelSessions' AND j.mode!='ParallelSessions' AND j.state IN('Failed','Rejected','NeedsClarification','RecoveryRequired','NeedsResubmission')";
+
 /// The SQL form of [`EditingJobState::revisable`]; the two lists change together.
 pub(super) const REVISABLE: &str = "state IN('Queued','NeedsResubmission','Failed','Rejected','Cancelled','RecoveryRequired','NeedsClarification')";
 
@@ -53,6 +59,14 @@ impl EditingJobState {
             self,
             Self::Failed | Self::Rejected | Self::NeedsClarification
         )
+    }
+
+    /// The job holds a paused ordered queue until the person acts on it: it must be retried or
+    /// skipped, needs source recovery or needs resubmission. These are the states of every
+    /// [`QueueBlockerKind`]; the SQL form is [`HOLDS_PAUSED_QUEUE`].
+    pub fn holds_paused_queue(self) -> bool {
+        self.holds_queue_until_skipped()
+            || matches!(self, Self::RecoveryRequired | Self::NeedsResubmission)
     }
 
     /// The states `revise_queued_edit` supersedes: waiting, or ended or held without a result.

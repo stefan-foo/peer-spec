@@ -76,6 +76,36 @@ pub struct DiscussionSummary {
     pub resolved: bool,
     pub latest_message_ordinal: Option<i64>,
     pub is_unread: bool,
+    /// First commit time of the newest message (UTC ISO 8601); absent without a message.
+    pub last_activity_at: Option<String>,
+    pub preview: Option<DiscussionPreview>,
+    pub attention: Option<DiscussionAttention>,
+}
+
+/// The newest message of a discussion as one bounded line, with its author.
+#[derive(uniffi::Record)]
+pub struct DiscussionPreview {
+    pub author: MessageActor,
+    pub text: String,
+}
+
+/// What a discussion needs from the person, most urgent first; derived by the core.
+#[derive(uniffi::Enum)]
+pub enum DiscussionAttention {
+    Question,
+    Review,
+    RunFailed,
+    QueuePaused,
+}
+impl From<core::DiscussionAttention> for DiscussionAttention {
+    fn from(value: core::DiscussionAttention) -> Self {
+        match value {
+            core::DiscussionAttention::Question => Self::Question,
+            core::DiscussionAttention::Review => Self::Review,
+            core::DiscussionAttention::RunFailed => Self::RunFailed,
+            core::DiscussionAttention::QueuePaused => Self::QueuePaused,
+        }
+    }
 }
 impl From<core::DiscussionSummary> for DiscussionSummary {
     fn from(value: core::DiscussionSummary) -> Self {
@@ -91,6 +121,12 @@ impl From<core::DiscussionSummary> for DiscussionSummary {
             resolved: value.resolved,
             latest_message_ordinal: value.latest_message_ordinal,
             is_unread: value.is_unread,
+            last_activity_at: value.last_activity_at,
+            preview: value.preview.map(|preview| DiscussionPreview {
+                author: preview.author.into(),
+                text: preview.text,
+            }),
+            attention: value.attention.map(Into::into),
         }
     }
 }

@@ -398,7 +398,8 @@ pub(super) fn save_published(
 }
 /// Publishes the committed state around one run after the commit that changed it: `RunChanged`,
 /// `SteeringChanged`, `ConversationChanged` for its discussion (agent replies and provider titles)
-/// and `EditingChanged` for its specification, each only when its version advanced.
+/// and `EditingChanged` for its specification, each only when its version advanced, and
+/// `DiscussionAttentionChanged` when the run's change altered what its discussion needs.
 ///
 /// A run whose new snapshot is terminal may have released one of the shared provider reservations
 /// (REQ-050.10), so it raises every queue dispatcher's wake signal.
@@ -440,11 +441,14 @@ pub(crate) fn publish_run(state: &WriterSection<'_>, run_id: &str) -> Result<(),
     }
     state.publish(ChangeKind::committed(Ok(conversation), |version| {
         ChangeKind::ConversationChanged {
-            conversation_id,
+            conversation_id: conversation_id.clone(),
             version,
         }
     }))?;
     super::scheduling::publish_editing(state, &specification_id)?;
+    if run_changed {
+        crate::conversations::publish_attention(state, &specification_id, Some(&conversation_id))?;
+    }
     let status: Option<AgentRunStatus> =
         serde_json::from_value(serde_json::Value::String(status)).ok();
     if run_changed

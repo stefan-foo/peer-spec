@@ -102,6 +102,11 @@ pub fn is_outstanding(status: ProposalStatus) -> bool {
     matches!(status, ProposalStatus::Pending | ProposalStatus::Conflicted)
 }
 
+/// SQL condition, for a `proposals` row aliased `p`, that the proposal waits for review: it is
+/// [`is_outstanding`] (the status list changes with it) and no later version of the discussion
+/// revises it.
+pub(crate) const CURRENT_OUTSTANDING_PROPOSAL: &str = "json_extract(p.status,'$') IN('Pending','Conflicted') AND NOT EXISTS(SELECT 1 FROM proposals successor WHERE successor.conversation_id=p.conversation_id AND successor.predecessor_id=p.id)";
+
 /// Where a suggestion sits in its discussion's transcript and what its inline controls offer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]

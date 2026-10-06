@@ -208,3 +208,19 @@ Written on the Windows host; nothing here was built or run on macOS. The core ch
 
 **Check on the Mac**
 `./scripts/test-core.sh -p peer-spec-core agent::scheduling` and `./scripts/test-core.sh -p peer-spec-core recovery`, then `build-app.sh` and `scripts/test-native-proposals.sh --sequential-run-now-only` (Run now and the blocked-queue bar; any expectation that a removed request blocks the queue no longer holds).
+
+## 15. 2026-10-06: Discussion rows that explain themselves, and Needs attention (T3.1)
+
+Written on the Windows host; `cargo check -p peer-spec-ffi --target aarch64-apple-darwin` passed, nothing was built or run on macOS. The Swift app need not show any of this yet.
+
+**New FFI surface (additive; regenerate the bindings with `build-app.sh`)**
+- `DiscussionSummary.lastActivityAt: String?` (UTC ISO 8601 first-commit time of the newest message; nil without a message), `DiscussionSummary.preview: DiscussionPreview?` (`author: MessageActor`, `text`: one line, at most 120 characters plus `…`, Markdown as written) and `DiscussionSummary.attention: DiscussionAttention?` (`question`, `review`, `runFailed`, `queuePaused`, most urgent first; derived by the core).
+- `ChangeKind.discussionAttentionChanged(specificationId:)`: what discussions of a specification need changed without a discussion change (a run, question, proposal or queued request); re-read that specification's discussion lists. `WorkbenchChanges.swift` gained an empty `case` for it so the `switch` stays exhaustive (not compiled).
+- The core's `DiscussionFilter::NeedsAttention` is not in `DiscussionListFilter` yet, so the navigator's `switch`es are untouched.
+
+**Follow-through to adopt (Swift)**
+- Show `attention` on `DiscussionRow` (it currently derives activity from `AgentRunPresentation` and `EditingActivityPresentation` per row; the core value can replace the per-row run observation for this purpose), and a relative time and preview if the native list wants them.
+- Add `.needsAttention` to `DiscussionListFilter` (FFI) and to `navigatorChoices`, `title` and `ConversationWorkspace.isComposerEntry` (a composer never needs attention), and reload the list on `discussionAttentionChanged`.
+
+**Check on the Mac**
+`./scripts/test-core.sh -p peer-spec-core conversations::summaries`, then `build-app.sh` (the Swift `case` above) and `scripts/test-native-conversations.sh` if the list is adopted.

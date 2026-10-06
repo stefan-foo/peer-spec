@@ -36,7 +36,13 @@
 //! Lock order: writer, then catalog, then this feed's lock. The feed lock is held only to append
 //! or copy notices and never while waiting; wakers are woken after it is released.
 //!
-//! Dependencies: execution (timer) and the error type. Committing modules depend on this one.
+//! [`ChangeKind::DiscussionAttentionChanged`] is the one notice deduplicated by value: the feed
+//! remembers the derived attention it last announced per discussion and publishes when a newly
+//! derived value differs.
+//!
+//! Dependencies: execution (timer), the error type and the discussion attention value. Committing
+//! modules depend on this one.
+use crate::conversations::DiscussionAttention;
 use crate::execution::{Executor, Sleep, recover_lock};
 use crate::{Workbench, WorkbenchError};
 use std::collections::{HashMap, VecDeque};
@@ -117,6 +123,12 @@ pub enum ChangeKind {
     /// re-read the settings of `area`. Not versioned and not tied to a specification; every save
     /// publishes one, and an interface that made the save may ignore its own notice.
     SettingsChanged { area: SettingsArea },
+    /// What one or more discussions of a specification need from the person
+    /// (`DiscussionSummary::attention`) changed without a change to the discussions themselves:
+    /// a run, question, proposal or queued request changed it. Re-read that specification's
+    /// discussion lists. Not versioned; published only when a derived value differs from the one
+    /// last announced (or was not announced yet in this session).
+    DiscussionAttentionChanged { specification_id: String },
     /// Notices were missed or cannot be described; re-read every visible snapshot.
     Resync,
 }
@@ -187,6 +199,9 @@ struct FeedState {
     retained: VecDeque<ChangeNotice>,
     /// The last published version per versioned record.
     published: HashMap<VersionKey, u64>,
+    /// The derived attention last announced per discussion, for
+    /// [`ChangeKind::DiscussionAttentionChanged`]. Bounded like `published`.
+    attention: HashMap<String, Option<DiscussionAttention>>,
     waiters: Vec<(u64, Waker)>,
     next_waiter: u64,
     /// Set once by [`ChangeFeed::close`]; every wait then fails with [`WorkbenchError::Closed`].
@@ -243,6 +258,7 @@ impl ChangeFeed {
                 latest: 0,
                 retained: VecDeque::with_capacity(SUBSCRIBER_QUEUE),
                 published: HashMap::new(),
+                attention: HashMap::new(),
                 waiters: Vec::new(),
                 next_waiter: 0,
                 closed: false,
@@ -259,7 +275,42 @@ impl ChangeFeed {
     pub(crate) fn publish(&self, kind: ChangeKind) -> bool {
         // A panic cannot leave the feed half-updated in a way later calls cannot handle: the
         // window, counter and waiter list are each updated by single operations.
+        let state = recover_lock(&self.state);
+        self.append(state, kind)
+    }
+
+    /// Records the attention just derived from committed rows for discussions of
+    /// `specification_id` and appends one [`ChangeKind::DiscussionAttentionChanged`] when any of
+    /// them differs from the value last announced for it, or was never announced. Returns whether
+    /// a notice was appended.
+    pub(crate) fn publish_attention(
+        &self,
+        specification_id: &str,
+        observed: Vec<(String, Option<DiscussionAttention>)>,
+    ) -> bool {
         let mut state = recover_lock(&self.state);
+        let mut changed = false;
+        for (conversation_id, attention) in observed {
+            if state.attention.get(&conversation_id) != Some(&attention) {
+                if state.attention.len() >= REMEMBERED_VERSIONS {
+                    state.attention.clear();
+                }
+                state.attention.insert(conversation_id, attention);
+                changed = true;
+            }
+        }
+        changed
+            && self.append(
+                state,
+                ChangeKind::DiscussionAttentionChanged {
+                    specification_id: specification_id.to_owned(),
+                },
+            )
+    }
+
+    /// Appends `kind` under the held feed lock and wakes every waiting subscriber, skipping a
+    /// versioned kind whose version was already published.
+    fn append(&self, mut state: std::sync::MutexGuard<'_, FeedState>, kind: ChangeKind) -> bool {
         if let Some((key, version)) = kind.version_key() {
             if state
                 .published
