@@ -10,12 +10,28 @@ import {
   SegmentedControl,
   SelectableList,
 } from "../../components";
-import type { ProjectRow, RepositoryBranchPreview } from "../../generated/bindings";
+import type {
+  CatalogSnapshot,
+  ProjectRow,
+  RepositoryBranchPreview,
+  RepositorySnapshot,
+} from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
-import { repositoryBranchPreview } from "../../ipc/repositories";
+import {
+  deleteRepositoryWorktree,
+  fetchRepositoryBranches,
+  openRepositoryWorktree,
+  previewRepositoryWorktreeDeletion,
+  repositoryBranchPreview,
+  switchRepositoryBranch,
+} from "../../ipc/repositories";
+import { OperationControls } from "./OperationControls";
 import {
   type RepositoryEntry,
+  canOpenWorktree,
   checkoutName,
+  currentLocalBranch,
+  deletionUnavailableReason,
   filterBranches,
   filterWorktrees,
   isLinkedWorktree,
@@ -23,6 +39,9 @@ import {
   shortCommit,
   worktreeName,
 } from "./repositoryModel";
+import { useRepositoryOperation } from "./useRepositoryOperation";
+import { type OpenedWorktree, WorktreeCheckoutDialog } from "./WorktreeCheckoutDialog";
+import { WorktreeDeletionDialog } from "./WorktreeDeletionDialog";
 import { WorktreeIcon } from "./WorktreeIcon";
 
 import "./repositories.css";
@@ -34,187 +53,496 @@ type Preview =
   | { kind: "loaded"; preview: RepositoryBranchPreview }
   | { kind: "failed"; message: string };
 
+/** The sheet shown over the Git dialog, if any. */
+type Overlay =
+  | { kind: "checkout"; reference: string; useExisting: boolean }
+  // `source` is the repository the deletion was previewed against; the core checks its revision.
+  | { kind: "deletion"; target: RepositorySnapshot; source: RepositorySnapshot };
+
 interface RepositoryDialogProps {
   project: ProjectRow;
   entry: RepositoryEntry;
-  /** Reads the repository again: the explicit refresh. */
+  /** Reads the repository again: the explicit refresh, and after every command. */
   onRefresh: () => void;
+  /** A command changed the catalog (a switch, a deletion, a stopped create): read it again. */
+  onCatalogChanged: () => void;
+  /** A worktree opened as a project: the host selects it and closes this dialog. */
+  onWorktreeOpened: (opened: OpenedWorktree) => void;
+  /** A worktree was deleted; `catalog` is the catalog without the projects that closed with it. */
+  onWorktreeDeleted: (catalog: CatalogSnapshot) => void;
   onClose: () => void;
 }
 
 /**
- * Git browser for the current project, read only (the inspection half of the native Git sheet):
- * the current checkout, then Branches and Worktrees as searchable lists, with the specifications
- * committed at the selected branch. Refresh reads Git again. Fetching, switching and creating
- * worktrees are changes (T4.3) and stay disabled. When Git is missing or too old the core's
- * message, which names the minimum, is shown instead of the lists (SCN-227).
+ * Git browser for the current project (the native Git sheet): the current checkout, then Branches
+ * and Worktrees as searchable lists, with the specifications committed at the selected branch.
+ * Refresh reads Git again.
+ *
+ * Commands are explicit buttons on the selection, never a side effect of looking: Fetch branches,
+ * Switch branch (or a new branch from the current one), New worktree… and Open worktree… (the
+ * checkout sheet), and on the Worktrees tab Open worktree and Delete worktree… (after the core's
+ * preview and a confirmation that starts on Cancel). One command runs at a time, with Git's
+ * progress and a Cancel button; the core's error text, which includes leftover-lock guidance after
+ * a stopped command, is shown as it is. When Git is missing or too old the core's message, which
+ * names the minimum, is shown instead of the lists (SCN-227).
  */
-export function RepositoryDialog({ project, entry, onRefresh, onClose }: RepositoryDialogProps) {
+export function RepositoryDialog({
+  project,
+  entry,
+  onRefresh,
+  onCatalogChanged,
+  onWorktreeOpened,
+  onWorktreeDeleted,
+  onClose,
+}: RepositoryDialogProps) {
   const { snapshot } = entry;
   const [view, setView] = useState<View>("branches");
   const [query, setQuery] = useState("");
   const [selectedReference, setSelectedReference] = useState<string | undefined>(undefined);
   const [selectedWorktree, setSelectedWorktree] = useState<string | undefined>(undefined);
+  const [overlay, setOverlay] = useState<Overlay | null>(null);
+  const [creatingBranch, setCreatingBranch] = useState(false);
+  const [newBranch, setNewBranch] = useState("");
+  const [commandFailure, setCommandFailure] = useState<string | null>(null);
+  const [previewingDeletion, setPreviewingDeletion] = useState(false);
+  const operation = useRepositoryOperation();
 
-  const branches =
-    snapshot === undefined || snapshot === null ? [] : filterBranches(snapshot.branches, query);
-  const worktrees =
-    snapshot === undefined || snapshot === null ? [] : filterWorktrees(snapshot.worktrees, query);
+  const readable = snapshot !== undefined && snapshot !== null;
+  const branches = readable ? filterBranches(snapshot.branches, query) : [];
+  const worktrees = readable ? filterWorktrees(snapshot.worktrees, query) : [];
   // The current branch and worktree are selected until the user picks another, as in the native sheet.
-  const currentReference =
-    snapshot === undefined || snapshot === null
-      ? undefined
-      : snapshot.branches.find((branch) => !branch.remote && branch.name === snapshot.branch)?.reference;
-  const shownReference = selectedReference ?? currentReference;
-  const shownWorktree = selectedWorktree ?? snapshot?.root;
+  const current = readable ? currentLocalBranch(snapshot) : undefined;
+  const shownReference = selectedReference ?? current?.reference;
+  const shownWorktree = selectedWorktree ?? (readable ? snapshot.root : undefined);
   const selectedBranch = branches.find((branch) => branch.reference === shownReference);
+  const selectedTree = worktrees.find((tree) => tree.path === shownWorktree);
 
+  const working = operation.running !== null || previewingDeletion;
+
+  const finish = (result: { kind: "done" } | { kind: "cancelled" } | { kind: "failed"; message: string }) => {
+    if (result.kind === "failed") {
+      setCommandFailure(result.message);
+    }
+    onRefresh();
+    return result.kind === "done";
+  };
+
+  const fetchBranches = async () => {
+    setCommandFailure(null);
+    finish(
+      await operation.run("Fetching branches…", async (id) => {
+        await fetchRepositoryBranches(id, project.id);
+      }),
+    );
+  };
+
+  const switchBranch = async (reference: string, branchName: string | null): Promise<boolean> => {
+    if (!readable) {
+      return false;
+    }
+    setCommandFailure(null);
+    const done = finish(
+      await operation.run("Switching branch…", async (id) => {
+        await switchRepositoryBranch(
+          id,
+          project.id,
+          project.catalog_generation,
+          snapshot.revision,
+          reference,
+          branchName,
+        );
+      }),
+    );
+    // The core publishes the catalog it rediscovered; read it again either way, since a stopped
+    // switch may have changed the checkout partway.
+    onCatalogChanged();
+    return done;
+  };
+
+  const openWorktree = async (path: string) => {
+    setCommandFailure(null);
+    const result = await operation.run("Opening worktree…", (id) =>
+      openRepositoryWorktree(id, project.id, path),
+    );
+    if (result.kind === "done") {
+      onWorktreeOpened({ result: result.value, paths: null, chooseVisibility: true });
+      return;
+    }
+    finish(result);
+    onCatalogChanged();
+  };
+
+  const requestDeletion = async (path: string) => {
+    if (!readable) {
+      return;
+    }
+    setCommandFailure(null);
+    setPreviewingDeletion(true);
+    try {
+      const target = await previewRepositoryWorktreeDeletion(project.id, path);
+      setOverlay({ kind: "deletion", target, source: snapshot });
+    } catch (error: unknown) {
+      setCommandFailure(describeFailure(error));
+    } finally {
+      setPreviewingDeletion(false);
+    }
+  };
+
+  const deleteWorktree = async (target: RepositorySnapshot, source: RepositorySnapshot) => {
+    setOverlay(null);
+    setCommandFailure(null);
+    const result = await operation.run("Deleting worktree…", (id) =>
+      deleteRepositoryWorktree(
+        id,
+        project.id,
+        project.catalog_generation,
+        source.revision,
+        target.root,
+        target.revision,
+      ),
+    );
+    if (result.kind === "done") {
+      onWorktreeDeleted(result.value);
+    } else {
+      onCatalogChanged();
+    }
+    finish(result);
+  };
+
+  const closeOrStop = () => {
+    if (operation.running !== null) {
+      operation.cancel();
+    } else if (!previewingDeletion) {
+      onClose();
+    }
+  };
+
+  const deletionReason = readable ? deletionUnavailableReason(snapshot, worktrees, shownWorktree) : null;
   const busy = entry.loading;
+  const shownFailure = commandFailure ?? entry.failure;
   return (
-    <ModalDialog title="Git" onCancel={onClose} className="repository-dialog">
-      <div className="repository-heading">
-        <span className="repository-project">{project.label}</span>
-        <InfoButton
-          title="About Git worktrees"
-          details="Each worktree keeps its own specifications and discussions. Closing a project keeps its Git folder on disk. Switching branches, fetching and creating worktrees are not available yet."
-        />
-        <IconButton
-          variant="borderless"
-          size="small"
-          label="Refresh branches and worktrees"
-          icon={<Icon name="refresh" size={13} />}
-          disabled={busy}
-          onClick={onRefresh}
-        />
-      </div>
-      {snapshot === undefined || snapshot === null ? (
-        busy ? (
-          <p className="dialog-note">Reading repository…</p>
-        ) : null
-      ) : (
-        <>
-          <div className="repository-current">
-            <div className="repository-current-head">
-              <span className="repository-caption">Current branch</span>
-              <span className="repository-caption" data-changes={snapshot.has_changes}>
-                {snapshot.has_changes ? "Local changes" : "Clean"}
+    <>
+      <ModalDialog title="Git" onCancel={closeOrStop} className="repository-dialog">
+        <div className="repository-heading">
+          <span className="repository-project">{project.label}</span>
+          <InfoButton
+            title="About Git worktrees"
+            details="Switch branch changes the files in this worktree. New worktree creates a separate folder and keeps your current branch and local edits in place. Open worktree opens an existing folder as a project. Each worktree keeps its own specifications and discussions. Closing a project keeps its Git folder on disk."
+          />
+          <IconButton
+            variant="borderless"
+            size="small"
+            label="Refresh branches and worktrees"
+            icon={<Icon name="refresh" size={13} />}
+            disabled={busy || working}
+            onClick={onRefresh}
+          />
+        </div>
+        {!readable ? (
+          busy ? (
+            <p className="dialog-note">Reading repository…</p>
+          ) : null
+        ) : (
+          <>
+            <div className="repository-current">
+              <div className="repository-current-head">
+                <span className="repository-caption">Current branch</span>
+                <span className="repository-caption" data-changes={snapshot.has_changes}>
+                  {snapshot.has_changes ? "Local changes" : "Clean"}
+                </span>
+              </div>
+              <span className="repository-current-name" title={checkoutName(snapshot)}>
+                {checkoutName(snapshot)}
+              </span>
+              <span className="repository-caption repository-path" title={snapshot.root}>
+                {isLinkedWorktree(snapshot) ? "Linked worktree · " : "Main worktree · "}
+                {snapshot.root}
               </span>
             </div>
-            <span className="repository-current-name" title={checkoutName(snapshot)}>
-              {checkoutName(snapshot)}
-            </span>
-            <span className="repository-caption repository-path" title={snapshot.root}>
-              {isLinkedWorktree(snapshot) ? "Linked worktree · " : "Main worktree · "}
-              {snapshot.root}
-            </span>
-          </div>
-          <SegmentedControl
-            label="Repository view"
-            value={view}
-            onChange={(next) => {
-              setView(next);
-              setQuery("");
-            }}
-            segments={[
-              { value: "branches", label: "Branches" },
-              { value: "worktrees", label: `Worktrees (${String(snapshot.worktrees.length)})` },
-            ]}
-          />
-          <input
-            type="search"
-            className="repository-search"
-            placeholder={view === "branches" ? "Find branch" : "Find worktree"}
-            aria-label={view === "branches" ? "Find branch" : "Find worktree"}
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-            }}
-          />
-          <div className="repository-list">
-            {view === "branches" ? (
-              <SelectableList
-                label="Branches"
-                items={branches}
-                getId={(branch) => branch.reference}
-                selectedId={shownReference}
-                onSelect={setSelectedReference}
-                emptyContent={query === "" ? "No branches yet" : "No matching branches"}
-                renderItem={(branch) => (
-                  <div className="repository-row">
-                    <Icon name="branch" size={13} />
-                    <span className="repository-row-title" title={branch.name}>
-                      {branch.name}
-                    </span>
-                    <span className="repository-caption">
-                      {branch.worktree_path === null
-                        ? branch.remote
-                          ? "Remote"
-                          : ""
-                        : branch.worktree_path === snapshot.root
-                          ? "Current"
-                          : "In worktree"}
-                    </span>
-                  </div>
-                )}
-              />
-            ) : (
-              <SelectableList
-                label="Worktrees"
-                items={worktrees}
-                getId={(tree) => tree.path}
-                selectedId={shownWorktree}
-                onSelect={setSelectedWorktree}
-                emptyContent={query === "" ? "No worktrees" : "No matching worktrees"}
-                renderItem={(tree) => (
-                  <div className="repository-row">
-                    <WorktreeIcon linked={!isMainWorktree(snapshot, tree.path)} size={13} />
-                    <span className="repository-row-stack">
-                      <span className="repository-row-title">{worktreeName(tree)}</span>
-                      <span className="repository-caption repository-path" title={tree.path}>
-                        {tree.path}
+            <SegmentedControl
+              label="Repository view"
+              value={view}
+              onChange={(next) => {
+                setView(next);
+                setQuery("");
+                setCreatingBranch(false);
+              }}
+              segments={[
+                { value: "branches", label: "Branches" },
+                { value: "worktrees", label: `Worktrees (${String(snapshot.worktrees.length)})` },
+              ]}
+            />
+            <input
+              type="search"
+              className="repository-search"
+              placeholder={view === "branches" ? "Find branch" : "Find worktree"}
+              aria-label={view === "branches" ? "Find branch" : "Find worktree"}
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+              }}
+            />
+            <div className="repository-list">
+              {view === "branches" ? (
+                <SelectableList
+                  label="Branches"
+                  items={branches}
+                  getId={(branch) => branch.reference}
+                  selectedId={shownReference}
+                  onSelect={setSelectedReference}
+                  emptyContent={query === "" ? "No branches yet" : "No matching branches"}
+                  renderItem={(branch) => (
+                    <div className="repository-row">
+                      <Icon name="branch" size={13} />
+                      <span className="repository-row-title" title={branch.name}>
+                        {branch.name}
                       </span>
-                    </span>
-                    <span className="repository-caption">
-                      {[
-                        tree.path === snapshot.root ? "Current" : "",
-                        tree.prunable ? "Missing" : "",
-                        tree.locked ? "Locked" : "",
-                      ]
-                        .filter((part) => part !== "")
-                        .join(" · ")}
-                    </span>
-                  </div>
+                      <span className="repository-caption">
+                        {branch.worktree_path === null
+                          ? branch.remote
+                            ? "Remote"
+                            : ""
+                          : branch.worktree_path === snapshot.root
+                            ? "Current"
+                            : "In worktree"}
+                      </span>
+                    </div>
+                  )}
+                />
+              ) : (
+                <SelectableList
+                  label="Worktrees"
+                  items={worktrees}
+                  getId={(tree) => tree.path}
+                  selectedId={shownWorktree}
+                  onSelect={setSelectedWorktree}
+                  emptyContent={query === "" ? "No worktrees" : "No matching worktrees"}
+                  renderItem={(tree) => (
+                    <div className="repository-row">
+                      <WorktreeIcon linked={!isMainWorktree(snapshot, tree.path)} size={13} />
+                      <span className="repository-row-stack">
+                        <span className="repository-row-title">{worktreeName(tree)}</span>
+                        <span className="repository-caption repository-path" title={tree.path}>
+                          {tree.path}
+                        </span>
+                      </span>
+                      <span className="repository-caption">
+                        {[
+                          tree.path === snapshot.root ? "Current" : "",
+                          tree.prunable ? "Missing" : "",
+                          tree.locked ? "Locked" : "",
+                        ]
+                          .filter((part) => part !== "")
+                          .join(" · ")}
+                      </span>
+                    </div>
+                  )}
+                />
+              )}
+            </div>
+            {view === "branches" ? (
+              <>
+                <div className="repository-actions">
+                  <span className="repository-selection" title={selectedBranch?.name}>
+                    {selectedBranch?.name ?? "Select a branch"}
+                  </span>
+                  {selectedBranch !== undefined && selectedBranch.worktree_path !== null ? (
+                    <Button
+                      disabled={working}
+                      onClick={() => {
+                        setOverlay({
+                          kind: "checkout",
+                          reference: selectedBranch.reference,
+                          useExisting: true,
+                        });
+                      }}
+                    >
+                      Open worktree…
+                    </Button>
+                  ) : (
+                    <Button
+                      disabled={working || selectedBranch === undefined}
+                      title="Switch files in the current worktree to the selected branch"
+                      onClick={() => {
+                        if (selectedBranch !== undefined) {
+                          void switchBranch(selectedBranch.reference, null);
+                        }
+                      }}
+                    >
+                      Switch branch
+                    </Button>
+                  )}
+                  <Button
+                    variant="prominent"
+                    disabled={working || selectedBranch === undefined}
+                    onClick={() => {
+                      if (selectedBranch !== undefined) {
+                        setOverlay({
+                          kind: "checkout",
+                          reference: selectedBranch.reference,
+                          useExisting: false,
+                        });
+                      }
+                    }}
+                  >
+                    New worktree…
+                  </Button>
+                </div>
+                {current !== undefined && (
+                  <details
+                    className="repository-new-branch"
+                    open={creatingBranch}
+                    onToggle={(event) => {
+                      setCreatingBranch(event.currentTarget.open);
+                    }}
+                  >
+                    <summary>New branch in current worktree</summary>
+                    <form
+                      className="repository-new-branch-row"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void switchBranch(current.reference, newBranch).then((done) => {
+                          if (done) {
+                            setNewBranch("");
+                            setCreatingBranch(false);
+                          }
+                        });
+                      }}
+                    >
+                      <input
+                        type="text"
+                        className="repository-text-field"
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="New branch name"
+                        aria-label="New branch name"
+                        value={newBranch}
+                        disabled={working}
+                        onChange={(event) => {
+                          setNewBranch(event.target.value);
+                        }}
+                      />
+                      <Button submit disabled={working || newBranch.trim() === ""}>
+                        Create and switch
+                      </Button>
+                    </form>
+                  </details>
                 )}
-              />
+                {selectedBranch !== undefined && (
+                  <BranchPreview
+                    key={`${selectedBranch.reference}@${snapshot.revision}`}
+                    projectId={project.id}
+                    reference={selectedBranch.reference}
+                  />
+                )}
+              </>
+            ) : (
+              <div className="repository-actions">
+                <Button
+                  disabled={working || deletionReason !== null || selectedTree === undefined}
+                  title={
+                    deletionReason ??
+                    "Delete the selected worktree folder; keep its branch and discussion history"
+                  }
+                  onClick={() => {
+                    if (selectedTree !== undefined) {
+                      void requestDeletion(selectedTree.path);
+                    }
+                  }}
+                >
+                  Delete worktree…
+                </Button>
+                <span className="repository-spacer" />
+                <Button
+                  disabled={working || !canOpenWorktree(selectedTree)}
+                  onClick={() => {
+                    if (selectedTree !== undefined) {
+                      void openWorktree(selectedTree.path);
+                    }
+                  }}
+                >
+                  Open worktree
+                </Button>
+                <Button
+                  variant="prominent"
+                  disabled={working || snapshot.branches.length === 0}
+                  onClick={() => {
+                    const reference = current?.reference ?? snapshot.branches[0]?.reference;
+                    if (reference !== undefined) {
+                      setOverlay({ kind: "checkout", reference, useExisting: false });
+                    }
+                  }}
+                >
+                  New worktree…
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+        {shownFailure !== null && (
+          <div className="repository-failure">
+            {commandFailure !== null ? (
+              <InlineNotice>{commandFailure}</InlineNotice>
+            ) : (
+              <InlineNotice
+                title={snapshot === undefined ? "Git unavailable" : "Couldn’t read the repository"}
+              >
+                {shownFailure}
+              </InlineNotice>
             )}
           </div>
-          {view === "branches" && selectedBranch !== undefined && (
-            <BranchPreview
-              key={`${selectedBranch.reference}@${snapshot.revision}`}
-              projectId={project.id}
-              reference={selectedBranch.reference}
-            />
+        )}
+        {operation.cancelFailure !== null && <InlineNotice>{operation.cancelFailure}</InlineNotice>}
+        <div className="dialog-actions">
+          <Button
+            disabled={working || !readable}
+            title="Download new branches and commits from the remotes"
+            onClick={() => {
+              void fetchBranches();
+            }}
+          >
+            Fetch branches
+          </Button>
+          <span className="repository-spacer" />
+          <OperationControls operation={operation} />
+          {previewingDeletion && (
+            <span className="repository-operation" role="status">
+              Reading worktree…
+            </span>
           )}
-        </>
+          <Button variant="prominent" onClick={onClose} disabled={working} autoFocus>
+            Done
+          </Button>
+        </div>
+      </ModalDialog>
+      {overlay?.kind === "checkout" && readable && (
+        <WorktreeCheckoutDialog
+          project={project}
+          snapshot={snapshot}
+          initialReference={overlay.reference}
+          initialUseExisting={overlay.useExisting}
+          onOpened={(opened) => {
+            setOverlay(null);
+            onWorktreeOpened(opened);
+          }}
+          onCatalogMayHaveChanged={onCatalogChanged}
+          onClose={() => {
+            setOverlay(null);
+          }}
+        />
       )}
-      {entry.failure !== null && (
-        <InlineNotice title={snapshot === undefined ? "Git unavailable" : "Couldn’t read the repository"}>
-          {entry.failure}
-        </InlineNotice>
+      {overlay?.kind === "deletion" && (
+        <WorktreeDeletionDialog
+          target={overlay.target}
+          onConfirm={() => {
+            void deleteWorktree(overlay.target, overlay.source);
+          }}
+          onCancel={() => {
+            setOverlay(null);
+          }}
+        />
       )}
-      <div className="dialog-actions">
-        <Button disabled title="Fetching is not available yet">
-          Fetch branches
-        </Button>
-        <Button disabled title="Switching branches is not available yet">
-          Switch branch
-        </Button>
-        <span className="repository-spacer" />
-        <Button variant="prominent" onClick={onClose} autoFocus>
-          Done
-        </Button>
-      </div>
-    </ModalDialog>
+    </>
   );
 }
 

@@ -1,4 +1,12 @@
-import type { RepositoryBranch, RepositorySnapshot, RepositoryWorktree } from "../../generated/bindings";
+import type {
+  ChangeNotice,
+  OperationProgress,
+  ProjectRow,
+  RepositoryBranch,
+  RepositorySnapshot,
+  RepositoryWorktree,
+  SpecificationRow,
+} from "../../generated/bindings";
 
 /** Where a project's repository stands in this window; the core's snapshot is the only source of facts. */
 export interface RepositoryEntry {
@@ -86,4 +94,155 @@ export function filterWorktrees(
 /** A worktree's title: its branch, `Detached at <sha>`, or `Bare repository`. */
 export function worktreeName(tree: RepositoryWorktree): string {
   return headName(tree.branch, tree.head, "Detached at ", "Bare repository");
+}
+
+/** The local branch the checkout is on, which new branches start from; `undefined` when detached. */
+export function currentLocalBranch(snapshot: RepositorySnapshot): RepositoryBranch | undefined {
+  return snapshot.branches.find((branch) => !branch.remote && branch.name === snapshot.branch);
+}
+
+/**
+ * Why the selected worktree cannot be deleted from here, or `null` when the core may be asked. The
+ * core checks the same facts again (and local data, unreachable commits and running agents) when
+ * it previews and performs the deletion; this only explains a disabled button, as the native
+ * sheet does.
+ */
+export function deletionUnavailableReason(
+  snapshot: RepositorySnapshot,
+  worktrees: readonly RepositoryWorktree[],
+  selectedPath: string | undefined,
+): string | null {
+  const tree = worktrees.find((candidate) => candidate.path === selectedPath);
+  if (tree === undefined) {
+    return "Select a worktree";
+  }
+  if (tree.path === snapshot.root) {
+    return "Open another worktree before deleting the current worktree";
+  }
+  if (isMainWorktree(snapshot, tree.path) || tree.bare) {
+    return "The main worktree cannot be deleted here";
+  }
+  if (tree.locked) {
+    return "Unlock this worktree in Git before deleting it";
+  }
+  if (tree.prunable) {
+    return "Use Git worktree prune to clean up missing worktrees";
+  }
+  return null;
+}
+
+/** Whether Open worktree applies to `tree`: a registered checkout that exists on disk. */
+export function canOpenWorktree(tree: RepositoryWorktree | undefined): boolean {
+  return tree !== undefined && !tree.bare && !tree.prunable;
+}
+
+/** The newest progress sample `notices` carry for `operationId`, or `null`. */
+export function progressForOperation(
+  notices: readonly ChangeNotice[],
+  operationId: string,
+): OperationProgress | null {
+  let latest: OperationProgress | null = null;
+  for (const notice of notices) {
+    const { kind } = notice;
+    if (typeof kind === "object" && "OperationProgressed" in kind) {
+      if (kind.OperationProgressed.operation_id === operationId) {
+        latest = kind.OperationProgressed.progress;
+      }
+    }
+  }
+  return latest;
+}
+
+/**
+ * The status line of a running Git command: `label` until Git reports, then its phase with a
+ * percentage when it knows the total (`Receiving objects 45%`) or a count when it does not.
+ */
+export function progressText(label: string, progress: OperationProgress | null): string {
+  if (progress === null) {
+    return label;
+  }
+  if (progress.total !== null && progress.total > 0) {
+    const percent = Math.min(100, Math.floor((progress.completed / progress.total) * 100));
+    return `${progress.phase} ${String(percent)}%`;
+  }
+  return `${progress.phase} (${String(progress.completed)})`;
+}
+
+/** What the New worktree sheet has collected: the source branch, how it is checked out and the visible specifications. */
+export interface CheckoutDraft {
+  reference: string;
+  /** A new branch for the worktree; blank checks out `reference` itself. */
+  newBranch: string;
+  detached: boolean;
+  /** Prefer the worktree that already has `reference` checked out. */
+  useExisting: boolean;
+  showAll: boolean;
+  selectedPaths: ReadonlySet<string>;
+}
+
+/** The worktree that already has the draft's branch checked out and will be opened instead of created, if any. */
+export function existingWorktreeFor(
+  draft: CheckoutDraft,
+  branch: RepositoryBranch | undefined,
+): string | null {
+  if (!draft.useExisting || draft.newBranch !== "" || draft.detached) {
+    return null;
+  }
+  return branch?.worktree_path ?? null;
+}
+
+/** True when the branch is checked out elsewhere and nothing (new branch, detached copy, existing worktree) lets it be used again. */
+export function branchCheckedOutElsewhere(
+  draft: CheckoutDraft,
+  branch: RepositoryBranch | undefined,
+): boolean {
+  return (
+    branch !== undefined &&
+    branch.worktree_path !== null &&
+    existingWorktreeFor(draft, branch) === null &&
+    draft.newBranch === "" &&
+    !draft.detached
+  );
+}
+
+/** The last component of a project-relative path (`specs/auth` gives `auth`). */
+export function lastPathComponent(path: string): string {
+  return (
+    path
+      .split("/")
+      .filter((part) => part !== "")
+      .pop() ?? path
+  );
+}
+
+/** The relative paths the new project shows, or `null` for all specifications. */
+export function chosenPaths(draft: CheckoutDraft): string[] | null {
+  return draft.showAll ? null : [...draft.selectedPaths].sort();
+}
+
+/** Whether the sheet can create or open: a loaded preview, a usable branch and at least one specification. */
+export function canSubmitCheckout(
+  draft: CheckoutDraft,
+  branch: RepositoryBranch | undefined,
+  previewLoaded: boolean,
+): boolean {
+  return (
+    previewLoaded &&
+    !branchCheckedOutElsewhere(draft, branch) &&
+    (draft.showAll || draft.selectedPaths.size > 0)
+  );
+}
+
+/**
+ * The specification to select after a worktree opens, as the native app does: the first available
+ * one among those chosen, else `undefined` (the project is selected instead).
+ */
+export function firstChosenSpecification(
+  project: ProjectRow | undefined,
+  paths: readonly string[] | null,
+): SpecificationRow | undefined {
+  return project?.specifications.find(
+    (specification) =>
+      specification.available && (paths === null || paths.includes(specification.relative_path)),
+  );
 }
