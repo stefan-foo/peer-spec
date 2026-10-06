@@ -41,11 +41,27 @@ export function parseDocumentHeight(payload: unknown): DocumentHeightReport | nu
 /**
  * Orders height reports, which can arrive out of order (the core checks each one asynchronously).
  * The newest height and the newest scroll request win separately, so a later report of a height
- * alone does not cancel an earlier request to scroll.
+ * alone does not cancel an earlier request to scroll. A reloaded frame counts from 1 again, so
+ * the order is reset when the frame is ready.
  */
 export class DocumentHeightOrder {
   private heightSequence = 0;
   private scrollSequence = 0;
+
+  /** The last scroll request applied, which the frame compares with its own (`setReaderViewport`). */
+  get appliedScroll(): number {
+    return this.scrollSequence;
+  }
+
+  /** Whether the height report `height` and the scroll request `scroll` (or newer ones) were applied. */
+  covers(height: number, scroll: number): boolean {
+    return this.heightSequence >= height && this.scrollSequence >= scroll;
+  }
+
+  reset(): void {
+    this.heightSequence = 0;
+    this.scrollSequence = 0;
+  }
 
   /** What of `report` to apply: its height and its scroll request, each `null` when a newer one was applied. */
   take(report: DocumentHeightReport): { height: number | null; scrollTo: number | null } {

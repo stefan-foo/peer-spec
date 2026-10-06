@@ -2,14 +2,16 @@
  * Where the open discussion's source block is in the content frame's document, and where a card
  * hanging under that block goes (`conversations-review.md` section 4). The renderer reports the
  * block's rectangle while the block's discussion is focused (`focusedDiscussionPlacement`,
- * `inlineGeometry`) when the frame's layout changes; scrolling changes nothing here, because the
- * card lies in the content surface's scroll container beside the frame, which is sized to its
- * document (`hostScrolling.ts`), so document coordinates are the card's own. This file holds the
+ * `inlineGeometry`) when the frame's layout changes or the frame scrolls. Vertical scrolling is
+ * the content surface's: the card lies in its scroll container beside the frame, which is sized to
+ * its document (`hostScrolling.ts`), so it scrolls with the block and no report is needed. The
+ * frame still scrolls horizontally when its document is wider than it, which moves the block
+ * within the frame; the frame's client coordinates are therefore the card's. This file holds the
  * arithmetic and the hand-off, not the card.
  */
 import { createContext, useContext } from "react";
 
-/** A rectangle in CSS pixels of the frame's document, which are those of the surface's scroll content. */
+/** A rectangle in the frame's client CSS pixels, which are those of the surface's scroll content. */
 export interface BlockRect {
   left: number;
   top: number;
@@ -63,11 +65,12 @@ export function parseBlockPlacement(payload: unknown): BlockPlacement | null {
   ) {
     return null;
   }
-  // The frame never scrolls vertically (its host does), so the document coordinates are the
-  // placement; `scrollX` and `scrollY` describe the frame's own scrolling for the native app.
+  // The frame's own scroll offset is horizontal only (`scrollY` stays 0 under host scrolling).
   const geometry = field(payload, "inlineGeometry");
   const documentX = finite(field(geometry, "documentX"));
   const documentY = finite(field(geometry, "documentY"));
+  const scrollX = finite(field(geometry, "scrollX"));
+  const scrollY = finite(field(geometry, "scrollY"));
   const width = finite(field(geometry, "documentWidth"));
   const height = finite(field(geometry, "documentHeight"));
   const frameWidth = finite(field(geometry, "viewportWidth"));
@@ -75,6 +78,8 @@ export function parseBlockPlacement(payload: unknown): BlockPlacement | null {
   if (
     documentX === null ||
     documentY === null ||
+    scrollX === null ||
+    scrollY === null ||
     width === null ||
     height === null ||
     frameWidth === null ||
@@ -86,7 +91,7 @@ export function parseBlockPlacement(payload: unknown): BlockPlacement | null {
     markerId,
     markerIds,
     sequence,
-    block: { left: documentX, top: documentY, width, height },
+    block: { left: documentX - scrollX, top: documentY - scrollY, width, height },
     frame: { width: frameWidth, height: frameHeight },
   };
 }
