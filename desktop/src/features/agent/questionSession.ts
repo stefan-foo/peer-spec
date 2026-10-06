@@ -119,11 +119,12 @@ export class QuestionSession {
   readonly getSnapshot = (): QuestionSnapshot => this.current;
 
   /**
-   * Takes the core's newest draft and the run's liveness. Local answers and a save or send in
-   * flight are never overwritten.
+   * Takes the core's newest draft and the run's liveness. Local answers, a save or send in flight
+   * and a newer draft (a read that started before a save or send finished) are never overwritten.
    */
   refresh(draft: AgentQuestionDraft, runActive: boolean): void {
-    if (!this.hasUnsavedInput() && this.saving === null && !this.submitting) {
+    const older = draft.revision < this.saved.revision || (this.saved.submitted && !draft.submitted);
+    if (!older && !this.hasUnsavedInput() && this.saving === null && !this.submitting) {
       this.saved = draft;
       this.values = valuesOf(draft);
     }
