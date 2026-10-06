@@ -51,6 +51,7 @@
 use crate::agent::ProviderCache;
 use crate::agent::scheduling::QueueWakeups;
 use crate::change_feed::{ChangeFeed, ChangeKind, SettingsArea};
+use crate::diagnostics_log::Attachment;
 use crate::instrumentation::{Histogram, HistogramSnapshot};
 use crate::operations::OperationRegistry;
 use crate::recovery::RecoveryRegistry;
@@ -72,6 +73,9 @@ const READ_CONNECTIONS: usize = 2;
 /// until the last worker that writes storage has finished. Dropping it truncates the write-ahead
 /// log after the read connections are closed (REQ-052.4).
 pub(crate) struct CoreState {
+    /// Declared first so it drops first: the log's writer is stopped, with its queue written,
+    /// before the store and the data-directory hold are released.
+    log: Attachment,
     /// `None` only after [`CoreState::close`]; a [`WriterSection`] is created only while it holds
     /// the state, and closing takes the mutex, so no section exists without a state.
     writer: Mutex<Option<WriterState>>,
@@ -177,10 +181,12 @@ impl CoreState {
         store: storage::Store,
         catalog: CatalogSnapshot,
         recovery: RecoveryRegistry,
+        log: Attachment,
     ) -> Result<Self, WorkbenchError> {
         let directory = store.directory.clone();
         let objects = store.objects().clone();
         Ok(Self {
+            log,
             reads: ReadPool::open(&directory)?,
             catalog: CatalogView {
                 published: RwLock::new(PublishedCatalog {
@@ -319,6 +325,11 @@ impl CoreState {
     pub(crate) fn directory(&self) -> &Path {
         &self.directory
     }
+
+    /// The application log of the held data directory, with its writer thread.
+    pub(crate) fn application_log(&self) -> &Attachment {
+        &self.log
+    }
 }
 
 impl Drop for CoreState {
@@ -344,9 +355,10 @@ fn checkpoint_at_close(store: &storage::Store) {
             "storage.shutdown",
             "the shutdown checkpoint left frames in the database log.",
         ),
+        // The code only: a storage error's text can carry the text of the row it failed on.
         Err(error) => crate::diagnostics_log::warning(
             "storage.shutdown",
-            format_args!("the shutdown checkpoint failed: {error}"),
+            format_args!("the shutdown checkpoint failed ({}).", error.code()),
         ),
     }
 }
