@@ -41,6 +41,11 @@ const DISCUSSION_QUERY: &str = "discussion";
 /// The size a detached discussion window opens at, as in the native app (680x700 points).
 const DISCUSSION_SIZE: (f64, f64) = (680.0, 700.0);
 
+/// The smallest the main window can be, as in the native app (900x600 points). The reader (360)
+/// and the open Discussions pane (480) fit side by side; the interface hides the sidebar while
+/// they would not fit beside it (`desktop/src/app/discussionsRoom.ts`).
+const MAIN_MINIMUM_SIZE: (f64, f64) = (900.0, 600.0);
+
 /// The smallest a detached discussion window can be: room for the thread's header actions and a
 /// few lines of transcript.
 const DISCUSSION_MINIMUM_SIZE: (f64, f64) = (420.0, 320.0);
@@ -72,7 +77,7 @@ pub(crate) fn create_main(app: &App) -> tauri::Result<()> {
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("Peer Spec")
         .inner_size(1200.0, 800.0)
-        .min_inner_size(720.0, 480.0)
+        .min_inner_size(MAIN_MINIMUM_SIZE.0, MAIN_MINIMUM_SIZE.1)
         .on_navigation(move |url| is_application_origin(url, development_server.as_ref()))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         // The CEF runtime injects its file drag-and-drop script into every document a custom

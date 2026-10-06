@@ -20,7 +20,7 @@ export const composerModes: ReadonlyArray<{ value: DiscussionComposerMode; label
   { value: "agent", label: "Agent", help: "Post your message and ask Codex to propose changes for review" },
 ];
 
-/** What the mode is called: Agent hands the draft to the specification's worker in a Single worker specification. */
+/** What the mode is called: Agent hands the draft to the specification’s worker in a Single worker specification. */
 export function modeLabel(mode: DiscussionComposerMode, state: ComposerState | null): string {
   if (mode === "agent" && state?.editing_action === "SubmitWork") return "Submit work";
   return composerModes.find((entry) => entry.value === mode)?.label ?? mode;
@@ -66,7 +66,7 @@ export function sendUnavailableMessage(reason: SendUnavailableReason): string {
   if (reason === "ModelMissing") return "Choose a model before sending.";
   if ("ProviderUnavailable" in reason) return `Codex is unavailable: ${reason.ProviderUnavailable.detail}`;
   if ("ModelNotAdvertised" in reason) {
-    return "This chat's saved model is unavailable. Choose another model or refresh models.";
+    return "This chat’s saved model is unavailable. Choose another model or refresh models.";
   }
   if ("EffortUnsupported" in reason) return "Choose a supported reasoning effort for this model.";
   return `Switching to ${editingModeLabel(reason.ModeChangePending.selected_mode)}. Finish or resolve existing requests in Activity before sending edits. Ask remains available.`;
@@ -87,7 +87,7 @@ export interface AdviceContext {
   discoveringModels: boolean;
 }
 
-/** Whether the next message steers the discussion's turn in progress instead of starting or queuing another. */
+/** Whether the next message steers the discussion’s turn in progress instead of starting or queuing another. */
 export function steersTurn(snapshot: ComposerSnapshot): boolean {
   const { mode, state, activeRunId } = snapshot;
   return (
@@ -113,7 +113,7 @@ function helpFor(snapshot: ComposerSnapshot, reason: string | null): string {
   if (mode === "agent" && state?.next_submission_queued === true) {
     if (state.waiting_job_id !== null) return "Update this queued chat without changing its position";
     return state.editing_action === "SubmitWork"
-      ? "Queue this chat for the specification's worker"
+      ? "Queue this chat for the specification’s worker"
       : "Queue this chat for editing";
   }
   if (mode !== "comment" && steersTurn(snapshot)) {

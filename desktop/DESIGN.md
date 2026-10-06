@@ -55,6 +55,12 @@ One window: a full-height sidebar and the content column under one unified title
 - **Narrow windows**: the toolbar drops whole groups by container width instead of an overflow menu
   hiding arbitrary items: zoom below 760 px, open and panels below 640, presentation below 540; the
   breadcrumb truncates, the current entry last.
+- **Window minimum** 900 x 600, as in the native app (`PeerSpecApp.swift`). The reader (360) and an
+  open Discussions pane (480) need 841 px, so they fit side by side in the minimum window but not
+  beside the sidebar (250 and up). While Discussions is open and the window is narrower than sidebar
+  minimum + 841 (1092 px), the sidebar gives way, the way a native split view drops a column that no
+  longer fits (the sidebar's width is also capped to leave the pane its 480 px), and comes back when
+  Discussions closes. Showing the sidebar meanwhile closes Discussions instead. `src/app/discussionsRoom.ts`.
 
 - **Sidebar** (projects): min 250, ideal 310, max 440 _(Swift: `navigationSplitViewColumnWidth`)_,
   resizable with the split view divider, hidden with the toolbar toggle (Ctrl+Alt+S, Cmd+Option+S)
@@ -64,7 +70,8 @@ One window: a full-height sidebar and the content column under one unified title
   relative path in 11 px secondary; 16 px indentation per level; a rotating disclosure chevron.
   "Show more" in accent after five specifications. Row `…` menus appear on hover, focus and
   selection. Footer: the repository control (a disabled placeholder until the Git work).
-- **Reader**: min 360 wide, takes the remaining space. Reading modes Read and Source are a 150 wide
+- **Reader**: min 360 wide, takes the remaining space; the Discussions pane to its right is 480 to 960
+  wide (see the window minimum below). Reading modes Read and Source are a 150 wide
   segmented control in the toolbar.
 - **Inspector / outline** (right): min 340, ideal 420, max 600, a list with 10 px indentation per
   heading level. The discussions column sits between reader and inspector in the Swift app.
@@ -215,7 +222,7 @@ Forced colors mode (Windows high contrast) maps focus, selection and borders to 
 - **Inline notice**: icon, optional semibold title, selectable fully wrapped message, radius 6,
   10 padding, severity color and fill as above; errors use `role="alert"`, others `role="status"`;
   a spoken severity prefix backs up the icon and color; an optional dismiss button.
-- **Toolbar**: 52 tall, toolbar color, 1 px divider below; groups spaced 8, controls spaced 12.
+- **Toolbar**: 40 tall, toolbar color, 1 px divider below; groups spaced 8, controls spaced 12.
 - **Focus ring**: solid accent outline, 3 px on macOS and 2 px on Windows and Linux, offset 1 px,
   shown for keyboard focus only (`:focus-visible`). The macOS ring is translucent in AppKit; the
   solid ring keeps a 3:1 contrast against both appearances.
@@ -326,7 +333,7 @@ Each is a deliberate departure, with its reason:
    Prompts | Storage and diagnostics, About), opened with Ctrl+, (Cmd+, from the macOS app menu)
    and, on Windows and Linux, from a gear icon at the start of the sidebar's footer row, left of
    the Git control. The panel is 720 x 560 (the native window is 720 x 480) and never taller than
-   the window minus 48, because the window minimum is 720 x 480: the page content scrolls inside
+   the window minus 48 (the window minimum is 900 x 600, as in the native app): the page content scrolls inside
    the panel, the header and a draft footer stay. Pages that are not built yet say so in one
    sentence and have no controls. Choice controls save when changed, with a row status (spinner,
    "Saved" for 2 s, or the stored value back with the failure and Retry); text drafts use a footer
@@ -383,6 +390,23 @@ Each is a deliberate departure, with its reason:
     (conversations-review.md §2).
 25. **A separator above the composer** and, in the pane and window, the empty note above it for an
     unposted discussion; the native composer floats on the pane's background.
+26. **Sidebar gives way for Discussions in a narrow window** (see Narrow windows). The native
+    window avoids the squeeze with a fixed minimum; the reader and the pane do not fit beside the
+    sidebar at 900 px.
+27. **Delayed "Loading…" status** (`LoadingStatus`) for the startup gate, the first reading of a
+    document and a detached discussion window: nothing for 400 ms, so quick loads do not flash a
+    message, then a polite status line. The native app shows a spinner or nothing.
+28. **Focus is kept through work and closing.** A control that is disabled while work runs (dialog
+    fields and buttons, Resolve) gets focus back when the work ends (`useFocusAfterBusy`); closing
+    a find bar or the rename field returns focus to what opened it (`useReturnFocusOnClose`) and
+    Escape in the Discussions pane focuses its toolbar toggle. The composer's text stays focusable
+    (read-only) while a message is sent, as the native text view does, and takes focus again
+    afterwards. Row `…` actions stay visible while focus is in the row.
+29. **Accent as text uses `--color-link`** (4.5:1: `#0062cc` light, `#5aaaff` dark; `LinkText` in
+    forced colors) where `--color-accent` (about 3.5:1 on the sidebar) would carry text, as on the
+    sidebar's "Show more" link.
+30. **Transient "Copied"** beside Copy complete discussion, and Resolve and Reopen disabled while
+    the core saves; the native buttons show neither.
 
 ## Implementation map
 

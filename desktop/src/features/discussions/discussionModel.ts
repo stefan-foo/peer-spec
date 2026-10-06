@@ -32,7 +32,7 @@ export const scopes: ReadonlyArray<{ value: DiscussionScope; label: string }> = 
   { value: "Inline", label: "Inline" },
 ];
 
-/** Where the core found an inline discussion's passage in the current source of its file. */
+/** Where the core found an inline discussion’s passage in the current source of its file. */
 export type Attachment =
   | { kind: "attached"; path: string; revision: string; start: number; end: number }
   | { kind: "unattached"; reason: string }
@@ -45,7 +45,7 @@ export function unattachedReasonText(reason: UnattachedReason): string {
   }
   switch (reason) {
     case "UnverifiedFileIdentity":
-      return "the file's identity could not be verified";
+      return "the file’s identity could not be verified";
     case "DifferentFileIdentity":
       return "the file is not the one that was discussed";
     case "InvalidCurrentSource":
@@ -81,12 +81,12 @@ export function attachmentOf(anchor: DiscussionAnchor): Attachment {
   };
 }
 
-/** A discussion's title as listed; an untitled one says so. */
+/** A discussion’s title as listed; an untitled one says so. */
 export function displayTitle(title: string): string {
   return title.trim() === "" ? "Untitled discussion" : title;
 }
 
-/** The icon of a list row: its scope, or the problem with an inline discussion's passage. */
+/** The icon of a list row: its scope, or the problem with an inline discussion’s passage. */
 export function rowIcon(scope: DiscussionScope, attachment: Attachment | undefined): IconName {
   if (scope === "Global") return "discussions";
   switch (attachment?.kind) {

@@ -23,6 +23,7 @@
 }
 
 .startup-loading {
+  display: flex;
   height: 100%;
   background: var(--color-content);
 }

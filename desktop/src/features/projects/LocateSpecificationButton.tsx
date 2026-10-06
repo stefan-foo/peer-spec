@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
-import { Button, InlineNotice } from "../../components";
+import { Button, InlineNotice, useFocusAfterBusy } from "../../components";
 import type { SpecificationRow } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import { locateSpecification } from "./locateSpecification";
@@ -16,6 +16,7 @@ export function LocateSpecificationButton({ specification }: { specification: Sp
   const { cache } = useWorkbenchData();
   const [locating, setLocating] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  useFocusAfterBusy(locating);
 
   const locate = async () => {
     setLocating(true);

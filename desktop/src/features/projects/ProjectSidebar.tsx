@@ -25,6 +25,7 @@ import {
 } from "../../ipc/projects";
 import { RepositoryDialog } from "../repositories/RepositoryDialog";
 import { RepositoryFooter, WorktreeBadge } from "../repositories/RepositoryFooter";
+import { worktreeLabel } from "../repositories/repositoryModel";
 import { useRepositories } from "../repositories/useRepositories";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { CatalogTree } from "./CatalogTree";
@@ -701,6 +702,10 @@ export function ProjectSidebar({
           const entry = repositories.entries.get(project.id);
           return entry === undefined ? null : <WorktreeBadge entry={entry} />;
         }}
+        projectBadgeLabel={(project) => {
+          const snapshot = repositories.entries.get(project.id)?.snapshot;
+          return snapshot === null || snapshot === undefined ? null : worktreeLabel(snapshot);
+        }}
       />
     );
   }
@@ -751,7 +756,9 @@ export function ProjectSidebar({
               className="search-field-input"
               placeholder="Search projects and specifications"
               aria-label="Search projects and specifications"
-              aria-describedby={matchCount === null ? undefined : "sidebar-search-count"}
+              aria-describedby="sidebar-search-count"
+              autoComplete="off"
+              spellCheck={false}
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
@@ -773,11 +780,14 @@ export function ProjectSidebar({
               <Icon name="clear" size={13} filled />
             </button>
           </div>
-          {matchCount !== null && (
-            <span id="sidebar-search-count" className="sidebar-search-count" role="status">
-              {matchCount === 1 ? "1 specification" : `${String(matchCount)} specifications`}
-            </span>
-          )}
+          {/* Mounted with the field, so the count is announced as the query changes it. */}
+          <span id="sidebar-search-count" className="sidebar-search-count" role="status">
+            {matchCount === null
+              ? ""
+              : matchCount === 1
+                ? "1 specification"
+                : `${String(matchCount)} specifications`}
+          </span>
         </div>
       )}
       {failure !== null && (

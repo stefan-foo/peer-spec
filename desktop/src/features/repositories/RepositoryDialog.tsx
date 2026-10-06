@@ -76,7 +76,7 @@ export function RepositoryDialog({ project, entry, onRefresh, onClose }: Reposit
         <span className="repository-project">{project.label}</span>
         <InfoButton
           title="About Git worktrees"
-          details="Each worktree keeps its own specifications and discussions. Closing a project keeps its Git folder on disk. Switching branches, fetching and creating worktrees arrive in a later version."
+          details="Each worktree keeps its own specifications and discussions. Closing a project keeps its Git folder on disk. Switching branches, fetching and creating worktrees are not available yet."
         />
         <IconButton
           variant="borderless"
@@ -203,10 +203,10 @@ export function RepositoryDialog({ project, entry, onRefresh, onClose }: Reposit
         </InlineNotice>
       )}
       <div className="dialog-actions">
-        <Button disabled title="Fetching arrives in a later version">
+        <Button disabled title="Fetching is not available yet">
           Fetch branches
         </Button>
-        <Button disabled title="Switching branches arrives in a later version">
+        <Button disabled title="Switching branches is not available yet">
           Switch branch
         </Button>
         <span className="repository-spacer" />

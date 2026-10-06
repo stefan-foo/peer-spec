@@ -1,5 +1,7 @@
 import { type ReactNode, type RefObject, useEffect, useId, useRef } from "react";
 
+import { useFocusAfterBusy } from "./useFocusAfterBusy";
+
 import "./ModalDialog.css";
 
 interface ModalDialogProps {
@@ -32,6 +34,7 @@ export function ModalDialog({ title, onCancel, busy, children, className }: Moda
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   useModalDialog(dialogRef);
+  useFocusAfterBusy(busy === true);
 
   return (
     <dialog

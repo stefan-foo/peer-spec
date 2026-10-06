@@ -97,7 +97,8 @@ function layerParts(
  */
 export interface ProjectionEditor {
   getProjection: () => Projection;
-  setProjection: (projection: Projection) => void;
+  /** Returns whether the text changed; an edit the editor refuses (a message being sent) returns false. */
+  setProjection: (projection: Projection) => boolean;
 }
 
 /**
@@ -114,6 +115,7 @@ export function SkillInput({
   editor,
   projection,
   disabled,
+  readOnly = false,
   label,
   placeholder,
   catalog,
@@ -124,7 +126,10 @@ export function SkillInput({
 }: {
   editor: ProjectionEditor;
   projection: Projection;
+  /** The input cannot be used (nothing loaded yet): it leaves the tab order. */
   disabled: boolean;
+  /** The text cannot change right now (the message is being sent) but the input keeps focus, as the native text view does. */
+  readOnly?: boolean;
   label: string;
   /** What the empty input suggests. */
   placeholder: string;
@@ -235,8 +240,8 @@ export function SkillInput({
   }, [measure, token]);
 
   const apply = (next: Projection, caret: number) => {
-    pendingCaret.current = caret;
-    editor.setProjection(next);
+    // An edit the editor ignores (the message is being posted) must not move the caret later.
+    if (editor.setProjection(next)) pendingCaret.current = caret;
   };
 
   const choose = (skill: AgentSkill | undefined) => {
@@ -299,7 +304,7 @@ export function SkillInput({
     const current = editor.getProjection();
     event.preventDefault();
     event.clipboardData.setData("text/plain", sourceOfRange(current, start, end));
-    if (cut && !disabled) {
+    if (cut && !disabled && !readOnly) {
       apply(replaceRange(current, start, end, { text: "", mentions: [] }), start);
     }
   };
@@ -307,7 +312,7 @@ export function SkillInput({
   const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const text = event.clipboardData.getData("text/plain");
     const element = field.current;
-    if (element === null || disabled) return;
+    if (element === null || disabled || readOnly) return;
     if (!text.includes(mentionMarker)) {
       // Plain text pastes as the browser does; the edit is picked up by the change event.
       return;
@@ -315,10 +320,18 @@ export function SkillInput({
     event.preventDefault();
     const start = element.selectionStart;
     const end = element.selectionEnd;
+    // The offsets belong to this text; the core answers later, and an edit meanwhile would make
+    // them point somewhere else.
+    const pastedInto = editor.getProjection();
     locateSkillMentions(text).then(
       (located) => {
+        const current = editor.getProjection();
+        if (current !== pastedInto) {
+          onFailure("The text changed while the pasted skill selection was being read. Paste it again.");
+          return;
+        }
         const insertion = insertionOf(text, located);
-        apply(replaceRange(editor.getProjection(), start, end, insertion), start + insertion.text.length);
+        apply(replaceRange(current, start, end, insertion), start + insertion.text.length);
       },
       (error: unknown) => {
         onFailure(`The pasted skill selection could not be read: ${describeFailure(error)}`);
@@ -343,10 +356,11 @@ export function SkillInput({
         aria-activedescendant={frame === null ? undefined : `${popupId}-${String(completion.selectedIndex)}`}
         spellCheck
         disabled={disabled}
+        readOnly={readOnly}
         value={projection.text}
         onChange={(event) => {
           const text = event.target.value;
-          editor.setProjection(editProjection(editor.getProjection(), text));
+          editor.setProjection(editProjection(editor.getProjection(), text, event.target.selectionStart));
           follow(text);
         }}
         onSelect={() => {

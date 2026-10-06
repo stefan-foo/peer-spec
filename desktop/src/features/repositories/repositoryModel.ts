@@ -40,6 +40,12 @@ export function isLinkedWorktree(snapshot: RepositorySnapshot | null | undefined
   return !isMainWorktree(snapshot, snapshot.root);
 }
 
+/** Where the checkout is and which one: "Linked worktree, feature" or "Main worktree, main". */
+export function worktreeLabel(snapshot: RepositorySnapshot): string {
+  const location = isLinkedWorktree(snapshot) ? "Linked worktree" : "Main worktree";
+  return `${location}, ${checkoutName(snapshot)}`;
+}
+
 /**
  * The sidebar footer's title: the checkout once read, else `Git…` while the first read runs or
  * `Git unavailable` when it failed (the dialog says why). `null` when the project is outside Git:
