@@ -24,6 +24,20 @@ export async function closeWindow(): Promise<void> {
   if (hasHost()) await getCurrentWindow().close();
 }
 
+/**
+ * Takes this window's close requests (the close button, Alt+F4, the window menu): the window stays
+ * open and `handler` runs instead. While a listener is registered Tauri keeps the window open; a
+ * window without one closes as usual. Resolves to the function that stops listening; outside the
+ * host it does nothing.
+ */
+export async function takeCloseRequests(handler: () => void): Promise<() => void> {
+  if (!hasHost()) return () => undefined;
+  return getCurrentWindow().onCloseRequested((event) => {
+    event.preventDefault();
+    handler();
+  });
+}
+
 /** Whether the window is maximized; `false` outside the host. */
 export async function isWindowMaximized(): Promise<boolean> {
   return hasHost() ? getCurrentWindow().isMaximized() : false;

@@ -181,12 +181,15 @@ pub fn run() {
             commands::agent_runs::save_agent_question_draft,
             commands::agent_runs::answer_agent_questions,
             commands::agent_runs::agent_steering,
+            commands::shutdown::prepare_shutdown,
+            commands::shutdown::stop_all_agents,
+            commands::shutdown::release_and_quit,
         ])
         .register_uri_scheme_protocol(content::RENDERER_SCHEME, content::serve_renderer)
         .register_asynchronous_uri_scheme_protocol(content::ASSET_SCHEME, content::serve_asset)
         .on_window_event(|window, event| {
             window_state::on_window_event(window, event);
-            app_windows::exit_with_main_window(window, event);
+            app_windows::on_main_window_event(window, event);
             if let tauri::WindowEvent::Destroyed = event {
                 window
                     .state::<commands::changes::ChangeFeeds>()
@@ -196,9 +199,13 @@ pub fn run() {
         .setup(|app| Ok(app_windows::create_main(app)?))
         .build(context)
         .expect("the Tauri application starts")
-        .run(|app, event| {
-            if let tauri::RunEvent::ExitRequested { .. } = event {
-                window_state::on_exit_requested(app);
-            }
+        .run(|app, event| match event {
+            tauri::RunEvent::ExitRequested { .. } => window_state::on_exit_requested(app),
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen {
+                has_visible_windows,
+                ..
+            } => app_windows::reopen(app, has_visible_windows),
+            _ => {}
         });
 }

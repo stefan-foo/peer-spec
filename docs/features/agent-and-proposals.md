@@ -148,6 +148,15 @@ The desktop app (`desktop/`, [Discussions in the desktop app](discussions.md#dis
 
 Not in the desktop app yet: the editing receipt and queue badges, Activity, recovery blockers, refining a suggestion, reviewing a suggestion (**Solution ready to review** opens the discussion; its suggestion has no review surface yet), the Start new agent context entry and the newer-protection notice, and Settings' containment section. Validate with `npm test` in `desktop/` (`runPresentation.test.ts`, `questionSession.test.ts`, `agentNotifications.test.ts`, `composerAdvice.test.ts`, `entityCache.test.ts`), `cargo test -p peer-spec-desktop` (the command list, capabilities and generated bindings) and `cargo test -p peer-spec-core --lib wire`; none of it has been checked on screen.
 
+## Quitting the desktop app
+
+The desktop app asks the core what is in flight before it quits, as the native app does (see [the quit warning](#agent-mode-selector-and-quit-warning)): the same warning lines, **Keep working** (the default) and **Stop sessions and quit** or **Quit anyway**. Confirming stops every agent (queues are paused, not cancelled), saves the window's drafts and answers, stops again for a message admitted meanwhile, then releases the data folder within the core's bound and quits. If draft text could not be saved, **Quit without saving** or **Keep working** is offered; if Codex has not confirmed it stopped, the app stays open; if the data folder could not be released, **Quit anyway** (quitting releases it) or **Keep working**. With nothing in flight the app quits at once.
+
+- **What starts it.** **Quit Peer Spec** in the menu and Ctrl+Q (Cmd+Q on macOS) everywhere. On Windows and Linux, closing the main window (its close button or Alt+F4) quits through the same flow. On macOS, closing the window keeps the app running in the menu bar, as the native app does; the window comes back from the Dock icon or any menu command, with its selection and drafts.
+- **Not part of it.** Closing a detached discussion window closes only that window. Signing out of or shutting down the OS ends the app without the flow (the web engine reports no session end); the core recovers interrupted work at the next launch. A detached window's drafts are saved by its own 200 ms autosave and when it closes, not by the quit flow.
+
+Validate with `npm test` in `desktop/` (`quitFlow.test.ts`) and `cargo test -p peer-spec-desktop` (the shutdown commands, the release of the data folder, capabilities and generated bindings); none of it has been checked on screen.
+
 ## Recovery blockers
 
 If a source change or a specification creation is interrupted and the core cannot settle it by itself, Peer Spec shows a persistent notice instead of failing silently. It never blocks the window.
