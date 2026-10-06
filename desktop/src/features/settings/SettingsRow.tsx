@@ -7,8 +7,10 @@ import type { RowStatus } from "./savedChoice";
 export interface SettingsRowProps {
   /** The visible label at the start of the row. */
   label: string;
+  /** A short state tag after the label, such as "Not sandboxed". */
+  tag?: string | undefined;
   /** Optional explanation behind a small info icon (the row stays concise). */
-  info?: { title: string; details: string };
+  info?: { title: string; details: string } | undefined;
   /** The control, at the end of the row. */
   children: ReactNode;
   /** The save status of the row's control; leave out for a row that saves nothing. */
@@ -39,6 +41,7 @@ function RowStatusView({ status }: { status: RowStatus }): ReactElement {
  */
 export function SettingsRow({
   label,
+  tag,
   info,
   children,
   status = { kind: "idle" },
@@ -46,7 +49,10 @@ export function SettingsRow({
 }: SettingsRowProps): ReactElement {
   return (
     <div className="settings-row">
-      <span className="settings-row-label">{label}</span>
+      <span className="settings-row-label">
+        {label}
+        {tag !== undefined && <span className="settings-tag">{tag}</span>}
+      </span>
       <div className="settings-row-control">{children}</div>
       <span className="settings-row-info">
         {info !== undefined && <InfoButton title={info.title} details={info.details} />}
