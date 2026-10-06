@@ -21,6 +21,7 @@ use peer_spec_core::{
 
 use crate::state::LaunchedWorkbench;
 
+pub(crate) mod agent_settings;
 pub(crate) mod app;
 pub(crate) mod catalog;
 pub(crate) mod changes;
