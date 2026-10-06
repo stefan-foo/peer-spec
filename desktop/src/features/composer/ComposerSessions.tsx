@@ -22,6 +22,7 @@ import {
   stopAgent,
 } from "../../ipc/agentRuns";
 import { conversationSnapshot } from "../../ipc/discussions";
+import { editFollowUp, queueFollowUp } from "../../ipc/followUps";
 import { cancelOperation } from "../../ipc/projects";
 import {
   type ComposerApi,
@@ -33,6 +34,8 @@ import {
 const hostApi: ComposerApi = {
   submitAndAct,
   submissionReceipt,
+  queueFollowUp,
+  editFollowUp,
   saveDraft,
   readDraft,
   saveComposerPreferences,

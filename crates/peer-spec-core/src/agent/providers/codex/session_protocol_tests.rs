@@ -300,6 +300,7 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
         run.run_id.clone(),
         ActiveRun {
             editing_worker: false,
+            phase: Default::default(),
             conversation_id: run.conversation_id.clone(),
             specification_id: run.specification_id.clone(),
             cancellation,

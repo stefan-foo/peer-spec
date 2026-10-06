@@ -12,7 +12,13 @@ import {
   type PopUpOption,
   useFocusAfterBusy,
 } from "../../components";
-import type { AgentModel, DiscussionComposerMode, Draft, SubmitReceipt } from "../../generated/bindings";
+import type {
+  AgentModel,
+  DiscussionComposerMode,
+  Draft,
+  FollowUp,
+  SubmitReceipt,
+} from "../../generated/bindings";
 import { discoverSkills } from "../../ipc/composer";
 import { AgentRunArea } from "../agent/AgentRunArea";
 import { useActivityPresenter } from "../editing/ActivityPresenter";
@@ -20,17 +26,26 @@ import { EditingReceipt } from "../editing/EditingReceipt";
 import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
 import { useAgentRun } from "../agent/useRunData";
 import { useAgentModels } from "./AgentModels";
+import { runAppCommand } from "../../app/appCommands";
+import { currentPlatform } from "../../theme/platform";
 import {
+  canSteerNow,
   composerModes,
   hasComposerActiveRun,
   isModeChangePending,
   modeLabel,
+  needsAgentSettings,
   placeholderFor,
   sendAdvice,
+  turnHints,
 } from "./composerAdvice";
 import type { ComposerSession } from "./composerSession";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
+import { FollowUpList, useFollowUps } from "./FollowUps";
 import { SkillInput } from "./SkillInput";
+
+/** The steering shortcut as this platform spells it. */
+const steerShortcut = currentPlatform === "macos" ? "⌘Return" : "Ctrl+Enter";
 
 import "./composer.css";
 
@@ -109,7 +124,7 @@ export function Composer({
   // The discussion’s own newest run, for the run area and for what a steering message needs.
   const { run, failure: runReadFailure } = useAgentRun(snapshot.latestRunId);
   const runStatus = activeRunId !== null && run?.run_id === activeRunId ? run.status : null;
-  const advice = sendAdvice({ snapshot, discoveringModels: models.discovering, runStatus });
+  const advice = sendAdvice({ snapshot, discoveringModels: models.discovering });
   const hasText = snapshot.projection.text.trim() !== "";
   const admitting = snapshot.pendingAction?.admitting === true;
   const busy = snapshot.posting || admitting;
@@ -134,10 +149,24 @@ export function Composer({
   const showsAgentControls = snapshot.mode !== "comment" || activeRunId !== null;
   const label = modeLabel(snapshot.mode, snapshot.state);
 
+  const followUps = useFollowUps(conversationId);
+  const steerable = canSteerNow(advice, snapshot, runStatus);
+  // Send keeps an Ask or Agent message for the next turn while the discussion's own turn runs.
+  const queues = running && hasText && snapshot.mode !== "comment";
+  const hints = turnHints({ snapshot, steerable, followUps: followUps.followUps.length > 0, steerShortcut });
+
   const send = () => {
     if (!advice.canSend) return;
     if (advice.resume) session.continueConversation();
     else void session.submit();
+  };
+  const steer = () => {
+    if (steerable) void session.submit("steer");
+  };
+  const editFollowUp = (followUp: FollowUp) => {
+    void session.editFollowUp(followUp).then((taken) => {
+      if (taken) setReturnedFocus((count) => count + 1);
+    });
   };
 
   return (
@@ -182,6 +211,20 @@ export function Composer({
               </Button>
             </span>
           )}
+          {needsAgentSettings(snapshot.state?.send_unavailable ?? null) && (
+            <span className="composer-notice-action">
+              <Button
+                size="small"
+                variant="borderless"
+                title="Open Settings to set up Codex and its default model on the Agent page"
+                onClick={() => {
+                  runAppCommand("open_settings");
+                }}
+              >
+                Open settings
+              </Button>
+            </span>
+          )}
         </InlineNotice>
       )}
       {snapshot.saveFailure !== null && (
@@ -210,6 +253,17 @@ export function Composer({
           {snapshot.failure ?? pasteFailure}
         </InlineNotice>
       )}
+      {followUps.failure !== null && (
+        <InlineNotice onDismiss={followUps.dismissFailure}>{followUps.failure}</InlineNotice>
+      )}
+      <FollowUpList
+        followUps={followUps.followUps}
+        running={running}
+        busy={followUps.busy || busy}
+        onEdit={editFollowUp}
+        onSendNow={followUps.sendNow}
+        onRemove={followUps.remove}
+      />
       <SkillInput
         editor={session}
         projection={snapshot.projection}
@@ -220,8 +274,23 @@ export function Composer({
         catalog={(operationId) => discoverSkills(operationId, draft.specification_id)}
         focusRequest={focusRequest + returnedFocus}
         onSend={send}
+        onSendAlternate={steer}
+        onRecall={() => {
+          // Up in the empty composer takes the newest follow-up back, as Claude Code does.
+          const newest = followUps.followUps.at(-1);
+          if (newest === undefined || busy || followUps.busy) return false;
+          editFollowUp(newest);
+          return true;
+        }}
+        onEscape={() => {
+          // Esc in the empty composer stops the discussion's own turn.
+          if (!running || hasText || snapshot.stopping) return false;
+          void session.stopRun();
+          return true;
+        }}
         onFailure={setPasteFailure}
       />
+      {hints.length > 0 && <p className="composer-hints">{hints.join(" · ")}</p>}
       <div className="composer-controls">
         <div className="composer-refine">
           {refining ? (
@@ -276,12 +345,26 @@ export function Composer({
             session.setMode(mode);
           }}
         />
-        {/* While the turn is running Stop replaces Send; Send stays beside it for a steering message. */}
+        {/* While the turn is running a message waits for it (Queue) or steers it now (Steer). */}
+        {queues && (
+          <Button
+            size="small"
+            variant="borderless"
+            title={`Send into the running Codex turn now (${steerShortcut})`}
+            disabled={!steerable}
+            onClick={steer}
+          >
+            Steer now
+          </Button>
+        )}
+        {/* While the turn is running Stop replaces Send; Send stays beside it for a follow-up. */}
         {(!running || hasText) && (
           <IconButton
             variant="prominent"
             size="small"
-            label={advice.resume ? "Continue conversation" : `Send (${label})`}
+            label={
+              advice.resume ? "Continue conversation" : queues ? "Queue for next turn" : `Send (${label})`
+            }
             title={`${advice.help} (Enter); Shift+Enter adds a line`}
             icon={advice.resume ? <span className="agent-play-glyph" /> : <Icon name="send" size={12} />}
             disabled={!advice.canSend}

@@ -7,7 +7,8 @@
 
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
-    AgentConfiguration, AgentSetup, ComposerState, SubmitReceipt, SubmitRequest,
+    AgentConfiguration, AgentSetup, ComposerState, FollowUpDelivery, FollowUpList, FollowUpReceipt,
+    FollowUpRequest, SubmitReceipt, SubmitRequest,
 };
 use peer_spec_core::anchors::{AnchorKind, Utf16Range};
 use peer_spec_core::conversations::{ComposerPreferences, Draft};
@@ -192,6 +193,81 @@ pub async fn submission_receipt(
     let workbench = workbench(&launched)?;
     submit(Lane::Interactive, move |_| {
         workbench.submission_receipt(&submission_id)
+    })
+    .await
+}
+
+/// Keeps a saved reply-draft revision as a follow-up of the discussion's running turn (appended
+/// to the last waiting one with the same mode and choice), or submits it now when nothing runs or
+/// waits; idempotent by `submission_id` like `submit_and_act`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn queue_follow_up(
+    launched: State<'_, LaunchedWorkbench>,
+    request: FollowUpRequest,
+) -> Result<FollowUpReceipt, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| workbench.queue_follow_up(request)).await
+}
+
+/// A discussion's follow-ups in delivery order, at the version `FollowUpsChanged` names.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_follow_ups(
+    launched: State<'_, LaunchedWorkbench>,
+    conversation_id: String,
+) -> Result<FollowUpList, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.list_follow_ups(&conversation_id)
+    })
+    .await
+}
+
+/// Takes a follow-up back into the discussion's reply draft (after its text) and returns the
+/// saved draft.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn edit_follow_up(
+    launched: State<'_, LaunchedWorkbench>,
+    follow_up_id: String,
+    expected_version: i64,
+    draft_id: String,
+    expected_draft_revision: i64,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.edit_follow_up(
+            &follow_up_id,
+            expected_version,
+            &draft_id,
+            expected_draft_revision,
+        )
+    })
+    .await
+}
+
+/// Removes a follow-up; nothing is posted.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn remove_follow_up(
+    launched: State<'_, LaunchedWorkbench>,
+    follow_up_id: String,
+    expected_version: i64,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.remove_follow_up(&follow_up_id, expected_version)
+    })
+    .await
+}
+
+/// Sends a follow-up now: steers the running turn, else posts and acts on it.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn send_follow_up_now(
+    launched: State<'_, LaunchedWorkbench>,
+    follow_up_id: String,
+    expected_version: i64,
+) -> Result<FollowUpDelivery, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.send_follow_up_now(&follow_up_id, expected_version)
     })
     .await
 }

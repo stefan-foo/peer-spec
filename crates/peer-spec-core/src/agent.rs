@@ -9,6 +9,7 @@ mod capture;
 mod choice;
 mod composer;
 mod continuity;
+mod follow_ups;
 mod output;
 mod ownership;
 mod persistence;
@@ -36,6 +37,13 @@ use crate::{Cancellation, SettingsArea, Workbench, WorkbenchError, WriterSection
 pub use choice::{AgentChoice, AgentIntegrations};
 pub use composer::{ComposerSelection, ComposerState, EditingAction, SendUnavailableReason};
 pub(crate) use continuity::discussion_notice as containment_notice;
+pub use follow_ups::{
+    FollowUp, FollowUpDelivery, FollowUpHoldReason, FollowUpList, FollowUpMode, FollowUpReceipt,
+    FollowUpRequest, FollowUpState,
+};
+pub(crate) use follow_ups::{
+    hold_after_restart as hold_follow_ups_after_restart, publish_follow_ups, upgrade_to_13,
+};
 pub(crate) use ownership::RunLease;
 pub(crate) use persistence::{load as load_run, recover};
 pub(crate) use policy::CONTAINMENT_POLICY_VERSION;
@@ -59,7 +67,8 @@ pub use shutdown::{
 };
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Mutex, mpsc};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 pub use submission::{SubmitAction, SubmitMode, SubmitReceipt, SubmitRequest, TurnStartReason};
@@ -118,6 +127,34 @@ struct ActiveRun {
     cancellation: Cancellation,
     commands: mpsc::SyncSender<runner::Command>,
     worker: JoinHandle<Result<(), WorkbenchError>>,
+    phase: Arc<WorkerPhase>,
+}
+/// How far a run's worker is, shared by the worker and its [`ActiveRun`] entry. While its run is
+/// in progress the worker holds a turn of its discussion (admission refuses another and counts it
+/// against capacity). After the run's outcome is committed the worker settles the discussion's
+/// follow-ups (`follow_ups`); until that is done a follow-up queued for the discussion still
+/// waits for this worker, which then delivers it.
+#[derive(Default)]
+pub(crate) struct WorkerPhase(AtomicU8);
+impl WorkerPhase {
+    const RUNNING: u8 = 0;
+    const SETTLING: u8 = 1;
+    const SETTLED: u8 = 2;
+
+    /// The run is in progress: the worker holds its turn and a provider slot.
+    fn is_running(&self) -> bool {
+        self.0.load(Ordering::Acquire) == Self::RUNNING
+    }
+    /// The worker has not settled its discussion's follow-ups yet.
+    fn awaits_settlement(&self) -> bool {
+        self.0.load(Ordering::Acquire) != Self::SETTLED
+    }
+    fn settling(&self) {
+        self.0.store(Self::SETTLING, Ordering::Release);
+    }
+    fn settled(&self) {
+        self.0.store(Self::SETTLED, Ordering::Release);
+    }
 }
 /// Commands that are running now and would be interrupted by closing.
 #[derive(Default)]
@@ -635,12 +672,17 @@ impl Workbench {
             // the reservation written below fences capacity once committed.
             let mut active = recover_lock(&self.agents.active);
             active.retain(|_, run| !run.worker.is_finished());
+            // A worker whose run ended and that only settles its discussion's follow-ups holds
+            // neither a turn nor a provider slot; its settlement may start the next turn.
             if active.values().any(|run| {
-                run.conversation_id == conversation_id && run.editing_worker == editing_worker
+                run.phase.is_running()
+                    && run.conversation_id == conversation_id
+                    && run.editing_worker == editing_worker
             }) {
                 return Err(WorkbenchError::Conflict("This discussion already has an active agent turn. Stop or finish it before another Ask.".into()));
             }
-            if active.len() as i64 >= AGENT_CAPACITY {
+            if active.values().filter(|run| run.phase.is_running()).count() as i64 >= AGENT_CAPACITY
+            {
                 return Err(capacity_reached());
             }
         }
@@ -758,6 +800,18 @@ impl Workbench {
         let worker_state = self.core.clone();
         let worker_run = run.clone();
         let worker_cancel = cancellation.clone();
+        let phase = Arc::new(WorkerPhase::default());
+        let settlement = FollowUpSettlement {
+            core: self.core.clone(),
+            // Weak, so that a running worker never keeps the runtime (and with it the other
+            // workers) alive after the workbench was dropped.
+            agents: Arc::downgrade(&self.agents),
+            scheduling: self.scheduling.shared(),
+            data_directory: self.data_directory.clone(),
+            run_id: run.run_id.clone(),
+            cancellation: cancellation.clone(),
+            phase: phase.clone(),
+        };
         #[cfg(test)]
         let capture_hook = capture::AFTER_SOURCE_COPY.with(|hook| hook.borrow_mut().take());
         let worker = std::thread::Builder::new()
@@ -765,7 +819,7 @@ impl Workbench {
             .spawn(move || {
                 #[cfg(test)]
                 capture::AFTER_SOURCE_COPY.with(|hook| *hook.borrow_mut() = capture_hook);
-                prepare_run(
+                let outcome = prepare_run(
                     worker_state,
                     worker_run,
                     frozen,
@@ -773,17 +827,22 @@ impl Workbench {
                     lease,
                     worker_cancel,
                     receiver,
-                )
+                );
+                settlement.run();
+                outcome
             });
         let worker = match worker {
             Ok(worker) => worker,
             Err(error) => {
                 run.status = AgentRunStatus::Failed;
                 run.error = Some(format!("The Codex worker could not start: {error}"));
-                let state = self.writer()?;
-                persistence::save(&state.store.connection, &run)?;
-                scheduling::settle_mode_transition(&state.store, &run.specification_id)?;
-                persistence::publish_run(&state, &run.run_id)?;
+                {
+                    let state = self.writer()?;
+                    persistence::save(&state.store.connection, &run)?;
+                    scheduling::settle_mode_transition(&state.store, &run.specification_id)?;
+                    persistence::publish_run(&state, &run.run_id)?;
+                }
+                self.settle_follow_ups(&run.run_id, false, &WorkerPhase::default());
                 return Ok(run);
             }
         };
@@ -796,6 +855,7 @@ impl Workbench {
                 cancellation,
                 commands,
                 worker,
+                phase,
             },
         );
         Ok(run)
@@ -1082,6 +1142,44 @@ fn capacity_reached() -> WorkbenchError {
     WorkbenchError::AgentCapacity(
         "Four agent conversations are already active. Finish or stop a turn first.".into(),
     )
+}
+
+/// What a run's worker needs to settle its discussion's follow-ups after its run ended: a handle
+/// on the workbench that launched it (the same core, runtime and editing queues).
+struct FollowUpSettlement {
+    core: Arc<crate::CoreState>,
+    agents: std::sync::Weak<AgentRuntime>,
+    scheduling: scheduling::SchedulingRuntime,
+    data_directory: std::path::PathBuf,
+    run_id: String,
+    cancellation: Cancellation,
+    phase: Arc<WorkerPhase>,
+}
+impl FollowUpSettlement {
+    /// Runs on the worker thread once `prepare_run` returned.
+    fn run(self) {
+        let Self {
+            core,
+            agents,
+            scheduling,
+            data_directory,
+            run_id,
+            cancellation,
+            phase,
+        } = self;
+        phase.settling();
+        match agents.upgrade() {
+            Some(agents) => Workbench {
+                core,
+                agents,
+                scheduling,
+                data_directory,
+            }
+            .settle_follow_ups(&run_id, cancellation.is_cancelled(), &phase),
+            // The workbench is gone; waiting follow-ups are held when the store opens again.
+            None => phase.settled(),
+        }
+    }
 }
 
 /// Owns the OS lease from durable admission through preparation and the provider's terminal result.
