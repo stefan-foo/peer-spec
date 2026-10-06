@@ -1,7 +1,7 @@
 //! Codex owns discovery (`providers::codex::skills`); this module binds explicit Markdown
 //! selections to verified package bytes.
 use super::{
-    AgentConfiguration, persistence,
+    AgentConfiguration, AgentSwitches, persistence,
     providers::codex::{
         policy,
         skills::{ProviderSkill, SkillEntry, discover_at},
@@ -75,20 +75,26 @@ impl Workbench {
             return self.discover_skills(id, cancellation);
         }
         cancellation.check()?;
-        let (configuration, scratch) = {
+        let (settings, scratch) = {
             let state = self.writer()?;
             (
-                persistence::configuration(&state.store)?,
+                persistence::settings(&state.store)?,
                 state.store.directory.join("skill-discovery/global"),
             )
         };
         fs::create_dir_all(&scratch)?;
         let (cwd, identity) = files::canonical_directory(&scratch)?;
-        let mut response = discover_at(configuration.as_ref(), &cwd, &cwd, cancellation)?;
+        let mut response = discover_at(
+            saved_executable(&settings),
+            &settings.switches,
+            &cwd,
+            &cwd,
+            cancellation,
+        )?;
         files::open_root(&cwd, Some(&identity))?;
         // The app-owned metadata cwd must not make ancestor project skills globally selectable.
         response.skills.retain(|skill| skill.scope != "repo");
-        let roots = policy::skill_read_roots(configuration.as_ref(), &cwd)?
+        let roots = policy::skill_read_roots(&settings.switches, &cwd)?
             .into_iter()
             .filter(|root| root != &cwd)
             .collect::<Vec<_>>();
@@ -106,22 +112,24 @@ impl Workbench {
     ) -> Result<SkillCatalog, WorkbenchError> {
         let _temporary_files = self.temporary_files_lease()?;
         cancellation.check()?;
-        let (configuration, repository, scratch, project_name) =
-            self.skill_context(specification_id)?;
-        if configuration
-            .as_ref()
-            .is_some_and(|value| !value.skills_enabled)
-        {
+        let (settings, repository, scratch, project_name) = self.skill_context(specification_id)?;
+        if !settings.switches.skills_enabled {
             return Ok(SkillCatalog {
                 skills: Vec::new(),
                 diagnostics: vec!["Skills are disabled in Provider Settings.".into()],
             });
         }
-        let response = discover(configuration.as_ref(), &repository, &scratch, cancellation)?;
+        let response = discover(
+            saved_executable(&settings),
+            &settings.switches,
+            &repository,
+            &scratch,
+            cancellation,
+        )?;
         catalog(
             response,
             &project_name,
-            &policy::skill_read_roots(configuration.as_ref(), &repository.root)?,
+            &policy::skill_read_roots(&settings.switches, &repository.root)?,
             cancellation,
         )
     }
@@ -140,12 +148,18 @@ impl Workbench {
         if selections.is_empty() {
             return Ok(());
         }
-        let (configuration, repository, scratch, _) = self.skill_context(specification_id)?;
-        let response = discover(configuration.as_ref(), &repository, &scratch, cancellation)?;
+        let (settings, repository, scratch, _) = self.skill_context(specification_id)?;
+        let response = discover(
+            saved_executable(&settings),
+            &settings.switches,
+            &repository,
+            &scratch,
+            cancellation,
+        )?;
         resolve(
             &selections,
             &response.skills,
-            &policy::skill_read_roots(configuration.as_ref(), &repository.root)?,
+            &policy::skill_read_roots(&settings.switches, &repository.root)?,
             cancellation,
         )?;
         Ok(())
@@ -156,7 +170,7 @@ impl Workbench {
         specification_id: &str,
     ) -> Result<
         (
-            Option<AgentConfiguration>,
+            persistence::ProviderSettings,
             RepositoryContext,
             PathBuf,
             String,
@@ -176,8 +190,7 @@ impl Workbench {
                 RepositoryContext::registered_project(&reads, specification_id)?,
             )
         };
-        let configuration =
-            persistence::configuration_at(self.core.directory(), || self.core.reads())?;
+        let settings = persistence::settings_at(self.core.directory(), || self.core.reads())?;
         files::open_root(Path::new(&specification.path), Some(&identity))?;
         let repository = RepositoryContext::resolve(project, Path::new(&specification.path))?;
         let project_name = specification
@@ -193,7 +206,7 @@ impl Workbench {
                     .unwrap_or_else(|| "Project".into())
             });
         Ok((
-            configuration,
+            settings,
             repository,
             self.core.directory().join("skill-discovery"),
             project_name,
@@ -201,15 +214,26 @@ impl Workbench {
     }
 }
 
+/// The provider executable of a saved model selection; `None` until one is saved, when the
+/// default executable resolution applies.
+fn saved_executable(settings: &persistence::ProviderSettings) -> Option<&Path> {
+    settings
+        .configuration
+        .as_ref()
+        .map(|configuration| Path::new(&configuration.executable_path))
+}
+
 fn discover(
-    configuration: Option<&AgentConfiguration>,
+    executable: Option<&Path>,
+    switches: &AgentSwitches,
     repository: &RepositoryContext,
     scratch: &Path,
     cancellation: &Cancellation,
 ) -> Result<SkillEntry, WorkbenchError> {
     repository.verify()?;
     let result = discover_at(
-        configuration,
+        executable,
+        switches,
         &repository.working_directory,
         scratch,
         cancellation,
@@ -372,11 +396,17 @@ pub(super) fn validate_mentions(
     if selections.is_empty() {
         return Ok(());
     }
-    let response = discover(Some(configuration), repository, scratch, cancellation)?;
+    let response = discover(
+        Some(Path::new(&configuration.executable_path)),
+        &configuration.switches(),
+        repository,
+        scratch,
+        cancellation,
+    )?;
     resolve(
         &selections,
         &response.skills,
-        &policy::skill_read_roots(Some(configuration), &repository.root)?,
+        &policy::skill_read_roots(&configuration.switches(), &repository.root)?,
         cancellation,
     )?;
     Ok(())
@@ -400,7 +430,8 @@ pub(super) fn capture_mentions(
         });
     }
     let response = discover(
-        Some(configuration),
+        Some(Path::new(&configuration.executable_path)),
+        &configuration.switches(),
         repository,
         &destination.join("skill-discovery"),
         cancellation,
@@ -408,7 +439,7 @@ pub(super) fn capture_mentions(
     let packages = resolve(
         &selections,
         &response.skills,
-        &policy::skill_read_roots(Some(configuration), &repository.root)?,
+        &policy::skill_read_roots(&configuration.switches(), &repository.root)?,
         cancellation,
     )?;
     let mut text = body.to_owned();
@@ -996,7 +1027,7 @@ mod tests {
             .is_err()
         );
         assert!(readable_package(&local.path, &roots).is_ok());
-        let account_roots = policy::skill_read_roots(None, &roots[0]).unwrap();
+        let account_roots = policy::skill_read_roots(&AgentSwitches::default(), &roots[0]).unwrap();
         let resolved = resolve(
             &selected,
             std::slice::from_ref(&external),
@@ -1069,7 +1100,8 @@ mod tests {
             debug_diagnostics: false,
         };
         let response = discover(
-            Some(&configuration),
+            Some(Path::new(&configuration.executable_path)),
+            &configuration.switches(),
             &repository,
             &fixture.root.join("scratch"),
             &Cancellation::new(),

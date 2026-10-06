@@ -7,10 +7,14 @@ impl Workbench {
     /// Saves defaults for future jobs/specifications without changing captured or effective selections.
     pub fn save_editing_options(&self, value: EditingOptions) -> Result<(), WorkbenchError> {
         value.validate()?;
-        self.writer()?.store.connection.execute(
+        let state = self.writer()?;
+        state.store.connection.execute(
             "UPDATE editing_defaults SET options=?1 WHERE id=1",
             [serde_json::to_string(&value)?],
         )?;
+        state.publish(ChangeKind::SettingsChanged {
+            area: SettingsArea::AgentEdits,
+        })?;
         Ok(())
     }
     /// Saves inheritable job configuration; None explicitly restores use of app defaults.

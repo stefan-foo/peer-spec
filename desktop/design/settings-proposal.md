@@ -11,6 +11,8 @@ and `agent-and-proposals.md`, `desktop/design/swift-reference/{app-shell,agent}.
 REQ-053.3/.8/.10, REQ-057.4, REQ-058.5; T1.23, T1.24, T2.11, T3.2-T3.4) and the core (`preferences.rs`, `agent.rs`, `agent/persistence.rs`,
 `agent/choice.rs`, `agent/scheduling/commands.rs`, `peer-spec-ffi/src/{agent,preferences,prompts,refinement,storage}.rs`).
 
+**User decisions 2026-10-06 (implemented, see T2.11):** G1 `containment_status` (on demand, a **Check protection** button, no process when Settings opens), G2 in its model-free form (`agent_switches` / `save_agent_switches`; `set_default_model` and retiring `inline-chat-defaults.json` stay open) and G3 `SettingsChanged { area }` are approved. G5 is declined: no credential-catalog editor; the catalog stays as shipped plus `containment.json` `denied_reads`, and Peer Spec no longer filters the environment at all. The Agent safety page may be redesigned for simplicity within the design system.
+
 ## 1. Inventory of Swift settings
 
 Save: **I** = immediate, **S** = Save button, **A** = explicit action. Files live in the data directory. "Host" = a `peer-spec-desktop` command.

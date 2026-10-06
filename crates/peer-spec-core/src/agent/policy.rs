@@ -1,18 +1,19 @@
 //! Provider-neutral containment policy (SPEC-008 design §5.1; D5, D14, D19–D21; REQ-053.2,
-//! 053.3, 053.7, 053.9): what the commands of an agent context may read and which environment
-//! they receive, the policy version every context records, and the per-run containment record.
+//! 053.3, 053.7, 053.9): what the commands of an agent context may read, the policy version every
+//! context records, and the per-run containment record.
 //!
 //! **Versions.** A context keeps resuming under the version it recorded (D20, SCN-258); a new
 //! context records [`CONTAINMENT_POLICY_VERSION`]. Each version is one [`ContainmentPolicy`]
 //! variant, so an older version stays reproducible byte for byte: its provider overrides and
 //! developer instructions are part of the context's continuity boundary.
 //!
-//! - **1, [`ContainmentPolicy::Initial`]:** broad reads with no deny entries and the inherited
-//!   environment; writes only to the run's scratch and no network for commands. Every context
-//!   created before schema 12 ran under it.
+//! - **1, [`ContainmentPolicy::Initial`]:** broad reads with no deny entries; writes only to the
+//!   run's scratch and no network for commands. Every context created before schema 12 ran
+//!   under it.
 //! - **2, [`ContainmentPolicy::CredentialCatalog`]:** version 1 plus a per-OS credential catalog
-//!   of denied reads (with the user's additions and the store's own files), and an explicit
-//!   environment allowlist for agent commands without credential variables (D21, DR-05, DR-06).
+//!   of denied reads (with the user's additions and the store's own files) (D21, DR-05, DR-06).
+//!   Peer Spec does not filter the environment: commands get what Codex builds from the user's
+//!   own Codex configuration; only `TMPDIR`, `TEMP` and `TMP` point to the run's scratch.
 //!
 //! The mechanism is whatever the installed provider supports on each OS (D14); Peer Spec sets
 //! nothing up. Before a session opens, the enforcement probe (`agent::probe`, T1.24) checks each
@@ -22,9 +23,8 @@
 //! stay reachable: that property is recorded as partial with its residual risk, not refused (D5,
 //! open for the user). Linux has the same policy shape and is unverified.
 //!
-//! **User extension.** `containment.json` in the data directory may add denied read locations
-//! and environment variable names:
-//! `{"version": 1, "denied_reads": ["~/secrets", "D:\\keys"], "environment": ["JAVA_HOME"]}`.
+//! **User extension.** `containment.json` in the data directory may add denied read locations:
+//! `{"version": 1, "denied_reads": ["~/secrets", "D:\\keys"]}`.
 //! The file is the user's own and only ever read; a malformed file refuses the turn rather than
 //! being ignored. Additions apply to version 2 contexts; a changed extension changes a context's
 //! boundary, so its next turn asks for a new context, like a changed integration setting.
@@ -42,11 +42,11 @@ use std::path::{Path, PathBuf};
 /// The containment policy version a new agent context records (D20).
 pub(super) const CONTAINMENT_POLICY_VERSION: i64 = 2;
 
-/// The user's additions to the catalog and the allowlist, in the data directory.
+/// The user's additions to the catalog, in the data directory.
 const EXTENSION_FILE: &str = "containment.json";
 /// Largest extension file that is read.
 const EXTENSION_LIMIT: u64 = 64 * 1024;
-/// Most entries in each list of the extension file.
+/// Most entries in the extension file's list.
 const EXTENSION_ENTRIES: usize = 256;
 
 /// The containment policy one agent context runs under. See the module documentation.
@@ -64,10 +64,6 @@ pub(in crate::agent) struct CredentialCatalog {
     /// Absolute locations agent commands may not read, whether or not they exist now: the OS's
     /// credential catalog, the user's additions and the store's private files.
     pub denied_reads: Vec<PathBuf>,
-    /// The environment variable names agent commands receive. The provider compares them
-    /// case-insensitively and still drops names that look like credentials (Codex: names
-    /// containing `KEY`, `SECRET` or `TOKEN`), whatever the list says.
-    pub environment: Vec<String>,
 }
 
 impl ContainmentPolicy {
@@ -117,15 +113,12 @@ impl ContainmentPolicy {
         }
     }
 
-    /// Whether this version denies reads of a credential catalog and passes agent commands only
-    /// an environment allowlist ([`ContainmentProperty::DeniedReads`] and
-    /// [`ContainmentProperty::EnvironmentAllowlist`]). Every version keeps writes in scratch,
-    /// has no network for commands and keeps disabled integrations unavailable.
+    /// Whether this version denies reads of a credential catalog
+    /// ([`ContainmentProperty::DeniedReads`]). Every version keeps writes in scratch, has no
+    /// network for commands and keeps disabled integrations unavailable.
     pub(in crate::agent) fn has(&self, property: ContainmentProperty) -> bool {
         match property {
-            ContainmentProperty::DeniedReads | ContainmentProperty::EnvironmentAllowlist => {
-                matches!(self, Self::CredentialCatalog(_))
-            }
+            ContainmentProperty::DeniedReads => matches!(self, Self::CredentialCatalog(_)),
             ContainmentProperty::ScratchOnlyWrites
             | ContainmentProperty::NoNetwork
             | ContainmentProperty::DisabledIntegrations => true,
@@ -138,7 +131,6 @@ impl ContainmentPolicy {
             ContainmentProperty::DeniedReads,
             ContainmentProperty::ScratchOnlyWrites,
             ContainmentProperty::NoNetwork,
-            ContainmentProperty::EnvironmentAllowlist,
             ContainmentProperty::DisabledIntegrations,
         ]
         .into_iter()
@@ -177,27 +169,7 @@ impl CredentialCatalog {
             denied_reads.push(data_directory.join(name));
         }
         denied_reads.dedup();
-        let mut environment: Vec<String> = ENVIRONMENT_ALLOWLIST
-            .iter()
-            .map(|name| (*name).to_owned())
-            .collect();
-        for name in &extension.environment {
-            if !is_environment_name(name) {
-                return Err(WorkbenchError::InvalidInput(format!(
-                    "{EXTENSION_FILE} names an invalid environment variable {name:?}; use a plain variable name without wildcards."
-                )));
-            }
-            if !environment
-                .iter()
-                .any(|known| known.eq_ignore_ascii_case(name))
-            {
-                environment.push(name.clone());
-            }
-        }
-        Ok(Self {
-            denied_reads,
-            environment,
-        })
+        Ok(Self { denied_reads })
     }
 }
 
@@ -318,71 +290,6 @@ fn credential_locations(os: HostOs) -> Vec<(Base, &'static str)> {
     locations
 }
 
-/// Environment variable names agent commands receive (D21). What ordinary commands and
-/// toolchains need to run: the search path, the user's folders and identity, locale, temporary
-/// folders (scratch) and the Windows system folders. Proxies, agent sockets and every other
-/// variable are dropped; names compare case-insensitively.
-const ENVIRONMENT_ALLOWLIST: &[&str] = &[
-    "PATH",
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "SHELL",
-    "TERM",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "TZ",
-    "TMPDIR",
-    "TEMP",
-    "TMP",
-    "XDG_CONFIG_HOME",
-    "XDG_CACHE_HOME",
-    "XDG_DATA_HOME",
-    "CARGO_HOME",
-    "RUSTUP_HOME",
-    "JAVA_HOME",
-    "GOPATH",
-    "GOROOT",
-    "SYSTEMROOT",
-    "SYSTEMDRIVE",
-    "WINDIR",
-    "COMSPEC",
-    "PATHEXT",
-    "PSMODULEPATH",
-    "USERPROFILE",
-    "USERNAME",
-    "USERDOMAIN",
-    "HOMEDRIVE",
-    "HOMEPATH",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "PROGRAMDATA",
-    "ALLUSERSPROFILE",
-    "PUBLIC",
-    "PROGRAMFILES",
-    "PROGRAMFILES(X86)",
-    "PROGRAMW6432",
-    "COMMONPROGRAMFILES",
-    "COMMONPROGRAMFILES(X86)",
-    "COMMONPROGRAMW6432",
-    "PROCESSOR_ARCHITECTURE",
-    "PROCESSOR_IDENTIFIER",
-    "NUMBER_OF_PROCESSORS",
-    "OS",
-];
-
-/// A plain variable name: letters, digits, `_` and the parentheses of `ProgramFiles(x86)`. No
-/// wildcard, so an addition cannot widen the allowlist to everything.
-fn is_environment_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 128
-        && !name.starts_with(|c: char| c.is_ascii_digit())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '(' | ')'))
-}
-
 /// `relative` (with `/` separators) below `folder`, one component at a time, so the result has
 /// the OS's own separators.
 fn join_relative(folder: &Path, relative: &str) -> PathBuf {
@@ -426,7 +333,6 @@ fn extension_path(entry: &str, home: Option<&Path>) -> Result<PathBuf, Workbench
 #[derive(Debug, Default)]
 struct Extension {
     denied_reads: Vec<String>,
-    environment: Vec<String>,
 }
 
 /// The extension file's format, version 1.
@@ -436,8 +342,6 @@ struct ExtensionFile {
     version: u32,
     #[serde(default)]
     denied_reads: Vec<String>,
-    #[serde(default)]
-    environment: Vec<String>,
 }
 
 impl Extension {
@@ -478,15 +382,13 @@ impl Extension {
                 file.version
             )));
         }
-        if file.denied_reads.len() > EXTENSION_ENTRIES || file.environment.len() > EXTENSION_ENTRIES
-        {
+        if file.denied_reads.len() > EXTENSION_ENTRIES {
             return Err(WorkbenchError::Limit(format!(
                 "{EXTENSION_FILE} lists more than {EXTENSION_ENTRIES} entries."
             )));
         }
         Ok(Self {
             denied_reads: file.denied_reads,
-            environment: file.environment,
         })
     }
 }
@@ -501,8 +403,6 @@ pub enum ContainmentProperty {
     ScratchOnlyWrites,
     /// Commands cannot open network connections.
     NoNetwork,
-    /// Commands receive only the environment allowlist.
-    EnvironmentAllowlist,
     /// Integrations the user disabled are absent from the provider session.
     DisabledIntegrations,
 }
@@ -514,7 +414,6 @@ impl ContainmentProperty {
             Self::DeniedReads => "denied reads",
             Self::ScratchOnlyWrites => "writes only to scratch",
             Self::NoNetwork => "no network",
-            Self::EnvironmentAllowlist => "environment allowlist",
             Self::DisabledIntegrations => "disabled integrations unavailable",
         }
     }
@@ -701,6 +600,45 @@ impl RunContainment {
     }
 }
 
+/// Whether the provider's own sandbox is set up for Peer Spec's policy (D14). Peer Spec never
+/// runs that setup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum SandboxState {
+    /// Codex's elevated Windows sandbox is set up.
+    Elevated,
+    /// Codex's Windows sandbox is not in elevated mode; agent turns are refused until it is set
+    /// up in Codex ([`WorkbenchError::ProviderSetupRequired`]).
+    NotElevated,
+    /// This OS needs no setup the provider reports.
+    NotApplicable,
+}
+
+/// What the provider reported when the status was read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ProviderState {
+    /// The provider answered `config/read`; the integrations are in
+    /// [`ContainmentStatus::expected`].
+    Read { sandbox: SandboxState },
+    /// The provider could not be asked (not installed, cannot start, cancelled). `reason` is the
+    /// core's text; the expected labels are still those of this OS.
+    Unavailable { reason: String },
+}
+
+/// The protection a new agent context gets on this computer, as Settings shows it (REQ-053.8):
+/// what a run's record will say once its enforcement probe passes, plus what the provider reports
+/// about its sandbox and integrations. Reading it starts no agent turn and runs no probe.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ContainmentStatus {
+    /// The current policy version and this OS's expected matrix, shaped as a run's record.
+    /// `probe_version` is the probe a turn will run; `integrations` is empty while the provider
+    /// was not read.
+    pub expected: RunContainment,
+    pub provider: ProviderState,
+}
+
 /// Shown on an existing agent context that runs under an older policy version than new contexts
 /// get (D20, SCN-258). Starting a new agent context applies the current version.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -811,30 +749,12 @@ mod tests {
     }
 
     #[test]
-    fn the_environment_allowlist_has_no_credential_variables() {
-        for name in ENVIRONMENT_ALLOWLIST {
-            assert!(is_environment_name(name), "{name}");
-            let upper = name.to_ascii_uppercase();
-            for credential in [
-                "TOKEN", "SECRET", "KEY", "PASSWORD", "AUTH", "SSH_", "AWS", "GITHUB", "OPENAI",
-                "PROXY",
-            ] {
-                assert!(!upper.contains(credential), "{name}");
-            }
-        }
-        for required in ["PATH", "HOME", "SYSTEMROOT", "COMSPEC", "TEMP", "TMPDIR"] {
-            assert!(ENVIRONMENT_ALLOWLIST.contains(&required), "{required}");
-        }
-    }
-
-    #[test]
-    fn the_user_extension_adds_locations_and_names_and_refuses_wildcards() {
+    fn the_user_extension_adds_locations_and_refuses_unusable_ones() {
         let absolute = std::env::temp_dir().join("keys");
         let extension = Extension::parse(
-            serde_json::json!({"version": 1, "denied_reads": ["~/secrets/vault", absolute],
-                "environment": ["JAVA_OPTS", "path"]})
-            .to_string()
-            .as_bytes(),
+            serde_json::json!({"version": 1, "denied_reads": ["~/secrets/vault", absolute]})
+                .to_string()
+                .as_bytes(),
         )
         .unwrap();
         let catalog =
@@ -846,25 +766,6 @@ mod tests {
                 .contains(&join_relative(Path::new("/home/fixture"), "secrets/vault"))
         );
         assert!(catalog.denied_reads.contains(&absolute));
-        assert!(catalog.environment.contains(&"JAVA_OPTS".to_owned()));
-        assert_eq!(
-            catalog
-                .environment
-                .iter()
-                .filter(|name| name.eq_ignore_ascii_case("PATH"))
-                .count(),
-            1
-        );
-        for invalid in [
-            br#"{"version":1,"environment":["*"]}"#.as_slice(),
-            br#"{"version":1,"environment":["GIT_*"]}"#,
-        ] {
-            let extension = Extension::parse(invalid).unwrap();
-            assert!(matches!(
-                CredentialCatalog::resolve(HostOs::Linux, &folders(), Path::new("/d"), &extension),
-                Err(WorkbenchError::InvalidInput(_))
-            ));
-        }
         for invalid in [
             br#"{"version":1,"denied_reads":["relative/path"]}"#.as_slice(),
             br#"{"version":1,"denied_reads":["~/../escape"]}"#,
@@ -927,7 +828,6 @@ mod tests {
         use ContainmentProperty::*;
         let catalog = ContainmentPolicy::CredentialCatalog(CredentialCatalog {
             denied_reads: Vec::new(),
-            environment: Vec::new(),
         });
         assert_eq!(
             ContainmentPolicy::Initial.properties(),
@@ -939,7 +839,6 @@ mod tests {
                 DeniedReads,
                 ScratchOnlyWrites,
                 NoNetwork,
-                EnvironmentAllowlist,
                 DisabledIntegrations
             ]
         );

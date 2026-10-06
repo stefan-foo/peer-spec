@@ -1,7 +1,7 @@
 //! Agent schema and transitions share the workbench's single serialized SQLite writer.
 use super::{
-    AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus, ModelRef, ProviderKind,
-    capture::FrozenInput, ownership::RunLease, policy::RunContainment,
+    AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus, AgentSwitches, ModelRef,
+    ProviderKind, capture::FrozenInput, ownership::RunLease, policy::RunContainment,
 };
 use crate::recovery::RunRecoveryFailure;
 use crate::{ChangeKind, WorkbenchError, WriterSection, storage::Store};
@@ -124,30 +124,60 @@ pub(super) fn require_reservation(
     Ok(())
 }
 
-/// Reads the user-editable provider section before falling back to the legacy local database.
-pub(super) fn configuration(store: &Store) -> Result<Option<AgentConfiguration>, WorkbenchError> {
-    configuration_at(&store.directory, || Ok(&store.connection))
+/// The provider section of the user's settings: the saved model selection, once a default model
+/// was chosen, and the switches, which exist without one (D19, REQ-053.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ProviderSettings {
+    /// `None` until a default model is saved.
+    pub configuration: Option<AgentConfiguration>,
+    /// The saved switches; [`AgentSwitches::default`] while nothing was ever saved.
+    pub switches: AgentSwitches,
 }
 
-/// [`configuration`] for callers without the writer: the settings file is read first, and the
-/// legacy row through a connection borrowed only when the file is absent.
-pub(super) fn configuration_at<C: std::ops::Deref<Target = Connection>>(
+/// Reads the user-editable provider section before falling back to the legacy local database.
+pub(super) fn settings(store: &Store) -> Result<ProviderSettings, WorkbenchError> {
+    settings_at(&store.directory, || Ok(&store.connection))
+}
+
+/// The saved model selection ([`settings`]), `None` until a default model is saved.
+pub(super) fn configuration(store: &Store) -> Result<Option<AgentConfiguration>, WorkbenchError> {
+    Ok(settings(store)?.configuration)
+}
+
+/// [`settings`] for callers without the writer: the settings file is read first, and the legacy
+/// row through a connection borrowed only when the file is absent.
+pub(super) fn settings_at<C: std::ops::Deref<Target = Connection>>(
     directory: &std::path::Path,
     connection: impl FnOnce() -> Result<C, WorkbenchError>,
-) -> Result<Option<AgentConfiguration>, WorkbenchError> {
+) -> Result<ProviderSettings, WorkbenchError> {
     let path = directory.join(SETTINGS_FILE);
     if path.try_exists()? {
-        return parse_configuration(&std::fs::read_to_string(path)?).map(Some);
+        return parse_settings(&std::fs::read_to_string(path)?);
     }
-    connection()?
+    let legacy: Option<AgentConfiguration> = connection()?
         .query_row(
             "SELECT configuration FROM agent_settings WHERE id=1",
             [],
             |r| r.get::<_, String>(0),
         )
         .optional()?
-        .map(|value| serde_json::from_str(&value).map_err(Into::into))
-        .transpose()
+        .map(|value| serde_json::from_str(&value))
+        .transpose()?;
+    Ok(ProviderSettings {
+        switches: legacy
+            .as_ref()
+            .map(AgentConfiguration::switches)
+            .unwrap_or_default(),
+        configuration: legacy,
+    })
+}
+
+/// [`settings_at`]'s saved model selection, `None` until a default model is saved.
+pub(super) fn configuration_at<C: std::ops::Deref<Target = Connection>>(
+    directory: &std::path::Path,
+    connection: impl FnOnce() -> Result<C, WorkbenchError>,
+) -> Result<Option<AgentConfiguration>, WorkbenchError> {
+    Ok(settings_at(directory, connection)?.configuration)
 }
 
 /// Atomically writes only personal provider choices; review and source records remain in SQLite.
@@ -157,21 +187,52 @@ pub(super) fn save_configuration(
     store: &Store,
     configuration: &AgentConfiguration,
 ) -> Result<(), WorkbenchError> {
-    let body = format!(
-        "# Peer Spec user settings. Other sections may be added without changing provider settings.\n\n[provider]\nexecutable_path = {}\nmodel_provider = {}\nmodel = {}\nreasoning_effort = {}\nmcp_servers_enabled = {}\nplugins_enabled = {}\nskills_enabled = {}\ndebug_diagnostics = {}\n",
-        serde_json::to_string(&configuration.executable_path)?,
-        serde_json::to_string(configuration.model.provider.id())?,
-        serde_json::to_string(&configuration.model.model_id)?,
-        serde_json::to_string(&configuration.reasoning_effort)?,
-        configuration.mcp_servers_enabled,
-        configuration.plugins_enabled,
-        configuration.skills_enabled,
-        configuration.debug_diagnostics,
+    write_settings(store, Some(configuration), &configuration.switches())
+}
+
+/// Atomically saves the switches, keeping the saved model selection as it is. Without a saved
+/// model the file holds the switches alone.
+pub(super) fn save_switches(store: &Store, switches: AgentSwitches) -> Result<(), WorkbenchError> {
+    let saved = settings(store)?
+        .configuration
+        .map(|saved| AgentConfiguration {
+            mcp_servers_enabled: switches.mcp_servers_enabled,
+            plugins_enabled: switches.plugins_enabled,
+            skills_enabled: switches.skills_enabled,
+            debug_diagnostics: switches.debug_diagnostics,
+            ..saved
+        });
+    write_settings(store, saved.as_ref(), &switches)
+}
+
+fn write_settings(
+    store: &Store,
+    configuration: Option<&AgentConfiguration>,
+    switches: &AgentSwitches,
+) -> Result<(), WorkbenchError> {
+    let mut body = String::from(
+        "# Peer Spec user settings. Other sections may be added without changing provider settings.\n\n[provider]\n",
     );
+    if let Some(configuration) = configuration {
+        body.push_str(&format!(
+            "executable_path = {}\nmodel_provider = {}\nmodel = {}\nreasoning_effort = {}\n",
+            serde_json::to_string(&configuration.executable_path)?,
+            serde_json::to_string(configuration.model.provider.id())?,
+            serde_json::to_string(&configuration.model.model_id)?,
+            serde_json::to_string(&configuration.reasoning_effort)?,
+        ));
+    }
+    body.push_str(&format!(
+        "mcp_servers_enabled = {}\nplugins_enabled = {}\nskills_enabled = {}\ndebug_diagnostics = {}\n",
+        switches.mcp_servers_enabled,
+        switches.plugins_enabled,
+        switches.skills_enabled,
+        switches.debug_diagnostics,
+    ));
     crate::storage::write_personal_settings(&store.directory, SETTINGS_FILE, body.as_bytes())
 }
 
-fn parse_configuration(source: &str) -> Result<AgentConfiguration, WorkbenchError> {
+fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
     let mut provider = false;
     let mut values = BTreeMap::new();
     for raw in source.lines() {
@@ -219,6 +280,31 @@ fn parse_configuration(source: &str) -> Result<AgentConfiguration, WorkbenchErro
                 })
             })
     };
+    let switches = AgentSwitches {
+        mcp_servers_enabled: boolean("mcp_servers_enabled")?,
+        plugins_enabled: boolean("plugins_enabled")?,
+        skills_enabled: boolean("skills_enabled")?,
+        debug_diagnostics: if values.contains_key("debug_diagnostics") {
+            boolean("debug_diagnostics")?
+        } else {
+            false
+        },
+    };
+    // A file saved before a default model was chosen holds the switches alone.
+    if !values.contains_key("model") {
+        if ["executable_path", "model_provider", "reasoning_effort"]
+            .iter()
+            .any(|name| values.contains_key(name))
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "Missing provider setting in settings.toml.".into(),
+            ));
+        }
+        return Ok(ProviderSettings {
+            configuration: None,
+            switches,
+        });
+    }
     // A file written before schema 12 has no `model_provider`: its model is a Codex model, the
     // only provider then.
     let provider = if values.contains_key("model_provider") {
@@ -229,21 +315,20 @@ fn parse_configuration(source: &str) -> Result<AgentConfiguration, WorkbenchErro
     } else {
         ProviderKind::Codex
     };
-    Ok(AgentConfiguration {
-        executable_path: string("executable_path")?,
-        model: ModelRef {
-            provider,
-            model_id: string("model")?,
-        },
-        reasoning_effort: string("reasoning_effort")?,
-        mcp_servers_enabled: boolean("mcp_servers_enabled")?,
-        plugins_enabled: boolean("plugins_enabled")?,
-        skills_enabled: boolean("skills_enabled")?,
-        debug_diagnostics: if values.contains_key("debug_diagnostics") {
-            boolean("debug_diagnostics")?
-        } else {
-            false
-        },
+    Ok(ProviderSettings {
+        configuration: Some(AgentConfiguration {
+            executable_path: string("executable_path")?,
+            model: ModelRef {
+                provider,
+                model_id: string("model")?,
+            },
+            reasoning_effort: string("reasoning_effort")?,
+            mcp_servers_enabled: switches.mcp_servers_enabled,
+            plugins_enabled: switches.plugins_enabled,
+            skills_enabled: switches.skills_enabled,
+            debug_diagnostics: switches.debug_diagnostics,
+        }),
+        switches,
     })
 }
 pub(crate) fn load(connection: &Connection, id: &str) -> Result<Option<AgentRun>, WorkbenchError> {
@@ -495,22 +580,78 @@ mod tests {
         assert!(source.contains("debug_diagnostics = true"));
         assert!(source.contains("model_provider = \"codex\"\nmodel = \"gpt-6-astra\""));
         let legacy = source.replace("debug_diagnostics = true\n", "");
-        assert!(!parse_configuration(&legacy).unwrap().debug_diagnostics);
+        assert!(!parse_settings(&legacy).unwrap().switches.debug_diagnostics);
         // A file written before schema 12 names no provider: its model is a Codex model.
         let before_providers = source.replace("model_provider = \"codex\"\n", "");
         assert_eq!(
-            parse_configuration(&before_providers).unwrap().model,
+            parse_settings(&before_providers)
+                .unwrap()
+                .configuration
+                .unwrap()
+                .model,
             ModelRef::codex("gpt-6-astra")
         );
         assert!(
-            parse_configuration(&source.replace("\"codex\"", "\"unknown\"")).is_err(),
+            parse_settings(&source.replace("\"codex\"", "\"unknown\"")).is_err(),
             "an unregistered provider is refused, not read as Codex"
         );
         assert!(
-            parse_configuration(
+            parse_settings(
                 &source.replace("debug_diagnostics = true", "debug_diagnostics = invalid")
             )
             .is_err()
+        );
+        drop(store);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// The switches save and read back without a default model, and a later model selection
+    /// keeps them (the Agent safety switches never wait for a model).
+    #[test]
+    fn switches_are_saved_without_a_model_and_survive_choosing_one() {
+        let directory =
+            std::env::temp_dir().join(format!("peer-switches-{}", uuid::Uuid::new_v4()));
+        let store =
+            Store::open(crate::storage::DataDirectory::acquire(&directory, "test").unwrap())
+                .unwrap();
+        assert_eq!(settings(&store).unwrap().switches, AgentSwitches::default());
+        let switches = AgentSwitches {
+            mcp_servers_enabled: false,
+            plugins_enabled: true,
+            skills_enabled: false,
+            debug_diagnostics: true,
+        };
+        save_switches(&store, switches).unwrap();
+        let saved = settings(&store).unwrap();
+        assert_eq!((saved.configuration, saved.switches), (None, switches));
+        let selection = AgentConfiguration {
+            executable_path: "/fixture/codex".into(),
+            model: ModelRef::codex("gpt-6-astra"),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: switches.mcp_servers_enabled,
+            plugins_enabled: switches.plugins_enabled,
+            skills_enabled: switches.skills_enabled,
+            debug_diagnostics: switches.debug_diagnostics,
+        };
+        save_configuration(&store, &selection).unwrap();
+        let flipped = AgentSwitches {
+            skills_enabled: true,
+            ..switches
+        };
+        save_switches(&store, flipped).unwrap();
+        let saved = settings(&store).unwrap();
+        assert_eq!(saved.switches, flipped);
+        assert_eq!(
+            saved.configuration,
+            Some(AgentConfiguration {
+                skills_enabled: true,
+                ..selection
+            })
+        );
+        let source = std::fs::read_to_string(directory.join(SETTINGS_FILE)).unwrap();
+        assert!(
+            parse_settings(&source.replace("model = \"gpt-6-astra\"\n", "")).is_err(),
+            "a selection without its model is refused, not read as switches only"
         );
         drop(store);
         std::fs::remove_dir_all(directory).unwrap();
