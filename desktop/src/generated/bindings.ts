@@ -1331,12 +1331,12 @@ export type QueueBlockerKind =
  *  (`resume_editing_queue` with `continue_after_failure`) resumes the queue; requests that
  *  require a skipped result stay held.
  */
-"NeedsAttention" |
+"NeedsAttention" | 
 /**
  *  A job's source operation needs the user's resolution (RecoveryRequired); the queue cannot
  *  be skipped past it.
  */
-"RecoveryRequired" |
+"RecoveryRequired" | 
 /**  Waiting requests were admitted in another editing mode and need explicit resubmission. */
 "NeedsResubmission";
 
@@ -1345,26 +1345,26 @@ export type QueueBlockerKind =
  *  queue's stored pause text and derives the reason back from it, so no schema column holds it;
  *  [`QueuePauseReason::DispatchFailed`] is the one reason whose text is a diagnostic.
  */
-export type QueuePauseReason =
+export type QueuePauseReason = 
 /**  The person pressed Pause. */
-"User" |
+"User" | 
 /**
  *  The app quit or restarted while the queue held unsettled work (SPEC-002 REQ-1.3); the
  *  queue waits for Resume.
  */
-"Restart" |
+"Restart" | 
 /**  The queue could not be restored after restart; a recovery blocker says why. */
-"RestoreFailed" |
+"RestoreFailed" | 
 /**  A request failed; Retry runs it again, Resume continues without it. */
-"RequestFailed" |
+"RequestFailed" | 
 /**  A request's result was rejected; Retry runs it again, Resume continues without it. */
-"ResultRejected" |
+"ResultRejected" | 
 /**  A request needs the person's answer before the queue continues. */
-"NeedsClarification" |
+"NeedsClarification" | 
 /**  A source operation needs the person's recovery before the queue continues. */
-"RecoveryRequired" |
+"RecoveryRequired" | 
 /**  Waiting requests were admitted in another editing mode and need resubmission. */
-"NeedsResubmission" |
+"NeedsResubmission" | 
 /**  Dispatching the next request failed unexpectedly; the stored text is the diagnostic. */
 "DispatchFailed";
 
