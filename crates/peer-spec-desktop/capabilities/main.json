@@ -88,6 +88,20 @@
     "allow-agent-edit-preferences",
     "allow-save-agent-edit-preferences",
     "allow-editing-options",
-    "allow-save-editing-options"
+    "allow-save-editing-options",
+    "allow-agent-run",
+    "allow-find-agent-run",
+    "allow-stop-agent",
+    "allow-agent-action",
+    "allow-agent-run-proposal",
+    "allow-agent-run-containment",
+    "allow-begin-agent-action",
+    "allow-latest-human-message",
+    "allow-message-page-containing",
+    "allow-list-agent-question-drafts",
+    "allow-read-agent-question-draft",
+    "allow-save-agent-question-draft",
+    "allow-answer-agent-questions",
+    "allow-agent-steering"
   ]
 }

@@ -101,6 +101,7 @@ export class EntityCache {
   // The newest version a notice announced per key, kept for snapshots still in flight.
   private readonly announced = new Map<string, EntityVersion>();
   private readonly listeners = new Map<string, Set<() => void>>();
+  private readonly noticeObservers = new Set<(notices: readonly ChangeNotice[]) => void>();
   private resyncs = 0;
 
   /**
@@ -141,8 +142,20 @@ export class EntityCache {
     return true;
   }
 
+  /**
+   * Calls `observer` with every batch of notices, for what no single entity key can say (a run
+   * finishing anywhere in the app, whichever discussion shows it). Returns the unsubscribe.
+   */
+  observeNotices(observer: (notices: readonly ChangeNotice[]) => void): () => void {
+    this.noticeObservers.add(observer);
+    return () => {
+      this.noticeObservers.delete(observer);
+    };
+  }
+
   /** Applies notices in sequence order and notifies the subscribers of every entry they made stale. */
   apply(notices: readonly ChangeNotice[]): void {
+    for (const observer of [...this.noticeObservers]) observer(notices);
     const invalidated = new Set<string>();
     for (const notice of notices) {
       const effect = noticeEffect(notice.kind);

@@ -1,4 +1,6 @@
 import type {
+  AgentActionIntent,
+  AgentRunStatus,
   ComposerState,
   DiscussionComposerMode,
   EditingMode,
@@ -78,6 +80,8 @@ export interface SendAdvice {
   /** A required decision shown beside a draft; `null` when nothing holds the send back or the draft is empty. */
   notice: string | null;
   help: string;
+  /** Send is Continue conversation: it acts on the newest posted comment and posts nothing. */
+  resume: boolean;
 }
 
 /** The interface's own states that hold a send back. */
@@ -85,6 +89,8 @@ export interface AdviceContext {
   snapshot: ComposerSnapshot;
   /** A model discovery is running; its result changes what the core advises. */
   discoveringModels: boolean;
+  /** The status of the discussion’s turn in progress; a steering message needs it to be working. */
+  runStatus: AgentRunStatus | null;
 }
 
 /** Whether the next message steers the discussion’s turn in progress instead of starting or queuing another. */
@@ -96,6 +102,63 @@ export function steersTurn(snapshot: ComposerSnapshot): boolean {
     state !== null &&
     !state.next_submission_queued &&
     !(mode === "agent" && state.editing_action === "SubmitWork")
+  );
+}
+
+/**
+ * Whether the discussion’s own turn is in progress, so Send is the discussion’s Stop
+ * (`conversations-review.md` §6.2). A turn the next message would queue behind, or that the
+ * specification's worker takes, is not the composer's own.
+ */
+export function hasComposerActiveRun(snapshot: ComposerSnapshot): boolean {
+  const { mode, state, activeRunId } = snapshot;
+  return (
+    activeRunId !== null &&
+    state?.next_submission_queued !== true &&
+    !(mode === "agent" && state?.editing_action === "SubmitWork")
+  );
+}
+
+/**
+ * Whether an empty Ask or Agent composer offers Continue conversation: acting on the newest
+ * posted comment of a person without adding a message (`conversations-review.md` §6.2). The
+ * specification's worker takes the draft in its own mode, so it has no such action.
+ */
+export function showsResumeAction(snapshot: ComposerSnapshot): boolean {
+  const { mode, state, latestHuman, projection } = snapshot;
+  return (
+    mode !== "comment" &&
+    latestHuman !== null &&
+    !(mode === "agent" && state?.editing_action === "SubmitWork") &&
+    projection.text.trim() === ""
+  );
+}
+
+/** The explicit action Continue conversation asks for: Ask answers, Agent proposes changes. */
+export function resumeIntent(mode: DiscussionComposerMode): AgentActionIntent {
+  return mode === "ask" ? "Answer" : "RequestEdit";
+}
+
+/**
+ * Whether Continue conversation can be chosen now, from what the session itself knows: nothing is
+ * being sent, retained or followed, the turn in progress (if any) is not the composer's own, and
+ * the core's answer for the choices shown says a send is possible. A posted discussion waits for
+ * that answer.
+ */
+export function canResumeConversation(snapshot: ComposerSnapshot): boolean {
+  const { loaded, posting, submissionPending, pendingAction, steering, state, messageVersion, activeRunId } =
+    snapshot;
+  return (
+    loaded &&
+    !posting &&
+    !submissionPending &&
+    showsResumeAction(snapshot) &&
+    pendingAction === null &&
+    steering?.following !== true &&
+    messageVersion !== null &&
+    state !== null &&
+    state.send_unavailable === null &&
+    (activeRunId === null || state.next_submission_queued)
   );
 }
 
@@ -122,26 +185,64 @@ function helpFor(snapshot: ComposerSnapshot, reason: string | null): string {
   return base;
 }
 
+/** What Continue conversation does, in the words of the mode. */
+function resumeHelp(mode: DiscussionComposerMode): string {
+  return mode === "ask"
+    ? "Ask Codex about your latest comment"
+    : "Ask Codex to propose changes from your latest comment";
+}
+
 /** The advice for the composer as it is shown now. */
-export function sendAdvice({ snapshot, discoveringModels }: AdviceContext): SendAdvice {
-  const { mode, state, stateFailure, activeRunId, posting, submissionPending, loaded, draft } = snapshot;
+export function sendAdvice({ snapshot, discoveringModels, runStatus }: AdviceContext): SendAdvice {
+  const {
+    mode,
+    state,
+    stateFailure,
+    activeRunId,
+    posting,
+    submissionPending,
+    loaded,
+    draft,
+    pendingAction,
+    steering,
+  } = snapshot;
   const hasText = snapshot.projection.text.trim() !== "";
   const unposted = draft.conversation_id === null;
-  const none = (help: string): SendAdvice => ({ canSend: false, notice: null, help });
+  const none = (help: string): SendAdvice => ({ canSend: false, notice: null, help, resume: false });
   if (!loaded || posting) return none(helpFor(snapshot, null));
-  if (!hasText) return none(helpFor(snapshot, null));
-  if (submissionPending || mode === "comment") {
-    return { canSend: true, notice: null, help: helpFor(snapshot, null) };
+  if (!hasText) {
+    if (!showsResumeAction(snapshot)) return none(helpFor(snapshot, null));
+    // An empty Ask or Agent composer acts on the newest posted comment; the required decisions
+    // stay visible beside it, as they do beside a draft.
+    if (pendingAction !== null || submissionPending) return { ...none(resumeHelp(mode)), resume: true };
+    const reason = state?.send_unavailable ?? null;
+    const notice = reason === null ? null : sendUnavailableMessage(reason);
+    return {
+      canSend: canResumeConversation(snapshot) && !discoveringModels,
+      notice,
+      help: notice ?? resumeHelp(mode),
+      resume: true,
+    };
   }
+  if (submissionPending || mode === "comment") {
+    return { canSend: true, notice: null, help: helpFor(snapshot, null), resume: false };
+  }
+  // A held action or an undelivered steering comment is settled before another message.
+  if (pendingAction !== null || steering?.following === true) return none(helpFor(snapshot, null));
   // Whether a message steers the running turn or is queued behind it is the core's answer for the
   // choices shown; until it is read again after a choice, sending could steer what it should queue.
   if (activeRunId !== null && state === null) {
-    return { canSend: false, notice: stateFailure, help: helpFor(snapshot, stateFailure) };
+    return { canSend: false, notice: stateFailure, help: helpFor(snapshot, stateFailure), resume: false };
   }
-  if (steersTurn(snapshot)) return { canSend: true, notice: null, help: helpFor(snapshot, null) };
+  if (steersTurn(snapshot)) {
+    // Only a turn that is working takes a steering message.
+    return runStatus === "Running"
+      ? { canSend: true, notice: null, help: helpFor(snapshot, null), resume: false }
+      : none("A steering message can be sent while Codex is working.");
+  }
   if (discoveringModels) {
     const notice = "Loading available Codex models…";
-    return { canSend: false, notice, help: notice };
+    return { canSend: false, notice, help: notice, resume: false };
   }
   if (state === null) {
     // A posted discussion waits for the answer; an unposted one may send, because its first post
@@ -150,8 +251,9 @@ export function sendAdvice({ snapshot, discoveringModels }: AdviceContext): Send
       canSend: unposted && stateFailure === null,
       notice: stateFailure,
       help: helpFor(snapshot, stateFailure),
+      resume: false,
     };
   }
   const notice = state.send_unavailable === null ? null : sendUnavailableMessage(state.send_unavailable);
-  return { canSend: notice === null, notice, help: helpFor(snapshot, notice) };
+  return { canSend: notice === null, notice, help: helpFor(snapshot, notice), resume: false };
 }

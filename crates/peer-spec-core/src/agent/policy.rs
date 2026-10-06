@@ -493,6 +493,7 @@ impl Extension {
 
 /// A property of the containment policy (design §5.1, §5.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ContainmentProperty {
     /// Reads of the credential catalog fail.
     DeniedReads,
@@ -522,6 +523,7 @@ impl ContainmentProperty {
 /// A class of provider tools whose enforcement can differ (T0.9, design §5.2): the matrix has
 /// one row per tool class and property.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ToolClass {
     /// Commands the provider runs in its command sandbox (Codex shell and unified exec).
     ShellCommands,
@@ -534,6 +536,7 @@ pub enum ToolClass {
 /// What enforces a property or an integration (design §5.2). Ordered from strongest to weakest
 /// by [`Enforcement::strength`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum Enforcement {
     /// An OS mechanism configured by the provider enforces it.
     OsEnforced,
@@ -563,6 +566,7 @@ impl Enforcement {
 
 /// The operating system a run's matrix applies to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum OperatingSystem {
     Macos,
     Linux,
@@ -581,6 +585,7 @@ impl From<HostOs> for OperatingSystem {
 
 /// A documented gap of a [`Enforcement::Partial`] property.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ResidualRisk {
     /// Codex's elevated Windows sandbox refuses non-loopback connections but lets commands
     /// reach services listening on 127.0.0.1 (P2).
@@ -589,6 +594,7 @@ pub enum ResidualRisk {
 
 /// One row of the enforcement matrix: a property of one tool class and its label.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct PropertyRecord {
     pub tool_class: ToolClass,
     pub property: ContainmentProperty,
@@ -602,6 +608,7 @@ pub struct PropertyRecord {
 /// An integration that runs outside the command sandbox (T0.9): MCP servers are child
 /// processes started without the sandbox; the others are hosted or remote.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum Integration {
     McpServers,
     Plugins,
@@ -612,6 +619,7 @@ pub enum Integration {
 
 /// An integration's effective state as the provider reported it for the run's session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum IntegrationState {
     Enabled,
     Disabled,
@@ -621,6 +629,7 @@ pub enum IntegrationState {
 
 /// One integration of a run (D19, REQ-053.3).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct IntegrationRecord {
     pub integration: Integration,
     pub state: IntegrationState,
@@ -650,6 +659,7 @@ impl IntegrationRecord {
 /// integrations the provider reported. The same value shape serves a run's details and, later,
 /// an app-level status read; [`Self::weakest_label`] is the label the run header shows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct RunContainment {
     pub provider: ProviderKind,
     pub operating_system: OperatingSystem,

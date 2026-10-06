@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Icon, IconButton, SplitView } from "../components";
+import type { AgentNotification } from "../features/agent/agentNotifications";
+import { AgentNotificationsProvider } from "../features/agent/NotificationInbox";
 import { ProjectSidebar, type SelectedEntry } from "../features/projects/ProjectSidebar";
 import { DiscussionsProvider, useDiscussions } from "../features/discussions/DiscussionsContext";
 import { DiscussionsPanel, discussionsPaneMinimum } from "../features/discussions/DiscussionsPanel";
-import type { CatalogSelection } from "../features/projects/treeModel";
+import { type CatalogSelection, activeSpecificationId } from "../features/projects/treeModel";
 import { ReaderControlsProvider, type ReaderDocument } from "../features/reader/ReaderControls";
 import { ReaderPlaceholder } from "../features/reader/ReaderPlaceholder";
 import { SettingsDialog } from "../features/settings/SettingsDialog";
@@ -62,14 +64,16 @@ export function App({ appearance }: { appearance: AppearanceModel }) {
     <WorkbenchDataProvider>
       <DiscussionsProvider specificationId={discussionsSpecificationId} openDocument={openDocument}>
         <ReaderControlsProvider document={readerDocument}>
-          <Workbench
-            appearance={appearance}
-            selection={selection}
-            onSelectionChange={setSelection}
-            onSelectedEntryChange={setSelectedEntry}
-            shownEntry={shownEntry}
-            onOpenDocument={openDocument}
-          />
+          <AgentNotificationsProvider>
+            <Workbench
+              appearance={appearance}
+              selection={selection}
+              onSelectionChange={setSelection}
+              onSelectedEntryChange={setSelectedEntry}
+              shownEntry={shownEntry}
+              onOpenDocument={openDocument}
+            />
+          </AgentNotificationsProvider>
         </ReaderControlsProvider>
       </DiscussionsProvider>
     </WorkbenchDataProvider>
@@ -101,7 +105,7 @@ function Workbench({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sidebarVisible, setSidebarVisible] = useState(true);
   const [host, setHost] = useState<HostState>({ kind: "loading" });
-  const { panelOpen, setPanelOpen } = useDiscussions();
+  const { panelOpen, setPanelOpen, openDiscussionIn } = useDiscussions();
   const windowWidth = useWindowWidth();
   const roomForSidebar = sidebarFitsBesideDiscussions(windowWidth);
 
@@ -140,6 +144,18 @@ function Workbench({
     setSettingsOpen(true);
   }, []);
   useAppCommand("open_settings", openSettings);
+
+  // A notification opens its discussion in the Discussions pane, showing its specification first
+  // (a document of the same specification stays shown).
+  const openNotification = useCallback(
+    (notification: AgentNotification) => {
+      if (activeSpecificationId(selection) !== notification.specificationId) {
+        onSelectionChange({ kind: "specification", id: notification.specificationId });
+      }
+      openDiscussionIn(notification.specificationId, notification.conversationId, notification.scope);
+    },
+    [selection, onSelectionChange, openDiscussionIn],
+  );
 
   return (
     <div className="shell" data-chrome={chrome}>
@@ -187,6 +203,7 @@ function Workbench({
                   onToggleSidebar={toggleSidebar}
                   selected={shownEntry}
                   onSelect={onSelectionChange}
+                  onOpenNotification={openNotification}
                 />
                 <ContentArea host={host} selected={shownEntry} onOpenDocument={onOpenDocument} />
               </div>
