@@ -102,6 +102,26 @@ pub(crate) fn open_child(parent: &File, name: &OsStr, directory: bool) -> io::Re
     }
 }
 
+/// Opens one named child of a held directory for its metadata only, relative to the parent's
+/// handle and without traversing a reparse point. Without data access the open does not conflict
+/// with another process's share mode, so a file that process holds exclusively (the web view's
+/// cookie store) can still be measured. A refused reparse point is [`OpenRefusal::Link`]. The
+/// handle cannot read content or list a directory; open a directory with [`open_child`] for that.
+pub(crate) fn open_child_metadata(parent: &File, name: &OsStr) -> io::Result<File> {
+    require_component(name)?;
+    require_followable(open_relative(
+        parent,
+        &Request {
+            access: FILE_READ_ATTRIBUTES,
+            disposition: FILE_OPEN,
+            options: 0,
+            attributes: 0,
+            security: std::ptr::null(),
+            name,
+        },
+    )?)
+}
+
 /// Removes one named entry of a held directory: a file, or an empty directory when `directory`.
 /// Never recursive; a non-empty directory or a changed entry type fails. A refused reparse point
 /// (a symbolic link or junction, even to a directory) is a non-directory entry, as `unlinkat`

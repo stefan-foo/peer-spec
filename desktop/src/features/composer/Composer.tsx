@@ -343,8 +343,24 @@ function AgentControls({ session }: { session: ComposerSession }) {
   ];
   const integrations = models.configuration;
 
+  // The icon buttons lead, so the pickers keep their place whatever the selected names' widths.
   return (
     <div className="composer-agent-controls">
+      {available !== null && (
+        <IconButton
+          size="small"
+          variant="borderless"
+          label="Refresh models"
+          disabled={busy}
+          icon={<Icon name="refresh" size={12} />}
+          onClick={() => {
+            models.discover();
+          }}
+        />
+      )}
+      {integrations !== undefined && integrations !== null && (
+        <InfoButton title="About the integrations of this message" details={integrationsText(integrations)} />
+      )}
       {available === null ? (
         <Button
           size="small"
@@ -375,16 +391,6 @@ function AgentControls({ session }: { session: ComposerSession }) {
               }
             }}
           />
-          <IconButton
-            size="small"
-            variant="borderless"
-            label="Refresh models"
-            disabled={busy}
-            icon={<Icon name="refresh" size={12} />}
-            onClick={() => {
-              models.discover();
-            }}
-          />
           {selected !== undefined && (
             <PopUpButton<string>
               label="Reasoning effort"
@@ -398,9 +404,6 @@ function AgentControls({ session }: { session: ComposerSession }) {
             />
           )}
         </>
-      )}
-      {integrations !== undefined && integrations !== null && (
-        <InfoButton title="About the integrations of this message" details={integrationsText(integrations)} />
       )}
     </div>
   );

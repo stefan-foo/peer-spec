@@ -42,6 +42,20 @@ function field(envelope: unknown, name: string): unknown {
     : undefined;
 }
 
+/**
+ * The frames of every live channel. All of them post to this one window (the document and each
+ * message of an open discussion card), so a channel leaves its siblings' envelopes to them.
+ */
+const liveFrames = new Set<() => Window | null>();
+
+function isContentFrame(source: MessageEventSource | null): boolean {
+  if (source === null) return false;
+  for (const frame of liveFrames) {
+    if (frame() === source) return true;
+  }
+  return false;
+}
+
 /** One content frame's message channel; dispose it with the frame. */
 export class ContentFrameChannel {
   private readonly frame: () => Window | null;
@@ -57,6 +71,7 @@ export class ContentFrameChannel {
     this.frame = frame;
     this.check = check;
     this.events = events;
+    liveFrames.add(frame);
   }
 
   /** Starts a new renderer generation and returns it, for a `render` call. */
@@ -83,8 +98,9 @@ export class ContentFrameChannel {
   async receive(event: MessageEvent): Promise<void> {
     const fromFrame = event.source !== null && event.source === this.frame();
     if (!fromFrame) {
-      // Tauri's isolation frame also posts to this window; only an envelope is ours to judge.
-      if (field(event.data, versionKey) !== undefined) {
+      // Tauri's isolation frame also posts to this window; only an envelope is ours to judge, and
+      // another content frame's envelope belongs to that frame's channel.
+      if (field(event.data, versionKey) !== undefined && !isContentFrame(event.source)) {
         this.events.diagnostic({
           kind: "rejected",
           message: "A message that did not come from the document view was rejected.",
@@ -131,6 +147,7 @@ export class ContentFrameChannel {
 
   /** Rejects every call still waiting for the frame. */
   dispose(): void {
+    liveFrames.delete(this.frame);
     for (const pending of this.pending.values()) {
       pending.reject(new Error("The document view closed."));
     }

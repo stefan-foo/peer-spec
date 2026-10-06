@@ -72,6 +72,25 @@
   white-space: nowrap;
 }
 
+/* A path that ellipsizes at its start, keeping the folder name visible. */
+.repository-path-start {
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  direction: rtl;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The row's trailing state ("Current", "In worktree"): never wraps or shrinks. */
+.repository-row-status {
+  flex: 0 0 auto;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
 .repository-current {
   display: flex;
   flex-direction: column;
@@ -116,7 +135,7 @@
 .repository-list {
   display: flex;
   flex-direction: column;
-  height: 190px;
+  height: 240px;
   overflow: hidden;
   border: 0.5px solid var(--color-field-border);
   border-radius: var(--radius-medium);

@@ -33,9 +33,9 @@ pub(crate) use access::{
 pub(crate) use fs::symlink;
 pub(crate) use fs::{
     HELD_DIRECTORY_RENAME, SOURCE_REPLACEMENT, create_child_directory, create_file,
-    create_new_child_file, exchange, is_sharing_violation, open_child, open_directory,
-    open_directory_following, open_guarded, open_refusal, read_directory, remove_child,
-    rename_no_replace, set_modified_time, sync_directory, sync_directory_path,
+    create_new_child_file, exchange, is_sharing_violation, open_child, open_child_metadata,
+    open_directory, open_directory_following, open_guarded, open_refusal, read_directory,
+    remove_child, rename_no_replace, set_modified_time, sync_directory, sync_directory_path,
 };
 pub(crate) use identity::object_identity;
 #[cfg(test)]
