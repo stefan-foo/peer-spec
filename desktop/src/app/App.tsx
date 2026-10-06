@@ -24,6 +24,7 @@ import {
   sidebarMinimum,
   useWindowWidth,
 } from "./discussionsRoom";
+import { QuitFlowDialogs } from "./QuitFlowDialogs";
 import { WorkbenchDataProvider } from "./workbenchData";
 
 const chrome = windowChromeFor(currentPlatform);
@@ -211,6 +212,7 @@ function Workbench({
           },
         ]}
       />
+      <QuitFlowDialogs />
       {settingsOpen && (
         <SettingsDialog
           appearance={appearance}
