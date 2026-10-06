@@ -292,21 +292,20 @@ mod tests {
     /// as its name, a cursor as the opaque string the core returned, a target with every field.
     #[test]
     fn arguments_use_the_core_wire_format() {
-        let argument = |value: serde_json::Value| value;
         assert_eq!(
-            serde_json::from_value::<DiscussionScope>(argument(json!("Inline"))).unwrap(),
+            serde_json::from_value::<DiscussionScope>(json!("Inline")).unwrap(),
             DiscussionScope::Inline
         );
         assert_eq!(
-            serde_json::from_value::<DiscussionFilter>(argument(json!("Unattached"))).unwrap(),
+            serde_json::from_value::<DiscussionFilter>(json!("Unattached")).unwrap(),
             DiscussionFilter::Unattached
         );
         assert_eq!(
-            serde_json::from_value::<DiscussionSort>(argument(json!("LatestActivity"))).unwrap(),
+            serde_json::from_value::<DiscussionSort>(json!("LatestActivity")).unwrap(),
             DiscussionSort::LatestActivity
         );
         assert_eq!(
-            serde_json::from_value::<AnchorKind>(argument(json!("WholeDiagram"))).unwrap(),
+            serde_json::from_value::<AnchorKind>(json!("WholeDiagram")).unwrap(),
             AnchorKind::WholeDiagram
         );
         let cursor: DiscussionCursor = serde_json::from_value(json!("d1.a.4.2")).unwrap();

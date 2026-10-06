@@ -58,13 +58,6 @@ pub struct AgentModel {
     pub default_reasoning_effort: String,
 }
 impl AgentModel {
-    /// The model this entry describes.
-    pub fn model_ref(&self) -> ModelRef {
-        ModelRef {
-            provider: self.provider,
-            model_id: self.id.clone(),
-        }
-    }
     /// Whether this entry describes `model`.
     pub fn is(&self, model: &ModelRef) -> bool {
         self.provider == model.provider && self.id == model.model_id
