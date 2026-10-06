@@ -235,3 +235,23 @@ Written on the Windows host; `cargo check -p peer-spec-ffi --target aarch64-appl
 
 **Check on the Mac**
 `./scripts/test-core.sh -p peer-spec-core conversations::summaries`, then `build-app.sh` (the Swift `case` above) and `scripts/test-native-conversations.sh` if the list is adopted.
+
+## 17. 2026-10-06: Follow-ups, "send after this turn" (D42)
+
+Written on the Windows host; nothing here was built or run on macOS.
+
+**Behaviour the Swift app inherits from the core**
+- Schema 13: a store opened by this build cannot be opened by an older one. The upgrade only adds the follow-up tables.
+- The core settles follow-ups when a run's worker finishes. The Swift app creates none, so nothing changes for it unless another interface (the desktop app on the same data directory) queued some; those are delivered or held by the core whichever app runs the turn.
+- A finished worker that only settles follow-ups no longer counts against the four provider slots or as the discussion's active turn in admission (`WorkerPhase`), so a send right after a turn ends is no longer refused with "already has an active agent turn" while the worker winds down.
+
+**New FFI surface**
+- `ChangeKind.followUpsChanged(conversationId:version:)`. `WorkbenchChanges.swift` ignores it (a `case` was added so the `switch` stays exhaustive; not compiled here).
+- The follow-up commands are not forwarded by `peer-spec-ffi` yet.
+
+**Follow-through to adopt (Swift)**
+- Forward `queueFollowUp(request:)`, `listFollowUps(conversationId:)`, `editFollowUp(followUpId:expectedVersion:draftId:expectedDraftRevision:)`, `removeFollowUp(followUpId:expectedVersion:)` and `sendFollowUpNow(followUpId:expectedVersion:)` with the `FollowUp`, `FollowUpList`, `FollowUpMode`, `FollowUpState`, `FollowUpHoldReason`, `FollowUpRequest`, `FollowUpReceipt` and `FollowUpDelivery` records.
+- In the composer, while the discussion's own turn runs: Return queues (`queueFollowUp`), ⌘Return steers with `allowNewTurn: true`; show follow-ups as rows above the text view (Edit, Steer now or Send now, Remove, a Held badge with the reason), Up in the empty text view edits the newest, Escape in the empty text view stops the turn; observe `followUpsChanged`.
+
+**Check on the Mac**
+`./scripts/test-core.sh -p peer-spec-core follow_ups` and `./scripts/test-core.sh -p peer-spec-core storage`, then `build-app.sh` (the Swift `switch` over `ChangeKind`).

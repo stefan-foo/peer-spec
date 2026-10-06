@@ -635,6 +635,22 @@ Each is a deliberate departure, with its reason:
     shared-discussion peer computes the same. Native app: a status line ("Open · Unread ·
     Attached") and no attention or time on rows.
 
+61. **Messages written while Codex works wait for the next turn, or steer it now** (SPEC-008 D42).
+    Modelled on Claude Code and Codex CLI: while the discussion's own turn runs, **Enter** keeps an
+    Ask or Agent message as a follow-up and **Ctrl+Enter** (⌘Return) steers the running turn now
+    (the prominent Send is "Queue for next turn"; a small **Steer now** button sits beside it). A
+    quiet hint line under the input says so ("Enter to queue · Ctrl+Enter to steer", or "Esc to
+    stop · ↑ to edit queued" while the input is empty). Follow-ups are pending items right above
+    the input, the same rows as queued requests (57): "Queued · Ask" or a **Held** badge with its
+    reason (turn stopped, turn failed, Codex asked a question, app restarted, not sent), and
+    **Edit** (back into the composer, after what is typed), **Steer now** or **Send now**, and
+    **Remove**. The core keeps them and batches text with the same mode and model into the last
+    waiting one, so the row shows exactly what will be posted; it sends the first when the turn
+    completes and never sends anything automatically after a stop, failure, question or restart.
+    **Up** in the empty composer edits the newest follow-up; **Esc** in the empty composer stops
+    the turn (only when no skill suggestions are open). A steer that arrives after the turn ended
+    starts the next turn instead of failing. Native app: Send steers only, and a late steer fails.
+
 ## Implementation map
 
 | File                                          | Role                                                                                                                                                       |

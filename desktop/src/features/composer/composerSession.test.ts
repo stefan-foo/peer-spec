@@ -5,8 +5,11 @@ import type {
   ComposerState,
   ConversationSnapshot,
   Draft,
+  FollowUpRequest,
   Message,
+  MessagePage,
   SubmitReceipt,
+  SubmitRequest,
 } from "../../generated/bindings";
 import { CommandError } from "../../ipc/host";
 import { type ComposerApi, ComposerSession } from "./composerSession";
@@ -61,6 +64,8 @@ function fakeApi() {
   const api: ComposerApi = {
     submitAndAct: never,
     submissionReceipt: () => Promise.resolve(null as SubmitReceipt | null),
+    queueFollowUp: never,
+    editFollowUp: never,
     saveDraft: never,
     readDraft: never,
     saveComposerPreferences: never,
@@ -189,5 +194,77 @@ describe("Edit on a queued request", () => {
     session.setProjection({ text: "And the retry wording", mentions: [] });
     await session.restoreQueued("Queued earlier");
     expect(session.getSnapshot().projection.text).toBe("Queued earlier\n\nAnd the retry wording");
+  });
+});
+
+describe("Sending while the discussion's turn runs", () => {
+  /** A discussion whose own turn `r1` is running; records what each send asked the core. */
+  async function runningSession() {
+    const host = fakeApi();
+    const queued: FollowUpRequest[] = [];
+    const submitted: SubmitRequest[] = [];
+    let saved = draft;
+    host.api.conversationSnapshot = () =>
+      Promise.resolve({
+        conversation: { message_version: 7 },
+        active_run_id: "r1",
+        latest_run_id: "r1",
+      } as ConversationSnapshot);
+    host.api.saveDraft = (_id, expected, title, body) => {
+      saved = { ...draft, revision: expected + 1, title, body };
+      return Promise.resolve(saved);
+    };
+    host.api.readDraft = () => Promise.resolve({ ...saved, revision: saved.revision + 1, body: "" });
+    host.api.queueFollowUp = (request) => {
+      queued.push(request);
+      return Promise.resolve({
+        Queued: {
+          submission_id: request.submission_id,
+          draft_id: request.draft_id,
+          draft_revision: request.draft_revision,
+          conversation_id: "c1",
+          follow_up_id: "f1",
+          appended: false,
+        },
+      });
+    };
+    host.api.submitAndAct = (request) => {
+      submitted.push(request);
+      return Promise.resolve({
+        submission_id: request.submission_id,
+        draft_id: request.draft_id,
+        draft_revision: request.draft_revision,
+        conversation_id: "c1",
+        message_id: "m2",
+        action: { Steered: { run_id: "r1" } },
+      });
+    };
+    host.api.agentSteering = () => Promise.resolve(null);
+    host.api.messagePageContaining = () => Promise.resolve({ messages: [] } as unknown as MessagePage);
+    const session = await readySession(host);
+    expect(session.getSnapshot().activeRunId).toBe("r1");
+    return { session, queued, submitted };
+  }
+
+  it("keeps the message for the next turn by default and clears the draft", async () => {
+    const { session, queued, submitted } = await runningSession();
+    session.setProjection({ text: "Then check the README", mentions: [] });
+    await session.submit();
+
+    expect(submitted).toEqual([]);
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({ mode: "Ask", draft_revision: 2, choice: null });
+    expect(session.getSnapshot().projection.text).toBe("");
+    expect(session.getSnapshot().submissionPending).toBe(false);
+  });
+
+  it("steers the running turn when asked, and a steer that arrives late starts the next turn", async () => {
+    const { session, queued, submitted } = await runningSession();
+    session.setProjection({ text: "Stop editing the rules", mentions: [] });
+    await session.submit("steer");
+
+    expect(queued).toEqual([]);
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]).toMatchObject({ mode: { Steer: { allow_new_turn: true } }, target_run: "r1" });
   });
 });
