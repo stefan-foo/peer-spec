@@ -177,8 +177,8 @@ export function PromptsSettings(): ReactElement {
   const modelNote =
     refinerModel === undefined ? null : refinerModel === null ? (
       <InlineNotice severity="warning">
-        Choose a model for the prompt refiner on the Agent page. Instructions cannot be saved until one is
-        set.
+        Choose a model for the prompt refiner under Models on the Agent page. Instructions cannot be saved
+        until one is set.
       </InlineNotice>
     ) : (
       <p className="settings-caption">
