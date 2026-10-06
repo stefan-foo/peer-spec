@@ -3,6 +3,7 @@ members = [
     "crates/peer-spec-core",
     "crates/peer-spec-desktop",
     "crates/peer-spec-ffi",
+    "crates/peer-spec-probe",
 ]
 resolver = "2"
 

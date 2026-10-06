@@ -7,8 +7,10 @@
 //!   configuration digest and the working directory the discovery ran in;
 //! - the prompt-protocol contract checks (`generate-json-schema`), keyed by the executable identity
 //!   and the contract variant;
-//! - the runtime containment proof (`command/exec` sandbox probe), keyed by the executable identity,
-//!   the configuration digest and the containment policy (its version and resolved rules).
+//! - the enforcement probe's matrix (`command/exec`, T1.24), keyed by the executable identity, the
+//!   configuration digest, the containment policy (its version and resolved rules), the probe
+//!   version and the OS enforcement fingerprint (the OS release; DR-07). A changed policy
+//!   version, probe or OS release reruns the probe.
 //!
 //! **Executable identity** is the configured path, size, modification time and a SHA-256 digest of
 //! the file's contents. The digest is computed once per file-system identity (device, inode, size,
@@ -37,7 +39,10 @@
 use super::{executable::verify_binary, policy, prompt_protocol};
 use crate::WorkbenchError;
 use crate::agent::{
-    AgentConfiguration, AgentModel, policy::ContainmentPolicy, stop::StopCheckpoint, unavailable,
+    AgentConfiguration, AgentModel,
+    policy::{ContainmentPolicy, PropertyRecord},
+    stop::StopCheckpoint,
+    unavailable,
 };
 use crate::platform;
 use sha2::{Digest, Sha256};
@@ -62,7 +67,20 @@ struct CacheState {
     contents: HashMap<FileStat, String>,
     discoveries: HashMap<DiscoveryKey, Vec<AgentModel>>,
     protocols: HashSet<(ExecutableIdentity, ProtocolContract)>,
-    runtimes: HashSet<(ExecutableIdentity, String, String)>,
+    probes: HashMap<ProbeKey, Vec<PropertyRecord>>,
+}
+
+/// What a passed enforcement probe depends on (DR-07).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ProbeKey {
+    executable: ExecutableIdentity,
+    configuration: String,
+    policy_version: i64,
+    /// The digest of the policy's resolved rules (catalog and allowlist).
+    policy: String,
+    probe_version: u32,
+    /// The OS release ([`platform::operating_system_release`]).
+    operating_system: String,
 }
 
 /// Which prompt-protocol contract a session needs before model-visible input is submitted.
@@ -230,32 +248,38 @@ impl ProviderCache {
         Ok(())
     }
 
-    /// Proves the runtime containment profile of `containment` unless the proof already passed
-    /// for the same executable, configuration and policy.
+    /// The enforcement matrix of `containment`, running the probe (`probe` is its executable)
+    /// unless it already passed for the same key (module documentation). A failed probe is not
+    /// cached, so the next turn probes again.
     pub(in crate::agent) fn runtime(
         &self,
         configuration: &AgentConfiguration,
         containment: &ContainmentPolicy,
+        probe: &Path,
         scratch: &Path,
         stop: &StopCheckpoint,
-    ) -> Result<(), WorkbenchError> {
+    ) -> Result<Vec<PropertyRecord>, WorkbenchError> {
         let executable = Path::new(&configuration.executable_path);
         verify_binary(executable)?;
-        let key = (
-            self.executable_identity(executable)?,
-            configuration_digest(configuration)?,
-            crate::files::digest(format!("{containment:?}").as_bytes()),
-        );
-        if self.lock().runtimes.contains(&key) {
-            return Ok(());
+        let key = ProbeKey {
+            executable: self.executable_identity(executable)?,
+            configuration: configuration_digest(configuration)?,
+            policy_version: containment.version(),
+            policy: crate::files::digest(format!("{containment:?}").as_bytes()),
+            probe_version: peer_spec_probe::PROBE_VERSION,
+            operating_system: platform::operating_system_release()?,
+        };
+        if let Some(matrix) = self.lock().probes.get(&key) {
+            return Ok(matrix.clone());
         }
-        policy::verify_runtime(executable, scratch, configuration, containment, stop)?;
+        let matrix =
+            policy::verify_runtime(executable, probe, scratch, configuration, containment, stop)?;
         let mut state = self.lock();
-        if state.runtimes.len() >= ENTRY_LIMIT {
-            state.runtimes.clear();
+        if state.probes.len() >= ENTRY_LIMIT {
+            state.probes.clear();
         }
-        state.runtimes.insert(key);
-        Ok(())
+        state.probes.insert(key, matrix.clone());
+        Ok(matrix)
     }
 
     /// Records a discovery that ran outside the cache (Settings), so the next turn with the same

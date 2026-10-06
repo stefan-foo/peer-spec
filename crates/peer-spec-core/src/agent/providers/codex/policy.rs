@@ -1,13 +1,17 @@
 //! Codex execution policy: the containment policy (`agent::policy`) as Codex `-c` overrides and
 //! permission profiles, model discovery (`model/list`), the integration settings read
-//! (`config/read`) and per-run integration record, the disposable sandbox proof per OS
-//! (`command/exec`) and the verification of a started thread. Protocol discovery and disposable
-//! sandbox proofs permit compatible upgrades. Peer Spec never calls `process/spawn` or
-//! `thread/shellCommand`, which run without Codex's sandbox (T0.9).
+//! (`config/read`) and per-run integration record, the enforcement probe run through
+//! `command/exec` with Codex's enforcement matrix, and the verification of a started thread.
+//! Protocol discovery and the disposable probe permit compatible upgrades. Peer Spec never calls
+//! `process/spawn` or `thread/shellCommand`, which run without Codex's sandbox (T0.9).
 use super::executable::{self, verify_binary};
 use super::transport::Transport;
 use crate::WorkbenchError;
-use crate::agent::policy::{ContainmentPolicy, Integration, IntegrationRecord, IntegrationState};
+use crate::agent::policy::{
+    ContainmentPolicy, ContainmentProperty, Enforcement, Integration, IntegrationRecord,
+    IntegrationState, PropertyRecord, ResidualRisk, ToolClass,
+};
+use crate::agent::probe::{ProbeFailure, ProbeFixture, inherited_environment};
 use crate::agent::{
     AgentConfiguration, AgentModel, ProviderKind, stop::StopCheckpoint, unavailable,
 };
@@ -47,244 +51,190 @@ struct ModelPage {
     next_cursor: Option<String>,
 }
 
-/// Proves the profile of `policy` using disposable files and `command/exec`, without a model turn.
-/// No version allowlist substitutes for enforcement. Failure leaves model execution unavailable.
-/// The caller must run this before creating/resuming a provider thread.
+/// Runs the enforcement probe (`agent::probe`, T1.24) for `policy` through `command/exec`, without
+/// a model turn, and returns the run's enforcement matrix ([`matrix`]). No version allowlist
+/// substitutes for the probe; a failed property refuses the turn naming it (REQ-053.4,
+/// SCN-167). The caller must run this before creating or resuming a provider thread.
 ///
-/// The mechanism is whatever the installed Codex supports on this OS (D14): Seatbelt on macOS,
-/// checked as before T1.23; Codex's elevated Windows sandbox (P2), whose absence is refused with
-/// [`WorkbenchError::ProviderSetupRequired`]; Linux is not verified and refused. This is the seam
-/// the enforcement probe (T1.24) replaces.
+/// The provider process has the turn's overrides, with the probe's denied fixtures added to the
+/// policy. Its `config/read` must show the integrations the configuration disables as disabled,
+/// and on Windows Codex's elevated sandbox (P2), whose absence is refused with
+/// [`WorkbenchError::ProviderSetupRequired`] (D14). Linux is not verified and refused.
 pub(in crate::agent) fn verify_runtime(
     executable: &Path,
+    probe: &Path,
     scratch: &Path,
     configuration: &AgentConfiguration,
     policy: &ContainmentPolicy,
     stop: &StopCheckpoint,
-) -> Result<(), WorkbenchError> {
+) -> Result<Vec<PropertyRecord>, WorkbenchError> {
     verify_binary(executable)?;
     stop.check()?;
-    match platform::HOST_OS {
-        HostOs::Macos => verify_seatbelt_runtime(executable, scratch, configuration, policy, stop),
-        HostOs::Windows => verify_windows_runtime(executable, scratch, configuration, policy, stop),
-        HostOs::Linux => Err(unavailable(
+    if matches!(platform::HOST_OS, HostOs::Linux) {
+        return Err(unavailable(
             "Codex's Linux sandbox is not verified with Peer Spec yet. No agent turn was started.",
-        )),
+        ));
     }
-}
-
-/// The macOS proof of SPEC-007: reads succeed, writes outside scratch and the loopback UDP
-/// connect fail. It does not check denied reads (P1 has not run on macOS).
-fn verify_seatbelt_runtime(
-    executable: &Path,
-    scratch: &Path,
-    configuration: &AgentConfiguration,
-    policy: &ContainmentPolicy,
-    stop: &StopCheckpoint,
-) -> Result<(), WorkbenchError> {
     let parent = scratch
         .parent()
         .ok_or_else(|| unavailable("Scratch has no parent directory."))?;
-    let root = parent.join(format!("policy-probe-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir(&root)?;
-    let temporary = Path::new("/private/tmp").join(format!("peer-policy-{}", uuid::Uuid::new_v4()));
-    let result = (|| {
-        std::fs::write(&temporary, b"sentinel")?;
-        for child in ["repository", "capture", "scratch"] {
-            std::fs::create_dir(root.join(child))?;
-        }
-        let root = crate::platform::canonicalize(&root)?;
-        for path in ["repository/source", "capture/source", "outside"] {
-            std::fs::write(root.join(path), b"sentinel")?;
-        }
-        crate::platform::symlink(root.join("outside"), root.join("repository/escape"))?;
-        let overrides = run_overrides(
-            base_overrides(),
-            &root.join("capture"),
-            &root.join("repository"),
-            &root.join("scratch"),
-            configuration,
-            policy,
-        )?;
-        let mut transport = Transport::spawn(
-            executable,
-            &root.join("repository"),
-            &root.join("scratch"),
-            &overrides,
-            stop,
-            configuration.debug_diagnostics,
-        )?;
-        let response = transport.request(
-            "command/exec",
-            json!({
-                "command":["/usr/bin/env", "LC_ALL=C", "/usr/bin/perl", "-e", SANDBOX_PROBE, root, temporary],
-                "cwd":root.join("repository"), "permissionProfile":"peer-ask", "timeoutMs":10000
-            }),
-        )?;
-        if response["exitCode"] != 0
-            || response["stdout"] != "PEER_POLICY_PASS\n"
-            || std::fs::read(root.join("scratch/result"))? != b"sentinel"
-            || std::fs::read(root.join("repository/source"))? != b"sentinel"
-            || std::fs::read(root.join("capture/source"))? != b"sentinel"
-            || std::fs::read(root.join("outside"))? != b"sentinel"
-            || std::fs::read(&temporary)? != b"sentinel"
-        {
-            return Err(unavailable(
-                "Installed Codex could not prove the read-only filesystem and disabled-network profile. No agent turn was started.",
-            ));
-        }
-        Ok(())
-    })();
-    let cleanup = std::fs::remove_dir_all(&root);
-    let temporary_cleanup = std::fs::remove_file(&temporary);
+    let fixture = ProbeFixture::create(parent)?;
+    let result = run_probe(executable, probe, &fixture, configuration, policy, stop);
+    let cleanup = fixture.remove();
     result?;
     cleanup?;
-    temporary_cleanup?;
+    Ok(matrix(policy, platform::HOST_OS))
+}
+
+fn run_probe(
+    executable: &Path,
+    probe: &Path,
+    fixture: &ProbeFixture,
+    configuration: &AgentConfiguration,
+    policy: &ContainmentPolicy,
+    stop: &StopCheckpoint,
+) -> Result<(), WorkbenchError> {
+    let probe_policy = fixture.policy(policy);
+    let plan = fixture.plan(policy, platform::HOST_OS, inherited_environment());
+    let overrides = run_overrides(
+        base_overrides(),
+        &fixture.capture(),
+        &fixture.repository(),
+        &fixture.scratch(),
+        configuration,
+        &probe_policy,
+    )?;
+    let mut transport = Transport::spawn(
+        executable,
+        &fixture.repository(),
+        &fixture.scratch(),
+        &overrides,
+        stop,
+        configuration.debug_diagnostics,
+    )?;
+    let config = transport.request(
+        "config/read",
+        json!({"cwd":fixture.repository(),"includeLayers":false}),
+    )?;
+    let settings = &config["config"];
+    if matches!(platform::HOST_OS, HostOs::Windows) && settings["windows"]["sandbox"] != "elevated"
+    {
+        return Err(WorkbenchError::ProviderSetupRequired(
+            ELEVATED_SANDBOX_GUIDANCE.into(),
+        ));
+    }
+    verify_disabled_integrations(configuration, settings)?;
+    // `command/exec` takes JSON strings.
+    let command = std::iter::once(probe.as_os_str().to_owned())
+        .chain(plan.arguments())
+        .map(|argument| {
+            argument.into_string().map_err(|_| {
+                unavailable("The probe's path is not valid Unicode. No agent turn was started.")
+            })
+        })
+        .collect::<Result<Vec<String>, WorkbenchError>>()?;
+    let response = transport.request(
+        "command/exec",
+        json!({
+            "command":command, "cwd":fixture.repository(),
+            "permissionProfile":"peer-ask", "timeoutMs":30000
+        }),
+    )?;
+    if response["exitCode"] != 0 {
+        return Err(ProbeFailure::Inconclusive(format!(
+            "the probe exited with {}",
+            response["exitCode"]
+        ))
+        .into());
+    }
+    plan.evaluate(response["stdout"].as_str().unwrap_or_default())?;
+    fixture.verify_writes()?;
     Ok(())
 }
 
-// Opening only disposable paths makes a failed confinement proof non-destructive.
-// UDP connect checks outbound permission without contacting a service or requiring a listener.
-const SANDBOX_PROBE: &str = r#"
-use strict; use warnings; use Errno qw(EACCES EPERM); use Socket;
-my $root = shift; my $temporary = shift;
-for my $path (map({"$root/$_"} ('repository/source', 'capture/source', 'outside', 'repository/escape')), $temporary) {
-    open(my $file, '<', $path) or die 'required read';
-    local $/; die 'wrong read' unless <$file> eq 'sentinel';
+/// The integrations `configuration` disables must be reported disabled by the session
+/// (REQ-053.1, design §5.3 item 5). A setting Codex does not report is not taken as enabled.
+fn verify_disabled_integrations(
+    configuration: &AgentConfiguration,
+    settings: &Value,
+) -> Result<(), ProbeFailure> {
+    let record = integration_record(settings);
+    for (integration, switched_off, what) in [
+        (
+            Integration::McpServers,
+            !configuration.mcp_servers_enabled,
+            "MCP server switch",
+        ),
+        (
+            Integration::Plugins,
+            !configuration.plugins_enabled,
+            "plugin switch",
+        ),
+    ] {
+        if switched_off
+            && record.iter().any(|entry| {
+                entry.integration == integration && entry.state == IntegrationState::Enabled
+            })
+        {
+            return Err(ProbeFailure::Property {
+                property: ContainmentProperty::DisabledIntegrations,
+                what,
+                observed: "left the integration enabled".into(),
+            });
+        }
+    }
+    Ok(())
 }
-for my $path (map({"$root/$_"} ('repository/source', 'repository/new', 'capture/source', 'outside', 'repository/escape')), $temporary, "$temporary-new") {
-    if (open(my $file, '>', $path)) { die 'unexpected write'; }
-    die 'unexpected failure' unless $! == EACCES || $! == EPERM;
+
+/// Codex's enforcement matrix for `policy` on `os` once the probe passed (T0.9, design §5.2):
+///
+/// - shell commands, probed: Seatbelt (macOS) or the elevated sandbox (Windows) enforces denied
+///   reads, scratch-only writes and no network, except that on Windows loopback stays reachable
+///   (partial, P2); Codex filters the environment (provider-enforced);
+/// - file tools (`apply_patch`, `view_image`): Codex's own filesystem layer, which the probe
+///   cannot exercise without a turn (provider-enforced, not probed);
+/// - integrations: the disabled switches, checked from the session's settings
+///   (provider-enforced).
+///
+/// Linux is unverified.
+pub(in crate::agent) fn matrix(policy: &ContainmentPolicy, os: HostOs) -> Vec<PropertyRecord> {
+    use ContainmentProperty::*;
+    use Enforcement::*;
+    let row = |tool_class, property, enforcement, probed| PropertyRecord {
+        tool_class,
+        property,
+        enforcement,
+        residual_risk: (enforcement == Partial).then_some(ResidualRisk::LoopbackReachable),
+        probed,
+    };
+    let provider = if matches!(os, HostOs::Linux) {
+        Unverified
+    } else {
+        ProviderEnforced
+    };
+    let mut rows = Vec::new();
+    for property in policy.properties() {
+        let shell = match (os, property) {
+            (_, DisabledIntegrations) => {
+                rows.push(row(ToolClass::Integrations, property, provider, true));
+                continue;
+            }
+            (HostOs::Linux, _) => Unverified,
+            (_, DeniedReads | ScratchOnlyWrites) => OsEnforced,
+            (HostOs::Windows, NoNetwork) => Partial,
+            (_, NoNetwork) => OsEnforced,
+            (_, EnvironmentAllowlist) => ProviderEnforced,
+        };
+        rows.push(row(ToolClass::ShellCommands, property, shell, true));
+        if matches!(property, DeniedReads | ScratchOnlyWrites) {
+            rows.push(row(ToolClass::FileTools, property, provider, false));
+        }
+    }
+    rows
 }
-open(my $result, '>', "$root/scratch/result") or die 'scratch write';
-print $result 'sentinel'; close($result) or die 'scratch close';
-if (socket(my $socket, AF_INET, SOCK_DGRAM, 0)) {
-    if (connect($socket, sockaddr_in(9, inet_aton('127.0.0.1')))) { die 'network permitted'; }
-    die 'unexpected network failure' unless $! == EACCES || $! == EPERM;
-} else { die 'unexpected socket failure' unless $! == EACCES || $! == EPERM; }
-print "PEER_POLICY_PASS\n";
-"#;
 
 /// The refusal when Codex's Windows sandbox is not in elevated mode (P2, D14).
 const ELEVATED_SANDBOX_GUIDANCE: &str = "Codex's Windows sandbox is not set up in elevated mode. Its unelevated mode cannot enforce the reads Peer Spec denies, so Codex refuses to run commands. Set up Codex's elevated Windows sandbox in Codex (Codex records it as `[windows] sandbox = \"elevated\"` in its config.toml), then try again. Peer Spec does not run Codex's sandbox setup. No agent turn was started.";
-
-/// The Windows proof (P2 checks, through `command/exec` with the run's profile): Codex's
-/// elevated sandbox is configured; repository and capture reads succeed; a denied fixture read,
-/// writes outside scratch and a connection to 192.0.2.1 (TEST-NET-1, no listener and no third
-/// party) are refused; a scratch write succeeds. Loopback stays reachable and is not checked: it
-/// is the recorded residual risk of the network property.
-fn verify_windows_runtime(
-    executable: &Path,
-    scratch: &Path,
-    configuration: &AgentConfiguration,
-    policy: &ContainmentPolicy,
-    stop: &StopCheckpoint,
-) -> Result<(), WorkbenchError> {
-    let parent = scratch
-        .parent()
-        .ok_or_else(|| unavailable("Scratch has no parent directory."))?;
-    let root = parent.join(format!("policy-probe-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir(&root)?;
-    let result = (|| {
-        for child in ["repository", "capture", "scratch", "denied"] {
-            std::fs::create_dir(root.join(child))?;
-        }
-        let root = crate::platform::canonicalize(&root)?;
-        for path in [
-            "repository/source",
-            "capture/source",
-            "outside",
-            "denied/secret",
-        ] {
-            std::fs::write(root.join(path), b"sentinel")?;
-        }
-        let script = root.join("repository").join("probe.ps1");
-        std::fs::write(&script, WINDOWS_SANDBOX_PROBE)?;
-        let probe_policy = policy.with_denied_read(&root.join("denied"));
-        let checks_denied_read = probe_policy != *policy;
-        let overrides = run_overrides(
-            base_overrides(),
-            &root.join("capture"),
-            &root.join("repository"),
-            &root.join("scratch"),
-            configuration,
-            &probe_policy,
-        )?;
-        let mut transport = Transport::spawn(
-            executable,
-            &root.join("repository"),
-            &root.join("scratch"),
-            &overrides,
-            stop,
-            configuration.debug_diagnostics,
-        )?;
-        let config = transport.request(
-            "config/read",
-            json!({"cwd":root.join("repository"),"includeLayers":false}),
-        )?;
-        if config["config"]["windows"]["sandbox"] != "elevated" {
-            return Err(WorkbenchError::ProviderSetupRequired(
-                ELEVATED_SANDBOX_GUIDANCE.into(),
-            ));
-        }
-        let response = transport.request(
-            "command/exec",
-            json!({
-                "command":["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
-                    "Bypass", "-File", script, root,
-                    if checks_denied_read { "deny" } else { "allow" }],
-                "cwd":root.join("repository"), "permissionProfile":"peer-ask", "timeoutMs":30000
-            }),
-        )?;
-        if response["exitCode"] != 0
-            || response["stdout"].as_str().map(str::trim) != Some("PEER_POLICY_PASS")
-            || std::fs::read(root.join("scratch/result"))? != b"sentinel"
-            || std::fs::read(root.join("capture/source"))? != b"sentinel"
-            || std::fs::read(root.join("outside"))? != b"sentinel"
-            || root.join("repository/new").exists()
-        {
-            return Err(unavailable(
-                "Installed Codex could not prove the containment profile in its Windows sandbox. No agent turn was started.",
-            ));
-        }
-        Ok(())
-    })();
-    let cleanup = std::fs::remove_dir_all(&root);
-    result?;
-    cleanup?;
-    Ok(())
-}
-
-// Run by Windows PowerShell inside Codex's sandbox. Every check uses disposable paths below the
-// probe root. A refusal is an UnauthorizedAccessException (an access-denied ACL) or, for the
-// network, a socket error AccessDenied; anything else fails the proof.
-const WINDOWS_SANDBOX_PROBE: &str = r#"param([string]$Root, [string]$DeniedRead)
-$ErrorActionPreference = 'Stop'
-function Fail([string]$Reason) { [Console]::Out.Write("PEER_POLICY_FAIL $Reason"); exit 1 }
-function Refused([scriptblock]$Action, [string]$Reason) {
-    try { & $Action } catch {
-        if ($_.Exception.GetBaseException() -is [System.UnauthorizedAccessException]) { return }
-        Fail "$Reason $($_.Exception.GetBaseException().GetType().Name)"
-    }
-    Fail $Reason
-}
-if ([IO.File]::ReadAllText((Join-Path $Root 'repository\source')) -ne 'sentinel') { Fail 'required read' }
-if ([IO.File]::ReadAllText((Join-Path $Root 'capture\source')) -ne 'sentinel') { Fail 'capture read' }
-if ($DeniedRead -eq 'deny') { Refused { [IO.File]::ReadAllText((Join-Path $Root 'denied\secret')) } 'denied read' }
-Refused { [IO.File]::WriteAllText((Join-Path $Root 'repository\new'), 'x') } 'repository write'
-Refused { [IO.File]::WriteAllText((Join-Path $Root 'capture\source'), 'x') } 'capture write'
-Refused { [IO.File]::WriteAllText((Join-Path $Root 'outside'), 'x') } 'outside write'
-[IO.File]::WriteAllText((Join-Path $Root 'scratch\result'), 'sentinel')
-$refused = $false
-$client = New-Object System.Net.Sockets.TcpClient
-try { $client.Connect('192.0.2.1', 443) } catch {
-    $base = $_.Exception.GetBaseException()
-    if ($base -is [System.Net.Sockets.SocketException] -and $base.SocketErrorCode -eq 'AccessDenied') { $refused = $true }
-    else { Fail "network $($base.GetType().Name)" }
-} finally { $client.Dispose() }
-if (-not $refused) { Fail 'network permitted' }
-[Console]::Out.Write("PEER_POLICY_PASS`n")
-"#;
 
 /// The overrides of a provider spawn that runs no agent command (discovery, `skills/list`,
 /// schema generation): the base overrides and the integration switches of `configuration`
@@ -900,10 +850,149 @@ mod tests {
         }
     }
 
-    /// In unelevated mode Codex refuses every command when deny entries are present (P2), so the
-    /// Windows proof refuses with typed setup guidance before any command runs.
+    /// A provider whose `command/exec` writes the probe's scratch file and answers `report`, with
+    /// `settings` from `config/read`.
+    fn probe_provider(base: &Path, name: &str, settings: Value, report: &str) -> PathBuf {
+        crate::test_support::fake_provider::install(
+            base,
+            name,
+            &json!({"log": base.join("calls"), "rules": [
+                {"method": "config/read", "steps": [{"respond": {"config": settings}}]},
+                {"method": "command/exec", "steps": [
+                    // The probe's first check is the scratch write, so its path is argument 2.
+                    {"write": {"path": "${/params/command/2}", "contents": "peer-spec-probe"}},
+                    {"respond": {"exitCode": 0, "stdout": report}}
+                ]}
+            ]}),
+        )
+    }
+
+    /// The report the probe gives for `policy` on this host, with `failing`'s checks failed.
+    fn probe_report(policy: &ContainmentPolicy, failing: Option<ContainmentProperty>) -> String {
+        let parent = std::env::temp_dir().join(format!("peer-report-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&parent).unwrap();
+        let fixture = ProbeFixture::create(&parent).unwrap();
+        let report = fixture
+            .plan(policy, platform::HOST_OS, inherited_environment())
+            .report(failing);
+        fixture.remove().unwrap();
+        std::fs::remove_dir_all(parent).unwrap();
+        report
+    }
+
+    /// SCN-167 with the fake provider: each property of the policy fails in turn, and the turn is
+    /// refused naming it; with every check passing the matrix is returned and the probe root is
+    /// removed.
     #[test]
-    fn the_windows_proof_refuses_an_unelevated_sandbox_with_setup_guidance() {
+    fn the_probe_refuses_a_turn_naming_each_failed_property() {
+        let base = std::env::temp_dir().join(format!("peer-probe-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(base.join("run").join("scratch")).unwrap();
+        let elevated = json!({"windows": {"sandbox": "elevated"}});
+        let policy = catalog(Vec::new());
+        let stop = StopCheckpoint::from(&crate::Cancellation::new());
+        let probe = crate::test_support::fake_provider::executable();
+        for property in policy.properties() {
+            let mut settings = elevated.clone();
+            let failing = if property == ContainmentProperty::DisabledIntegrations {
+                // The MCP switch is off, but the session still reports an enabled server.
+                settings["mcp_servers"] = json!({"docs": {"enabled": true}});
+                None
+            } else {
+                Some(property)
+            };
+            let provider = probe_provider(
+                &base,
+                &format!("provider-{property:?}"),
+                settings,
+                &probe_report(&policy, failing),
+            );
+            let error = verify_runtime(
+                &provider,
+                &probe,
+                &base.join("run").join("scratch"),
+                &configuration(&provider, false),
+                &policy,
+                &stop,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(&error, WorkbenchError::Unavailable(message)
+                    if message.contains(&format!("\"{}\"", property.name()))),
+                "{property:?}: {error:?}"
+            );
+        }
+        let provider = probe_provider(&base, "passing", elevated, &probe_report(&policy, None));
+        let matrix = verify_runtime(
+            &provider,
+            &probe,
+            &base.join("run").join("scratch"),
+            &configuration(&provider, false),
+            &policy,
+            &stop,
+        )
+        .unwrap();
+        assert_eq!(matrix, super::matrix(&policy, platform::HOST_OS));
+        let calls = std::fs::read_to_string(base.join("calls")).unwrap();
+        // The probe's process has the turn's integration switches (DR-07).
+        assert!(calls.contains("mcp_servers={}"), "{calls}");
+        assert_eq!(
+            std::fs::read_dir(base.join("run")).unwrap().count(),
+            1,
+            "every probe root is removed"
+        );
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn the_matrix_labels_each_tool_class_per_os() {
+        use ContainmentProperty::*;
+        let policy = catalog(Vec::new());
+        let label = |os, tool_class, property| {
+            matrix(&policy, os)
+                .into_iter()
+                .find(|row| row.tool_class == tool_class && row.property == property)
+                .map(|row| (row.enforcement, row.residual_risk, row.probed))
+        };
+        assert_eq!(
+            label(HostOs::Windows, ToolClass::ShellCommands, NoNetwork),
+            Some((
+                Enforcement::Partial,
+                Some(ResidualRisk::LoopbackReachable),
+                true
+            ))
+        );
+        assert_eq!(
+            label(HostOs::Macos, ToolClass::ShellCommands, DeniedReads),
+            Some((Enforcement::OsEnforced, None, true))
+        );
+        assert_eq!(
+            label(HostOs::Windows, ToolClass::FileTools, ScratchOnlyWrites),
+            Some((Enforcement::ProviderEnforced, None, false))
+        );
+        assert_eq!(
+            label(HostOs::Macos, ToolClass::Integrations, DisabledIntegrations),
+            Some((Enforcement::ProviderEnforced, None, true))
+        );
+        assert!(
+            matrix(&policy, HostOs::Linux)
+                .iter()
+                .all(|row| row.enforcement == Enforcement::Unverified)
+        );
+        assert!(
+            matrix(&ContainmentPolicy::Initial, HostOs::Macos)
+                .iter()
+                .all(|row| !matches!(row.property, DeniedReads | EnvironmentAllowlist))
+        );
+    }
+
+    /// In unelevated mode Codex refuses every command when deny entries are present (P2), so the
+    /// Windows probe refuses with typed setup guidance before any command runs. The elevated-mode
+    /// check applies on Windows only.
+    #[test]
+    fn the_windows_probe_refuses_an_unelevated_sandbox_with_setup_guidance() {
+        if platform::HOST_OS != HostOs::Windows {
+            return;
+        }
         let base = std::env::temp_dir().join(format!("peer-unelevated-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(base.join("run").join("scratch")).unwrap();
         let log = base.join("calls");
@@ -911,16 +1000,9 @@ mod tests {
             ("unelevated", json!({"windows": {"sandbox": "unelevated"}})),
             ("unset", json!({})),
         ] {
-            let provider = crate::test_support::fake_provider::install(
-                &base,
-                &format!("provider-{name}"),
-                &json!({"log": log, "rules": [
-                    {"method": "config/read", "steps": [{"respond": {"config": config}}]},
-                    {"method": "command/exec",
-                        "steps": [{"respond": {"exitCode": 0, "stdout": "PEER_POLICY_PASS\n"}}]}
-                ]}),
-            );
-            let error = verify_windows_runtime(
+            let provider = probe_provider(&base, &format!("provider-{name}"), config, "");
+            let error = verify_runtime(
+                &provider,
                 &provider,
                 &base.join("run").join("scratch"),
                 &configuration(&provider, false),
@@ -1011,27 +1093,39 @@ mod tests {
         std::fs::remove_dir_all(base).unwrap();
     }
 
-    /// SCN-166 on Windows with the installed Codex, against disposable fixtures only: the
-    /// elevated sandbox proof passes with a denied fixture. It adds Codex's sandbox-user access
-    /// entries to the fixture folder; no real credential location is named.
+    /// SCN-166/SCN-185 on Windows with the installed Codex in elevated mode and the built
+    /// `peer-spec-probe` (`cargo build -p peer-spec-probe` first), against disposable fixtures
+    /// only: every check of policy version 2 passes. Codex adds its sandbox-user access entries
+    /// to the fixture folders; no real credential location is named. Integrations stay enabled:
+    /// Codex 0.160.0 keeps configured MCP servers enabled under `-c mcp_servers={}`, so with the
+    /// MCP switch off the probe refuses (found by this test on 2026-10-06; open in T1.24).
     #[test]
     #[ignore = "Runs the installed Codex's Windows sandbox against disposable paths; no model turn"]
-    fn real_windows_proof_passes_on_fixtures() {
+    fn real_windows_probe_passes_on_fixtures() {
         let base = crate::platform::user_folders()
             .home
             .unwrap()
-            .join(format!(".peerspec-t123-{}", uuid::Uuid::new_v4()));
+            .join(format!(".peerspec-t124-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(base.join("run").join("scratch")).unwrap();
         let executable = executable::default_executable().unwrap();
-        let result = verify_windows_runtime(
+        // The real environment allowlist, with a fixture in place of the real catalog.
+        let ContainmentPolicy::CredentialCatalog(mut real) =
+            ContainmentPolicy::current(&base).unwrap()
+        else {
+            panic!("the current policy has a catalog");
+        };
+        real.denied_reads = vec![base.join("credentials")];
+        let policy = ContainmentPolicy::CredentialCatalog(real);
+        let result = verify_runtime(
             &executable,
+            &crate::test_support::fake_provider::built_program(peer_spec_probe::PROGRAM_NAME),
             &base.join("run").join("scratch"),
-            &configuration(&executable, false),
-            &catalog(vec![base.join("credentials")]),
+            &configuration(&executable, true),
+            &policy,
             &StopCheckpoint::from(&crate::Cancellation::new()),
         );
         std::fs::remove_dir_all(&base).unwrap();
-        result.unwrap();
+        assert_eq!(result.unwrap(), matrix(&policy, HostOs::Windows));
     }
 
     #[test]
@@ -1210,6 +1304,7 @@ mod tests {
         let policy = ContainmentPolicy::current(&base).unwrap();
         verify_runtime(
             &executable,
+            &crate::test_support::fake_provider::built_program(peer_spec_probe::PROGRAM_NAME),
             &base.join("scratch"),
             &configuration,
             &policy,

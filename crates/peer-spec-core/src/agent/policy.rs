@@ -15,11 +15,12 @@
 //!   environment allowlist for agent commands without credential variables (D21, DR-05, DR-06).
 //!
 //! The mechanism is whatever the installed provider supports on each OS (D14); Peer Spec sets
-//! nothing up. Codex enforces version 2 on Windows only in its elevated sandbox mode (P2,
-//! `evidence/proof-p2-windows.md`), where loopback connections stay reachable: that property is
-//! recorded as partial with its residual risk, not refused (D5, open for the user). macOS keeps
-//! its existing runtime proof, which does not check denied reads (P1 has not run); Linux has the
-//! same policy shape and is unverified.
+//! nothing up. Before a session opens, the enforcement probe (`agent::probe`, T1.24) checks each
+//! property of the context's version on this OS; the provider labels the result per tool class
+//! in the run's enforcement matrix ([`RunContainment`]). Codex enforces version 2 on Windows only
+//! in its elevated sandbox mode (P2, `evidence/proof-p2-windows.md`), where loopback connections
+//! stay reachable: that property is recorded as partial with its residual risk, not refused (D5,
+//! open for the user). Linux has the same policy shape and is unverified.
 //!
 //! **User extension.** `containment.json` in the data directory may add denied read locations
 //! and environment variable names:
@@ -32,6 +33,7 @@
 //! store's file names); `providers::codex::policy` translates a policy into Codex configuration.
 //! Nothing here starts a process.
 use crate::WorkbenchError;
+use crate::agent::ProviderKind;
 use crate::platform::{self, HostOs, OpenGuard, UserFolders};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
@@ -102,65 +104,46 @@ impl ContainmentPolicy {
         }
     }
 
-    /// This policy with `path` also denied, for a runtime proof that checks a denied read
-    /// against its own fixture. Version 1 has no denied reads and is returned unchanged.
-    pub(in crate::agent) fn with_denied_read(&self, path: &Path) -> Self {
+    /// This policy with `paths` also denied, for the enforcement probe, which checks denied reads
+    /// against its own fixtures. Version 1 has no denied reads and is returned unchanged.
+    pub(in crate::agent) fn with_denied_reads(&self, paths: &[PathBuf]) -> Self {
         match self {
             Self::Initial => Self::Initial,
             Self::CredentialCatalog(catalog) => {
                 let mut catalog = catalog.clone();
-                catalog.denied_reads.push(path.to_owned());
+                catalog.denied_reads.extend_from_slice(paths);
                 Self::CredentialCatalog(catalog)
             }
         }
     }
 
-    /// The containment properties of agent commands under this policy on `os`, with the label
-    /// each is expected to carry until the enforcement probe (T1.24) measures it.
-    pub(in crate::agent) fn expected_properties(&self, os: HostOs) -> Vec<PropertyRecord> {
-        use ContainmentProperty::*;
-        use Enforcement::*;
-        let record = |property, enforcement| PropertyRecord {
-            property,
-            enforcement,
-            residual_risk: None,
-        };
-        let mut properties = match os {
-            // The existing Seatbelt proof checks writes and network, not denied reads (P1).
-            HostOs::Macos => vec![
-                record(DeniedReads, Unverified),
-                record(ScratchOnlyWrites, OsEnforced),
-                record(NoNetwork, OsEnforced),
-            ],
-            // P2: the elevated sandbox refuses denied reads, writes outside scratch and
-            // non-loopback connections; loopback stays reachable.
-            HostOs::Windows => vec![
-                record(DeniedReads, OsEnforced),
-                record(ScratchOnlyWrites, OsEnforced),
-                PropertyRecord {
-                    property: NoNetwork,
-                    enforcement: Partial,
-                    residual_risk: Some(ResidualRisk::LoopbackReachable),
-                },
-            ],
-            HostOs::Linux => vec![
-                record(DeniedReads, Unverified),
-                record(ScratchOnlyWrites, Unverified),
-                record(NoNetwork, Unverified),
-            ],
-        };
-        match self {
-            Self::Initial => properties.retain(|property| property.property != DeniedReads),
-            Self::CredentialCatalog(_) => properties.push(record(
-                EnvironmentAllowlist,
-                if os == HostOs::Linux {
-                    Unverified
-                } else {
-                    ProviderEnforced
-                },
-            )),
+    /// Whether this version denies reads of a credential catalog and passes agent commands only
+    /// an environment allowlist ([`ContainmentProperty::DeniedReads`] and
+    /// [`ContainmentProperty::EnvironmentAllowlist`]). Every version keeps writes in scratch,
+    /// has no network for commands and keeps disabled integrations unavailable.
+    pub(in crate::agent) fn has(&self, property: ContainmentProperty) -> bool {
+        match property {
+            ContainmentProperty::DeniedReads | ContainmentProperty::EnvironmentAllowlist => {
+                matches!(self, Self::CredentialCatalog(_))
+            }
+            ContainmentProperty::ScratchOnlyWrites
+            | ContainmentProperty::NoNetwork
+            | ContainmentProperty::DisabledIntegrations => true,
         }
-        properties
+    }
+
+    /// The containment properties of this version, in matrix order.
+    pub(in crate::agent) fn properties(&self) -> Vec<ContainmentProperty> {
+        [
+            ContainmentProperty::DeniedReads,
+            ContainmentProperty::ScratchOnlyWrites,
+            ContainmentProperty::NoNetwork,
+            ContainmentProperty::EnvironmentAllowlist,
+            ContainmentProperty::DisabledIntegrations,
+        ]
+        .into_iter()
+        .filter(|property| self.has(*property))
+        .collect()
     }
 }
 
@@ -508,7 +491,7 @@ impl Extension {
     }
 }
 
-/// A property of the containment policy for agent commands (design §5.1, §5.2).
+/// A property of the containment policy (design §5.1, §5.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ContainmentProperty {
     /// Reads of the credential catalog fail.
@@ -519,9 +502,37 @@ pub enum ContainmentProperty {
     NoNetwork,
     /// Commands receive only the environment allowlist.
     EnvironmentAllowlist,
+    /// Integrations the user disabled are absent from the provider session.
+    DisabledIntegrations,
 }
 
-/// What enforces a property or an integration (design §5.2).
+impl ContainmentProperty {
+    /// The property's name in a refusal (REQ-053.4).
+    pub(in crate::agent) fn name(self) -> &'static str {
+        match self {
+            Self::DeniedReads => "denied reads",
+            Self::ScratchOnlyWrites => "writes only to scratch",
+            Self::NoNetwork => "no network",
+            Self::EnvironmentAllowlist => "environment allowlist",
+            Self::DisabledIntegrations => "disabled integrations unavailable",
+        }
+    }
+}
+
+/// A class of provider tools whose enforcement can differ (T0.9, design §5.2): the matrix has
+/// one row per tool class and property.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToolClass {
+    /// Commands the provider runs in its command sandbox (Codex shell and unified exec).
+    ShellCommands,
+    /// File reads and writes the provider performs itself (Codex `apply_patch`, `view_image`).
+    FileTools,
+    /// MCP servers, plugins, apps and hosted tools, governed by the provider's configuration.
+    Integrations,
+}
+
+/// What enforces a property or an integration (design §5.2). Ordered from strongest to weakest
+/// by [`Enforcement::strength`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Enforcement {
     /// An OS mechanism configured by the provider enforces it.
@@ -536,6 +547,38 @@ pub enum Enforcement {
     NotSandboxed,
 }
 
+impl Enforcement {
+    /// Higher is stronger: an OS mechanism, then an OS mechanism with a named gap, then the
+    /// provider's own checks, then nothing verified, then nothing at all.
+    fn strength(self) -> u8 {
+        match self {
+            Self::OsEnforced => 4,
+            Self::Partial => 3,
+            Self::ProviderEnforced => 2,
+            Self::Unverified => 1,
+            Self::NotSandboxed => 0,
+        }
+    }
+}
+
+/// The operating system a run's matrix applies to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OperatingSystem {
+    Macos,
+    Linux,
+    Windows,
+}
+
+impl From<HostOs> for OperatingSystem {
+    fn from(os: HostOs) -> Self {
+        match os {
+            HostOs::Macos => Self::Macos,
+            HostOs::Linux => Self::Linux,
+            HostOs::Windows => Self::Windows,
+        }
+    }
+}
+
 /// A documented gap of a [`Enforcement::Partial`] property.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ResidualRisk {
@@ -544,12 +587,16 @@ pub enum ResidualRisk {
     LoopbackReachable,
 }
 
-/// One property and its label for a run.
+/// One row of the enforcement matrix: a property of one tool class and its label.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PropertyRecord {
+    pub tool_class: ToolClass,
     pub property: ContainmentProperty,
     pub enforcement: Enforcement,
     pub residual_risk: Option<ResidualRisk>,
+    /// Whether the enforcement probe checked this row before the session opened. A row that is
+    /// not probed (Codex file tools, T0.9) carries the label its provider documents.
+    pub probed: bool,
 }
 
 /// An integration that runs outside the command sandbox (T0.9): MCP servers are child
@@ -598,27 +645,49 @@ impl IntegrationRecord {
     }
 }
 
-/// What contained one run, recorded when its provider session opened: the policy version, the
-/// expected property labels and the integrations the provider reported (D19). The enforcement
-/// probe (T1.24) adds measured results to this record.
+/// What contained one run, recorded when its provider session opened (D19, REQ-053.8): the
+/// provider, OS, policy and probe versions, the enforcement matrix that passed the probe and the
+/// integrations the provider reported. The same value shape serves a run's details and, later,
+/// an app-level status read; [`Self::weakest_label`] is the label the run header shows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunContainment {
+    pub provider: ProviderKind,
+    pub operating_system: OperatingSystem,
     pub policy_version: i64,
+    /// The [`peer_spec_probe::PROBE_VERSION`] whose checks passed.
+    pub probe_version: u32,
+    /// The enforcement matrix: one row per tool class and property.
     pub properties: Vec<PropertyRecord>,
     pub integrations: Vec<IntegrationRecord>,
 }
 
 impl RunContainment {
-    /// The record of a session under `policy` on this host with `integrations`.
+    /// The record of a `provider` session on this host under `policy`, with the matrix that
+    /// passed the probe and the integrations the provider reported.
     pub(in crate::agent) fn new(
+        provider: ProviderKind,
         policy: &ContainmentPolicy,
+        properties: Vec<PropertyRecord>,
         integrations: Vec<IntegrationRecord>,
     ) -> Self {
         Self {
+            provider,
+            operating_system: platform::HOST_OS.into(),
             policy_version: policy.version(),
-            properties: policy.expected_properties(platform::HOST_OS),
+            probe_version: peer_spec_probe::PROBE_VERSION,
+            properties,
             integrations,
         }
+    }
+
+    /// The weakest label of the matrix and the integrations (REQ-053.8). `None` only for an
+    /// empty record.
+    pub fn weakest_label(&self) -> Option<Enforcement> {
+        self.properties
+            .iter()
+            .map(|row| row.enforcement)
+            .chain(self.integrations.iter().map(|record| record.enforcement))
+            .min_by_key(|enforcement| enforcement.strength())
     }
 }
 
@@ -844,29 +913,68 @@ mod tests {
     }
 
     #[test]
-    fn windows_records_loopback_as_a_partial_network_property() {
-        let policy = ContainmentPolicy::CredentialCatalog(CredentialCatalog {
+    fn each_version_has_its_properties() {
+        use ContainmentProperty::*;
+        let catalog = ContainmentPolicy::CredentialCatalog(CredentialCatalog {
             denied_reads: Vec::new(),
             environment: Vec::new(),
         });
-        let windows = policy.expected_properties(HostOs::Windows);
-        let network = windows
-            .iter()
-            .find(|record| record.property == ContainmentProperty::NoNetwork)
-            .unwrap();
-        assert_eq!(network.enforcement, Enforcement::Partial);
-        assert_eq!(network.residual_risk, Some(ResidualRisk::LoopbackReachable));
-        assert!(
+        assert_eq!(
+            ContainmentPolicy::Initial.properties(),
+            vec![ScratchOnlyWrites, NoNetwork, DisabledIntegrations]
+        );
+        assert_eq!(
+            catalog.properties(),
+            vec![
+                DeniedReads,
+                ScratchOnlyWrites,
+                NoNetwork,
+                EnvironmentAllowlist,
+                DisabledIntegrations
+            ]
+        );
+        let fixture = PathBuf::from("/fixture/denied");
+        assert_eq!(
+            ContainmentPolicy::Initial.with_denied_reads(std::slice::from_ref(&fixture)),
             ContainmentPolicy::Initial
-                .expected_properties(HostOs::Macos)
-                .iter()
-                .all(|record| record.property != ContainmentProperty::DeniedReads)
         );
-        assert!(
-            policy
-                .expected_properties(HostOs::Linux)
-                .iter()
-                .all(|record| record.enforcement == Enforcement::Unverified)
+        assert!(matches!(
+            catalog.with_denied_reads(std::slice::from_ref(&fixture)),
+            ContainmentPolicy::CredentialCatalog(probed) if probed.denied_reads == vec![fixture]
+        ));
+    }
+
+    /// REQ-053.8: the run shows the weakest label of its matrix and its integrations.
+    #[test]
+    fn the_weakest_label_covers_the_matrix_and_the_integrations() {
+        let row = |enforcement| PropertyRecord {
+            tool_class: ToolClass::ShellCommands,
+            property: ContainmentProperty::NoNetwork,
+            enforcement,
+            residual_risk: None,
+            probed: true,
+        };
+        let mut record = RunContainment::new(
+            ProviderKind::Codex,
+            &ContainmentPolicy::Initial,
+            vec![row(Enforcement::OsEnforced), row(Enforcement::Partial)],
+            vec![IntegrationRecord::new(
+                Integration::McpServers,
+                IntegrationState::Disabled,
+            )],
         );
+        assert_eq!(record.policy_version, 1);
+        assert_eq!(record.probe_version, peer_spec_probe::PROBE_VERSION);
+        assert_eq!(record.weakest_label(), Some(Enforcement::ProviderEnforced));
+        record.integrations = Vec::new();
+        assert_eq!(record.weakest_label(), Some(Enforcement::Partial));
+        record.integrations = vec![IntegrationRecord::new(
+            Integration::WebSearch,
+            IntegrationState::Enabled,
+        )];
+        assert_eq!(record.weakest_label(), Some(Enforcement::NotSandboxed));
+        record.properties.clear();
+        record.integrations.clear();
+        assert_eq!(record.weakest_label(), None);
     }
 }

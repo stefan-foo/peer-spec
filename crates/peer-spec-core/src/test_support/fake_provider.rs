@@ -10,16 +10,23 @@ use std::process::Command;
 
 /// The built `fake-codex` executable.
 pub(crate) fn executable() -> PathBuf {
+    built_program("fake-codex")
+}
+
+/// The workspace binary `name` built into the test's `target/<profile>/` folder: `fake-codex`
+/// (built by `cargo test -p peer-spec-core`) or `peer-spec-probe` (`cargo build -p
+/// peer-spec-probe`), for tests that run it for real.
+pub(crate) fn built_program(name: &str) -> PathBuf {
     let test_binary = std::env::current_exe().unwrap();
     let profile = test_binary
         .parent()
         .and_then(Path::parent)
         .expect("test binary is inside target/<profile>/deps");
-    let path = profile.join(format!("fake-codex{}", std::env::consts::EXE_SUFFIX));
+    let path = profile.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     assert!(
         path.is_file(),
         "{} is missing: run `cargo test -p peer-spec-core` (all targets) or \
-         `cargo build -p peer-spec-core --bin fake-codex` first",
+         `cargo build -p peer-spec-core --bin fake-codex` (or `-p peer-spec-probe`) first",
         path.display()
     );
     path
