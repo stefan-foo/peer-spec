@@ -22,6 +22,7 @@ import { attachmentOf, displayTitle } from "./discussionModel";
 import { EditMessageDialog } from "./EditMessageDialog";
 import { ThreadComposer } from "./ThreadComposer";
 import { transcriptMarkup } from "./transcriptMarkup";
+import { useReadAcknowledgement } from "./useReadAcknowledgement";
 import { useTranscript } from "./useTranscript";
 
 /** The part of an original revision digest the native app shows. */
@@ -68,8 +69,8 @@ export interface PageThreadChrome {
  * header (close, Resolve or Reopen, Delete), the block's tabs, a find bar and a transcript at most
  * 250 px tall. All messages are one document in the shared content surface, so find, selection and
  * the reading position work across them; the reading position of each discussion is kept while
- * another is shown. Showing a discussion acknowledges the messages read, which the core turns into
- * the list's unread state. The detached window shows the pane's thread over the full window, as the
+ * another is shown. A discussion is acknowledged as read once its newest message was seen
+ * (`useReadAcknowledgement`), which the core turns into the list's unread state. The detached window shows the pane's thread over the full window, as the
  * native app's discussion window does, without what needs the main window's reader (Show in
  * document, Reattach, document links). Under the transcript of every presentation are the
  * discussion’s suggestions (`ProposalSuggestions`) and its composer (`ThreadComposer`), where a
@@ -87,7 +88,7 @@ export function DiscussionThread({
   /** The discussion to show; `null` shows the pane's empty state. */
   conversationId: string | null;
   presentation: ThreadPresentation;
-  /** Whether the thread is on screen; only a shown thread acknowledges its messages as read. */
+  /** Whether the thread is on screen; only a shown thread can acknowledge its messages as read. */
   shown: boolean;
   /** The element around the thread, so Ctrl+F finds in the thread only while focus is inside it. */
   scope: RefObject<HTMLElement | null>;
@@ -188,28 +189,20 @@ export function DiscussionThread({
     if (title !== undefined) onTitle?.(displayTitle(title));
   }, [title, onTitle]);
 
-  // The messages of an open discussion are acknowledged as read once they are shown.
-  const acknowledged = useRef<string | null>(null);
-  const readVersion = conversation?.read_message_version;
-  const messageVersion = conversation?.message_version;
-  useEffect(() => {
-    if (
-      !shown ||
-      selectedId === null ||
-      readVersion === undefined ||
-      messageVersion === undefined ||
-      readVersion >= messageVersion
-    ) {
-      return;
-    }
-    const token = `${selectedId}:${String(messageVersion)}`;
-    if (acknowledged.current === token) return;
-    acknowledged.current = token;
-    markConversationRead(selectedId, messageVersion).catch((error: unknown) => {
-      acknowledged.current = null;
+  // The discussion is acknowledged as read once its newest message was seen (the end of the
+  // transcript in view, in a focused window, after a short dwell), not when it is merely selected.
+  const transcriptArea = useRef<HTMLDivElement>(null);
+  useReadAcknowledgement({
+    area: transcriptArea,
+    shown,
+    conversationId: selectedId,
+    readVersion: conversation?.read_message_version,
+    messageVersion: conversation?.message_version,
+    onAcknowledge: markConversationRead,
+    onFailure: (error) => {
       setActionFailure(`The discussion could not be marked as read: ${describeFailure(error)}`);
-    });
-  }, [shown, selectedId, readVersion, messageVersion]);
+    },
+  });
 
   // The messages keep their identity across a reading that found no change, so the transcript is
   // rendered again only when a message did.
@@ -530,6 +523,7 @@ export function DiscussionThread({
         <p className="empty-state discussion-empty">No messages yet</p>
       )}
       <div
+        ref={transcriptArea}
         className="discussion-transcript-area"
         data-empty={content === null || undefined}
         style={

@@ -12,10 +12,12 @@ import {
   useSyncExternalStore,
 } from "react";
 
+import { commandShortcutLabel, useAppCommand } from "../../app/appCommands";
 import { useWorkbenchData } from "../../app/workbenchData";
 import { Button, Icon, IconButton } from "../../components";
 import { useAnchoredOverlay, useDismissOnOutsidePress } from "../../components/anchoredOverlay";
 import { agentAction, agentRun, agentRunProposal } from "../../ipc/agentRuns";
+import { specificationTitle } from "../../ipc/catalog";
 import { conversationSnapshot } from "../../ipc/discussions";
 import { useComposerRegistry } from "../composer/ComposerSessions";
 import { useDiscussions } from "../discussions/DiscussionsContext";
@@ -23,11 +25,14 @@ import {
   type AgentNotification,
   AgentNotificationStore,
   type NotificationsSnapshot,
+  notificationAge,
 } from "./agentNotifications";
 
 import "./notifications.css";
 
-const hostApi = { agentRun, agentAction, agentRunProposal, conversationSnapshot };
+const hostApi = { agentRun, agentAction, agentRunProposal, conversationSnapshot, specificationTitle };
+
+const notificationsShortcut = commandShortcutLabel("show_notifications");
 
 const NotificationsContext = createContext<AgentNotificationStore | null>(null);
 
@@ -84,6 +89,7 @@ export function AgentNotificationsProvider({ children }: { children: ReactNode }
 export function useAgentNotifications(): {
   snapshot: NotificationsSnapshot;
   clearAll: () => void;
+  dismiss: (id: string) => void;
 } {
   const store = useContext(NotificationsContext);
   if (store === null) throw new Error("useAgentNotifications needs an AgentNotificationsProvider");
@@ -91,17 +97,24 @@ export function useAgentNotifications(): {
   const clearAll = useCallback(() => {
     store.clearAll();
   }, [store]);
-  return useMemo(() => ({ snapshot, clearAll }), [snapshot, clearAll]);
+  const dismiss = useCallback(
+    (id: string) => {
+      store.dismiss(id);
+    },
+    [store],
+  );
+  return useMemo(() => ({ snapshot, clearAll, dismiss }), [snapshot, clearAll, dismiss]);
 }
 
 /**
  * The toolbar's bell (`agent.md` §9): the count of unread results, and a popover of 360 by at most
  * 360 listing each as what the agent produced and the discussion's title. Choosing one opens its
- * discussion; Clear all empties the list. The popover is a non-modal dialog: Escape closes it and
+ * discussion and names its specification and how long ago it finished; Dismiss removes one result
+ * and Clear all empties the list. Ctrl+Shift+N (`show_notifications`) opens or closes it. The popover is a non-modal dialog: Escape closes it and
  * returns focus to the bell, and focus leaving it closes it.
  */
 export function NotificationBell({ onOpen }: { onOpen: (notification: AgentNotification) => void }) {
-  const { snapshot, clearAll } = useAgentNotifications();
+  const { snapshot, clearAll, dismiss } = useAgentNotifications();
   const { notifications, failure } = snapshot;
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -117,6 +130,11 @@ export function NotificationBell({ onOpen }: { onOpen: (notification: AgentNotif
     setOpen(false);
   }, []);
   useDismissOnOutsidePress(open, popover, button, dismissOnOutside);
+  const toggle = useCallback(() => {
+    if (open) close(true);
+    else setOpen(true);
+  }, [open, close]);
+  useAppCommand("show_notifications", toggle);
   useAnchoredOverlay(open, popover, button, "end", 6);
 
   // The first row, or Clear all when empty, takes focus when the popover opens.
@@ -138,6 +156,7 @@ export function NotificationBell({ onOpen }: { onOpen: (notification: AgentNotif
         ref={button}
         variant="toolbar"
         label={count === 0 ? "Agent notifications" : `Agent notifications, ${String(count)} unread`}
+        shortcut={notificationsShortcut}
         icon={
           <span className="notification-bell-icon">
             <Icon name="notifications" filled={count > 0} />
@@ -157,6 +176,7 @@ export function NotificationBell({ onOpen }: { onOpen: (notification: AgentNotif
       {open && (
         <div
           ref={popover}
+          tabIndex={-1}
           className="notification-popover"
           role="dialog"
           aria-labelledby={titleId}
@@ -190,7 +210,7 @@ export function NotificationBell({ onOpen }: { onOpen: (notification: AgentNotif
           ) : (
             <ul className="notification-list">
               {notifications.map((notification) => (
-                <li key={notification.id}>
+                <li key={notification.id} className="notification-item">
                   <button
                     type="button"
                     className="notification-row"
@@ -203,15 +223,58 @@ export function NotificationBell({ onOpen }: { onOpen: (notification: AgentNotif
                     <span className="notification-text">
                       <span className="notification-detail">{notification.detail}</span>
                       <span className="notification-subject">{notification.title}</span>
+                      <NotificationMeta notification={notification} />
                     </span>
                     <Icon name="disclosure" size={12} />
                   </button>
+                  <IconButton
+                    variant="borderless"
+                    size="small"
+                    label={`Dismiss notification: ${notification.title}`}
+                    icon={<Icon name="close" size={12} />}
+                    onClick={(event) => {
+                      // Focus stays in the list: on the neighbouring row, else on the popover itself.
+                      const item = event.currentTarget.closest("li");
+                      const neighbour = item?.nextElementSibling ?? item?.previousElementSibling ?? null;
+                      (
+                        neighbour?.querySelector<HTMLElement>(".notification-row") ?? popover.current
+                      )?.focus();
+                      dismiss(notification.id);
+                    }}
+                  />
                 </li>
               ))}
             </ul>
           )}
         </div>
       )}
+    </span>
+  );
+}
+
+/**
+ * Which specification a result belongs to and how long ago it finished, with its full date and
+ * time as the tooltip. The age is as of the moment the list was opened, as a row mounts with it.
+ */
+function NotificationMeta({ notification }: { notification: AgentNotification }) {
+  const [now] = useState(Date.now);
+  const recorded = new Date(notification.recordedAt);
+  return (
+    <span className="notification-meta">
+      {notification.specificationTitle !== null && (
+        <>
+          <span className="notification-specification" translate="no">
+            {notification.specificationTitle}
+          </span>
+          <span aria-hidden="true">·</span>
+        </>
+      )}
+      <time
+        dateTime={recorded.toISOString()}
+        title={recorded.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" })}
+      >
+        {notificationAge(notification.recordedAt, now)}
+      </time>
     </span>
   );
 }

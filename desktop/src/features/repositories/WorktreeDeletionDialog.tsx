@@ -36,7 +36,9 @@ export function WorktreeDeletionDialog({
           <Button autoFocus onClick={onCancel}>
             Cancel
           </Button>
-          <Button onClick={onConfirm}>Delete worktree</Button>
+          <Button variant="destructive" onClick={onConfirm}>
+            Delete worktree
+          </Button>
         </div>
       </div>
     </ModalDialog>

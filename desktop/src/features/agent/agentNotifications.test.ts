@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentRun, AgentRunStatus, ChangeNotice, ConversationSnapshot } from "../../generated/bindings";
-import { AgentNotificationStore, type NotificationApi } from "./agentNotifications";
+import { AgentNotificationStore, type NotificationApi, notificationAge } from "./agentNotifications";
 
 function run(runId: string, status: AgentRunStatus): AgentRun {
   return {
@@ -34,6 +34,7 @@ function fakeApi() {
       Promise.resolve({
         conversation: { scope: "Global", title: "Naming", id: "c1" },
       } as unknown as ConversationSnapshot),
+    specificationTitle: () => Promise.resolve("Checkout flow"),
   };
   return { api, statuses };
 }
@@ -47,7 +48,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 describe("AgentNotificationStore", () => {
   it("records a result once for a run it saw working, whatever the later notices say", async () => {
     const { api, statuses } = fakeApi();
-    const store = new AgentNotificationStore(api);
+    const store = new AgentNotificationStore(api, () => 1_000);
 
     store.observeRuns([notice("r1")]);
     await settle();
@@ -64,9 +65,11 @@ describe("AgentNotificationStore", () => {
         id: "r1",
         conversationId: "c1",
         specificationId: "s1",
+        specificationTitle: "Checkout flow",
         scope: "Global",
         title: "Naming",
         detail: "Agent finished answering",
+        recordedAt: 1_000,
       },
     ]);
     expect(store.getSnapshot().announcement).toBe("Agent finished answering: Naming");
@@ -125,5 +128,35 @@ describe("AgentNotificationStore", () => {
     store.observeRuns([notice("r1")]);
     await settle();
     expect(store.getSnapshot().notifications).toEqual([]);
+  });
+
+  it("dismisses one result and leaves the others", async () => {
+    const { api, statuses } = fakeApi();
+    const store = new AgentNotificationStore(api);
+    statuses.set("r1", "Completed");
+    statuses.set("r2", "Completed");
+    store.watch("r1");
+    store.watch("r2");
+    await settle();
+    expect(
+      store
+        .getSnapshot()
+        .notifications.map((entry) => entry.id)
+        .sort(),
+    ).toEqual(["r1", "r2"]);
+
+    store.dismiss("r1");
+    expect(store.getSnapshot().notifications.map((entry) => entry.id)).toEqual(["r2"]);
+  });
+});
+
+describe("notificationAge", () => {
+  const minute = 60_000;
+  it("says how long ago a result was recorded, in the largest whole unit", () => {
+    expect(notificationAge(10_000, 10_000 + 20_000)).toBe("Just now");
+    expect(notificationAge(0, 5 * minute)).toMatch(/5 minutes ago/);
+    expect(notificationAge(0, 3 * 60 * minute)).toMatch(/3 hours ago/);
+    expect(notificationAge(0, 24 * 60 * minute)).toBe("Yesterday");
+    expect(notificationAge(0, 3 * 24 * 60 * minute)).toMatch(/3 days ago/);
   });
 });

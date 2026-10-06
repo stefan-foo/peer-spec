@@ -94,6 +94,13 @@
   background: var(--color-control);
 }
 
+/* Destructive: the bordered button with red text and border, for an action that cannot be undone. */
+.ps-button[data-variant="destructive"]:not(:disabled):not([aria-disabled="true"]) {
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-destructive);
+  border-color: color-mix(in srgb, var(--color-destructive) 45%, transparent);
+}
+
 .ps-button[data-variant="borderless"],
 .ps-button[data-variant="toolbar"] {
   background: transparent;
@@ -180,6 +187,12 @@
 
   .ps-button[data-variant="toolbar"] {
     border-color: transparent;
+  }
+
+  /* The system colors carry no red there; the label says what the button does. */
+  .ps-button[data-variant="destructive"]:not(:disabled):not([aria-disabled="true"]) {
+    color: ButtonText;
+    border-color: ButtonText;
   }
 
   .ps-button:disabled,
