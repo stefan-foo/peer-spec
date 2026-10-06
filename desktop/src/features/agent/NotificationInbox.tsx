@@ -13,8 +13,10 @@ import {
 } from "react";
 
 import { commandShortcutLabel, useAppCommand } from "../../app/appCommands";
+import { entityKeys } from "../../app/entityCache";
+import { useEntityRevision } from "../../app/useEntityRevision";
 import { useWorkbenchData } from "../../app/workbenchData";
-import { Button, Icon, IconButton } from "../../components";
+import { Button, Icon, IconButton, useMinuteClock } from "../../components";
 import { useAnchoredOverlay, useDismissOnOutsidePress } from "../../components/anchoredOverlay";
 import { agentAction, agentRun, agentRunProposal } from "../../ipc/agentRuns";
 import { specificationTitles } from "../../ipc/catalog";
@@ -34,6 +36,9 @@ import "./notifications.css";
 const hostApi = { agentRun, agentAction, agentRunProposal, conversationSnapshot };
 
 const notificationsShortcut = commandShortcutLabel("show_notifications");
+
+/** The full date and time a result was recorded, for its row's tooltip. */
+const recordedTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
 
 const NotificationsContext = createContext<AgentNotificationStore | null>(null);
 
@@ -95,16 +100,48 @@ export function useAgentNotifications(): {
   const store = useContext(NotificationsContext);
   if (store === null) throw new Error("useAgentNotifications needs an AgentNotificationsProvider");
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  const clearAll = useCallback(() => {
-    store.clearAll();
-  }, [store]);
-  const dismiss = useCallback(
-    (id: string) => {
-      store.dismiss(id);
-    },
-    [store],
-  );
+  const { clearAll, dismiss } = store;
   return useMemo(() => ({ snapshot, clearAll, dismiss }), [snapshot, clearAll, dismiss]);
+}
+
+const noTitles: ReadonlyMap<string, string> = new Map();
+
+/**
+ * The titles of every registered specification by id, for naming the inbox's rows, and why they
+ * could not be read. Read while `enabled` (the list is open and has rows) and again on each
+ * catalog change, so recording a result never depends on the catalog and a failed read loses no
+ * result.
+ */
+function useSpecificationTitles(enabled: boolean): {
+  titles: ReadonlyMap<string, string>;
+  failure: string | null;
+} {
+  const catalogRevision = useEntityRevision(entityKeys.catalog);
+  const [state, setState] = useState<{ titles: ReadonlyMap<string, string>; failure: string | null }>({
+    titles: noTitles,
+    failure: null,
+  });
+  useEffect(() => {
+    if (!enabled) return;
+    let current = true;
+    specificationTitles().then(
+      (titles) => {
+        if (current) setState({ titles, failure: null });
+      },
+      (error: unknown) => {
+        if (current) {
+          setState({
+            titles: noTitles,
+            failure: `Specification names could not be read: ${describeFailure(error)}`,
+          });
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [enabled, catalogRevision]);
+  return state;
 }
 
 /**
@@ -138,31 +175,7 @@ export function NotificationBell({ onOpen }: { onOpen: (notification: AgentNotif
   useAppCommand("show_notifications", toggle);
   useAnchoredOverlay(open, popover, button, "end", 6);
 
-  // The rows name their specifications from one catalog read each time the popover opens, so
-  // recording a result never depends on the catalog, and a failed read loses no result.
-  const [titles, setTitles] = useState<
-    { kind: "read"; titles: ReadonlyMap<string, string> } | { kind: "failed"; message: string } | null
-  >(null);
-  useEffect(() => {
-    if (!open) return;
-    let current = true;
-    specificationTitles().then(
-      (read) => {
-        if (current) setTitles({ kind: "read", titles: read });
-      },
-      (error: unknown) => {
-        if (current) {
-          setTitles({
-            kind: "failed",
-            message: `Specification names could not be read: ${describeFailure(error)}`,
-          });
-        }
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [open]);
+  const titles = useSpecificationTitles(open && count > 0);
 
   // The first row, or Clear all when empty, takes focus when the popover opens.
   useEffect(() => {
@@ -228,7 +241,7 @@ export function NotificationBell({ onOpen }: { onOpen: (notification: AgentNotif
             </Button>
           </div>
           {failure !== null && <p className="notification-failure">{failure}</p>}
-          {titles?.kind === "failed" && <p className="notification-failure">{titles.message}</p>}
+          {titles.failure !== null && <p className="notification-failure">{titles.failure}</p>}
           {count === 0 ? (
             <div className="notification-empty">
               <Icon name="notifications" size={28} />
@@ -253,11 +266,7 @@ export function NotificationBell({ onOpen }: { onOpen: (notification: AgentNotif
                       <span className="notification-subject">{notification.title}</span>
                       <NotificationMeta
                         notification={notification}
-                        specificationTitle={
-                          titles?.kind === "read"
-                            ? (titles.titles.get(notification.specificationId) ?? null)
-                            : null
-                        }
+                        specificationTitle={titles.titles.get(notification.specificationId) ?? null}
                       />
                     </span>
                     <Icon name="disclosure" size={12} />
@@ -290,7 +299,7 @@ export function NotificationBell({ onOpen }: { onOpen: (notification: AgentNotif
 /**
  * Which specification a result belongs to (`null` while the names are read, when they could not
  * be, or once its project is closed) and how long ago it finished, with its full date and time as
- * the tooltip. The age is as of the moment the list was opened, as a row mounts with it.
+ * the tooltip. The age follows the window's minute clock.
  */
 function NotificationMeta({
   notification,
@@ -299,7 +308,7 @@ function NotificationMeta({
   notification: AgentNotification;
   specificationTitle: string | null;
 }) {
-  const [now] = useState(Date.now);
+  const now = useMinuteClock().getTime();
   const recorded = new Date(notification.recordedAt);
   return (
     <span className="notification-meta">
@@ -311,10 +320,7 @@ function NotificationMeta({
           <span aria-hidden="true">·</span>
         </>
       )}
-      <time
-        dateTime={recorded.toISOString()}
-        title={recorded.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" })}
-      >
+      <time dateTime={recorded.toISOString()} title={recordedTime.format(recorded)}>
         {notificationAge(notification.recordedAt, now)}
       </time>
     </span>

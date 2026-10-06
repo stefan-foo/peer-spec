@@ -121,6 +121,17 @@ export function hasComposerActiveRun(snapshot: ComposerSnapshot): boolean {
 }
 
 /**
+ * Whether Send keeps the Ask or Agent text for the next turn while the discussion’s own turn runs
+ * (Queue for next turn, with Steer now beside it). Unlike {@link steersTurn} it holds while the
+ * core’s answer for the choices shown is not read yet; Send and Steer now then wait for it.
+ */
+export function queuesForNextTurn(snapshot: ComposerSnapshot): boolean {
+  return (
+    hasComposerActiveRun(snapshot) && snapshot.mode !== "comment" && snapshot.projection.text.trim() !== ""
+  );
+}
+
+/**
  * Whether an empty Ask or Agent composer offers Continue conversation: acting on the newest
  * posted comment of a person without adding a message (`conversations-review.md` §6.2). The
  * specification's worker takes the draft in its own mode, so it has no such action.

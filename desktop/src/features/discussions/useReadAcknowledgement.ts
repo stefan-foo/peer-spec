@@ -1,6 +1,4 @@
-import { type RefObject, useEffect, useRef, useState } from "react";
-
-import { surfaceEndClassName } from "../reader/ContentSurface";
+import { useEffect, useRef, useState } from "react";
 
 /**
  * How long the newest message stays in view, in a focused window, before the discussion counts as
@@ -8,9 +6,6 @@ import { surfaceEndClassName } from "../reader/ContentSurface";
  * past a discussion does not read it.
  */
 export const readDwellMilliseconds = 800;
-
-/** The end of the transcript's content surface, in view only when it is scrolled to its end. */
-const transcriptEndSelector = `.${surfaceEndClassName}`;
 
 /** What decides whether the newest message of a discussion counts as seen. */
 export interface ReadAcknowledgementState {
@@ -59,53 +54,34 @@ function windowIsActive(): boolean {
  * several writers each new message needs to be seen in turn. A failed acknowledgement is reported
  * and tried again when the discussion changes or is shown again.
  *
- * @param area The element around the transcript, which holds the content surface.
+ * @param endVisible The end of the transcript is in view, as the content surface reported it for
+ * the content shown now (`false` until it reports for new content).
  * @param onAcknowledge Records the read version with the core.
  * @param onFailure Reports a failed acknowledgement.
  */
 export function useReadAcknowledgement({
-  area,
   shown,
   conversationId,
   readVersion,
   messageVersion,
+  endVisible,
   onAcknowledge,
   onFailure,
 }: {
-  area: RefObject<HTMLElement | null>;
   shown: boolean;
   conversationId: string | null;
   readVersion: number | undefined;
   messageVersion: number | undefined;
+  endVisible: boolean;
   onAcknowledge: (conversationId: string, version: number) => Promise<unknown>;
   onFailure: (error: unknown) => void;
 }): void {
-  // What the observer last reported, for the discussion and newest message it observed: a report
-  // about earlier content does not count for the current one.
-  const [endReport, setEndReport] = useState<{ key: string; visible: boolean } | null>(null);
-  const contentKey = `${conversationId ?? ""}:${String(messageVersion)}`;
-  const endVisible = endReport?.key === contentKey && endReport.visible;
   const [windowActive, setWindowActive] = useState(windowIsActive);
   const handlers = useRef({ onAcknowledge, onFailure });
   useEffect(() => {
     handlers.current = { onAcknowledge, onFailure };
   });
   const acknowledged = useRef<string | null>(null);
-
-  // Whether the end of the transcript is in view. The observer starts over when the discussion or
-  // its newest message changes, and reports afresh.
-  useEffect(() => {
-    const end = area.current?.querySelector(transcriptEndSelector);
-    if (end == null || conversationId === null) return;
-    const observer = new IntersectionObserver((entries) => {
-      const latest = entries.at(-1);
-      if (latest !== undefined) setEndReport({ key: contentKey, visible: latest.isIntersecting });
-    });
-    observer.observe(end);
-    return () => {
-      observer.disconnect();
-    };
-  }, [area, conversationId, contentKey]);
 
   useEffect(() => {
     const update = () => {

@@ -1,7 +1,7 @@
-import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactElement, useCallback, useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
-import { useWorkbenchData } from "../../app/workbenchData";
+import { useCoalescedRead } from "../../app/useCoalescedRead";
 import type { FollowUp, FollowUpHoldReason } from "../../generated/bindings";
 import { listFollowUps, removeFollowUp, sendFollowUpNow } from "../../ipc/followUps";
 import { describeFailure } from "../../ipc/host";
@@ -10,7 +10,7 @@ import { type PendingItem, type PendingItemAction, PendingItemList } from "../ed
 import { failureWording } from "./submitFlow";
 
 /** What the badge of a held follow-up says. */
-export function holdLabel(reason: FollowUpHoldReason): string {
+function holdLabel(reason: FollowUpHoldReason): string {
   switch (reason) {
     case "TurnStopped":
       return "Held: turn stopped";
@@ -56,6 +56,7 @@ export function FollowUpList({
       {
         label: `Edit follow-up “${excerpt}”`,
         title: "Take this follow-up back into the composer",
+        kind: "icon",
         icon: "rename",
         onSelect: () => {
           onEdit(followUp);
@@ -64,6 +65,7 @@ export function FollowUpList({
       {
         label: steers ? `Steer now with follow-up “${excerpt}”` : `Send follow-up “${excerpt}” now`,
         title: steers ? "Send this follow-up into the running turn now" : "Send this follow-up now",
+        kind: "text",
         text: steers ? "Steer now" : "Send now",
         onSelect: () => {
           onSendNow(followUp);
@@ -72,6 +74,7 @@ export function FollowUpList({
       {
         label: `Remove follow-up “${excerpt}”`,
         title: "Remove this follow-up; nothing is sent",
+        kind: "icon",
         icon: "close",
         onSelect: () => {
           onRemove(followUp);
@@ -82,8 +85,7 @@ export function FollowUpList({
       id: followUp.id,
       text: followUp.body,
       status: held === null ? `Queued · ${followUp.mode}` : holdLabel(held.reason),
-      held: held !== null,
-      ...(held?.detail === null || held?.detail === undefined ? {} : { statusDetail: held.detail }),
+      ...(held === null ? {} : { badge: { detail: held.detail } }),
       actions,
     };
   });
@@ -102,56 +104,22 @@ export interface FollowUpsState {
 
 /**
  * Follows a discussion's follow-ups: reads them (`list_follow_ups`) and reads again on every
- * `FollowUpsChanged` notice for the discussion; nothing polls. Reads are coalesced as the run
- * reads are. Remove and Send now act at the displayed version; a refusal is shown and the list is
+ * `FollowUpsChanged` notice for the discussion; nothing polls. Reads are coalesced
+ * (`useCoalescedRead`). Remove and Send now act at the displayed version; a refusal is shown and the list is
  * read again.
  */
 export function useFollowUps(conversationId: string | null): FollowUpsState {
-  const { cache, ready } = useWorkbenchData();
   const [state, setState] = useState<{ conversationId: string; followUps: FollowUp[] } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const target = useRef<string | null>(null);
-  const flight = useRef<{ again: boolean } | null>(null);
-
-  const read = useCallback(async () => {
-    if (flight.current !== null) {
-      flight.current.again = true;
-      return;
-    }
-    const mine = { again: false };
-    const noticeArrived = (): boolean => mine.again;
-    flight.current = mine;
+  const read = useCoalescedRead(conversationId, entityKeys.followUps, async (id, isCurrent) => {
     try {
-      for (;;) {
-        mine.again = false;
-        const id = target.current;
-        if (id === null) break;
-        try {
-          const list = await listFollowUps(id);
-          if (target.current === id) setState({ conversationId: id, followUps: list.follow_ups });
-        } catch (error: unknown) {
-          if (target.current === id) setFailure(`Follow-ups could not be read: ${describeFailure(error)}`);
-        }
-        if (!noticeArrived()) break;
-      }
-    } finally {
-      flight.current = null;
+      const list = await listFollowUps(id);
+      if (isCurrent()) setState({ conversationId: id, followUps: list.follow_ups });
+    } catch (error: unknown) {
+      if (isCurrent()) setFailure(`Follow-ups could not be read: ${describeFailure(error)}`);
     }
-  }, []);
-
-  useEffect(() => {
-    target.current = conversationId;
-    if (!ready || conversationId === null) return;
-    void read();
-    const unsubscribe = cache.subscribe(entityKeys.followUps(conversationId), () => {
-      void read();
-    });
-    return () => {
-      unsubscribe();
-      target.current = null;
-    };
-  }, [cache, ready, conversationId, read]);
+  });
 
   const act = useCallback(
     (action: () => Promise<unknown>, what: string) => {
@@ -164,7 +132,7 @@ export function useFollowUps(conversationId: string | null): FollowUpsState {
         (error: unknown) => {
           setBusy(false);
           setFailure(`${what}: ${failureWording(error)}`);
-          void read();
+          read();
         },
       );
     },

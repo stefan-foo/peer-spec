@@ -26,6 +26,11 @@ const discussionsShortcut = commandShortcutLabel("toggle_discussions");
 /** Why the tools of features that are not built yet do nothing; the layout stays final. */
 const notAvailableYet = "Not available yet";
 
+/** The tooltip and description of a tool that is not built yet. */
+function notAvailable(label: string): { title: string; "aria-description": string } {
+  return { title: `${label} (${notAvailableYet.toLowerCase()})`, "aria-description": notAvailableYet };
+}
+
 /** Marks a title-bar area that drags the window, where the interface draws the title bar. */
 export function dragRegion(chrome: WindowChrome): { "data-tauri-drag-region"?: "deep" } {
   // "deep": the whole subtree drags, except buttons and other controls (Tauri's drag script).
@@ -136,16 +141,14 @@ export function WindowToolbar({
             <IconButton
               variant="toolbar"
               label="Open in editor"
-              title={`Open in editor (${notAvailableYet.toLowerCase()})`}
-              aria-description={notAvailableYet}
+              {...notAvailable("Open in editor")}
               icon={<Icon name="openExternally" />}
               disabled
             />
             <IconButton
               variant="toolbar"
               label="Choose an editor"
-              title={`Choose an editor (${notAvailableYet.toLowerCase()})`}
-              aria-description={notAvailableYet}
+              {...notAvailable("Choose an editor")}
               icon={<Icon name="menu" size={10} />}
               disabled
               aria-haspopup="menu"
@@ -193,8 +196,7 @@ export function WindowToolbar({
           <IconButton
             variant="toolbar"
             label="Show outline"
-            title={`Show outline (${notAvailableYet.toLowerCase()})`}
-            aria-description={notAvailableYet}
+            {...notAvailable("Show outline")}
             icon={<Icon name="outline" />}
             disabled
           />

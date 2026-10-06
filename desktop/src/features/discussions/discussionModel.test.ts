@@ -76,7 +76,10 @@ describe("row details", () => {
 
 describe("activity times", () => {
   const now = new Date(2026, 9, 6, 14, 30);
-  const at = (date: Date) => activityTime(date.toISOString(), now, "en-GB")?.text;
+  const at = (date: Date) => activityTime(date.toISOString(), now)?.text;
+  // Dates follow the machine's locale, as the app's do.
+  const shortDay = (date: Date, options: Intl.DateTimeFormatOptions = {}) =>
+    date.toLocaleDateString(undefined, { day: "numeric", month: "short", ...options });
 
   it("reads compactly relative to now", () => {
     expect(at(new Date(2026, 9, 6, 14, 29, 30))).toBe("now");
@@ -86,13 +89,14 @@ describe("activity times", () => {
     expect(at(new Date(2026, 9, 6, 12, 10))).toBe("2h");
     expect(at(new Date(2026, 9, 6, 0, 5))).toBe("14h");
     expect(at(new Date(2026, 9, 5, 23, 50))).toBe("Yesterday");
-    expect(at(new Date(2026, 9, 3, 9, 0))).toBe("3 Oct");
-    expect(at(new Date(2025, 11, 31, 9, 0))).toBe("31 Dec 2025");
+    expect(at(new Date(2026, 9, 3, 9, 0))).toBe(shortDay(new Date(2026, 9, 3)));
+    expect(at(new Date(2025, 11, 31, 9, 0))).toBe(shortDay(new Date(2025, 11, 31), { year: "numeric" }));
+    expect(at(new Date(2025, 11, 31, 9, 0))).toMatch(/2025/);
   });
 
   it("gives the full date and time for the tooltip, and nothing for a missing time", () => {
-    const time = activityTime(new Date(2026, 9, 3, 9, 0).toISOString(), now, "en-GB");
-    expect(time?.full).toContain("3 October 2026");
+    const time = activityTime(new Date(2026, 9, 3, 9, 0).toISOString(), now);
+    expect(time?.full).toMatch(/2026/);
     expect(activityTime(null, now)).toBeNull();
     expect(activityTime("not a time", now)).toBeNull();
   });
