@@ -21,11 +21,21 @@ export function saveEditingOptions(options: EditingOptions): Promise<null> {
   return call("save_editing_options", { options });
 }
 
+/** The tail of the queued {@link updateEditingOptions} calls. */
+let editingOptionsUpdates: Promise<unknown> = Promise.resolve();
+
 /**
  * Changes one part of the app defaults: reads the saved value, applies `change` and saves the
  * result, because the core replaces the whole value. Reading again at each change means a field
- * changed elsewhere since the page opened is not overwritten with an older copy.
+ * changed elsewhere since the page opened is not overwritten with an older copy. Updates run one
+ * at a time, so two rows changed in quick succession cannot both read the same value and the later
+ * save undo the earlier one.
  */
-export async function updateEditingOptions(change: (saved: EditingOptions) => EditingOptions): Promise<void> {
-  await saveEditingOptions(change(await editingOptions()));
+export function updateEditingOptions(change: (saved: EditingOptions) => EditingOptions): Promise<void> {
+  const update = editingOptionsUpdates.then(async () => {
+    await saveEditingOptions(change(await editingOptions()));
+  });
+  // The queue only orders the updates; each caller still receives its own failure.
+  editingOptionsUpdates = update.catch(() => undefined);
+  return update;
 }
