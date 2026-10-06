@@ -429,7 +429,7 @@ Each is a deliberate departure, with its reason:
 38. **The Agent mode pop-up is in the Activity header**, the same component as Settings → Agent edits
     (`AgentModePicker`), so the mode can be changed where its queue is shown; the native Activity only
     names the mode. The pending caption and the failure notices are shared too.
-39. *(Superseded by 60: the desktop app no longer reorders the queue or offers Run now.)*
+39. _(Superseded by 60: the desktop app no longer reorders the queue or offers Run now.)_
     **A waiting request moves by keyboard and with a visible drop line.** Alt+Up and Alt+Down in the
     request list move the selected request (the native app only has the arrows and drag), the arrows
     carry their shortcut in the tooltip, the new place is announced politely, and a drag shows an
@@ -547,7 +547,7 @@ Each is a deliberate departure, with its reason:
     `scrollSequence`), so a held key does not jump back; the card still follows a horizontal
     scroll of a wide document by report.
 
-60. **Queued requests are pending items by the composer, and a paused queue says so everywhere**
+57. **Queued requests are pending items by the composer, and a paused queue says so everywhere**
     (T4.5, SPEC-008 D41). Modelled on Claude Code's queued messages: a discussion's waiting requests
     sit right above its composer as compact items ("Queued · n") with **Edit**, which takes the
     request out of the queue and puts its text back into the draft (before anything already typed),
