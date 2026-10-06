@@ -147,3 +147,11 @@ Written on the Windows host; nothing here was built or run on macOS. This block 
 
 **Check on the Mac**
 `./scripts/test-core.sh -p peer-spec-core agent::policy agent::probe providers::codex persistence change_feed`, then `./scripts/test-core.sh -p peer-spec-probe`; the ignored real-profile test (`real_profile_allows_external_reads_and_denies_writes`) to confirm Seatbelt accepts the deny entries without the environment overrides; then build the app and exercise the switches with no default model saved.
+
+## 10. T4.3 Repository mutations (added 2026-10-06)
+
+Written on the Windows host; no core or FFI change, nothing was built on macOS.
+
+- **Progress (T1.27):** the desktop dialog shows Git's phase and percentage for fetch and branch switch from `ChangeKind.operationProgressed(operationId:progress:)`, matching the operation id it passed. `RepositoryBrowserSheet` only shows an indeterminate spinner; adopting the notice (a determinate bar and the phase text next to Cancel) is the same item as the T1.27 case that Swift currently ignores.
+- **Parity notes (desktop vs native):** a stopped fetch, switch or create comes back as `git_interrupted` with the leftover-lock text; the desktop shows it as the failure it is (native `WorkbenchErrorPresentation` does the same). The desktop does not yet freeze drafts and readers across a switch or deletion (`RepositoryWorkspace.switchBranch` / `deleteWorktree`), and its source-branch control is a pop-up, not the searchable popover.
+- **Check on the Mac:** none needed for this task; `scripts/test-native-repositories.sh` still covers the native flows.
