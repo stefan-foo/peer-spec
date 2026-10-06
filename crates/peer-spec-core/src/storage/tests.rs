@@ -251,7 +251,7 @@ fn populated_baseline(scratch: &Scratch) {
 }
 
 #[test]
-fn a_populated_schema_11_store_upgrades_to_12_preserving_data_with_projects_trusted() {
+fn a_populated_schema_11_store_upgrades_to_13_preserving_data_with_projects_trusted() {
     let scratch = Scratch::new("upgrade");
     populated_baseline(&scratch);
     assert_eq!(
@@ -267,7 +267,16 @@ fn a_populated_schema_11_store_upgrades_to_12_preserving_data_with_projects_trus
             .connection
             .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
-        12
+        13
+    );
+    // D42: the discussion keeps no follow-ups yet; its follow-up tables exist and are empty.
+    assert_eq!(
+        store
+            .connection
+            .query_row("SELECT COUNT(*) FROM discussion_follow_ups", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
     );
     // SCN-260: existing projects are trusted and keep their records.
     let catalog = store.catalog().unwrap();

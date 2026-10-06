@@ -9,7 +9,7 @@
 //! transaction committed and before the writer is released, so notice sequence follows commit
 //! order and a notice's version is always committed (a refetch sees at least that version).
 //! Notices are never published from inside an open transaction; a rolled-back transaction
-//! therefore publishes nothing. Versioned kinds (conversation, run, steering, editing) are
+//! therefore publishes nothing. Versioned kinds (conversation, run, steering, follow-ups, editing) are
 //! published only when their version advanced past the last one published for the same record,
 //! so a path that re-publishes without a new commit adds nothing. A version that cannot be read
 //! after a commit is published as [`ChangeKind::Resync`] instead of being dropped. Notices that
@@ -98,6 +98,12 @@ pub enum ChangeKind {
     /// A steering request of a run was admitted or changed status; `version` counts the run's
     /// committed steering changes.
     SteeringChanged { run_id: String, version: u64 },
+    /// A discussion's follow-ups (messages waiting for its turn to end) were queued, edited,
+    /// removed, held or delivered; `version` is the value `Workbench::list_follow_ups` reports.
+    FollowUpsChanged {
+        conversation_id: String,
+        version: u64,
+    },
     /// A specification's editing mode, options, queue, job state or pause reason changed;
     /// `revision` is the value `Workbench::editing_queue_revision` returns.
     EditingChanged {
@@ -213,6 +219,7 @@ enum VersionKey {
     Conversation(String),
     Run(String),
     Steering(String),
+    FollowUps(String),
     Editing(String),
 }
 
@@ -242,6 +249,10 @@ impl ChangeKind {
             Self::SteeringChanged { run_id, version } => {
                 Some((VersionKey::Steering(run_id.clone()), *version))
             }
+            Self::FollowUpsChanged {
+                conversation_id,
+                version,
+            } => Some((VersionKey::FollowUps(conversation_id.clone()), *version)),
             Self::EditingChanged {
                 specification_id,
                 revision,

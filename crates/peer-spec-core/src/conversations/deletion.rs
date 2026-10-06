@@ -159,6 +159,8 @@ impl Workbench {
             .transient_drafts
             .retain(|_, draft| draft.draft.conversation_id.as_deref() != Some(conversation_id));
         super::publish_changed(&state, conversation_id)?;
+        // Its follow-ups were removed with it (a trigger of the follow-up schema).
+        crate::agent::publish_follow_ups(&state, conversation_id)?;
         Ok(())
     }
 

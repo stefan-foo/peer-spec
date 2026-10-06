@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentRunStatus, ComposerState, Draft, Message } from "../../generated/bindings";
 import type { ComposerSnapshot } from "./composerSession";
 import {
+  canSteerNow,
   canResumeConversation,
   hasComposerActiveRun,
   modeLabel,
@@ -70,11 +71,12 @@ const comment: Message = {
   recorded_at: "2026-10-06T10:00:00Z",
 };
 
-const advise = (
-  overrides: Partial<ComposerSnapshot>,
-  discoveringModels = false,
-  runStatus: AgentRunStatus | null = "Running",
-) => sendAdvice({ snapshot: snapshot(overrides), discoveringModels, runStatus });
+const advise = (overrides: Partial<ComposerSnapshot>, discoveringModels = false) =>
+  sendAdvice({ snapshot: snapshot(overrides), discoveringModels });
+
+/** Whether the composer offers Steer now for `overrides` with the run in `status`. */
+const steerable = (overrides: Partial<ComposerSnapshot>, status: AgentRunStatus | null = "Running") =>
+  canSteerNow(advise(overrides), snapshot(overrides), status);
 
 describe("sendAdvice", () => {
   it("lets a comment through whatever the core says about agents", () => {
@@ -108,9 +110,9 @@ describe("sendAdvice", () => {
     expect(discovering).toMatchObject({ canSend: false, notice: "Loading available Codex models…" });
   });
 
-  it("steers a turn in progress, and waits for the answer first", () => {
+  it("queues for the turn in progress, and waits for the answer first", () => {
     expect(advise({ activeRunId: "r1" })).toMatchObject({ canSend: true });
-    expect(advise({ activeRunId: "r1" }).help).toContain("steer");
+    expect(advise({ activeRunId: "r1" }).help).toContain("next turn");
     expect(advise({ activeRunId: "r1", state: null }).canSend).toBe(false);
     const queued = { ...readyState, next_submission_queued: true };
     expect(advise({ activeRunId: "r1", mode: "agent", state: queued }).help).toBe(
@@ -123,10 +125,14 @@ describe("sendAdvice", () => {
     expect(advise({ submissionPending: true, state: refused }).canSend).toBe(true);
   });
 
-  it("steers only a turn that is working, and settles a held action or steering comment first", () => {
-    expect(advise({ activeRunId: "r1" }, false, "Preparing").canSend).toBe(false);
-    expect(advise({ activeRunId: "r1" }, false, "WaitingForAnswers").canSend).toBe(false);
-    expect(advise({ activeRunId: "r1" }, false, null).canSend).toBe(false);
+  it("queues whatever the turn is doing but steers only a working one, and settles a held action or steering comment first", () => {
+    expect(steerable({ activeRunId: "r1" })).toBe(true);
+    for (const status of ["Preparing", "WaitingForAnswers", null] as const) {
+      expect(advise({ activeRunId: "r1" }).canSend).toBe(true);
+      expect(steerable({ activeRunId: "r1" }, status)).toBe(false);
+    }
+    expect(steerable({ activeRunId: "r1", mode: "comment" })).toBe(false);
+    expect(steerable({ activeRunId: null })).toBe(false);
     const steering = { requestId: "s", runId: "r1", comment: null, status: null, failure: null };
     expect(advise({ activeRunId: "r1", steering: { ...steering, following: true } }).canSend).toBe(false);
     expect(advise({ activeRunId: "r1", steering: { ...steering, following: false } }).canSend).toBe(true);

@@ -36,6 +36,12 @@ pub enum ChangeKind {
         run_id: String,
         version: u64,
     },
+    /// A discussion's follow-ups changed. The native app does not show follow-ups yet
+    /// (SPEC-008 D42; see `mac-session.md`).
+    FollowUpsChanged {
+        conversation_id: String,
+        version: u64,
+    },
     /// `revision` is the value `editing_queue_revision` returns.
     EditingChanged {
         specification_id: String,
@@ -135,6 +141,13 @@ impl From<core::ChangeKind> for ChangeKind {
             core::ChangeKind::SteeringChanged { run_id, version } => {
                 Self::SteeringChanged { run_id, version }
             }
+            core::ChangeKind::FollowUpsChanged {
+                conversation_id,
+                version,
+            } => Self::FollowUpsChanged {
+                conversation_id,
+                version,
+            },
             core::ChangeKind::EditingChanged {
                 specification_id,
                 revision,

@@ -26,9 +26,23 @@ const FALLBACK_RECHECK: Duration = Duration::from_secs(5);
 const FALLBACK_RECHECK: Duration = Duration::from_secs(60);
 
 /// Core owns only explicitly authorized live queue lifetimes; drop cancels and joins dispatchers.
-#[derive(Default)]
+///
+/// The workbench owns the runtime. Threads that act for the workbench after a command returned
+/// (queue dispatchers, and run workers settling a discussion's follow-ups) hold a
+/// [`Self::shared`] handle on the same dispatchers: a queue they wake is started in, stopped with
+/// and joined by the owner, and dropping a handle stops or joins nothing.
 pub(crate) struct SchedulingRuntime {
-    tasks: Mutex<HashMap<String, QueueTask>>,
+    tasks: Arc<Mutex<HashMap<String, QueueTask>>>,
+    /// Only the owner cancels and joins the dispatchers when it is dropped.
+    owner: bool,
+}
+impl Default for SchedulingRuntime {
+    fn default() -> Self {
+        Self {
+            tasks: Arc::default(),
+            owner: true,
+        }
+    }
 }
 /// One dispatcher retains a specification OS lease; it exits when paused, empty or blocked.
 struct QueueTask {
@@ -218,6 +232,14 @@ pub(super) enum HeadClaim {
 }
 
 impl SchedulingRuntime {
+    /// A handle on this runtime's dispatchers that never stops or joins them when dropped.
+    pub(crate) fn shared(&self) -> Self {
+        Self {
+            tasks: self.tasks.clone(),
+            owner: false,
+        }
+    }
+
     /// Dispatchers this runtime started and has not yet joined.
     #[cfg(test)]
     pub(super) fn dispatchers(&self) -> usize {
@@ -273,15 +295,19 @@ impl Drop for SchedulingRuntime {
     /// Cancels and joins every dispatcher, also after a panic poisoned the task map: dispatchers
     /// write to the store, so none is ever detached.
     fn drop(&mut self) {
-        let tasks = self
-            .tasks
-            .get_mut()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        for task in tasks.values() {
+        if !self.owner {
+            return;
+        }
+        // Taken out of the map first, so a shared handle never waits for the map while a join runs.
+        let tasks: Vec<QueueTask> = crate::execution::recover_lock(&self.tasks)
+            .drain()
+            .map(|(_, task)| task)
+            .collect();
+        for task in &tasks {
             task.cancellation.cancel();
             task.signal.raise();
         }
-        for (_, task) in tasks.drain() {
+        for task in tasks {
             // A dispatcher that panicked has nothing left to stop; joining only reaps it.
             let _ = task.thread.join();
         }
@@ -317,6 +343,7 @@ impl Workbench {
         }
         let core = self.core.clone();
         let agents = self.agents.clone();
+        let scheduling = self.scheduling.shared();
         let data_directory = self.data_directory.clone();
         let spec = id.to_owned();
         let cancellation = Cancellation::new();
@@ -330,7 +357,7 @@ impl Workbench {
                 let app = Workbench {
                     core,
                     agents,
-                    scheduling: SchedulingRuntime::default(),
+                    scheduling,
                     data_directory,
                 };
                 app.run_dispatcher(&spec, &stop, &thread_signal);
