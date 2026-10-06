@@ -157,6 +157,16 @@ pub fn run() {
             commands::agent_settings::save_inline_chat_defaults,
             commands::agent_settings::diagram_repair_defaults,
             commands::agent_settings::save_diagram_repair_defaults,
+            commands::prompts::agent_prompt_settings,
+            commands::prompts::save_agent_prompt_templates,
+            commands::prompts::preview_agent_prompt,
+            commands::prompts::prompt_refinement_settings,
+            commands::prompts::save_prompt_refinement_settings,
+            commands::prompts::discover_refinement_skills,
+            commands::editing::agent_edit_preferences,
+            commands::editing::save_agent_edit_preferences,
+            commands::editing::editing_options,
+            commands::editing::save_editing_options,
         ])
         .register_uri_scheme_protocol(content::RENDERER_SCHEME, content::serve_renderer)
         .register_asynchronous_uri_scheme_protocol(content::ASSET_SCHEME, content::serve_asset)
