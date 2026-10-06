@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
@@ -40,11 +40,56 @@ const empty: DiscussionList = {
 };
 
 /**
+ * One clock for every relative time in the window's discussion lists: a single timer, started by
+ * the first subscriber and stopped with the last, fires at each local minute boundary. Rows read
+ * the minute and never run timers of their own.
+ */
+const minuteClock = (() => {
+  let now = Date.now();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const listeners = new Set<() => void>();
+  const schedule = () => {
+    timer = setTimeout(
+      () => {
+        now = Date.now();
+        for (const listener of [...listeners]) listener();
+        schedule();
+      },
+      60_000 - (Date.now() % 60_000),
+    );
+  };
+  return {
+    subscribe: (listener: () => void): (() => void) => {
+      listeners.add(listener);
+      if (timer === null) {
+        now = Date.now();
+        schedule();
+      }
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0 && timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      };
+    },
+    read: (): number => now,
+  };
+})();
+
+/** The current time, updated once a minute, for compact relative times. */
+export function useMinuteClock(): Date {
+  const now = useSyncExternalStore(minuteClock.subscribe, minuteClock.read);
+  return new Date(now);
+}
+
+/**
  * The list of `scope` and `filter` for a specification, newest activity first, as the core orders
  * and filters it (`discussion_summaries`). Changing the scope or filter loads the first page.
- * Any discussion change in the change feed (and a catalog change, which can alter what is
- * unattached) loads the pages shown so far again, so the list agrees with the core without
- * moving the selection.
+ * Any discussion change in the change feed, a change of what a discussion needs from the person
+ * (`DiscussionAttentionChanged`: a run, question, suggestion or queued request) and a catalog
+ * change (which can alter what is unattached) load the pages shown so far again, so the list
+ * agrees with the core without moving the selection.
  */
 export function useDiscussionList(
   specificationId: string | null,

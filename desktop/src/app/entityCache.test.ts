@@ -176,4 +176,12 @@ describe("noticeEffect", () => {
       kind: "none",
     });
   });
+
+  it("makes the discussion lists re-read when what a discussion needs changed", () => {
+    expect(noticeEffect({ DiscussionAttentionChanged: { specification_id: "s" } })).toEqual({
+      kind: "entity",
+      key: entityKeys.conversations,
+      version: null,
+    });
+  });
 });

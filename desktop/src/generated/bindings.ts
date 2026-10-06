@@ -333,7 +333,7 @@ export type ChangeKind =
 /**  The published catalog changed; `generation` is its publication generation. */
 ({ CatalogChanged: {
 	generation: number,
-} }) & { ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { ConversationChanged?: never; DiscussionAttentionChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  The core changed or learned of a change to a document's saved bytes; `revision` is the
  *  content digest that `Workbench::document_revision` reports for them.
@@ -342,7 +342,7 @@ export type ChangeKind =
 	specification_id: string,
 	relative_path: string,
 	revision: string,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DiscussionAttentionChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  A discussion's messages, resolution, title, read state or composer selection changed;
  *  `version` is its committed change version.
@@ -350,7 +350,7 @@ export type ChangeKind =
 ({ ConversationChanged: {
 	conversation_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; DiscussionAttentionChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  An agent run's snapshot changed (including `Queued` and `Applying` statuses and previews);
  *  `version` is its committed snapshot version.
@@ -358,7 +358,7 @@ export type ChangeKind =
 ({ RunChanged: {
 	run_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DiscussionAttentionChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  A steering request of a run was admitted or changed status; `version` counts the run's
  *  committed steering changes.
@@ -366,7 +366,7 @@ export type ChangeKind =
 ({ SteeringChanged: {
 	run_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DiscussionAttentionChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never } | 
 /**
  *  A specification's editing mode, options, queue, job state or pause reason changed;
  *  `revision` is the value `Workbench::editing_queue_revision` returns.
@@ -374,12 +374,12 @@ export type ChangeKind =
 ({ EditingChanged: {
 	specification_id: string,
 	revision: number,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DiscussionAttentionChanged?: never; DocumentChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**  A long operation registered under an interface-chosen identifier settled. */
 ({ OperationSettled: {
 	operation_id: string,
 	outcome: OperationOutcome,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DiscussionAttentionChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  A long operation registered under an interface-chosen identifier reported progress
  *  (fetch and branch switch; design §6, DR-18). Not tied to a commit and not versioned;
@@ -388,14 +388,14 @@ export type ChangeKind =
 ({ OperationProgressed: {
 	operation_id: string,
 	progress: OperationProgress,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DiscussionAttentionChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  A specification's recovery state changed: a source operation needs or finished recovery,
  *  or its editing queue could not record why it stopped. Re-read its recovery and activity.
  */
 ({ RecoveryChanged: {
 	specification_id: string,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DiscussionAttentionChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  An application setting was saved (by this or another window of the person's interface):
  *  re-read the settings of `area`. Not versioned and not tied to a specification; every save
@@ -403,7 +403,17 @@ export type ChangeKind =
  */
 ({ SettingsChanged: {
 	area: SettingsArea,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DiscussionAttentionChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
+/**
+ *  What one or more discussions of a specification need from the person
+ *  (`DiscussionSummary::attention`) changed without a change to the discussions themselves:
+ *  a run, question, proposal or queued request changed it. Re-read that specification's
+ *  discussion lists. Not versioned; published only when a derived value differs from the one
+ *  last announced (or was not announced yet in this session).
+ */
+({ DiscussionAttentionChanged: {
+	specification_id: string,
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**  Notices were missed or cannot be described; re-read every visible snapshot. */
 "Resync";
 
@@ -593,6 +603,31 @@ export type DiscussionAnchor = {
 /**  A current mapping or explicit source unavailability; the original anchor is retained in either case. */
 export type DiscussionAttachment = ({ Located: AnchorResolution }) & { SourceUnavailable?: never } | ({ SourceUnavailable: string }) & { Located?: never };
 
+/**
+ *  What a discussion needs from the person, derived from durable state on every read. Only one
+ *  is reported: the first that applies in declaration order. The rules belong to their modules
+ *  (questions, review, run summaries, the editing queue); this module only orders them.
+ */
+export type DiscussionAttention = 
+/**
+ *  A question of a turn in progress waits for the person's answer (a live, unanswered
+ *  clarification request of any of the discussion's runs).
+ */
+"Question" | 
+/**  A suggestion waits for review: pending or conflicted, and not revised by a later version. */
+"Review" | 
+/**
+ *  The discussion's newest own run failed, or its owner stopped before a confirmed outcome
+ *  (`AgentRunStatus::ended_without_result`). A run the person stopped is not reported.
+ */
+"RunFailed" | 
+/**
+ *  The specification's ordered queue is paused and one of this discussion's requests holds
+ *  it (failed, rejected, needs clarification, recovery or resubmission). A pause the person
+ *  chose while none of its requests holds the queue is not reported.
+ */
+"QueuePaused";
+
 /**  Behavior for the next explicit submission; restoring this value never starts an agent. */
 export type DiscussionComposerMode = "comment" | "ask" | "agent";
 
@@ -618,6 +653,8 @@ export type DiscussionDeletionPreview = {
 
 /**  Which discussions of a scope a page contains. */
 export type DiscussionFilter = "All" | 
+/**  Discussions with an [`DiscussionAttention`]: something the person must act on. */
+"NeedsAttention" | 
 /**  Not resolved. */
 "Open" | 
 /**  Messages beyond the acknowledged read version. */
@@ -631,6 +668,16 @@ export type DiscussionPage = {
 	/**  Present exactly when `has_more` is true; pass it back to continue. */
 	next_cursor: DiscussionCursor | null,
 	has_more: boolean,
+};
+
+/**
+ *  The newest message of a discussion as one bounded line: whitespace collapsed, Markdown left
+ *  as written, at most [`DISCUSSION_PREVIEW_CHARACTERS`] characters and then `…`.
+ */
+export type DiscussionPreview = {
+	/**  Who wrote the message's current version. */
+	author: Actor,
+	text: string,
 };
 
 /**  A thread belongs either to the entire specification or to retained inline evidence. */
@@ -657,6 +704,16 @@ export type DiscussionSummary = {
 	latest_message_ordinal: number | null,
 	/**  Messages exist beyond the version the person last read. */
 	is_unread: boolean,
+	/**
+	 *  When the newest message was first committed (its first version's `recorded_at`, UTC
+	 *  `YYYY-MM-DDTHH:MM:SS.sssZ`); corrections do not move it, as they do not move the order.
+	 *  Absent without a message: the store keeps no creation time for a discussion.
+	 */
+	last_activity_at: string | null,
+	/**  The newest message's current version as one line; absent without a message. */
+	preview: DiscussionPreview | null,
+	/**  What the discussion needs from the person now, if anything. */
+	attention: DiscussionAttention | null,
 };
 
 /**  A regular file in the bounded specification inventory. */

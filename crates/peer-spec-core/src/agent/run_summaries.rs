@@ -20,6 +20,19 @@ pub(crate) const WORKER_RUN: &str = "EXISTS(SELECT 1 FROM editing_jobs j WHERE j
 pub(crate) const ACTIVE_RUN: &str =
     "json_extract(r.snapshot,'$.status') IN ('Preparing','Running','WaitingForAnswers','Applying')";
 
+/// The SQL list of [`AgentRunStatus::ended_without_result`](super::AgentRunStatus::ended_without_result)
+/// statuses, for `json_extract(r.snapshot,'$.status') IN ...`; the two change together.
+pub(crate) const ENDED_WITHOUT_RESULT: &str = "('Failed','Interrupted')";
+
+/// SQL expression, for a `conversations` row aliased `c`, of the status of the discussion's newest
+/// personal run (the run [`personal_run_ids`] names as latest); NULL without one.
+pub(crate) fn latest_personal_run_status() -> String {
+    format!(
+        "(SELECT json_extract(r.snapshot,'$.status') FROM agent_runs r
+          WHERE r.conversation_id=c.id AND NOT {WORKER_RUN} ORDER BY r.ordinal DESC LIMIT 1)"
+    )
+}
+
 /// A run snapshot with the classification the interface needs.
 #[derive(Clone, Debug, serde::Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]

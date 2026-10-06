@@ -4,8 +4,8 @@ use crate::agent::{
     SubmitRequest,
 };
 use crate::conversations::{
-    DiscussionCursor, DiscussionFilter, DiscussionPage, DiscussionScope, DiscussionSort,
-    DiscussionSummary, ResolutionTarget,
+    Actor, DiscussionAttention, DiscussionCursor, DiscussionFilter, DiscussionPage,
+    DiscussionPreview, DiscussionScope, DiscussionSort, DiscussionSummary, ResolutionTarget,
 };
 use crate::references::ReferenceTarget;
 use crate::review::SourceRecoveryKind;
@@ -76,6 +76,12 @@ fn change_notices_have_a_pinned_shape() {
             },
         },
         json!({"OperationProgressed": {"operation_id": "o", "progress": {"phase": "Counting objects", "completed": 12, "total": null}}}),
+    );
+    pinned(
+        ChangeKind::DiscussionAttentionChanged {
+            specification_id: "s".into(),
+        },
+        json!({"DiscussionAttentionChanged": {"specification_id": "s"}}),
     );
 }
 
@@ -350,6 +356,7 @@ fn discussion_inputs_round_trip() {
         .is_err()
     );
     pinned(DiscussionFilter::Unread, json!("Unread"));
+    pinned(DiscussionFilter::NeedsAttention, json!("NeedsAttention"));
     pinned(DiscussionSort::LatestActivity, json!("LatestActivity"));
     pinned(DiscussionScope::Global, json!("Global"));
     // A cursor is an opaque string: any string deserializes; only the listing judges it.
@@ -367,16 +374,27 @@ fn discussion_inputs_round_trip() {
                 resolution_version: 0,
                 read_message_version: 1,
                 resolved: false,
-                latest_message_ordinal: None,
+                latest_message_ordinal: Some(9),
                 is_unread: true,
+                last_activity_at: Some("2026-10-06T08:15:00.000Z".into()),
+                preview: Some(DiscussionPreview {
+                    author: Actor::Provider {
+                        provider: "codex".into(),
+                        model: "m".into(),
+                    },
+                    text: "Done".into(),
+                }),
+                attention: Some(DiscussionAttention::RunFailed),
             }],
             next_cursor: None,
             has_more: false,
         },
         json!({"items": [{"id": "c", "specification_id": "s", "scope": "Inline", "title": "t",
             "ordinal": 1, "message_version": 2, "resolution_version": 0,
-            "read_message_version": 1, "resolved": false, "latest_message_ordinal": null,
-            "is_unread": true}], "next_cursor": null, "has_more": false}),
+            "read_message_version": 1, "resolved": false, "latest_message_ordinal": 9,
+            "is_unread": true, "last_activity_at": "2026-10-06T08:15:00.000Z",
+            "preview": {"author": {"Provider": {"provider": "codex", "model": "m"}}, "text": "Done"},
+            "attention": "RunFailed"}], "next_cursor": null, "has_more": false}),
     );
 }
 
