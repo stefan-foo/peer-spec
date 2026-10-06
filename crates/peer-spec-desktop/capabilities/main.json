@@ -73,6 +73,11 @@
     "allow-discover-skills",
     "allow-validate-skill-mentions",
     "allow-rank-skills",
-    "allow-locate-skill-mentions"
+    "allow-locate-skill-mentions",
+    "allow-configure-agent",
+    "allow-inline-chat-defaults",
+    "allow-save-inline-chat-defaults",
+    "allow-diagram-repair-defaults",
+    "allow-save-diagram-repair-defaults"
   ]
 }

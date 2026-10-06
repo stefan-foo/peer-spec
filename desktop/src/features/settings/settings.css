@@ -448,6 +448,84 @@
   border-radius: 50%;
 }
 
+/* A short state tag after a row's label, such as "Not sandboxed" (D19). */
+.settings-tag {
+  display: inline-block;
+  margin-inline-start: var(--space-3);
+  padding: 0 var(--space-2-5);
+  font-size: var(--font-size-caption);
+  color: var(--color-warning);
+  white-space: nowrap;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 40%, transparent);
+  border-radius: var(--radius-small);
+}
+
+/* Agent page: the provider status row. */
+.agent-provider {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.agent-provider-line {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.agent-provider-name {
+  font-weight: var(--font-weight-semibold);
+}
+
+.agent-provider-state {
+  color: var(--color-text-secondary);
+}
+
+.agent-provider-state[data-state="unavailable"] {
+  color: var(--color-warning);
+}
+
+/* The resolved path is one line; the tooltip shows all of it. */
+.agent-provider-path {
+  min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+/* The model and reasoning pop-ups of a model row; the model one gets the room. */
+.agent-model-choice {
+  display: inline-flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.agent-model-choice > .ps-popup:nth-last-child(2) {
+  width: 170px;
+}
+
+.agent-model-choice > .ps-popup:last-child {
+  width: 80px;
+}
+
+.agent-model-warning {
+  display: inline-flex;
+  color: var(--color-warning);
+}
+
+/* Offered under an unset row, at the control's edge. */
+.agent-model-copy {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: calc(-1 * var(--space-2));
+}
+
 @media (forced-colors: active) {
   .settings-dirty-dot {
     background: Highlight;
@@ -457,5 +535,14 @@
   .settings-spinner {
     border-color: GrayText;
     border-top-color: ButtonText;
+  }
+
+  .settings-tag {
+    color: ButtonText;
+    border-color: ButtonText;
+  }
+
+  .agent-model-warning {
+    color: ButtonText;
   }
 }
