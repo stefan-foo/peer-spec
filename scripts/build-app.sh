@@ -73,6 +73,9 @@ test -x "$generator" || { printf 'UniFFI generator was not built: %s\n' "$genera
 
 rust_dylib="$rust_target/libpeer_spec_ffi.dylib"
 test -f "$rust_dylib" || { printf 'Rust FFI dylib was not built: %s\n' "$rust_dylib" >&2; exit 2; }
+# The containment probe (SPEC-008 T1.24) ships beside the app executable, where the core finds it.
+probe="$rust_target/peer-spec-probe"
+test -x "$probe" || { printf 'Containment probe was not built: %s\n' "$probe" >&2; exit 2; }
 
 staging="$build_root/generated-swift"
 rm -rf "$staging"
@@ -167,6 +170,7 @@ contents="$app_output/Contents"
 mkdir -p "$contents/MacOS" "$contents/Frameworks" "$contents/Resources"
 cp "$repo_root/scripts/PeerSpecInfo.plist" "$contents/Info.plist"
 cp "$executable" "$contents/MacOS/PeerSpecApp"
+cp "$probe" "$contents/MacOS/peer-spec-probe"
 cp "$rust_dylib" "$contents/Frameworks/libpeer_spec_ffi.dylib"
 
 install_name_tool -id '@rpath/libpeer_spec_ffi.dylib' "$contents/Frameworks/libpeer_spec_ffi.dylib"
@@ -211,6 +215,7 @@ if find "$contents/Resources" -type l -print -quit | grep -q .; then
 fi
 
 codesign --force --sign - --timestamp=none "$contents/Frameworks/libpeer_spec_ffi.dylib"
+codesign --force --sign - --timestamp=none "$contents/MacOS/peer-spec-probe"
 codesign --force --sign - --timestamp=none "$contents/MacOS/PeerSpecApp"
 codesign --force --sign - --timestamp=none "$app_output"
 codesign --verify --strict --verbose=4 "$contents/Frameworks/libpeer_spec_ffi.dylib"

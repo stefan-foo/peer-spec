@@ -2,8 +2,9 @@
 //! REQ-054.4, design §5.1).
 //!
 //! The sequence is: discovery with the turn's integration switches (cached), model and effort
-//! validation against the advertised list, the prompt-protocol contract (cached), the runtime
-//! containment proof of the session's containment policy (cached), the policy's overrides, the
+//! validation against the advertised list, the prompt-protocol contract (cached), the enforcement
+//! probe of the session's containment policy with the shipped `peer-spec-probe` (cached, giving
+//! the enforcement matrix), the policy's overrides, the
 //! provider process with its `initialize` handshake, and the integration settings read on that
 //! process. Every phase observes one [`StopCheckpoint`].
 //!
@@ -17,8 +18,8 @@ use super::{
     transport::Transport,
 };
 use crate::WorkbenchError;
-use crate::agent::policy::{ContainmentPolicy, IntegrationRecord};
-use crate::agent::{AgentConfiguration, choice, stop::StopCheckpoint};
+use crate::agent::policy::{ContainmentPolicy, IntegrationRecord, PropertyRecord};
+use crate::agent::{AgentConfiguration, choice, probe, stop::StopCheckpoint};
 use serde_json::Value;
 use std::path::Path;
 
@@ -46,6 +47,8 @@ pub(in crate::agent) struct OpenedSession {
     pub overrides: Vec<(String, String)>,
     /// The redacted integration settings the process reported (`config/read`).
     pub integration_settings: Value,
+    /// The enforcement matrix that passed the probe, for the run's containment record.
+    pub properties: Vec<PropertyRecord>,
     /// The integrations the process reported, for the run's containment record (D19).
     pub integrations: Vec<IntegrationRecord>,
 }
@@ -70,7 +73,13 @@ pub(in crate::agent) fn open(
     choice::validate_selection(configuration, &models)?;
     cache.protocol(configuration, target.contract, target.scratch, stop)?;
     stop.check()?;
-    cache.runtime(configuration, target.policy, target.scratch, stop)?;
+    let properties = cache.runtime(
+        configuration,
+        target.policy,
+        &probe::program()?,
+        target.scratch,
+        stop,
+    )?;
     stop.check()?;
     let overrides = policy::run_overrides(
         policy::base_overrides(),
@@ -93,6 +102,7 @@ pub(in crate::agent) fn open(
         transport,
         overrides,
         integration_settings: settings.boundary,
+        properties,
         integrations: settings.integrations,
     })
 }
