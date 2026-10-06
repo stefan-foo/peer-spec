@@ -1,4 +1,4 @@
-import type { ChangeKind, ChangeNotice } from "../generated/bindings";
+import type { ChangeKind, ChangeNotice, SettingsArea } from "../generated/bindings";
 
 /**
  * A small versioned cache of command snapshots, keyed by core identities (T2.3, design §7.2).
@@ -39,6 +39,8 @@ export const entityKeys = {
   steering: (runId: string) => `steering:${runId}`,
   editing: (specificationId: string) => `editing:${specificationId}`,
   recovery: (specificationId: string) => `recovery:${specificationId}`,
+  /** One area of the saved settings; any window's save makes it stale. */
+  settings: (area: SettingsArea) => `settings:${area}`,
 } as const;
 
 /** Maps a change notice to the cached entity it invalidates. */
@@ -70,6 +72,9 @@ export function noticeEffect(kind: ChangeKind): NoticeEffect {
   }
   if ("RecoveryChanged" in kind) {
     return { kind: "entity", key: entityKeys.recovery(kind.RecoveryChanged.specification_id), version: null };
+  }
+  if ("SettingsChanged" in kind) {
+    return { kind: "entity", key: entityKeys.settings(kind.SettingsChanged.area), version: null };
   }
   // `OperationSettled` reports a command's outcome, which its own call also returns.
   return { kind: "none" };

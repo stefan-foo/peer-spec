@@ -126,7 +126,14 @@ fn durable_stop_is_observed_during_every_provider_check_within_one_second() {
 
     let discovery = stalled_provider(&directory, "model/list");
     assert_stop_observed(&fixture, "discovery", |stop| {
-        policy::discover(&discovery, &directory, &scratch, None, stop, false).map(drop)
+        policy::discover(
+            &discovery,
+            &directory,
+            &scratch,
+            &crate::agent::AgentSwitches::default(),
+            stop,
+        )
+        .map(drop)
     });
 
     let schema = stalled_provider(&directory, "schema");

@@ -1,6 +1,6 @@
 //! Personal presentation and agent edit approval live beside the database, owned by the core.
 use crate::agent::ModelRef;
-use crate::{Workbench, WorkbenchError};
+use crate::{ChangeKind, SettingsArea, Workbench, WorkbenchError};
 use serde::{Deserialize, Serialize};
 
 /// Personal edit approval, captured at run admission; missing settings retain explicit review.
@@ -154,7 +154,11 @@ impl Workbench {
             &state.store.directory,
             "agent-edits.json",
             &serde_json::to_vec_pretty(&preferences)?,
-        )
+        )?;
+        state.publish(ChangeKind::SettingsChanged {
+            area: SettingsArea::AgentEdits,
+        })?;
+        Ok(())
     }
 
     /// Reads the explicit model for one-click Mermaid repair; absence leaves the action unconfigured.
@@ -180,7 +184,11 @@ impl Workbench {
             &state.store.directory,
             "diagram-repair-defaults.json",
             &serde_json::to_vec_pretty(&defaults)?,
-        )
+        )?;
+        state.publish(ChangeKind::SettingsChanged {
+            area: SettingsArea::DiagramRepairDefaults,
+        })?;
+        Ok(())
     }
 
     /// Reads explicit chat defaults; a missing file means the provider supplies the initial choice.
@@ -207,7 +215,11 @@ impl Workbench {
             &state.store.directory,
             "inline-chat-defaults.json",
             &serde_json::to_vec_pretty(&defaults)?,
-        )
+        )?;
+        state.publish(ChangeKind::SettingsChanged {
+            area: SettingsArea::InlineChatDefaults,
+        })?;
+        Ok(())
     }
 
     /// Reads saved choices. Invalid or unreadable data is reported rather than replaced with defaults.
@@ -233,7 +245,11 @@ impl Workbench {
             &state.store.directory,
             "presentation.json",
             &serde_json::to_vec_pretty(&preferences)?,
-        )
+        )?;
+        state.publish(ChangeKind::SettingsChanged {
+            area: SettingsArea::Presentation,
+        })?;
+        Ok(())
     }
 }
 

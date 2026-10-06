@@ -106,3 +106,29 @@ Never built on macOS. Code exists but is untested:
 
 - **T5.8 Mac session B:** signing and notarization of the macOS Tauri build, installed-app checks, Tauri macOS ledger evidence and the native regression suites.
 - Per-task macOS boxes of T1.21 (schema 12 upgrade: both macOS apps writing schema 12 release together, D18), T1.22–T1.26, T2.x and T5.x. T5.4 (updater) moved to SPEC-013 (D40) and has no macOS box here.
+
+## 7. 2026-10-06: Settings and containment follow-through (T1.23, T2.11)
+
+Written on the Windows host; nothing here was built or run on macOS. This block supersedes the environment-allowlist parts of §3 ("Containment policy" and "Enforcement probe").
+
+**Core changes the Swift app inherits (decided by the user)**
+- **No environment filtering.** Peer Spec drives the installed `codex app-server`; commands get the environment Codex builds from the user's own Codex configuration. Containment policy version 2 was edited in place (unreleased; version stays 2): no `shell_environment_policy` overrides, no environment allowlist in the credential catalog, no `environment` list in `containment.json` (a file that still has one is refused as a malformed file, so delete the key), no `ContainmentProperty.environmentAllowlist`, no environment check in the probe. `TMPDIR`, `TEMP` and `TMP` still point to scratch. The version 2 developer instructions lost the sentence about a reduced environment, so a development context created under the earlier text needs Start new agent context. A development store with run records that name `EnvironmentAllowlist` cannot decode them (Start fresh), as for the earlier unreleased changes to the same record.
+- **Probe version 2** (`peer_spec_probe::PROBE_VERSION`): the `environment` check and `Observation.Names` are gone. Rebuild and re-sign `peer-spec-probe` in `build-app.sh`; a version 1 probe next to a version 2 core is refused with a clear report error.
+- Keep unchanged: deny entries, read roots, loopback as partial, the MCP refusal (MCP switch off while Codex has servers configured still refuses the turn; the per-server fix is still a pending user decision).
+
+**New FFI surface (additive; regenerate the bindings with `build-app.sh`)**
+- `AgentSwitches` record (`mcpServersEnabled`, `pluginsEnabled`, `skillsEnabled`, `debugDiagnostics`); `Workbench.agentSwitches()`, `Workbench.saveAgentSwitches(switches:)`.
+- `Workbench.containmentStatus(operationId:)` returns `ContainmentStatus { expected: RunContainment, provider: ProviderState }` with `ProviderState.read(sandbox:)` / `.unavailable(reason:)` and `SandboxState` (`elevated`, `notElevated`, `notApplicable`). `expected` is the policy version, this OS's expected matrix and, when Codex answered `config/read`, its integrations; no turn and no probe runs. Cancellable like `discoverAgent`.
+- `ChangeKind.settingsChanged(area: SettingsArea)` with `SettingsArea` (`presentation`, `agent`, `inlineChatDefaults`, `diagramRepairDefaults`, `agentEdits`, `prompts`, `promptRefinement`). Every settings save publishes one. `App/WorkbenchChanges.swift` got a `case .settingsChanged: break` so the switch stays exhaustive (uncompiled); no Swift view reacts to it yet.
+
+**Behaviour change in `settings.toml` (Swift Settings must follow)**
+- The file can now hold the switches alone, before any default model exists; `agentConfiguration()` stays `nil` until a model is saved. The switches (MCP servers, Plugins, Skills, Debug diagnostics) no longer need a default model: the Swift Capabilities and Diagnostics rows should call `saveAgentSwitches` (read the current value with `agentSwitches()`, change one field, save) and drop the "Save a default model... in Inline chat" refusal and the disabled state it caused.
+- `configureAgent(configuration)` (Inline chat Save) still replaces the whole selection including its switches. When no selection exists yet, build the first one from `agentSwitches()` and not from defaults, or the Save resets the switches.
+- Discovery, skill listing and schema checks now use the saved switches even without a model, so the Prompt refiner's skill list follows the Skills switch before a model is chosen.
+
+**Settings parity and UX (desktop decisions Swift may adopt)**
+- Agent safety page of the desktop app: switches are always enabled; the "Containment" caption became a **Protection** section with a **Check protection** button (the core call runs only on the person's action, never when Settings opens), then the weakest expected label with the policy version and OS, a warning when Codex's Windows sandbox is not elevated, a warning when Codex could not be asked, and a **Details** disclosure with the matrix and the integrations Codex reports. A "Settings changed since this check" caption appears after a switch changes. The matrix view is shared with the run details. Native follow-through: show `containmentStatus` in Settings and run details the same way, build `providerSetupRequired` and the newer-policy notice as listed in §3.
+- Settings pages reload their stored values on `settingsChanged` (a text draft in progress stays); the Swift Settings window and any open composer could do the same.
+
+**Check on the Mac**
+`./scripts/test-core.sh -p peer-spec-core agent::policy agent::probe providers::codex persistence change_feed`, then `./scripts/test-core.sh -p peer-spec-probe`; the ignored real-profile test (`real_profile_allows_external_reads_and_denies_writes`) to confirm Seatbelt accepts the deny entries without the environment overrides; then build the app and exercise the switches with no default model saved.

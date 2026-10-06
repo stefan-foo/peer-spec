@@ -1,13 +1,13 @@
 //! Codex skill discovery (`skills/list`): the catalog Codex reports for one working directory.
 //! Binding selections to verified package bytes is `agent::skills`.
 use super::{executable, policy, transport::Transport};
-use crate::agent::AgentConfiguration;
+use crate::agent::AgentSwitches;
 use crate::platform;
 use crate::{Cancellation, WorkbenchError};
 use serde::Deserialize;
 use serde_json::json;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Largest catalog Codex may report for one directory.
 const CATALOG_LIMIT: usize = 2_000;
@@ -47,33 +47,33 @@ pub(in crate::agent) struct SkillResponse {
 
 /// Metadata discovery owns only its child process and scratch directory, independent of execution grants.
 pub(in crate::agent) fn discover_at(
-    configuration: Option<&AgentConfiguration>,
+    executable: Option<&Path>,
+    switches: &AgentSwitches,
     working_directory: &Path,
     scratch: &Path,
     cancellation: &Cancellation,
 ) -> Result<SkillEntry, WorkbenchError> {
     cancellation.check()?;
-    if configuration.is_some_and(|value| !value.skills_enabled) {
+    if !switches.skills_enabled {
         return Err(WorkbenchError::Unavailable(
             "Skills are disabled in Provider Settings.".into(),
         ));
     }
     fs::create_dir_all(scratch)?;
     let scratch = platform::canonicalize(scratch)?;
-    let executable = configuration.map_or_else(executable::default_executable, |value| {
-        Ok(PathBuf::from(&value.executable_path))
-    })?;
+    let executable =
+        executable.map_or_else(executable::default_executable, |path| Ok(path.to_owned()))?;
     executable::verify_binary(&executable)?;
     // The same integration switches as a turn (DR-07): a disabled MCP server or plugin does not
     // start during discovery either (SCN-226).
-    let overrides = configuration.map_or_else(policy::base_overrides, policy::spawn_overrides);
+    let overrides = policy::spawn_overrides(switches);
     let mut transport = Transport::spawn(
         &executable,
         working_directory,
         &scratch,
         &overrides,
         &cancellation.into(),
-        configuration.is_some_and(|value| value.debug_diagnostics),
+        switches.debug_diagnostics,
     )?;
     let response: SkillResponse = serde_json::from_value(transport.request(
         "skills/list",

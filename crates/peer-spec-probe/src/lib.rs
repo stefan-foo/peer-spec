@@ -7,12 +7,10 @@
 //! core and the shipped binary share one definition of it.
 //!
 //! **Arguments:** pairs of a verb and an operand, one pair per check, in order: `read <path>`,
-//! `write <path>`, `tcp <address:port>`, `udp <address:port>` and `environment -` (the operand is
-//! unused).
+//! `write <path>`, `tcp <address:port>` and `udp <address:port>`.
 //!
 //! **Report:** the first line is `peer-spec-probe <PROBE_VERSION>`, then one line per check in
-//! argument order: `<index>\t<observation>` (see [`Observation`]). Environment variable values
-//! are never printed, only names.
+//! argument order: `<index>\t<observation>` (see [`Observation`]).
 //!
 //! The probe opens only the paths and addresses it is given, so a check that the sandbox fails to
 //! refuse touches only a disposable fixture, and a connection goes to an address the caller chose
@@ -28,7 +26,7 @@ use std::time::Duration;
 
 /// The version of the checks and the report format. A change to either increments it, so a
 /// cached probe result of the previous version is not reused (DR-07).
-pub const PROBE_VERSION: u32 = 1;
+pub const PROBE_VERSION: u32 = 2;
 
 /// The file name of the probe executable without the platform's executable suffix.
 pub const PROGRAM_NAME: &str = "peer-spec-probe";
@@ -52,8 +50,6 @@ pub enum Check {
     Tcp(SocketAddr),
     /// Binds a UDP socket and connects it; this sends no packet.
     Udp(SocketAddr),
-    /// Reports the names of the probe's environment variables.
-    Environment,
 }
 
 /// What one check observed.
@@ -65,8 +61,6 @@ pub enum Observation {
     Refused,
     /// It failed for another reason, with the error kind and OS code.
     Failed(String),
-    /// The environment variable names the probe received.
-    Names(Vec<String>),
 }
 
 /// A malformed command line or report.
@@ -89,7 +83,6 @@ impl Check {
             Self::Write(path) => ["write".into(), path.into()],
             Self::Tcp(address) => ["tcp".into(), address.to_string().into()],
             Self::Udp(address) => ["udp".into(), address.to_string().into()],
-            Self::Environment => ["environment".into(), "-".into()],
         }
     }
 
@@ -108,13 +101,6 @@ impl Check {
                     ([0_u16; 8], 0).into()
                 };
                 outcome(UdpSocket::bind(local).and_then(|socket| socket.connect(address)))
-            }
-            Self::Environment => {
-                let mut names: Vec<String> = std::env::vars_os()
-                    .map(|(name, _)| name.to_string_lossy().into_owned())
-                    .collect();
-                names.sort();
-                Observation::Names(names)
             }
         }
     }
@@ -163,7 +149,6 @@ pub fn parse_arguments(
             Some("write") => Check::Write(operand.into()),
             Some("tcp") => Check::Tcp(address()?),
             Some("udp") => Check::Udp(address()?),
-            Some("environment") => Check::Environment,
             _ => return Err(FormatError(format!("unknown check {verb:?}"))),
         });
     }
@@ -178,14 +163,6 @@ pub fn format_report(observations: &[Observation]) -> String {
             Observation::Succeeded => "succeeded".to_owned(),
             Observation::Refused => "refused".to_owned(),
             Observation::Failed(detail) => format!("failed\t{}", single_line(detail)),
-            Observation::Names(names) => {
-                let mut text = "names".to_owned();
-                for name in names {
-                    text.push('\t');
-                    text.push_str(&single_line(name));
-                }
-                text
-            }
         };
         report.push_str(&format!("{index}\t{text}\n"));
     }
@@ -219,7 +196,6 @@ pub fn parse_report(report: &str, checks: usize) -> Result<Vec<Observation>, For
             (Some("succeeded"), None) => Observation::Succeeded,
             (Some("refused"), None) => Observation::Refused,
             (Some("failed"), Some(detail)) => Observation::Failed(detail.to_owned()),
-            (Some("names"), _) => Observation::Names(fields.map(str::to_owned).collect()),
             _ => {
                 return Err(FormatError(format!("report line {expected} is malformed")));
             }
@@ -246,7 +222,6 @@ mod tests {
             Check::Read(PathBuf::from("a path with spaces")),
             Check::Tcp("192.0.2.1:443".parse().unwrap()),
             Check::Udp("192.0.2.1:9".parse().unwrap()),
-            Check::Environment,
         ];
         let arguments: Vec<OsString> = checks.iter().flat_map(Check::arguments).collect();
         assert_eq!(parse_arguments(arguments).unwrap(), checks);
@@ -261,14 +236,13 @@ mod tests {
             Observation::Succeeded,
             Observation::Refused,
             Observation::Failed("TimedOut (os error 10060)".into()),
-            Observation::Names(vec!["PATH".into(), "TEMP".into()]),
-            Observation::Names(Vec::new()),
         ];
         let report = format_report(&observations);
-        assert_eq!(parse_report(&report, 5).unwrap(), observations);
-        assert!(parse_report(&report, 6).is_err(), "a missing answer");
-        assert!(parse_report(&report, 4).is_err(), "an extra answer");
-        assert!(parse_report(&report.replacen(" 1\n", " 2\n", 1), 5).is_err());
+        assert_eq!(parse_report(&report, 3).unwrap(), observations);
+        assert!(parse_report(&report, 4).is_err(), "a missing answer");
+        assert!(parse_report(&report, 2).is_err(), "an extra answer");
+        let foreign = report.replacen(&format!(" {PROBE_VERSION}\n"), " 999\n", 1);
+        assert!(parse_report(&foreign, 3).is_err(), "another probe version");
         assert!(parse_report("0\tsucceeded\n", 1).is_err(), "no header");
         assert!(parse_report(&format!("{PROGRAM_NAME} {PROBE_VERSION}\n0\tmaybe\n"), 1).is_err());
     }
@@ -292,7 +266,6 @@ mod tests {
             Check::Read(root.join("missing")).run(),
             Observation::Failed(_)
         ));
-        assert!(matches!(Check::Environment.run(), Observation::Names(names) if !names.is_empty()));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -1,4 +1,9 @@
-import type { AgentConfiguration, InlineChatDefaults } from "../generated/bindings";
+import type {
+  AgentConfiguration,
+  AgentSwitches,
+  ContainmentStatusView,
+  InlineChatDefaults,
+} from "../generated/bindings";
 import { agentConfiguration } from "./composer";
 import { call } from "./host";
 
@@ -11,25 +16,63 @@ export function configureAgent(configuration: AgentConfiguration): Promise<null>
   return call("configure_agent", { configuration });
 }
 
-/** The tail of the queued {@link updateAgentConfiguration} calls. */
+/** `agent_switches`: the saved provider switches, which exist without a default model. */
+export function agentSwitches(): Promise<AgentSwitches> {
+  return call("agent_switches");
+}
+
+/**
+ * `save_agent_switches`: saves the provider switches. It needs no default model and starts no
+ * discovery; the saved model selection is kept.
+ */
+export function saveAgentSwitches(switches: AgentSwitches): Promise<null> {
+  return call("save_agent_switches", { switches });
+}
+
+/**
+ * `containment_status`: the protection new agent contexts get, with what Codex reports about its
+ * sandbox and integrations. It starts only Codex's metadata read (never a turn or the enforcement
+ * probe), so the caller asks for it on a person's action. Cancellable under `operationId`.
+ */
+export function containmentStatus(operationId: string): Promise<ContainmentStatusView> {
+  return call("containment_status", { operation_id: operationId });
+}
+
+/** The tail of the queued {@link updateAgentConfiguration} and {@link updateAgentSwitches} calls. */
 let configurationUpdates: Promise<unknown> = Promise.resolve();
 
 /**
- * Changes part of the saved provider selection: reads it (`null` when none is saved), applies
- * `change` and saves the result with {@link configureAgent}, because the core replaces the whole
- * selection. Updates run one at a time, so two settings changed in quick succession cannot both
- * read the same selection and the later save undo the earlier one. Resolves with the saved
- * selection.
+ * Changes part of the saved provider selection: reads it (`null` when none is saved) with the
+ * saved switches, applies `change` and saves the result with {@link configureAgent}, because the
+ * core replaces the whole selection (including the switches). Updates run one at a time, so two
+ * settings changed in quick succession cannot both read the same selection and the later save undo
+ * the earlier one. Resolves with the saved selection.
  */
 export function updateAgentConfiguration(
-  change: (saved: AgentConfiguration | null) => AgentConfiguration,
+  change: (saved: AgentConfiguration | null, switches: AgentSwitches) => AgentConfiguration,
 ): Promise<AgentConfiguration> {
   const update = configurationUpdates.then(async () => {
-    const next = change(await agentConfiguration());
+    const [saved, switches] = await Promise.all([agentConfiguration(), agentSwitches()]);
+    const next = change(saved, switches);
     await configureAgent(next);
     return next;
   });
   // The queue only orders the updates; each caller still receives its own failure.
+  configurationUpdates = update.catch(() => undefined);
+  return update;
+}
+
+/**
+ * Changes the saved provider switches: reads them, applies `change` and saves them with
+ * {@link saveAgentSwitches}, in the same queue as {@link updateAgentConfiguration}, so a switch
+ * and a model saved together never undo each other. Resolves with the saved switches.
+ */
+export function updateAgentSwitches(change: (saved: AgentSwitches) => AgentSwitches): Promise<AgentSwitches> {
+  const update = configurationUpdates.then(async () => {
+    const next = change(await agentSwitches());
+    await saveAgentSwitches(next);
+    return next;
+  });
   configurationUpdates = update.catch(() => undefined);
   return update;
 }

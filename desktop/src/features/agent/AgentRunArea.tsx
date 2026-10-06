@@ -5,7 +5,8 @@ import type { AgentRun } from "../../generated/bindings";
 import type { ComposerSession, ComposerSnapshot } from "../composer/composerSession";
 import { QuestionForm } from "./QuestionForm";
 import { useQuestionSessions } from "./QuestionSessions";
-import { EnforcementTag, RunDetails } from "./RunDetails";
+import { EnforcementTag } from "./ContainmentMatrix";
+import { RunDetails } from "./RunDetails";
 import {
   isActiveStatus,
   modelAndEffort,

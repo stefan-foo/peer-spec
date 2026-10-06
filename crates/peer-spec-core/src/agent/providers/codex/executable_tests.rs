@@ -163,8 +163,14 @@ fn npm_only_install_resolves_the_native_binary_and_never_runs_a_shim() {
     verify_binary(&resolved).unwrap();
     let work = scratch.0.join("work");
     std::fs::create_dir(&work).unwrap();
-    let discovery =
-        super::super::policy::discover(&resolved, &work, &work, None, &stop(), false).unwrap();
+    let discovery = super::super::policy::discover(
+        &resolved,
+        &work,
+        &work,
+        &crate::agent::AgentSwitches::default(),
+        &stop(),
+    )
+    .unwrap();
     assert_eq!(discovery.models[0].id, "fixture");
     for shim in ["codex.cmd", "codex.bat", "codex.ps1"] {
         assert!(matches!(
@@ -324,10 +330,15 @@ fn discovery_with_an_unloadable_configuration_reports_update_guidance() {
         &json!({"start": [{"exit": 1}],
                 "features": {"exit": 1, "empty_configuration_exit": 0}}),
     );
-    let error =
-        super::super::policy::discover(&executable, &scratch.0, &scratch.0, None, &stop(), false)
-            .err()
-            .unwrap();
+    let error = super::super::policy::discover(
+        &executable,
+        &scratch.0,
+        &scratch.0,
+        &crate::agent::AgentSwitches::default(),
+        &stop(),
+    )
+    .err()
+    .unwrap();
     assert!(
         matches!(&error, WorkbenchError::Unavailable(message) if message.contains("Update Codex")),
         "{error:?}"

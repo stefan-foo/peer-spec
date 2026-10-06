@@ -1,14 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import type { AgentConfiguration, AgentModel, AgentSetup } from "../../generated/bindings";
+import type { AgentConfiguration, AgentModel, AgentSetup, AgentSwitches } from "../../generated/bindings";
 import {
   describeChoice,
   discussionChoice,
-  integrationValue,
   pairForModel,
   selectionWithDefault,
   updatedText,
-  withIntegration,
+  withSwitch,
 } from "./agentChoice";
 
 function model(id: string, efforts: string[], fallback: string): AgentModel {
@@ -85,45 +84,43 @@ describe("the default model of discussions", () => {
   });
 });
 
-describe("the provider selection's switches", () => {
-  const configuration: AgentConfiguration = {
-    executable_path: "codex",
-    model: { provider: "Codex", model_id: "a" },
-    reasoning_effort: "low",
+describe("saving a default model", () => {
+  const switches: AgentSwitches = {
+    mcp_servers_enabled: true,
+    plugins_enabled: false,
+    skills_enabled: true,
+    debug_diagnostics: false,
+  };
+  const setup: AgentSetup = {
+    executable_path: "C:/codex.exe",
+    available: true,
+    diagnostic: null,
+    models: advertised,
+    configuration: null,
   };
 
-  it("reads an absent switch as the core's default and writes every switch explicitly", () => {
-    expect(integrationValue(configuration, "mcp_servers_enabled")).toBe(true);
-    expect(integrationValue(configuration, "debug_diagnostics")).toBe(false);
-    expect(withIntegration(configuration, "skills_enabled", false)).toEqual({
-      ...configuration,
-      mcp_servers_enabled: true,
-      plugins_enabled: true,
-      skills_enabled: false,
-      debug_diagnostics: false,
+  it("starts the first selection from the resolved executable and the saved switches", () => {
+    expect(selectionWithDefault(null, switches, setup, saved)).toEqual({
+      executable_path: "C:/codex.exe",
+      model: saved.model,
+      reasoning_effort: "high",
+      ...switches,
     });
   });
 
-  it("starts the first selection from the resolved executable and keeps an existing one's path and switches", () => {
-    const setup: AgentSetup = {
-      executable_path: "C:/codex.exe",
-      available: true,
-      diagnostic: null,
-      models: advertised,
-      configuration: null,
-    };
-    const first = selectionWithDefault(null, setup, saved);
-    expect(first).toMatchObject({
-      executable_path: "C:/codex.exe",
-      model: saved.model,
-      mcp_servers_enabled: true,
-    });
-    const existing = { ...configuration, plugins_enabled: false, executable_path: "D:/codex.exe" };
-    expect(selectionWithDefault(existing, setup, saved)).toMatchObject({
+  it("keeps an existing selection's executable and never resets the switches", () => {
+    const existing: AgentConfiguration = {
       executable_path: "D:/codex.exe",
-      plugins_enabled: false,
+      model: { provider: "Codex", model_id: "a" },
+      reasoning_effort: "low",
+    };
+    expect(selectionWithDefault(existing, switches, setup, saved)).toEqual({
+      executable_path: "D:/codex.exe",
+      model: saved.model,
       reasoning_effort: "high",
+      ...switches,
     });
+    expect(withSwitch(switches, "skills_enabled", false)).toEqual({ ...switches, skills_enabled: false });
   });
 });
 
