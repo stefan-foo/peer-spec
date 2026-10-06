@@ -36,6 +36,8 @@
   /* Accent and selection */
   --color-accent: light-dark(#007aff, #0a84ff);
   --color-accent-text: #ffffff;
+  /* Accent as small text on the sidebar and window colors: 4.5:1, which --color-accent is not */
+  --color-link: light-dark(#0062cc, #5aaaff);
   --color-selection-inactive: light-dark(#dcdcdc, #464646);
   --color-selection-active: light-dark(#bcc6da, #3f4a5e);
   --color-focus-ring: light-dark(#007aff, #0a84ff);
@@ -167,6 +169,7 @@
 @media (forced-colors: active) {
   :root {
     --color-focus-ring: Highlight;
+    --color-link: LinkText;
     --color-selection-inactive: Highlight;
     --color-selection-active: Highlight;
   }

@@ -1,0 +1,8 @@
+/* Delayed loading line: secondary caption text, centered in the space it is given. */
+.ps-loading-status {
+  margin: auto;
+  padding: var(--space-6);
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  text-align: center;
+}

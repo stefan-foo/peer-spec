@@ -30,6 +30,8 @@ interface CatalogTreeProps {
   busyProjects: ReadonlySet<string>;
   /** A project's repository badge (where its checkout is), or nothing. */
   projectBadge?: (project: ProjectRow) => ReactNode;
+  /** What the badge says, for the row's accessible name (the name replaces the row's content). */
+  projectBadgeLabel?: (project: ProjectRow) => string | null;
   /**
    * Drops a dragged project into the insertion gap `gap` (0 to the number of projects). Present
    * only while projects can be reordered (manual order, no search); then project rows drag.
@@ -124,6 +126,7 @@ export function CatalogTree({
   specificationActions,
   busyProjects,
   projectBadge,
+  projectBadgeLabel,
   onMoveProject,
 }: CatalogTreeProps) {
   const rows = useMemo(() => visibleRows(nodes, isExpanded), [nodes, isExpanded]);
@@ -426,14 +429,18 @@ export function CatalogTree({
       case "project": {
         const project = node.row.project;
         const busy = busyProjects.has(project.id);
+        // The name replaces the row's content for assistive technology, so the state shown by the
+        // badges and the spinner is part of it.
+        const name = [
+          project.label,
+          project.trust === "Untrusted" ? "Untrusted" : null,
+          projectBadgeLabel?.(project) ?? null,
+          busy ? "Working" : null,
+        ]
+          .filter((part): part is string => part !== null)
+          .join(", ");
         return (
-          <li
-            key={node.id}
-            {...common}
-            aria-label={project.label}
-            aria-busy={busy}
-            onContextMenu={openMenu(node)}
-          >
+          <li key={node.id} {...common} aria-label={name} aria-busy={busy} onContextMenu={openMenu(node)}>
             <div
               className={rowClass("project")}
               title={project.path}

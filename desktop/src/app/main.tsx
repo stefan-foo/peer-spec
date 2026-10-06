@@ -25,9 +25,7 @@ createRoot(container).render(
     {route.kind === "discussion" ? (
       <DiscussionWindow conversationId={route.conversationId} />
     ) : (
-      <StartupGate>
-        <App />
-      </StartupGate>
+      <StartupGate>{(appearance) => <App appearance={appearance} />}</StartupGate>
     )}
   </StrictMode>,
 );

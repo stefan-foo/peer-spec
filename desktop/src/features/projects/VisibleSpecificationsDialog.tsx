@@ -158,7 +158,11 @@ export function VisibleSpecificationsDialog({
                     />
                     <span className="visibility-name">
                       <span>{choice.title}</span>
-                      {choice.title !== choice.path && <span className="tree-secondary">{choice.path}</span>}
+                      {choice.title !== choice.path && (
+                        <span className="tree-secondary" title={choice.path}>
+                          {choice.path}
+                        </span>
+                      )}
                     </span>
                   </label>
                 </li>

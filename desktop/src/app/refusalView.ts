@@ -41,7 +41,7 @@ function viewOf(refusal: StoreRefusal): RefusalView {
     return {
       title: "Data folder not writable",
       explanation:
-        "Peer Spec cannot write to this data folder and does not fall back to another one. Fix the folder's permissions, then retry.",
+        "Peer Spec cannot write to this data folder and does not fall back to another one. Fix the folder’s permissions, then retry.",
       detail: [path, reason],
       canRetry: true,
       canStartFresh: false,

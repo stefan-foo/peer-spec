@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { Icon, IconButton } from "../../components";
+import { Icon, IconButton, useReturnFocusOnClose } from "../../components";
 import type { FindStepRequest } from "./ReaderControls";
 
 /** Which match a find selects. */
@@ -57,6 +57,7 @@ export function FindBar({
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<{ query: string; result: FindResult } | null>(null);
+  const returnFocus = useReturnFocusOnClose();
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -106,6 +107,7 @@ export function FindBar({
   }, [stepRequest, step]);
 
   const close = () => {
+    returnFocus();
     target?.clear();
     onClose();
   };
@@ -120,6 +122,7 @@ export function FindBar({
         placeholder={label}
         aria-label={label}
         maxLength={maximumQueryCharacters}
+        autoComplete="off"
         spellCheck={false}
         value={query}
         onChange={(event) => {

@@ -2,6 +2,7 @@ import { Icon, IconButton, SegmentedControl } from "../components";
 import type { SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
 import { useDiscussions } from "../features/discussions/DiscussionsContext";
+import { discussionsToggleId } from "../features/discussions/DiscussionsPanel";
 import { useReaderControls } from "../features/reader/ReaderControls";
 import { zoomLabel, zoomLimits } from "../features/reader/readerState";
 import { commandShortcutLabel } from "./appCommands";
@@ -27,6 +28,8 @@ function SidebarToggle({ onToggle, sidebarVisible }: { onToggle: () => void; sid
     <IconButton
       variant="toolbar"
       label={sidebarVisible ? "Hide sidebar" : "Show sidebar"}
+      aria-expanded={sidebarVisible}
+      aria-controls="ps-split-pane-sidebar"
       shortcut={sidebarShortcut}
       icon={<Icon name="sidebar" />}
       onClick={onToggle}
@@ -97,6 +100,7 @@ export function WindowToolbar({
         <div className="toolbar-group toolbar-group-panels" role="group" aria-label="Panels">
           <IconButton
             variant="toolbar"
+            id={discussionsToggleId}
             label="Discussions"
             icon={<Icon name="discussions" />}
             aria-pressed={discussions.panelOpen}

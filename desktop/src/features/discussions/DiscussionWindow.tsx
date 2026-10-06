@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAppCommandSources } from "../../app/appCommands";
 import { WorkbenchDataProvider } from "../../app/workbenchData";
-import { InlineNotice } from "../../components";
+import { InlineNotice, LoadingStatus } from "../../components";
 import { conversationSnapshot } from "../../ipc/discussions";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { closeWindow, setWindowTitle } from "../../ipc/window";
@@ -30,7 +30,7 @@ export function DiscussionWindow({ conversationId }: { conversationId: string })
   );
 }
 
-/** The discussion's specification, read once: the thread needs it for its anchors and links. */
+/** The discussion’s specification, read once: the thread needs it for its anchors and links. */
 type SpecificationRead =
   { kind: "loading" } | { kind: "read"; specificationId: string } | { kind: "failed"; message: string };
 
@@ -103,9 +103,10 @@ function DiscussionWindowContent({ conversationId }: { conversationId: string })
       )}
       {specification.kind === "failed" && (
         <div className="discussion-window-notices">
-          <InlineNotice title="Couldn't load the discussion">{specification.message}</InlineNotice>
+          <InlineNotice title="Couldn’t load the discussion">{specification.message}</InlineNotice>
         </div>
       )}
+      {specification.kind === "loading" && <LoadingStatus>Loading discussion…</LoadingStatus>}
       {specification.kind === "read" && (
         <DiscussionPage
           conversationId={conversationId}
@@ -153,7 +154,7 @@ function DiscussionPage({
     }),
     [onClose, onFailure],
   );
-  // The window's one document is the discussion's transcript: it is what Zoom magnifies.
+  // The window's one document is the discussion’s transcript: it is what Zoom magnifies.
   const transcript = useMemo<ReaderDocument>(
     () => ({ key: { specificationId, path: `discussion:${conversationId}` }, kind: "Markdown" }),
     [specificationId, conversationId],
@@ -165,7 +166,7 @@ function DiscussionPage({
         <div ref={scope} className="discussion-window-page">
           {registration.failure !== null && (
             <div className="discussion-window-notices">
-              <InlineNotice title="Couldn't check the project">{registration.failure}</InlineNotice>
+              <InlineNotice title="Couldn’t check the project">{registration.failure}</InlineNotice>
             </div>
           )}
           <DiscussionThread
