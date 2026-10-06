@@ -9,6 +9,7 @@ import {
   updateAgentConfiguration,
 } from "../../ipc/agentSettings";
 import { describeFailure, hasHost } from "../../ipc/host";
+import { promptRefinementSettings, updatePromptRefinementModel } from "../../ipc/prompts";
 import { useAgentModels } from "../composer/AgentModels";
 import { type ModelPair, discussionChoice, selectionWithDefault, updatedText } from "./agentChoice";
 import { ModelDefaultRow } from "./ModelDefaultRow";
@@ -21,6 +22,12 @@ const discussionInfo = {
   title: "About the discussion default",
   details:
     "The default model and reasoning for new discussions. Each discussion keeps its own model, reasoning and mode. Changes in a discussion never change these defaults.",
+};
+
+const refinerInfo = {
+  title: "About the prompt refiner",
+  details:
+    "The prompt refiner improves a draft prompt using the instructions on the Prompts page. It uses this model and reasoning choice. Refiner instructions cannot be saved until a model is chosen.",
 };
 
 const diagramInfo = {
@@ -38,7 +45,7 @@ function providerState(discovering: boolean, available: boolean | undefined): st
 
 /**
  * The Agent page: Codex's state and executable, one Refresh models for the whole app, and the
- * default models (discussions, diagram repair). Opening the page reads saved files only; Codex is
+ * default models (discussions, prompt refiner, diagram repair). Opening the page reads saved files only; Codex is
  * asked for its models when the person presses Refresh models, never because the page rendered
  * (REQ-057.5). A model pair saves as soon as either pop-up changes.
  */
@@ -46,16 +53,18 @@ export function AgentSettings(): ReactElement {
   const models = useAgentModels();
   const { setup, configuration, configurationSaved, noteFailure } = models;
   const [discussion, setDiscussion] = useState<ModelPair | null | undefined>(undefined);
+  const [refiner, setRefiner] = useState<ModelPair | null | undefined>(undefined);
   const [diagram, setDiagram] = useState<ModelPair | null | undefined>(undefined);
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
 
   useEffect(() => {
     if (!hasHost()) return;
     let current = true;
-    Promise.all([inlineChatDefaults(), diagramRepairDefaults()]).then(
-      ([inline, repair]) => {
+    Promise.all([inlineChatDefaults(), promptRefinementSettings(), diagramRepairDefaults()]).then(
+      ([inline, refinement, repair]) => {
         if (!current) return;
         setDiscussion(inline);
+        setRefiner(refinement.model);
         setDiagram(repair);
       },
       (error: unknown) => {
@@ -85,6 +94,11 @@ export function AgentSettings(): ReactElement {
     },
     [setup, configurationSaved, noteFailure],
   );
+
+  const writeRefiner = useCallback(async (pair: ModelPair): Promise<void> => {
+    await updatePromptRefinementModel(pair);
+    setRefiner(pair);
+  }, []);
 
   const writeDiagram = useCallback(async (pair: ModelPair): Promise<void> => {
     await saveDiagramRepairDefaults(pair);
@@ -149,6 +163,15 @@ export function AgentSettings(): ReactElement {
         models={loaded}
         discovering={models.discovering}
         write={writeDiscussion}
+      />
+      <ModelDefaultRow
+        label="Prompt refiner"
+        info={refinerInfo}
+        saved={refiner}
+        models={loaded}
+        discovering={models.discovering}
+        write={writeRefiner}
+        copyFrom={discussionPair ?? null}
       />
       <ModelDefaultRow
         label="Diagram repair"
