@@ -1,0 +1,301 @@
+//! The diagnostics bundle (SPEC-008 REQ-058.6, SCN-182, D8, DR-35).
+//!
+//! [`Workbench::export_diagnostics`] writes one UTF-8 JSON file,
+//! `<data directory>/diagnostics/peer-spec-diagnostics-<UTC time>.json`, that a user can attach to
+//! a report. It holds, in this order: the versions (application, interface and core, schema and
+//! containment policy, operating system, web engine and its renderer sandbox state as the host
+//! reports them), the settings (an explicit list of fields, no credentials and no prompt text),
+//! the redacted application log ([`crate::diagnostics_log`]) and the redacted provider startup
+//! traces that exist. Specification, discussion, draft, prompt and provider message text is not
+//! read at all, so it cannot reach the bundle; the settings that are user text (prompt templates,
+//! refinement instructions) appear only as "customised or not".
+//!
+//! Exporting reads the settings files and the log, writes one file and starts nothing: no agent,
+//! provider process, network call or source scan. A setting that cannot be read is reported in its
+//! section by error code, not text, and never stops the export, so a corrupt settings file is
+//! itself diagnosable. The home folder and credential-like text are redacted from every string of
+//! the bundle once more before it is written. No zip library is a dependency, so the bundle is
+//! one file; bundles are kept until the user removes them.
+//!
+//! Dependency direction: uses the settings accessors of [`Workbench`] and the log; used by the
+//! desktop host and the FFI crate.
+use crate::diagnostics_log::{ApplicationLog, read_bounded, utc_file_stamp, utc_timestamp};
+use crate::platform::{self, AccessMode};
+use crate::{Workbench, WorkbenchError};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::fs::DirBuilder;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// The data-directory folder bundles are written to.
+const DIRECTORY: &str = "diagnostics";
+const FILE_PREFIX: &str = "peer-spec-diagnostics-";
+const FILE_SUFFIX: &str = ".json";
+/// Bumped when the bundle's layout changes incompatibly.
+const FORMAT_VERSION: u32 = 1;
+/// Provider startup traces included, newest first.
+const TRACE_COUNT: usize = 3;
+/// The most run folders examined for traces.
+const TRACE_RUN_LIMIT: usize = 200;
+/// The most bytes of one startup trace; the trace's own writer stops at the same size.
+const TRACE_LIMIT: u64 = 512 * 1024;
+
+/// What only the interface's host knows, passed to the export. Text for people: the core records
+/// it as given (after redaction) and interprets none of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostDiagnosticFacts {
+    /// The application version of the interface's package.
+    pub application_version: String,
+    /// The interface name recorded in the data-directory holder.
+    pub interface: String,
+    /// The web engine and its pinned version, such as `Chromium (CEF) 152.0.7977.83, CEF 152.0.6+…`.
+    pub web_engine: String,
+    /// The web engine's renderer sandbox state as the host knows it.
+    pub renderer_sandbox: String,
+}
+
+/// A bundle that was written.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DiagnosticsExport {
+    /// The absolute path of the bundle, as the data directory was resolved.
+    pub path: String,
+    /// The bundle's file name.
+    pub file_name: String,
+    pub size_bytes: u64,
+    /// UTC time of the export, `2026-10-06T10:08:03Z`.
+    pub generated_at: String,
+}
+
+impl Workbench {
+    /// Writes a diagnostics bundle and returns where it is. See the module documentation for
+    /// what it contains. Starts no agent, provider process or network call.
+    pub fn export_diagnostics(
+        &self,
+        host: &HostDiagnosticFacts,
+    ) -> Result<DiagnosticsExport, WorkbenchError> {
+        let now = SystemTime::now();
+        let directory = self.core.directory();
+        let log = ApplicationLog::new(directory);
+        let mut bundle = json!({
+            "format": "peer-spec-diagnostics",
+            "format_version": FORMAT_VERSION,
+            "generated_at": utc_timestamp(now),
+            "versions": versions(host),
+            "settings": self.settings_report(),
+            "logs": logs(&log, directory)?,
+            "not_included": [
+                "Specification, discussion, draft and message text",
+                "Prompt template and refinement instruction text",
+                "Credentials, tokens and provider authentication",
+            ],
+        });
+        log.redactor().value(&mut bundle);
+        let bytes = serde_json::to_vec_pretty(&bundle)?;
+
+        let folder = directory.join(DIRECTORY);
+        match platform::create_directory_with(
+            &mut DirBuilder::new(),
+            AccessMode::OWNER_ONLY_DIRECTORY,
+        )
+        .create(&folder)
+        {
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+                return Err(error.into());
+            }
+            _ => {}
+        }
+        let file_name = format!("{FILE_PREFIX}{}{FILE_SUFFIX}", utc_file_stamp(now));
+        crate::storage::write_personal_settings(&folder, &file_name, &bytes)?;
+        Ok(DiagnosticsExport {
+            path: folder.join(&file_name).to_string_lossy().into_owned(),
+            file_name,
+            size_bytes: bytes.len() as u64,
+            generated_at: utc_timestamp(now),
+        })
+    }
+
+    /// The path of a bundle that [`Workbench::export_diagnostics`] wrote, for the interface to
+    /// show in the file manager. Refuses any other path, so an interface cannot use it to reveal
+    /// an arbitrary file.
+    pub fn diagnostics_export_path(&self, path: &str) -> Result<PathBuf, WorkbenchError> {
+        let refuse = || {
+            WorkbenchError::InvalidInput(
+                "That file is not a diagnostics bundle written by Peer Spec.".into(),
+            )
+        };
+        let requested = Path::new(path);
+        let (Some(parent), Some(name)) = (requested.parent(), requested.file_name()) else {
+            return Err(refuse());
+        };
+        let name = name.to_str().ok_or_else(refuse)?;
+        if !(name.starts_with(FILE_PREFIX) && name.ends_with(FILE_SUFFIX)) {
+            return Err(refuse());
+        }
+        let folder = platform::canonicalize(&self.core.directory().join(DIRECTORY))?;
+        if platform::canonicalize(parent).ok().as_deref() != Some(folder.as_path()) {
+            return Err(refuse());
+        }
+        let file = folder.join(name);
+        if !file.is_file() {
+            return Err(WorkbenchError::NotFound(
+                "The diagnostics bundle no longer exists.".into(),
+            ));
+        }
+        Ok(file)
+    }
+
+    /// The settings of the bundle, field by field. A section that cannot be read says so by code.
+    fn settings_report(&self) -> Value {
+        fn section<T>(read: Result<T, WorkbenchError>, report: impl FnOnce(T) -> Value) -> Value {
+            match read {
+                Ok(value) => report(value),
+                Err(error) => json!({"unreadable": true, "error_code": error.code()}),
+            }
+        }
+        let selection = |defaults: &Option<crate::preferences::InlineChatDefaults>| match defaults {
+            Some(defaults) => json!({
+                "provider": defaults.model.provider,
+                "model": defaults.model.model_id,
+                "reasoning_effort": defaults.reasoning_effort,
+            }),
+            None => Value::Null,
+        };
+        json!({
+            "presentation": section(self.presentation_preferences(), |p| json!({
+                "appearance": p.appearance,
+                "inline_discussion_tab_layout": p.inline_discussion_tab_layout,
+                "inline_chat_rail_docked": p.inline_chat_rail_docked,
+                "inline_chat_rail_expanded": p.inline_chat_rail_expanded,
+                "project_sort": p.project_sort,
+                "specification_sort": p.specification_sort,
+                "manual_project_order_length": p.manual_project_order.len(),
+                "external_application_configured": !p.external_application_path.is_empty(),
+            })),
+            "provider_switches": section(self.agent_switches(), |s| json!({
+                "mcp_servers_enabled": s.mcp_servers_enabled,
+                "plugins_enabled": s.plugins_enabled,
+                "skills_enabled": s.skills_enabled,
+                "debug_diagnostics": s.debug_diagnostics,
+            })),
+            "default_agent": section(self.agent_configuration(), |configuration| {
+                match configuration {
+                    Some(c) => json!({
+                        "provider": c.model.provider,
+                        "model": c.model.model_id,
+                        "reasoning_effort": c.reasoning_effort,
+                        "executable_path": c.executable_path,
+                    }),
+                    None => Value::Null,
+                }
+            }),
+            "inline_chat_defaults": section(self.inline_chat_defaults(), |d| selection(&d)),
+            "diagram_repair_defaults": section(self.diagram_repair_defaults(), |d| selection(&d)),
+            "prompt_refinement": section(self.prompt_refinement_settings(), |s| json!({
+                "instructions_customised":
+                    s.instructions != crate::agent::refinement::PromptRefinementSettings::default().instructions,
+                "model": selection(&s.model),
+            })),
+            "comment_prompts_customised": section(self.agent_prompt_settings(), |s| {
+                json!(s.templates != s.defaults)
+            }),
+            "agent_edits": section(self.agent_edit_preferences(), |p| json!({
+                "automatically_apply": p.automatically_apply,
+            })),
+            "editing_defaults": section(self.editing_options(), |options| {
+                json!({
+                    "default_mode": options.default_mode,
+                    "conflict_policy": options.conflict_policy,
+                    "fresh_context": options.fresh_context,
+                    "worker_model": options.worker_model,
+                    "worker_reasoning": options.worker_reasoning,
+                    "idle_context_minutes": options.idle_context_minutes,
+                })
+            }),
+        })
+    }
+}
+
+fn versions(host: &HostDiagnosticFacts) -> Value {
+    json!({
+        "application": host.application_version,
+        "interface": host.interface,
+        "core": env!("CARGO_PKG_VERSION"),
+        "schema_version": crate::storage::SCHEMA_VERSION,
+        "containment_policy_version": crate::agent::CONTAINMENT_POLICY_VERSION,
+        "probe_version": peer_spec_probe::PROBE_VERSION,
+        // Nothing records Codex's version without running it, and exporting starts no provider.
+        "codex": {
+            "version": null,
+            "reason": "Not recorded; exporting diagnostics starts no provider process.",
+        },
+        "operating_system": {
+            "family": std::env::consts::OS,
+            "architecture": std::env::consts::ARCH,
+            "release": platform::operating_system_release().ok(),
+        },
+        "web_engine": host.web_engine,
+        "renderer_sandbox": host.renderer_sandbox,
+    })
+}
+
+/// The application log's files and the provider startup traces that exist, as lines.
+fn logs(log: &ApplicationLog, directory: &Path) -> Result<Value, WorkbenchError> {
+    let application: Vec<Value> = log
+        .files()?
+        .into_iter()
+        .map(|file| json!({"file": file.file_name, "lines": lines(&file.text)}))
+        .collect();
+    let traces: Vec<Value> = startup_traces(directory)?
+        .into_iter()
+        .map(|(name, bytes)| {
+            json!({"file": name, "lines": lines(&log.redactor().text(&String::from_utf8_lossy(&bytes)))})
+        })
+        .collect();
+    Ok(json!({"application": application, "provider_startup_traces": traces}))
+}
+
+fn lines(text: &str) -> Vec<&str> {
+    text.lines().collect()
+}
+
+/// The newest opt-in provider startup traces of run folders (`agent-runs/<id>/scratch`), which
+/// hold only lifecycle fields (see the Codex provider's `StartupTrace`). Run folders and traces
+/// that are not regular files are skipped; an absent folder means none.
+fn startup_traces(directory: &Path) -> Result<Vec<(String, Vec<u8>)>, WorkbenchError> {
+    let runs = match std::fs::read_dir(directory.join("agent-runs")) {
+        Ok(runs) => runs,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut found = Vec::new();
+    for run in runs.take(TRACE_RUN_LIMIT) {
+        let scratch = run?.path().join("scratch");
+        let Ok(entries) = std::fs::read_dir(&scratch) else {
+            continue;
+        };
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("provider-startup-")
+                && name.ends_with(".jsonl")
+                && entry.file_type()?.is_file()
+            {
+                found.push((entry.metadata()?.modified()?, entry.path(), name));
+            }
+        }
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut traces = Vec::new();
+    for (_, path, name) in found.into_iter().take(TRACE_COUNT) {
+        if let Some(bytes) = read_bounded(&path, TRACE_LIMIT)? {
+            traces.push((name, bytes));
+        }
+    }
+    Ok(traces)
+}
+
+#[cfg(test)]
+#[path = "diagnostics_tests.rs"]
+mod tests;

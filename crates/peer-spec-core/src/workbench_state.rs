@@ -340,8 +340,14 @@ impl Drop for CoreState {
 fn checkpoint_at_close(store: &storage::Store) {
     match store.checkpoint_wal() {
         Ok(checkpoint) if checkpoint.complete => {}
-        Ok(_) => eprintln!("Peer Spec: the shutdown checkpoint left frames in the database log."),
-        Err(error) => eprintln!("Peer Spec: the shutdown checkpoint failed: {error}"),
+        Ok(_) => crate::diagnostics_log::warning(
+            "storage.shutdown",
+            "the shutdown checkpoint left frames in the database log.",
+        ),
+        Err(error) => crate::diagnostics_log::warning(
+            "storage.shutdown",
+            format_args!("the shutdown checkpoint failed: {error}"),
+        ),
     }
 }
 
