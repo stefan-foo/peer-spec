@@ -538,6 +538,11 @@ impl Workbench {
             // finds this worker settled and no turn.
             let (first, specification_id) = {
                 let state = self.writer()?;
+                // A closing workbench delivers and holds nothing; the next open holds what waits.
+                if self.agents.is_closing() {
+                    phase.settled();
+                    return Ok(());
+                }
                 let connection = &state.store.connection;
                 let Some(run) = persistence::load(connection, run_id)? else {
                     phase.settled();
@@ -560,6 +565,10 @@ impl Workbench {
             };
             let turn = self.prepare_follow_up_turn(&specification_id, &first);
             let state = self.writer()?;
+            if self.agents.is_closing() {
+                phase.settled();
+                return Ok(());
+            }
             persistence::recover_published(&state)?;
             let conversation_id = first.conversation_id.as_str();
             if self.has_turn(&state.store.connection, conversation_id, Some(run_id))? {
