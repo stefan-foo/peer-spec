@@ -16,7 +16,8 @@ use peer_spec_core::agent::refinement::PromptRefinementSettings;
 use peer_spec_core::agent::scheduling::{ConflictPolicy, EditingOptions};
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
-    AgentConfiguration, AgentSetup, ComposerState, SubmitReceipt, SubmitRequest,
+    AgentAction, AgentActionIntent, AgentAnswer, AgentConfiguration, AgentQuestionDraft, AgentRun,
+    AgentSetup, AgentSteering, ComposerState, SubmitReceipt, SubmitRequest,
 };
 use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason};
 use peer_spec_core::conversations::{
@@ -33,6 +34,7 @@ use peer_spec_core::renderer_protocol::FrameMessage;
 use peer_spec_core::repository::{
     ProjectSpecificationSelection, RepositoryBranchPreview, RepositorySnapshot,
 };
+use peer_spec_core::review::ProposalSummary;
 use peer_spec_core::skill_mentions::LocatedSkillMention;
 use peer_spec_core::storage_maintenance::{
     StorageCategory, StorageCleanupResult, StorageUsage, StorageUsageRow,
@@ -46,6 +48,7 @@ use specta::Type;
 use specta::Types;
 use specta::datatype::{DataType, Fields, Primitive};
 
+use crate::commands::agent_runs::RunContainmentView;
 use crate::commands::app::AppInfo;
 use crate::commands::changes::ChangeFeedEvent;
 use crate::commands::documents::ImageDocument;
@@ -119,6 +122,14 @@ fn types() -> Types {
         .register::<AgentEditPreferences>()
         .register::<ConflictPolicy>()
         .register::<EditingOptions>()
+        .register::<AgentRun>()
+        .register::<AgentActionIntent>()
+        .register::<AgentAction>()
+        .register::<AgentQuestionDraft>()
+        .register::<AgentAnswer>()
+        .register::<AgentSteering>()
+        .register::<ProposalSummary>()
+        .register::<RunContainmentView>()
 }
 
 /// The generated `bindings.ts`.

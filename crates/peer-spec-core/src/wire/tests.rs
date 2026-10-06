@@ -407,3 +407,27 @@ fn skills_and_composer_choices_cross_the_boundary() {
         crate::conversations::DiscussionComposerMode::Agent
     );
 }
+
+#[test]
+fn saved_question_answers_refuse_unknown_fields() {
+    // The interface sends its answers back to the core for saving; a misspelled field is an error.
+    pinned(
+        crate::agent::AgentAnswer {
+            question_id: "q".into(),
+            answers: vec!["a".into()],
+        },
+        json!({"question_id": "q", "answers": ["a"]}),
+    );
+    assert!(
+        serde_json::from_value::<crate::agent::AgentAnswer>(
+            json!({"questionId": "q", "answers": ["a"]})
+        )
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<crate::agent::AgentAnswer>(
+            json!({"question_id": "q", "answers": ["a"], "extra": 1})
+        )
+        .is_err()
+    );
+}

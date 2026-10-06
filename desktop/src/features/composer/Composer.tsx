@@ -10,11 +10,14 @@ import {
   InlineNotice,
   PopUpButton,
   type PopUpOption,
+  useFocusAfterBusy,
 } from "../../components";
 import type { AgentModel, DiscussionComposerMode, Draft, SubmitReceipt } from "../../generated/bindings";
 import { discoverSkills } from "../../ipc/composer";
+import { AgentRunArea } from "../agent/AgentRunArea";
+import { useAgentRun } from "../agent/useRunData";
 import { useAgentModels } from "./AgentModels";
-import { composerModes, modeLabel, placeholderFor, sendAdvice } from "./composerAdvice";
+import { composerModes, hasComposerActiveRun, modeLabel, placeholderFor, sendAdvice } from "./composerAdvice";
 import type { ComposerSession } from "./composerSession";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
 import { SkillInput } from "./SkillInput";
@@ -73,6 +76,17 @@ export function Composer({
     };
   }, [session, cache, draft.specification_id, conversationId, activeRunId, models.revision]);
 
+  // The delivery of a steering comment follows the run's steering notices, and is read again when
+  // the composer is shown while the delivery is still open.
+  const steeringRunId = snapshot.steering?.runId ?? null;
+  useEffect(() => {
+    if (steeringRunId === null) return;
+    if (session.getSnapshot().steering?.following === true) session.requestSteering();
+    return cache.subscribe(entityKeys.steering(steeringRunId), () => {
+      session.requestSteering();
+    });
+  }, [session, cache, steeringRunId]);
+
   // Leaving the composer saves what the pause had not.
   useEffect(
     () => () => {
@@ -81,24 +95,44 @@ export function Composer({
     [session],
   );
 
-  const advice = sendAdvice({ snapshot, discoveringModels: models.discovering });
+  // The discussion’s own newest run, for the run area and for what a steering message needs.
+  const { run, failure: runReadFailure } = useAgentRun(snapshot.latestRunId);
+  const runStatus = activeRunId !== null && run?.run_id === activeRunId ? run.status : null;
+  const advice = sendAdvice({ snapshot, discoveringModels: models.discovering, runStatus });
   const hasText = snapshot.projection.text.trim() !== "";
-  const busy = snapshot.posting;
+  const admitting = snapshot.pendingAction?.admitting === true;
+  const busy = snapshot.posting || admitting;
+  const running = hasComposerActiveRun(snapshot);
   // Sending disables the Send button that had focus, so when the message is recorded (or refused)
-  // the input takes focus again, ready for the next message.
+  // the input takes focus again, ready for the next message. The same when Stop ends the turn and
+  // takes its own button away.
   const [returnedFocus, setReturnedFocus] = useState(0);
-  const wasPosting = useRef(false);
+  const wasBusy = useRef(false);
+  const wasRunning = useRef(false);
   useEffect(() => {
-    if (wasPosting.current && !busy) setReturnedFocus((count) => count + 1);
-    wasPosting.current = busy;
+    if (wasBusy.current && !busy) setReturnedFocus((count) => count + 1);
+    wasBusy.current = busy;
   }, [busy]);
+  useEffect(() => {
+    const lost = document.activeElement === null || document.activeElement === document.body;
+    if (wasRunning.current && !running && lost) setReturnedFocus((count) => count + 1);
+    wasRunning.current = running;
+  }, [running]);
+  useFocusAfterBusy(snapshot.stopping);
   const refining = snapshot.refinement.kind === "running";
   const showsAgentControls = snapshot.mode !== "comment" || activeRunId !== null;
   const label = modeLabel(snapshot.mode, snapshot.state);
 
+  const send = () => {
+    if (!advice.canSend) return;
+    if (advice.resume) session.continueConversation();
+    else void session.submit();
+  };
+
   return (
     <div className="composer" data-presentation={presentation}>
       {models.failure !== null && <InlineNotice>{models.failure}</InlineNotice>}
+      <AgentRunArea session={session} snapshot={snapshot} run={run} readFailure={runReadFailure} />
       {snapshot.refinementFailure !== null && (
         <InlineNotice
           title="Couldn’t refine the draft"
@@ -145,9 +179,7 @@ export function Composer({
         placeholder={placeholderFor(snapshot.mode, snapshot.state)}
         catalog={(operationId) => discoverSkills(operationId, draft.specification_id)}
         focusRequest={focusRequest + returnedFocus}
-        onSend={() => {
-          if (advice.canSend) void session.submit();
-        }}
+        onSend={send}
         onFailure={setPasteFailure}
       />
       <div className="composer-controls">
@@ -204,17 +236,31 @@ export function Composer({
             session.setMode(mode);
           }}
         />
-        <IconButton
-          variant="prominent"
-          size="small"
-          label={`Send (${label})`}
-          title={`${advice.help} (Enter); Shift+Enter adds a line`}
-          icon={<Icon name="send" size={12} />}
-          disabled={!advice.canSend}
-          onClick={() => {
-            void session.submit();
-          }}
-        />
+        {/* While the turn is running Stop replaces Send; Send stays beside it for a steering message. */}
+        {(!running || hasText) && (
+          <IconButton
+            variant="prominent"
+            size="small"
+            label={advice.resume ? "Continue conversation" : `Send (${label})`}
+            title={`${advice.help} (Enter); Shift+Enter adds a line`}
+            icon={advice.resume ? <span className="agent-play-glyph" /> : <Icon name="send" size={12} />}
+            disabled={!advice.canSend}
+            onClick={send}
+          />
+        )}
+        {running && (
+          <IconButton
+            variant="prominent"
+            size="small"
+            label="Stop Codex"
+            title="Stop the active Codex turn"
+            icon={<span className="agent-stop-glyph" />}
+            disabled={snapshot.stopping}
+            onClick={() => {
+              void session.stopRun();
+            }}
+          />
+        )}
       </div>
     </div>
   );
@@ -229,7 +275,11 @@ export function Composer({
 function AgentControls({ session }: { session: ComposerSession }) {
   const snapshot = useComposerSnapshot(session);
   const models = useAgentModels();
-  const busy = models.discovering || snapshot.posting || snapshot.activeRunId !== null;
+  const busy =
+    models.discovering ||
+    snapshot.posting ||
+    snapshot.activeRunId !== null ||
+    snapshot.pendingAction?.admitting === true;
   const explicit = snapshot.model;
   const selection = snapshot.state?.selection ?? null;
   const modelId =

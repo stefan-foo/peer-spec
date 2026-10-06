@@ -18,6 +18,7 @@ import type {
 } from "../../generated/bindings";
 import { startChatDraft } from "../../ipc/composer";
 import { describeFailure } from "../../ipc/host";
+import { QuestionSessionsProvider } from "../agent/QuestionSessions";
 import { AgentModelsProvider } from "../composer/AgentModels";
 import { ComposerSessionsProvider, useComposerRegistry } from "../composer/ComposerSessions";
 import { type SpecificationDrafts, useSpecificationDrafts } from "../composer/useSpecificationDrafts";
@@ -73,6 +74,8 @@ export interface DiscussionsState {
   selectDraft: (id: string) => void;
   /** Opens the panel on a discussion, in its own scope. */
   openDiscussion: (id: string, scope: DiscussionScope) => void;
+  /** The same for a discussion of any specification, which the caller shows (a notification names it). */
+  openDiscussionIn: (specificationId: string, id: string, scope: DiscussionScope) => void;
   /** The inline discussions of the specification with their current attachment. */
   anchors: SpecificationAnchors;
   /** The composers of the specification: unposted discussions and the reply composers of posted ones. */
@@ -130,9 +133,11 @@ export function DiscussionsProvider(props: {
 }) {
   return (
     <ComposerSessionsProvider>
-      <AgentModelsProvider>
-        <DiscussionsStateProvider {...props} />
-      </AgentModelsProvider>
+      <QuestionSessionsProvider>
+        <AgentModelsProvider>
+          <DiscussionsStateProvider {...props} />
+        </AgentModelsProvider>
+      </QuestionSessionsProvider>
     </ComposerSessionsProvider>
   );
 }
@@ -224,6 +229,16 @@ function DiscussionsStateProvider({
       setPanelOpen(true);
     },
     [specificationId, selectedDraftId, inlineDraft, discardIfEmpty],
+  );
+  const openDiscussionIn = useCallback(
+    (targetSpecificationId: string, id: string, discussionScope: DiscussionScope) => {
+      if (selectedDraftId !== null) discardIfEmpty(selectedDraftId, inlineDraft?.draftId === selectedDraftId);
+      setScope(discussionScope);
+      // The selection is kept per specification, so it applies once the caller shows that specification.
+      setSelection({ specificationId: targetSpecificationId, kind: "conversation", id });
+      setPanelOpen(true);
+    },
+    [selectedDraftId, inlineDraft, discardIfEmpty],
   );
 
   const closeInlineDraft = useCallback(() => {
@@ -360,6 +375,7 @@ function DiscussionsStateProvider({
       selectedDraftId,
       selectDraft,
       openDiscussion,
+      openDiscussionIn,
       anchors,
       drafts,
       newDiscussion,
@@ -393,6 +409,7 @@ function DiscussionsStateProvider({
       selectedDraftId,
       selectDraft,
       openDiscussion,
+      openDiscussionIn,
       anchors,
       drafts,
       newDiscussion,
