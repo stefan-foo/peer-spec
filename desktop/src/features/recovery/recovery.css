@@ -1,0 +1,87 @@
+/* Recovery blockers (T4.2): persistent notices on their specification, project or discussion. */
+.recovery-list {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  text-align: start;
+}
+
+/* Over a document: a bar above the reader views, as the native safe-area inset. */
+.recovery-list[data-placement="bar"] {
+  box-sizing: border-box;
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+/* In the centered project and specification summaries. */
+.recovery-list[data-placement="summary"] {
+  max-width: 560px;
+}
+
+.recovery-blocker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* The core's diagnostic, then the guidance, as two paragraphs of the notice. */
+.recovery-diagnostic,
+.recovery-guidance {
+  display: block;
+}
+
+.recovery-diagnostic + .recovery-guidance {
+  margin-top: var(--space-2);
+}
+
+.recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.recovery-progress {
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.recovery-confirmation {
+  --modal-width: 460px;
+}
+
+.recovery-found {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.recovery-found-heading {
+  margin: 0;
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-semibold);
+}
+
+.recovery-found-text {
+  margin: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.recovery-confirmation .dialog-actions .recovery-progress {
+  margin-inline-end: auto;
+}
+
+.recovery-badge {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--color-warning);
+}
+
+@media (forced-colors: active) {
+  .recovery-badge {
+    color: CanvasText;
+  }
+}

@@ -1252,6 +1252,60 @@ export type QueueBlockerKind =
 "NeedsResubmission";
 
 /**
+ *  A confirmed action that resolves a blocker. Source operations take
+ *  [`Workbench::resolve_source_operation`] with the matching [`SourceRecoveryAction`]; creations
+ *  take [`Workbench::discard_creation`].
+ */
+export type RecoveryAction = "Complete" | "Revert" | 
+/**  Abandon (keep files). */
+"Abandon" | 
+/**  Discard a failed creation. */
+"Discard";
+
+/**
+ *  One blocker with the actions it offers. A source reservation and a failed creation always
+ *  offer at least one action; agent-run and queue-activation blockers are informational (the
+ *  queue keeps its own Resume control).
+ */
+export type RecoveryBlocker = {
+	scope: RecoveryScope,
+	kind: RecoveryBlockerKind,
+	diagnostic: string,
+	actions: RecoveryAction[],
+};
+
+/**  What needs recovery. */
+export type RecoveryBlockerKind = 
+/**  A proposal application holds its specification's source reservation. */
+({ SourceOperation: {
+	operation_id: string,
+	proposal_id: string | null,
+	recovery: SourceRecoveryKind,
+} }) & { AgentRun?: never; Creation?: never } | 
+/**  A specification creation failed; `destination` is project-relative. */
+({ Creation: {
+	operation_id: string,
+	destination: string,
+} }) & { AgentRun?: never; SourceOperation?: never } | 
+/**  An agent run could not be recovered at startup; it is retried at the next launch. */
+({ AgentRun: {
+	run_id: string,
+} }) & { Creation?: never; SourceOperation?: never } | 
+/**  The specification's editing queue could not be activated after restart. */
+"QueueActivation";
+
+/**  What a blocker is attached to. */
+export type RecoveryScope = ({ Specification: {
+	specification_id: string,
+} }) & { Discussion?: never; Project?: never } | 
+/**  A project's failed specification creation (the specification does not exist yet). */
+({ Project: {
+	project_id: string,
+} }) & { Discussion?: never; Specification?: never } | ({ Discussion: {
+	conversation_id: string,
+} }) & { Project?: never; Specification?: never };
+
+/**
  *  A checked current-file destination and how an interface may open it. A citation is a locator,
  *  not proof of an agent's claim. The core never launches anything; interfaces open
  *  `OpenInEditor` through an editor URL scheme, a shell-free executable or the system default
@@ -1526,6 +1580,28 @@ export type SourceContext = {
  *  swapped back) and `Abandoned` (released by the user with every file kept as found).
  */
 export type SourceOperationStatus = "Preparing" | "Applied" | "Failed" | "RecoveryRequired" | "Reverted" | "Abandoned";
+
+/**  A user-confirmed resolution of an operation that needs recovery (REQ-049.2). */
+export type SourceRecoveryAction = 
+/**  Install the remaining files, then settle `Applied`. */
+"Complete" | 
+/**  Swap every installed file back to its displaced original, then settle `Reverted`. */
+"Revert" | 
+/**  Release the reservation and keep every file, including staging, exactly as found. */
+"Abandon";
+
+/**  Why an operation needs a decision, which also fixes the actions it offers. */
+export type SourceRecoveryKind = 
+/**
+ *  Some files were installed and others not, or an installed file no longer verifies:
+ *  Complete, Revert and Abandon (keep files) apply.
+ */
+"PartiallyApplied" | 
+/**
+ *  The staging directory or the specification folder could not be observed, or a record is
+ *  unreadable: only Abandon (keep files) applies.
+ */
+"Unobservable";
 
 /**  App-generated source map; its index is valid only for this exact document revision. */
 export type SourceSpan = {

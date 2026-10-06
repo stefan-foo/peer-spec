@@ -202,6 +202,9 @@ pub fn run() {
             commands::review::accept_reviewed_proposal,
             commands::review::accept_proposal_block,
             commands::review::reject_proposal,
+            commands::recovery::recovery_blockers,
+            commands::recovery::resolve_source_operation,
+            commands::recovery::discard_creation,
         ])
         .register_uri_scheme_protocol(content::RENDERER_SCHEME, content::serve_renderer)
         .register_asynchronous_uri_scheme_protocol(content::ASSET_SCHEME, content::serve_asset)

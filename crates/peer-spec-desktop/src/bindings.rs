@@ -36,7 +36,9 @@ use peer_spec_core::renderer_protocol::FrameMessage;
 use peer_spec_core::repository::{
     ProjectSpecificationSelection, RepositoryBranchPreview, RepositorySnapshot,
 };
-use peer_spec_core::review::{ProposalDetail, ProposalPresentation, ProposalSummary};
+use peer_spec_core::review::{
+    ProposalDetail, ProposalPresentation, ProposalSummary, SourceRecoveryAction,
+};
 use peer_spec_core::skill_mentions::LocatedSkillMention;
 use peer_spec_core::storage_maintenance::{
     StorageCategory, StorageCleanupResult, StorageUsage, StorageUsageRow,
@@ -44,7 +46,7 @@ use peer_spec_core::storage_maintenance::{
 use peer_spec_core::{
     AddProjectResult, CatalogPresentation, CatalogSnapshot, CatalogSort, CatalogVisibility,
     CreationPlan, DocumentEntry, DocumentInventory, DocumentSelection, DocumentSnapshot,
-    ProjectTrust, RenderedSelection, WorkbenchFailure,
+    ProjectTrust, RecoveryBlocker, RenderedSelection, WorkbenchFailure,
 };
 use specta::Type;
 use specta::Types;
@@ -140,6 +142,8 @@ fn types() -> Types {
         .register::<ProposalDetail>()
         .register::<ProposalRow>()
         .register::<ProposalPresentation>()
+        .register::<RecoveryBlocker>()
+        .register::<SourceRecoveryAction>()
 }
 
 /// The generated `bindings.ts`.

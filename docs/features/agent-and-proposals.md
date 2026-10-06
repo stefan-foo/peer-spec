@@ -146,7 +146,7 @@ The desktop app (`desktop/`, [Discussions in the desktop app](discussions.md#dis
 - **Refusals.** A turn the core refuses is shown with its text and never retried around: Codex not set up, an untrusted project, or the property of the containment policy that failed its probe. On Windows a real turn passes containment only with Codex's elevated sandbox (see Agent file access).
 - **Notifications.** The bell in the toolbar counts finished results and lists each with the discussion's title (**Agent finished answering**, **Solution ready to review**, **Agent finished · No changes suggested**, **Worker request ready**); choosing one opens its discussion in the Discussions pane, **Clear all** empties the list, and opening a discussion dismisses its results. A result is recorded only for a turn this window saw working, when no presentation of its discussion is open. There are no system notifications, as in the native app.
 
-Not in the desktop app yet: recovery blockers, refining a suggestion, the Start new agent context entry and the newer-protection notice, and Settings' containment section. Validate with `npm test` in `desktop/` (`runPresentation.test.ts`, `questionSession.test.ts`, `agentNotifications.test.ts`, `composerAdvice.test.ts`, `entityCache.test.ts`), `cargo test -p peer-spec-desktop` (the command list, capabilities and generated bindings) and `cargo test -p peer-spec-core --lib wire`; none of it has been checked on screen.
+Not in the desktop app yet: refining a suggestion, the Start new agent context entry and the newer-protection notice, and Settings' containment section. Validate with `npm test` in `desktop/` (`runPresentation.test.ts`, `questionSession.test.ts`, `agentNotifications.test.ts`, `composerAdvice.test.ts`, `entityCache.test.ts`), `cargo test -p peer-spec-desktop` (the command list, capabilities and generated bindings) and `cargo test -p peer-spec-core --lib wire`; none of it has been checked on screen.
 
 ## Editing coordination in the desktop app
 
@@ -159,7 +159,7 @@ The desktop app shows a specification's agent mode and request queue as the same
 - **Receipt and badges.** Above a discussion's composer: "Queued · Queue position n" (with "Paused" while the queue is), or the state of its newest request, with **Run now** and **Show activity** (not in a detached window, which has no Activity). A waiting request's position is a small badge on its row in the discussion list and on its tab on a block. In Single worker mode the composer's Agent mode is **Submit work**; when the selected mode is not effective yet the notice offers **Show activity**.
 - **Settings.** Settings → Agent edits begins with **This specification**: the shown specification's **Agent mode** (the same control and state as Activity), the pending caption, and, in an untrusted project, a warning with **Trust project**.
 
-Not in the desktop app yet: sending a live update to a running request from Activity, the request list's context menu, and the recovery blockers. Validate with `npm test` in `desktop/` (`editingModel.test.ts`, `editingStore.test.ts`) and `cargo test -p peer-spec-desktop` (the command list, capabilities and generated bindings); none of it has been checked on screen.
+Not in the desktop app yet: sending a live update to a running request from Activity and the request list's context menu. Validate with `npm test` in `desktop/` (`editingModel.test.ts`, `editingStore.test.ts`) and `cargo test -p peer-spec-desktop` (the command list, capabilities and generated bindings); none of it has been checked on screen.
 
 ## Reviewing suggestions in the desktop app
 
@@ -189,3 +189,15 @@ If a source change or a specification creation is interrupted and the core canno
 - **A Codex run could not be recovered** appears in the discussion's composer and **The editing queue could not be restored** on the specification. Neither offers an action: Peer Spec tries again at the next launch, and the queue stays paused until you resume it in Activity (**Show activity** opens it).
 
 Every action asks for confirmation and explains what it does to the files. A refused action keeps its notice and shows the core's reason. Notices update from the core's recovery and catalog changes and disappear when the core settles the operation. Run `scripts/test-native-proposals.sh` for the wording and action checks and `scripts/test-native-projects.sh` for the project surfaces after building. The interruptions themselves are covered by the core's recovery tests (`./scripts/test-core.sh -p peer-spec-core recovery`); a mounted check of an interrupted operation on screen is not automated.
+
+### Recovery blockers in the desktop app
+
+The desktop app shows the same blockers from the core's `recovery_blockers`, re-read on recovery and catalog changes and after missed notices, never polled. Each failed record is isolated to its own place, so the window opens and every other specification keeps working:
+
+- A specification's blockers sit in a bar above its document (or under its summary when no document is open), and its row in the sidebar shows a caution symbol that is also part of the row's spoken name.
+- A project's failed creation sits under the project's summary, in the **Add specification** dialog, and as a caution symbol on the project row.
+- A discussion's unrecovered run sits at the top of its composer, in every presentation.
+
+Each blocker shows the core's diagnostic (which files were installed, moved aside or not installed) and buttons for exactly the actions the core offers. On Windows, where a file is replaced by moving the original into the specification's private staging folder and then installing the new file, an interruption between the two steps is a partly applied change: **Complete** installs the new file, **Revert** moves the original back, and **Abandon (keep files)** leaves the original in the staging folder, so the file can be missing from the specification. Each action opens a confirmation with what Peer Spec found and what the action does; Revert, Abandon and Discard start on **Cancel**. The confirmation stays until the core answers; a refusal keeps the blocker with the core's reason, and a blocker disappears only when the core no longer reports it.
+
+Validate with `npm test` in `desktop/` (`recoveryModel.test.ts`) and `cargo test -p peer-spec-desktop` (the command list, capabilities and generated bindings); none of it has been checked on screen, and no interrupted operation has been resolved through the desktop app.
