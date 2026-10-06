@@ -564,6 +564,32 @@ Each is a deliberate departure, with its reason:
     core keeps them, so the choice can be reversed. Native app: Parallel, Sequential and Single
     worker, queue controls in Activity only, Skip and resume.
 
+58. **Large documents stay responsive without leaving any block out of the page** (2026-10-06, user
+    request). _Measured_ in headless Chrome with the Tauri shim and a 2 MB specification (30,621
+    spans, 134 tables, 200 code blocks, 50 diagrams;
+    `.specs/SPEC-008-tauri-desktop/evidence/reader-performance.md`). _Problem:_ turning on the block
+    start controls, which the app does for every shown document, took 134 s (10 s for a quarter of
+    that), and re-ran on every layout change: each control looked its block up with a document-wide
+    query and forced a layout. A refresh took 5 s: Mermaid ran again for every diagram, and each
+    diagram viewport forced its own layout. _Chosen_ (shared renderer, so the native app gets it
+    too): an index of source spans, rebuilt after the content changes and checked on every hit;
+    markers and start controls read every rectangle before they move anything, and are inserted in
+    one fragment; `peerSpecDiagramViewports.installAll` measures all of a document's diagrams in one
+    layout; a cache of 64 rendered diagrams (appearance and definition, document renders only, each
+    taken once per render so SVG ids stay unique) makes a refresh or a return to a document copy
+    them. Start controls 134 s → 0.8 s, refresh 5.0 s → 2.1 s (medium 2.2 s → 0.7 s), first find
+    0.4 s → 0.25 s; opening a new document is unchanged (4.2 s; Mermaid at about 0.1 s a diagram,
+    one full layout, sanitizing). `documentHeight` already coalesces (one report per layout change,
+    two while opening), so it was left alone. _Rejected:_ `content-visibility: auto` on blocks (the
+    first layout drops from 0.74 s to 0.11 s, but every rectangle the renderer, find and the start
+    controls read lays out its block again: find took 22 s; and the frame's height, which the host
+    scrolls by, becomes an estimate that changes while reading); windowing that removes blocks
+    (breaks find, selection, anchors and reading positions); rendering diagrams after the document
+    is shown (their heights change content above the reader, which the host-owned scroll cannot
+    absorb without a visible jump, and a saved position would land elsewhere); DOMPurify returning a
+    fragment (no measurable gain). _Cost:_ up to 64 detached SVGs kept per frame; a new document
+    still waits for its diagrams before it replaces the shown one.
+
 ## Implementation map
 
 | File                                          | Role                                                                                                                                                       |
