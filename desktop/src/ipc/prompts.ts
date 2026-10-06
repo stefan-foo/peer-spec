@@ -1,6 +1,7 @@
 import type {
   AgentPromptSettings,
   AgentPromptTemplates,
+  InlineChatDefaults,
   PromptRefinementSettings,
   SkillCatalog,
 } from "../generated/bindings";
@@ -29,6 +30,24 @@ export function promptRefinementSettings(): Promise<PromptRefinementSettings> {
 /** `save_prompt_refinement_settings`: replaces the instructions and the model together. */
 export function savePromptRefinementSettings(settings: PromptRefinementSettings): Promise<null> {
   return call("save_prompt_refinement_settings", { settings });
+}
+
+/** The tail of the queued {@link updatePromptRefinementModel} calls. */
+let refinementModelUpdates: Promise<unknown> = Promise.resolve();
+
+/**
+ * Changes the refiner's model and effort only: reads the saved settings and saves them with the new
+ * model and the saved instructions, because the core replaces both together. Updates run one at a
+ * time, so overlapping changes cannot save an older copy of the instructions.
+ */
+export function updatePromptRefinementModel(model: InlineChatDefaults): Promise<void> {
+  const update = refinementModelUpdates.then(async () => {
+    const saved = await promptRefinementSettings();
+    await savePromptRefinementSettings({ instructions: saved.instructions, model });
+  });
+  // The queue only orders the updates; each caller still receives its own failure.
+  refinementModelUpdates = update.catch(() => undefined);
+  return update;
 }
 
 /**
