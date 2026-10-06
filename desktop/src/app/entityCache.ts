@@ -32,7 +32,8 @@ export const entityKeys = {
   conversation: (conversationId: string) => `conversation:${conversationId}`,
   /**
    * Any discussion changed. A discussion list cannot name the discussions it does not hold yet (a
-   * new one, one that left a filter), so every `ConversationChanged` notice also marks this entry.
+   * new one, one that left a filter), so every `ConversationChanged` notice also marks this entry,
+   * and `DiscussionAttentionChanged` marks it alone.
    */
   conversations: "conversations",
   run: (runId: string) => `run:${runId}`,
@@ -72,6 +73,10 @@ export function noticeEffect(kind: ChangeKind): NoticeEffect {
   }
   if ("RecoveryChanged" in kind) {
     return { kind: "entity", key: entityKeys.recovery(kind.RecoveryChanged.specification_id), version: null };
+  }
+  if ("DiscussionAttentionChanged" in kind) {
+    // What a discussion needs is part of the lists' rows, not of a discussion snapshot.
+    return { kind: "entity", key: entityKeys.conversations, version: null };
   }
   if ("SettingsChanged" in kind) {
     return { kind: "entity", key: entityKeys.settings(kind.SettingsChanged.area), version: null };

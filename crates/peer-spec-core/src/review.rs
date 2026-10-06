@@ -60,7 +60,22 @@ impl Workbench {
             edits,
             true,
         )?;
-        let id = publish_prepared(&self.writer()?.store, prepared)?;
+        let id = {
+            let state = self.writer()?;
+            let id = publish_prepared(&state.store, prepared)?;
+            let (conversation_id, specification_id): (String, String) =
+                state.store.connection.query_row(
+                    "SELECT conversation_id,specification_id FROM proposals WHERE id=?1",
+                    [&id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+            crate::conversations::publish_attention(
+                &state,
+                &specification_id,
+                Some(&conversation_id),
+            )?;
+            id
+        };
         self.proposal_detail(&id)
     }
 
@@ -941,6 +956,8 @@ fn publish_decision(
 ) -> Result<(), WorkbenchError> {
     crate::agent::scheduling::publish_editing(state, specification_id)?;
     state.queue_wakeups().raise(specification_id);
+    // A decided or recovered proposal no longer waits for review.
+    crate::conversations::publish_attention(state, specification_id, None)?;
     Ok(())
 }
 

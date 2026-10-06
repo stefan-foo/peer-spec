@@ -41,6 +41,9 @@ struct ChangeHandlers {
         case .settingsChanged:
             // Settings are re-read when their page opens; follow-up is listed in mac-session.md.
             break
+        case .discussionAttentionChanged:
+            // The navigator does not show attention yet; adoption is listed in mac-session.md.
+            break
         case .resync:
             resync?()
         }

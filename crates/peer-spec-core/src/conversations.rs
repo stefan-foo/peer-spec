@@ -15,9 +15,10 @@ pub(crate) use drafts::{TransientDraft, TransientInlineAnchor};
 pub use preferences::{ComposerPreferences, DiscussionComposerMode};
 pub(crate) use snapshot::has_following_person_message;
 pub use snapshot::{ConversationSnapshot, MESSAGE_PAGE_SIZE, MessagePage};
+pub(crate) use summaries::publish_attention;
 pub use summaries::{
-    DISCUSSION_PAGE_SIZE, DiscussionCursor, DiscussionFilter, DiscussionPage, DiscussionSort,
-    DiscussionSummary,
+    DISCUSSION_PAGE_SIZE, DISCUSSION_PREVIEW_CHARACTERS, DiscussionAttention, DiscussionCursor,
+    DiscussionFilter, DiscussionPage, DiscussionPreview, DiscussionSort, DiscussionSummary,
 };
 
 pub(crate) const SCHEMA: &str = "

@@ -564,6 +564,23 @@ Each is a deliberate departure, with its reason:
     core keeps them, so the choice can be reversed. Native app: Parallel, Sequential and Single
     worker, queue controls in Activity only, Skip and resume.
 
+58. **Discussion rows explain themselves, and Needs attention filters them** (2026-10-06,
+    `discussions-direction.md` items 3 and 4, under SPEC-008). A posted row has two lines at one
+    fixed height: the title with a compact last-activity time trailing (tabular digits; the full
+    date and time in the tooltip and spoken label; one shared minute clock, no per-row timers),
+    then "Resolved" or an inline passage's problem when there is one, followed by the newest
+    message as a single truncated line ("Codex: " only before an agent's message, since who spoke
+    last decides the next step). A trailing caption badge, a 12px icon in a semantic color, names
+    what the discussion needs: Question and Review (accent), Paused (warning), Failed (error). The
+    unread dot and queue badge stay where they were. Rows always keep the second line ("No
+    messages" when the core has no preview), so a badge or preview never shifts the list. The
+    Show menu gains **Needs attention** right after All. Open, attached and unread are no longer
+    words on the row (icon, tone and dot carry them) but stay in the row's spoken text. The empty
+    list names its filter's state and offers New discussion with an inline-discussion hint. The
+    core derives preview, time and attention per discussion (`DiscussionSummary`), so a later
+    shared-discussion peer computes the same. Native app: a status line ("Open · Unread ·
+    Attached") and no attention or time on rows.
+
 ## Implementation map
 
 | File                                          | Role                                                                                                                                                       |

@@ -13,6 +13,10 @@
 //!   the acknowledged one (`is_unread`); Unattached is an inline discussion whose original
 //!   passage has no verified current location, including an unavailable source. Global
 //!   discussions are never unattached.
+//! - **Row details.** Each row carries the newest message's first commit time, a bounded one-line
+//!   preview with its author, and the [`DiscussionAttention`] derived from runs, questions,
+//!   proposals and the editing queue; NeedsAttention filters on it in SQL. A change of attention
+//!   that is not a discussion change is announced by [`publish_attention`].
 //! - **Cursors.** A [`DiscussionCursor`] is opaque and encodes the sort key and identity of the
 //!   last item, not a position. Pages stay correct while discussions change: an item whose key
 //!   moved past the cursor (a new message moved it to the front) is not repeated and none behind
@@ -29,11 +33,20 @@ use crate::discussions::DiscussionAttachment;
 /// Discussions per page; interfaces never hard-code it.
 pub const DISCUSSION_PAGE_SIZE: usize = 50;
 
+/// Characters of the newest message a [`DiscussionPreview`] keeps at most, before its ellipsis.
+pub const DISCUSSION_PREVIEW_CHARACTERS: usize = 120;
+
+/// Characters of a message body read for a preview. Whitespace collapses, so more than the
+/// preview is read; a body whose first characters are mostly whitespace yields a shorter preview.
+const PREVIEW_SCAN_CHARACTERS: usize = 2048;
+
 /// Which discussions of a scope a page contains.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DiscussionFilter {
     All,
+    /// Discussions with an [`DiscussionAttention`]: something the person must act on.
+    NeedsAttention,
     /// Not resolved.
     Open,
     /// Messages beyond the acknowledged read version.
@@ -41,6 +54,100 @@ pub enum DiscussionFilter {
     /// Inline discussions without a verified current location for their passage.
     Unattached,
     Resolved,
+}
+
+/// What a discussion needs from the person, derived from durable state on every read. Only one
+/// is reported: the first that applies in declaration order. The rules belong to their modules
+/// (questions, review, run summaries, the editing queue); this module only orders them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum DiscussionAttention {
+    /// A question of a turn in progress waits for the person's answer (a live, unanswered
+    /// clarification request of any of the discussion's runs).
+    Question,
+    /// A suggestion waits for review: pending or conflicted, and not revised by a later version.
+    Review,
+    /// The discussion's newest own run failed, or its owner stopped before a confirmed outcome
+    /// (`AgentRunStatus::ended_without_result`). A run the person stopped is not reported.
+    RunFailed,
+    /// The specification's ordered queue is paused and one of this discussion's requests holds
+    /// it (failed, rejected, needs clarification, recovery or resubmission). A pause the person
+    /// chose while none of its requests holds the queue is not reported.
+    QueuePaused,
+}
+
+impl DiscussionAttention {
+    fn from_stored(text: &str) -> Option<Self> {
+        Some(match text {
+            "Question" => Self::Question,
+            "Review" => Self::Review,
+            "RunFailed" => Self::RunFailed,
+            "QueuePaused" => Self::QueuePaused,
+            _ => return None,
+        })
+    }
+}
+
+impl rusqlite::types::FromSql for DiscussionAttention {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        Self::from_stored(value.as_str()?).ok_or_else(|| {
+            rusqlite::types::FromSqlError::Other("Invalid discussion attention".into())
+        })
+    }
+}
+
+/// The SQL expression, for a `conversations` row aliased `c`, of its [`DiscussionAttention`]
+/// name, or NULL. Each condition is the owning module's rule; the CASE order is the priority.
+static ATTENTION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    use crate::agent::{
+        ACTIVE_RUN, AWAITING_ANSWER, ENDED_WITHOUT_RESULT, latest_personal_run_status,
+        scheduling::HOLDS_PAUSED_QUEUE,
+    };
+    use crate::review::presentation::CURRENT_OUTSTANDING_PROPOSAL;
+    format!(
+        "CASE
+           WHEN EXISTS(SELECT 1 FROM agent_question_drafts d JOIN agent_runs r ON r.id=d.run_id
+                       WHERE r.conversation_id=c.id AND {ACTIVE_RUN} AND {AWAITING_ANSWER})
+             THEN 'Question'
+           WHEN EXISTS(SELECT 1 FROM proposals p
+                       WHERE p.conversation_id=c.id AND {CURRENT_OUTSTANDING_PROPOSAL})
+             THEN 'Review'
+           WHEN {} IN {ENDED_WITHOUT_RESULT} THEN 'RunFailed'
+           WHEN EXISTS(SELECT 1 FROM editing_jobs j
+                       JOIN editing_specs e ON e.specification_id=j.specification_id
+                       WHERE j.conversation_id=c.id AND {HOLDS_PAUSED_QUEUE})
+             THEN 'QueuePaused'
+         END",
+        latest_personal_run_status()
+    )
+});
+
+/// The newest message of a discussion as one bounded line: whitespace collapsed, Markdown left
+/// as written, at most [`DISCUSSION_PREVIEW_CHARACTERS`] characters and then `…`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DiscussionPreview {
+    /// Who wrote the message's current version.
+    pub author: Actor,
+    pub text: String,
+}
+
+/// `body` as one line of at most `limit` characters: whitespace runs become one space and a cut
+/// line ends with `…`. The cut is on a character boundary and never ends the kept text with a
+/// zero-width joiner or variation selector.
+fn preview_text(body: &str, limit: usize) -> String {
+    let collapsed = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= limit {
+        return collapsed;
+    }
+    let mut kept: String = collapsed.chars().take(limit).collect();
+    // A trailing joiner or variation selector would render as a broken cluster.
+    while kept.ends_with(['\u{200d}', '\u{fe0f}', '\u{fe0e}']) {
+        kept.pop();
+    }
+    format!("{}…", kept.trim_end())
 }
 
 /// How discussions are ordered; every order is total and stable across pages.
@@ -89,6 +196,14 @@ pub struct DiscussionSummary {
     pub latest_message_ordinal: Option<i64>,
     /// Messages exist beyond the version the person last read.
     pub is_unread: bool,
+    /// When the newest message was first committed (its first version's `recorded_at`, UTC
+    /// `YYYY-MM-DDTHH:MM:SS.sssZ`); corrections do not move it, as they do not move the order.
+    /// Absent without a message: the store keeps no creation time for a discussion.
+    pub last_activity_at: Option<String>,
+    /// The newest message's current version as one line; absent without a message.
+    pub preview: Option<DiscussionPreview>,
+    /// What the discussion needs from the person now, if anything.
+    pub attention: Option<DiscussionAttention>,
 }
 
 /// One page of discussions in the requested order.
@@ -175,10 +290,12 @@ impl DiscussionSort {
 }
 
 impl DiscussionFilter {
-    /// The SQL part of the filter. Unattached is decided afterwards from current source.
+    /// The SQL part of the filter over the listed columns. Unattached is decided afterwards from
+    /// current source.
     fn predicate(self) -> &'static str {
         match self {
             Self::All | Self::Unattached => "1=1",
+            Self::NeedsAttention => "attention IS NOT NULL",
             Self::Open => "resolved=0",
             Self::Unread => "message_version>read_message_version",
             Self::Resolved => "resolved=1",
@@ -259,19 +376,26 @@ fn batch(
     let (order, keyset) = sort.clauses();
     let mut query = connection.prepare(&format!(
         "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,
-                scope,read_message_version,latest
+                scope,read_message_version,latest,activity_at,preview_body,preview_author,attention
          FROM (
-             SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,
-                    scope,read_message_version,
-                    (SELECT MAX(ordinal) FROM messages WHERE conversation_id=conversations.id) AS latest,
-                    COALESCE((SELECT MAX(ordinal) FROM messages
-                              WHERE conversation_id=conversations.id),-1) AS activity
-             FROM conversations
-             WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions
-                              WHERE conversation_id=conversations.id)
-               AND specification_id=?1 AND scope=?2 AND {}
-         ) WHERE {keyset} ORDER BY {order} LIMIT ?3",
-        filter.predicate()
+             SELECT c.id,c.specification_id,c.title,c.ordinal,c.message_version,
+                    c.resolution_version,c.resolved,c.scope,c.read_message_version,
+                    m.ordinal AS latest,COALESCE(m.ordinal,-1) AS activity,
+                    origin.recorded_at AS activity_at,
+                    substr(head.body,1,{PREVIEW_SCAN_CHARACTERS}) AS preview_body,
+                    head.actor AS preview_author,
+                    {attention} AS attention
+             FROM conversations c
+             LEFT JOIN messages m
+               ON m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=c.id)
+             LEFT JOIN message_versions head
+               ON head.message_id=m.id AND head.version=m.version
+             LEFT JOIN message_versions origin ON origin.message_id=m.id AND origin.version=1
+             WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)
+               AND c.specification_id=?1 AND c.scope=?2
+         ) WHERE {} AND {keyset} ORDER BY {order} LIMIT ?3",
+        filter.predicate(),
+        attention = *ATTENTION,
     ))?;
     let rows = query.query_map(
         params![
@@ -281,13 +405,68 @@ fn batch(
             after.map(|key| key.activity),
             after.map(|key| key.ordinal)
         ],
-        conversation_row,
+        |row| {
+            let preview = match (
+                row.get::<_, Option<String>>(11)?,
+                row.get::<_, Option<Actor>>(12)?,
+            ) {
+                (Some(body), Some(author)) => Some(DiscussionPreview {
+                    author,
+                    text: preview_text(&body, DISCUSSION_PREVIEW_CHARACTERS),
+                }),
+                _ => None,
+            };
+            Ok(summary(
+                conversation_row(row)?,
+                row.get(10)?,
+                preview,
+                row.get(13)?,
+            ))
+        },
     )?;
-    rows.map(|row| Ok(summary(row?))).collect()
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
-fn summary(conversation: Conversation) -> DiscussionSummary {
+/// Announces a change of the derived attention of `conversation_id`, or with `None` of every
+/// discussion of `specification_id` that has a run (no attention arises without one). Call after
+/// a commit that can change a run, question, proposal or queued request, inside the committing
+/// writer section; it reads committed rows and publishes only what differs from the last notice.
+pub(crate) fn publish_attention(
+    state: &crate::WriterSection<'_>,
+    specification_id: &str,
+    conversation_id: Option<&str>,
+) -> Result<(), WorkbenchError> {
+    let mut query = state.store.connection.prepare(&format!(
+        "SELECT c.id,{attention} FROM conversations c
+         WHERE c.specification_id=?1 AND (?2 IS NULL OR c.id=?2)
+           AND EXISTS(SELECT 1 FROM agent_runs WHERE conversation_id=c.id)
+           AND NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)",
+        attention = *ATTENTION,
+    ))?;
+    let observed = query
+        .query_map(params![specification_id, conversation_id], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(query);
+    state.publish_attention(specification_id, observed)?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "summaries_tests.rs"]
+mod tests;
+
+fn summary(
+    conversation: Conversation,
+    last_activity_at: Option<String>,
+    preview: Option<DiscussionPreview>,
+    attention: Option<DiscussionAttention>,
+) -> DiscussionSummary {
     DiscussionSummary {
+        last_activity_at,
+        preview,
+        attention,
         is_unread: conversation.message_version > conversation.read_message_version,
         id: conversation.id,
         specification_id: conversation.specification_id,

@@ -1,7 +1,9 @@
 import type {
   Actor,
   DiscussionAnchor,
+  DiscussionAttention,
   DiscussionFilter,
+  DiscussionPreview,
   DiscussionScope,
   DiscussionSummary,
   SourceSpan,
@@ -10,14 +12,19 @@ import type {
 import type { IconName } from "../../components";
 
 /**
- * Presentation of discussions (SPEC-008 T3.1). Ordering, filtering, unread state, paging and the
- * location of an inline discussion in the current source are the core's; this file only words
- * what the core reported and maps a verified location to the renderer's source spans.
+ * Presentation of discussions (SPEC-008 T3.1). Ordering, filtering, unread state, paging, the
+ * preview, the attention state and the location of an inline discussion in the current source are
+ * the core's; this file only words what the core reported, formats times and maps a verified
+ * location to the renderer's source spans.
  */
 
-/** The status filters of the list, in the native menu's order; Open is the default. */
+/**
+ * The status filters of the list, in the native menu's order with Needs attention after All; Open
+ * is the default.
+ */
 export const statusFilters: ReadonlyArray<{ value: DiscussionFilter; label: string }> = [
   { value: "All", label: "All" },
+  { value: "NeedsAttention", label: "Needs attention" },
   { value: "Open", label: "Open" },
   { value: "Unread", label: "Unread" },
   { value: "Unattached", label: "Unattached" },
@@ -113,6 +120,130 @@ export function rowStatus(summary: DiscussionSummary, attachment: Attachment | u
     );
   }
   return parts.join(" · ");
+}
+
+/**
+ * The visible second line of a posted row: what is not the usual state (resolved, a passage the
+ * core cannot locate), then the newest message. Open, attached and unread are left to the icon and
+ * the unread dot; the full status stays available to assistive technology through `rowStatus`.
+ * The line is always present, so every posted row has the same height.
+ */
+export function rowSecondLine(summary: DiscussionSummary, attachment: Attachment | undefined): string {
+  const parts: string[] = [];
+  if (summary.resolved) parts.push("Resolved");
+  if (summary.scope === "Inline" && attachment !== undefined && attachment.kind !== "attached") {
+    parts.push(attachment.kind === "unattached" ? "Unattached" : "Source unavailable");
+  }
+  parts.push(previewLine(summary.preview) ?? "No messages");
+  return parts.join(" · ");
+}
+
+/**
+ * The core's one-line preview of the newest message. An agent's message names the agent first
+ * ("Codex: …"), because whether the agent or the person spoke last is what decides the next step;
+ * the person's own message is shown as written.
+ */
+export function previewLine(preview: DiscussionPreview | null): string | null {
+  if (preview === null) return null;
+  return preview.author === "LocalHuman" ? preview.text : `${authorName(preview.author)}: ${preview.text}`;
+}
+
+/** How a row shows what its discussion needs from the person. */
+export interface AttentionBadge {
+  icon: IconName;
+  /** The short visible text. */
+  label: string;
+  /** The tooltip and the spoken description. */
+  description: string;
+  tone: "accent" | "warning" | "error";
+}
+
+/** The badge of the core's attention state of a discussion. */
+export function attentionBadge(attention: DiscussionAttention): AttentionBadge {
+  switch (attention) {
+    case "Question":
+      return {
+        icon: "question",
+        label: "Question",
+        description: "The agent is waiting for your answer",
+        tone: "accent",
+      };
+    case "Review":
+      return {
+        icon: "review",
+        label: "Review",
+        description: "A suggestion is waiting for review",
+        tone: "accent",
+      };
+    case "RunFailed":
+      return { icon: "error", label: "Failed", description: "The agent’s last run failed", tone: "error" };
+    case "QueuePaused":
+      return {
+        icon: "warning",
+        label: "Paused",
+        description: "The queue is paused on a request of this discussion",
+        tone: "warning",
+      };
+  }
+}
+
+const minute = 60_000;
+
+/** Calendar days from the local day of `earlier` to the local day of `later`. */
+function calendarDaysBetween(earlier: Date, later: Date): number {
+  const start = new Date(earlier.getFullYear(), earlier.getMonth(), earlier.getDate());
+  const end = new Date(later.getFullYear(), later.getMonth(), later.getDate());
+  // Rounded, so a daylight saving change inside the span does not shift the count.
+  return Math.round((end.getTime() - start.getTime()) / (24 * 60 * minute));
+}
+
+/**
+ * The compact time of a row's last activity relative to `now`: "now", "5m", "2h" (earlier today),
+ * "Yesterday", then the local day and month ("3 Oct", with the year when it is not this year), and
+ * the full local date and time for the tooltip and the spoken label. A time after `now` (clocks
+ * of another device) reads "now". `null` when the core reported no time or one that cannot be read.
+ */
+export function activityTime(
+  recordedAt: string | null,
+  now: Date,
+  locale?: string,
+): { text: string; full: string } | null {
+  if (recordedAt === null) return null;
+  const instant = new Date(recordedAt);
+  if (Number.isNaN(instant.getTime())) return null;
+  const full = instant.toLocaleString(locale, { dateStyle: "full", timeStyle: "short" });
+  const elapsed = now.getTime() - instant.getTime();
+  const days = calendarDaysBetween(instant, now);
+  let text: string;
+  if (elapsed < minute) text = "now";
+  else if (elapsed < 60 * minute) text = `${String(Math.floor(elapsed / minute))}m`;
+  else if (days === 0) text = `${String(Math.floor(elapsed / (60 * minute)))}h`;
+  else if (days === 1) text = "Yesterday";
+  else
+    text = instant.toLocaleDateString(locale, {
+      day: "numeric",
+      month: "short",
+      ...(instant.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+    });
+  return { text, full };
+}
+
+/** What an empty list says, for the filter that left it empty. */
+export function emptyListText(filter: DiscussionFilter): string {
+  switch (filter) {
+    case "All":
+      return "No discussions yet";
+    case "NeedsAttention":
+      return "Nothing needs your attention";
+    case "Open":
+      return "No open discussions";
+    case "Unread":
+      return "No unread discussions";
+    case "Unattached":
+      return "No unattached discussions";
+    case "Resolved":
+      return "No resolved discussions";
+  }
 }
 
 /** The name of a message's author: the person, or the provider ("Codex"). */
