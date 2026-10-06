@@ -9,7 +9,9 @@ describe("AppearanceSettings", () => {
   it("is a radio group with one tab stop on the selected card that the arrow keys move", () => {
     const setPreference = vi.fn();
     const view = mount(
-      h(AppearanceSettings, { appearance: { preference: "light", setPreference, failure: null } }),
+      h(AppearanceSettings, {
+        appearance: { preference: "light", setPreference, reload: vi.fn(), failure: null },
+      }),
     );
     const radios = [...view.container.querySelectorAll<HTMLElement>("[role=radio]")];
     expect(radios.map((radio) => radio.getAttribute("tabindex"))).toEqual(["-1", "0", "-1"]);

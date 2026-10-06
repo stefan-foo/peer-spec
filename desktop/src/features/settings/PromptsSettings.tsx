@@ -1,5 +1,6 @@
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { useSettingsChanged } from "../../app/useSettingsChanged";
 import { Button, InfoButton, InlineNotice, SegmentedControl } from "../../components";
 import type { AgentPromptSettings, PromptRefinementSettings } from "../../generated/bindings";
 import { locateSkillMentions } from "../../ipc/composer";
@@ -111,6 +112,9 @@ export function PromptsSettings(): ReactElement {
     setLoadFailure(null);
     setReloads((count) => count + 1);
   }, []);
+  // Another window saved the templates or the refiner: only the stored values change; a draft stays.
+  useSettingsChanged("Prompts", reload);
+  useSettingsChanged("PromptRefinement", reload);
 
   // The refiner's text input reads the latest text within the event that changed it.
   const latestInstructions = useRef<Projection>(emptyProjection);

@@ -26,9 +26,16 @@ import {
   useWindowWidth,
 } from "./discussionsRoom";
 import { QuitFlowDialogs } from "./QuitFlowDialogs";
+import { useSettingsChanged } from "./useSettingsChanged";
 import { WorkbenchDataProvider } from "./workbenchData";
 
 const chrome = windowChromeFor(currentPlatform);
+
+/** Reads the appearance again when another window saved it. It shows nothing. */
+function AppearanceSync({ appearance }: { appearance: AppearanceModel }): null {
+  useSettingsChanged("Presentation", appearance.reload);
+  return null;
+}
 
 /**
  * The main window (T2.7): a full-height projects sidebar and the content column under one unified
@@ -64,6 +71,7 @@ export function App({ appearance }: { appearance: AppearanceModel }) {
 
   return (
     <WorkbenchDataProvider>
+      <AppearanceSync appearance={appearance} />
       <DiscussionsProvider specificationId={discussionsSpecificationId} openDocument={openDocument}>
         <ReaderControlsProvider document={readerDocument}>
           <AgentNotificationsProvider>

@@ -43,6 +43,49 @@ pub struct AgentConfiguration {
     pub debug_diagnostics: bool,
 }
 
+impl AgentConfiguration {
+    /// The model-independent switches of this selection.
+    pub fn switches(&self) -> AgentSwitches {
+        AgentSwitches {
+            mcp_servers_enabled: self.mcp_servers_enabled,
+            plugins_enabled: self.plugins_enabled,
+            skills_enabled: self.skills_enabled,
+            debug_diagnostics: self.debug_diagnostics,
+        }
+    }
+}
+
+/// The provider switches of `settings.toml` that do not depend on a model: the integrations
+/// provider sessions may use and the diagnostics output. They are saved on their own
+/// ([`crate::Workbench::save_agent_switches`]), so they work before a default model is chosen.
+/// Every provider spawn applies them (turns, refinement, discovery, skill listing); an
+/// [`AgentConfiguration`] carries the same four values for the turns that use it.
+///
+/// [`Default`] is the state of a store that never saved them: integrations on, diagnostics off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct AgentSwitches {
+    /// Allows configured direct MCP servers in provider sessions.
+    pub mcp_servers_enabled: bool,
+    /// Allows installed Codex plugins and their bundled capabilities in provider sessions.
+    pub plugins_enabled: bool,
+    /// Allows the Codex skills catalog and skill invocation in provider sessions.
+    pub skills_enabled: bool,
+    /// Opt-in troubleshooting output for newly started provider processes.
+    pub debug_diagnostics: bool,
+}
+
+impl Default for AgentSwitches {
+    fn default() -> Self {
+        Self {
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        }
+    }
+}
+
 /// Existing saved provider selections predate capability switches and must retain their behavior.
 fn enabled_by_default() -> bool {
     true

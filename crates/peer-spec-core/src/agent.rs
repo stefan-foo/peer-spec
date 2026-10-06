@@ -32,15 +32,16 @@ mod submission;
 mod text_edits;
 mod types;
 use crate::execution::recover_lock;
-use crate::{Cancellation, Workbench, WorkbenchError, WriterSection};
+use crate::{Cancellation, ChangeKind, SettingsArea, Workbench, WorkbenchError, WriterSection};
 pub use choice::{AgentChoice, AgentIntegrations};
 pub use composer::{ComposerSelection, ComposerState, EditingAction, SendUnavailableReason};
 pub(crate) use continuity::discussion_notice as containment_notice;
 pub(crate) use ownership::RunLease;
 pub(crate) use persistence::{load as load_run, recover};
 pub use policy::{
-    ContainmentPolicyNotice, ContainmentProperty, Enforcement, Integration, IntegrationRecord,
-    IntegrationState, OperatingSystem, PropertyRecord, ResidualRisk, RunContainment, ToolClass,
+    ContainmentPolicyNotice, ContainmentProperty, ContainmentStatus, Enforcement, Integration,
+    IntegrationRecord, IntegrationState, OperatingSystem, PropertyRecord, ProviderState,
+    ResidualRisk, RunContainment, SandboxState, ToolClass,
 };
 pub(crate) use providers::codex::provider_cache::ProviderCache;
 pub(crate) use providers::legacy_model;
@@ -265,6 +266,26 @@ impl Workbench {
         persistence::configuration(&self.writer()?.store)
     }
 
+    /// Reads the saved provider switches (MCP servers, plugins, skills, debug diagnostics), which
+    /// exist whether or not a default model was saved. A store that never saved them reports
+    /// [`AgentSwitches::default`].
+    pub fn agent_switches(&self) -> Result<AgentSwitches, WorkbenchError> {
+        Ok(persistence::settings(&self.writer()?.store)?.switches)
+    }
+
+    /// Saves the provider switches without a model: they need no default model and no discovery.
+    /// The saved model selection, when there is one, keeps its model and executable. New agent
+    /// contexts and provider spawns use the switches; running contexts keep theirs. Publishes
+    /// [`ChangeKind::SettingsChanged`].
+    pub fn save_agent_switches(&self, switches: AgentSwitches) -> Result<(), WorkbenchError> {
+        let state = self.writer()?;
+        persistence::save_switches(&state.store, switches)?;
+        state.publish(ChangeKind::SettingsChanged {
+            area: SettingsArea::Agent,
+        })?;
+        Ok(())
+    }
+
     /// Explicit setup discovers supported models without starting a model turn.
     pub fn discover_agent(&self) -> Result<AgentSetup, WorkbenchError> {
         self.discover_agent_with_cancellation(&Cancellation::new())
@@ -282,8 +303,8 @@ impl Workbench {
     ) -> Result<AgentSetup, WorkbenchError> {
         cancellation.check()?;
         let _temporary_files = self.temporary_files_lease()?;
-        let mut configuration =
-            persistence::configuration_at(self.core.directory(), || self.core.reads())?;
+        let settings = persistence::settings_at(self.core.directory(), || self.core.reads())?;
+        let mut configuration = settings.configuration;
         let directory = self.core.directory().join("agent-setup");
         std::fs::create_dir_all(&directory)?;
         let directory = crate::platform::canonicalize(&directory)?;
@@ -299,9 +320,8 @@ impl Workbench {
             &executable,
             &directory,
             &directory,
-            configuration.as_ref(),
+            &settings.switches,
             &cancellation.into(),
-            configuration.as_ref().is_some_and(|c| c.debug_diagnostics),
         );
         if cancellation.is_cancelled() {
             return Err(Cancellation::cancelled());
@@ -343,12 +363,11 @@ impl Workbench {
                     Path::new(&configuration.executable_path),
                     &directory,
                     &directory,
-                    Some(&configuration),
+                    &configuration.switches(),
                     &(&Cancellation::new()).into(),
-                    configuration.debug_diagnostics,
                 )?;
                 choice::validate_selection(&configuration, &discovery.models)?;
-                persistence::save_configuration(&self.writer()?.store, &configuration)?;
+                self.save_selection(&configuration)?;
                 self.core.provider_cache().record_discovery(
                     &configuration,
                     &directory,
@@ -358,9 +377,19 @@ impl Workbench {
             #[cfg(test)]
             ProviderKind::Fake => {
                 choice::validate_selection(&configuration, &providers::fake::models())?;
-                persistence::save_configuration(&self.writer()?.store, &configuration)?;
+                self.save_selection(&configuration)?;
             }
         }
+        Ok(())
+    }
+
+    /// Writes the validated selection and announces it.
+    fn save_selection(&self, configuration: &AgentConfiguration) -> Result<(), WorkbenchError> {
+        let state = self.writer()?;
+        persistence::save_configuration(&state.store, configuration)?;
+        state.publish(ChangeKind::SettingsChanged {
+            area: SettingsArea::Agent,
+        })?;
         Ok(())
     }
     /// Admits an explicit action from a posted human comment and the displayed conversation revision.
@@ -803,6 +832,59 @@ impl Workbench {
     ) -> Result<Option<RunContainment>, WorkbenchError> {
         let reads = self.core.reads()?;
         persistence::containment(&reads, run_id)
+    }
+    /// The protection new agent contexts get on this computer, for Settings (REQ-053.8): the
+    /// current policy version and this OS's expected enforcement matrix, shaped as a run's
+    /// [`RunContainment`], plus what Codex reports about its sandbox and integrations
+    /// (`config/read` through a metadata-only spawn with the saved switches). No agent turn and no
+    /// enforcement probe runs, so the matrix is what a turn will check, not a result. An
+    /// unavailable Codex is [`ProviderState::Unavailable`], not an error; a policy that cannot be
+    /// resolved (a malformed `containment.json`) is the error that would refuse a turn.
+    pub fn containment_status(
+        &self,
+        cancellation: &Cancellation,
+    ) -> Result<ContainmentStatus, WorkbenchError> {
+        cancellation.check()?;
+        let _temporary_files = self.temporary_files_lease()?;
+        let policy = policy::ContainmentPolicy::current(self.core.directory())?;
+        let mut expected = RunContainment::new(
+            ProviderKind::Codex,
+            &policy,
+            providers::codex::policy::matrix(&policy, crate::platform::HOST_OS),
+            Vec::new(),
+        );
+        let settings = persistence::settings_at(self.core.directory(), || self.core.reads())?;
+        let directory = self.core.directory().join("agent-setup");
+        std::fs::create_dir_all(&directory)?;
+        let directory = crate::platform::canonicalize(&directory)?;
+        let read = providers::codex::executable::configured_executable(
+            settings
+                .configuration
+                .as_ref()
+                .map(|c| Path::new(&c.executable_path)),
+        )
+        .and_then(|executable| {
+            providers::codex::policy::read_provider_state(
+                &executable,
+                &directory,
+                &directory,
+                &settings.switches,
+                &cancellation.into(),
+            )
+        });
+        if cancellation.is_cancelled() {
+            return Err(Cancellation::cancelled());
+        }
+        let provider = match read {
+            Ok((sandbox, integrations)) => {
+                expected.integrations = integrations;
+                ProviderState::Read { sandbox }
+            }
+            Err(error) => ProviderState::Unavailable {
+                reason: error.to_string(),
+            },
+        };
+        Ok(ContainmentStatus { expected, provider })
     }
     pub fn agent_run(&self, run_id: &str) -> Result<AgentRun, WorkbenchError> {
         persistence::load(&self.writer()?.store.connection, run_id)?

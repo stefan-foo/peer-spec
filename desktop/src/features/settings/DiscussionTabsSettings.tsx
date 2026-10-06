@@ -1,5 +1,6 @@
-import { type ReactElement, useEffect, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useState } from "react";
 
+import { useSettingsChanged } from "../../app/useSettingsChanged";
 import { InlineNotice, SegmentedControl } from "../../components";
 import { presentationPreferences, updatePresentationPreferences } from "../../ipc/catalog";
 import { describeFailure, hasHost } from "../../ipc/host";
@@ -32,6 +33,14 @@ function parseLayout(saved: string | undefined): TabLayout | undefined {
  */
 export function DiscussionTabsSettings(): ReactElement {
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
+  const [reads, setReads] = useState(0);
+  // Another window saved the presentation preferences.
+  useSettingsChanged(
+    "Presentation",
+    useCallback(() => {
+      setReads((count) => count + 1);
+    }, []),
+  );
   const choice = useSavedChoice<TabLayout>(async (layout) => {
     await updatePresentationPreferences((saved) => ({ ...saved, inline_discussion_tab_layout: layout }));
   });
@@ -58,7 +67,7 @@ export function DiscussionTabsSettings(): ReactElement {
     return () => {
       current = false;
     };
-  }, [load]);
+  }, [load, reads]);
 
   return (
     <>

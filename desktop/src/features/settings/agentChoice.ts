@@ -1,5 +1,11 @@
 import type { PopUpOption } from "../../components";
-import type { AgentConfiguration, AgentModel, AgentSetup, ModelRef } from "../../generated/bindings";
+import type {
+  AgentConfiguration,
+  AgentModel,
+  AgentSetup,
+  AgentSwitches,
+  ModelRef,
+} from "../../generated/bindings";
 
 /** A model and its reasoning effort: one choice, always saved together (the proposal's save rules). */
 export interface ModelPair {
@@ -111,47 +117,22 @@ export function discussionChoice(
   return { model: configuration.model, reasoning_effort: configuration.reasoning_effort };
 }
 
-/** The switches of the saved provider selection. */
-export type IntegrationField =
-  "mcp_servers_enabled" | "plugins_enabled" | "skills_enabled" | "debug_diagnostics";
+/** The provider switches: the integrations a session may use and the diagnostics output. */
+export type SwitchField = keyof AgentSwitches;
 
-/**
- * The state of a switch. The core serialises every switch; an absent one is read as the core's own
- * default when it deserialises (integrations on, diagnostics off).
- */
-export function integrationValue(configuration: AgentConfiguration, field: IntegrationField): boolean {
-  return configuration[field] ?? field !== "debug_diagnostics";
-}
-
-/** `configuration` with every switch explicit. */
-function explicit(configuration: AgentConfiguration): AgentConfiguration {
-  return {
-    executable_path: configuration.executable_path,
-    model: configuration.model,
-    reasoning_effort: configuration.reasoning_effort,
-    mcp_servers_enabled: integrationValue(configuration, "mcp_servers_enabled"),
-    plugins_enabled: integrationValue(configuration, "plugins_enabled"),
-    skills_enabled: integrationValue(configuration, "skills_enabled"),
-    debug_diagnostics: integrationValue(configuration, "debug_diagnostics"),
-  };
-}
-
-/** `configuration` with one switch set and every switch explicit. */
-export function withIntegration(
-  configuration: AgentConfiguration,
-  field: IntegrationField,
-  value: boolean,
-): AgentConfiguration {
-  return { ...explicit(configuration), [field]: value };
+/** `switches` with one switch set. */
+export function withSwitch(switches: AgentSwitches, field: SwitchField, value: boolean): AgentSwitches {
+  return { ...switches, [field]: value };
 }
 
 /**
  * The provider selection that saves `pair` as the default model. An existing selection keeps its
- * executable path and switches; the first one starts from the resolved executable of the last
- * discovery and the core's defaults, as the native app does.
+ * executable path; the first one starts from the resolved executable of the last discovery. Both
+ * carry the saved `switches`, which exist without a model, so choosing a model never resets them.
  */
 export function selectionWithDefault(
   saved: AgentConfiguration | null,
+  switches: AgentSwitches,
   setup: AgentSetup,
   pair: ModelPair,
 ): AgentConfiguration {
@@ -160,7 +141,7 @@ export function selectionWithDefault(
     model: pair.model,
     reasoning_effort: pair.reasoning_effort,
   };
-  return { ...explicit(base), model: pair.model, reasoning_effort: pair.reasoning_effort };
+  return { ...base, ...switches, model: pair.model, reasoning_effort: pair.reasoning_effort };
 }
 
 /** "Updated 14:02": when the models were last loaded, in the person's locale. */

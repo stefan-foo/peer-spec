@@ -1,29 +1,26 @@
 import { type ReactElement, useEffect } from "react";
 
 import { Switch } from "../../components";
-import { updateAgentConfiguration } from "../../ipc/agentSettings";
+import { updateAgentSwitches } from "../../ipc/agentSettings";
 import { useAgentModels } from "../composer/AgentModels";
-import { type IntegrationField, integrationValue, withIntegration } from "./agentChoice";
+import { type SwitchField, withSwitch } from "./agentChoice";
 import { useSavedChoice } from "./savedChoice";
 import { SettingsRow, type SettingsRowProps } from "./SettingsRow";
-
-/** Why a switch cannot change yet: the core keeps the switches in the provider selection, which needs a model. */
-export const chooseDefaultModelFirst = "Choose a default model on the Agent page first";
 
 /** Props of {@link IntegrationSwitchRow}. */
 export interface IntegrationSwitchRowProps {
   label: string;
-  field: IntegrationField;
+  field: SwitchField;
   info: NonNullable<SettingsRowProps["info"]>;
   /** The integration runs outside the command sandbox, so it carries the tag while it is on (D19). */
   runsOutsideSandbox?: boolean;
 }
 
 /**
- * One switch of the saved provider selection (an integration or the diagnostics switch). It saves
- * at once as a read-modify-write of the selection, so another switch changed meanwhile is not
- * overwritten, and the core validates it against a fresh discovery. It stays disabled, with the
- * reason shown, until a default model is saved (the fallback of G2).
+ * One provider switch (an integration or the diagnostics switch). It saves at once as a
+ * read-modify-write of the saved switches, so another switch changed meanwhile is not overwritten.
+ * The switches exist without a default model, so the row works before one is chosen, and nothing
+ * is discovered or started by a change.
  */
 export function IntegrationSwitchRow({
   label,
@@ -31,15 +28,10 @@ export function IntegrationSwitchRow({
   info,
   runsOutsideSandbox = false,
 }: IntegrationSwitchRowProps): ReactElement {
-  const models = useAgentModels();
-  const { configuration, configurationSaved, noteFailure } = models;
+  const { switches, switchesSaved, noteFailure } = useAgentModels();
   const choice = useSavedChoice<boolean>(async (enabled) => {
     try {
-      const next = await updateAgentConfiguration((saved) => {
-        if (saved === null) throw new Error(chooseDefaultModelFirst);
-        return withIntegration(saved, field, enabled);
-      });
-      configurationSaved(next);
+      switchesSaved(await updateAgentSwitches((saved) => withSwitch(saved, field, enabled)));
     } catch (error: unknown) {
       noteFailure(error);
       throw error;
@@ -47,8 +39,8 @@ export function IntegrationSwitchRow({
   });
   const { load } = choice;
   useEffect(() => {
-    if (configuration !== undefined && configuration !== null) load(integrationValue(configuration, field));
-  }, [configuration, field, load]);
+    if (switches !== undefined) load(switches[field]);
+  }, [switches, field, load]);
 
   return (
     <SettingsRow
@@ -61,13 +53,4 @@ export function IntegrationSwitchRow({
       <Switch label={label} checked={choice.value === true} disabled={choice.busy} onChange={choice.choose} />
     </SettingsRow>
   );
-}
-
-/**
- * The one line that tells why the switches are disabled, shown once per page above them while no
- * default model is saved. It is a required decision, so it stays visible rather than in a popover.
- */
-export function DefaultModelReason(): ReactElement | null {
-  const { configuration } = useAgentModels();
-  return configuration === null ? <p className="settings-caption">{chooseDefaultModelFirst}.</p> : null;
 }

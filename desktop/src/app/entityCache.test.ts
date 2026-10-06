@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { ChangeKind, ChangeNotice } from "../generated/bindings";
 import { EntityCache, entityKeys, noticeEffect } from "./entityCache";
@@ -130,6 +130,19 @@ describe("EntityCache", () => {
     cache.apply([notice({ RecoveryChanged: { specification_id: "s1" } })]);
 
     expect(cache.read(key)?.stale).toBe(true);
+  });
+
+  it("wakes only the views of the settings area that was saved", () => {
+    const cache = new EntityCache();
+    const agent = vi.fn();
+    const presentation = vi.fn();
+    cache.subscribe(entityKeys.settings("Agent"), agent);
+    cache.subscribe(entityKeys.settings("Presentation"), presentation);
+
+    cache.apply([notice({ SettingsChanged: { area: "Agent" } })]);
+
+    expect(agent).toHaveBeenCalledTimes(1);
+    expect(presentation).not.toHaveBeenCalled();
   });
 
   it("shows every batch of notices to an observer, until it unsubscribes", () => {

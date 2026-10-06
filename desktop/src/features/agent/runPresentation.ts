@@ -215,8 +215,6 @@ export function propertyLabel(property: ContainmentProperty): string {
       return "Writes only to the run’s scratch folder";
     case "NoNetwork":
       return "No network for commands";
-    case "EnvironmentAllowlist":
-      return "Environment allowlist";
     case "DisabledIntegrations":
       return "Disabled integrations are unavailable";
   }

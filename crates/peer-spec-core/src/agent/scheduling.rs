@@ -5,7 +5,10 @@ use super::{
     AgentRunStatus, Capability, CapturedRequest, ModelRef, TurnPreparation, capture, continuity,
     ownership, persistence,
 };
-use crate::{Cancellation, ChangeKind, Workbench, WorkbenchError, WriterSection, storage::Store};
+use crate::{
+    Cancellation, ChangeKind, SettingsArea, Workbench, WorkbenchError, WriterSection,
+    storage::Store,
+};
 pub(super) use commands::{Enqueued, QueuedRequest};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
