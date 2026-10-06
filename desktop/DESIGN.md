@@ -444,6 +444,23 @@ Each is a deliberate departure, with its reason:
     whose provider cannot compact says so beside the disabled Compact entry.
 42. **Activity settings is a panel inside the popover** (Cancel and Save, "Use app default"), not a second
     native popover, because a nested popover would need its own dismissal rules in a 720 px panel.
+43. **Suggestions follow the transcript** (conversations-review.md §11.1, T4.1). The transcript is one
+    content surface, so a discussion's suggestion cards sit in one scrolling region between the
+    transcript and the composer (at most 45 % of the thread, 200 px in the inline card), in creation
+    order, instead of between the messages they follow. The core's `starts_collapsed` still collapses
+    a suggestion the discussion has moved on from.
+44. **Full review is a modal panel** (§11.4) of 880 x 680 at most with a Close button, not a second
+    window; it cannot close while a decision is in flight, as the native window. The Preview view
+    (rendered after-document) and the Cmd-/Cmd+ zoom shortcuts are not there yet (the zoom buttons
+    are). The Activity request detail opens the same panel (native **Full review**).
+45. **Accepting says why it is unavailable** (SCN-217, REQ-045.4). When the core refuses an acceptance
+    as `unavailable` (a volume without persistent identity), the suggestion shows "Accepting is
+    unavailable" with the core's reason, Accept all and every block Accept turn disabled with that
+    reason as their tooltip, and Reject stays available. Refresh asks the core again. The native app
+    only shows "Decision not confirmed".
+46. **Full review's glyph** is `openExternally` (Phosphor ArrowSquareOut) for the native
+    `arrow.up.left.and.arrow.down.right`: the matching Phosphor glyph (ArrowsOut) is not vendored, and
+    glyphs are only copied from the package, never drawn.
 
 ## Implementation map
 
@@ -458,6 +475,7 @@ Each is a deliberate departure, with its reason:
 | `src/features/discussions/`                   | The Discussions pane: list, thread, transcript markup, dialogs, anchors and markers (T3.1)                                                                 |
 | `src/features/composer/`                      | The composer: session (draft autosave, send, refinement), text input with skill mentions and popup, model controls, drafts of a specification (T3.2)       |
 | `src/features/agent/`                         | Agent runs in the composer: run line, details and enforcement matrix, question form, steering, retained action, notification bell (T3.3)                   |
+| `src/features/review/`                        | Proposal review: the discussion's shared review model, suggestion cards, the shared diff block, the full review panel (T4.1)                               |
 | `src/features/editing/`                       | Editing coordination: the shared activity model, the Activity popover and its options, receipt, queue badges, the shared Agent mode control (T3.4)         |
 | `src/components/Gallery.tsx`                  | Non-routed gallery in the workbench layout; dev URL `/src/components/gallery.html`                                                                         |
 
