@@ -13,10 +13,18 @@
 //! redacts again, so a log file edited or copied from elsewhere never leaks into a bundle.
 //!
 //! Warnings the core and the desktop host cannot return to a caller go through
-//! [`record_application_event`]. The process has one current log (the latest workbench opened);
-//! an event recorded before any workbench is open waits in a short bounded buffer and is written
-//! when one opens. Each entry is also echoed to standard error for development builds. A write
-//! failure is reported on standard error only, because a log cannot report its own failure.
+//! [`record_application_event`], which never does file IO on the caller's thread (the desktop
+//! host calls it from its UI thread): the entry is queued, in order, for one writer thread per
+//! open workbench ([`LogWriter`]). The process has one current log (the latest workbench opened);
+//! an event recorded before any workbench is open waits in a short bounded buffer and is queued
+//! when one opens. Neither buffer grows without bound: an event that does not fit is dropped and
+//! counted, and the count is written as one entry (`diagnostics.log`) when the writer next runs
+//! or the log is attached. Each entry is also echoed to standard error for development builds. A
+//! write failure is reported on standard error only, because a log cannot report its own failure.
+//!
+//! The workbench holds an [`Attachment`] for as long as it holds its data directory; dropping it
+//! drains the queue and stops the writer before the directory is released. Re-attaching the
+//! directory that is already attached shares its writer, so rotations cannot interleave.
 //!
 //! The file is opened for each entry and never kept open, so it cannot keep the data directory
 //! from being renamed (Start fresh archives it on Windows). Dependency direction: uses
@@ -29,8 +37,11 @@ use std::fmt;
 use std::fs::{DirBuilder, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread::JoinHandle;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The data-directory folder of the log.
 pub(crate) const LOG_DIRECTORY: &str = "logs";
@@ -46,6 +57,12 @@ const MESSAGE_LIMIT: usize = 1024;
 const COMPONENT_LIMIT: usize = 48;
 /// Events kept for a workbench that is not open yet. Standard error has the rest.
 const PENDING_LIMIT: usize = 64;
+/// Entries queued for the writer thread; beyond it an event is dropped and counted.
+const QUEUE_LIMIT: usize = 256;
+/// The longest a flush waits for the writer.
+const FLUSH_WAIT: Duration = Duration::from_secs(5);
+/// The component of the log's own entries.
+const LOG_COMPONENT: &str = "diagnostics.log";
 /// The text a removed credential or path value is replaced with.
 const REDACTED: &str = "[redacted]";
 
@@ -99,10 +116,22 @@ impl ApplicationLog {
 
     /// Appends one redacted, single-line entry, rotating first when the file would pass its limit.
     /// Creates the `logs` folder (never the data directory) and the owner-only file on first use.
+    #[cfg(test)]
     pub(crate) fn record(&self, level: LogLevel, component: &str, message: &str) -> io::Result<()> {
+        self.record_at(SystemTime::now(), level, component, message)
+    }
+
+    /// [`ApplicationLog::record`] for an event that happened at `at`.
+    fn record_at(
+        &self,
+        at: SystemTime,
+        level: LogLevel,
+        component: &str,
+        message: &str,
+    ) -> io::Result<()> {
         let line = format!(
             "{} {} {} {}\n",
-            utc_timestamp(SystemTime::now()),
+            utc_timestamp(at),
             level.label(),
             sanitize_component(component),
             self.redactor.entry_text(message)
@@ -229,12 +258,16 @@ impl Redactor {
                 .to_owned();
             // A one-character "home" (the root) would erase every path separator.
             if text.chars().count() > 1 {
-                // The third spelling is the home folder inside JSON text.
+                let slashed = text.replace('\\', "/");
+                // The third spelling is the home folder inside JSON text; the last two are it
+                // inside a `file://` URL.
                 for spelling in [
-                    text.replace('\\', "/"),
+                    slashed.clone(),
                     text.replace('/', "\\"),
                     text.replace('/', "\\").replace('\\', "\\\\"),
                     text.clone(),
+                    percent_encode(&slashed, false),
+                    percent_encode(&slashed, true),
                 ] {
                     if !spellings.contains(&spelling) {
                         spellings.push(spelling);
@@ -253,7 +286,7 @@ impl Redactor {
         for home in &self.home {
             text = replace_path_prefix(&text, home);
         }
-        remove_credentials(&text)
+        remove_credentials(&redact_url_userinfo(&text))
     }
 
     /// One log entry's message: redacted, on one line and bounded.
@@ -286,6 +319,23 @@ impl Redactor {
     }
 }
 
+/// `text` with every byte outside letters, digits and `-_.~/` percent-encoded (and `:` too when
+/// `encode_colon`), as a `file://` URL spells a path.
+fn percent_encode(text: &str, encode_colon: bool) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        let plain = byte.is_ascii_alphanumeric()
+            || matches!(byte, b'-' | b'_' | b'.' | b'~' | b'/')
+            || (byte == b':' && !encode_colon);
+        if plain {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
 /// Replaces each occurrence of `home` (compared without regard to ASCII case, as the Windows
 /// and default macOS filesystems do) that ends at a path boundary with `~`.
 fn replace_path_prefix(text: &str, home: &str) -> String {
@@ -294,20 +344,64 @@ fn replace_path_prefix(text: &str, home: &str) -> String {
     let mut copied = 0;
     let mut index = 0;
     while index + home_bytes.len() <= text_bytes.len() {
-        let candidate = &text_bytes[index..index + home_bytes.len()];
-        let ends_at_boundary = text_bytes.get(index + home_bytes.len()).is_none_or(|next| {
-            !(next.is_ascii_alphanumeric() || matches!(next, b'_' | b'-' | b'.'))
-        });
-        if candidate.eq_ignore_ascii_case(home_bytes) && ends_at_boundary {
+        let end = index + home_bytes.len();
+        // `index` and `end` are character boundaries: the matched bytes equal the bytes of a
+        // `str` apart from ASCII case.
+        if text_bytes[index..end].eq_ignore_ascii_case(home_bytes) && !continues_name(&text[end..])
+        {
             out.push_str(&text[copied..index]);
             out.push('~');
-            index += home_bytes.len();
+            index = end;
             copied = index;
         } else {
             index += 1;
         }
     }
     out.push_str(&text[copied..]);
+    out
+}
+
+/// Whether `rest` continues the file or folder name that a path prefix just before it ended in
+/// (`C:\Users\ann` followed by `nette`, `-2`, `.smith` or `%20Smith`). A `.` that ends a
+/// sentence does not.
+fn continues_name(rest: &str) -> bool {
+    let name_character = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_');
+    let mut characters = rest.chars();
+    match characters.next() {
+        Some(c) if name_character(c) => true,
+        Some('.') => characters.next().is_some_and(name_character),
+        Some('%') => {
+            characters.next().is_some_and(|c| c.is_ascii_hexdigit())
+                && characters.next().is_some_and(|c| c.is_ascii_hexdigit())
+        }
+        _ => false,
+    }
+}
+
+/// Replaces the user information of URLs (`scheme://user:password@host`), where credentials
+/// commonly sit, with the redaction marker.
+fn redact_url_userinfo(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(found) = rest.find("://") {
+        let (before, after) = rest.split_at(found + 3);
+        out.push_str(before);
+        let authority_end = after
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '/' | '?' | '#' | '"' | '\'' | '<' | '>')
+            })
+            .unwrap_or(after.len());
+        let authority = &after[..authority_end];
+        match authority.rfind('@') {
+            Some(at) if &authority[..at] != REDACTED => {
+                out.push_str(REDACTED);
+                out.push_str(&authority[at..]);
+            }
+            _ => out.push_str(authority),
+        }
+        rest = &after[authority_end..];
+    }
+    out.push_str(rest);
     out
 }
 
@@ -464,61 +558,289 @@ fn looks_like_credential(token: &str) -> bool {
         && token.chars().any(|c| c.is_ascii_alphabetic())
 }
 
-/// Where events go: a buffer until a workbench opens, then its log.
-enum Sink {
-    Pending(Vec<(LogLevel, String, String)>),
-    Attached(Arc<ApplicationLog>),
+/// One event that happened and is waiting to be written, stamped when it happened.
+struct Entry {
+    at: SystemTime,
+    level: LogLevel,
+    component: String,
+    message: String,
 }
 
-static SINK: Mutex<Sink> = Mutex::new(Sink::Pending(Vec::new()));
-
-/// Makes the log under `data_directory` the process's current log and writes the events that
-/// waited for it. Called when a workbench opens.
-pub(crate) fn attach(data_directory: &Path) {
-    let log = Arc::new(ApplicationLog::new(data_directory));
-    let waiting = {
-        let mut sink = recover_lock(&SINK);
-        match std::mem::replace(&mut *sink, Sink::Attached(Arc::clone(&log))) {
-            Sink::Pending(events) => events,
-            Sink::Attached(_) => Vec::new(),
+impl Entry {
+    fn new(level: LogLevel, component: &str, message: &str) -> Self {
+        Self {
+            at: SystemTime::now(),
+            level,
+            component: component.to_owned(),
+            message: message.to_owned(),
         }
-    };
-    for (level, component, message) in waiting {
-        write(&log, level, &component, &message);
     }
+
+    /// The log's own report of events it could not keep.
+    fn dropped(count: u64, reason: &str) -> Self {
+        Self::new(
+            LogLevel::Warning,
+            LOG_COMPONENT,
+            &format!("{count} application event(s) were dropped {reason}."),
+        )
+    }
+}
+
+/// What the writer thread receives, in order.
+enum Message {
+    Entry(Entry),
+    /// Acknowledged once every earlier message was written.
+    Flush(SyncSender<()>),
+}
+
+/// The log of one data directory and the thread that writes it.
+///
+/// State ownership: the thread is the only writer of the log files, so rotations cannot
+/// interleave. [`LogWriter::submit`] never blocks and does no file IO; when the queue is full the
+/// event is dropped and counted, and the thread writes the count as one entry. Dropping the
+/// writer drains the queue and joins the thread.
+struct LogWriter {
+    data_directory: PathBuf,
+    log: Arc<ApplicationLog>,
+    /// `None` after a failed thread start and while dropping.
+    queue: Option<SyncSender<Message>>,
+    dropped: Arc<AtomicU64>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl LogWriter {
+    fn start(data_directory: &Path) -> Self {
+        let log = Arc::new(ApplicationLog::new(data_directory));
+        let dropped = Arc::new(AtomicU64::new(0));
+        let (queue, receiver) = sync_channel(QUEUE_LIMIT);
+        let spawned = std::thread::Builder::new()
+            .name("peer-spec-log".into())
+            .spawn({
+                let (log, dropped) = (Arc::clone(&log), Arc::clone(&dropped));
+                move || write_queued(&log, &receiver, &dropped)
+            });
+        let (queue, thread) = match spawned {
+            Ok(thread) => (Some(queue), Some(thread)),
+            Err(error) => {
+                eprintln!("Peer Spec: the application log writer could not start: {error}");
+                (None, None)
+            }
+        };
+        Self {
+            data_directory: data_directory.to_owned(),
+            log,
+            queue,
+            dropped,
+            thread,
+        }
+    }
+
+    fn submit(&self, entry: Entry) {
+        let Some(queue) = &self.queue else {
+            return;
+        };
+        match queue.try_send(Message::Entry(entry)) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+            }
+            // The writer thread ended; the event is on standard error.
+            Err(TrySendError::Disconnected(_)) => {}
+        }
+    }
+
+    /// Waits, for at most [`FLUSH_WAIT`], until everything submitted before is written.
+    fn flush(&self) {
+        let Some(queue) = &self.queue else {
+            return;
+        };
+        let (acknowledge, acknowledged) = sync_channel(1);
+        if queue.send(Message::Flush(acknowledge)).is_ok() {
+            let _ = acknowledged.recv_timeout(FLUSH_WAIT);
+        }
+    }
+}
+
+impl Drop for LogWriter {
+    fn drop(&mut self) {
+        self.queue = None;
+        if let Some(thread) = self.thread.take() {
+            // A panic of the thread was already reported by the panic hook.
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The writer thread: writes messages in order until every sender is gone.
+fn write_queued(log: &ApplicationLog, receiver: &Receiver<Message>, dropped: &AtomicU64) {
+    for message in receiver {
+        let acknowledge = match message {
+            Message::Entry(entry) => {
+                write(log, &entry);
+                None
+            }
+            Message::Flush(acknowledge) => Some(acknowledge),
+        };
+        let count = dropped.swap(0, Ordering::Relaxed);
+        if count > 0 {
+            write(
+                log,
+                &Entry::dropped(count, "because the log writer was behind"),
+            );
+        }
+        if let Some(acknowledge) = acknowledge {
+            let _ = acknowledge.send(());
+        }
+    }
+}
+
+fn write(log: &ApplicationLog, entry: &Entry) {
+    if let Err(error) = log.record_at(entry.at, entry.level, &entry.component, &entry.message) {
+        eprintln!("Peer Spec: the application log could not be written: {error}");
+    }
+}
+
+/// Where events go: a bounded buffer until a workbench opens, then its writer.
+enum SinkState {
+    Pending {
+        events: Vec<Entry>,
+        dropped: u64,
+    },
+    Attached {
+        writer: Arc<LogWriter>,
+        holders: usize,
+    },
+}
+
+impl SinkState {
+    const fn pending() -> Self {
+        Self::Pending {
+            events: Vec::new(),
+            dropped: 0,
+        }
+    }
+}
+
+/// The process's current log. Production code has one, [`SINK`]; tests make their own.
+struct EventSink {
+    state: Mutex<SinkState>,
+}
+
+impl EventSink {
+    const fn new() -> Self {
+        Self {
+            state: Mutex::new(SinkState::pending()),
+        }
+    }
+
+    fn submit(&self, entry: Entry) {
+        match &mut *recover_lock(&self.state) {
+            SinkState::Pending { events, dropped } => {
+                if events.len() < PENDING_LIMIT {
+                    events.push(entry);
+                } else {
+                    *dropped += 1;
+                }
+            }
+            SinkState::Attached { writer, .. } => writer.submit(entry),
+        }
+    }
+
+    /// Makes the log under `data_directory` current and queues the events that waited for it,
+    /// then one entry that counts those the buffer could not hold. Attaching the directory that
+    /// is already current shares its writer.
+    fn attach(&'static self, data_directory: &Path) -> Attachment {
+        let mut state = recover_lock(&self.state);
+        if let SinkState::Attached { writer, holders } = &mut *state
+            && writer.data_directory == data_directory
+        {
+            *holders += 1;
+            return Attachment {
+                sink: self,
+                writer: Arc::clone(writer),
+            };
+        }
+        let writer = Arc::new(LogWriter::start(data_directory));
+        let previous = std::mem::replace(
+            &mut *state,
+            SinkState::Attached {
+                writer: Arc::clone(&writer),
+                holders: 1,
+            },
+        );
+        if let SinkState::Pending { events, dropped } = previous {
+            for entry in events {
+                writer.submit(entry);
+            }
+            if dropped > 0 {
+                writer.submit(Entry::dropped(dropped, "before the log was attached"));
+            }
+        }
+        Attachment { sink: self, writer }
+    }
+}
+
+static SINK: EventSink = EventSink::new();
+
+/// A workbench's hold on the process's current log, for as long as it holds its data directory.
+/// Dropping the last hold detaches the log, drains its queue and stops its writer; events after
+/// that wait for the next workbench.
+pub(crate) struct Attachment {
+    sink: &'static EventSink,
+    writer: Arc<LogWriter>,
+}
+
+impl Attachment {
+    /// The log of the attached directory, for reading and for the bundle's redaction.
+    pub(crate) fn log(&self) -> &ApplicationLog {
+        &self.writer.log
+    }
+
+    /// Waits until every event recorded before is in the file, so a bundle holds them.
+    pub(crate) fn flush(&self) {
+        self.writer.flush();
+    }
+}
+
+impl Drop for Attachment {
+    fn drop(&mut self) {
+        let detached = {
+            let mut state = recover_lock(&self.sink.state);
+            let last = match &mut *state {
+                SinkState::Attached { writer, holders } if Arc::ptr_eq(writer, &self.writer) => {
+                    *holders -= 1;
+                    *holders == 0
+                }
+                // Another directory became current meanwhile.
+                _ => false,
+            };
+            last.then(|| std::mem::replace(&mut *state, SinkState::pending()))
+        };
+        // Outside the lock; the writer itself stops when this hold's own reference is released.
+        drop(detached);
+    }
+}
+
+/// Makes the log under `data_directory` the process's current log and queues the events that
+/// waited for it. Called when a workbench opens; the workbench keeps the result.
+pub(crate) fn attach(data_directory: &Path) -> Attachment {
+    SINK.attach(data_directory)
 }
 
 /// Records one runtime event in the application log and on standard error.
 ///
 /// Callers pass codes, identifiers, counts and error kinds, never specification, discussion,
 /// prompt or provider message text. The desktop host reports its own warnings and errors here, so
-/// the application has one log. Never blocks on anything but the log's own write.
+/// the application has one log. Does no file IO and never blocks: the entry is queued for the
+/// log's writer thread, so it is safe on a UI thread.
 pub fn record_application_event(level: LogLevel, component: &str, message: &str) {
     eprintln!("Peer Spec ({component}): {message}");
-    let log = {
-        let mut sink = recover_lock(&SINK);
-        match &mut *sink {
-            Sink::Attached(log) => Arc::clone(log),
-            Sink::Pending(events) => {
-                if events.len() < PENDING_LIMIT {
-                    events.push((level, component.to_owned(), message.to_owned()));
-                }
-                return;
-            }
-        }
-    };
-    write(&log, level, component, message);
+    SINK.submit(Entry::new(level, component, message));
 }
 
 /// A runtime warning from the core.
 pub(crate) fn warning(component: &str, message: impl fmt::Display) {
     record_application_event(LogLevel::Warning, component, &message.to_string());
-}
-
-fn write(log: &ApplicationLog, level: LogLevel, component: &str, message: &str) {
-    if let Err(error) = log.record(level, component, message) {
-        eprintln!("Peer Spec: the application log could not be written: {error}");
-    }
 }
 
 #[cfg(test)]
