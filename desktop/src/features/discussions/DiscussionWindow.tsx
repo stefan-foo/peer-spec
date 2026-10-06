@@ -91,7 +91,7 @@ function DiscussionWindowContent({ conversationId }: { conversationId: string })
   }, [conversationId, close]);
 
   return (
-    <div className="discussion-window">
+    <main className="discussion-window">
       {windowFailure !== null && (
         <div className="discussion-window-notices">
           <InlineNotice
@@ -117,7 +117,7 @@ function DiscussionWindowContent({ conversationId }: { conversationId: string })
           onFailure={setWindowFailure}
         />
       )}
-    </div>
+    </main>
   );
 }
 

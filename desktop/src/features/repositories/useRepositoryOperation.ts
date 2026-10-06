@@ -26,7 +26,10 @@ export interface RunningOperation {
 /** One cancellable Git command at a time, with its progress. */
 export interface RepositoryOperation {
   running: RunningOperation | null;
-  /** Why the last cancel request did not reach the core. */
+  /**
+   * Why the latest cancel request did not reach the core. Shown while that command runs; a new
+   * request or the command's settlement clears it.
+   */
   cancelFailure: string | null;
   /**
    * Runs `command` under a fresh operation identifier and follows its `OperationProgressed`
@@ -73,6 +76,7 @@ export function useRepositoryOperation(): RepositoryOperation {
         stopFollowing();
         operationId.current = null;
         setRunning(null);
+        setCancelFailure(null);
       }
     },
     [cache],
@@ -83,8 +87,13 @@ export function useRepositoryOperation(): RepositoryOperation {
     if (id === null) {
       return;
     }
+    setCancelFailure(null);
     setRunning((current) => (current === null ? current : { ...current, cancelling: true }));
     cancelOperation(id).catch((error: unknown) => {
+      // The command may have settled while the request was in flight; its failure is then stale.
+      if (operationId.current !== id) {
+        return;
+      }
       setRunning((current) => (current === null ? current : { ...current, cancelling: false }));
       setCancelFailure(`Git could not be stopped: ${describeFailure(error)}`);
     });

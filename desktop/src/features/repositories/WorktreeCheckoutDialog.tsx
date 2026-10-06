@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 
-import { Button, InfoButton, InlineNotice, ModalDialog, PopUpButton } from "../../components";
+import {
+  Button,
+  InfoButton,
+  InlineNotice,
+  ModalDialog,
+  PopUpButton,
+  useFocusAfterBusy,
+} from "../../components";
 import type {
   AddProjectResult,
   ProjectRow,
@@ -23,6 +30,7 @@ import {
   existingWorktreeFor,
   filterBranches,
   lastPathComponent,
+  newBranchName,
 } from "./repositoryModel";
 import { useRepositoryOperation } from "./useRepositoryOperation";
 
@@ -85,6 +93,9 @@ export function WorktreeCheckoutDialog({
   const [failure, setFailure] = useState<string | null>(null);
   const operation = useRepositoryOperation();
   const busy = operation.running !== null;
+  // The fields and the submit button are disabled while the command runs; focus returns after.
+  useFocusAfterBusy(busy);
+  const newBranch = newBranchName(draft);
 
   const preview: Preview = read?.reference === draft.reference ? read.preview : { kind: "loading" };
   const branch = snapshot.branches.find((candidate) => candidate.reference === draft.reference);
@@ -146,22 +157,34 @@ export function WorktreeCheckoutDialog({
     const result = await operation.run("Opening worktree…", async (operationId) => {
       if (existing !== null) {
         const opened = await openRepositoryWorktree(operationId, project.id, existing);
-        await saveProjectSpecificationSelection(opened.project_id, paths);
-        return opened;
+        // The project is open from here on; a failed save is reported apart from a failed open.
+        const selectionFailure = await saveProjectSpecificationSelection(opened.project_id, paths).then(
+          () => null,
+          (error: unknown) => describeFailure(error),
+        );
+        return { opened, selectionFailure };
       }
-      return createRepositoryWorktree(operationId, {
+      const created = await createRepositoryWorktree(operationId, {
         projectId: project.id,
         expectedGeneration: project.catalog_generation,
         expectedRevision: snapshot.revision,
         reference: draft.reference,
         expectedBranchHead: head,
         relativePaths: paths,
-        newBranch: draft.newBranch === "" ? null : draft.newBranch,
+        newBranch: newBranch === "" ? null : newBranch,
         detached: draft.detached,
       });
+      return { opened: created, selectionFailure: null };
     });
     if (result.kind === "done") {
-      onOpened({ result: result.value, paths, chooseVisibility: false });
+      const { opened, selectionFailure } = result.value;
+      if (selectionFailure === null) {
+        onOpened({ result: opened, paths, chooseVisibility: false });
+        return;
+      }
+      // The worktree is registered, so the catalog changed; the form stays to try the save again.
+      onCatalogMayHaveChanged();
+      setFailure(`Opened, but the specification selection was not saved: ${selectionFailure}`);
       return;
     }
     // A stopped or failed command may still have registered the project; the form stays open.
@@ -220,7 +243,7 @@ export function WorktreeCheckoutDialog({
               <input
                 type="checkbox"
                 checked={draft.useExisting}
-                disabled={draft.detached || draft.newBranch !== ""}
+                disabled={draft.detached || newBranch !== ""}
                 onChange={(event) => {
                   change({ useExisting: event.target.checked });
                 }}
@@ -260,7 +283,7 @@ export function WorktreeCheckoutDialog({
                   <input
                     type="checkbox"
                     checked={draft.detached}
-                    disabled={draft.newBranch !== ""}
+                    disabled={newBranch !== ""}
                     onChange={(event) => {
                       change({ detached: event.target.checked });
                     }}
