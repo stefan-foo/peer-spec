@@ -1,5 +1,7 @@
 # Investigation of the ten core test failures
 
+**Update, 2026-10-06:** The user authorized fixes and integration of the local `codex/v1` session controls, including required core changes. All ten test corrections described below have now been applied permanently. The combined validation and its limits are recorded in [native-integration-macos.md](native-integration-macos.md). The investigation below is retained as historical evidence.
+
 Investigated on 2026-10-05 at `cc95f1e`, following the native adoption repair. All ten original failures reproduced individually. The investigation then changed only temporary test fixtures/assertions, ran focused probes against unchanged production code, and restored every test source byte-for-byte. No production behavior or permanent test assertion was changed.
 
 **Result: all ten failures are explained by stale expectations, invalid fixtures or incorrect measurements. No production defect was demonstrated by these failures.** This does not certify the entire core: the original tests remain failing until the test corrections are applied, and the full workspace was not rerun.

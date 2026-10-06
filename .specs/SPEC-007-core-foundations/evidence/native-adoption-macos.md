@@ -1,5 +1,7 @@
 # Swift native adoption — macOS validation, 2026-10-05
 
+**Later integration, 2026-10-06:** The user authorized committing the local `codex/v1` changes, adapting required core code, rebasing this branch above them and pushing it. The combined result is recorded in [native-integration-macos.md](native-integration-macos.md). The scope and failures below describe the earlier main-only validation.
+
 Scope: review and repair the already implemented Swift adoption of SPEC-007 against `upstream/main` at `078dc87`, preserving native behavior and avoiding semantic core changes. Work is on `codex/swift-native-adoption-of-common-core` in an isolated managed worktree; the original `codex/v1` checkout and its local changes were preserved. No dependencies were added and nothing was pushed.
 
 ## Repairs

@@ -46,3 +46,5 @@ Every task's **Verified on macOS** box was therefore unchecked at the end of the
 ## macOS native adoption follow-up
 
 The Swift adoption was built and checked on macOS on `codex/swift-native-adoption-of-common-core`, based on `upstream/main` at `078dc87`. See [native adoption evidence](native-adoption-macos.md) for repairs, actual verification and the remaining core test failures. The earlier “What did not run” section describes the Windows implementation session, not the later macOS results.
+
+The authorized `codex/v1` integration and subsequent fixes supersede the earlier failure list. See [combined native integration evidence](native-integration-macos.md) for the schema compatibility changes and final core/native verification.
