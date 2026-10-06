@@ -23,6 +23,9 @@ import {
   renameSpecification,
   setProjectTrust,
 } from "../../ipc/projects";
+import { RecoveryBadge } from "../recovery/RecoveryBlockerList";
+import { placesNeedingRecovery } from "../recovery/recoveryModel";
+import { useRecovery } from "../recovery/useRecoveryBlockers";
 import { RepositoryDialog } from "../repositories/RepositoryDialog";
 import { RepositoryFooter, WorktreeBadge } from "../repositories/RepositoryFooter";
 import { worktreeLabel } from "../repositories/repositoryModel";
@@ -246,6 +249,8 @@ export function ProjectSidebar({
   }, [presentation, selection]);
 
   const repositories = useRepositories(selectedProject?.id);
+  const recoveryBlockers = useRecovery().blockers;
+  const needsRecovery = useMemo(() => placesNeedingRecovery(recoveryBlockers), [recoveryBlockers]);
   const selectedRepository =
     selectedProject === undefined ? undefined : repositories.entries.get(selectedProject.id);
   const repositoryProject =
@@ -700,12 +705,27 @@ export function ProjectSidebar({
           : {})}
         projectBadge={(project) => {
           const entry = repositories.entries.get(project.id);
-          return entry === undefined ? null : <WorktreeBadge entry={entry} />;
+          return (
+            <>
+              {entry !== undefined && <WorktreeBadge entry={entry} />}
+              {needsRecovery.projects.has(project.id) && <RecoveryBadge />}
+            </>
+          );
         }}
         projectBadgeLabel={(project) => {
           const snapshot = repositories.entries.get(project.id)?.snapshot;
-          return snapshot === null || snapshot === undefined ? null : worktreeLabel(snapshot);
+          const parts = [
+            snapshot === null || snapshot === undefined ? null : worktreeLabel(snapshot),
+            needsRecovery.projects.has(project.id) ? "Needs recovery" : null,
+          ].filter((part): part is string => part !== null);
+          return parts.length === 0 ? null : parts.join(", ");
         }}
+        specificationBadge={(specification) =>
+          needsRecovery.specifications.has(specification.id) ? <RecoveryBadge /> : null
+        }
+        specificationBadgeLabel={(specification) =>
+          needsRecovery.specifications.has(specification.id) ? "Needs recovery" : null
+        }
       />
     );
   }

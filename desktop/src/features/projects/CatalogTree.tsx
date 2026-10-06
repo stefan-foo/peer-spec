@@ -28,10 +28,14 @@ interface CatalogTreeProps {
   specificationActions: (specification: SpecificationRow) => MenuAction[];
   /** Projects with a refresh or close in progress. */
   busyProjects: ReadonlySet<string>;
-  /** A project's repository badge (where its checkout is), or nothing. */
+  /** A project's badges (where its checkout is, whether it needs recovery), or nothing. */
   projectBadge?: (project: ProjectRow) => ReactNode;
-  /** What the badge says, for the row's accessible name (the name replaces the row's content). */
+  /** What the badges say, for the row's accessible name (the name replaces the row's content). */
   projectBadgeLabel?: (project: ProjectRow) => string | null;
+  /** A specification's badge (whether it needs recovery), or nothing. */
+  specificationBadge?: (specification: SpecificationRow) => ReactNode;
+  /** What the badge says, for the row's accessible name. */
+  specificationBadgeLabel?: (specification: SpecificationRow) => string | null;
   /**
    * Drops a dragged project into the insertion gap `gap` (0 to the number of projects). Present
    * only while projects can be reordered (manual order, no search); then project rows drag.
@@ -127,6 +131,8 @@ export function CatalogTree({
   busyProjects,
   projectBadge,
   projectBadgeLabel,
+  specificationBadge,
+  specificationBadgeLabel,
   onMoveProject,
 }: CatalogTreeProps) {
   const rows = useMemo(() => visibleRows(nodes, isExpanded), [nodes, isExpanded]);
@@ -486,7 +492,13 @@ export function CatalogTree({
         );
       case "specification": {
         const specification = node.row.specification;
-        const name = specification.available ? specification.title : `${specification.title}, unavailable`;
+        const name = [
+          specification.title,
+          specification.available ? null : "unavailable",
+          specificationBadgeLabel?.(specification) ?? null,
+        ]
+          .filter((part): part is string => part !== null)
+          .join(", ");
         return (
           <li key={node.id} {...common} aria-label={name} onContextMenu={openMenu(node)}>
             <div
@@ -506,6 +518,7 @@ export function CatalogTree({
                   <span className="tree-secondary">{specification.relative_path}</span>
                 )}
               </span>
+              {specificationBadge?.(specification)}
               {menu(node, specification.title, specificationActions(specification))}
             </div>
             {children}

@@ -123,6 +123,9 @@
     "allow-proposal-presentation",
     "allow-accept-reviewed-proposal",
     "allow-accept-proposal-block",
-    "allow-reject-proposal"
+    "allow-reject-proposal",
+    "allow-recovery-blockers",
+    "allow-resolve-source-operation",
+    "allow-discard-creation"
   ]
 }
