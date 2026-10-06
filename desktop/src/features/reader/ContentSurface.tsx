@@ -112,6 +112,12 @@ function payloadField(payload: unknown, name: string): unknown {
     : undefined;
 }
 
+/** A report sequence the frame added to a call's result; 0 (none) when the result has none. */
+function sequenceField(result: unknown, name: string): number {
+  const value = payloadField(result, name);
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
 /** The theme's font stacks, which the frame cannot read from the page's CSS variables. */
 function themeFonts(): { fontFamily: string; monospaceFamily: string } {
   const style = getComputedStyle(document.documentElement);
@@ -169,6 +175,8 @@ export function ContentSurface({
   const renderedRef = useRef<DocumentKey | null>(null);
   // Renders sent and not settled: the scroll offset then belongs to no document yet.
   const pendingRenders = useRef(0);
+  // The height report and scroll request the last render's result names (`heightSequence`, `scrollSequence`).
+  const renderGate = useRef({ height: 0, scroll: 0 });
   // The markers the shown render holds, so an unchanged set is not sent again.
   const appliedMarkers = useRef("{}");
   const report = useCallback((diagnostic: FrameDiagnostic) => {
@@ -202,14 +210,19 @@ export function ContentSurface({
     const channel = channelRef.current;
     const scroller = scrollerRef.current;
     if (!readyRef.current || channel === null || scroller === null) return;
-    const viewport = { y: scroller.scrollTop, height: scroller.clientHeight };
-    const key = `${String(viewport.y)}/${String(viewport.height)}`;
+    // The frame keeps its own offset until the host applied its last scroll request.
+    const viewport = {
+      y: scroller.scrollTop,
+      height: scroller.clientHeight,
+      scrollSequence: heightOrder.appliedScroll,
+    };
+    const key = `${String(viewport.y)}/${String(viewport.height)}/${String(viewport.scrollSequence)}`;
     if (key === sentViewport.current) return;
     sentViewport.current = key;
     channel
       .call("setReaderViewport", viewport)
       .catch(failureOf(report, "The visible part could not be sent"));
-  }, [report]);
+  }, [report, heightOrder]);
 
   // A height report of the frame: the frame takes the document's height first, so that a scroll
   // the frame asks for (a restored reading position, a heading, a find match) is not cut short.
@@ -228,18 +241,27 @@ export function ContentSurface({
     [heightOrder, updateTrailingSpace],
   );
 
-  // Scrolling moves nothing by script. It keeps the reading position of the shown document (none
-  // while a render is pending: the offset then belongs to no document yet), shrinks the room after
-  // the document as the reader leaves it and, once it rests, tells the frame what it shows.
+  // Scrolling moves nothing by script. It keeps the reading position of the shown document, shrinks
+  // the room after the document as the reader leaves it and, once it rests, tells the frame what it
+  // shows. The offset belongs to no document while a render is pending, nor until the reports the
+  // render's result names were applied: the core checks the result and those reports
+  // asynchronously, so the result can arrive before the scroll that restores the new document.
   const scrollTimer = useRef<number | null>(null);
   const scrolled = () => {
     const scroller = scrollerRef.current;
     const shown = renderedRef.current;
-    if (scroller !== null && shown !== null && pendingRenders.current === 0) {
+    const gate = renderGate.current;
+    if (
+      scroller !== null &&
+      shown !== null &&
+      pendingRenders.current === 0 &&
+      heightOrder.covers(gate.height, gate.scroll)
+    ) {
       latest.current.positions.set(shown, "read", { x: 0, y: scroller.scrollTop });
     }
     if (trailing.current > 0) updateTrailingSpace();
-    scrollTimer.current ??= window.setTimeout(() => {
+    if (scrollTimer.current !== null) window.clearTimeout(scrollTimer.current);
+    scrollTimer.current = window.setTimeout(() => {
       scrollTimer.current = null;
       syncViewport();
     }, scrollSettleMilliseconds);
@@ -270,8 +292,13 @@ export function ContentSurface({
       () => frameRef.current?.contentWindow ?? null,
       checkFrameMessage,
       {
+        // A reloaded frame counts its reports from 1 again and knows nothing of the surface.
         ready: () => {
+          heightOrder.reset();
+          renderGate.current = { height: 0, scroll: 0 };
+          sentViewport.current = "";
           setReady(true);
+          syncViewport();
         },
         rendererMessage: (name, payload) => {
           if (name === "openDocumentLink") {
@@ -332,12 +359,11 @@ export function ContentSurface({
       channel.dispose();
       channelRef.current = null;
     };
-  }, [report, placement, applyDocumentHeight]);
+  }, [report, placement, applyDocumentHeight, heightOrder, syncViewport]);
 
   // The frame starts with the visible part of the surface, and learns again whenever it reloads.
   useEffect(() => {
     readyRef.current = ready;
-    sentViewport.current = "";
     if (ready) syncViewport();
   }, [ready, syncViewport]);
 
@@ -373,7 +399,7 @@ export function ContentSurface({
       await channel.call("setOverviewScrolling", { enabled: false, endSpans: {} });
       // The place in the same document is found from what is visible now.
       syncViewport();
-      await channel.call("render", {
+      const result = await channel.call("render", {
         markup: content.markup,
         generationID: generation,
         discussionMarkers: latest.current.discussions?.markers ?? {},
@@ -385,6 +411,10 @@ export function ContentSurface({
           : (positions.get(content.document, "read") ?? { x: 0, y: startAt === "end" ? endOfContent : 0 }),
       });
       if (channel.generation === generation) {
+        renderGate.current = {
+          height: sequenceField(result, "heightSequence"),
+          scroll: sequenceField(result, "scrollSequence"),
+        };
         renderedRef.current = content.document;
         appliedMarkers.current = JSON.stringify(latest.current.discussions?.markers ?? {});
         setRendered(content.document);
