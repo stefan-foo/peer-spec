@@ -38,6 +38,7 @@ pub use composer::{ComposerSelection, ComposerState, EditingAction, SendUnavaila
 pub(crate) use continuity::discussion_notice as containment_notice;
 pub(crate) use ownership::RunLease;
 pub(crate) use persistence::{load as load_run, recover};
+pub(crate) use policy::CONTAINMENT_POLICY_VERSION;
 pub use policy::{
     ContainmentPolicyNotice, ContainmentProperty, ContainmentStatus, Enforcement, Integration,
     IntegrationRecord, IntegrationState, OperatingSystem, PropertyRecord, ProviderState,
@@ -197,9 +198,12 @@ impl Drop for AgentRuntime {
             }
         }
         if detached > 0 {
-            eprintln!(
-                "Peer Spec: {detached} provider worker(s) did not stop within {} s and were detached; local data stays locked until they exit.",
-                SHUTDOWN_JOIN_BOUND.as_secs()
+            crate::diagnostics_log::warning(
+                "agent.shutdown",
+                format_args!(
+                    "{detached} provider worker(s) did not stop within {} s and were detached; local data stays locked until they exit.",
+                    SHUTDOWN_JOIN_BOUND.as_secs()
+                ),
             );
         }
     }
@@ -962,7 +966,10 @@ impl Workbench {
             for run in finished {
                 // A finished worker recorded its outcome or left its reservation for recovery.
                 if run.worker.join().is_err() {
-                    eprintln!("Peer Spec: a provider worker stopped unexpectedly.");
+                    crate::diagnostics_log::warning(
+                        "agent.worker",
+                        "a provider worker stopped unexpectedly.",
+                    );
                 }
             }
             let workers_stopped = recover_lock(&self.agents.active).is_empty();

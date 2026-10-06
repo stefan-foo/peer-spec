@@ -45,8 +45,8 @@ use peer_spec_core::storage_maintenance::{
 };
 use peer_spec_core::{
     AddProjectResult, CatalogPresentation, CatalogSnapshot, CatalogSort, CatalogVisibility,
-    CreationPlan, DocumentEntry, DocumentInventory, DocumentSelection, DocumentSnapshot,
-    ProjectTrust, RecoveryBlocker, RenderedSelection, WorkbenchFailure,
+    CreationPlan, DiagnosticsExport, DocumentEntry, DocumentInventory, DocumentSelection,
+    DocumentSnapshot, ProjectTrust, RecoveryBlocker, RenderedSelection, WorkbenchFailure,
 };
 use specta::Type;
 use specta::Types;
@@ -89,6 +89,7 @@ fn types() -> Types {
         .register::<StorageUsageRow>()
         .register::<StorageCategory>()
         .register::<StorageCleanupResult>()
+        .register::<DiagnosticsExport>()
         .register::<RepositorySnapshot>()
         .register::<RepositoryBranchPreview>()
         .register::<ReferenceTarget>()

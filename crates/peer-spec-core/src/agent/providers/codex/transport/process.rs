@@ -215,10 +215,13 @@ impl ProviderProcess {
         }
         if !self.teardown_incomplete.is_empty() {
             // No provider bytes or paths: only which part of the teardown did not finish.
-            eprintln!(
-                "Peer Spec: provider teardown detached {} after {} s; a process outside the provider's tree may still hold its pipes.",
-                self.teardown_incomplete.join(", "),
-                TEARDOWN_DEADLINE.as_secs()
+            crate::diagnostics_log::warning(
+                "agent.provider",
+                format_args!(
+                    "provider teardown detached {} after {} s; a process outside the provider's tree may still hold its pipes.",
+                    self.teardown_incomplete.join(", "),
+                    TEARDOWN_DEADLINE.as_secs()
+                ),
             );
         }
         self.terminated = true;

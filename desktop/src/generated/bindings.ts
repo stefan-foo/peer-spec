@@ -572,6 +572,17 @@ export type DecisionBlocker =
  */
 "NoCurrentPreview";
 
+/**  A bundle that was written. */
+export type DiagnosticsExport = {
+	/**  The absolute path of the bundle, as the data directory was resolved. */
+	path: string,
+	/**  The bundle's file name. */
+	file_name: string,
+	size_bytes: number,
+	/**  UTC time of the export, `2026-10-06T10:08:03Z`. */
+	generated_at: string,
+};
+
 /**  Original immutable evidence with an independently verified current attachment. */
 export type DiscussionAnchor = {
 	original: SourceAnchor,

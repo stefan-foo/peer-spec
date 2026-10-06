@@ -40,7 +40,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// The containment policy version a new agent context records (D20).
-pub(super) const CONTAINMENT_POLICY_VERSION: i64 = 2;
+pub(crate) const CONTAINMENT_POLICY_VERSION: i64 = 2;
 
 /// The user's additions to the catalog, in the data directory.
 const EXTENSION_FILE: &str = "containment.json";

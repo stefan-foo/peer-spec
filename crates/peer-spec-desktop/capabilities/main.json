@@ -29,6 +29,8 @@
     "allow-check-frame-message",
     "allow-storage-usage",
     "allow-clear-temporary-storage",
+    "allow-export-diagnostics",
+    "allow-reveal-diagnostics-export",
     "allow-repository-snapshot",
     "allow-repository-branch-preview",
     "allow-open-reference",
