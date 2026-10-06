@@ -57,7 +57,9 @@ jobs:
           cargo fetch --locked --manifest-path tools/sqlite-build/Cargo.toml
 
       - name: Gate self-tests
-        run: python scripts/test-dependency-gate.py
+        run: |
+          python scripts/test-dependency-gate.py
+          python scripts/test-release-inventory.py
 
       # ADR-006: OS calls stay inside crates/peer-spec-core/src/platform/.
       - name: Platform boundary
@@ -88,8 +90,15 @@ jobs:
           npm ci --ignore-scripts --prefix desktop
           npm audit signatures --prefix desktop
 
-      - name: Rust notices match Cargo.lock
-        run: python scripts/prepare-rust-licenses.py
+      # T5.1: licence inventory from the locked .crate archives, notices and a CycloneDX SBOM per
+      # target, from the shipped package set only. CEF's own notice files come from the prepared
+      # CEF tree in the release build, so this job passes --skip-cef-texts (the output says so).
+      - name: Notices and SBOM per target
+        run: |
+          python scripts/release-inventory.py verify-renderer
+          python scripts/release-inventory.py all --target x86_64-pc-windows-msvc --skip-cef-texts
+          python scripts/release-inventory.py all --target x86_64-unknown-linux-gnu --skip-cef-texts
+          python scripts/release-inventory.py all --target aarch64-apple-darwin
 
       - name: Formatting
         run: |

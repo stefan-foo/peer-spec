@@ -179,3 +179,155 @@ record = "tools/cef-fetch/cef-archives.json"
 verification = "tools/cef-fetch/cef_fetch.py checks size, SHA-1 and SHA-256 before extraction; crates/peer-spec-desktop/build.rs refuses any other CEF directory"
 offline = "PEERSPEC_CEF_ARCHIVE_DIR or --archive-dir names a directory holding the recorded archive"
 note = "CREDITS.html lists Chromium's third-party components and their licences; the legal review of the shipped Chromium is a release prerequisite (design 9.2)"
+
+# Release inventory (SPEC-008 T5.1; `scripts/release-inventory.py`) ----------------------------
+#
+# What each release target ships. The Cargo packages reachable through normal (non-build,
+# non-dev) dependency edges from `shipped-crates`, resolved for the target, are the shipped Rust
+# set; everything else Cargo resolves (build scripts, download tools, generators) is build-only
+# and is left out of notices and the SBOM. Proc-macro crates count as shipped: they are normal
+# dependencies and listing them is the conservative choice. `npm` says whether the `desktop`
+# interface's production dependencies ship. System runtimes come from `[[system-runtime]]` by
+# `os`; the CEF distribution from `[[binary-distribution]]` by `targets`.
+[[release-target]]
+target = "x86_64-pc-windows-msvc"
+os = "windows"
+product = "Peer Spec desktop"
+shipped-crates = ["peer-spec-desktop", "peer-spec-probe"]
+npm = true
+
+[[release-target]]
+target = "x86_64-unknown-linux-gnu"
+os = "linux"
+product = "Peer Spec desktop"
+shipped-crates = ["peer-spec-desktop", "peer-spec-probe"]
+npm = true
+
+# The native Swift app that `scripts/build-app.sh` builds. The Tauri desktop app is not part of
+# the macOS bundle it produces; add `peer-spec-desktop` and `npm = true` when a macOS desktop
+# package ships (T5.2).
+[[release-target]]
+target = "aarch64-apple-darwin"
+os = "macos"
+product = "Peer Spec"
+shipped-crates = ["peer-spec-ffi", "peer-spec-probe"]
+npm = false
+
+# The vendored renderer (`vendor/renderer/manifest.json`) ships in every target. `version` pins
+# the audited release; `verify-renderer` compares it with the manifest and the manifest's file
+# hashes with the files. `licence-keys` name entries of the manifest's `licenses` map. A component
+# without `version` is a transitive licence notice whose version the manifest does not record.
+[[renderer-component]]
+name = "mermaid"
+version = "11.17.2"
+license = "MIT"
+license-keys = ["mermaid"]
+
+[[renderer-component]]
+name = "dompurify"
+version = "3.4.15"
+license = "Apache-2.0 OR MPL-2.0"
+license-keys = ["dompurify"]
+
+[[renderer-component]]
+name = "highlight.js"
+version = "11.12.0"
+license = "BSD-3-Clause"
+license-keys = ["highlight.js"]
+
+[[renderer-component]]
+name = "elkjs"
+license = "EPL-2.0"
+license-keys = ["mermaid-transitive-elkjs"]
+note = "Transitive of Mermaid; EPL-2.0, unmodified, replaceable (weak-copyleft exception above)."
+
+[[renderer-component]]
+name = "khroma"
+version = "2.1.0"
+license = "MIT"
+license-keys = ["mermaid-transitive-khroma"]
+
+# Canonical licence texts for crates whose `.crate` archive carries no licence file. Each text is
+# pinned by SHA-256. MIT, Apache-2.0 and MPL-2.0 were taken unchanged from the earlier
+# consolidated notice (`vendor/RUST_NOTICES.txt`, the blocks of unicode-casefold and uniffi_core).
+# BSD-2-Clause and BSD-3-Clause are the SPDX standard texts, typed in by hand: a lawyer should
+# compare them with https://spdx.org/licenses/ in the legal review (REQ-059.5).
+[[license-text]]
+license = "Apache-2.0"
+file = "supply-chain/license-texts/Apache-2.0.txt"
+sha256 = "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+source = "vendor/RUST_NOTICES.txt, LICENSE-APACHE of unicode-casefold 0.2.0"
+
+[[license-text]]
+license = "MIT"
+file = "supply-chain/license-texts/MIT.txt"
+sha256 = "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+source = "vendor/RUST_NOTICES.txt, LICENSE-MIT of unicode-casefold 0.2.0"
+
+[[license-text]]
+license = "MPL-2.0"
+file = "supply-chain/license-texts/MPL-2.0.txt"
+sha256 = "66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172"
+source = "vendor/RUST_NOTICES.txt, LICENSE-MPL-2.0 of uniffi_core 0.32.1"
+
+[[license-text]]
+license = "BSD-2-Clause"
+file = "supply-chain/license-texts/BSD-2-Clause.txt"
+sha256 = "d1b92d66cfbe2efe1392d51147fdc9f72e8f6b4c244b1904ff68954f373367b4"
+source = "SPDX standard text, typed in by hand; compare in the legal review"
+
+[[license-text]]
+license = "BSD-3-Clause"
+file = "supply-chain/license-texts/BSD-3-Clause.txt"
+sha256 = "7c2fcb169ec5ae6505f1e98e3175b190dea620e59628e00ab8d1c1f9dd9fdc0d"
+source = "SPDX standard text, typed in by hand; compare in the legal review"
+
+# A Cargo package whose archive has no licence file is admitted only through an entry here, pinned
+# to `name@version`, so an update is checked again. `licenses` are the identifiers of the crate's
+# licence expression whose canonical text (`[[license-text]]`) is included; they must satisfy the
+# expression. The notice also carries the archive's own README, which holds the attribution.
+[[license-text-fallback]]
+crates = ["Inflector@0.11.4"]
+licenses = ["BSD-2-Clause"]
+evidence = "The archive has README.md and no licence file; Cargo.toml declares BSD-2-Clause."
+
+[[license-text-fallback]]
+crates = ["alloc-stdlib@0.3.0"]
+licenses = ["BSD-3-Clause"]
+evidence = "The archive has README.md and no licence file; Cargo.toml declares BSD-3-Clause."
+
+[[license-text-fallback]]
+crates = [
+    "block2@0.6.2", "convert_case@0.4.0", "dlopen2@0.8.2", "dlopen2_derive@0.4.3", "objc2@0.6.4",
+    "objc2-encode@4.1.0", "objc2-foundation@0.3.2", "phf@0.8.0", "phf@0.10.1", "phf_generator@0.10.0",
+    "phf_macros@0.10.0", "phf_shared@0.8.0", "phf_shared@0.10.0", "plist@1.10.1",
+    "specta@2.0.0-rc.25", "specta-macros@2.0.0-rc.25",
+]
+licenses = ["MIT"]
+evidence = "The archives have no licence file; Cargo.toml declares MIT. The canonical text has no copyright holder, so the notice includes the archive README and the manifest's authors and repository."
+
+[[license-text-fallback]]
+crates = [
+    "cef@152.3.0+152.0.6", "cef-dll-sys@152.3.0+152.0.6", "defmt-parser@1.0.0", "dispatch2@0.3.1",
+    "fxhash@0.2.1", "mac@0.1.1", "match_token@0.1.0", "objc2-app-kit@0.3.2",
+    "objc2-core-foundation@0.3.2", "objc2-core-graphics@0.3.2", "objc2-exception-helper@0.1.1",
+    "objc2-io-surface@0.3.2", "objc2-javascript-core@0.3.2", "objc2-quartz-core@0.3.2",
+    "objc2-security@0.3.2", "objc2-web-kit@0.3.2", "tauri-runtime-cef@3.0.0-alpha.5",
+    "unicode-casefold@0.2.0",
+]
+licenses = ["MIT", "Apache-2.0"]
+evidence = "The archives have no licence file; Cargo.toml declares MIT and Apache-2.0 as alternatives (some also Zlib, whose text is not retained). Both retained texts are included."
+
+[[license-text-fallback]]
+crates = ["tauri-winit-gtk4@0.31.0-beta.3"]
+licenses = ["Apache-2.0"]
+evidence = "The archive has no licence file and no README; Cargo.toml declares Apache-2.0."
+
+[[license-text-fallback]]
+crates = [
+    "selectors@0.24.0", "selectors@0.38.0", "uniffi@0.32.1", "uniffi_bindgen@0.32.1",
+    "uniffi_core@0.32.1", "uniffi_internal_macros@0.32.1", "uniffi_macros@0.32.1",
+    "uniffi_meta@0.32.1", "uniffi_pipeline@0.32.1", "uniffi_udl@0.32.1",
+]
+licenses = ["MPL-2.0"]
+evidence = "The archives have no licence file; Cargo.toml declares MPL-2.0 (D30: unmodified registry source)."
