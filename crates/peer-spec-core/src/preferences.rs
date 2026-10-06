@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 /// Personal edit approval, captured at run admission; missing settings retain explicit review.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentEditPreferences {
     pub automatically_apply: bool,
 }

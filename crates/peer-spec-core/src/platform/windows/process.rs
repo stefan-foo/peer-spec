@@ -179,3 +179,25 @@ pub(crate) fn unblock_child_exit_signal(command: &mut Command) -> &mut Command {
 pub(crate) fn exit_signal(_status: &ExitStatus) -> Option<i32> {
     None
 }
+
+/// The running Windows release as `windows <major>.<minor>.<build>`, from `RtlGetVersion`, which
+/// (unlike `GetVersionEx`) does not depend on the application manifest. A changed build can
+/// change what the provider's sandbox enforces (SPEC-008 T1.24, DR-07).
+pub(crate) fn operating_system_release() -> io::Result<String> {
+    use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
+    use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
+    // SAFETY: zero is a valid bit pattern for this plain C structure.
+    let mut version: OSVERSIONINFOW = unsafe { std::mem::zeroed() };
+    version.dwOSVersionInfoSize = std::mem::size_of::<OSVERSIONINFOW>() as u32;
+    // SAFETY: `version` is a live, writable structure whose size field is set as required.
+    let status = unsafe { RtlGetVersion(&mut version) };
+    if status != 0 {
+        return Err(io::Error::other(format!(
+            "RtlGetVersion failed with status {status:#x}"
+        )));
+    }
+    Ok(format!(
+        "windows {}.{}.{}",
+        version.dwMajorVersion, version.dwMinorVersion, version.dwBuildNumber
+    ))
+}

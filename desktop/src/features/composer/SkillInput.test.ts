@@ -45,17 +45,18 @@ function offlineSession(): ComposerSession {
   );
 }
 
-function mountInput(send: () => void, readOnly = false) {
+function mountInput(send: () => void, submitsOnReturn = true, readOnly = false) {
   return mount(
     h(SkillInput, {
-      session: offlineSession(),
+      editor: offlineSession(),
       projection: { text: "hello", mentions: [] },
       disabled: false,
       readOnly,
       label: "Comment",
       placeholder: "Add a comment",
-      specificationId: "s1",
+      catalog: () => Promise.reject(new Error("no host in this test")),
       focusRequest: 0,
+      submitsOnReturn,
       onSend: send,
       onFailure: () => undefined,
     }),
@@ -71,6 +72,15 @@ describe("SkillInput", () => {
     expect(send).not.toHaveBeenCalled();
     expect(pressKey(field, "Enter").defaultPrevented).toBe(true);
     expect(send).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
+  it("adds a line on Enter when it does not submit, as the refiner's instructions do", () => {
+    const send = vi.fn();
+    const view = mountInput(send, false);
+    const field = queryOf(view.container, "textarea", HTMLTextAreaElement);
+    expect(pressKey(field, "Enter").defaultPrevented).toBe(false);
+    expect(send).not.toHaveBeenCalled();
     view.unmount();
   });
 
@@ -90,7 +100,7 @@ describe("SkillInput", () => {
   });
 
   it("stays focusable while the message is sent, so focus is not lost with Send", () => {
-    const view = mountInput(vi.fn(), true);
+    const view = mountInput(vi.fn(), true, true);
     const field = queryOf(view.container, "textarea", HTMLTextAreaElement);
     expect(field.readOnly).toBe(true);
     expect(field.disabled).toBe(false);

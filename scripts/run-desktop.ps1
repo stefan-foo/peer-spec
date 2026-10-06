@@ -148,11 +148,15 @@ Step "Building the desktop host (target directory $env:CARGO_TARGET_DIR)"
 Push-Location $Repo
 try {
     Invoke-Checked 'cargo build' { cargo build -p peer-spec-desktop --features tauri/custom-protocol }
+    # The core runs the containment probe from beside the application executable (T1.24).
+    Invoke-Checked 'cargo build (probe)' { cargo build -p peer-spec-probe }
 } finally {
     Pop-Location
 }
 $exe = Join-Path $env:CARGO_TARGET_DIR 'debug\peer-spec-desktop.exe'
 if (-not (Test-Path $exe)) { Fail "The build did not produce $exe." }
+$probe = Join-Path $env:CARGO_TARGET_DIR 'debug\peer-spec-probe.exe'
+if (-not (Test-Path $probe)) { Fail "The build did not produce $probe." }
 Write-Host "Built $exe"
 if ($BuildOnly) { return }
 

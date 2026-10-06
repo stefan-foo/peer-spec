@@ -5,6 +5,7 @@ import type { StorageCategory, StorageUsage } from "../../generated/bindings";
 import { describeFailure, failureCode, hasHost } from "../../ipc/host";
 import { cancelOperation, newOperationId } from "../../ipc/projects";
 import { clearTemporaryStorage, storageUsage } from "../../ipc/storage";
+import { DefaultModelReason, IntegrationSwitchRow } from "./IntegrationSwitchRow";
 import { SettingsPage } from "./SettingsPage";
 
 const categoryTitles: Readonly<Record<StorageCategory, string>> = {
@@ -18,6 +19,12 @@ const categoryTitles: Readonly<Record<StorageCategory, string>> = {
 
 const helpText =
   "Sizes are summed file lengths in this app's data directory; actual disk space recovered may differ because of filesystem sharing. Cleanup removes finished-run source copies, scratch files and debug logs, plus idle model and skill discovery and prompt-refinement files. Saved discussions, answers, drafts, proposals, source history, settings and Git worktrees are retained. Old capture copies and debug logs cannot be inspected afterward. Active runs and busy temporary files are skipped. Provider-owned history outside this data directory is not included.";
+
+const diagnosticsInfo = {
+  title: "About debug diagnostics",
+  details:
+    "Save startup logs and prompt copies for new runs. Off by default. Turning it off keeps existing diagnostic files; Clear temporary files removes them. The switch applies to new agent contexts.",
+};
 
 /** "1 item", "2 items". */
 function countOf(count: number, singular: string, plural: string): string {
@@ -253,6 +260,12 @@ export function StorageSettings({ dataDirectory }: { dataDirectory: string | nul
           </div>
         </ModalDialog>
       )}
+      <hr className="settings-rule" />
+      <div className="settings-heading">
+        <h3>Diagnostics</h3>
+      </div>
+      <DefaultModelReason />
+      <IntegrationSwitchRow label="Debug diagnostics" field="debug_diagnostics" info={diagnosticsInfo} />
     </SettingsPage>
   );
 }

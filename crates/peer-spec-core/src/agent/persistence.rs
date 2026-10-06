@@ -526,4 +526,32 @@ mod tests {
         assert!(configuration.skills_enabled);
         assert!(!configuration.debug_diagnostics);
     }
+
+    /// REQ-053.8: the run's enforcement matrix is stored when its session opens and read back
+    /// unchanged for its details, with the weakest label derivable from it.
+    #[test]
+    fn the_stored_enforcement_matrix_round_trips() {
+        use crate::agent::policy::*;
+        let fixture = crate::review::test_support::ProposalFixture::new();
+        let app = fixture.app();
+        assert_eq!(app.agent_run_containment(&fixture.run_id).unwrap(), None);
+        let policy = ContainmentPolicy::Initial;
+        let record = RunContainment::new(
+            ProviderKind::Codex,
+            &policy,
+            super::super::providers::codex::policy::matrix(&policy, crate::platform::HOST_OS),
+            vec![IntegrationRecord::new(
+                Integration::WebSearch,
+                IntegrationState::Enabled,
+            )],
+        );
+        record_containment(&fixture.database(), &fixture.run_id, &record).unwrap();
+        let stored = app.agent_run_containment(&fixture.run_id).unwrap().unwrap();
+        assert_eq!(stored, record);
+        assert_eq!(stored.weakest_label(), Some(Enforcement::NotSandboxed));
+        assert!(matches!(
+            record_containment(&fixture.database(), "missing", &record),
+            Err(WorkbenchError::NotFound(_))
+        ));
+    }
 }

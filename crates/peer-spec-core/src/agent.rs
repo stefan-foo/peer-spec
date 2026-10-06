@@ -13,6 +13,7 @@ mod output;
 mod ownership;
 mod persistence;
 mod policy;
+mod probe;
 pub mod prompts;
 mod providers;
 mod questions;
@@ -39,7 +40,7 @@ pub(crate) use ownership::RunLease;
 pub(crate) use persistence::{load as load_run, recover};
 pub use policy::{
     ContainmentPolicyNotice, ContainmentProperty, Enforcement, Integration, IntegrationRecord,
-    IntegrationState, PropertyRecord, ResidualRisk, RunContainment,
+    IntegrationState, OperatingSystem, PropertyRecord, ResidualRisk, RunContainment, ToolClass,
 };
 pub(crate) use providers::codex::provider_cache::ProviderCache;
 pub(crate) use providers::legacy_model;
@@ -792,9 +793,10 @@ impl Workbench {
         persistence::load(&transaction, run_id)
     }
 
-    /// What contained the run's provider session: its containment policy version, the expected
-    /// property labels and the integrations the provider reported (D19, REQ-053.3). `None` until
-    /// the session opened, and for runs from before schema 12.
+    /// What contained the run's provider session: its containment policy and probe versions, the
+    /// enforcement matrix that passed the probe and the integrations the provider reported (D19,
+    /// REQ-053.3, REQ-053.8). `None` until the session opened, and for runs from before schema
+    /// 12.
     pub fn agent_run_containment(
         &self,
         run_id: &str,

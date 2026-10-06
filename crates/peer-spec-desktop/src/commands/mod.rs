@@ -21,6 +21,7 @@ use peer_spec_core::{
 
 use crate::state::LaunchedWorkbench;
 
+pub(crate) mod agent_settings;
 pub(crate) mod app;
 pub(crate) mod catalog;
 pub(crate) mod changes;
@@ -28,11 +29,13 @@ pub(crate) mod composer;
 pub(crate) mod content;
 pub(crate) mod discussions;
 pub(crate) mod documents;
+pub(crate) mod editing;
 pub(crate) mod folders;
 pub(crate) mod locations;
 pub(crate) mod operations;
 pub(crate) mod preferences;
 pub(crate) mod projects;
+pub(crate) mod prompts;
 pub(crate) mod references;
 pub(crate) mod repositories;
 pub(crate) mod specifications;
