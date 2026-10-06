@@ -1285,6 +1285,7 @@
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
+- Status 2026-10-06 (user decision): no write-availability read before an accept is tried. SCN-217 is met by the core refusing the attempted acceptance before any file step and the interface showing "Accepting was refused" with the core's reason. Not-done item (1) above is closed by this decision; items (2)–(5) stay open.
 - Objective: proposal list and `proposal_presentation`; inline diff; accept reviewed, accept block and reject; conflict-policy and reconciliation outcomes; auto-apply results. Write availability comes from the core: on a read-only volume, accepting is shown as unavailable with the reason (SCN-217).
 - Traceability: REQ-046.4, REQ-045.4; SCN-217.
 - Depends on: T3.4.
