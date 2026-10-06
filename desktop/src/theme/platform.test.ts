@@ -32,4 +32,9 @@ describe("shortcutLabel", () => {
     expect(shortcutLabel({ key: "o", shift: true }, "macos")).toBe("⇧⌘O");
     expect(shortcutLabel({ key: "f", alt: true, shift: true }, "macos")).toBe("⌥⇧⌘F");
   });
+
+  it("names the Enter key as each keyboard does", () => {
+    expect(shortcutLabel({ key: "enter" }, "macos")).toBe("⌘Return");
+    expect(shortcutLabel({ key: "enter" }, "windows")).toBe("Ctrl+Enter");
+  });
 });

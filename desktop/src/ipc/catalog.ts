@@ -3,6 +3,7 @@ import type {
   CatalogSort,
   CatalogVisibility,
   PresentationPreferences,
+  SpecificationRow,
 } from "../generated/bindings";
 import { call } from "./host";
 
@@ -15,22 +16,30 @@ export function catalogView(
   return call("catalog_view", { sort, query, visibility });
 }
 
+/** Any order: the readers of the complete catalog below use only its membership and titles. */
+const anyOrder: CatalogSort = {
+  projects: "LastUpdate",
+  specifications: "LastUpdate",
+  manual_project_order: [],
+};
+
 /**
- * The titles of every registered specification (the complete catalog, whether or not its source is
- * available), by specification id, from one catalog read. A closed project's specifications are
- * absent.
+ * Every registered specification, from one read of the complete catalog (whether or not its source
+ * is available or the sidebar shows it), in no particular order. A closed project's specifications
+ * are absent.
  */
-export async function specificationTitles(): Promise<ReadonlyMap<string, string>> {
-  const catalog = await catalogView(
-    { projects: "LastUpdate", specifications: "LastUpdate", manual_project_order: [] },
-    "",
-    "Complete",
-  );
-  const rows = [
+export async function completeCatalogRows(): Promise<SpecificationRow[]> {
+  const catalog = await catalogView(anyOrder, "", "Complete");
+  return [
     ...catalog.projects.flatMap((project) => project.specifications),
     ...catalog.standalone_specs,
     ...catalog.archived,
   ];
+}
+
+/** The titles of every registered specification ({@link completeCatalogRows}), by specification id. */
+export async function specificationTitles(): Promise<ReadonlyMap<string, string>> {
+  const rows = await completeCatalogRows();
   return new Map(rows.map((row) => [row.id, row.title]));
 }
 

@@ -26,12 +26,6 @@ import type { DocumentKey, ReadingPositions } from "./readerState";
 /** Diagnostics kept on screen; older ones are dropped. */
 const shownDiagnostics = 3;
 
-/**
- * The class of the element that ends a surface's scroll content: it is in view exactly when the
- * content is scrolled to its end (read marking observes it).
- */
-export const surfaceEndClassName = "content-surface-trailing-space";
-
 /** What the content surface renders: renderer markup of one document. */
 export interface SurfaceContent {
   document: DocumentKey;
@@ -88,6 +82,11 @@ interface ContentSurfaceProps {
   discussions?: ContentDiscussions;
   /** The height the content takes when it is not scrolled, reported as it changes (transcripts only). */
   onContentHeight?: (height: number) => void;
+  /**
+   * Whether the end of the scroll content is in view (the content is scrolled to its end),
+   * reported when it changes and afresh for each new content (read marking of transcripts).
+   */
+  onEndInView?: (visible: boolean) => void;
 }
 
 /** Further than any view scrolls; the surface clamps a saved position to the content. */
@@ -158,6 +157,7 @@ export function ContentSurface({
   startAt = "top",
   discussions,
   onContentHeight,
+  onEndInView,
 }: ContentSurfaceProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -170,9 +170,9 @@ export function ContentSurface({
   const [diagramReport, setDiagramReport] = useState<DiagramReport | null>(null);
   const theme = useResolvedTheme();
   // What the frame's messages need, without recreating the channel when it changes.
-  const latest = useRef({ positions, onOpenDocument, discussions, onContentHeight });
+  const latest = useRef({ positions, onOpenDocument, discussions, onContentHeight, onEndInView });
   useEffect(() => {
-    latest.current = { positions, onOpenDocument, discussions, onContentHeight };
+    latest.current = { positions, onOpenDocument, discussions, onContentHeight, onEndInView };
   });
   // The focused discussion's block, as the frame reports it, for the card hanging under it.
   const [placement] = useState(() => new PlacementFeed());
@@ -278,6 +278,27 @@ export function ContentSurface({
     },
     [],
   );
+
+  // Whether the trailing space, which ends the scroll content, is in view. Each new content is
+  // observed afresh, so its first report is sent even when the value did not change.
+  const observesEnd = onEndInView !== undefined;
+  useEffect(() => {
+    const end = trailingRef.current;
+    if (!observesEnd || end === null) return;
+    let current = true;
+    let reported: boolean | null = null;
+    const observer = new IntersectionObserver((entries) => {
+      const visible = entries.at(-1)?.isIntersecting;
+      if (!current || visible === undefined || visible === reported) return;
+      reported = visible;
+      latest.current.onEndInView?.(visible);
+    });
+    observer.observe(end);
+    return () => {
+      current = false;
+      observer.disconnect();
+    };
+  }, [observesEnd, content]);
 
   // A resized surface shows another part of the document and needs other room after it.
   useEffect(() => {
@@ -656,7 +677,7 @@ export function ContentSurface({
             referrerPolicy="no-referrer"
             tabIndex={hidden ? -1 : 0}
           />
-          <div ref={trailingRef} className={surfaceEndClassName} />
+          <div ref={trailingRef} className="content-surface-trailing-space" />
           {diagramReport !== null && (
             <DiagramControls report={diagramReport} onZoom={zoomDiagram} onReset={resetDiagram} />
           )}

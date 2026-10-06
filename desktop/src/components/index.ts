@@ -25,6 +25,7 @@ export { ListRow, SelectableList, type ListRowProps, type SelectableListProps } 
 export { PopUpButton, type PopUpButtonProps, type PopUpOption } from "./PopUpButton";
 export { SegmentedControl, type Segment, type SegmentedControlProps } from "./SegmentedControl";
 export { useFocusAfterBusy } from "./useFocusAfterBusy";
+export { useMinuteClock } from "./useMinuteClock";
 export { useReturnFocusOnClose } from "./useReturnFocusOnClose";
 export { Separator, type SeparatorProps } from "./Separator";
 export { SplitView, type SplitPaneSpec, type SplitViewProps } from "./SplitView";

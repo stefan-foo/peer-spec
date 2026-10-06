@@ -1,6 +1,7 @@
 import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { Button, Icon, IconButton, InlineNotice, useFocusAfterBusy } from "../../components";
+import { Button, Icon, IconButton, InlineNotice, useFocusAfterBusy, useMinuteClock } from "../../components";
+import { startOfLocalDay } from "../../components/localTime";
 import type { Conversation, DiscussionAnchor } from "../../generated/bindings";
 import {
   exportDiscussion,
@@ -189,32 +190,40 @@ export function DiscussionThread({
     if (title !== undefined) onTitle?.(displayTitle(title));
   }, [title, onTitle]);
 
+  // The messages keep their identity across a reading that found no change, so the transcript is
+  // rendered again only when a message did, or when a new day changes what "today" means.
+  const messages = transcript?.messages;
+  const now = useMinuteClock();
+  const day = startOfLocalDay(now.getTime());
+  const content = useMemo(
+    () =>
+      selectedId === null || messages === undefined || messages.length === 0
+        ? null
+        : { document: transcriptKey(selectedId), markup: transcriptMarkup(messages, new Date(day)) },
+    [selectedId, messages, day],
+  );
+
   // The discussion is acknowledged as read once its newest message was seen (the end of the
   // transcript in view, in a focused window, after a short dwell), not when it is merely selected.
-  const transcriptArea = useRef<HTMLDivElement>(null);
+  // A report about earlier content does not count: new content starts unseen, and the surface
+  // reports afresh for it.
+  const [endVisible, setEndVisible] = useState(false);
+  const [endFor, setEndFor] = useState(content);
+  if (endFor !== content) {
+    setEndFor(content);
+    setEndVisible(false);
+  }
   useReadAcknowledgement({
-    area: transcriptArea,
     shown,
     conversationId: selectedId,
     readVersion: conversation?.read_message_version,
     messageVersion: conversation?.message_version,
+    endVisible,
     onAcknowledge: markConversationRead,
     onFailure: (error) => {
       setActionFailure(`The discussion could not be marked as read: ${describeFailure(error)}`);
     },
   });
-
-  // The messages keep their identity across a reading that found no change, so the transcript is
-  // rendered again only when a message did, or when a new day changes what "today" means.
-  const messages = transcript?.messages;
-  const today = useLocalDay();
-  const content = useMemo(
-    () =>
-      selectedId === null || messages === undefined || messages.length === 0
-        ? null
-        : { document: transcriptKey(selectedId), markup: transcriptMarkup(messages, today) },
-    [selectedId, messages, today],
-  );
 
   // A link in a message to another document of the specification.
   const openLink = useCallback(
@@ -524,7 +533,6 @@ export function DiscussionThread({
         <p className="empty-state discussion-empty">No messages yet</p>
       )}
       <div
-        ref={transcriptArea}
         className="discussion-transcript-area"
         data-empty={content === null || undefined}
         style={
@@ -550,6 +558,7 @@ export function DiscussionThread({
           onFindTarget={setFindTarget}
           startAt="end"
           onContentHeight={setContentHeight}
+          onEndInView={setEndVisible}
         />
       </div>
       <ProposalSuggestions
@@ -738,27 +747,4 @@ function InlineThreadHeader({
       />
     </header>
   );
-}
-
-/** The start of the current local day, renewed at each local midnight by one timer. */
-function useLocalDay(): Date {
-  const [today, setToday] = useState(startOfToday);
-  useEffect(() => {
-    const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
-    const timer = window.setTimeout(
-      () => {
-        setToday(startOfToday());
-      },
-      Math.max(0, tomorrow.getTime() - Date.now()),
-    );
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [today]);
-  return today;
-}
-
-function startOfToday(): Date {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
 }

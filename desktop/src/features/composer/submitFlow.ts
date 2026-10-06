@@ -74,6 +74,21 @@ export function failureWording(error: unknown): string {
 }
 
 /**
+ * How a failed call that records something ended: a typed refusal that the core rolled back, or a
+ * failure that may have taken effect ({@link mayHaveTakenEffect}), which the caller confirms before
+ * anything else happens. `message` is the failure's wording ({@link failureWording}).
+ */
+export type FailureTriage =
+  { kind: "refused"; code: string | undefined; message: string } | { kind: "uncertain"; message: string };
+
+/** Classifies a failed call that records something (see {@link FailureTriage}). */
+export function triageFailure(error: unknown): FailureTriage {
+  const code = failureCode(error);
+  const message = failureWording(error);
+  return mayHaveTakenEffect(code) ? { kind: "uncertain", message } : { kind: "refused", code, message };
+}
+
+/**
  * Sends `request` once and settles it. A failure that may have taken effect is checked against the
  * core's receipt before anything else happens: no receipt means nothing was posted; a receipt of
  * this draft revision means it was.
@@ -82,11 +97,9 @@ export async function submitOnce(api: SubmissionApi, request: SubmitRequest): Pr
   try {
     return { kind: "committed", receipt: await api.submitAndAct(request) };
   } catch (error: unknown) {
-    const code = failureCode(error);
-    const reason = failureWording(error);
-    if (!mayHaveTakenEffect(code)) {
-      return { kind: "refused", code, message: reason };
-    }
+    const failure = triageFailure(error);
+    if (failure.kind === "refused") return failure;
+    const reason = failure.message;
     try {
       const receipt = await api.submissionReceipt(request.submission_id);
       if (receipt === null) {
