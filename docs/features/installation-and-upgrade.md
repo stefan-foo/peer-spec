@@ -25,6 +25,6 @@ pwsh scripts/package-windows.ps1 [-SkipFrontend]
 
 It prepares the pinned CEF and the reviewed SQLite like `scripts/run-desktop.ps1` (both use `scripts/windows-build-environment.ps1`), writes the notices and SBOM with `scripts/release-inventory.py`, builds the release probe and runs `tauri build --bundles nsis` with `crates/peer-spec-desktop/tauri.package-windows.conf.json`. The first build downloads the pinned NSIS 3.11 and its plug-in into `%LOCALAPPDATA%\tauri` (recorded in `supply-chain/approvals.toml`). Use a short Cargo target directory; the script sets `%LOCALAPPDATA%\peerspec-target`.
 
-The installer uses zlib compression, not the Tauri default LZMA: the LZMA stub embeds code under CPL-1.0, which the shipped-licence allowlist does not permit without the user's approval.
+The installer uses the Tauri default LZMA compression. Its stub embeds the unmodified LZMA SDK code under CPL-1.0 (weak copyleft, approved by the user on 2026-10-06); only changes to that code itself would have to be shared.
 
 Validate with `python scripts/test-dependency-gate.py`, then inspect the installer with `7z l <installer>` (no WebView2 files; `peer-spec-probe.exe`, `libcef.dll` and `THIRD_PARTY_NOTICES\` present). A per-user silent test into a disposable folder is `"<installer>" /S /D=<folder>`, then `<folder>\uninstall.exe /S`.
