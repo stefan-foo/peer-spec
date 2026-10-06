@@ -202,6 +202,15 @@ impl RecoveryRegistry {
             .any(|(_, id, _)| id == operation_id)
     }
 
+    /// Drops the activation failure of `specification_id` once its queue was resumed (the queue
+    /// runs again, so "could not be restored" no longer holds). Returns whether one was kept.
+    pub(crate) fn activation_resolved(&self, specification_id: &str) -> bool {
+        let mut state = recover_lock(&self.state);
+        let before = state.activations.len();
+        state.activations.retain(|(id, _)| id != specification_id);
+        state.activations.len() != before
+    }
+
     pub(crate) fn creation_resolved(&self, operation_id: &str) {
         recover_lock(&self.state)
             .creations

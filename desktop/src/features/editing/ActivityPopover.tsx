@@ -16,7 +16,6 @@ import {
   InfoButton,
   InlineNotice,
   LoadingStatus,
-  MenuButton,
   useFocusAfterBusy,
 } from "../../components";
 import { useAnchoredOverlay, useDismissOnOutsidePress } from "../../components/anchoredOverlay";
@@ -27,16 +26,9 @@ import { useDiscussions } from "../discussions/DiscussionsContext";
 import { ActivityOptions } from "./ActivityOptions";
 import { AgentModeNote, AgentModePicker, EditingFailures } from "./AgentModePicker";
 import { useActivityPresenter } from "./ActivityPresenter";
-import {
-  agentModeInfo,
-  blockerDescription,
-  modeDescription,
-  modeName,
-  nextContextLabel,
-  skipLabel,
-  workerContextChoices,
-} from "./editingModel";
+import { agentModeInfo, modeDescription, modeName } from "./editingModel";
 import { JobDetail } from "./JobDetail";
+import { EditingPausedNotice } from "./QueuePausedNotice";
 import { RequestList } from "./RequestList";
 import { type EditingState, useSpecificationEditing } from "./useEditing";
 
@@ -47,7 +39,8 @@ import "./activity.css";
  * the selected specification's agent mode, request queue and options. It is the same state the
  * composers' receipts and Settings show, from the core, refreshed by `EditingChanged` notices and
  * never polled. The button is disabled while no specification is selected, and shows a warning
- * dot while a request needs attention. The popover is a non-modal dialog: Escape closes it and
+ * dot while the core says the activity needs attention (a request does, or the queue is paused
+ * for a reason other than Pause), which stays until that is resolved. The popover is a non-modal dialog: Escape closes it and
  * returns focus to the button; so does a click outside it or focus leaving it.
  */
 export function ActivityButton(): ReactElement {
@@ -56,17 +49,18 @@ export function ActivityButton(): ReactElement {
   const editing = useSpecificationEditing(specificationId);
   const button = useRef<HTMLButtonElement>(null);
   const open = presenter?.open === true && specificationId !== null;
-  const attention = editing.activity?.jobs.some((job) => job.needs_attention) === true;
+  const attention = editing.activity?.needs_attention === true;
+  const paused = editing.activity?.paused === true && editing.activity.effective_mode !== "ParallelSessions";
   return (
     <>
       <IconButton
         ref={button}
         variant="toolbar"
-        label={attention ? "Activity, a request needs attention" : "Activity"}
+        label={activityLabel(attention, paused)}
         icon={
           <span className="activity-button-icon">
             <Icon name="activity" />
-            {attention && <span className="activity-attention-dot" aria-hidden="true" />}
+            {(attention || paused) && <span className="activity-attention-dot" aria-hidden="true" />}
           </span>
         }
         aria-haspopup="dialog"
@@ -96,7 +90,6 @@ function ActivityPopover({
   const detail = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const [optionsOpen, setOptionsOpen] = useState(false);
-  const [contextOpen, setContextOpen] = useState(false);
   const [navigationFailure, setNavigationFailure] = useState<string | null>(null);
   const focused = useRef(false);
   const { activity, busy } = editing;
@@ -147,7 +140,7 @@ function ActivityPopover({
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
-    // A modal question (Run now) and the options panel take Escape for themselves.
+    // A modal question and the options panel take Escape for themselves.
     if (event.target instanceof Element && event.target.closest("dialog") !== null) return;
     event.preventDefault();
     event.stopPropagation();
@@ -202,12 +195,8 @@ function ActivityPopover({
             onOpenOptions={() => {
               setOptionsOpen(true);
             }}
-            contextOpen={contextOpen}
-            onContextOpenChange={setContextOpen}
           />
-          {activity.blocker !== null && activity.blocker.job_ids[0] !== undefined && (
-            <BlockerBar editing={editing} onShow={(jobId) => presenter?.select(jobId)} />
-          )}
+          <EditingPausedNotice editing={editing} onShowRequest={(jobId) => presenter?.select(jobId)} />
           <hr className="activity-rule" />
           {activity.jobs.length === 0 ? (
             <EmptyState
@@ -276,21 +265,14 @@ function ActivityHeader({
   editing,
   titleId,
   onOpenOptions,
-  contextOpen,
-  onContextOpenChange,
 }: {
   editing: EditingState;
   titleId: string;
   onOpenOptions: () => void;
-  contextOpen: boolean;
-  onContextOpenChange: (open: boolean) => void;
 }): ReactElement | null {
   const { activity, actions, busy } = editing;
   if (activity === null) return null;
   const ordered = activity.effective_mode !== "ParallelSessions";
-  const workerMode = activity.selected_mode === "SingleWorker" && activity.effective_mode === "SingleWorker";
-  const compactUnavailable = activity.compact_context === "Unavailable";
-  const showsReason = ordered && activity.reason !== null && activity.blocker?.kind !== "NeedsAttention";
 
   return (
     <div className="activity-header">
@@ -302,13 +284,6 @@ function ActivityHeader({
         {activity.mode_change_pending && (
           <p className="activity-caption">{`Next mode: ${modeName(activity.selected_mode)} · Finishing existing work`}</p>
         )}
-        {showsReason && <p className="activity-caption">{activity.reason}</p>}
-        {workerMode && activity.next_context_action !== null && (
-          <p className="activity-caption">{`Next worker request: ${nextContextLabel(activity.next_context_action)}`}</p>
-        )}
-        {workerMode && compactUnavailable && (
-          <p className="activity-caption">Compaction is not available for this worker’s provider.</p>
-        )}
       </div>
       <div className="activity-header-controls">
         <div className="activity-mode">
@@ -317,37 +292,17 @@ function ActivityHeader({
           <InfoButton title={agentModeInfo.title} details={agentModeInfo.details} />
         </div>
         <div className="activity-header-buttons">
-          {ordered && (
+          {ordered && !activity.paused && (
             <Button
               size="small"
               disabled={busy}
-              title={activity.paused ? "Resume queued work" : "Pause after the current request"}
+              title="Pause after the current request"
               onClick={() => {
-                void (activity.paused ? actions?.resume() : actions?.pause());
+                void actions?.pause();
               }}
             >
-              {activity.paused ? "Resume" : "Pause"}
+              Pause
             </Button>
-          )}
-          {workerMode && (
-            <MenuButton
-              label="Worker context for the next submitted request"
-              icon={<Icon name="refresh" size={14} />}
-              variant="borderless"
-              size="small"
-              align="end"
-              disabled={busy}
-              open={contextOpen}
-              onOpenChange={onContextOpenChange}
-              actions={workerContextChoices(activity).map((choice) => ({
-                label: choice.label,
-                checked: choice.checked,
-                disabled: choice.disabled,
-                onSelect: () => {
-                  void actions?.nextContext(choice.compact);
-                },
-              }))}
-            />
           )}
           <Button
             size="small"
@@ -365,47 +320,10 @@ function ActivityHeader({
   );
 }
 
-function BlockerBar({
-  editing,
-  onShow,
-}: {
-  editing: EditingState;
-  onShow: (jobId: string) => void;
-}): ReactElement | null {
-  const { activity, actions, busy } = editing;
-  const blocker = activity?.blocker ?? null;
-  const first = blocker?.job_ids[0];
-  if (activity === null || blocker === null || first === undefined) return null;
-  return (
-    <div className="activity-blocker">
-      <span className="activity-blocker-text">
-        <Icon name="error" size={14} />
-        <span role="status">{blockerDescription(blocker, activity.jobs)}</span>
-      </span>
-      <span className="activity-pane-spacer" />
-      <Button
-        size="small"
-        onClick={() => {
-          onShow(first);
-        }}
-      >
-        Show request
-      </Button>
-      {/* Only ended requests can be skipped; recovery and resubmission need the person's own action. */}
-      {blocker.kind === "NeedsAttention" && (
-        <Button
-          size="small"
-          disabled={busy}
-          title="Mark these requests as skipped and resume the queue. Requests that depend on them remain blocked."
-          onClick={() => {
-            void actions?.resume(true);
-          }}
-        >
-          {skipLabel(blocker)}
-        </Button>
-      )}
-    </div>
-  );
+/** The toolbar button's accessible name: what needs attention, or that the queue is paused. */
+function activityLabel(attention: boolean, paused: boolean): string {
+  if (paused) return "Activity, queue paused";
+  return attention ? "Activity, a request needs attention" : "Activity";
 }
 
 function EmptyState({ title, detail }: { title: string; detail: string }): ReactElement {

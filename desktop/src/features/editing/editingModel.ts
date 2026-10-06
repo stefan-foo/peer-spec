@@ -8,41 +8,54 @@ import type {
 
 /**
  * The words and the pure presentation rules of a specification's editing activity (`agent.md` §2,
- * `EditingActivity.swift`). Which request may move, run now or be removed, what blocks a paused
- * queue and whether Compact is available are the core's answers, carried by fields of the
- * snapshot; this file only names them and arranges the list the commands act on.
+ * `EditingActivity.swift`). Which request may be revised, retried or removed, what pauses or blocks
+ * the queue and whether it needs attention are the core's answers, carried by fields of the
+ * snapshot; this file only names them and picks the requests a view shows.
  */
 
-/** The agent modes in the native order, with the name the pop-ups and the header use. */
+/**
+ * The agent modes the desktop app offers, in sentence case (DESIGN.md 60). Single worker stays a
+ * core mode that another app can select; this app shows it read-only and offers these two.
+ */
 export const modeChoices: ReadonlyArray<{ value: EditingMode; label: string }> = [
-  { value: "ParallelSessions", label: "Parallel" },
-  { value: "SequentialSessions", label: "Sequential" },
-  { value: "SingleWorker", label: "Single worker" },
+  { value: "ParallelSessions", label: "At the same time" },
+  { value: "SequentialSessions", label: "One at a time" },
 ];
 
 /** The short name of a mode. */
 export function modeName(mode: EditingMode): string {
-  return modeChoices.find((choice) => choice.value === mode)?.label ?? mode;
+  switch (mode) {
+    case "ParallelSessions":
+      return "At the same time";
+    case "SequentialSessions":
+      return "One at a time";
+    case "SingleWorker":
+      return "Single worker";
+  }
 }
 
 /** What a mode does, as the Activity header words it. */
 export function modeDescription(mode: EditingMode): string {
   switch (mode) {
     case "ParallelSessions":
-      return "Agent sessions run in parallel";
+      return "Agent edits run at the same time";
     case "SequentialSessions":
-      return "Agent sessions run in sequence";
+      return "Agent edits run one at a time, in order";
     case "SingleWorker":
       return "A single worker runs submitted requests";
   }
 }
 
-/** The explanation behind the Agent mode info icon (Swift's text). */
+/** The explanation behind the Agent mode info icon. */
 export const agentModeInfo = {
   title: "About agent modes",
   details:
-    "Applies to this specification. Parallel lets sessions run independently; Sequential orders their edits; Single worker receives drafts explicitly sent with Submit work. Existing work keeps its submitted choices.",
+    "Applies to this specification. At the same time lets each discussion’s agent edit independently. One at a time queues Agent requests and runs them in order, each after the previous result is reviewed; a failed or rejected request pauses the queue until you retry it or resume. Ask always runs at once. Existing work keeps its submitted choices.",
 };
+
+/** Why a specification in Single worker mode shows that mode read-only. */
+export const singleWorkerNote =
+  "Single worker was chosen in another app and is not offered here. Choose At the same time or One at a time to switch.";
 
 /** The state of a request as a person reads it. */
 export function jobStateLabel(state: EditingJobState): string {
@@ -62,7 +75,7 @@ export function jobStateLabel(state: EditingJobState): string {
     case "Failed":
       return "Failed";
     case "Cancelled":
-      return "Cancelled";
+      return "Stopped";
     case "Rejected":
       return "Rejected";
     case "RecoveryRequired":
@@ -80,6 +93,7 @@ export function jobStateLabel(state: EditingJobState): string {
 export function diagnosticSeverity(state: EditingJobState): "information" | "warning" | "error" {
   switch (state) {
     case "Skipped":
+    case "Cancelled":
       return "information";
     case "NeedsClarification":
     case "NeedsResubmission":
@@ -89,58 +103,110 @@ export function diagnosticSeverity(state: EditingJobState): "information" | "war
   }
 }
 
-/** The states a request can still be revised from (Edit queued request, Revise and resubmit). */
-export function canRevise(state: EditingJobState): boolean {
-  switch (state) {
-    case "Queued":
-    case "NeedsResubmission":
-    case "Failed":
-    case "Cancelled":
-    case "Rejected":
-    case "RecoveryRequired":
-    case "NeedsClarification":
-      return true;
-    default:
-      return false;
-  }
-}
-
 /** Words the core's typed blocker; `jobs` supplies only the state of a single blocking request. */
 export function blockerDescription(blocker: QueueBlocker, jobs: readonly EditingJob[]): string {
   const count = blocker.job_ids.length;
   switch (blocker.kind) {
     case "NeedsAttention": {
       const only = count === 1 ? jobs.find((job) => job.job_id === blocker.job_ids[0]) : undefined;
-      if (only === undefined) return `${String(count)} requests block the queue`;
+      if (only === undefined) return `${String(count)} requests need attention`;
       switch (only.state) {
         case "Failed":
-          return "A failed request blocks the queue";
+          return "A request failed";
         case "Rejected":
-          return "A rejected request blocks the queue";
-        case "Cancelled":
-          return "A cancelled request blocks the queue";
+          return "A request’s result was rejected";
         case "NeedsClarification":
-          return "A request needs your answer before the queue can continue";
+          return "A request needs your answer";
         default:
-          return "A request blocks the queue";
+          return "A request needs attention";
       }
     }
     case "RecoveryRequired":
-      return count === 1
-        ? "A request needs recovery before the queue can continue"
-        : `${String(count)} requests need recovery before the queue can continue`;
+      return count === 1 ? "A request needs recovery" : `${String(count)} requests need recovery`;
     case "NeedsResubmission":
       return count === 1
-        ? "A waiting request needs to be resubmitted before the queue can continue"
-        : `${String(count)} waiting requests need to be resubmitted before the queue can continue`;
+        ? "A waiting request needs to be resubmitted"
+        : `${String(count)} waiting requests need to be resubmitted`;
   }
 }
 
-/** The button that skips the requests holding the queue. */
-export function skipLabel(blocker: QueueBlocker): string {
-  return blocker.job_ids.length === 1
-    ? "Skip and resume"
-    : `Skip ${String(blocker.job_ids.length)} and resume`;
+/**
+ * What a paused queue's indicator says and offers (decision 3, DESIGN.md 60): its title from the
+ * core's typed pause reason, a line saying how to continue, the request to show and the one Retry
+ * runs again (the first blocking request the core lets retry), and whether Resume continues without
+ * the blocking requests (it skips them, as the core's `continue_after_failure`). `null` while the
+ * queue runs or the specification runs its edits at the same time.
+ */
+export interface PauseSummary {
+  title: string;
+  detail: string;
+  /** The request Show request selects: the first blocking request, if any. */
+  showJobId: string | null;
+  /** The request Retry runs again, if the core allows it. */
+  retryJob: EditingJob | null;
+  /** Resume skips the ended requests that hold the queue. */
+  resumeSkips: boolean;
+}
+
+export function pauseSummary(activity: EditingActivity | null): PauseSummary | null {
+  if (activity === null || !activity.paused || activity.effective_mode === "ParallelSessions") return null;
+  const blocker = activity.blocker;
+  const blocking = blocker?.job_ids ?? [];
+  const retryJob = activity.jobs.find((job) => blocking.includes(job.job_id) && job.can_retry) ?? null;
+  const resumeSkips = blocker?.kind === "NeedsAttention";
+  const title =
+    blocker === null
+      ? pausedTitle(activity)
+      : `Queue paused: ${lowerFirst(blockerDescription(blocker, activity.jobs))}`;
+  return {
+    title,
+    detail: pausedDetail(activity, retryJob !== null, resumeSkips),
+    showJobId: blocking[0] ?? null,
+    retryJob,
+    resumeSkips,
+  };
+}
+
+function lowerFirst(text: string): string {
+  return /^\d/.test(text) ? text : text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+function pausedTitle(activity: EditingActivity): string {
+  switch (activity.pause_reason) {
+    case "Restart":
+      return "Queue paused after restart";
+    case "RestoreFailed":
+      return "The queue could not be restored after restart";
+    case "RequestFailed":
+      return "Queue paused: a request failed";
+    case "ResultRejected":
+      return "Queue paused: a request’s result was rejected";
+    case "NeedsClarification":
+      return "Queue paused: a request needs your answer";
+    case "RecoveryRequired":
+      return "Queue paused: a change needs recovery";
+    case "NeedsResubmission":
+      return "Queue paused: waiting requests need to be resubmitted";
+    case "DispatchFailed":
+      return "Queue paused: the next request could not start";
+    case "User":
+    case null:
+      return "Queue paused";
+  }
+}
+
+function pausedDetail(activity: EditingActivity, canRetry: boolean, resumeSkips: boolean): string {
+  if (canRetry) return "Retry the request, or resume with the next one.";
+  if (resumeSkips) return "Resume to continue with the next request.";
+  if (activity.blocker?.kind === "RecoveryRequired") {
+    return "Resolve the recovery on the specification, then resume.";
+  }
+  if (activity.blocker?.kind === "NeedsResubmission")
+    return "Edit or remove the waiting requests, then resume.";
+  if (activity.pause_reason === "DispatchFailed" && activity.reason !== null) {
+    return `${activity.reason} Resume to try again.`;
+  }
+  return "Waiting requests start when you resume.";
 }
 
 /** The requests newest submission first, as the list shows them. */
@@ -148,34 +214,15 @@ export function newestFirst(jobs: readonly EditingJob[]): EditingJob[] {
   return [...jobs].sort((a, b) => b.submission_order - a.submission_order);
 }
 
-/** The ids of the waiting requests in the core's queue order: the basis of every reorder command. */
-export function queueOrder(jobs: readonly EditingJob[]): string[] {
-  return jobs
-    .flatMap((job) => (job.queue_position === null ? [] : [{ id: job.job_id, position: job.queue_position }]))
-    .sort((a, b) => a.position - b.position)
-    .map((entry) => entry.id);
-}
-
-/** The queue order after moving `jobId` by `offset` places, or `null` when it cannot move there. */
-export function movedBy(order: readonly string[], jobId: string, offset: -1 | 1): string[] | null {
-  const index = order.indexOf(jobId);
-  const target = index + offset;
-  if (index < 0 || target < 0 || target >= order.length) return null;
-  const next = [...order];
-  const moved = next[index];
-  const other = next[target];
-  if (moved === undefined || other === undefined) return null;
-  next[index] = other;
-  next[target] = moved;
-  return next;
-}
-
-/** The queue order after dropping `dragged` just before `target`, or `null` when that changes nothing. */
-export function movedBefore(order: readonly string[], dragged: string, target: string): string[] | null {
-  if (dragged === target || !order.includes(dragged) || !order.includes(target)) return null;
-  const next = order.filter((id) => id !== dragged);
-  next.splice(next.indexOf(target), 0, dragged);
-  return next.every((id, index) => id === order[index]) ? null : next;
+/**
+ * This discussion's waiting requests in queue order: the pending items above its composer, which
+ * run on their own when the agent is free and can be edited or removed before they start.
+ */
+export function pendingJobsOf(activity: EditingActivity | null, conversationId: string | null): EditingJob[] {
+  if (activity === null || conversationId === null) return [];
+  return activity.jobs
+    .filter((job) => job.conversation_id === conversationId && job.queue_position !== null)
+    .sort((a, b) => (a.queue_position ?? 0) - (b.queue_position ?? 0));
 }
 
 /** This discussion's waiting request, which is the one that holds a place in the queue. */
@@ -183,13 +230,13 @@ export function waitingJobOf(
   activity: EditingActivity | null,
   conversationId: string | null,
 ): EditingJob | null {
-  if (activity === null || conversationId === null) return null;
-  return (
-    activity.jobs.find((job) => job.conversation_id === conversationId && job.queue_position !== null) ?? null
-  );
+  return pendingJobsOf(activity, conversationId)[0] ?? null;
 }
 
-/** The discussion's newest request that was not skipped: the one its composer shows a receipt for. */
+/**
+ * The discussion's newest request that was not skipped and is no longer waiting: the one its
+ * composer shows a status line for (waiting requests are pending items instead).
+ */
 export function receiptJobOf(
   activity: EditingActivity | null,
   conversationId: string | null,
@@ -200,27 +247,28 @@ export function receiptJobOf(
     if (job.conversation_id !== conversationId || job.state === "Skipped") continue;
     if (newest === null || job.submission_order > newest.submission_order) newest = job;
   }
-  return newest;
+  return newest === null || newest.queue_position !== null ? null : newest;
 }
 
-/** The earlier requests a request may require a saved result from, in queue order. */
-export function prerequisiteChoices(jobs: readonly EditingJob[], job: EditingJob): EditingJob[] {
-  const own = jobs.findIndex((candidate) => candidate.job_id === job.job_id);
-  return jobs.slice(0, own < 0 ? 0 : own).filter((candidate) => candidate.state !== "Skipped");
+/**
+ * Whether a discussion is affected by its paused queue, so its composer repeats the paused
+ * indicator: it has a waiting request, or one of its requests holds the queue.
+ */
+export function pauseAffects(activity: EditingActivity | null, conversationId: string | null): boolean {
+  if (activity === null || conversationId === null || pauseSummary(activity) === null) return false;
+  const blocking = activity.blocker?.job_ids ?? [];
+  return activity.jobs.some(
+    (job) =>
+      job.conversation_id === conversationId &&
+      (job.queue_position !== null || blocking.includes(job.job_id)),
+  );
 }
 
-/** The first characters of a request's instruction, for a pop-up entry or a mention. */
+/** The first characters of a request's instruction, for a pending item or a mention. */
 export function instructionExcerpt(instruction: string, characters = 50): string {
   const collapsed = instruction.replace(/\s+/g, " ").trim();
   const letters = Array.from(collapsed);
   return letters.length <= characters ? collapsed : `${letters.slice(0, characters).join("")}…`;
-}
-
-/** The tooltip of Run now: what it does, or why a request with a prerequisite stays in the queue. */
-export function runNowHelp(job: EditingJob): string {
-  return job.requires_job_id === null
-    ? "Run this queued request alongside other sessions"
-    : "Requests with a required result must stay in the queue";
 }
 
 /** The local date and time of a request's submission, and the fallback when the core has none. */
@@ -232,34 +280,4 @@ export function submittedTimes(submittedAt: string | null): { text: string; full
     text: instant.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }),
     full: instant.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "long" }),
   };
-}
-
-/** What the next worker request does with its context, as the header says it. */
-export function nextContextLabel(action: string): string {
-  return action === "Compact" ? "Compaction" : "Fresh context";
-}
-
-/**
- * The worker context actions for the next submitted request: Fresh context is always offered, and
- * Compact only while the core says the worker's provider can compact (`compact_context`); it is
- * shown disabled, never hidden, when the provider cannot (REQ-062.3, SCN-252). While no provider is
- * configured the core says nothing and refuses nothing here, so Compact stays selectable.
- */
-export function workerContextChoices(
-  activity: Pick<EditingActivity, "next_context_action" | "compact_context">,
-): ReadonlyArray<{ compact: boolean; label: string; checked: boolean; disabled: boolean }> {
-  return [
-    {
-      compact: false,
-      label: "Fresh context for next request",
-      checked: activity.next_context_action === "Fresh",
-      disabled: false,
-    },
-    {
-      compact: true,
-      label: "Compact before next request",
-      checked: activity.next_context_action === "Compact",
-      disabled: activity.compact_context === "Unavailable",
-    },
-  ];
 }

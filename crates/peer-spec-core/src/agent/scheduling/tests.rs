@@ -1047,13 +1047,22 @@ fn scheduling_partial_review_and_rejection_retain_saved_subset_and_block_depende
     let receipt: serde_json::Value = serde_json::from_str(&receipt).unwrap();
     assert_eq!(receipt["source_operations"].as_array().unwrap().len(), 1);
     let view = app.editing_activity(&fixture.specification_id).unwrap();
+    assert_eq!(view.pause_reason, Some(QueuePauseReason::ResultRejected));
+    let after = app.latest_change_sequence();
     app.resume_editing_queue(&fixture.specification_id, view.revision, true)
         .unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(250));
+    // Explicit continuation cannot fulfill a required source result: the dependent fails
+    // visibly and pauses the queue for Retry or Resume instead of holding it with no action.
+    assert!(await_notice(&app, after, run_changed(&second.run_id)));
     assert_eq!(
         app.agent_run(&second.run_id).unwrap().status,
-        AgentRunStatus::Queued,
-        "explicit continuation cannot fulfill a required source result"
+        AgentRunStatus::Failed
+    );
+    let view = app.editing_activity(&fixture.specification_id).unwrap();
+    assert_eq!(view.pause_reason, Some(QueuePauseReason::RequestFailed));
+    assert_eq!(
+        view.blocker.map(|blocker| blocker.job_ids),
+        Some(vec![second.run_id.clone()])
     );
 }
 
@@ -1367,9 +1376,15 @@ fn scheduling_run_now_parallel_review_does_not_block_independent_queue_and_retai
             [&independent.run_id],
         )
         .unwrap();
+    // The prerequisite's review is still open: the dependent waits for it without pausing.
     assert!(
-        !app.dispatch_editing_head(&fixture.specification_id)
+        app.dispatch_editing_head(&fixture.specification_id)
             .unwrap()
+    );
+    assert!(
+        !app.editing_activity(&fixture.specification_id)
+            .unwrap()
+            .paused
     );
     assert_eq!(
         app.agent_run(&dependent.run_id).unwrap().status,
@@ -2540,17 +2555,17 @@ fn scheduling_failed_pause_write_is_reported_as_recovery_changed() {
     enqueue(&app, &fixture.conversation_id, None);
     unpause_without_dispatch(&app, &fixture.specification_id);
     {
-        // The head can no longer be dispatched: its specification became unavailable.
-        let mut state = app.writer().unwrap();
+        // The claim itself fails: the head's stored state cannot be read. (An unavailable
+        // specification no longer fails a dispatch; the head waits for it.)
+        let state = app.writer().unwrap();
         state
             .store
             .connection
             .execute(
-                "UPDATE specifications SET available=0 WHERE id=?1",
+                "UPDATE editing_jobs SET state='Unreadable' WHERE specification_id=?1",
                 [&fixture.specification_id],
             )
             .unwrap();
-        state.publish_catalog().unwrap();
         state
             .store
             .connection
@@ -2574,8 +2589,229 @@ fn scheduling_failed_pause_write_is_reported_as_recovery_changed() {
         "{diagnostic}"
     );
     assert!(
-        !app.editing_activity(&fixture.specification_id)
+        !fixture
+            .database()
+            .query_row(
+                "SELECT paused FROM editing_specs WHERE specification_id=?1",
+                [&fixture.specification_id],
+                |row| row.get::<_, bool>(0),
+            )
             .unwrap()
-            .paused
     );
+}
+
+/// Sets the stored state of `job` and the status of its run, as a dispatched job that ended.
+fn ended(app: &Workbench, job: &AgentRun, state: &str, status: AgentRunStatus) {
+    let writer = app.writer().unwrap();
+    writer
+        .store
+        .connection
+        .execute(
+            "UPDATE editing_jobs SET state=?2 WHERE id=?1",
+            params![job.run_id, state],
+        )
+        .unwrap();
+    let mut run = job.clone();
+    run.status = status;
+    persistence::save(&writer.store.connection, &run).unwrap();
+}
+
+/// Takes one claim on the queue head without admitting a provider.
+fn claim(app: &Workbench, id: &str) -> dispatch::HeadClaim {
+    dispatch::claim_head(&app.writer().unwrap(), id).unwrap()
+}
+
+/// Makes the specification unavailable, so a dispatcher only ever waits.
+fn make_unavailable(app: &Workbench, id: &str) {
+    let mut state = app.writer().unwrap();
+    state
+        .store
+        .connection
+        .execute("UPDATE specifications SET available=0 WHERE id=?1", [id])
+        .unwrap();
+    state.publish_catalog().unwrap();
+}
+
+fn job_of<'a>(activity: &'a EditingActivity, id: &str) -> &'a EditingJob {
+    activity.jobs.iter().find(|job| job.job_id == id).unwrap()
+}
+
+/// Decision 3 of the queue simplification (SPEC-008 D41): a request stopped by Stop or Quit ends
+/// as Cancelled without pausing, and the next request is claimed at once; the stopped one offers
+/// Retry.
+#[test]
+fn scheduling_stopped_request_lets_the_next_one_start() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let first = enqueue(&app, &fixture.conversation_id, None);
+    let chat = new_conversation(&app, &fixture.specification_id, "The next request");
+    let second = enqueue(&app, &chat, None);
+    unpause_without_dispatch(&app, &fixture.specification_id);
+    ended(&app, &first, "Running", AgentRunStatus::Stopped);
+    match claim(&app, &fixture.specification_id) {
+        dispatch::HeadClaim::Dispatch(claimed) => assert_eq!(claimed.0.job_id, second.run_id),
+        _ => panic!("the request after a stopped one was not claimed"),
+    }
+    let activity = app.editing_activity(&fixture.specification_id).unwrap();
+    assert!(!activity.paused);
+    assert_eq!(activity.blocker, None);
+    let stopped = job_of(&activity, &first.run_id);
+    assert_eq!(stopped.state, EditingJobState::Cancelled);
+    assert!(stopped.can_retry);
+}
+
+/// A failure pauses the queue with a typed reason; Retry queues the same input again at the same
+/// position and resumes the queue. The specification is unavailable meanwhile, so the woken
+/// dispatcher waits instead of pausing (a temporary refusal).
+#[test]
+fn scheduling_failure_pauses_with_its_reason_and_retry_resumes() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let first = enqueue(&app, &fixture.conversation_id, None);
+    let chat = new_conversation(&app, &fixture.specification_id, "The next request");
+    let second = enqueue(&app, &chat, None);
+    unpause_without_dispatch(&app, &fixture.specification_id);
+    ended(&app, &first, "Running", AgentRunStatus::Failed);
+    assert!(matches!(
+        claim(&app, &fixture.specification_id),
+        dispatch::HeadClaim::Idle
+    ));
+    let paused = app.editing_activity(&fixture.specification_id).unwrap();
+    assert!(paused.paused && paused.needs_attention);
+    assert_eq!(paused.pause_reason, Some(QueuePauseReason::RequestFailed));
+    assert_eq!(
+        paused.blocker.as_ref().map(|blocker| &blocker.job_ids),
+        Some(&vec![first.run_id.clone()])
+    );
+    let failed = job_of(&paused, &first.run_id);
+    assert!(failed.can_retry);
+    // A stale version is refused and changes nothing.
+    let retry_id = uuid::Uuid::new_v4().to_string();
+    assert!(
+        app.retry_editing_job(&first.run_id, failed.version + 1, &retry_id)
+            .is_err()
+    );
+
+    make_unavailable(&app, &fixture.specification_id);
+    let retried = app
+        .retry_editing_job(&first.run_id, failed.version, &retry_id)
+        .unwrap();
+    assert!(!retried.paused);
+    assert_eq!(retried.pause_reason, None);
+    assert_eq!(retried.blocker, None);
+    let old = job_of(&retried, &first.run_id);
+    assert_eq!(old.state, EditingJobState::Skipped);
+    assert_eq!(old.diagnostic.as_deref(), Some("Retried as a new request"));
+    let again = job_of(&retried, &retry_id);
+    assert_eq!(again.instruction, failed.instruction);
+    assert_eq!(again.queue_position, Some(1));
+    assert_eq!(job_of(&retried, &second.run_id).queue_position, Some(2));
+
+    // The woken dispatcher waits for the specification and neither pauses nor fails anything.
+    assert!(
+        app.core
+            .queue_wakeups()
+            .await_waiting(&fixture.specification_id, WAKE_BOUND)
+    );
+    let waiting = app.editing_activity(&fixture.specification_id).unwrap();
+    assert!(!waiting.paused);
+    assert_eq!(job_of(&waiting, &retry_id).state, EditingJobState::Queued);
+    assert_eq!(
+        app.agent_run(&retry_id).unwrap().status,
+        AgentRunStatus::Queued
+    );
+}
+
+/// A request whose required result was removed fails visibly when it reaches the head instead of
+/// holding the queue with no action; Retry drops the prerequisite that can no longer arrive.
+#[test]
+fn scheduling_removed_prerequisite_fails_its_dependent_for_retry() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let first = enqueue(&app, &fixture.conversation_id, None);
+    let chat = new_conversation(&app, &fixture.specification_id, "Depends on the first");
+    let dependent = enqueue(&app, &chat, Some(&first.run_id));
+    let activity = app.editing_activity(&fixture.specification_id).unwrap();
+    app.cancel_queued_edit(&first.run_id, job_of(&activity, &first.run_id).version)
+        .unwrap();
+    unpause_without_dispatch(&app, &fixture.specification_id);
+    assert!(matches!(
+        claim(&app, &fixture.specification_id),
+        dispatch::HeadClaim::Idle
+    ));
+    let paused = app.editing_activity(&fixture.specification_id).unwrap();
+    assert_eq!(paused.pause_reason, Some(QueuePauseReason::RequestFailed));
+    let failed = job_of(&paused, &dependent.run_id);
+    assert_eq!(failed.state, EditingJobState::Failed);
+    assert!(failed.can_retry);
+    assert_eq!(
+        app.agent_run(&dependent.run_id).unwrap().status,
+        AgentRunStatus::Failed
+    );
+    make_unavailable(&app, &fixture.specification_id);
+    let retry_id = uuid::Uuid::new_v4().to_string();
+    let retried = app
+        .retry_editing_job(&dependent.run_id, failed.version, &retry_id)
+        .unwrap();
+    assert!(!retried.paused);
+    assert_eq!(job_of(&retried, &retry_id).requires_job_id, None);
+}
+
+/// A temporary refusal (an unavailable specification) leaves the head waiting: no pause, no
+/// failure, nothing claimed.
+#[test]
+fn scheduling_temporary_refusal_waits_without_pausing() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let job = enqueue(&app, &fixture.conversation_id, None);
+    unpause_without_dispatch(&app, &fixture.specification_id);
+    make_unavailable(&app, &fixture.specification_id);
+    assert!(matches!(
+        claim(&app, &fixture.specification_id),
+        dispatch::HeadClaim::Wait
+    ));
+    let activity = app.editing_activity(&fixture.specification_id).unwrap();
+    assert!(!activity.paused);
+    assert_eq!(
+        job_of(&activity, &job.run_id).state,
+        EditingJobState::Queued
+    );
+}
+
+/// Resume clears the session's "queue could not be restored" blocker of its specification.
+#[test]
+fn scheduling_resume_clears_the_restart_notice() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let spec = fixture.specification_id.clone();
+    drop(app);
+    // An unreadable mode makes the next activation fail for this specification.
+    fixture
+        .database()
+        .execute(
+            "UPDATE editing_specs SET selected_mode='Unreadable' WHERE specification_id=?1",
+            [&spec],
+        )
+        .unwrap();
+    let app = fixture.app();
+    let is_activation = |blocker: &crate::RecoveryBlocker| {
+        blocker.kind == crate::recovery::RecoveryBlockerKind::QueueActivation
+            && blocker.scope
+                == crate::recovery::RecoveryScope::Specification {
+                    specification_id: spec.clone(),
+                }
+    };
+    assert!(app.recovery_blockers().unwrap().iter().any(is_activation));
+    fixture
+        .database()
+        .execute(
+            "UPDATE editing_specs SET selected_mode=effective_mode WHERE specification_id=?1",
+            [&spec],
+        )
+        .unwrap();
+    let activity = app.editing_activity(&spec).unwrap();
+    assert_eq!(activity.pause_reason, Some(QueuePauseReason::RestoreFailed));
+    app.resume_editing_queue(&spec, activity.revision, false)
+        .unwrap();
+    assert!(!app.recovery_blockers().unwrap().iter().any(is_activation));
 }

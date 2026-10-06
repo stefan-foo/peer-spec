@@ -1,22 +1,14 @@
 import { ChangeFollowingStore } from "../../app/changeFollowingStore";
 import { type EntityCache, entityKeys } from "../../app/entityCache";
-import type {
-  AgentRun,
-  EditingActivity,
-  EditingJob,
-  EditingMode,
-  EditingOptions,
-} from "../../generated/bindings";
+import type { EditingActivity, EditingJob, EditingMode, EditingOptions } from "../../generated/bindings";
 import {
   cancelQueuedEdit,
   editingActivity,
   editingDispatchFailure,
-  nextWorkerContext,
   pauseEditingQueue,
-  reorderEditingQueue,
+  retryEditingJob,
   reviseQueuedEdit,
   resumeEditingQueue,
-  runQueuedEditNow,
   saveSpecificationEditingOptions,
   selectEditingMode,
 } from "../../ipc/editingActivity";
@@ -39,10 +31,8 @@ export interface EditingApi {
     revision: number,
     continueAfterFailure: boolean,
   ) => Promise<EditingActivity>;
-  reorder: (specificationId: string, revision: number, jobIds: readonly string[]) => Promise<EditingActivity>;
   cancel: (jobId: string, version: number) => Promise<unknown>;
-  runNow: (jobId: string, version: number) => Promise<AgentRun>;
-  nextContext: (specificationId: string, revision: number, compact: boolean) => Promise<EditingActivity>;
+  retry: (jobId: string, version: number, newId: string) => Promise<EditingActivity>;
   revise: (
     jobId: string,
     version: number,
@@ -61,10 +51,8 @@ const hostApi: EditingApi = {
   selectMode: selectEditingMode,
   pause: pauseEditingQueue,
   resume: resumeEditingQueue,
-  reorder: reorderEditingQueue,
   cancel: cancelQueuedEdit,
-  runNow: runQueuedEditNow,
-  nextContext: nextWorkerContext,
+  retry: retryEditingJob,
   revise: reviseQueuedEdit,
   stop: stopAgent,
 };
@@ -197,29 +185,25 @@ export class SpecificationEditing extends ChangeFollowingStore<EditingView> {
     );
   }
 
-  /** Puts the waiting requests in this order. */
-  reorder(order: readonly string[]): Promise<boolean> {
-    return this.command((shown) => this.api.reorder(this.specificationId, shown.revision, order));
-  }
-
   /** Saves the specification's own options, or `null` to use the app defaults again. */
   saveOptions(options: EditingOptions | null): Promise<boolean> {
     return this.command((shown) => this.api.saveOptions(this.specificationId, options, shown.revision));
   }
 
-  /** Fresh or Compact for the next submitted worker request. */
-  nextContext(compact: boolean): Promise<boolean> {
-    return this.command((shown) => this.api.nextContext(this.specificationId, shown.revision, compact));
-  }
-
-  /** Removes a waiting request. */
+  /**
+   * Removes a waiting request before it starts; it never pauses the queue. Edit on a pending
+   * request is the same command, after which the composer takes the request's text back.
+   */
   remove(job: EditingJob): Promise<boolean> {
     return this.command(() => this.api.cancel(job.job_id, job.version).then(() => undefined));
   }
 
-  /** Starts a waiting Sequential request now; the caller has confirmed the warning. */
-  runNow(job: EditingJob): Promise<boolean> {
-    return this.command(() => this.api.runNow(job.job_id, job.version).then(() => undefined));
+  /**
+   * Runs a request that ended without a result again under a new id (the core's `can_retry`):
+   * the same input at the same place, and the queue resumes when nothing else holds it.
+   */
+  retry(job: EditingJob, newId: string = crypto.randomUUID()): Promise<boolean> {
+    return this.command(() => this.api.retry(job.job_id, job.version, newId));
   }
 
   /** Stops the request's running turn; the outcome arrives as a run change. */

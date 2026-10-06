@@ -933,8 +933,8 @@ impl Workbench {
             let paused = state
                 .store
                 .connection
-                .prepare("UPDATE editing_specs SET paused=1,reason='Queue paused during shutdown',revision=revision+1 WHERE EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=editing_specs.specification_id AND j.state IN('Queued','Running','WaitingForReview','RecoveryRequired','NeedsResubmission')) RETURNING specification_id")?
-                .query_map([], |row| row.get::<_, String>(0))?
+                .prepare(&format!("UPDATE editing_specs SET paused=1,reason=?1,revision=revision+1 WHERE paused=0 AND EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=editing_specs.specification_id AND j.state IN{}) RETURNING specification_id", scheduling::UNSETTLED_STATES))?
+                .query_map([scheduling::PAUSED_DURING_SHUTDOWN], |row| row.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
             for specification_id in paused {
                 scheduling::publish_editing(&state, &specification_id)?;
