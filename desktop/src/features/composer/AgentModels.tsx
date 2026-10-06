@@ -9,8 +9,10 @@ import {
   useState,
 } from "react";
 
+import { useSettingsChanged } from "../../app/useSettingsChanged";
 import { useWorkbenchData } from "../../app/workbenchData";
-import type { AgentConfiguration, AgentSetup } from "../../generated/bindings";
+import type { AgentConfiguration, AgentSetup, AgentSwitches } from "../../generated/bindings";
+import { agentSwitches } from "../../ipc/agentSettings";
 import { agentConfiguration, discoverAgent } from "../../ipc/composer";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { cancelOperation, newOperationId } from "../../ipc/projects";
@@ -29,6 +31,11 @@ export interface AgentModelsState {
    * not be read, which `failure` then explains), `null` when none is saved.
    */
   configuration: AgentConfiguration | null | undefined;
+  /**
+   * The saved provider switches (integrations and diagnostics), which exist without a saved model;
+   * `undefined` until read.
+   */
+  switches: AgentSwitches | undefined;
   /** The result of the last discovery; `null` until the person asks for the models. */
   setup: AgentSetup | null;
   discovering: boolean;
@@ -49,6 +56,8 @@ export interface AgentModelsState {
   cancelDiscovery: () => void;
   /** Adopts the selection Settings saved, so every composer judges the new defaults. */
   configurationSaved: (saved: AgentConfiguration) => void;
+  /** Adopts the switches Settings saved. */
+  switchesSaved: (saved: AgentSwitches) => void;
   /** Records the typed refusal of a failed command, when it is one; any other failure is the caller's to show. */
   noteFailure: (error: unknown) => void;
 }
@@ -65,6 +74,8 @@ const AgentModelsContext = createContext<AgentModelsState | null>(null);
 export function AgentModelsProvider({ children }: { children: ReactNode }) {
   const { ready } = useWorkbenchData();
   const [configuration, setConfiguration] = useState<AgentConfiguration | null | undefined>(undefined);
+  const [switches, setSwitches] = useState<AgentSwitches | undefined>(undefined);
+  const [reads, setReads] = useState(0);
   const [setup, setSetup] = useState<AgentSetup | null>(null);
   const [discovering, setDiscovering] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -76,9 +87,13 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready) return;
     let current = true;
-    agentConfiguration().then(
-      (saved) => {
-        if (current) setConfiguration(saved);
+    Promise.all([agentConfiguration(), agentSwitches()]).then(
+      ([saved, savedSwitches]) => {
+        if (!current) return;
+        setConfiguration(saved);
+        setSwitches(savedSwitches);
+        // Composers judge the selection again; the first read happens before any of them asks.
+        if (reads > 0) setRevision((count) => count + 1);
       },
       (error: unknown) => {
         if (current) {
@@ -89,7 +104,12 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
     return () => {
       current = false;
     };
-  }, [ready]);
+  }, [ready, reads]);
+
+  // Another window saved the provider selection or the switches.
+  useSettingsChanged("Agent", () => {
+    setReads((count) => count + 1);
+  });
 
   // A discovery still running when the window goes is cancelled, so the provider child ends with it.
   useEffect(
@@ -107,6 +127,14 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
 
   const configurationSaved = useCallback((saved: AgentConfiguration) => {
     setConfiguration(saved);
+    setRevision((count) => count + 1);
+  }, []);
+
+  const switchesSaved = useCallback((saved: AgentSwitches) => {
+    setSwitches(saved);
+    setConfiguration((current) =>
+      current === null || current === undefined ? current : { ...current, ...saved },
+    );
     setRevision((count) => count + 1);
   }, []);
 
@@ -148,6 +176,7 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AgentModelsState>(
     () => ({
       configuration,
+      switches,
       setup,
       discovering,
       failure,
@@ -157,10 +186,12 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
       discover,
       cancelDiscovery,
       configurationSaved,
+      switchesSaved,
       noteFailure,
     }),
     [
       configuration,
+      switches,
       setup,
       discovering,
       failure,
@@ -170,6 +201,7 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
       discover,
       cancelDiscovery,
       configurationSaved,
+      switchesSaved,
       noteFailure,
     ],
   );

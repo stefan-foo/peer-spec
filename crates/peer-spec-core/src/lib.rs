@@ -43,6 +43,7 @@ pub use catalog_view::{
 };
 pub use change_feed::{
     ChangeKind, ChangeNotice, LONGEST_WAIT, OperationOutcome, OperationProgress, SUBSCRIBER_QUEUE,
+    SettingsArea,
 };
 pub use domain::*;
 pub use execution::{Executor, ExecutorConfig, Lane, LaneLimits};

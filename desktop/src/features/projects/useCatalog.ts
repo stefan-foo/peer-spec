@@ -95,6 +95,15 @@ export function useCatalog(query: string): CatalogModel {
     [cache],
   );
 
+  // Another window saved the orders: read them again, and the catalog follows from the new sort.
+  useEffect(
+    () =>
+      cache.subscribe(entityKeys.settings("Presentation"), () => {
+        setPreferenceLoads((count) => count + 1);
+      }),
+    [cache],
+  );
+
   useEffect(() => {
     if (!ready || sort === undefined) {
       return;

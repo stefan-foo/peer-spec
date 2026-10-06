@@ -1,5 +1,6 @@
 import { type ReactElement, useCallback, useEffect, useState } from "react";
 
+import { useSettingsChanged } from "../../app/useSettingsChanged";
 import { Button, InlineNotice, PopUpButton, Switch } from "../../components";
 import type { ConflictPolicy } from "../../generated/bindings";
 import {
@@ -104,6 +105,8 @@ export function AgentEditsSettings({ selected }: { selected: SelectedEntry | nul
     setLoadFailure(null);
     setReloads((count) => count + 1);
   }, []);
+  // Another window saved the approval default or the editing options.
+  useSettingsChanged("AgentEdits", reload);
 
   const available = models.setup?.models ?? null;
   const savedModel = worker.value?.model ?? null;

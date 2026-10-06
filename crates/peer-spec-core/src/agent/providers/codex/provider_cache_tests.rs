@@ -11,13 +11,7 @@ fn passing_reports() -> (String, String, usize) {
     let parent = std::env::temp_dir().join(format!("peer-cache-plan-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&parent).unwrap();
     let fixture = crate::agent::probe::ProbeFixture::create(&parent).unwrap();
-    let plan = |policy: &ContainmentPolicy| {
-        fixture.plan(
-            policy,
-            crate::platform::HOST_OS,
-            crate::agent::probe::inherited_environment(),
-        )
-    };
+    let plan = |policy: &ContainmentPolicy| fixture.plan(policy, crate::platform::HOST_OS);
     let initial = plan(&ContainmentPolicy::Initial);
     let current = plan(&ContainmentPolicy::current(&parent).unwrap());
     let reports = (

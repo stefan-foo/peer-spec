@@ -183,9 +183,11 @@ mod tests {
                 &executable,
                 &cwd,
                 &root.join("scratch"),
-                Some(&configuration),
+                &crate::agent::AgentSwitches {
+                    debug_diagnostics: true,
+                    ..configuration.switches()
+                },
                 &cancel,
-                true,
             )
             .unwrap();
             let overrides = policy::run_overrides(

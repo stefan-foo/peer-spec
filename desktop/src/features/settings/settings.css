@@ -422,6 +422,34 @@
   }
 }
 
+/* The protection line: the weakest label and policy on the left, the check button on the right. */
+.settings-protection-line {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-height: var(--size-row-height);
+}
+
+.settings-details > summary {
+  width: fit-content;
+  padding: var(--space-1) 0;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  cursor: default;
+}
+
+.settings-details > summary:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+/* The matrix reads as part of the page; the run details' own height limit does not apply. */
+.settings-protection-details {
+  max-height: none;
+  margin-top: var(--space-2);
+  overflow-y: visible;
+}
+
 /* The footer of a page with a text draft. */
 .settings-footer {
   display: flex;

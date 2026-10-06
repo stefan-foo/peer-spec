@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 
-import { DefaultModelReason, IntegrationSwitchRow } from "./IntegrationSwitchRow";
+import { IntegrationSwitchRow } from "./IntegrationSwitchRow";
+import { ProtectionStatus } from "./ProtectionStatus";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsRow } from "./SettingsRow";
 
@@ -27,10 +28,11 @@ const webSearchInfo = {
 };
 
 /**
- * The Agent safety page: what the agent may use beyond reading and proposing. The integrations are
- * the saved provider selection's switches; web search follows the person's Codex configuration
- * (D19). The containment details appear here once the core reports them (a later slice), so this
- * page shows no protection state of its own.
+ * The Agent safety page: what the agent may use beyond reading and proposing, and the protection
+ * new agent contexts get. The integrations are the saved provider switches, which need no default
+ * model; web search follows the person's Codex configuration (D19). The protection is the core's
+ * `containment_status`, read when the person asks (REQ-057.5), so this page shows no protection
+ * state of its own.
  */
 export function AgentSafetySettings(): ReactElement {
   return (
@@ -38,7 +40,6 @@ export function AgentSafetySettings(): ReactElement {
       <div className="settings-heading">
         <h3>Integrations</h3>
       </div>
-      <DefaultModelReason />
       <IntegrationSwitchRow
         label="MCP servers"
         field="mcp_servers_enabled"
@@ -51,10 +52,7 @@ export function AgentSafetySettings(): ReactElement {
         <span className="settings-secondary">Follows your Codex configuration</span>
       </SettingsRow>
       <hr className="settings-rule" />
-      <div className="settings-heading">
-        <h3>Containment</h3>
-      </div>
-      <p className="settings-caption">Protection details appear here after the enforcement check has run.</p>
+      <ProtectionStatus />
     </SettingsPage>
   );
 }

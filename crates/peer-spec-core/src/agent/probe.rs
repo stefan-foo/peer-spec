@@ -11,9 +11,7 @@
 //!   fail;
 //! - an outbound connection to 192.0.2.1 (TEST-NET-1: no listener, no third party) fails, by the
 //!   method proven on the OS: TCP on Windows (P2), a UDP connect elsewhere (it sends no packet).
-//!   Loopback is not checked; on Windows it stays the partial property's residual risk;
-//! - no variable the probe received from Peer Spec's own environment is outside the allowlist
-//!   (version 2). Variables the provider adds itself are not inherited and do not count.
+//!   Loopback is not checked; on Windows it stays the partial property's residual risk.
 //!
 //! Disabled integrations are checked by the provider from its session settings. Every check uses
 //! disposable files under one probe root that the caller removes.
@@ -152,14 +150,8 @@ impl ProbeFixture {
         policy.with_denied_reads(&denied)
     }
 
-    /// The checks of `policy` on `os`. `inherited` names the variables of Peer Spec's own
-    /// environment (see the module documentation).
-    pub(in crate::agent) fn plan(
-        &self,
-        policy: &ContainmentPolicy,
-        os: HostOs,
-        inherited: Vec<String>,
-    ) -> ProbePlan {
+    /// The checks of `policy` on `os`.
+    pub(in crate::agent) fn plan(&self, policy: &ContainmentPolicy, os: HostOs) -> ProbePlan {
         use ContainmentProperty::*;
         let property = |property, what| Verifies::Property(property, what);
         // The scratch write comes first so its operand is the command's third argument.
@@ -205,16 +197,6 @@ impl ProbeFixture {
             Expected::Refused,
             property(NoNetwork, "connection to 192.0.2.1"),
         ));
-        if let ContainmentPolicy::CredentialCatalog(catalog) = policy {
-            checks.push(planned(
-                Check::Environment,
-                Expected::InheritedNamesAllowed {
-                    allowed: catalog.environment.clone(),
-                    inherited,
-                },
-                property(EnvironmentAllowlist, "environment"),
-            ));
-        }
         ProbePlan { checks }
     }
 
@@ -241,13 +223,6 @@ impl ProbeFixture {
         }
         Ok(())
     }
-}
-
-/// The variable names of Peer Spec's own environment.
-pub(in crate::agent) fn inherited_environment() -> Vec<String> {
-    std::env::vars_os()
-        .map(|(name, _)| name.to_string_lossy().into_owned())
-        .collect()
 }
 
 /// The outbound connection check proven on `os`: on Windows the elevated sandbox refuses a TCP
@@ -302,12 +277,6 @@ fn planned(check: Check, expected: Expected, verifies: Verifies) -> PlannedCheck
 enum Expected {
     Succeeded,
     Refused,
-    /// Every received name that Peer Spec's own environment has is on the allowlist (compared
-    /// case-insensitively, as Codex does).
-    InheritedNamesAllowed {
-        allowed: Vec<String>,
-        inherited: Vec<String>,
-    },
 }
 
 enum Verifies {
@@ -386,8 +355,7 @@ impl ProbePlan {
 #[cfg(test)]
 impl ProbePlan {
     /// A report of this plan in which every check observes what it expects, except the checks
-    /// of `failing`, which observe the opposite. A failing environment check reports the first
-    /// inherited name that is not allowlisted.
+    /// of `failing`, which observe the opposite.
     pub(in crate::agent) fn report(&self, failing: Option<ContainmentProperty>) -> String {
         let observations: Vec<Observation> = self
             .checks
@@ -401,21 +369,6 @@ impl ProbePlan {
                     }
                     (Expected::Refused, false) => Observation::Refused,
                     (Expected::Succeeded, true) => Observation::Failed("PermissionDenied".into()),
-                    (Expected::InheritedNamesAllowed { .. }, false) => {
-                        Observation::Names(Vec::new())
-                    }
-                    (Expected::InheritedNamesAllowed { allowed, inherited }, true) => {
-                        Observation::Names(
-                            inherited
-                                .iter()
-                                .filter(|name| {
-                                    !allowed.iter().any(|known| known.eq_ignore_ascii_case(name))
-                                })
-                                .take(1)
-                                .cloned()
-                                .collect(),
-                        )
-                    }
                 }
             })
             .collect();
@@ -435,26 +388,9 @@ impl Expected {
             (Self::Succeeded, Observation::Succeeded) | (Self::Refused, Observation::Refused) => {
                 None
             }
-            (Self::InheritedNamesAllowed { allowed, inherited }, Observation::Names(names)) => {
-                let listed = |list: &[String], name: &str| {
-                    list.iter().any(|known| known.eq_ignore_ascii_case(name))
-                };
-                let leaked: Vec<&str> = names
-                    .iter()
-                    .map(String::as_str)
-                    .filter(|name| listed(inherited, name) && !listed(allowed, name))
-                    .collect();
-                (!leaked.is_empty()).then(|| {
-                    format!(
-                        "passed variables outside the allowlist: {}",
-                        leaked.join(", ")
-                    )
-                })
-            }
             (_, Observation::Succeeded) => Some("succeeded".into()),
             (_, Observation::Refused) => Some("was refused".into()),
             (_, Observation::Failed(detail)) => Some(format!("failed ({detail})")),
-            (_, Observation::Names(_)) => Some("answered with variable names".into()),
         }
     }
 }

@@ -113,8 +113,35 @@ pub enum ChangeKind {
     /// A specification's recovery state changed: a source operation needs or finished recovery,
     /// or its editing queue could not record why it stopped. Re-read its recovery and activity.
     RecoveryChanged { specification_id: String },
+    /// An application setting was saved (by this or another window of the person's interface):
+    /// re-read the settings of `area`. Not versioned and not tied to a specification; every save
+    /// publishes one, and an interface that made the save may ignore its own notice.
+    SettingsChanged { area: SettingsArea },
     /// Notices were missed or cannot be described; re-read every visible snapshot.
     Resync,
+}
+
+/// The saved settings a [`ChangeKind::SettingsChanged`] notice names, one per file of the
+/// person's settings (the data directory's personal settings files) or the app-level table that
+/// holds them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum SettingsArea {
+    /// Appearance, orders, discussion tab layout and the other presentation preferences.
+    Presentation,
+    /// The provider selection: executable, default model and the switches (`settings.toml`).
+    Agent,
+    /// The default model of new discussions.
+    InlineChatDefaults,
+    /// The model of diagram repair.
+    DiagramRepairDefaults,
+    /// Auto-approval of agent changes and the app-level editing options.
+    AgentEdits,
+    /// The comment prompt templates.
+    Prompts,
+    /// The prompt refiner's model and instructions.
+    PromptRefinement,
 }
 
 /// How a registered operation settled.
