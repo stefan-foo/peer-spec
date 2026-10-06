@@ -29,6 +29,9 @@ import { DiscussionThread, type InlineThreadChrome } from "./DiscussionThread";
 /** How far an arrow key moves the card's right edge. */
 const keyboardResizeStep = 20;
 
+/** Further than any card can resize, so that `resizedCardWidth` stops it at its limit. */
+const farResize = 100_000;
+
 /** Device pixels, so the card's text stays sharp when its block lies at a fraction of a pixel. */
 function snapped(value: number): number {
   const scale = window.devicePixelRatio;
@@ -177,24 +180,42 @@ export function InlineDiscussionCard({
     preferredWidth.current = resizedCardWidth(placement, element.getBoundingClientRect().width, delta);
     place(placement);
   };
-  const dragStart = useRef<number | null>(null);
+  // A drag with the primary button resizes; the width is kept for the window only once it moved.
+  // The default is prevented so that the drag does not select text.
+  const drag = useRef<{ x: number; moved: boolean } | null>(null);
   const handlePointerDown = (event: PointerEvent<HTMLElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    dragStart.current = event.clientX;
+    drag.current = { x: event.clientX, moved: false };
   };
   const handlePointerMove = (event: PointerEvent<HTMLElement>) => {
-    if (dragStart.current === null) return;
-    resizeBy(event.clientX - dragStart.current);
-    dragStart.current = event.clientX;
+    const current = drag.current;
+    if (current === null || event.clientX === current.x) return;
+    resizeBy(event.clientX - current.x);
+    drag.current = { x: event.clientX, moved: true };
   };
   const endDrag = () => {
-    dragStart.current = null;
-    if (preferredWidth.current !== null) setInlineCardWidth(preferredWidth.current);
+    const moved = drag.current?.moved === true;
+    drag.current = null;
+    if (moved && preferredWidth.current !== null) setInlineCardWidth(preferredWidth.current);
   };
+  // Arrow keys step (Shift: five steps); Home and End go to the narrowest and the widest card.
   const handleResizeKey = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const step = event.shiftKey ? keyboardResizeStep * 5 : keyboardResizeStep;
+    const delta =
+      event.key === "ArrowLeft"
+        ? -step
+        : event.key === "ArrowRight"
+          ? step
+          : event.key === "Home"
+            ? -farResize
+            : event.key === "End"
+              ? farResize
+              : null;
+    if (delta === null) return;
     event.preventDefault();
-    resizeBy(event.key === "ArrowLeft" ? -keyboardResizeStep : keyboardResizeStep);
+    resizeBy(delta);
     if (preferredWidth.current !== null) setInlineCardWidth(preferredWidth.current);
   };
 
