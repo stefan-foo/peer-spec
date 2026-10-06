@@ -14,6 +14,8 @@ export interface AppearanceModel {
   preference: AppearancePreference;
   /** Applies the choice at once and saves it; a failed save is reported in `failure`. */
   setPreference: (preference: AppearancePreference) => void;
+  /** Reads the saved appearance again, after another window saved it. */
+  reload: () => void;
   /** Why the saved appearance could not be read, was not recognised, or could not be saved. */
   failure: string | null;
 }
@@ -29,6 +31,7 @@ export function useAppearance(read = true): AppearanceModel & { loaded: boolean 
   const [preference, setLocalPreference] = useState<AppearancePreference>("system");
   const [failure, setFailure] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(!hasHost());
+  const [reads, setReads] = useState(0);
 
   useEffect(() => {
     if (!read || !hasHost()) {
@@ -60,7 +63,7 @@ export function useAppearance(read = true): AppearanceModel & { loaded: boolean 
     return () => {
       current = false;
     };
-  }, [read]);
+  }, [read, reads]);
 
   useEffect(() => {
     const query = window.matchMedia(darkSchemeQuery);
@@ -84,5 +87,9 @@ export function useAppearance(read = true): AppearanceModel & { loaded: boolean 
     }
   }, []);
 
-  return { preference, setPreference, loaded, failure };
+  const reload = useCallback(() => {
+    setReads((count) => count + 1);
+  }, []);
+
+  return { preference, setPreference, reload, loaded, failure };
 }

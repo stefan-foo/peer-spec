@@ -5,7 +5,7 @@ import type { StorageCategory, StorageUsage } from "../../generated/bindings";
 import { describeFailure, failureCode, hasHost } from "../../ipc/host";
 import { cancelOperation, newOperationId } from "../../ipc/projects";
 import { clearTemporaryStorage, storageUsage } from "../../ipc/storage";
-import { DefaultModelReason, IntegrationSwitchRow } from "./IntegrationSwitchRow";
+import { IntegrationSwitchRow } from "./IntegrationSwitchRow";
 import { SettingsPage } from "./SettingsPage";
 
 const categoryTitles: Readonly<Record<StorageCategory, string>> = {
@@ -264,7 +264,6 @@ export function StorageSettings({ dataDirectory }: { dataDirectory: string | nul
       <div className="settings-heading">
         <h3>Diagnostics</h3>
       </div>
-      <DefaultModelReason />
       <IntegrationSwitchRow label="Debug diagnostics" field="debug_diagnostics" info={diagnosticsInfo} />
     </SettingsPage>
   );

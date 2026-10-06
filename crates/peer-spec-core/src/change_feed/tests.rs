@@ -67,6 +67,42 @@ fn recovery(id: &str) -> ChangeKind {
     }
 }
 
+/// A saved setting publishes one notice naming its area, a refused save publishes none, and the
+/// provider switches save without a default model.
+#[test]
+fn settings_saves_publish_their_area() {
+    let projects = Projects::new();
+    let app = projects.app();
+    let start = app.latest_change_sequence();
+    app.save_presentation_preferences(Default::default())
+        .unwrap();
+    app.save_agent_switches(crate::agent::AgentSwitches {
+        mcp_servers_enabled: false,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut invalid = crate::preferences::PresentationPreferences::default();
+    invalid.appearance = "neon".into();
+    assert!(app.save_presentation_preferences(invalid).is_err());
+    let kinds: Vec<ChangeKind> = available(&app, start)
+        .into_iter()
+        .map(|notice| notice.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            ChangeKind::SettingsChanged {
+                area: SettingsArea::Presentation
+            },
+            ChangeKind::SettingsChanged {
+                area: SettingsArea::Agent
+            },
+        ]
+    );
+    assert!(!app.agent_switches().unwrap().mcp_servers_enabled);
+    assert_eq!(app.agent_configuration().unwrap(), None);
+}
+
 /// SCN-204: each catalog commit publishes `CatalogChanged` after its commit, in commit order,
 /// carrying the generation that the published catalog (a refetch) reports.
 #[test]

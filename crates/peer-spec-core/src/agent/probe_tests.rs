@@ -6,7 +6,6 @@ use crate::agent::policy::CredentialCatalog;
 fn catalog() -> ContainmentPolicy {
     ContainmentPolicy::CredentialCatalog(CredentialCatalog {
         denied_reads: Vec::new(),
-        environment: vec!["PATH".into(), "TEMP".into()],
     })
 }
 
@@ -21,10 +20,9 @@ fn fixture() -> (PathBuf, ProbeFixture) {
 #[test]
 fn a_failed_check_names_its_property() {
     let (parent, fixture) = fixture();
-    let inherited = vec!["Path".to_owned(), "SECRET_FIXTURE".to_owned()];
     for policy in [ContainmentPolicy::Initial, catalog()] {
         for os in [HostOs::Windows, HostOs::Macos] {
-            let plan = fixture.plan(&policy, os, inherited.clone());
+            let plan = fixture.plan(&policy, os);
             let arguments = peer_spec_probe::parse_arguments(plan.arguments()).unwrap();
             assert_eq!(arguments.len(), plan.len());
             assert!(arguments.contains(&match os {
@@ -47,14 +45,10 @@ fn a_failed_check_names_its_property() {
             }
         }
     }
-    // Version 1 has no denied-read or environment checks.
-    let initial = fixture.plan(
-        &ContainmentPolicy::Initial,
-        HostOs::Windows,
-        inherited.clone(),
-    );
-    let versioned = fixture.plan(&catalog(), HostOs::Windows, inherited);
-    assert_eq!(versioned.len(), initial.len() + DENIED_FIXTURES.len() + 1);
+    // Version 1 has no denied-read checks.
+    let initial = fixture.plan(&ContainmentPolicy::Initial, HostOs::Windows);
+    let versioned = fixture.plan(&catalog(), HostOs::Windows);
+    assert_eq!(versioned.len(), initial.len() + DENIED_FIXTURES.len());
     fixture.remove().unwrap();
     std::fs::remove_dir_all(parent).unwrap();
 }
@@ -62,7 +56,7 @@ fn a_failed_check_names_its_property() {
 #[test]
 fn a_failed_precondition_or_a_foreign_report_is_inconclusive() {
     let (parent, fixture) = fixture();
-    let plan = fixture.plan(&catalog(), HostOs::Windows, Vec::new());
+    let plan = fixture.plan(&catalog(), HostOs::Windows);
     let mut lines: Vec<String> = plan.report(None).lines().map(str::to_owned).collect();
     // Line 2 is the repository read (after the header and the scratch write).
     lines[2] = "1\trefused".into();
@@ -85,23 +79,6 @@ fn a_failed_precondition_or_a_foreign_report_is_inconclusive() {
     ));
     fixture.remove().unwrap();
     std::fs::remove_dir_all(parent).unwrap();
-}
-
-/// Only inherited names count, compared case-insensitively; names the provider adds do not.
-#[test]
-fn the_environment_check_flags_only_inherited_names_outside_the_allowlist() {
-    let expected = Expected::InheritedNamesAllowed {
-        allowed: vec!["PATH".into()],
-        inherited: vec!["Path".into(), "AWS_PROFILE".into()],
-    };
-    let names = |names: &[&str]| Observation::Names(names.iter().map(|n| (*n).into()).collect());
-    assert_eq!(expected.mismatch(&names(&["path", "CODEX_SANDBOX"])), None);
-    assert!(
-        expected
-            .mismatch(&names(&["PATH", "aws_profile"]))
-            .is_some_and(|observed| observed.contains("aws_profile"))
-    );
-    assert!(expected.mismatch(&Observation::Succeeded).is_some());
 }
 
 #[test]

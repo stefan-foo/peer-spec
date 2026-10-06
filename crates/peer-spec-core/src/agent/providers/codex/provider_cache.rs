@@ -143,14 +143,8 @@ impl ProviderCache {
         if let Some(models) = self.lock().discoveries.get(&key) {
             return Ok(models.clone());
         }
-        let discovery = policy::discover(
-            executable,
-            cwd,
-            scratch,
-            Some(configuration),
-            stop,
-            configuration.debug_diagnostics,
-        )?;
+        let discovery =
+            policy::discover(executable, cwd, scratch, &configuration.switches(), stop)?;
         let mut state = self.lock();
         if state.discoveries.len() >= ENTRY_LIMIT {
             state.discoveries.clear();
@@ -228,7 +222,7 @@ impl ProviderCache {
         if self.lock().protocols.contains(&key) {
             return Ok(());
         }
-        let overrides = policy::spawn_overrides(configuration);
+        let overrides = policy::spawn_overrides(&configuration.switches());
         match contract {
             ProtocolContract::Context => {
                 prompt_protocol::verify(executable, scratch, &overrides, stop)
@@ -373,9 +367,9 @@ fn content_digest(path: &Path) -> Result<String, WorkbenchError> {
 /// See the module documentation.
 fn configuration_digest(configuration: &AgentConfiguration) -> Result<String, WorkbenchError> {
     let value = serde_json::json!({
-        "integrations": policy::integration_overrides(configuration),
+        "integrations": policy::integration_overrides(&configuration.switches()),
         "skill_roots": if configuration.skills_enabled {
-            policy::skill_read_roots(Some(configuration), Path::new("/"))?
+            policy::skill_read_roots(&configuration.switches(), Path::new("/"))?
         } else {
             Vec::new()
         },

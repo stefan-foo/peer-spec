@@ -1,6 +1,6 @@
 //! Personal steering templates are file-backed; runtime permissions remain provider-owned settings.
 use crate::platform::{self, OpenGuard};
-use crate::{Workbench, WorkbenchError};
+use crate::{ChangeKind, SettingsArea, Workbench, WorkbenchError};
 use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
 use std::io::Read;
@@ -74,7 +74,11 @@ impl Workbench {
         })?;
         let state = self.writer()?;
         let directory = &state.store.directory;
-        crate::storage::write_personal_settings(directory, FILE_NAME, &body)
+        crate::storage::write_personal_settings(directory, FILE_NAME, &body)?;
+        state.publish(ChangeKind::SettingsChanged {
+            area: SettingsArea::Prompts,
+        })?;
+        Ok(())
     }
 
     /// Validates and previews with example paths `/example/project` and
