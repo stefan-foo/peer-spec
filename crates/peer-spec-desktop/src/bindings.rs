@@ -13,7 +13,9 @@
 
 use peer_spec_core::agent::prompts::{AgentPromptSettings, AgentPromptTemplates};
 use peer_spec_core::agent::refinement::PromptRefinementSettings;
-use peer_spec_core::agent::scheduling::{ConflictPolicy, EditingOptions};
+use peer_spec_core::agent::scheduling::{
+    ConflictPolicy, EditingActivity, EditingMode, EditingOptions,
+};
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
     AgentAction, AgentActionIntent, AgentAnswer, AgentConfiguration, AgentQuestionDraft, AgentRun,
@@ -34,7 +36,7 @@ use peer_spec_core::renderer_protocol::FrameMessage;
 use peer_spec_core::repository::{
     ProjectSpecificationSelection, RepositoryBranchPreview, RepositorySnapshot,
 };
-use peer_spec_core::review::ProposalSummary;
+use peer_spec_core::review::{ProposalDetail, ProposalSummary};
 use peer_spec_core::skill_mentions::LocatedSkillMention;
 use peer_spec_core::storage_maintenance::{
     StorageCategory, StorageCleanupResult, StorageUsage, StorageUsageRow,
@@ -132,6 +134,9 @@ fn types() -> Types {
         .register::<ProposalSummary>()
         .register::<RunContainmentView>()
         .register::<ShutdownReport>()
+        .register::<EditingMode>()
+        .register::<EditingActivity>()
+        .register::<ProposalDetail>()
 }
 
 /// The generated `bindings.ts`.

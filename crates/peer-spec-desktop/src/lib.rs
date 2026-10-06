@@ -184,6 +184,18 @@ pub fn run() {
             commands::shutdown::prepare_shutdown,
             commands::shutdown::stop_all_agents,
             commands::shutdown::release_and_quit,
+            commands::editing_activity::editing_activity,
+            commands::editing_activity::editing_dispatch_failure,
+            commands::editing_activity::save_specification_editing_options,
+            commands::editing_activity::select_editing_mode,
+            commands::editing_activity::pause_editing_queue,
+            commands::editing_activity::resume_editing_queue,
+            commands::editing_activity::reorder_editing_queue,
+            commands::editing_activity::cancel_queued_edit,
+            commands::editing_activity::run_queued_edit_now,
+            commands::editing_activity::next_worker_context,
+            commands::editing_activity::revise_queued_edit,
+            commands::editing_activity::preview_proposal,
         ])
         .register_uri_scheme_protocol(content::RENDERER_SCHEME, content::serve_renderer)
         .register_asynchronous_uri_scheme_protocol(content::ASSET_SCHEME, content::serve_asset)
