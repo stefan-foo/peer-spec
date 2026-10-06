@@ -25,7 +25,8 @@ export type AppCommand =
   | "zoom_in"
   | "zoom_out"
   | "zoom_actual"
-  | "open_settings";
+  | "open_settings"
+  | "quit";
 
 /** The shortcut of each command. Change it together with `menu.rs`. */
 export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
@@ -45,6 +46,7 @@ export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
   zoom_out: { key: "-" },
   zoom_actual: { key: "0" },
   open_settings: { key: "," },
+  quit: { key: "q" },
 };
 
 /**

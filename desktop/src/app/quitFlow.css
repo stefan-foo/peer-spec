@@ -1,0 +1,13 @@
+/* The quit warning (T3.5): the native alert's message, then one line per kind of work. */
+
+.quit-dialog {
+  --modal-width: 420px;
+}
+
+.quit-warning-lines {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}

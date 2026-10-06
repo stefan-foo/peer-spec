@@ -110,6 +110,25 @@ impl LaunchedWorkbench {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Ok(Arc::new(fresh.workbench));
         Ok(fresh.archived_directory)
     }
+
+    /// Releases the data directory before the process exits, the last step of the quit flow
+    /// (T3.5): the core stops every agent and queue dispatcher (queues are paused, not cancelled),
+    /// joins them within its own bound and closes storage and the directory lock. Fails with the
+    /// core's `unavailable` while a worker is still stopping after that bound; storage then stays
+    /// open and usable, and the caller may try again or exit anyway. A launch that was refused
+    /// holds nothing, so there is nothing to release. Blocks; call it off the event loop.
+    pub(crate) fn release(&self) -> Result<(), WorkbenchFailure> {
+        let _transition = self
+            .transition
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match self.workbench() {
+            Ok(workbench) => workbench
+                .close()
+                .map_err(|error| WorkbenchFailure::from(&error)),
+            Err(_) => Ok(()),
+        }
+    }
 }
 
 fn open_workbench(arguments: &[OsString]) -> Result<Arc<Workbench>, WorkbenchFailure> {
@@ -175,6 +194,33 @@ mod tests {
             .expect("retrying an open workbench is a no-op");
 
         drop(waiting);
+        std::fs::remove_dir_all(&directory).expect("the temporary directory is removed");
+    }
+
+    /// Releasing frees the data directory while the workbench is still referenced (the quit flow
+    /// exits only afterwards), and releasing a refused launch is a no-op.
+    #[test]
+    fn release_frees_the_directory_and_a_refused_launch_holds_nothing() {
+        let directory =
+            std::env::temp_dir().join(format!("peerspec-release-{}", std::process::id()));
+        let holder = LaunchedWorkbench::open(arguments(&directory));
+        let still_referenced = holder.workbench().expect("an empty directory opens");
+        let refused = LaunchedWorkbench::open(arguments(&directory));
+        assert!(refused.workbench().is_err(), "the holder keeps the lock");
+        refused
+            .release()
+            .expect("a refused launch has nothing to release");
+
+        holder.release().expect("an idle workbench closes");
+        assert!(matches!(
+            still_referenced.prepare_shutdown(),
+            Err(WorkbenchError::Closed(_))
+        ));
+        refused
+            .retry_open()
+            .expect("the released directory opens again");
+
+        drop((holder, still_referenced, refused));
         std::fs::remove_dir_all(&directory).expect("the temporary directory is removed");
     }
 }
