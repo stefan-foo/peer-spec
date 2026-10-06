@@ -89,11 +89,12 @@ export interface AdviceContext {
   snapshot: ComposerSnapshot;
   /** A model discovery is running; its result changes what the core advises. */
   discoveringModels: boolean;
-  /** The status of the discussion’s turn in progress; a steering message needs it to be working. */
-  runStatus: AgentRunStatus | null;
 }
 
-/** Whether the next message steers the discussion’s turn in progress instead of starting or queuing another. */
+/**
+ * Whether the next Ask or Agent message meets the discussion’s turn in progress: it then waits for
+ * the turn as a follow-up (Enter) or steers it (Ctrl+Enter) instead of starting or queuing another.
+ */
 export function steersTurn(snapshot: ComposerSnapshot): boolean {
   const { mode, state, activeRunId } = snapshot;
   return (
@@ -162,6 +163,13 @@ export function canResumeConversation(snapshot: ComposerSnapshot): boolean {
   );
 }
 
+/** Whether the reason is resolved in the Agent settings (set up Codex, choose its default model). */
+export function needsAgentSettings(reason: SendUnavailableReason | null): boolean {
+  if (reason === null) return false;
+  if (reason === "ProviderNotConfigured" || reason === "ModelMissing") return true;
+  return typeof reason === "object" && "ProviderUnavailable" in reason;
+}
+
 /** Whether the core holds editing input back because the selected mode is not effective yet. */
 export function isModeChangePending(reason: SendUnavailableReason | null): boolean {
   return reason !== null && typeof reason === "object" && "ModeChangePending" in reason;
@@ -181,9 +189,43 @@ function helpFor(snapshot: ComposerSnapshot, reason: string | null): string {
       : "Queue this chat for editing";
   }
   if (mode !== "comment" && steersTurn(snapshot)) {
-    return "Post and steer the current Codex turn; its discussion or proposal mode stays unchanged";
+    return "Queue this message for Codex’s next turn; it is sent when the current turn ends";
   }
   return base;
+}
+
+/**
+ * Whether the message can steer the discussion’s running turn now instead of waiting for it
+ * (Steer now, Ctrl+Enter): only while a send is possible and the turn is working.
+ */
+export function canSteerNow(
+  advice: SendAdvice,
+  snapshot: ComposerSnapshot,
+  runStatus: AgentRunStatus | null,
+): boolean {
+  return advice.canSend && !advice.resume && steersTurn(snapshot) && runStatus === "Running";
+}
+
+/** The keyboard hints shown under the composer while the discussion’s own turn runs. */
+export function turnHints({
+  snapshot,
+  steerable,
+  followUps,
+  steerShortcut,
+}: {
+  snapshot: ComposerSnapshot;
+  steerable: boolean;
+  /** The discussion has follow-ups that Up takes back into an empty composer. */
+  followUps: boolean;
+  /** The platform’s spelling of the steering shortcut. */
+  steerShortcut: string;
+}): string[] {
+  if (!hasComposerActiveRun(snapshot)) return [];
+  if (snapshot.projection.text.trim() !== "") {
+    if (!steersTurn(snapshot)) return [];
+    return steerable ? ["Enter to queue", `${steerShortcut} to steer`] : ["Enter to queue"];
+  }
+  return followUps ? ["Esc to stop", "↑ to edit queued"] : ["Esc to stop"];
 }
 
 /** What Continue conversation does, in the words of the mode. */
@@ -194,7 +236,7 @@ function resumeHelp(mode: DiscussionComposerMode): string {
 }
 
 /** The advice for the composer as it is shown now. */
-export function sendAdvice({ snapshot, discoveringModels, runStatus }: AdviceContext): SendAdvice {
+export function sendAdvice({ snapshot, discoveringModels }: AdviceContext): SendAdvice {
   const {
     mode,
     state,
@@ -236,10 +278,9 @@ export function sendAdvice({ snapshot, discoveringModels, runStatus }: AdviceCon
     return { canSend: false, notice: stateFailure, help: helpFor(snapshot, stateFailure), resume: false };
   }
   if (steersTurn(snapshot)) {
-    // Only a turn that is working takes a steering message.
-    return runStatus === "Running"
-      ? { canSend: true, notice: null, help: helpFor(snapshot, null), resume: false }
-      : none("A steering message can be sent while Codex is working.");
+    // The message waits for the turn as a follow-up; the core submits it at once if the turn has
+    // just ended. Steering it in instead is `canSteerNow`.
+    return { canSend: true, notice: null, help: helpFor(snapshot, null), resume: false };
   }
   if (discoveringModels) {
     const notice = "Loading available Codex models…";

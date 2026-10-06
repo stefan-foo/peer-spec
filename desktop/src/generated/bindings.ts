@@ -333,7 +333,7 @@ export type ChangeKind =
 /**  The published catalog changed; `generation` is its publication generation. */
 ({ CatalogChanged: {
 	generation: number,
-} }) & { ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  The core changed or learned of a change to a document's saved bytes; `revision` is the
  *  content digest that `Workbench::document_revision` reports for them.
@@ -342,7 +342,7 @@ export type ChangeKind =
 	specification_id: string,
 	relative_path: string,
 	revision: string,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  A discussion's messages, resolution, title, read state or composer selection changed;
  *  `version` is its committed change version.
@@ -350,7 +350,7 @@ export type ChangeKind =
 ({ ConversationChanged: {
 	conversation_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  An agent run's snapshot changed (including `Queued` and `Applying` statuses and previews);
  *  `version` is its committed snapshot version.
@@ -358,7 +358,7 @@ export type ChangeKind =
 ({ RunChanged: {
 	run_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  A steering request of a run was admitted or changed status; `version` counts the run's
  *  committed steering changes.
@@ -366,7 +366,15 @@ export type ChangeKind =
 ({ SteeringChanged: {
 	run_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never } | 
+/**
+ *  A discussion's follow-ups (messages waiting for its turn to end) were queued, edited,
+ *  removed, held or delivered; `version` is the value `Workbench::list_follow_ups` reports.
+ */
+({ FollowUpsChanged: {
+	conversation_id: string,
+	version: number,
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  A specification's editing mode, options, queue, job state or pause reason changed;
  *  `revision` is the value `Workbench::editing_queue_revision` returns.
@@ -374,12 +382,12 @@ export type ChangeKind =
 ({ EditingChanged: {
 	specification_id: string,
 	revision: number,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**  A long operation registered under an interface-chosen identifier settled. */
 ({ OperationSettled: {
 	operation_id: string,
 	outcome: OperationOutcome,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  A long operation registered under an interface-chosen identifier reported progress
  *  (fetch and branch switch; design §6, DR-18). Not tied to a commit and not versioned;
@@ -388,14 +396,14 @@ export type ChangeKind =
 ({ OperationProgressed: {
 	operation_id: string,
 	progress: OperationProgress,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  A specification's recovery state changed: a source operation needs or finished recovery,
  *  or its editing queue could not record why it stopped. Re-read its recovery and activity.
  */
 ({ RecoveryChanged: {
 	specification_id: string,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  An application setting was saved (by this or another window of the person's interface):
  *  re-read the settings of `area`. Not versioned and not tied to a specification; every save
@@ -403,7 +411,7 @@ export type ChangeKind =
  */
 ({ SettingsChanged: {
 	area: SettingsArea,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
 /**  Notices were missed or cannot be described; re-read every visible snapshot. */
 "Resync";
 
@@ -839,6 +847,100 @@ export type Enforcement =
 "Unverified" | 
 /**  An enabled integration that runs outside the command sandbox. */
 "NotSandboxed";
+
+/**  One message waiting for the discussion's turn to end. */
+export type FollowUp = {
+	id: string,
+	conversation_id: string,
+	/**  One-based place among the discussion's follow-ups; the first is delivered first. */
+	position: number,
+	body: string,
+	mode: FollowUpMode,
+	/**  The provider choice of its turn; `None` uses the discussion's model, else Settings. */
+	choice: AgentChoice | null,
+	created_at: string,
+	/**  Advances with every change of this follow-up; commands refuse an older one. */
+	version: number,
+	state: FollowUpState,
+};
+
+/**
+ *  What sending a follow-up did: the posted message and the run, job or steering request, all
+ *  identified by `submission_id` except a steered run (as in [`SubmitReceipt`]).
+ */
+export type FollowUpDelivery = {
+	follow_up_id: string,
+	conversation_id: string,
+	message_id: string,
+	submission_id: string,
+	action: SubmitAction,
+};
+
+/**  Why a follow-up is no longer sent automatically. Only the person sends a held follow-up. */
+export type FollowUpHoldReason = 
+/**  The turn it waited for was stopped (also by closing the app). */
+"TurnStopped" | 
+/**  The turn it waited for failed, or could not record its outcome. */
+"TurnFailed" | 
+/**  The turn completed but left an agent question unanswered. */
+"QuestionPending" | 
+/**  The app restarted while it was waiting. */
+"Restarted" | 
+/**
+ *  Delivery was refused (capacity, an untrusted project, a pending mode change, …); the
+ *  state's `detail` says why.
+ */
+"DeliveryRefused";
+
+/**  A discussion's follow-ups in delivery order, at the version a `FollowUpsChanged` notice names. */
+export type FollowUpList = {
+	conversation_id: string,
+	version: number,
+	follow_ups: FollowUp[],
+};
+
+/**  What a follow-up asks the agent when it is posted. */
+export type FollowUpMode = 
+/**  Ask the agent (answer only). */
+"Ask" | 
+/**  Request edits under the specification's effective editing mode. */
+"Agent";
+
+/**  The durable outcome of [`Workbench::queue_follow_up`], returned again for an identical retry. */
+export type FollowUpReceipt = 
+/**  The text waits as `follow_up_id`; `appended` when it joined the last waiting follow-up. */
+({ Queued: {
+	submission_id: string,
+	draft_id: string,
+	draft_revision: number,
+	conversation_id: string,
+	follow_up_id: string,
+	appended: boolean,
+} }) & { Submitted?: never } | 
+/**  Nothing was running or waiting: the text was posted and acted on now (`submit_and_act`). */
+({ Submitted: {
+	receipt: SubmitReceipt,
+} }) & { Queued?: never };
+
+/**
+ *  Keeps a saved reply-draft revision as a follow-up; identities and digests as in
+ *  [`SubmitRequest`]. On the interface wire every field is required and unknown fields are refused.
+ */
+export type FollowUpRequest = {
+	draft_id: string,
+	draft_revision: number,
+	submission_id: string,
+	content_digest: string,
+	mode: FollowUpMode,
+	choice: AgentChoice | null,
+};
+
+/**  Whether a follow-up is sent automatically when the discussion's turn ends. */
+export type FollowUpState = "Waiting" | { Held: {
+	reason: FollowUpHoldReason,
+	/**  The refusal, for [`FollowUpHoldReason::DeliveryRefused`]. */
+	detail: string | null,
+} };
 
 /**
  *  What a host makes of one envelope its sandboxed renderer frame posted (S-10).

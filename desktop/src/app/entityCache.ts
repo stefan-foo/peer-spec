@@ -37,6 +37,8 @@ export const entityKeys = {
   conversations: "conversations",
   run: (runId: string) => `run:${runId}`,
   steering: (runId: string) => `steering:${runId}`,
+  /** A discussion's follow-ups, the messages waiting for its turn to end. */
+  followUps: (conversationId: string) => `follow-ups:${conversationId}`,
   editing: (specificationId: string) => `editing:${specificationId}`,
   recovery: (specificationId: string) => `recovery:${specificationId}`,
   /** One area of the saved settings; any window's save makes it stale. */
@@ -65,6 +67,10 @@ export function noticeEffect(kind: ChangeKind): NoticeEffect {
   if ("SteeringChanged" in kind) {
     const { run_id, version } = kind.SteeringChanged;
     return { kind: "entity", key: entityKeys.steering(run_id), version };
+  }
+  if ("FollowUpsChanged" in kind) {
+    const { conversation_id, version } = kind.FollowUpsChanged;
+    return { kind: "entity", key: entityKeys.followUps(conversation_id), version };
   }
   if ("EditingChanged" in kind) {
     const { specification_id, revision } = kind.EditingChanged;
