@@ -32,9 +32,12 @@ type Check =
 export function ProtectionStatus(): ReactElement {
   const [check, setCheck] = useState<Check>({ kind: "idle" });
   const operation = useRef<string | null>(null);
+  // Whether the settings changed while a check was running, which makes its result old on arrival.
+  const changedDuringCheck = useRef(false);
 
   // The integrations the status lists follow the switches, so a change makes the result old.
   useSettingsChanged("Agent", () => {
+    if (operation.current !== null) changedDuringCheck.current = true;
     setCheck((current) => (current.kind === "ready" ? { ...current, stale: true } : current));
   });
 
@@ -50,11 +53,12 @@ export function ProtectionStatus(): ReactElement {
     if (operation.current !== null) return;
     const operationId = newOperationId();
     operation.current = operationId;
+    changedDuringCheck.current = false;
     setCheck({ kind: "checking", operationId });
     containmentStatus(operationId).then(
       (status) => {
         operation.current = null;
-        setCheck({ kind: "ready", status, stale: false });
+        setCheck({ kind: "ready", status, stale: changedDuringCheck.current });
       },
       (error: unknown) => {
         operation.current = null;
@@ -80,7 +84,10 @@ export function ProtectionStatus(): ReactElement {
       <div className="settings-protection-line">
         {check.kind === "ready" && check.status.expected.weakest_label !== null && (
           <>
-            <EnforcementTag enforcement={check.status.expected.weakest_label} />
+            {/* Without Codex's answer the label is the matrix's alone, not a verified result. */}
+            {!("Unavailable" in check.status.provider) && (
+              <EnforcementTag enforcement={check.status.expected.weakest_label} />
+            )}
             <span className="settings-secondary">
               {`Policy ${String(check.status.expected.policy_version)} on ${operatingSystemLabel(check.status.expected.operating_system)}`}
             </span>

@@ -155,11 +155,12 @@ impl RecoveryRegistry {
         true
     }
 
-    /// Forgets a run that has since been recovered.
-    pub(crate) fn run_recovered(&self, run_id: &str) {
-        recover_lock(&self.state)
-            .runs
-            .retain(|run| run.run_id != run_id);
+    /// Forgets a run that has since been recovered. Returns the blocker it had, when it had one,
+    /// so the caller can announce the change.
+    pub(crate) fn run_recovered(&self, run_id: &str) -> Option<RunRecoveryFailure> {
+        let mut state = recover_lock(&self.state);
+        let position = state.runs.iter().position(|run| run.run_id == run_id)?;
+        Some(state.runs.remove(position))
     }
 
     /// Whether startup could not record a blocker for this source operation, which is therefore

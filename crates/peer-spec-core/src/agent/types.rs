@@ -53,6 +53,17 @@ impl AgentConfiguration {
             debug_diagnostics: self.debug_diagnostics,
         }
     }
+
+    /// This selection with `switches` in place of its own.
+    pub fn with_switches(self, switches: AgentSwitches) -> Self {
+        Self {
+            mcp_servers_enabled: switches.mcp_servers_enabled,
+            plugins_enabled: switches.plugins_enabled,
+            skills_enabled: switches.skills_enabled,
+            debug_diagnostics: switches.debug_diagnostics,
+            ..self
+        }
+    }
 }
 
 /// The provider switches of `settings.toml` that do not depend on a model: the integrations

@@ -108,7 +108,7 @@ export function blockerTitle(blocker: RecoveryBlocker): string {
 export function blockerGuidance(blocker: RecoveryBlocker): string {
   const { kind } = blocker;
   if (kind === "QueueActivation") {
-    return "The queue stays paused. Open Activity to review it, then resume it when you are ready.";
+    return "The queue stays paused. Open Activity to review it and resume it when you are ready. This notice may stay until the next launch.";
   }
   if ("SourceOperation" in kind) {
     return kind.SourceOperation.recovery === "PartiallyApplied"

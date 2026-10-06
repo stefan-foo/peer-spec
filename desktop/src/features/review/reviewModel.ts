@@ -139,9 +139,9 @@ export interface DecisionRefusal {
   /** The error notice, or `null` when nothing failed that the person must know about. */
   failure: string | null;
   /**
-   * The core's reason why accepting cannot be carried out here (a platform capability the volume
-   * lacks, REQ-045.4, SCN-217); accepting is shown as unavailable with it until the suggestion is
-   * refreshed. `null` otherwise.
+   * The core's reason why it refused accepting as `unavailable` (for example a platform capability
+   * the volume lacks, REQ-045.4, SCN-217); the reason is shown as the core worded it, and accepting
+   * stays blocked until the suggestion is refreshed or read again after a change. `null` otherwise.
    */
   acceptUnavailable: string | null;
 }

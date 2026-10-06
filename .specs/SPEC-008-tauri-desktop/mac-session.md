@@ -137,7 +137,8 @@ Written on the Windows host; nothing here was built or run on macOS. This block 
 
 **Behaviour change in `settings.toml` (Swift Settings must follow)**
 - The file can now hold the switches alone, before any default model exists; `agentConfiguration()` stays `nil` until a model is saved. The switches (MCP servers, Plugins, Skills, Debug diagnostics) no longer need a default model: the Swift Capabilities and Diagnostics rows should call `saveAgentSwitches` (read the current value with `agentSwitches()`, change one field, save) and drop the "Save a default model... in Inline chat" refusal and the disabled state it caused.
-- `configureAgent(configuration)` (Inline chat Save) still replaces the whole selection including its switches. When no selection exists yet, build the first one from `agentSwitches()` and not from defaults, or the Save resets the switches.
+- `configureAgent(configuration)` (Inline chat Save) writes the model selection only: once settings exist (a file or a legacy row) the saved switches are kept and the configuration's four switch fields are ignored for the save (they still drive its discovery), so a switch saved while discovery ran is not overwritten. Only the first save, with no settings at all, takes the configuration's switches; build that one from `agentSwitches()` and not from defaults.
+- A run that startup or dispatch recovery interrupts clears its recovery blocker with a `RecoveryChanged` notice (or `Resync` without a specification), like the paths that create one; native observers of recovery state can rely on it.
 - Discovery, skill listing and schema checks now use the saved switches even without a model, so the Prompt refiner's skill list follows the Skills switch before a model is chosen.
 
 **Settings parity and UX (desktop decisions Swift may adopt)**

@@ -160,4 +160,31 @@ describe("a discussion's review", () => {
     await review.refreshPresentation("proposal-1");
     expect(review.getSnapshot().acceptUnavailable.has("proposal-1")).toBe(false);
   });
+
+  it("keeps a failed re-read after a decision as a read failure and retries it, ignoring older reads", async () => {
+    const reads: ((value: ProposalPresentation | PromiseLike<ProposalPresentation>) => void)[] = [];
+    let failNext = true;
+    const api: ReviewApi = {
+      list: () => Promise.resolve([]),
+      latest: () => Promise.resolve(null),
+      presentation: () =>
+        failNext
+          ? Promise.reject(failure("storage", "lost"))
+          : new Promise<ProposalPresentation>((resolve) => reads.push(resolve)),
+      decide: () => Promise.resolve(detail("Rejected")),
+    };
+    const review = new DiscussionReview("conversation-1", new EntityCache(), api);
+
+    await review.decide(presentation(), { kind: "reject" });
+    expect(review.getSnapshot().readFailures.get("proposal-1")).toContain("The decision was recorded");
+
+    failNext = false;
+    const first = review.refreshPresentation("proposal-1");
+    const second = review.refreshPresentation("proposal-1");
+    reads[1]?.(presentation(detail("Rejected")));
+    reads[0]?.(presentation(detail("Pending")));
+    await Promise.all([first, second]);
+    expect(review.getSnapshot().presentations.get("proposal-1")?.detail.summary.status).toBe("Rejected");
+    expect(review.getSnapshot().readFailures.has("proposal-1")).toBe(false);
+  });
 });

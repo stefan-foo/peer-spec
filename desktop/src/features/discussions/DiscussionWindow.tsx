@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAppCommandSources } from "../../app/appCommands";
+import { AppearanceSync } from "../../app/AppearanceSync";
 import { WorkbenchDataProvider } from "../../app/workbenchData";
 import { InlineNotice, LoadingStatus } from "../../components";
 import { conversationSnapshot } from "../../ipc/discussions";
@@ -22,9 +23,10 @@ import "./discussions.css";
  * window: documents, Show in document and Reattach stay there.
  */
 export function DiscussionWindow({ conversationId }: { conversationId: string }) {
-  useAppearance();
+  const appearance = useAppearance();
   return (
     <WorkbenchDataProvider>
+      <AppearanceSync appearance={appearance} />
       <DiscussionWindowContent conversationId={conversationId} />
     </WorkbenchDataProvider>
   );
