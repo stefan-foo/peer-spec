@@ -22,7 +22,7 @@ use peer_spec_core::conversations::{
     Draft, Message, MessagePage, ResolutionTarget,
 };
 use peer_spec_core::discussions::DiscussionAnchor;
-use peer_spec_core::preferences::PresentationPreferences;
+use peer_spec_core::preferences::{InlineChatDefaults, PresentationPreferences};
 use peer_spec_core::references::ReferenceTarget;
 use peer_spec_core::renderer_protocol::FrameMessage;
 use peer_spec_core::repository::{
@@ -104,6 +104,7 @@ fn types() -> Types {
         .register::<SubmitReceipt>()
         .register::<AgentConfiguration>()
         .register::<AgentSetup>()
+        .register::<InlineChatDefaults>()
         .register::<AgentSkill>()
         .register::<SkillCatalog>()
         .register::<LocatedSkillMention>()

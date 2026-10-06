@@ -74,4 +74,9 @@ pub const COMMANDS: &[&str] = &[
     "validate_skill_mentions",
     "rank_skills",
     "locate_skill_mentions",
+    "configure_agent",
+    "inline_chat_defaults",
+    "save_inline_chat_defaults",
+    "diagram_repair_defaults",
+    "save_diagram_repair_defaults",
 ];
