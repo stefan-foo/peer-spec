@@ -4,6 +4,8 @@ import { Icon, IconButton, type IconName, SelectableList, useModalDialog } from 
 import type { HostState } from "../../ipc/appInfo";
 import type { AppearanceModel } from "../../theme/useAppearance";
 import { AboutSettings } from "./AboutSettings";
+import { AgentSafetySettings } from "./AgentSafetySettings";
+import { AgentSettings } from "./AgentSettings";
 import { useDirtyGuard } from "./DirtyGuard";
 import { DraftRegistryContext, useDraftRegistry } from "./drafts";
 import { GeneralSettings } from "./GeneralSettings";
@@ -48,7 +50,7 @@ const pages: ReadonlyArray<PageDefinition> = [
     title: "Agent",
     icon: "agent",
     startsGroup: true,
-    content: pending("Agent", "Agent settings appear here when the agent is set up on this computer."),
+    content: () => <AgentSettings />,
   },
   {
     id: "agent-edits",
@@ -63,10 +65,7 @@ const pages: ReadonlyArray<PageDefinition> = [
     id: "agent-safety",
     title: "Agent safety",
     icon: "archive",
-    content: pending(
-      "Agent safety",
-      "Agent safety settings appear here when the agent is set up on this computer.",
-    ),
+    content: () => <AgentSafetySettings />,
   },
   {
     id: "prompts",
