@@ -97,6 +97,7 @@ pub struct ProposalSummary {
 
 /// Exact UTF-8 source preserves line endings; bounded core diffs have presentation authority only.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalFile {
     pub relative_path: String,
     pub before_source: String,
@@ -110,6 +111,7 @@ pub struct ProposalFile {
 /// One contiguous line edit in the displayed preview, identified by its exact bytes and offsets.
 /// Context rows are presentation only; acceptance revalidates the ID and complete preview digest.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalBlock {
     pub id: String,
     pub before_start: u64,
@@ -120,6 +122,7 @@ pub struct ProposalBlock {
 
 /// A review reads retained objects even when the canonical folder is unavailable or has changed.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalDetail {
     pub summary: ProposalSummary,
     pub files: Vec<ProposalFile>,
@@ -133,6 +136,7 @@ pub struct ProposalDetail {
 
 /// First stable conflict observation retains raw bytes, including invalid UTF-8 or an absent file.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalCurrentFile {
     pub relative_path: String,
     pub bytes: Option<Vec<u8>>,

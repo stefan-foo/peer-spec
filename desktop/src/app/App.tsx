@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Icon, IconButton, SplitView } from "../components";
 import type { AgentNotification } from "../features/agent/agentNotifications";
 import { AgentNotificationsProvider } from "../features/agent/NotificationInbox";
+import { ActivityPresenterProvider } from "../features/editing/ActivityPresenter";
 import { ProjectSidebar, type SelectedEntry } from "../features/projects/ProjectSidebar";
 import { DiscussionsProvider, useDiscussions } from "../features/discussions/DiscussionsContext";
 import { DiscussionsPanel, discussionsPaneMinimum } from "../features/discussions/DiscussionsPanel";
@@ -65,14 +66,16 @@ export function App({ appearance }: { appearance: AppearanceModel }) {
       <DiscussionsProvider specificationId={discussionsSpecificationId} openDocument={openDocument}>
         <ReaderControlsProvider document={readerDocument}>
           <AgentNotificationsProvider>
-            <Workbench
-              appearance={appearance}
-              selection={selection}
-              onSelectionChange={setSelection}
-              onSelectedEntryChange={setSelectedEntry}
-              shownEntry={shownEntry}
-              onOpenDocument={openDocument}
-            />
+            <ActivityPresenterProvider>
+              <Workbench
+                appearance={appearance}
+                selection={selection}
+                onSelectionChange={setSelection}
+                onSelectedEntryChange={setSelectedEntry}
+                shownEntry={shownEntry}
+                onOpenDocument={openDocument}
+              />
+            </ActivityPresenterProvider>
           </AgentNotificationsProvider>
         </ReaderControlsProvider>
       </DiscussionsProvider>
@@ -215,6 +218,7 @@ function Workbench({
         <SettingsDialog
           appearance={appearance}
           host={host}
+          selected={shownEntry}
           onClose={() => {
             setSettingsOpen(false);
           }}

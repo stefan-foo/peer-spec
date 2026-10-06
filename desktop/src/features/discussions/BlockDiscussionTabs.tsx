@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { Icon, IconButton } from "../../components";
+import { QueueBadge } from "../editing/QueueBadge";
 import { displayTitle } from "./discussionModel";
 
 /** One discussion on the block, as its tab shows it. */
@@ -8,6 +9,8 @@ export interface BlockTab {
   id: string;
   title: string;
   unread: boolean;
+  /** The place of the discussion's waiting request in the specification's queue, when it has one. */
+  queuePosition: number | null;
 }
 
 /** How far of the strip's width an arrow scrolls it. */
@@ -96,13 +99,14 @@ export function BlockDiscussionTabs({
             type="button"
             className="block-tab"
             aria-current={tab.id === selectedId ? "true" : undefined}
-            aria-label={`${displayTitle(tab.title)}, discussion ${String(index + 1)} of ${String(tabs.length)}${tab.unread ? ", unread" : ""}`}
+            aria-label={`${displayTitle(tab.title)}, discussion ${String(index + 1)} of ${String(tabs.length)}${tab.queuePosition === null ? "" : `, queued, position ${String(tab.queuePosition)}`}${tab.unread ? ", unread" : ""}`}
             title={displayTitle(tab.title)}
             onClick={() => {
               onSelect(tab.id);
             }}
           >
             <span className="block-tab-title">{displayTitle(tab.title)}</span>
+            {tab.queuePosition !== null && <QueueBadge position={tab.queuePosition} />}
             {tab.unread && <span className="block-tab-unread" aria-hidden="true" />}
           </button>
         ))}

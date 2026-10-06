@@ -102,6 +102,18 @@
     "allow-read-agent-question-draft",
     "allow-save-agent-question-draft",
     "allow-answer-agent-questions",
-    "allow-agent-steering"
+    "allow-agent-steering",
+    "allow-editing-activity",
+    "allow-editing-dispatch-failure",
+    "allow-save-specification-editing-options",
+    "allow-select-editing-mode",
+    "allow-pause-editing-queue",
+    "allow-resume-editing-queue",
+    "allow-reorder-editing-queue",
+    "allow-cancel-queued-edit",
+    "allow-run-queued-edit-now",
+    "allow-next-worker-context",
+    "allow-revise-queued-edit",
+    "allow-preview-proposal"
   ]
 }

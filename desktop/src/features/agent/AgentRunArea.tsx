@@ -179,7 +179,7 @@ export function AgentRunArea({
  * region named for assistive technology, and following the end of the text while the reader has
  * not scrolled up. The text is not announced as it streams; the status line announces the state.
  */
-function ProvisionalText({ text }: { text: string }): ReactElement {
+export function ProvisionalText({ text }: { text: string }): ReactElement {
   const box = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   useLayoutEffect(() => {

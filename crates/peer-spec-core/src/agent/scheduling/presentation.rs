@@ -50,6 +50,7 @@ impl EditingJobState {
 
 /// Why a paused ordered queue does not continue, in the order the dispatcher checks it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum QueueBlockerKind {
     /// Jobs ended Failed, Rejected, Cancelled or NeedsClarification. Skipping them
     /// (`resume_editing_queue` with `continue_after_failure`) resumes the queue; requests that
@@ -64,6 +65,7 @@ pub enum QueueBlockerKind {
 
 /// The jobs that hold a paused ordered queue, and why.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct QueueBlocker {
     pub job_ids: Vec<String>,
     pub kind: QueueBlockerKind,
