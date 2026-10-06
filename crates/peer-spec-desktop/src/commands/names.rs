@@ -118,4 +118,10 @@ pub const COMMANDS: &[&str] = &[
     "next_worker_context",
     "revise_queued_edit",
     "preview_proposal",
+    "list_proposals",
+    "latest_proposal",
+    "proposal_presentation",
+    "accept_reviewed_proposal",
+    "accept_proposal_block",
+    "reject_proposal",
 ];

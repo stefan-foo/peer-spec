@@ -365,49 +365,9 @@
   user-select: text;
 }
 
-.activity-diff {
-  box-sizing: border-box;
-  max-height: 180px;
-  min-height: 56px;
-  overflow: auto;
-  font-family: var(--font-family-mono);
-  font-size: 12px;
-  line-height: 18px;
-  user-select: text;
-  background: var(--color-field);
-  border: 1px solid var(--color-separator);
-  border-radius: var(--radius-small);
-}
-
-.activity-diff:focus-visible,
 .activity-source pre:focus-visible {
   outline: var(--size-focus-ring) solid var(--color-focus-ring);
   outline-offset: -1px;
-}
-
-.activity-diff-row {
-  display: grid;
-  grid-template-columns: 3.5ch 3.5ch 2ch minmax(max-content, 1fr);
-  white-space: pre;
-}
-
-.activity-diff-number {
-  padding-inline: var(--space-2);
-  color: var(--color-text-tertiary);
-  text-align: end;
-  font-variant-numeric: tabular-nums;
-}
-
-.activity-diff-marker {
-  text-align: center;
-}
-
-.activity-diff-row[data-kind="Removed"] {
-  background: color-mix(in srgb, var(--color-error) 16%, transparent);
-}
-
-.activity-diff-row[data-kind="Added"] {
-  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
 }
 
 .activity-source summary {
@@ -527,10 +487,5 @@
 
   .activity-row[data-drop-target="true"] {
     box-shadow: 0 -2px 0 0 Highlight;
-  }
-
-  .activity-diff-row[data-kind="Removed"],
-  .activity-diff-row[data-kind="Added"] {
-    border-inline-start: 3px solid CanvasText;
   }
 }

@@ -515,6 +515,28 @@ export type DataDirectoryHolder = {
 	started_at: string,
 };
 
+/**  Whether one decision is possible from the displayed evidence. */
+export type DecisionAvailability = "Available" | { Blocked: {
+	reason: DecisionBlocker,
+} };
+
+/**  Why a decision cannot be made from the displayed evidence. */
+export type DecisionBlocker = 
+/**  The proposal was accepted or rejected; no further decision is possible. */
+"AlreadyDecided" | 
+/**
+ *  A source operation for this proposal is in flight (or interrupted until startup
+ *  classifies it); wait for it to settle.
+ */
+"SourceOperationPreparing" | 
+/**  A source operation needs the user's resolution before any other decision. */
+"RecoveryRequired" | 
+/**
+ *  No current preview applies (an affected file changed in a way that cannot be merged); the
+ *  proposal can be rejected or refreshed but not accepted. `acceptance_diagnostic` says why.
+ */
+"NoCurrentPreview";
+
 /**  Original immutable evidence with an independently verified current attachment. */
 export type DiscussionAnchor = {
 	original: SourceAnchor,
@@ -802,6 +824,65 @@ export type InlineChatDefaults = {
 	reasoning_effort: string,
 };
 
+/**  One changed passage placed over a verified source span of the open document. */
+export type InlinePassage = {
+	/**  The `ProposalBlock` this passage shows. */
+	block_id: string,
+	/**  Index into the document's `source_spans`; valid for `InlinePlacement::Placed::document_revision`. */
+	span_index: number,
+	/**  Escaped, inert HTML: one `peer-spec-proposal-diff` element of context, removed and added rows. */
+	markup: string,
+};
+
+/**  Inline placement of one file's changed passages. */
+export type InlinePlacement = 
+/**  Every changed passage has a span of the document at `document_revision`, in block order. */
+({ Placed: {
+	document_revision: string,
+	passages: InlinePassage[],
+} }) & { Unplaced?: never } | ({ Unplaced: {
+	reason: InlineUnplacedReason,
+} }) & { Placed?: never };
+
+/**  Why a file's passages cannot be placed inline in the open document. */
+export type InlineUnplacedReason = 
+/**  The proposal was decided; only outstanding proposals are placed. */
+"NotOutstanding" | 
+/**
+ *  The file could not be read as a document: it is outside the inventory, not UTF-8 text, or
+ *  unavailable. `code` is the error's stable code.
+ */
+({ DocumentUnavailable: {
+	code: string,
+	message: string,
+} }) & { MarkupTooLarge?: never; NoAdjacentSpan?: never; TooManyPassages?: never } | 
+/**  The proposal file is not the document it was placed against. */
+"WrongDocument" | 
+/**
+ *  The document's saved revision differs from the revision the proposal's file is based on:
+ *  refresh the proposal before placing it.
+ */
+"StaleRevision" | 
+/**  The document's bytes differ from the proposal file's before-source. */
+"SourceMismatch" | 
+/**  The file has no source changes to place. */
+"NoChanges" | 
+/**  More changed passages than [`MAXIMUM_INLINE_PASSAGES`]; review the whole proposal. */
+({ TooManyPassages: {
+	count: number,
+	maximum: number,
+} }) & { DocumentUnavailable?: never; MarkupTooLarge?: never; NoAdjacentSpan?: never } | 
+/**  The document has no source spans (plain source text), so nothing can be placed over it. */
+"NoSourceSpans" | 
+/**  A changed passage has no adjacent document span. */
+({ NoAdjacentSpan: {
+	block_id: string,
+} }) & { DocumentUnavailable?: never; MarkupTooLarge?: never; TooManyPassages?: never } | 
+/**  A passage's markup exceeds the inline content limit; review its exact source in full review. */
+({ MarkupTooLarge: {
+	block_id: string,
+} }) & { DocumentUnavailable?: never; NoAdjacentSpan?: never; TooManyPassages?: never };
+
 /**
  *  An integration that runs outside the command sandbox (T0.9): MCP servers are child
  *  processes started without the sandbox; the others are hosted or remote.
@@ -1011,6 +1092,17 @@ export type ProposalCurrentFile = {
 	revision: string | null,
 };
 
+/**  The decisions one proposal currently offers. */
+export type ProposalDecisions = {
+	/**  Accept every remaining change of every file. */
+	accept_all: DecisionAvailability,
+	/**  Accept one displayed block; the same rule as `accept_all`. */
+	accept_block: DecisionAvailability,
+	reject: DecisionAvailability,
+	/**  Recalculate the preview against the current files. */
+	refresh: DecisionAvailability,
+};
+
 /**  A review reads retained objects even when the canonical folder is unavailable or has changed. */
 export type ProposalDetail = {
 	summary: ProposalSummary,
@@ -1049,6 +1141,44 @@ export type ProposalFile = {
 	blocks: ProposalBlock[],
 };
 
+/**  The displayed form of one affected file. */
+export type ProposalFilePresentation = {
+	relative_path: string,
+	placement: InlinePlacement,
+};
+
+/**
+ *  One proposal as the interface shows it: the retained or current evidence plus every derived
+ *  rule, from one read.
+ */
+export type ProposalPresentation = {
+	/**
+	 *  The exact evidence: a current preview of an outstanding proposal, the retained versions
+	 *  of a decided one. Exact-source views, diffs and acceptance digests come from here.
+	 */
+	detail: ProposalDetail,
+	decisions: ProposalDecisions,
+	transcript: ProposalTranscriptPlacement,
+	/**  One entry per `detail.files`, in the same order. */
+	files: ProposalFilePresentation[],
+};
+
+/**
+ *  One suggestion of a discussion's history with the two values the core derives from its stored
+ *  row, so the interface shows and groups it without a presentation read: the message it follows
+ *  and whether it can still be decided. The same values the FFI's `ProposalSummary` carries;
+ *  both come from the core's presentation rules, never from the interface.
+ */
+export type ProposalRow = {
+	/**
+	 *  The core's `placement_message_id`: the answer the run committed, else the last message at
+	 *  publication, else the run identity.
+	 */
+	placement_message_id: string,
+	/**  The core's `is_outstanding`: pending or conflicted, so decisions may be possible. */
+	is_outstanding: boolean,
+} & ProposalSummary;
+
 /**  A decision does not resolve its originating conversation. */
 export type ProposalStatus = "Pending" | "Accepted" | "Rejected" | "Conflicted";
 
@@ -1069,6 +1199,28 @@ export type ProposalSummary = {
 	diagnostic: string | null,
 	/**  Transcript placement; the committed run answer takes precedence over this publication anchor. */
 	after_message_id?: string | null,
+};
+
+/**  Where a suggestion sits in its discussion's transcript and what its inline controls offer. */
+export type ProposalTranscriptPlacement = {
+	/**
+	 *  The message the suggestion follows: the answer the run committed, else the last message at
+	 *  publication, else the run identity.
+	 */
+	after_message_id: string,
+	/**
+	 *  A message written by the person follows `after_message_id`; the discussion has moved on.
+	 *  `false` also when no such message exists in the conversation.
+	 */
+	has_following_person_message: boolean,
+	/**  The inline suggestion starts collapsed: it is decided, or the discussion has moved on. */
+	starts_collapsed: boolean,
+	/**
+	 *  The inline transcript controls offer decisions: outstanding, not followed by a person's
+	 *  message and no settled or in-flight source operation recorded. The reader and the review
+	 *  window offer decisions from [`ProposalDecisions`] alone.
+	 */
+	offers_inline_decisions: boolean,
 };
 
 /**

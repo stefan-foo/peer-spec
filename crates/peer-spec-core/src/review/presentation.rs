@@ -28,6 +28,7 @@ pub const MAXIMUM_INLINE_PASSAGES: usize = 64;
 
 /// Why a decision cannot be made from the displayed evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DecisionBlocker {
     /// The proposal was accepted or rejected; no further decision is possible.
     AlreadyDecided,
@@ -43,6 +44,7 @@ pub enum DecisionBlocker {
 
 /// Whether one decision is possible from the displayed evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DecisionAvailability {
     Available,
     Blocked { reason: DecisionBlocker },
@@ -56,6 +58,7 @@ impl DecisionAvailability {
 
 /// The decisions one proposal currently offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalDecisions {
     /// Accept every remaining change of every file.
     pub accept_all: DecisionAvailability,
@@ -101,6 +104,7 @@ pub fn is_outstanding(status: ProposalStatus) -> bool {
 
 /// Where a suggestion sits in its discussion's transcript and what its inline controls offer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalTranscriptPlacement {
     /// The message the suggestion follows: the answer the run committed, else the last message at
     /// publication, else the run identity.
@@ -144,6 +148,7 @@ pub fn transcript_placement(
 
 /// One changed passage placed over a verified source span of the open document.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct InlinePassage {
     /// The `ProposalBlock` this passage shows.
     pub block_id: String,
@@ -155,6 +160,7 @@ pub struct InlinePassage {
 
 /// Why a file's passages cannot be placed inline in the open document.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum InlineUnplacedReason {
     /// The proposal was decided; only outstanding proposals are placed.
     NotOutstanding,
@@ -182,6 +188,7 @@ pub enum InlineUnplacedReason {
 
 /// Inline placement of one file's changed passages.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum InlinePlacement {
     /// Every changed passage has a span of the document at `document_revision`, in block order.
     Placed {
@@ -195,6 +202,7 @@ pub enum InlinePlacement {
 
 /// The displayed form of one affected file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalFilePresentation {
     pub relative_path: String,
     pub placement: InlinePlacement,
@@ -203,6 +211,7 @@ pub struct ProposalFilePresentation {
 /// One proposal as the interface shows it: the retained or current evidence plus every derived
 /// rule, from one read.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalPresentation {
     /// The exact evidence: a current preview of an outstanding proposal, the retained versions
     /// of a decided one. Exact-source views, diffs and acceptance digests come from here.
