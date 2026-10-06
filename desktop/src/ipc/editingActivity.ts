@@ -1,4 +1,4 @@
-import type { AgentRun, EditingActivity, EditingMode, EditingOptions } from "../generated/bindings";
+import type { EditingActivity, EditingMode, EditingOptions } from "../generated/bindings";
 import { call } from "./host";
 
 /** `editing_activity`: the specification's mode, queue and effective options. Starts no provider. */
@@ -47,32 +47,17 @@ export function resumeEditingQueue(
   });
 }
 
-/** `reorder_editing_queue`: the waiting requests in the new order. */
-export function reorderEditingQueue(
-  specificationId: string,
-  revision: number,
-  jobIds: readonly string[],
-): Promise<EditingActivity> {
-  return call("reorder_editing_queue", { specification_id: specificationId, revision, job_ids: [...jobIds] });
-}
-
 /** `cancel_queued_edit`: removes a waiting request; its comment stays in the discussion. */
 export function cancelQueuedEdit(jobId: string, version: number): Promise<null> {
   return call("cancel_queued_edit", { job_id: jobId, version });
 }
 
-/** `run_queued_edit_now`: starts one eligible waiting Sequential request alongside other sessions. */
-export function runQueuedEditNow(jobId: string, version: number): Promise<AgentRun> {
-  return call("run_queued_edit_now", { job_id: jobId, version });
-}
-
-/** `next_worker_context`: Fresh or Compact for the next submitted worker request. */
-export function nextWorkerContext(
-  specificationId: string,
-  revision: number,
-  compact: boolean,
-): Promise<EditingActivity> {
-  return call("next_worker_context", { specification_id: specificationId, revision, compact });
+/**
+ * `retry_editing_job`: runs a request that ended without a result again under `newId`, at the same
+ * place; the core resumes the queue when nothing else holds it.
+ */
+export function retryEditingJob(jobId: string, version: number, newId: string): Promise<EditingActivity> {
+  return call("retry_editing_job", { job_id: jobId, version, new_id: newId });
 }
 
 /** `revise_queued_edit`: supersedes an unsettled request with a revised one under `newId`. */

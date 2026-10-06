@@ -261,9 +261,10 @@ fn shutdown_lists_running_and_queued_work_and_pauses_queues_without_cancelling()
     app.stop_all_agents().unwrap();
     let activity = app.editing_activity(&fixture.specification_id).unwrap();
     assert!(activity.paused);
+    // The person had paused the queue (`select_mode`); shutdown keeps that reason (D41).
     assert_eq!(
-        activity.reason.as_deref(),
-        Some("Queue paused during shutdown")
+        activity.pause_reason,
+        Some(scheduling::QueuePauseReason::User)
     );
     for job in &queued {
         let job = activity.jobs.iter().find(|j| &j.job_id == job).unwrap();

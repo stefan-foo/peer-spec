@@ -60,6 +60,22 @@ export function projectBody(body: string, located: readonly LocatedSkillMention[
   return { text: text + body.slice(cursor), mentions };
 }
 
+/** `first`, then `separator`, then `second`, with every mention of both kept at its new place. */
+export function joinProjections(first: Projection, separator: string, second: Projection): Projection {
+  const offset = first.text.length + separator.length;
+  return {
+    text: first.text + separator + second.text,
+    mentions: [
+      ...first.mentions,
+      ...second.mentions.map((mention) => ({
+        ...mention,
+        start: mention.start + offset,
+        end: mention.end + offset,
+      })),
+    ],
+  };
+}
+
 /** The canonical text to save and submit: each mention replaced by its link. */
 export function sourceOf(projection: Projection): string {
   return sourceOfRange(projection, 0, projection.text.length);

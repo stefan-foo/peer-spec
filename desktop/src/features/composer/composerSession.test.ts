@@ -179,3 +179,15 @@ describe("Continue conversation", () => {
     expect(session.getSnapshot().pendingAction?.mayRetire).toBe(false);
   });
 });
+
+describe("Edit on a queued request", () => {
+  it("puts the withdrawn request's text into the draft, before anything already typed", async () => {
+    const session = await readySession(fakeApi());
+    await session.restoreQueued("Tighten the cancellation rules");
+    expect(session.getSnapshot().projection.text).toBe("Tighten the cancellation rules");
+
+    session.setProjection({ text: "And the retry wording", mentions: [] });
+    await session.restoreQueued("Queued earlier");
+    expect(session.getSnapshot().projection.text).toBe("Queued earlier\n\nAnd the retry wording");
+  });
+});

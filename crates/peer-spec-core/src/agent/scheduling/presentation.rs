@@ -14,7 +14,13 @@ use std::collections::HashSet;
 
 /// The SQL form of [`EditingJobState::holds_queue_until_skipped`]; the two lists change together.
 pub(super) const HOLDS_QUEUE_UNTIL_SKIPPED: &str =
-    "state IN('Failed','Rejected','Cancelled','NeedsClarification')";
+    "state IN('Failed','Rejected','NeedsClarification')";
+
+/// The SQL form of [`EditingJobState::revisable`]; the two lists change together.
+pub(super) const REVISABLE: &str = "state IN('Queued','NeedsResubmission','Failed','Rejected','Cancelled','RecoveryRequired','NeedsClarification')";
+
+/// The SQL form of [`EditingJobState::retryable`]; the two lists change together.
+pub(super) const RETRYABLE: &str = "state IN('Failed','Rejected','Cancelled','NeedsClarification')";
 
 /// The jobs a person may start now, outside the queue (Run now), and the claim that starts one.
 ///
@@ -39,12 +45,138 @@ impl EditingJobState {
     }
 
     /// The job ended without a fulfilled result and holds the ordered queue until the person
-    /// skips it (`resume_editing_queue` with `continue_after_failure`) or revises it.
+    /// retries it (`retry_editing_job`), skips it (`resume_editing_queue` with
+    /// `continue_after_failure`) or revises it. A stopped (Cancelled) job does not hold the queue:
+    /// Stop and Quit interrupt one request without wedging the ones after it.
     pub fn holds_queue_until_skipped(self) -> bool {
+        matches!(
+            self,
+            Self::Failed | Self::Rejected | Self::NeedsClarification
+        )
+    }
+
+    /// The states `revise_queued_edit` supersedes: waiting, or ended or held without a result.
+    pub fn revisable(self) -> bool {
+        matches!(
+            self,
+            Self::Queued
+                | Self::NeedsResubmission
+                | Self::Failed
+                | Self::Rejected
+                | Self::Cancelled
+                | Self::RecoveryRequired
+                | Self::NeedsClarification
+        )
+    }
+
+    /// The job ended without a result and can run again with the same input
+    /// (`retry_editing_job`): it failed, was rejected, was stopped or needs clarification.
+    pub fn retryable(self) -> bool {
         matches!(
             self,
             Self::Failed | Self::Rejected | Self::Cancelled | Self::NeedsClarification
         )
+    }
+
+    /// The pause a settled or held job puts on its ordered queue: a failure, a rejection, a
+    /// question for the person or a source recovery. Every other state lets the queue continue.
+    pub(super) fn pause_reason(self) -> Option<QueuePauseReason> {
+        match self {
+            Self::Failed => Some(QueuePauseReason::RequestFailed),
+            Self::Rejected => Some(QueuePauseReason::ResultRejected),
+            Self::NeedsClarification => Some(QueuePauseReason::NeedsClarification),
+            Self::RecoveryRequired => Some(QueuePauseReason::RecoveryRequired),
+            _ => None,
+        }
+    }
+}
+
+/// Why an ordered queue is paused. The core writes the canonical text of each reason as the
+/// queue's stored pause text and derives the reason back from it, so no schema column holds it;
+/// [`QueuePauseReason::DispatchFailed`] is the one reason whose text is a diagnostic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum QueuePauseReason {
+    /// The person pressed Pause.
+    User,
+    /// The app quit or restarted while the queue held unsettled work (SPEC-002 REQ-1.3); the
+    /// queue waits for Resume.
+    Restart,
+    /// The queue could not be restored after restart; a recovery blocker says why.
+    RestoreFailed,
+    /// A request failed; Retry runs it again, Resume continues without it.
+    RequestFailed,
+    /// A request's result was rejected; Retry runs it again, Resume continues without it.
+    ResultRejected,
+    /// A request needs the person's answer before the queue continues.
+    NeedsClarification,
+    /// A source operation needs the person's recovery before the queue continues.
+    RecoveryRequired,
+    /// Waiting requests were admitted in another editing mode and need resubmission.
+    NeedsResubmission,
+    /// Dispatching the next request failed unexpectedly; the stored text is the diagnostic.
+    DispatchFailed,
+}
+
+/// The stored text of a shutdown pause; it reads back as [`QueuePauseReason::Restart`].
+pub(crate) const PAUSED_DURING_SHUTDOWN: &str = "Queue paused during shutdown";
+/// The claim's pause text before reasons were typed, optionally followed by ": <state>".
+const LEGACY_ATTENTION: &str = "Predecessor needs attention";
+
+impl QueuePauseReason {
+    /// The canonical stored text of this reason, or `None` for [`Self::DispatchFailed`], whose
+    /// text is the failure's diagnostic.
+    pub(super) fn stored_text(self) -> Option<&'static str> {
+        Some(match self {
+            Self::User => "Queue paused",
+            Self::Restart => "Queue paused after restart",
+            Self::RestoreFailed => "Queue activation failed after restart",
+            Self::RequestFailed => "A request failed",
+            Self::ResultRejected => "A request's result was rejected",
+            Self::NeedsClarification => "A request needs clarification",
+            Self::RecoveryRequired => "A request needs source recovery",
+            Self::NeedsResubmission => {
+                "Waiting request needs explicit resubmission for this editing mode"
+            }
+            Self::DispatchFailed => return None,
+        })
+    }
+
+    /// The reason a stored pause text records. Texts written before reasons were typed map to
+    /// the reason their writer meant; only the dispatcher's failure diagnostic is free text, so
+    /// any other text is [`Self::DispatchFailed`].
+    pub(super) fn from_stored(text: &str) -> Self {
+        const TYPED: [QueuePauseReason; 8] = [
+            QueuePauseReason::User,
+            QueuePauseReason::Restart,
+            QueuePauseReason::RestoreFailed,
+            QueuePauseReason::RequestFailed,
+            QueuePauseReason::ResultRejected,
+            QueuePauseReason::NeedsClarification,
+            QueuePauseReason::RecoveryRequired,
+            QueuePauseReason::NeedsResubmission,
+        ];
+        if let Some(reason) = TYPED
+            .into_iter()
+            .find(|reason| reason.stored_text() == Some(text))
+        {
+            return reason;
+        }
+        if text == PAUSED_DURING_SHUTDOWN {
+            return Self::Restart;
+        }
+        if text == "A required predecessor result is not fulfilled" {
+            return Self::RequestFailed;
+        }
+        if let Some(rest) = text.strip_prefix(LEGACY_ATTENTION) {
+            return match rest.trim_start_matches(':').trim() {
+                "Rejected" => Self::ResultRejected,
+                "NeedsClarification" => Self::NeedsClarification,
+                "RecoveryRequired" => Self::RecoveryRequired,
+                _ => Self::RequestFailed,
+            };
+        }
+        Self::DispatchFailed
     }
 }
 
@@ -52,7 +184,7 @@ impl EditingJobState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum QueueBlockerKind {
-    /// Jobs ended Failed, Rejected, Cancelled or NeedsClarification. Skipping them
+    /// Jobs ended Failed, Rejected or NeedsClarification. Retrying or skipping them
     /// (`resume_editing_queue` with `continue_after_failure`) resumes the queue; requests that
     /// require a skipped result stay held.
     NeedsAttention,
@@ -91,6 +223,7 @@ pub(super) fn annotate(
     connection: &rusqlite::Connection,
     specification_id: &str,
     effective_mode: EditingMode,
+    mode_change_pending: bool,
     paused: bool,
     jobs: &mut [EditingJob],
 ) -> Result<Option<QueueBlocker>, WorkbenchError> {
@@ -109,13 +242,22 @@ pub(super) fn annotate(
             .query_map([specification_id], |row| row.get(0))?
             .collect::<Result<_, _>>()?
     };
-    Ok(annotate_jobs(effective_mode, paused, &run_now, jobs))
+    Ok(annotate_jobs(
+        effective_mode,
+        mode_change_pending,
+        paused,
+        &run_now,
+        jobs,
+    ))
 }
 
 /// [`annotate`] without the database: `run_now` lists the jobs that satisfy [`RUN_NOW_ELIGIBLE`] in
-/// a specification no source operation holds.
+/// a specification no source operation holds. `jobs` lists the queue rows in queue order and then
+/// any Parallel admission records, so the requests before a revisable job are exactly those a
+/// revision may require.
 fn annotate_jobs(
     effective_mode: EditingMode,
+    mode_change_pending: bool,
     paused: bool,
     run_now: &HashSet<String>,
     jobs: &mut [EditingJob],
@@ -142,9 +284,25 @@ fn annotate_jobs(
         job.can_move_earlier = ordered && position > 0 && swapped(position - 1);
         job.can_move_later = ordered && position + 1 < order.len() && swapped(position + 1);
     }
-    for job in jobs.iter_mut() {
+    for index in 0..jobs.len() {
+        let in_queue = ordered && jobs[index].mode != EditingMode::ParallelSessions;
+        let can_revise = in_queue && jobs[index].state.revisable();
+        let prerequisite_choices = if can_revise {
+            jobs[..index]
+                .iter()
+                .filter(|earlier| earlier.state != EditingJobState::Skipped)
+                .map(|earlier| earlier.job_id.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let job = &mut jobs[index];
         job.needs_attention = job.state.needs_attention();
         job.can_run_now = run_now.contains(&job.job_id);
+        job.can_revise = can_revise;
+        job.can_retry =
+            in_queue && job.mode == effective_mode && !mode_change_pending && job.state.retryable();
+        job.prerequisite_choices = prerequisite_choices;
     }
     blocker(effective_mode, paused, jobs)
 }
