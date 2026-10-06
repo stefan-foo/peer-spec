@@ -352,6 +352,13 @@
   will-change: transform;
 }
 
+/* The card takes focus when it opens; from the keyboard, the ring shows where it went. */
+.inline-card:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sheet);
+}
+
 .inline-card-surface {
   display: flex;
   flex-direction: column;
@@ -390,6 +397,13 @@
   width: 12px;
   cursor: ew-resize;
   touch-action: none;
+}
+
+/* A 24 px hit area around the grip, without changing what is drawn. */
+.inline-card-resize::before {
+  position: absolute;
+  inset: 0 -6px;
+  content: "";
 }
 
 .inline-card-resize:focus-visible {

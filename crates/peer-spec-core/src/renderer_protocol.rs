@@ -179,6 +179,8 @@ struct Field {
     /// integer or number, the longest string (or longest item of a string array) in bytes, or the
     /// most items of a record array.
     limit: Option<&'static str>,
+    /// A number must not be negative (a length or a document offset).
+    non_negative: bool,
 }
 
 impl Field {
@@ -188,6 +190,7 @@ impl Field {
             kind,
             nullable: false,
             limit: None,
+            non_negative: false,
         }
     }
     const fn nullable(mut self) -> Self {
@@ -196,6 +199,10 @@ impl Field {
     }
     const fn limited(mut self, limit: &'static str) -> Self {
         self.limit = Some(limit);
+        self
+    }
+    const fn non_negative(mut self) -> Self {
+        self.non_negative = true;
         self
     }
     fn describe(&self) -> Value {
@@ -208,6 +215,9 @@ impl Field {
         }
         if let Some(limit) = self.limit {
             object.insert("limit".into(), Value::String(limit.into()));
+        }
+        if self.non_negative {
+            object.insert("minimum".into(), json!(0));
         }
         description
     }
@@ -347,10 +357,13 @@ const MESSAGES: &[Message] = &[
         fields: &[
             GENERATION,
             Field::new("sequence", Kind::Integer).limited("maximumPlacementSequence"),
-            Field::new("height", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("height", Kind::Number)
+                .limited("maximumGeometryMagnitude")
+                .non_negative(),
             Field::new("scrollTo", Kind::Number)
                 .nullable()
-                .limited("maximumGeometryMagnitude"),
+                .limited("maximumGeometryMagnitude")
+                .non_negative(),
             Field::new("smooth", Kind::Boolean),
         ],
     },
@@ -619,10 +632,15 @@ const HOST_MESSAGES: &[HostMessage] = &[
     HostMessage {
         name: "setReaderViewport",
         function: "peerSpecSetReaderViewport",
-        purpose: "Tells a frame whose host owns scrolling which part of the document is visible: the offset of its top and its height, in document CSS pixels. Sent when that changes. Defined by the Tauri host's shim only.",
+        purpose: "Tells a frame whose host owns scrolling which part of the document is visible: the offset of its top and its height, in document CSS pixels, with the sequence of the last documentHeight scroll request the host applied (the frame keeps its own offset until the host applied its latest request). Sent when that changes. Defined by the Tauri host's shim only.",
         arguments: &[
-            Field::new("y", Kind::Number).limited("maximumGeometryMagnitude"),
-            Field::new("height", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("y", Kind::Number)
+                .limited("maximumGeometryMagnitude")
+                .non_negative(),
+            Field::new("height", Kind::Number)
+                .limited("maximumGeometryMagnitude")
+                .non_negative(),
+            Field::new("scrollSequence", Kind::Integer).limited("maximumPlacementSequence"),
         ],
     },
     HostMessage {
@@ -1013,6 +1031,9 @@ fn check_value(field: &Field, value: &Value) -> Result<(), String> {
                 .as_f64()
                 .ok_or_else(|| format!("{name} is not a number"))?;
             match bound {
+                _ if field.non_negative && number < 0.0 => {
+                    Err(format!("{name} is {number}, less than 0"))
+                }
                 Some(maximum) if number.abs() > maximum as f64 => {
                     Err(format!("{name} is {number}, beyond {maximum}"))
                 }
@@ -1276,6 +1297,19 @@ mod tests {
                 "{path:?} {fragment}"
             );
         }
+    }
+
+    #[test]
+    fn a_negative_document_height_is_rejected() {
+        let report = |height: f64| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "documentHeight",
+                    "payload": { "generation": "3", "sequence": 1, "height": height, "scrollTo": null, "smooth": false } }),
+                "3",
+            )
+        };
+        assert!(matches!(report(0.0), FrameMessage::RendererMessage { .. }));
+        assert!(matches!(report(-1.0), FrameMessage::Rejected { .. }));
     }
 
     #[test]
