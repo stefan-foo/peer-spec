@@ -99,11 +99,19 @@
   list-style: none;
 }
 
+/* A row and its Dismiss button side by side; the row takes the room. */
+.notification-item {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+
 .notification-row {
   display: flex;
+  flex: 1 1 auto;
   gap: var(--space-4);
   align-items: center;
-  width: 100%;
+  min-width: 0;
   padding: var(--space-3-5);
   font: inherit;
   color: var(--color-text);
@@ -152,6 +160,35 @@
   /* The clamp clips the line boxes: keep Segoe UI's descenders. */
   padding-block: var(--clip-bleed);
   margin-block: calc(-1 * var(--clip-bleed));
+}
+
+/* Specification and age under the discussion's title. */
+.notification-meta {
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.notification-specification {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+}
+
+.notification-meta time {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* The popover takes focus itself when the last row goes away. */
+.notification-popover:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -2px;
 }
 
 @media (forced-colors: active) {

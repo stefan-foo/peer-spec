@@ -5,9 +5,11 @@ import "./Button.css";
 /**
  * Bordered is the default rounded button, prominent the accent-filled default action, borderless
  * a quiet button that shows a fill on hover, and toolbar the borderless title-bar item (a 28 px
- * hit area around a 16 px glyph; 24 px when small).
+ * hit area around a 16 px glyph; 24 px when small). Destructive is the bordered button in the
+ * semantic red, for the confirmation of an action that cannot be undone; it is never the default
+ * focus of its dialog.
  */
-export type ButtonVariant = "bordered" | "prominent" | "borderless" | "toolbar";
+export type ButtonVariant = "bordered" | "prominent" | "borderless" | "toolbar" | "destructive";
 
 /** macOS control sizes: regular 22 px, small 19 px (dense headers, rows), mini 16 px. */
 export type ControlSize = "regular" | "small" | "mini";

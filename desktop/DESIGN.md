@@ -187,6 +187,9 @@ Forced colors mode (Windows high contrast) maps focus, selection and borders to 
   16 px glyph in secondary text that darkens on hover; a toggle that is on (`aria-pressed`) takes
   the accent. **Icon button**: square, needs an accessible label, which is also the tooltip; an
   optional `shortcut` is added to the tooltip in the platform's spelling (`Ctrl+Shift+O`, `⇧⌘O`).
+  **Destructive**: the bordered button with `--color-destructive` text and border (system red,
+  4.5:1 on the control in both appearances; `ButtonText` in forced colors), semibold, for the
+  confirmation of an action that cannot be undone. It is never the default focus: Cancel is.
 - **Pop-up button**: the same field as a button, text start-aligned with 8 padding, an accent pill
   with up/down chevrons inset 2.5 on the right: 16 wide (14 small, 12 mini) (shot). The menu is the native select menu.
 - **Segmented control**: 22 tall in total (19 small), track radius 7 with 2 padding, segments radius
@@ -563,6 +566,32 @@ Each is a deliberate departure, with its reason:
     picker, the worker context menu and the Single worker settings are not offered in this app; the
     core keeps them, so the choice can be reversed. Native app: Parallel, Sequential and Single
     worker, queue controls in Activity only, Skip and resume.
+
+58. **UX fixes from the 2026-10-06 audit** (small and settled; each is a departure from the native
+    app, made so that several readers and writers in one discussion, as LAN collaboration brings,
+    stay correct).
+    - _Read means seen._ A discussion is acknowledged as read when the end of its transcript has
+      been in view in a focused window for 0.8 s, not when it is selected: arrowing through the list
+      (selection follows focus) reads nothing, and the version acknowledged is the one that was
+      shown, so a message that arrives later stays unread until it is seen
+      (`useReadAcknowledgement.ts`). The core call is unchanged.
+    - _Message times carry the day_ when the message is not from today ("Yesterday 14:05", "3 Oct
+      14:05", with the year when it is not this year); the full date and time stays the tooltip.
+      Day separators in the transcript are not added: the transcript's styles belong to the shared
+      renderer.
+    - _Disabled placeholders say why._ Open in editor, Choose an editor and Show outline stay
+      (the layout is final, window layout above) with the tooltip "… (not available yet)" and the
+      description "Not available yet", so they do not read as faults.
+    - _Panel shortcuts._ Ctrl+Shift+D (Cmd+Shift+D) shows or hides Discussions, Ctrl+Shift+N
+      Notifications and Ctrl+Shift+A Activity, shown in the buttons' tooltips. They are
+      keyboard-only until `menu.rs` lists them.
+    - _Accept all names what it accepts_ when it is more than one change: "Accept all 12 changes in
+      3 files", from the displayed evidence. There is no extra confirmation.
+    - _Destructive buttons._ Delete (discussion), Delete worktree and the recovery actions that
+      discard work use the destructive variant; Cancel keeps the default focus.
+    - _Edit comment_ is the title of the dialog the Edit comment action opens (it was "Edit message").
+    - _Notification rows_ show the specification and how long ago the result finished (the full date
+      is the tooltip), and each has Dismiss in addition to Clear all.
 
 ## Implementation map
 
