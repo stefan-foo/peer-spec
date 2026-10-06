@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { PlacementFeed, cardFrame, parseBlockPlacement, resizedCardWidth } from "./blockPlacement";
 
-/** A `focusedDiscussionPlacement` payload as the renderer posts it, the block at (100, 300) in a 900x600 frame scrolled by 250. */
+/**
+ * A `focusedDiscussionPlacement` payload as the renderer posts it: the block at (100, 550) of the
+ * document in a 900 px wide frame. The scroll fields are the frame's own, which the host-scrolled
+ * frame never uses; a value other than 0 shows that the placement does not depend on them.
+ */
 function payload(sequence: number, overrides: Record<string, unknown> = {}) {
   return {
     generation: "1",
@@ -22,7 +26,7 @@ function payload(sequence: number, overrides: Record<string, unknown> = {}) {
       scrollX: 0,
       scrollY: 250,
       viewportWidth: 900,
-      viewportHeight: 600,
+      viewportHeight: 2400,
     },
     ...overrides,
   };
@@ -35,8 +39,9 @@ function placed(sequence = 1) {
 }
 
 describe("parseBlockPlacement", () => {
-  it("turns document coordinates and the scroll offset into the block's place in the frame", () => {
-    expect(placed().block).toEqual({ left: 100, top: 300, width: 600, height: 40 });
+  it("places the block at its document coordinates, which the surface scrolls with the card", () => {
+    expect(placed().block).toEqual({ left: 100, top: 550, width: 600, height: 40 });
+    expect(placed().frame).toEqual({ width: 900, height: 2400 });
     expect(placed().markerIds).toEqual(["a", "b"]);
   });
 
@@ -47,27 +52,17 @@ describe("parseBlockPlacement", () => {
 });
 
 describe("cardFrame", () => {
-  it("hangs the card under the block at its left edge and follows it out of the frame without clamping", () => {
-    const card = cardFrame(placed(), null, 200);
-    expect(card).toEqual({ left: 100, top: 348, width: 440, visible: true });
-    const scrolledAway = parseBlockPlacement(
-      payload(2, { inlineGeometry: { ...payload(2).inlineGeometry, scrollY: 1100 } }),
-    );
-    expect(scrolledAway === null ? null : cardFrame(scrolledAway, null, 200)).toMatchObject({
-      top: -502,
-      visible: false,
-    });
+  it("hangs the card under the block at its left edge, in document coordinates", () => {
+    expect(cardFrame(placed(), null)).toEqual({ left: 100, top: 598, width: 440, placed: true });
   });
 
-  it("stays visible while a corner of the card is still inside the frame", () => {
-    const partly = parseBlockPlacement(
-      payload(2, { inlineGeometry: { ...payload(2).inlineGeometry, scrollY: 640 } }),
-    );
-    expect(partly === null ? null : cardFrame(partly, null, 200)).toMatchObject({ top: -42, visible: true });
+  it("has no place without a block", () => {
+    const unplaced = parseBlockPlacement(payload(2, { inlineGeometry: null }));
+    expect(unplaced === null ? null : cardFrame(unplaced, 500)).toMatchObject({ width: 500, placed: false });
   });
 
   it("narrows to the room left at the right edge and limits a resize to it", () => {
-    expect(cardFrame(placed(), 2000, 200).width).toBe(900 - 100 - 8);
+    expect(cardFrame(placed(), 2000).width).toBe(900 - 100 - 8);
     expect(resizedCardWidth(placed(), 440, -100)).toBe(420);
     expect(resizedCardWidth(placed(), 440, 500)).toBe(792);
   });

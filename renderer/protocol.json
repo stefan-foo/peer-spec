@@ -401,6 +401,22 @@
       "function": "peerSpecSetPresentation",
       "purpose": "Sets the appearance (`light` or `dark`) and the font stacks of the host's theme. Defined by the Tauri host's shim only; the native app's web view follows the system."
     },
+    "setReaderViewport": {
+      "arguments": [
+        {
+          "limit": "maximumGeometryMagnitude",
+          "name": "y",
+          "type": "number"
+        },
+        {
+          "limit": "maximumGeometryMagnitude",
+          "name": "height",
+          "type": "number"
+        }
+      ],
+      "function": "peerSpecSetReaderViewport",
+      "purpose": "Tells a frame whose host owns scrolling which part of the document is visible: the offset of its top and its height, in document CSS pixels. Sent when that changes. Defined by the Tauri host's shim only."
+    },
     "startDiscussionOnFocusedBlock": {
       "arguments": [
         {
@@ -525,6 +541,30 @@
       },
       "purpose": "The user chose a discussion marker; markerIDs lists every marker on that block."
     },
+    "documentHeight": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "height": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        },
+        "scrollTo": {
+          "limit": "maximumGeometryMagnitude",
+          "nullable": true,
+          "type": "number"
+        },
+        "sequence": {
+          "limit": "maximumPlacementSequence",
+          "type": "integer"
+        },
+        "smooth": {
+          "type": "boolean"
+        }
+      },
+      "purpose": "The rendered document's height in CSS pixels, for a host that owns scrolling and sizes the frame to it, sent when the layout changes (never because the host scrolled); scrollTo, when not null, asks the host to scroll to that document offset, smoothly or at once. A higher sequence is newer. Posted by the Tauri host's shim only."
+    },
     "focusedDiscussionPlacement": {
       "fields": {
         "generation": {
@@ -637,22 +677,6 @@
         }
       },
       "purpose": "Scroll position, viewport and document height, with the discussion marker extents as fractions."
-    },
-    "scrollPosition": {
-      "fields": {
-        "generation": {
-          "type": "string"
-        },
-        "x": {
-          "limit": "maximumGeometryMagnitude",
-          "type": "number"
-        },
-        "y": {
-          "limit": "maximumGeometryMagnitude",
-          "type": "number"
-        }
-      },
-      "purpose": "Where the document is scrolled to, in CSS pixels, so the host can restore it later. Posted by the Tauri host's shim only."
     },
     "sourceSelection": {
       "fields": {

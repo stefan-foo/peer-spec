@@ -29,7 +29,7 @@ import { DiscussionThread, type InlineThreadChrome } from "./DiscussionThread";
 /** How far an arrow key moves the card's right edge. */
 const keyboardResizeStep = 20;
 
-/** Device pixels, so the card's text stays sharp while its block scrolls by fractions of a pixel. */
+/** Device pixels, so the card's text stays sharp when its block lies at a fraction of a pixel. */
 function snapped(value: number): number {
   const scale = window.devicePixelRatio;
   return Math.round(value * scale) / scale;
@@ -44,13 +44,14 @@ export type CardSubject = { kind: "conversation"; conversationId: string } | { k
 
 /**
  * The inline discussion card (`conversations-review.md` §4): a floating card that hangs under the
- * block its discussion is on, at the block's left edge, and moves with the block while the document
- * scrolls. It is clipped by the reader (the layer around it), not clamped into it, and hidden while
- * none of it is inside. The renderer reports the block's rectangle once per frame; the card moves
- * its own element from `host.placement`, so scrolling renders nothing. Several discussions on the
- * block show as tabs. The card's width is the person's to change by the edge handle (arrow keys
- * too) and is kept for the window. Escape or the close button closes it and returns focus to the
- * block's marker.
+ * block its discussion is on, at the block's left edge, and stays locked to the block while the
+ * document scrolls. It lies in the content surface's scroll container beside the frame, at the
+ * block's document coordinates, so the compositor scrolls it with the text and no script runs while
+ * scrolling (`hostScrolling.ts`); the reader clips it instead of clamping it. The renderer reports the
+ * block's rectangle when the layout changes, and the card moves its own element from
+ * `host.placement` without rendering. Several discussions on the block show as tabs. The card's width
+ * is the person's to change by the edge handle (arrow keys too) and is kept for the window. Escape or
+ * the close button closes it and returns focus to the block's marker.
  */
 export function InlineDiscussionCard({
   subject,
@@ -85,19 +86,20 @@ export function InlineDiscussionCard({
       element.style.visibility = "hidden";
       return;
     }
-    const frame = cardFrame(placement, preferredWidth.current, element.offsetHeight);
+    const frame = cardFrame(placement, preferredWidth.current);
     element.style.width = `${String(frame.width)}px`;
     element.style.transform = `translate(${String(snapped(frame.left))}px, ${String(snapped(frame.top))}px)`;
-    element.style.visibility = frame.visible ? "visible" : "hidden";
+    element.style.visibility = frame.placed ? "visible" : "hidden";
     resizeHandle.current?.setAttribute("aria-valuenow", String(Math.round(frame.width)));
     resizeHandle.current?.setAttribute("aria-valuemax", String(Math.round(maximumCardWidth(placement))));
-    if (frame.visible && focusWhenShown.current) {
+    if (frame.placed && focusWhenShown.current) {
       focusWhenShown.current = false;
       element.focus({ preventScroll: true });
     }
   }, []);
 
-  // Follows the block: every report moves the element directly, with no render in between.
+  // Follows the block when the layout moves it: every report moves the element directly, with no
+  // render in between.
   useLayoutEffect(() => {
     place(host.placement.latest);
     return host.placement.subscribe((placement) => {
@@ -105,19 +107,6 @@ export function InlineDiscussionCard({
       const ids = placement?.markerIds;
       if (ids !== undefined) setBlockIds((shown) => (sameIds(shown, ids) ? shown : ids));
     });
-  }, [host, place]);
-
-  // The card's own height decides whether it is still inside the frame.
-  useEffect(() => {
-    const element = root.current;
-    if (element === null) return;
-    const observer = new ResizeObserver(() => {
-      place(host.placement.latest);
-    });
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-    };
   }, [host, place]);
 
   // The card takes focus when it opens, so Escape reaches it; a card with a new composer leaves the
