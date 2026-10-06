@@ -209,7 +209,7 @@ Written on the Windows host; nothing here was built or run on macOS. The core ch
 **Check on the Mac**
 `./scripts/test-core.sh -p peer-spec-core agent::scheduling` and `./scripts/test-core.sh -p peer-spec-core recovery`, then `build-app.sh` and `scripts/test-native-proposals.sh --sequential-run-now-only` (Run now and the blocked-queue bar; any expectation that a removed request blocks the queue no longer holds).
 
-## 15. 2026-10-06: Large documents in the shared renderer (desktop/DESIGN.md item 58)
+## 15. 2026-10-06: Large documents in the shared renderer (desktop/DESIGN.md item 59)
 
 Written on the Windows host; measured in headless Chrome only, nothing built or run on macOS. The changes are in the shared renderer (`renderer/renderer.js`, `renderer/diagram-viewport.js`), so the native reader gets them too. They keep its behaviour (same DOM, same positions, same messages) and only remove repeated work:
 
@@ -219,3 +219,19 @@ Written on the Windows host; measured in headless Chrome only, nothing built or 
 - **Rendered diagrams are cached** (64 entries, by appearance and definition, document renders only): a refresh or a return to a document copies the SVG instead of running Mermaid. `RendererCallbackDriver.swift` (the refresh test around line 960 that gates `mermaid.render`) renders the same definition twice, so its second render now takes the copy and never reaches the gate; it still passes by its checks as written (the swap happens a microtask later, after its scroll), but it no longer exercises waiting for Mermaid. Change the second diagram's definition (for example `A-->C`) to keep that coverage.
 
 **Check on the Mac:** `build-app.sh`, then `test-native-reader.sh`, `test-native-reader-rail.sh`, `scripts/test-diagram-zoom.sh` and the renderer callback driver. On screen: open a long specification, hover and use the gutter start control and a discussion marker on the same block (the control moves below the marker), resize the window, zoom a diagram, switch appearance, and refresh a document with diagrams (diagrams appear at once, the reading position holds).
+
+## 16. 2026-10-06: Discussion rows that explain themselves, and Needs attention (T3.1)
+
+Written on the Windows host; `cargo check -p peer-spec-ffi --target aarch64-apple-darwin` passed, nothing was built or run on macOS. The Swift app need not show any of this yet.
+
+**New FFI surface (additive; regenerate the bindings with `build-app.sh`)**
+- `DiscussionSummary.lastActivityAt: String?` (UTC ISO 8601 first-commit time of the newest message; nil without a message), `DiscussionSummary.preview: DiscussionPreview?` (`author: MessageActor`, `text`: one line, at most 120 characters plus `…`, Markdown as written) and `DiscussionSummary.attention: DiscussionAttention?` (`question`, `review`, `runFailed`, `queuePaused`, most urgent first; derived by the core).
+- `ChangeKind.discussionAttentionChanged(specificationId:)`: what discussions of a specification need changed without a discussion change (a run, question, proposal or queued request); re-read that specification's discussion lists. `WorkbenchChanges.swift` gained an empty `case` for it so the `switch` stays exhaustive (not compiled).
+- The core's `DiscussionFilter::NeedsAttention` is not in `DiscussionListFilter` yet, so the navigator's `switch`es are untouched.
+
+**Follow-through to adopt (Swift)**
+- Show `attention` on `DiscussionRow` (it currently derives activity from `AgentRunPresentation` and `EditingActivityPresentation` per row; the core value can replace the per-row run observation for this purpose), and a relative time and preview if the native list wants them.
+- Add `.needsAttention` to `DiscussionListFilter` (FFI) and to `navigatorChoices`, `title` and `ConversationWorkspace.isComposerEntry` (a composer never needs attention), and reload the list on `discussionAttentionChanged`.
+
+**Check on the Mac**
+`./scripts/test-core.sh -p peer-spec-core conversations::summaries`, then `build-app.sh` (the Swift `case` above) and `scripts/test-native-conversations.sh` if the list is adopted.

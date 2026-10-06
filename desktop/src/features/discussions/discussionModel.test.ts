@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import type { DiscussionAnchor, DiscussionAttachment, DiscussionSummary } from "../../generated/bindings";
-import { attachmentOf, discussionMarkers, rowStatus, unattachedReasonText } from "./discussionModel";
+import {
+  activityTime,
+  attachmentOf,
+  attentionBadge,
+  discussionMarkers,
+  rowSecondLine,
+  rowStatus,
+  unattachedReasonText,
+} from "./discussionModel";
 
 function anchorWith(current: DiscussionAttachment): DiscussionAnchor {
   return {
@@ -37,7 +45,57 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   resolved: false,
   latest_message_ordinal: 1,
   is_unread: false,
+  last_activity_at: null,
+  preview: null,
+  attention: null,
   ...overrides,
+});
+
+describe("row details", () => {
+  it("shows the preview after what is not the usual state, naming only the agent", () => {
+    const fromAgent = { author: { Provider: { provider: "codex", model: "m" } }, text: "Done" } as const;
+    expect(rowSecondLine(summary({ scope: "Global", preview: fromAgent }), undefined)).toBe("Codex: Done");
+    expect(
+      rowSecondLine(
+        summary({ resolved: true, is_unread: true, preview: { author: "LocalHuman", text: "Thanks" } }),
+        attachmentOf(anchorWith(attachedAt(0, 1))),
+      ),
+    ).toBe("Resolved · Thanks");
+    expect(rowSecondLine(summary({}), attachmentOf(anchorWith({ SourceUnavailable: "gone" })))).toBe(
+      "Source unavailable · No messages",
+    );
+  });
+
+  it("words each attention state with a short label", () => {
+    expect(attentionBadge("Question").label).toBe("Question");
+    expect(attentionBadge("Review").label).toBe("Review");
+    expect(attentionBadge("RunFailed")).toMatchObject({ label: "Failed", tone: "error" });
+    expect(attentionBadge("QueuePaused")).toMatchObject({ label: "Paused", tone: "warning" });
+  });
+});
+
+describe("activity times", () => {
+  const now = new Date(2026, 9, 6, 14, 30);
+  const at = (date: Date) => activityTime(date.toISOString(), now, "en-GB")?.text;
+
+  it("reads compactly relative to now", () => {
+    expect(at(new Date(2026, 9, 6, 14, 29, 30))).toBe("now");
+    // A time from a clock ahead of this one is not in the future.
+    expect(at(new Date(2026, 9, 6, 14, 35))).toBe("now");
+    expect(at(new Date(2026, 9, 6, 14, 25))).toBe("5m");
+    expect(at(new Date(2026, 9, 6, 12, 10))).toBe("2h");
+    expect(at(new Date(2026, 9, 6, 0, 5))).toBe("14h");
+    expect(at(new Date(2026, 9, 5, 23, 50))).toBe("Yesterday");
+    expect(at(new Date(2026, 9, 3, 9, 0))).toBe("3 Oct");
+    expect(at(new Date(2025, 11, 31, 9, 0))).toBe("31 Dec 2025");
+  });
+
+  it("gives the full date and time for the tooltip, and nothing for a missing time", () => {
+    const time = activityTime(new Date(2026, 9, 3, 9, 0).toISOString(), now, "en-GB");
+    expect(time?.full).toContain("3 October 2026");
+    expect(activityTime(null, now)).toBeNull();
+    expect(activityTime("not a time", now)).toBeNull();
+  });
 });
 
 describe("discussion rows", () => {

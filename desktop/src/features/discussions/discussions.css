@@ -127,6 +127,61 @@
   white-space: nowrap;
 }
 
+/*
+ * A posted row's two lines: the title with the last activity time trailing, then the status and
+ * preview with the attention badge trailing. Only the title and the preview shrink and truncate;
+ * the time and badge keep their width. Both lines use the caption or body line height and the
+ * badge's 12px icon fits inside the caption line, so a badge never changes the row's height.
+ */
+.discussion-row-heading,
+.discussion-row-detail {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  min-width: 0;
+}
+
+.discussion-row-heading .discussion-row-title,
+.discussion-row-detail .discussion-row-status {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.discussion-row-time {
+  flex: 0 0 auto;
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.discussion-attention {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: var(--space-1);
+  align-items: center;
+  align-self: center;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-body);
+  color: var(--color-accent);
+  white-space: nowrap;
+}
+
+.discussion-attention[data-tone="warning"] {
+  color: var(--color-warning);
+}
+
+.discussion-attention[data-tone="error"] {
+  color: var(--color-error);
+}
+
+.discussion-list-empty-actions {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
 .discussion-unread-dot {
   flex: 0 0 auto;
   width: 8px;

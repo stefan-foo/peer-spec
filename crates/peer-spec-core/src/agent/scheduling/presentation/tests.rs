@@ -314,6 +314,11 @@ fn the_unsettled_sql_list_matches_the_predicate() {
             "{state:?}"
         );
         assert_eq!(REVISABLE.contains(&quoted), state.revisable(), "{state:?}");
+        assert_eq!(
+            HOLDS_PAUSED_QUEUE.contains(&quoted),
+            state.holds_paused_queue(),
+            "{state:?}"
+        );
         assert_eq!(RETRYABLE.contains(&quoted), state.retryable(), "{state:?}");
     }
 }

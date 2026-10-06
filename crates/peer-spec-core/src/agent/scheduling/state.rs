@@ -144,10 +144,11 @@ pub(crate) fn settle_mode_transition(store: &Store, id: &str) -> Result<(), Work
     // evidence (an active run, a pending proposal), which also covers Parallel sessions that
     // have no job row, so a job the paused claim has not settled yet does not hold the switch.
     let work_remains: bool = store.connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM editing_jobs j JOIN agent_runs r ON r.id=j.id WHERE j.specification_id=?1 AND (j.state IN('Queued','NeedsResubmission','RecoveryRequired','NeedsClarification') OR (j.state='Running' AND json_extract(r.snapshot,'$.status')='Queued')))
+        &format!("SELECT EXISTS(SELECT 1 FROM editing_jobs j JOIN agent_runs r ON r.id=j.id WHERE j.specification_id=?1 AND (j.state IN('Queued','NeedsResubmission','RecoveryRequired','NeedsClarification') OR (j.state='Running' AND json_extract(r.snapshot,'$.status')='Queued')))
          OR EXISTS(SELECT 1 FROM conversations origin JOIN agent_runs r ON r.conversation_id=origin.id LEFT JOIN agent_admissions a ON a.run_id=r.id LEFT JOIN agent_captures c ON c.run_id=r.id WHERE origin.specification_id=?1 AND json_extract(r.snapshot,'$.status') IN('Preparing','Running','WaitingForAnswers','Applying') AND COALESCE(json_extract(a.input,'$.manifest.action.intent'),json_extract(c.manifest,'$.action.intent'))='RequestEdit')
-         OR EXISTS(SELECT 1 FROM conversations origin JOIN proposals p ON p.conversation_id=origin.id WHERE origin.specification_id=?1 AND json_extract(p.status,'$') IN('Pending','Conflicted') AND NOT EXISTS(SELECT 1 FROM proposals successor WHERE successor.conversation_id=p.conversation_id AND successor.predecessor_id=p.id) AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=p.conversation_id))
+         OR EXISTS(SELECT 1 FROM conversations origin JOIN proposals p ON p.conversation_id=origin.id WHERE origin.specification_id=?1 AND {} AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=p.conversation_id))
          OR EXISTS(SELECT 1 FROM source_reservations WHERE specification_id=?1)",
+            crate::review::presentation::CURRENT_OUTSTANDING_PROPOSAL),
         [id], |row| row.get(0),
     )?;
     if !work_remains {
@@ -200,6 +201,8 @@ pub(crate) fn publish_editing(state: &WriterSection<'_>, id: &str) -> Result<(),
     }))?;
     if published {
         state.queue_wakeups().raise(id);
+        // A job's state or the pause can change which discussions hold the queue.
+        crate::conversations::publish_attention(state, id, None)?;
     }
     Ok(())
 }

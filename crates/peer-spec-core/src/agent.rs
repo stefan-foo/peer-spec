@@ -47,8 +47,11 @@ pub use policy::{
 pub(crate) use providers::codex::provider_cache::ProviderCache;
 pub(crate) use providers::legacy_model;
 pub use providers::{Capability, ModelRef, ProviderKind};
+pub(crate) use questions::AWAITING_ANSWER;
 pub use run_summaries::AgentRunSummary;
-pub(crate) use run_summaries::{ACTIVE_RUN, WORKER_RUN, personal_run_ids};
+pub(crate) use run_summaries::{
+    ACTIVE_RUN, ENDED_WITHOUT_RESULT, WORKER_RUN, latest_personal_run_status, personal_run_ids,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 pub use shutdown::{
     ShutdownDraft, ShutdownOperation, ShutdownPreparation, ShutdownQueue, ShutdownRun,
