@@ -26,6 +26,12 @@ import type { DocumentKey, ReadingPositions } from "./readerState";
 /** Diagnostics kept on screen; older ones are dropped. */
 const shownDiagnostics = 3;
 
+/**
+ * The class of the element that ends a surface's scroll content: it is in view exactly when the
+ * content is scrolled to its end (read marking observes it).
+ */
+export const surfaceEndClassName = "content-surface-trailing-space";
+
 /** What the content surface renders: renderer markup of one document. */
 export interface SurfaceContent {
   document: DocumentKey;
@@ -650,7 +656,7 @@ export function ContentSurface({
             referrerPolicy="no-referrer"
             tabIndex={hidden ? -1 : 0}
           />
-          <div ref={trailingRef} className="content-surface-trailing-space" />
+          <div ref={trailingRef} className={surfaceEndClassName} />
           {diagramReport !== null && (
             <DiagramControls report={diagramReport} onZoom={zoomDiagram} onReset={resetDiagram} />
           )}
