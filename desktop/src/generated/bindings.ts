@@ -47,6 +47,11 @@ export type AgentConfiguration = {
 	debug_diagnostics?: boolean,
 };
 
+/**  Personal edit approval, captured at run admission; missing settings retain explicit review. */
+export type AgentEditPreferences = {
+	automatically_apply: boolean,
+};
+
 /**  Integration switches chosen for one turn. */
 export type AgentIntegrations = {
 	mcp_servers_enabled: boolean,
@@ -65,6 +70,20 @@ export type AgentModel = {
 	description: string,
 	reasoning_efforts: string[],
 	default_reasoning_effort: string,
+};
+
+/**  Current templates, reset values and their authoritative configuration location for settings UI. */
+export type AgentPromptSettings = {
+	templates: AgentPromptTemplates,
+	defaults: AgentPromptTemplates,
+	file_path: string,
+};
+
+/**  Personal wording for explicit comment actions. Each template contains exactly one comment token. */
+export type AgentPromptTemplates = {
+	ask: string,
+	request_edit: string,
+	steer: string,
 };
 
 /**  Explicit setup result; absence or verification failure never starts a turn. */
@@ -309,6 +328,9 @@ export type ComposerState = {
 	send_unavailable: SendUnavailableReason | null,
 };
 
+/**  Additional captured authority, independent of edit approval and execution order. */
+export type ConflictPolicy = "CurrentBehavior" | "CleanMerge" | "ReconcileOverlap";
+
 /**
  *  Shown on an existing agent context that runs under an older policy version than new contexts
  *  get (D20, SCN-258). Starting a new agent context applies the current version.
@@ -508,6 +530,17 @@ export type EditingAction = "Agent" | "SubmitWork";
 /**  Per-specification execution policy; changes activate after existing editing work settles. */
 export type EditingMode = "ParallelSessions" | "SequentialSessions" | "SingleWorker";
 
+/**  Defaults for subsequently submitted jobs; specification overrides replace this explicit snapshot. */
+export type EditingOptions = {
+	default_mode: EditingMode,
+	conflict_policy: ConflictPolicy,
+	fresh_context: boolean,
+	/**  The Single worker's model override; with `worker_reasoning`, or neither. */
+	worker_model: ModelRef | null,
+	worker_reasoning: string | null,
+	idle_context_minutes?: number | null,
+};
+
 /**
  *  What a host makes of one envelope its sandboxed renderer frame posted (S-10).
  * 
@@ -695,6 +728,15 @@ export type ProjectSpecificationSelection = {
  *  name in `projects.trust`.
  */
 export type ProjectTrust = "Trusted" | "Untrusted";
+
+/**
+ *  Personal instructions can contain the same pinned skill mentions as the message composer.
+ *  An absent model requires explicit global setup; discussion model choices never substitute for it.
+ */
+export type PromptRefinementSettings = {
+	instructions: string,
+	model: InlineChatDefaults | null,
+};
 
 /**
  *  A registered agent provider. Its wire and persisted form is the variant name (`"Codex"`); its

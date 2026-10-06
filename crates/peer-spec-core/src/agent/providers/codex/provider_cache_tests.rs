@@ -5,9 +5,37 @@ use super::*;
 use crate::test_support::fake_provider;
 use std::path::Path;
 
+/// The passing probe reports of policy versions 1 and 2 on this host, and the number of
+/// `command/exec` arguments of version 1's probe (version 2 has more).
+fn passing_reports() -> (String, String, usize) {
+    let parent = std::env::temp_dir().join(format!("peer-cache-plan-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&parent).unwrap();
+    let fixture = crate::agent::probe::ProbeFixture::create(&parent).unwrap();
+    let plan = |policy: &ContainmentPolicy| {
+        fixture.plan(
+            policy,
+            crate::platform::HOST_OS,
+            crate::agent::probe::inherited_environment(),
+        )
+    };
+    let initial = plan(&ContainmentPolicy::Initial);
+    let current = plan(&ContainmentPolicy::current(&parent).unwrap());
+    let reports = (
+        initial.report(None),
+        current.report(None),
+        1 + initial.arguments().len(),
+    );
+    fixture.remove().unwrap();
+    std::fs::remove_dir_all(parent).unwrap();
+    reports
+}
+
 /// Records each start and request in `log`; answers `model/list` with one model, generates a
-/// minimal `TurnStartParams` schema and passes the runtime probe by writing its scratch sentinel.
+/// minimal `TurnStartParams` schema, reports Codex's elevated Windows sandbox and passes the
+/// enforcement probe of either policy version by writing its scratch file.
 fn provider_script(log: &Path) -> serde_json::Value {
+    let (initial, current, initial_command) = passing_reports();
+    let scratch_write = serde_json::json!({"write": {"path": "${/params/command/2}", "contents": "peer-spec-probe"}});
     serde_json::json!({
         "log": log,
         "schema": {
@@ -27,10 +55,14 @@ fn provider_script(log: &Path) -> serde_json::Value {
                     "defaultReasoningEffort": "high", "hidden": false}],
                 "nextCursor": null
             }}]},
-            {"method": "command/exec", "steps": [
-                {"write": {"path": "${/params/command/5}/scratch/result", "contents": "sentinel"}},
-                {"respond": {"exitCode": 0, "stdout": "PEER_POLICY_PASS\n"}}
-            ]}
+            {"method": "config/read", "steps": [
+                {"respond": {"config": {"windows": {"sandbox": "elevated"}}}}
+            ]},
+            {"method": "command/exec",
+                "when": [{"pointer": format!("/params/command/{initial_command}"), "absent": true}],
+                "steps": [scratch_write, {"respond": {"exitCode": 0, "stdout": initial}}]},
+            {"method": "command/exec",
+                "steps": [scratch_write, {"respond": {"exitCode": 0, "stdout": current}}]}
         ]
     })
 }
@@ -161,13 +193,15 @@ fn discovery_runs_once_for_consecutive_turns_with_the_turn_integration_switches(
     assert_eq!(fixture.calls("request model/list").len(), 3);
 }
 
-#[cfg_attr(not(unix), ignore = "the fake cannot write the Windows probe's files")]
+/// DR-07: the probe runs once while its key is unchanged, and again for a new policy version.
 #[test]
-fn compatibility_checks_run_once_while_executable_and_configuration_are_unchanged() {
+fn compatibility_checks_run_once_and_a_policy_version_change_reruns_the_probe() {
     let fixture = Fixture::new();
     let cache = ProviderCache::default();
     let stop = StopCheckpoint::from(&crate::Cancellation::new());
     let configuration = fixture.configuration();
+    let probe = fixture.executable.clone();
+    let mut matrices = Vec::new();
     for _turn in 0..2 {
         cache
             .protocol(
@@ -177,18 +211,34 @@ fn compatibility_checks_run_once_while_executable_and_configuration_are_unchange
                 &stop,
             )
             .unwrap();
-        cache
-            .runtime(
-                &configuration,
-                &crate::agent::policy::ContainmentPolicy::Initial,
-                &fixture.scratch(),
-                &stop,
-            )
-            .unwrap();
+        matrices.push(
+            cache
+                .runtime(
+                    &configuration,
+                    &ContainmentPolicy::Initial,
+                    &probe,
+                    &fixture.scratch(),
+                    &stop,
+                )
+                .unwrap(),
+        );
     }
     assert_eq!(
         fixture.calls("spawn app-server generate-json-schema").len(),
         1
     );
     assert_eq!(fixture.calls("request command/exec").len(), 1);
+    assert_eq!(matrices[0], matrices[1], "the cached matrix is returned");
+
+    let current = ContainmentPolicy::current(&fixture.root).unwrap();
+    for _turn in 0..2 {
+        cache
+            .runtime(&configuration, &current, &probe, &fixture.scratch(), &stop)
+            .unwrap();
+    }
+    assert_eq!(
+        fixture.calls("request command/exec").len(),
+        2,
+        "a new policy version reruns the probe once"
+    );
 }

@@ -64,6 +64,13 @@ Already adapted on Windows, uncompiled (check first):
   - Swift: build the `providerSetupRequired` case in `WorkbenchErrorPresentation.swift`; show `ConversationSnapshot.newerContainmentPolicy` beside Start new agent context, and `agentRunContainment` (labels, not-sandboxed integrations) in run details.
   - If any check fails, the native app must not ship version 2 on macOS until fixed (the core's `ContainmentPolicy::Initial` reproduces version 1 byte for byte).
 
+- **Enforcement probe (T1.24):** `peer-spec-probe` replaces the Perl proof on every OS and runs before each provider context through `command/exec`; every failed property refuses the turn naming it. On the Mac:
+  - `build-app.sh` now copies and signs `peer-spec-probe` into `Contents/MacOS` (edit unverified); native test drivers need the probe next to their executable.
+  - The probe now checks **denied reads** on macOS. If Seatbelt does not enforce the version 2 deny entries (P1), every macOS turn is refused naming "denied reads": run P1 and the ignored `real_profile_allows_external_reads_and_denies_writes` test (it uses the built probe) before shipping.
+  - Confirm the UDP connect to 192.0.2.1 is refused (EPERM) under Seatbelt (the macOS no-network check).
+  - New FFI fields (`RunContainment.provider`, `operatingSystem`, `probeVersion`, `weakestLabel`, `PropertyRecord.toolClass`/`probed`, `ToolClass`, `OperatingSystem`) are generated; no Swift code uses them yet (run details and Settings, T1.27).
+- **MCP switch never worked (found by the T1.24 real run, Codex 0.160.0):** `-c mcp_servers={}` does not disable MCP servers from the user's `~/.codex/config.toml`. The native app used the same override, so on macOS the "MCP servers" switch off has likely never removed configured servers. With T1.24, a turn with the switch off is refused while Codex has servers configured. A fix (per-server `mcp_servers.<name>.enabled=false`) is a pending user decision; verify the native behaviour on the Mac with a configured MCP server.
+
 Ready now:
 - Replace FSEvents (`App/FileEventStream.swift`) with the core source: call `Workbench::start_file_events()` after open (needs an FFI method), stop calling `note_file_events`, delete the FSEvents watch set. The desktop host does the same in `crates/peer-spec-desktop/src/state.rs`.
 - Git progress and cancel: show `OperationProgressed` for fetch and switch (no progress for worktree creation), and make fetch/switch/worktree creation cancellable; they no longer stop after 30 s. Cancelled commands report leftover lock files in the error text (D38: no startup lock scan).

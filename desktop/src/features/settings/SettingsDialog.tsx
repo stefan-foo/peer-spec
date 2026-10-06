@@ -4,10 +4,13 @@ import { Icon, IconButton, type IconName, SelectableList, useModalDialog } from 
 import type { HostState } from "../../ipc/appInfo";
 import type { AppearanceModel } from "../../theme/useAppearance";
 import { AboutSettings } from "./AboutSettings";
+import { AgentEditsSettings } from "./AgentEditsSettings";
+import { AgentSafetySettings } from "./AgentSafetySettings";
+import { AgentSettings } from "./AgentSettings";
 import { useDirtyGuard } from "./DirtyGuard";
 import { DraftRegistryContext, useDraftRegistry } from "./drafts";
 import { GeneralSettings } from "./GeneralSettings";
-import { PendingSettings } from "./PendingSettings";
+import { PromptsSettings } from "./PromptsSettings";
 import { StorageSettings } from "./StorageSettings";
 
 import "./settings.css";
@@ -27,14 +30,6 @@ interface PageDefinition {
   content: (context: PageContext) => ReactElement;
 }
 
-/**
- * A page that is not built yet: one calm sentence that states what is true, no controls. The
- * sentence goes away with the page's real content.
- */
-function pending(title: string, text: string): PageDefinition["content"] {
-  return () => <PendingSettings title={title} text={text} />;
-}
-
 /** The pages in navigation order: General, then the agent pages, then storage and About. */
 const pages: ReadonlyArray<PageDefinition> = [
   {
@@ -48,31 +43,25 @@ const pages: ReadonlyArray<PageDefinition> = [
     title: "Agent",
     icon: "agent",
     startsGroup: true,
-    content: pending("Agent", "Agent settings appear here when the agent is set up on this computer."),
+    content: () => <AgentSettings />,
   },
   {
     id: "agent-edits",
     title: "Agent edits",
     icon: "rename",
-    content: pending(
-      "Agent edits",
-      "Settings for agent edits appear here when the agent is set up on this computer.",
-    ),
+    content: () => <AgentEditsSettings />,
   },
   {
     id: "agent-safety",
     title: "Agent safety",
     icon: "archive",
-    content: pending(
-      "Agent safety",
-      "Agent safety settings appear here when the agent is set up on this computer.",
-    ),
+    content: () => <AgentSafetySettings />,
   },
   {
     id: "prompts",
     title: "Prompts",
     icon: "inlineDiscussion",
-    content: pending("Prompts", "Prompt settings appear here when the agent is set up on this computer."),
+    content: () => <PromptsSettings />,
   },
   {
     id: "storage",
