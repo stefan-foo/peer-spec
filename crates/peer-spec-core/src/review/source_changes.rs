@@ -1215,8 +1215,11 @@ pub(super) fn recover_at_startup(
     for operation_id in cleanup_candidates(store, None)? {
         if let Err(error) = resume_cleanup(store, &operation_id) {
             // The settled outcome stands; the cleanup diagnostic could not be saved either.
-            eprintln!(
-                "Peer Spec: staging cleanup of source operation {operation_id} could not record its state: {error}"
+            crate::diagnostics_log::warning(
+                "review.recovery",
+                format_args!(
+                    "staging cleanup of source operation {operation_id} could not record its state: {error}"
+                ),
             );
         }
     }
@@ -1678,8 +1681,11 @@ fn abandon_unreadable(
         [operation_id],
     )?;
     transaction.commit()?;
-    eprintln!(
-        "Peer Spec: abandoned source operation {operation_id} whose record is unreadable: {error}"
+    crate::diagnostics_log::warning(
+        "review.recovery",
+        format_args!(
+            "abandoned source operation {operation_id} whose record is unreadable: {error}"
+        ),
     );
     Ok(())
 }

@@ -155,3 +155,15 @@ Written on the Windows host; `build-app.sh` was not run there. It no longer call
 - Check: `python3 scripts/test-release-inventory.py`, then `python3 scripts/release-inventory.py all --target aarch64-apple-darwin` alone (about 103 registry crates plus 3 first-party, no npm, WKWebView listed as external, eight UniFFI MPL-2.0 packages) before the full build. Expected Windows-side numbers are in the T5.1 status note.
 - After `build-app.sh`: the bundle holds `Contents/Resources/THIRD_PARTY_NOTICES/rust/RUST_NOTICES.txt`, `third-party-notices.txt` and `sbom.cdx.json`; `.build/release/aarch64-apple-darwin/` holds `inventory.json` too. Confirm the macOS bundle contains no `peer-spec-desktop` entry in the SBOM (the native app ships `peer-spec-ffi` and `peer-spec-probe`); if a macOS desktop package ships later, change its `[[release-target]]` in `supply-chain/policy.toml`.
 - Tick the macOS box of T5.1 when both pass.
+
+## 11. 2026-10-06: Diagnostics export and the application log (T5.6)
+
+Written on the Windows host; nothing here was built or run on macOS (`cargo check -p peer-spec-core -p peer-spec-ffi --target aarch64-apple-darwin` passes).
+
+**New FFI surface (additive; regenerate the bindings with `build-app.sh`)**
+- `Workbench.exportDiagnostics(host: HostDiagnosticFacts)` returns `DiagnosticsExport { path, fileName, sizeBytes, generatedAt }`; `HostDiagnosticFacts` has `applicationVersion`, `interface`, `webEngine` (use `WebKit`) and `rendererSandbox` (the system WebKit sandbox; free text). `Workbench.diagnosticsExportPath(path:)` returns the path to reveal (`NSWorkspace.activateFileViewerSelecting`) and refuses any file that is not a bundle the core wrote. A Swift Settings page can offer the same Export diagnostics... button; the bundle is `<data directory>/diagnostics/peer-spec-diagnostics-<UTC>.json`.
+- Free function `recordApplicationEvent(level:component:message:)` (`LogLevel.warning` / `.error`): the Swift app should send its own non-fatal failures there instead of `print` or `NSLog`, with codes and error kinds only, never document or discussion text.
+
+**Effects of the `eprintln!` replacement (core, inherited by Swift)**
+- The core's runtime warnings (provider teardown detached, stop request unreadable, provider workers detached at drop, source-operation recovery notes, unreviewed SQLite build in debug builds, shutdown checkpoint) are now also written to `<data directory>/logs/peer-spec.log` (1 MiB, one previous file, redacted). Standard error still gets each one as `Peer Spec (<component>): <message>`; the wording changed slightly (no `Warning:` prefix), so any native check that matched the old stderr text needs the new text. The log folder is created on first use, owner-only; a data directory without it is normal.
+- **Checks on the Mac:** `./scripts/test-core.sh -p peer-spec-core diagnostics` (log redaction and rotation, bundle contents and the absence of seeded specification, discussion and prompt text), then `build-app.sh` to regenerate the bindings.

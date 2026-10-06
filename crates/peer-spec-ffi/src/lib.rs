@@ -8,6 +8,7 @@ mod changes;
 mod composer_state;
 mod conversations;
 mod deletion;
+mod diagnostics;
 mod domain_rules;
 mod preferences;
 mod prompts;
