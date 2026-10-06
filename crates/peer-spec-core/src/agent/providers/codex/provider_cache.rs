@@ -76,7 +76,7 @@ struct ProbeKey {
     executable: ExecutableIdentity,
     configuration: String,
     policy_version: i64,
-    /// The digest of the policy's resolved rules (catalog and allowlist).
+    /// The digest of the policy's resolved rules (the credential catalog's denied reads).
     policy: String,
     probe_version: u32,
     /// The OS release ([`platform::operating_system_release`]).

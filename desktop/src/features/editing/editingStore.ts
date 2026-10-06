@@ -1,3 +1,4 @@
+import { ChangeFollowingStore } from "../../app/changeFollowingStore";
 import { type EntityCache, entityKeys } from "../../app/entityCache";
 import type {
   AgentRun,
@@ -100,102 +101,42 @@ export const noEditing: EditingView = {
  * read starts no provider. Commands send the revision or version of the snapshot shown, run one at
  * a time, and show the core's answer without guessing the outcome.
  */
-export class SpecificationEditing {
-  private view: EditingView = noEditing;
-  private readonly listeners = new Set<() => void>();
-  private attached = 0;
-  private detach: (() => void) | null = null;
-  private reading: Promise<void> | null = null;
-  private repeat = false;
-
+export class SpecificationEditing extends ChangeFollowingStore<EditingView> {
   constructor(
     readonly specificationId: string,
-    private readonly cache: EntityCache,
+    cache: EntityCache,
     private readonly api: EditingApi = hostApi,
-  ) {}
+  ) {
+    super(cache, noEditing);
+  }
 
-  /** The current view; replaced, never mutated, so it works as an external store snapshot. */
-  readonly getSnapshot = (): EditingView => this.view;
-
-  readonly subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
+  protected follow(refresh: () => void): () => void {
+    const id = this.specificationId;
+    const stopEditing = this.cache.subscribe(entityKeys.editing(id), refresh);
+    const stopRecovery = this.cache.subscribe(entityKeys.recovery(id), refresh);
+    const stopRuns = this.followNotices((notice) => {
+      const { kind } = notice;
+      if (typeof kind !== "object" || !("RunChanged" in kind)) return false;
+      const runId = kind.RunChanged.run_id;
+      return (this.view.activity?.jobs ?? []).some((job) => job.run.run_id === runId);
+    }, refresh);
     return () => {
-      this.listeners.delete(listener);
-    };
-  };
-
-  /** Starts following the change feed while a view is mounted; returns the release. */
-  attach(): () => void {
-    this.attached += 1;
-    if (this.attached === 1) {
-      const id = this.specificationId;
-      const stopEditing = this.cache.subscribe(entityKeys.editing(id), this.noticed);
-      const stopRecovery = this.cache.subscribe(entityKeys.recovery(id), this.noticed);
-      const stopRuns = this.cache.observeNotices((notices) => {
-        const runIds = new Set((this.view.activity?.jobs ?? []).map((job) => job.run.run_id));
-        const changed = notices.some((notice) => {
-          const { kind } = notice;
-          return typeof kind === "object" && "RunChanged" in kind && runIds.has(kind.RunChanged.run_id);
-        });
-        if (changed) this.noticed();
-      });
-      this.detach = () => {
-        stopEditing();
-        stopRecovery();
-        stopRuns();
-      };
-    }
-    // A view attached later than the first still shows what was read; a read confirms it.
-    void this.refresh();
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      this.attached -= 1;
-      if (this.attached === 0) {
-        this.detach?.();
-        this.detach = null;
-      }
+      stopEditing();
+      stopRecovery();
+      stopRuns();
     };
   }
 
-  private readonly noticed = (): void => {
-    void this.refresh();
-  };
-
-  /** Reads the snapshot again, coalescing with a read in flight. */
-  refresh(): Promise<void> {
-    if (this.reading !== null) {
-      this.repeat = true;
-      return this.reading;
+  protected async read(): Promise<void> {
+    try {
+      const [activity, dispatchFailure] = await Promise.all([
+        this.api.activity(this.specificationId),
+        this.api.dispatchFailure(this.specificationId),
+      ]);
+      this.adopt(activity, { dispatchFailure, loadFailure: null });
+    } catch (error: unknown) {
+      this.set({ loadFailure: describeFailure(error) });
     }
-    const reading = this.readUntilCurrent().finally(() => {
-      this.reading = null;
-    });
-    this.reading = reading;
-    return reading;
-  }
-
-  private async readUntilCurrent(): Promise<void> {
-    let again = true;
-    while (again) {
-      this.repeat = false;
-      try {
-        const [activity, dispatchFailure] = await Promise.all([
-          this.api.activity(this.specificationId),
-          this.api.dispatchFailure(this.specificationId),
-        ]);
-        this.adopt(activity, { dispatchFailure, loadFailure: null });
-      } catch (error: unknown) {
-        this.set({ loadFailure: describeFailure(error) });
-      }
-      again = this.repeatRequested();
-    }
-  }
-
-  /** A notice arrived during the read that just ended. */
-  private repeatRequested(): boolean {
-    return this.repeat;
   }
 
   /** Shows a snapshot unless it is older than the one shown (a slow read overtaken by a command). */
@@ -206,11 +147,6 @@ export class SpecificationEditing {
       return;
     }
     this.set({ activity, ...rest });
-  }
-
-  private set(change: Partial<EditingView>): void {
-    this.view = { ...this.view, ...change };
-    for (const listener of [...this.listeners]) listener();
   }
 
   dismissCommandFailure(): void {

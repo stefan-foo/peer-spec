@@ -1,4 +1,6 @@
+import { ChangeFollowingStore } from "../../app/changeFollowingStore";
 import type { EntityCache } from "../../app/entityCache";
+import { withEntry, withMember, without } from "../../app/immutableCollections";
 import type { ChangeNotice, RecoveryAction, RecoveryBlocker } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import { discardCreation, recoveryBlockers, resolveSourceOperation } from "../../ipc/recovery";
@@ -52,76 +54,24 @@ function concernsRecovery(notice: ChangeNotice): boolean {
  * core's reason, and the blockers are read again either way, so success is never inferred from the
  * call returning or from time passing. Reading touches no file and starts no provider.
  */
-export class RecoveryBlockers {
-  private view: RecoveryView = emptyView;
-  private readonly listeners = new Set<() => void>();
-  private attached = 0;
-  private detach: (() => void) | null = null;
-  private reading: Promise<void> | null = null;
-  private repeat = false;
-
+export class RecoveryBlockers extends ChangeFollowingStore<RecoveryView> {
   constructor(
-    private readonly cache: EntityCache,
+    cache: EntityCache,
     private readonly api: RecoveryApi = hostApi,
-  ) {}
-
-  readonly getSnapshot = (): RecoveryView => this.view;
-
-  readonly subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  };
-
-  /** Starts following the change feed while a view is mounted; returns the release. */
-  attach(): () => void {
-    this.attached += 1;
-    if (this.attached === 1) {
-      this.detach = this.cache.observeNotices((notices) => {
-        if (notices.some(concernsRecovery)) void this.refresh();
-      });
-      void this.refresh();
-    }
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      this.attached -= 1;
-      if (this.attached === 0) {
-        this.detach?.();
-        this.detach = null;
-      }
-    };
+  ) {
+    super(cache, emptyView);
   }
 
-  /** Reads the blockers again, coalescing with a read in flight. */
-  refresh(): Promise<void> {
-    if (this.reading !== null) {
-      this.repeat = true;
-      return this.reading;
-    }
-    const reading: Promise<void> = this.readUntilCurrent().finally(() => {
-      if (this.reading === reading) this.reading = null;
-    });
-    this.reading = reading;
-    return reading;
+  protected follow(refresh: () => void): () => void {
+    return this.followNotices(concernsRecovery, refresh);
   }
 
-  private async readUntilCurrent(): Promise<void> {
-    let again = true;
-    while (again) {
-      this.repeat = false;
-      try {
-        this.set({ blockers: await this.api.blockers(), loadFailure: null });
-      } catch (error: unknown) {
-        this.set({ loadFailure: describeFailure(error) });
-      }
-      again = this.repeat;
+  protected async read(): Promise<void> {
+    try {
+      this.set({ blockers: await this.api.blockers(), loadFailure: null });
+    } catch (error: unknown) {
+      this.set({ loadFailure: describeFailure(error) });
     }
-    // Cleared here rather than when the promise settles, so a refresh asked for between the last
-    // read and that settling starts a read instead of joining one that is over.
-    this.reading = null;
   }
 
   /**
@@ -136,7 +86,7 @@ export class RecoveryBlockers {
     this.set({ resolving: withMember(this.view.resolving, operationId, true) });
     try {
       await this.api.perform(request);
-      this.set({ actionFailures: withEntry(this.view.actionFailures, operationId, null) });
+      this.set({ actionFailures: without(this.view.actionFailures, operationId) });
     } catch (error: unknown) {
       this.set({ actionFailures: withEntry(this.view.actionFailures, operationId, describeFailure(error)) });
     }
@@ -147,30 +97,6 @@ export class RecoveryBlockers {
     }
     return true;
   }
-
-  private set(change: Partial<RecoveryView>): void {
-    this.view = { ...this.view, ...change };
-    for (const listener of [...this.listeners]) listener();
-  }
-}
-
-function withMember(set: ReadonlySet<string>, key: string, present: boolean): ReadonlySet<string> {
-  const next = new Set(set);
-  if (present) next.add(key);
-  else next.delete(key);
-  return next;
-}
-
-function withEntry(
-  map: ReadonlyMap<string, string>,
-  key: string,
-  value: string | null,
-): ReadonlyMap<string, string> {
-  if (value === null && !map.has(key)) return map;
-  const next = new Map(map);
-  if (value === null) next.delete(key);
-  else next.set(key, value);
-  return next;
 }
 
 const stores = new WeakMap<EntityCache, RecoveryBlockers>();
@@ -184,6 +110,3 @@ export function recoveryStoreFor(cache: EntityCache): RecoveryBlockers {
   }
   return store;
 }
-
-/** No window data yet: nothing to show. */
-export const noRecovery: RecoveryView = emptyView;

@@ -19,7 +19,7 @@ const info = {
 /** What the page knows about the last check. */
 type Check =
   | { kind: "idle" }
-  | { kind: "checking"; operationId: string }
+  | { kind: "checking" }
   | { kind: "ready"; status: ContainmentStatusView; stale: boolean }
   | { kind: "failed"; message: string };
 
@@ -54,7 +54,7 @@ export function ProtectionStatus(): ReactElement {
     const operationId = newOperationId();
     operation.current = operationId;
     changedDuringCheck.current = false;
-    setCheck({ kind: "checking", operationId });
+    setCheck({ kind: "checking" });
     containmentStatus(operationId).then(
       (status) => {
         operation.current = null;

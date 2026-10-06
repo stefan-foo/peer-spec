@@ -1,10 +1,4 @@
-import type {
-  AgentRun,
-  EditingActivity,
-  EditingMode,
-  EditingOptions,
-  ProposalDetail,
-} from "../generated/bindings";
+import type { AgentRun, EditingActivity, EditingMode, EditingOptions } from "../generated/bindings";
 import { call } from "./host";
 
 /** `editing_activity`: the specification's mode, queue and effective options. Starts no provider. */
@@ -98,9 +92,4 @@ export function reviseQueuedEdit(
     instruction,
     requires,
   });
-}
-
-/** `preview_proposal`: the retained changes of a proposal against the current files. */
-export function previewProposal(proposalId: string): Promise<ProposalDetail> {
-  return call("preview_proposal", { proposal_id: proposalId });
 }

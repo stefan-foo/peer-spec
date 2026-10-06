@@ -64,6 +64,8 @@ impl Workbench {
                 "Specification selections exceeded 1 MiB.".into(),
             ));
         }
+        // Written inside the open transaction, so no settings notice is published: a notice may
+        // be appended only once the transaction committed. This file has never had a notice.
         storage::write_personal_settings(&state.store.directory, FILENAME, &bytes)?;
         transaction.commit()?;
         Ok(())

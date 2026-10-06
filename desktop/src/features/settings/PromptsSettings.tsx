@@ -1,6 +1,6 @@
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { useSettingsChanged } from "../../app/useSettingsChanged";
+import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { Button, InfoButton, InlineNotice, SegmentedControl } from "../../components";
 import type { AgentPromptSettings, PromptRefinementSettings } from "../../generated/bindings";
 import { locateSkillMentions } from "../../ipc/composer";
@@ -55,7 +55,9 @@ export function PromptsSettings(): ReactElement {
   // The model saved with the instructions (`null` until one is chosen); `undefined` until read.
   const [refinerModel, setRefinerModel] = useState<PromptRefinementSettings["model"] | undefined>(undefined);
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
-  const [reloads, setReloads] = useState(0);
+  const [retries, setRetries] = useState(0);
+  // Another window saved the templates or the refiner: only the stored values change; a draft stays.
+  const settingsRevision = useSettingsRevision("Prompts", "PromptRefinement");
   const [preview, setPreview] = useState<{ text: string } | null>(null);
   const [previewFailure, setPreviewFailure] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -94,6 +96,7 @@ export function PromptsSettings(): ReactElement {
           }
         }
         if (!current) return;
+        setLoadFailure(null);
         setDefaults(prompts);
         loadComment(prompts.templates);
         loadRefiner(projectBody(refinement.instructions, located));
@@ -106,15 +109,7 @@ export function PromptsSettings(): ReactElement {
     return () => {
       current = false;
     };
-  }, [reloads, loadComment, loadRefiner]);
-
-  const reload = useCallback((): void => {
-    setLoadFailure(null);
-    setReloads((count) => count + 1);
-  }, []);
-  // Another window saved the templates or the refiner: only the stored values change; a draft stays.
-  useSettingsChanged("Prompts", reload);
-  useSettingsChanged("PromptRefinement", reload);
+  }, [settingsRevision, retries, loadComment, loadRefiner]);
 
   // The refiner's text input reads the latest text within the event that changed it.
   const latestInstructions = useRef<Projection>(emptyProjection);
@@ -220,7 +215,13 @@ export function PromptsSettings(): ReactElement {
       {loadFailure !== null && (
         <div className="settings-row-notice">
           <InlineNotice>{loadFailure}</InlineNotice>
-          <Button onClick={reload}>Retry</Button>
+          <Button
+            onClick={() => {
+              setRetries((count) => count + 1);
+            }}
+          >
+            Retry
+          </Button>
         </div>
       )}
       {templates !== null && defaults !== null && (
