@@ -1,4 +1,6 @@
+import { ChangeFollowingStore } from "../../app/changeFollowingStore";
 import type { EntityCache } from "../../app/entityCache";
+import { withEntry, without } from "../../app/immutableCollections";
 import type {
   ChangeNotice,
   ProposalDetail,
@@ -84,19 +86,6 @@ const emptyView: ReviewView = {
   acceptUnavailable: new Map(),
 };
 
-function withEntry<V>(map: ReadonlyMap<string, V>, key: string, value: V): Map<string, V> {
-  const next = new Map(map);
-  next.set(key, value);
-  return next;
-}
-
-function without<V>(map: ReadonlyMap<string, V>, key: string): ReadonlyMap<string, V> {
-  if (!map.has(key)) return map;
-  const next = new Map(map);
-  next.delete(key);
-  return next;
-}
-
 /**
  * One discussion's suggestions (`ProposalReviewSession.swift`), shared by every view of the
  * discussion in a window: the transcript's cards, the full review and the Activity detail. It
@@ -107,54 +96,22 @@ function without<V>(map: ReadonlyMap<string, V>, key: string): ReadonlyMap<strin
  * exact evidence displayed and only when the core's decisions for it allow it; the core
  * revalidates every rule. Nothing polls.
  */
-export class DiscussionReview {
-  private view: ReviewView = emptyView;
-  private readonly listeners = new Set<() => void>();
-  private attached = 0;
-  private detach: (() => void) | null = null;
-  private reading: Promise<void> | null = null;
-  private repeat = false;
+export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
   private pages = 1;
-  private pageRows: ProposalRow[] = [];
-  private latest: ProposalRow | null = null;
   private readonly presentationReads = new Map<string, Promise<void>>();
   /** The newest started presentation read of each suggestion; older reads' results are ignored. */
   private readonly readSequence = new Map<string, number>();
 
   constructor(
     readonly conversationId: string,
-    private readonly cache: EntityCache,
+    cache: EntityCache,
     private readonly api: ReviewApi = hostApi,
-  ) {}
+  ) {
+    super(cache, emptyView);
+  }
 
-  readonly getSnapshot = (): ReviewView => this.view;
-
-  readonly subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  };
-
-  /** Starts following the change feed while a view is mounted; returns the release. */
-  attach(): () => void {
-    this.attached += 1;
-    if (this.attached === 1) {
-      this.detach = this.cache.observeNotices((notices) => {
-        if (notices.some((notice) => this.concerns(notice))) void this.refresh();
-      });
-    }
-    void this.refresh();
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      this.attached -= 1;
-      if (this.attached === 0) {
-        this.detach?.();
-        this.detach = null;
-      }
-    };
+  protected follow(refresh: () => void): () => void {
+    return this.followNotices((notice) => this.concerns(notice), refresh);
   }
 
   /** Whether a notice may change what this discussion's suggestions show. */
@@ -187,19 +144,6 @@ export class DiscussionReview {
     return false;
   }
 
-  /** Reads the history again (as many pages as are loaded), coalescing with a read in flight. */
-  refresh(): Promise<void> {
-    if (this.reading !== null) {
-      this.repeat = true;
-      return this.reading;
-    }
-    const reading = this.readUntilCurrent().finally(() => {
-      this.reading = null;
-    });
-    this.reading = reading;
-    return reading;
-  }
-
   /** Loads the next page of older history. */
   nextPage(): void {
     if (!this.view.hasMore) return;
@@ -207,31 +151,40 @@ export class DiscussionReview {
     void this.refresh();
   }
 
-  private async readUntilCurrent(): Promise<void> {
-    let again = true;
-    while (again) {
-      this.repeat = false;
-      try {
-        const rows: ProposalRow[] = [];
-        let after = 0;
-        let hasMore = false;
-        for (let page = 0; page < this.pages; page += 1) {
-          const read = await this.api.list(this.conversationId, after);
-          rows.push(...read);
-          hasMore = read.length === proposalPageSize;
-          const last = read.at(-1);
-          if (!hasMore || last === undefined) break;
-          after = last.ordinal;
-        }
-        this.pageRows = rows;
-        this.latest = await this.api.latest(this.conversationId);
-        this.set({ rows: mergedRows(this.pageRows, this.latest), hasMore, loadFailure: null });
-        await this.rereadPresentations();
-      } catch (error: unknown) {
-        this.set({ loadFailure: describeFailure(error) });
-      }
-      again = this.repeat;
+  /**
+   * Reads the history again (as many pages as are loaded). The newest suggestion is read apart
+   * only when older history is not loaded completely; otherwise it is among the rows read.
+   */
+  protected async read(): Promise<void> {
+    try {
+      // Started with the first page when the last read left history unloaded, so the two reads
+      // overlap; otherwise it is read afterwards, only if this read finds history unloaded.
+      const [{ rows, hasMore }, early] = await Promise.all([
+        this.readPages(),
+        this.view.hasMore ? this.api.latest(this.conversationId) : null,
+      ]);
+      const latest = hasMore ? (early ?? (await this.api.latest(this.conversationId))) : null;
+      this.set({ rows: mergedRows(rows, latest), hasMore, loadFailure: null });
+      await this.rereadPresentations();
+    } catch (error: unknown) {
+      this.set({ loadFailure: describeFailure(error) });
     }
+  }
+
+  /** The loaded pages of the history in creation order, and whether more history follows them. */
+  private async readPages(): Promise<{ rows: ProposalRow[]; hasMore: boolean }> {
+    const rows: ProposalRow[] = [];
+    let after = 0;
+    let hasMore = false;
+    for (let page = 0; page < this.pages; page += 1) {
+      const read = await this.api.list(this.conversationId, after);
+      rows.push(...read);
+      hasMore = read.length === proposalPageSize;
+      const last = read.at(-1);
+      if (!hasMore || last === undefined) break;
+      after = last.ordinal;
+    }
+    return { rows, hasMore };
   }
 
   /**
@@ -242,7 +195,7 @@ export class DiscussionReview {
    */
   private async rereadPresentations(): Promise<void> {
     const ids = new Set([...this.view.presentations.keys(), ...this.view.readFailures.keys()]);
-    for (const proposalId of ids) {
+    const stale = [...ids].filter((proposalId) => {
       const held = this.view.presentations.get(proposalId);
       const row = this.view.rows.find((candidate) => candidate.proposal_id === proposalId);
       const summary = held?.detail.summary;
@@ -253,13 +206,15 @@ export class DiscussionReview {
         row.is_outstanding ||
         row.status !== summary.status ||
         row.operation_status !== summary.operation_status;
-      if (!changed || this.view.deciding === proposalId) continue;
+      return changed && this.view.deciding !== proposalId;
+    });
+    for (const proposalId of stale) {
       this.set({
         acceptUnavailable: without(this.view.acceptUnavailable, proposalId),
         readFailures: without(this.view.readFailures, proposalId),
       });
-      await this.readPresentation(proposalId);
     }
+    await Promise.all(stale.map((proposalId) => this.readPresentation(proposalId)));
   }
 
   /** Reads the suggestion's presentation unless a view already has it or a read is in flight. */
@@ -275,7 +230,7 @@ export class DiscussionReview {
   private readPresentation(proposalId: string, fresh = false): Promise<void> {
     const inFlight = this.presentationReads.get(proposalId);
     if (inFlight !== undefined && !fresh) return inFlight;
-    const reading = this.read(proposalId);
+    const reading = this.fetchPresentation(proposalId);
     const sequence = this.readSequence.get(proposalId);
     const read: Promise<void> = reading
       .then(
@@ -296,7 +251,7 @@ export class DiscussionReview {
    * Starts a presentation read and shows its result unless a newer read of the suggestion started
    * meanwhile. Returns what the core presented; rejects with the read's failure.
    */
-  private async read(proposalId: string): Promise<ProposalPresentation> {
+  private async fetchPresentation(proposalId: string): Promise<ProposalPresentation> {
     const sequence = (this.readSequence.get(proposalId) ?? 0) + 1;
     this.readSequence.set(proposalId, sequence);
     const presentation = await this.api.presentation(proposalId);
@@ -363,7 +318,7 @@ export class DiscussionReview {
       await this.api.decide(request);
       this.set({ acceptUnavailable: without(this.view.acceptUnavailable, proposalId) });
       try {
-        await this.read(proposalId);
+        await this.fetchPresentation(proposalId);
       } catch (error: unknown) {
         // The shown evidence is out of date, so it is not shown; the failure offers another read.
         this.set({
@@ -378,7 +333,7 @@ export class DiscussionReview {
     } catch (error: unknown) {
       let retained: ProposalDetail | null = null;
       try {
-        retained = (await this.read(proposalId)).detail;
+        retained = (await this.fetchPresentation(proposalId)).detail;
       } catch (readError: unknown) {
         this.set({
           failure: {
@@ -412,11 +367,6 @@ export class DiscussionReview {
   /** Dismisses the shown failure. */
   dismissFailure(): void {
     this.set({ failure: null });
-  }
-
-  private set(change: Partial<ReviewView>): void {
-    this.view = { ...this.view, ...change };
-    for (const listener of [...this.listeners]) listener();
   }
 }
 

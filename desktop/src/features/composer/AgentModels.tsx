@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 
-import { useSettingsChanged } from "../../app/useSettingsChanged";
+import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { useWorkbenchData } from "../../app/workbenchData";
 import type { AgentConfiguration, AgentSetup, AgentSwitches } from "../../generated/bindings";
 import { agentSwitches } from "../../ipc/agentSettings";
@@ -75,7 +75,8 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
   const { ready } = useWorkbenchData();
   const [configuration, setConfiguration] = useState<AgentConfiguration | null | undefined>(undefined);
   const [switches, setSwitches] = useState<AgentSwitches | undefined>(undefined);
-  const [reads, setReads] = useState(0);
+  // Another window saved the provider selection or the switches.
+  const settingsRevision = useSettingsRevision("Agent");
   const [setup, setSetup] = useState<AgentSetup | null>(null);
   const [discovering, setDiscovering] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -93,7 +94,7 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
         setConfiguration(saved);
         setSwitches(savedSwitches);
         // Composers judge the selection again; the first read happens before any of them asks.
-        if (reads > 0) setRevision((count) => count + 1);
+        if (settingsRevision > 0) setRevision((count) => count + 1);
       },
       (error: unknown) => {
         if (current) {
@@ -104,12 +105,7 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
     return () => {
       current = false;
     };
-  }, [ready, reads]);
-
-  // Another window saved the provider selection or the switches.
-  useSettingsChanged("Agent", () => {
-    setReads((count) => count + 1);
-  });
+  }, [ready, settingsRevision]);
 
   // A discovery still running when the window goes is cancelled, so the provider child ends with it.
   useEffect(

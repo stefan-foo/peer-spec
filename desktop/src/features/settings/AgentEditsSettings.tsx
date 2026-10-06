@@ -1,6 +1,6 @@
-import { type ReactElement, useCallback, useEffect, useState } from "react";
+import { type ReactElement, useEffect, useState } from "react";
 
-import { useSettingsChanged } from "../../app/useSettingsChanged";
+import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { Button, InlineNotice, PopUpButton, Switch } from "../../components";
 import type { ConflictPolicy } from "../../generated/bindings";
 import {
@@ -55,7 +55,9 @@ const approvalInfo = {
 export function AgentEditsSettings({ selected }: { selected: SelectedEntry | null }): ReactElement {
   const models = useAgentModels();
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
-  const [reloads, setReloads] = useState(0);
+  const [retries, setRetries] = useState(0);
+  // Another window saved the approval default or the editing options.
+  const settingsRevision = useSettingsRevision("AgentEdits");
   // The model and its reasoning are one saved choice; its status shows under the row last changed.
   const [changedRow, setChangedRow] = useState<"model" | "reasoning">("model");
 
@@ -87,6 +89,7 @@ export function AgentEditsSettings({ selected }: { selected: SelectedEntry | nul
     Promise.all([agentEditPreferences(), editingOptions()])
       .then(([preferences, options]) => {
         if (!current) return;
+        setLoadFailure(null);
         loadApproval(preferences.automatically_apply);
         loadConflict(options.conflict_policy);
         loadFreshContext(options.fresh_context);
@@ -99,14 +102,7 @@ export function AgentEditsSettings({ selected }: { selected: SelectedEntry | nul
     return () => {
       current = false;
     };
-  }, [reloads, loadApproval, loadConflict, loadFreshContext, loadIdle, loadWorker]);
-
-  const reload = useCallback((): void => {
-    setLoadFailure(null);
-    setReloads((count) => count + 1);
-  }, []);
-  // Another window saved the approval default or the editing options.
-  useSettingsChanged("AgentEdits", reload);
+  }, [settingsRevision, retries, loadApproval, loadConflict, loadFreshContext, loadIdle, loadWorker]);
 
   const available = models.setup?.models ?? null;
   const savedModel = worker.value?.model ?? null;
@@ -138,7 +134,13 @@ export function AgentEditsSettings({ selected }: { selected: SelectedEntry | nul
       {loadFailure !== null && (
         <div className="settings-row-notice">
           <InlineNotice>{loadFailure}</InlineNotice>
-          <Button onClick={reload}>Retry</Button>
+          <Button
+            onClick={() => {
+              setRetries((count) => count + 1);
+            }}
+          >
+            Retry
+          </Button>
         </div>
       )}
       {approval.value !== null && (

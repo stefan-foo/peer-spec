@@ -1,6 +1,6 @@
 //! Personal presentation and agent edit approval live beside the database, owned by the core.
 use crate::agent::ModelRef;
-use crate::{ChangeKind, SettingsArea, Workbench, WorkbenchError};
+use crate::{SettingsArea, Workbench, WorkbenchError};
 use serde::{Deserialize, Serialize};
 
 /// Personal edit approval, captured at run admission; missing settings retain explicit review.
@@ -150,15 +150,11 @@ impl Workbench {
         preferences: AgentEditPreferences,
     ) -> Result<(), WorkbenchError> {
         let state = self.writer()?;
-        crate::storage::write_personal_settings(
-            &state.store.directory,
+        state.save_personal_settings(
             "agent-edits.json",
             &serde_json::to_vec_pretty(&preferences)?,
-        )?;
-        state.publish(ChangeKind::SettingsChanged {
-            area: SettingsArea::AgentEdits,
-        })?;
-        Ok(())
+            SettingsArea::AgentEdits,
+        )
     }
 
     /// Reads the explicit model for one-click Mermaid repair; absence leaves the action unconfigured.
@@ -180,15 +176,11 @@ impl Workbench {
     ) -> Result<(), WorkbenchError> {
         defaults.validate()?;
         let state = self.writer()?;
-        crate::storage::write_personal_settings(
-            &state.store.directory,
+        state.save_personal_settings(
             "diagram-repair-defaults.json",
             &serde_json::to_vec_pretty(&defaults)?,
-        )?;
-        state.publish(ChangeKind::SettingsChanged {
-            area: SettingsArea::DiagramRepairDefaults,
-        })?;
-        Ok(())
+            SettingsArea::DiagramRepairDefaults,
+        )
     }
 
     /// Reads explicit chat defaults; a missing file means the provider supplies the initial choice.
@@ -211,15 +203,11 @@ impl Workbench {
     ) -> Result<(), WorkbenchError> {
         defaults.validate()?;
         let state = self.writer()?;
-        crate::storage::write_personal_settings(
-            &state.store.directory,
+        state.save_personal_settings(
             "inline-chat-defaults.json",
             &serde_json::to_vec_pretty(&defaults)?,
-        )?;
-        state.publish(ChangeKind::SettingsChanged {
-            area: SettingsArea::InlineChatDefaults,
-        })?;
-        Ok(())
+            SettingsArea::InlineChatDefaults,
+        )
     }
 
     /// Reads saved choices. Invalid or unreadable data is reported rather than replaced with defaults.
@@ -241,15 +229,11 @@ impl Workbench {
     ) -> Result<(), WorkbenchError> {
         preferences.validate()?;
         let state = self.writer()?;
-        crate::storage::write_personal_settings(
-            &state.store.directory,
+        state.save_personal_settings(
             "presentation.json",
             &serde_json::to_vec_pretty(&preferences)?,
-        )?;
-        state.publish(ChangeKind::SettingsChanged {
-            area: SettingsArea::Presentation,
-        })?;
-        Ok(())
+            SettingsArea::Presentation,
+        )
     }
 }
 

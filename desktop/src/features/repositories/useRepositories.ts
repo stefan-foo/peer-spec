@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
+import { useEntityRevision } from "../../app/useEntityRevision";
 import { useWorkbenchData } from "../../app/workbenchData";
 import { describeFailure } from "../../ipc/host";
 import { repositorySnapshot } from "../../ipc/repositories";
@@ -23,18 +24,10 @@ export interface Repositories {
  * snapshots of other projects are kept for their row badges.
  */
 export function useRepositories(projectId: string | undefined): Repositories {
-  const { cache, ready } = useWorkbenchData();
+  const { ready } = useWorkbenchData();
   const [entries, setEntries] = useState<ReadonlyMap<string, RepositoryEntry>>(new Map());
-  const [reads, setReads] = useState(0);
+  const catalogRevision = useEntityRevision(entityKeys.catalog);
   const latest = useRef(new Map<string, number>());
-
-  useEffect(
-    () =>
-      cache.subscribe(entityKeys.catalog, () => {
-        setReads((count) => count + 1);
-      }),
-    [cache],
-  );
 
   const load = useCallback((id: string) => {
     const request = (latest.current.get(id) ?? 0) + 1;
@@ -59,7 +52,7 @@ export function useRepositories(projectId: string | undefined): Repositories {
     if (ready && projectId !== undefined) {
       load(projectId);
     }
-  }, [ready, projectId, reads, load]);
+  }, [ready, projectId, catalogRevision, load]);
 
   return { entries, refresh: load };
 }

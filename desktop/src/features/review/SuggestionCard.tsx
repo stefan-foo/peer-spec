@@ -1,10 +1,12 @@
 import { type ReactElement, useEffect, useRef, useState } from "react";
 
-import { Button, Icon, IconButton, InlineNotice, LoadingStatus } from "../../components";
+import { Button, Icon, IconButton, InlineNotice } from "../../components";
 import type { ProposalDetail, ProposalPresentation, ProposalRow } from "../../generated/bindings";
-import { decisionHelp, fileCount, sourceNotes, statusLabels, suggestionTitle } from "./reviewModel";
+import { fileCount, sourceNotes, statusLabels, suggestionTitle } from "./reviewModel";
+import { DecisionButtons } from "./DecisionButtons";
 import type { DiscussionReview, ReviewView } from "./reviewStore";
 import { SuggestionFile } from "./SuggestionFile";
+import { SuggestionFailure, SuggestionUnavailable } from "./SuggestionStatus";
 
 /** Changes the discussion's resolution from a suggestion, as the thread header does. */
 export interface SuggestionResolution {
@@ -142,11 +144,12 @@ export function SuggestionCard({
                 />
               ))}
               {offersDecisions && (
-                <DecisionRow
+                <DecisionButtons
                   presentation={presentation}
                   review={review}
                   busy={busy}
                   acceptUnavailable={acceptUnavailable}
+                  layout="inline"
                 />
               )}
               {resolution !== null && (
@@ -166,96 +169,18 @@ export function SuggestionCard({
               {row.diagnostic !== null && <InlineNotice severity="warning">{row.diagnostic}</InlineNotice>}
             </>
           )}
-          {presentation === undefined && readFailure !== null && (
-            <>
-              <InlineNotice>{readFailure}</InlineNotice>
-              <div className="proposal-decisions">
-                <Button
-                  size="small"
-                  disabled={view.deciding !== null}
-                  onClick={() => {
-                    void review.refreshPresentation(id);
-                  }}
-                >
-                  Try again
-                </Button>
-              </div>
-            </>
+          {presentation === undefined && (
+            <SuggestionUnavailable
+              proposalId={id}
+              review={review}
+              readFailure={readFailure}
+              busy={busy}
+              size="small"
+            />
           )}
-          {presentation === undefined && readFailure === null && (
-            <LoadingStatus>Loading suggestion…</LoadingStatus>
-          )}
-          {failure !== null && (
-            <InlineNotice
-              onDismiss={() => {
-                review.dismissFailure();
-              }}
-            >
-              {failure}
-            </InlineNotice>
-          )}
+          {failure !== null && <SuggestionFailure message={failure} review={review} />}
         </>
       )}
     </section>
-  );
-}
-
-/** Refresh on the left; Reject and the prominent Accept all on the right (small controls). */
-export function DecisionRow({
-  presentation,
-  review,
-  busy,
-  acceptUnavailable,
-}: {
-  presentation: ProposalPresentation;
-  review: DiscussionReview;
-  busy: boolean;
-  acceptUnavailable: string | null;
-}): ReactElement {
-  const { decisions } = presentation;
-  const id = presentation.detail.summary.proposal_id;
-  return (
-    <div className="proposal-decisions">
-      <Button
-        size="small"
-        disabled={busy || decisions.refresh !== "Available"}
-        title={decisionHelp(decisions.refresh, "Check current files and recalculate non-conflicting changes")}
-        onClick={() => {
-          void review.refreshPresentation(id);
-        }}
-      >
-        Refresh
-      </Button>
-      <span className="proposal-decisions-spacer" />
-      <Button
-        size="small"
-        disabled={busy || decisions.reject !== "Available"}
-        title={decisionHelp(decisions.reject, "Reject this suggestion without changing source files")}
-        onClick={() => {
-          void review.decide(presentation, { kind: "reject" });
-        }}
-      >
-        <Icon name="close" size={12} />
-        Reject
-      </Button>
-      <Button
-        size="small"
-        variant="prominent"
-        disabled={busy || decisions.accept_all !== "Available" || acceptUnavailable !== null}
-        title={
-          acceptUnavailable ??
-          decisionHelp(
-            decisions.accept_all,
-            "Accept all remaining changes in this suggestion, across all files",
-          )
-        }
-        onClick={() => {
-          void review.decide(presentation, { kind: "acceptAll" });
-        }}
-      >
-        <Icon name="check" size={12} />
-        Accept all
-      </Button>
-    </div>
   );
 }

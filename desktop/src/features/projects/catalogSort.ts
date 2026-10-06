@@ -52,6 +52,16 @@ export function catalogSortFrom(preferences: PresentationPreferences): CatalogSo
   };
 }
 
+/** Whether two catalog orders are the same, so a read of the saved orders that changed none asks the core nothing. */
+export function sameCatalogSort(a: CatalogSort, b: CatalogSort): boolean {
+  return (
+    a.projects === b.projects &&
+    a.specifications === b.specifications &&
+    a.manual_project_order.length === b.manual_project_order.length &&
+    a.manual_project_order.every((projectId, index) => projectId === b.manual_project_order[index])
+  );
+}
+
 /** `preferences` with the project order replaced by `sort`. */
 export function withProjectSort(
   preferences: PresentationPreferences,
