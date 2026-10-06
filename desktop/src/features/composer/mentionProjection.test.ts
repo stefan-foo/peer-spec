@@ -55,6 +55,22 @@ describe("mention projection", () => {
     );
   });
 
+  it("uses the caret to place an edit that repeats a character", () => {
+    // A `w` typed before the last letter of `$review` is inside the name, but the two texts alone
+    // read as a `w` typed after it.
+    const typed = "Please use $revieww on this.";
+    expect(editProjection(shown, typed).mentions).toHaveLength(1);
+    expect(editProjection(shown, typed, 18).mentions).toEqual([]);
+    // A `w` typed after the name is still its own text.
+    expect(editProjection(shown, typed, 19).mentions).toHaveLength(1);
+  });
+
+  it("falls back to comparing the texts when the caret does not fit the edit", () => {
+    const corrected = editProjection(shown, "Please use $review on thus.", 5);
+    expect(corrected.mentions).toHaveLength(1);
+    expect(sourceOf(corrected)).toBe(`Please use ${link} on thus.`);
+  });
+
   it("copies the canonical link only for a mention the selection covers", () => {
     expect(sourceOfRange(shown, 7, 21)).toBe(`use ${link} on`);
     expect(sourceOfRange(shown, 11, 14)).toBe("$re");

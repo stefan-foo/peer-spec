@@ -110,12 +110,16 @@
 }
 
 .discussion-row-title {
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .discussion-row-status {
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
   overflow: hidden;
   font-size: var(--font-size-caption);
   color: var(--color-text-secondary);
@@ -187,8 +191,9 @@
 }
 
 .discussion-title {
+  padding-block: var(--clip-bleed);
+  margin: calc(-1 * var(--clip-bleed)) 0;
   display: -webkit-box;
-  margin: 0;
   overflow: hidden;
   font-size: var(--font-size-body);
   font-weight: var(--font-weight-semibold);
@@ -232,6 +237,16 @@
 
 .discussion-actions-spacer {
   flex: 1 1 0;
+}
+
+/* The transient "Copied" beside the copy button; empty, it takes no room. */
+.discussion-copy-status {
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.discussion-copy-status:empty {
+  position: absolute;
 }
 
 .discussion-thread-notices {
@@ -280,6 +295,7 @@
 }
 
 .discussion-source-details > summary {
+  overflow-wrap: anywhere;
   font-size: var(--font-size-callout);
   color: var(--color-text-secondary);
   cursor: default;
@@ -314,6 +330,8 @@
 }
 
 .discussion-source-status > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
   flex: 1 1 auto;
 }
 
@@ -398,7 +416,8 @@
 .discussion-card-heading {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 1px var(--space-2);
+  padding: calc(1px + var(--clip-bleed)) var(--space-2);
+  margin-block: calc(-1 * var(--clip-bleed));
   overflow: hidden;
   font-size: var(--font-size-caption);
   line-height: var(--line-height-body);
@@ -474,7 +493,8 @@
 
 .block-tab-title {
   min-width: 0;
-  padding: 1px 0;
+  padding: calc(1px + var(--clip-bleed)) 0;
+  margin-block: calc(-1 * var(--clip-bleed));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

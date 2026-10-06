@@ -42,6 +42,15 @@
   transition: background-color var(--motion-duration-short) var(--motion-easing-standard);
 }
 
+/*
+ * The options list is drawn by the system from the select's own colors. In dark the control fill
+ * is translucent, so the options would take a see-through background; give them an opaque one.
+ */
+.ps-popup-select option {
+  color: var(--color-text);
+  background-color: var(--color-popover);
+}
+
 .ps-popup[data-size="small"] .ps-popup-select {
   height: var(--size-control-height-small);
   padding-left: var(--space-2-5);

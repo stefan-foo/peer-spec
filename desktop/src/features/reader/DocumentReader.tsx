@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
-import { InlineNotice } from "../../components";
+import { InlineNotice, LoadingStatus } from "../../components";
 import type {
   DocumentEntry,
   DocumentSnapshot,
@@ -132,7 +132,7 @@ export function DocumentReader({
         (entries) => {
           if (!entries.some((entry) => entry.relative_path === linkPath)) {
             setLinkFailure(
-              `The linked path is not in this specification's approved document inventory: ${linkPath}`,
+              `The link points to ${linkPath}, which is not a document of this specification. Check the link in the source.`,
             );
             return;
           }
@@ -343,7 +343,7 @@ export function DocumentReader({
         />
       )}
       {result?.kind === "failed" && (
-        <InlineNotice title="Couldn't open the document">{result.message}</InlineNotice>
+        <InlineNotice title="Couldn’t open the document">{result.message}</InlineNotice>
       )}
       {reattaching !== null && (
         <InlineNotice
@@ -360,7 +360,7 @@ export function DocumentReader({
       )}
       {startFailure !== null && (
         <InlineNotice
-          title="Couldn't start the discussion"
+          title="Couldn’t start the discussion"
           onDismiss={() => {
             setStartFailure(null);
           }}
@@ -370,7 +370,7 @@ export function DocumentReader({
       )}
       {reattachFailure !== null && (
         <InlineNotice
-          title="Couldn't reattach the discussion"
+          title="Couldn’t reattach the discussion"
           onDismiss={() => {
             setReattachFailure(null);
           }}
@@ -389,6 +389,7 @@ export function DocumentReader({
         </InlineNotice>
       )}
       <div className="reader-views">
+        {result === null && <LoadingStatus>Loading document…</LoadingStatus>}
         {showsSurface && (
           <ContentSurface
             title={document.title}

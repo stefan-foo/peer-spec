@@ -85,19 +85,31 @@ export function sourceOfRange(projection: Projection, start: number, end: number
  * The projection after the person edited the displayed text to `next`. The edit is the one
  * contiguous change between the two texts: mentions before it stay, mentions after it move by its
  * length, and a mention it touches (inside it, or cut by it) becomes ordinary text.
+ *
+ * Comparing the two texts alone cannot tell where a repeated character was typed (an `o` typed
+ * inside `$foo` looks like one typed after it). `caret` is the caret after the edit: typing,
+ * deleting, pasting and cutting leave the text after the caret as it was, so the change ends there.
+ * When the text after the caret does not match (a spelling correction, an input method), the
+ * texts are compared alone.
  */
-export function editProjection(projection: Projection, next: string): Projection {
+export function editProjection(projection: Projection, next: string, caret?: number): Projection {
   const previous = projection.text;
   if (previous === next) return projection;
   const limit = Math.min(previous.length, next.length);
   let prefix = 0;
   while (prefix < limit && previous.charCodeAt(prefix) === next.charCodeAt(prefix)) prefix += 1;
   let suffix = 0;
-  while (
-    suffix < limit - prefix &&
-    previous.charCodeAt(previous.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)
-  ) {
-    suffix += 1;
+  const tail = caret === undefined || caret < 0 || caret > next.length ? undefined : next.length - caret;
+  if (tail !== undefined && tail <= previous.length && previous.endsWith(next.slice(next.length - tail))) {
+    suffix = tail;
+    prefix = Math.min(prefix, previous.length - suffix, next.length - suffix);
+  } else {
+    while (
+      suffix < limit - prefix &&
+      previous.charCodeAt(previous.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)
+    ) {
+      suffix += 1;
+    }
   }
   const removedEnd = previous.length - suffix;
   const delta = next.length - previous.length;

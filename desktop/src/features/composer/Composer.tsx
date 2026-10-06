@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
@@ -56,7 +56,7 @@ export function Composer({
 
   useEffect(() => (onPosted === undefined ? undefined : session.handlePosted(onPosted)), [session, onPosted]);
 
-  // The core's answer follows what it depends on: the discussion, the specification's editing
+  // The core's answer follows what it depends on: the discussion, the specification’s editing
   // state, the turn in progress, and the models the provider advertises.
   useEffect(() => {
     session.requestState();
@@ -84,6 +84,14 @@ export function Composer({
   const advice = sendAdvice({ snapshot, discoveringModels: models.discovering });
   const hasText = snapshot.projection.text.trim() !== "";
   const busy = snapshot.posting;
+  // Sending disables the Send button that had focus, so when the message is recorded (or refused)
+  // the input takes focus again, ready for the next message.
+  const [returnedFocus, setReturnedFocus] = useState(0);
+  const wasPosting = useRef(false);
+  useEffect(() => {
+    if (wasPosting.current && !busy) setReturnedFocus((count) => count + 1);
+    wasPosting.current = busy;
+  }, [busy]);
   const refining = snapshot.refinement.kind === "running";
   const showsAgentControls = snapshot.mode !== "comment" || activeRunId !== null;
   const label = modeLabel(snapshot.mode, snapshot.state);
@@ -93,7 +101,7 @@ export function Composer({
       {models.failure !== null && <InlineNotice>{models.failure}</InlineNotice>}
       {snapshot.refinementFailure !== null && (
         <InlineNotice
-          title="Couldn't refine the draft"
+          title="Couldn’t refine the draft"
           onDismiss={() => {
             session.dismissRefinementFailure();
           }}
@@ -131,11 +139,12 @@ export function Composer({
       <SkillInput
         editor={session}
         projection={snapshot.projection}
-        disabled={busy || !snapshot.loaded}
+        disabled={!snapshot.loaded}
+        readOnly={busy}
         label="Comment"
         placeholder={placeholderFor(snapshot.mode, snapshot.state)}
         catalog={(operationId) => discoverSkills(operationId, draft.specification_id)}
-        focusRequest={focusRequest}
+        focusRequest={focusRequest + returnedFocus}
         onSend={() => {
           if (advice.canSend) void session.submit();
         }}
@@ -213,7 +222,7 @@ export function Composer({
 
 /**
  * The model and its reasoning effort for this message (`conversations-review.md` §6.2), beside the
- * integrations the message uses. Choosing saves the discussion's own selection and leaves the
+ * integrations the message uses. Choosing saves the discussion’s own selection and leaves the
  * Settings defaults alone. Before the models were discovered the model is a button that asks the
  * provider for them; discovery never happens because a composer rendered.
  */

@@ -24,6 +24,12 @@ const sourceTheme = EditorView.theme({
     fontSize: "calc(13px * var(--source-zoom, 1))",
   },
   "&.cm-focused": { outline: "none" },
+  // The editable area is the focus target; keyboard focus draws the ring inside the view's edge,
+  // where the scroller does not clip it. A pointer click does not (`:focus-visible`).
+  "&:has(.cm-content:focus-visible)": {
+    outline: "var(--size-focus-ring) solid var(--color-focus-ring)",
+    outlineOffset: "-2px",
+  },
   ".cm-scroller": { fontFamily: "var(--font-family-mono)", lineHeight: "1.55", overflow: "auto" },
   ".cm-content": { padding: "14px 0", caretColor: "var(--color-text)" },
   ".cm-line": { padding: "0 14px 0 8px" },

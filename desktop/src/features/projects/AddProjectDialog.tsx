@@ -7,11 +7,11 @@ import { addProject, cancelOperation, chooseProjectFolder, newOperationId } from
 
 const trustSegments = [
   { value: "Trusted", label: "Trust" },
-  { value: "Untrusted", label: "Don't trust" },
+  { value: "Untrusted", label: "Don’t trust" },
 ] as const satisfies ReadonlyArray<{ value: ProjectTrust; label: string }>;
 
 const trustDetails =
-  "An untrusted project can be read and its Git status inspected, but agents and network Git (fetch, switch, new worktrees) are refused. You can trust it later from the project's menu.";
+  "An untrusted project can be read and its Git status inspected, but agents and network Git (fetch, switch, new worktrees) are refused. You can trust it later from the project’s menu.";
 
 interface AddProjectDialogProps {
   onAdded: (result: AddProjectResult) => void;
@@ -22,7 +22,7 @@ interface AddProjectDialogProps {
 
 /**
  * Add project (the native Add Project sheet): the name to show and a folder chosen in the native
- * dialog, or typed as an absolute path. Choosing a folder fills a blank name with the folder's
+ * dialog, or typed as an absolute path. Choosing a folder fills a blank name with the folder’s
  * name. The trust question (D39) has no default: Add stays disabled until it is answered. While
  * the core scans the folder, Cancel stops the scan and keeps the form and its input.
  */
@@ -96,6 +96,7 @@ export function AddProjectDialog({ onAdded, onCatalogMayHaveChanged, onClose }: 
           <span>Name</span>
           <input
             type="text"
+            autoComplete="off"
             value={label}
             disabled={adding}
             autoFocus
@@ -110,6 +111,7 @@ export function AddProjectDialog({ onAdded, onCatalogMayHaveChanged, onClose }: 
             <input
               id={folderId}
               type="text"
+              autoComplete="off"
               value={path}
               placeholder="Choose a folder"
               spellCheck={false}
@@ -138,11 +140,9 @@ export function AddProjectDialog({ onAdded, onCatalogMayHaveChanged, onClose }: 
         </div>
         {failure !== null && <InlineNotice>{failure}</InlineNotice>}
         <div className="dialog-actions">
-          {adding && (
-            <span className="dialog-status" role="status">
-              Scanning project…
-            </span>
-          )}
+          <span className="dialog-status" role="status">
+            {adding ? "Scanning project…" : ""}
+          </span>
           <Button onClick={cancel}>Cancel</Button>
           <Button variant="prominent" submit disabled={!canAdd}>
             Add

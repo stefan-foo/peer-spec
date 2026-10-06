@@ -58,6 +58,8 @@ interface Divider {
 export function SplitView({ orientation, panes, onResize }: SplitViewProps): ReactElement {
   const [sizes, setSizes] = useState<Readonly<Record<string, number>>>({});
   const drag = useRef<{ startPosition: number; startSize: number } | undefined>(undefined);
+  // While a divider is dragged the text under the pointer must not get selected.
+  const [dragging, setDragging] = useState(false);
 
   const sizeOf = (pane: SplitPaneSpec): number | undefined =>
     pane.defaultSize === undefined
@@ -102,6 +104,7 @@ export function SplitView({ orientation, panes, onResize }: SplitViewProps): Rea
     if (size === undefined || event.button !== 0) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { startPosition: position(event), startSize: size };
+    setDragging(true);
   };
 
   const handlePointerMove = (event: PointerEvent<HTMLDivElement>, divider: Divider): void => {
@@ -120,6 +123,7 @@ export function SplitView({ orientation, panes, onResize }: SplitViewProps): Rea
 
   const endDrag = (): void => {
     drag.current = undefined;
+    setDragging(false);
   };
 
   const resetSize = (divider: Divider): void => {
@@ -135,7 +139,7 @@ export function SplitView({ orientation, panes, onResize }: SplitViewProps): Rea
   const cssProperty = orientation === "horizontal" ? "minWidth" : "minHeight";
 
   return (
-    <div className="ps-split" data-orientation={orientation}>
+    <div className="ps-split" data-orientation={orientation} data-dragging={dragging || undefined}>
       {panes.map((pane, index) => {
         const size = sizeOf(pane);
         const next = panes[index + 1];
