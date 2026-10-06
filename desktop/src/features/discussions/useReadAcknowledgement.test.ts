@@ -3,6 +3,7 @@ import { createElement as h, act, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mount } from "../../components/mountForTest";
+import { surfaceEndClassName } from "../reader/ContentSurface";
 import {
   type ReadAcknowledgementState,
   readDwellMilliseconds,
@@ -77,7 +78,7 @@ describe("useReadAcknowledgement", () => {
       onAcknowledge: acknowledge,
       onFailure: () => undefined,
     });
-    return h("div", { ref: area }, h("div", { className: "content-surface-trailing-space" }));
+    return h("div", { ref: area }, h("div", { className: surfaceEndClassName }));
   }
 
   const seeEnd = (visible: boolean) => {
