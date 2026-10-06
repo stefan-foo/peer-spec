@@ -37,6 +37,7 @@ export function DiagnosticsExportRow({
   const [state, setState] = useState<ExportState>({ kind: "idle" });
   const [revealFailure, setRevealFailure] = useState<string | null>(null);
   const mounted = useRef(true);
+  const exportButton = useRef<HTMLButtonElement>(null);
   const exporting = state.kind === "exporting";
 
   useEffect(() => {
@@ -83,11 +84,14 @@ export function DiagnosticsExportRow({
         info={info}
         status={status}
         onRetry={() => {
+          // Retry leaves with the failure notice; focus moves to the button that stays.
+          exportButton.current?.focus();
           void start();
         }}
       >
         {/* aria-disabled, not disabled: focus stays on the button while the export runs. */}
         <Button
+          ref={exportButton}
           aria-disabled={exporting}
           onClick={() => {
             if (!exporting) void start();

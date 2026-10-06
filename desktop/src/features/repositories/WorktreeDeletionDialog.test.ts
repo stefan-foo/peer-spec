@@ -51,7 +51,7 @@ describe("OperationControls", () => {
     cancel,
   });
 
-  it("shows Git's phase with its percentage and a Cancel button that stops the command", () => {
+  it("announces Git's phase, shows the percentage on the bar and offers Cancel to stop the command", () => {
     const cancel = vi.fn();
     const view = mount(
       h(OperationControls, {
@@ -65,8 +65,11 @@ describe("OperationControls", () => {
         ),
       }),
     );
-    expect(query(view.container, "[role=status]").textContent).toBe("Receiving objects 45%");
+    // The live region carries the phase only, so each percent is not announced.
+    expect(query(view.container, "[role=status]").textContent).toBe("Receiving objects");
+    expect(query(view.container, ".repository-operation-text").textContent).toBe("Receiving objects 45%");
     expect(query(view.container, "progress").getAttribute("value")).toBe("45");
+    expect(query(view.container, "progress").getAttribute("max")).toBe("100");
     click(query(view.container, "button"));
     expect(cancel).toHaveBeenCalledOnce();
     view.unmount();

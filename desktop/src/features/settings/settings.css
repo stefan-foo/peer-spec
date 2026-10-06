@@ -366,7 +366,11 @@
  */
 .settings-row {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) 20px 56px;
+  /*
+   * The label takes its full width (one line) while the window allows, and wraps at its longest
+   * word before it would overflow; the control column shrinks, so the two never overlap.
+   */
+  grid-template-columns: minmax(min-content, max-content) minmax(0, 1fr) 20px 56px;
   column-gap: var(--space-3);
   align-items: center;
   min-height: var(--size-row-height);
