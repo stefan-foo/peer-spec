@@ -117,6 +117,7 @@ pub const COMMANDS: &[&str] = &[
     "resume_editing_queue",
     "reorder_editing_queue",
     "cancel_queued_edit",
+    "retry_editing_job",
     "run_queued_edit_now",
     "next_worker_context",
     "revise_queued_edit",

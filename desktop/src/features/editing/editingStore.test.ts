@@ -26,10 +26,8 @@ function host(initial: EditingActivity) {
     selectMode: unexpected,
     pause: vi.fn(unexpected),
     resume: vi.fn(unexpected),
-    reorder: vi.fn(unexpected),
     cancel: unexpected,
-    runNow: unexpected,
-    nextContext: unexpected,
+    retry: vi.fn(unexpected),
     revise: unexpected,
     stop: unexpected,
   };
@@ -129,7 +127,7 @@ describe("SpecificationEditing", () => {
   it("shows the core's refusal of a stale revision and reconciles with a read", async () => {
     const cache = new EntityCache();
     const { state, api } = host(activity([job("a")], { revision: 4 }));
-    vi.mocked(api.reorder).mockImplementation(() => {
+    vi.mocked(api.retry).mockImplementation(() => {
       state.current = activity([job("a")], { revision: 6 });
       return Promise.reject(new Error("Editing activity changed. Refresh and retry the displayed version."));
     });
@@ -137,7 +135,8 @@ describe("SpecificationEditing", () => {
     const release = model.attach();
     await settled();
 
-    expect(await model.reorder(["a"])).toBe(false);
+    expect(await model.retry(job("a", { state: "Failed", can_retry: true }), "retried")).toBe(false);
+    expect(api.retry).toHaveBeenCalledWith("a", 1, "retried");
     const view = model.getSnapshot();
     expect(view.commandFailure).toBe("Editing activity changed. Refresh and retry the displayed version.");
     expect(view.activity?.revision).toBe(6);

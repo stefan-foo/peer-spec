@@ -147,3 +147,28 @@ Written on the Windows host; nothing here was built or run on macOS. This block 
 
 **Check on the Mac**
 `./scripts/test-core.sh -p peer-spec-core agent::policy agent::probe providers::codex persistence change_feed`, then `./scripts/test-core.sh -p peer-spec-probe`; the ignored real-profile test (`real_profile_allows_external_reads_and_denies_writes`) to confirm Seatbelt accepts the deny entries without the environment overrides; then build the app and exercise the switches with no default model saved.
+
+## 10. 2026-10-06: Queue simplification (T4.5, D41)
+
+Written on the Windows host; nothing here was built or run on macOS. The core changes apply to the Swift app too (they are core rules); the desktop-only interface choices (two mode names, no Single worker, no reorder, Run now or prerequisite picker) do not bind the Swift app.
+
+**Behaviour the Swift app inherits from the core**
+- **Remove** (`cancelQueuedEdit`) now marks the request `skipped` with the diagnostic "Removed before it started" (was `cancelled`), and nothing pauses. A stopped or Quit-interrupted request (`cancelled`) no longer holds or pauses the queue; the next request starts. `QueueBlockerKind.needsAttention` therefore never lists a `cancelled` job: drop the "A cancelled request blocks the queue" wording in `EditingActivity.swift` (`blockedQueueDescription`) and consider labelling `cancelled` "Stopped".
+- A head whose prerequisite ended without a result is marked `failed` ("The request it requires ended without a saved result.") and pauses the queue with a `needsAttention` blocker, so **Skip and resume** and the new Retry apply (the old "A required predecessor result is not fulfilled" pause without an action is gone). A prerequisite that is still unsettled (for example a bypassed request in review) makes the dependent wait without pausing.
+- An unavailable specification, a closed project or a source reservation no longer pauses the queue with the error text; the head waits. A deleted discussion's waiting request is withdrawn (`skipped`).
+- A request that fails to start (other than capacity) is `failed` with the error as its diagnostic and the queue pauses with `requestFailed` (it used to pause with the error text as `reason`).
+- Restart and shutdown pause only a queue that is running, so a failure or a Pause keeps its reason across a relaunch. The existing pause texts are unchanged; `reason` may now also read "A request failed", "A request's result was rejected", "A request needs clarification" or "A request needs source recovery".
+- **Resume** clears the session's `QueueActivation` recovery blocker for that specification and publishes `recoveryChanged`, so "The editing queue could not be restored" disappears.
+
+**New FFI surface (additive; regenerate the bindings with `build-app.sh`)**
+- `QueuePauseReason` enum (`user`, `restart`, `restoreFailed`, `requestFailed`, `resultRejected`, `needsClarification`, `recoveryRequired`, `needsResubmission`, `dispatchFailed`); `EditingActivity.pauseReason: QueuePauseReason?` and `EditingActivity.needsAttention: Bool` (a request needs attention, or the queue is paused for a reason other than Pause).
+- `EditingJob.canRevise`, `EditingJob.canRetry`, `EditingJob.prerequisiteChoices: [String]`.
+- `Workbench.retryEditingJob(jobId:version:newId:) -> EditingActivity`: runs an ended request (`canRetry`) again with the same input at the same queue position, and resumes the queue when nothing else holds it and it was not paused by Pause.
+- No Swift `switch` breaks: the enum is new, the records only gained fields, and the app constructs none of these records (checked by search, not compiled).
+
+**Follow-through to adopt (Swift)**
+- Use `job.canRevise` and `job.prerequisiteChoices` instead of the local revisable-state list and prerequisite derivation in `EditingActivity.swift`; offer **Retry** where `job.canRetry`.
+- Word the pause from `pauseReason` (and `blocker`) rather than `reason`, and use `activity.needsAttention` for the toolbar warning so a paused queue stays visible.
+
+**Check on the Mac**
+`./scripts/test-core.sh -p peer-spec-core agent::scheduling` and `./scripts/test-core.sh -p peer-spec-core recovery`, then `build-app.sh` and `scripts/test-native-proposals.sh --sequential-run-now-only` (Run now and the blocked-queue bar; any expectation that a removed request blocks the queue no longer holds).

@@ -429,7 +429,8 @@ Each is a deliberate departure, with its reason:
 38. **The Agent mode pop-up is in the Activity header**, the same component as Settings → Agent edits
     (`AgentModePicker`), so the mode can be changed where its queue is shown; the native Activity only
     names the mode. The pending caption and the failure notices are shared too.
-39. **A waiting request moves by keyboard and with a visible drop line.** Alt+Up and Alt+Down in the
+39. *(Superseded by 60: the desktop app no longer reorders the queue or offers Run now.)*
+    **A waiting request moves by keyboard and with a visible drop line.** Alt+Up and Alt+Down in the
     request list move the selected request (the native app only has the arrows and drag), the arrows
     carry their shortcut in the tooltip, the new place is announced politely, and a drag shows an
     insertion line. Whether a move keeps every prerequisite first stays the core's flag on each request.
@@ -482,6 +483,22 @@ Each is a deliberate departure, with its reason:
     project or specification row adds "Needs recovery" to the row's accessible name (the name
     replaces the row's content). A failure to read the blockers shows in the reader (native: an
     alert).
+60. **Queued requests are pending items by the composer, and a paused queue says so everywhere**
+    (T4.5, SPEC-008 D41). Modelled on Claude Code's queued messages: a discussion's waiting requests
+    sit right above its composer as compact items ("Queued · n") with **Edit**, which takes the
+    request out of the queue and puts its text back into the draft (before anything already typed),
+    and **Remove**; neither pauses the queue, and they run in order on their own. A paused queue has a
+    persistent indicator in Activity and in every discussion it affects (one with a waiting request
+    or a blocking one): the core's typed reason as its title ("Queue paused: a request failed",
+    "Queue paused after restart"), how to continue, and **Show request**, **Retry** (when the core
+    allows it) and **Resume** (which skips the requests holding the queue). The toolbar's warning dot
+    stays while the queue is paused. A request that no longer waits gets a status line with Retry and
+    Show activity. The agent modes are called **At the same time** and **One at a time**; a
+    specification another app put in Single worker shows that mode as a disabled entry with a line
+    saying how to switch. Reorder (arrows, Alt+Up and Alt+Down, drag), Run now, the prerequisite
+    picker, the worker context menu and the Single worker settings are not offered in this app; the
+    core keeps them, so the choice can be reversed. Native app: Parallel, Sequential and Single
+    worker, queue controls in Activity only, Skip and resume.
 
 ## Implementation map
 

@@ -712,7 +712,18 @@ export type EditingActivity = {
 	generation: number,
 	revision: number,
 	paused: boolean,
+	/**
+	 *  The stored pause text: the canonical text of `pause_reason`, or the diagnostic of a failed
+	 *  dispatch. Kept for interfaces that show it as written.
+	 */
 	reason: string | null,
+	/**  Why the queue is paused; absent while it runs, or for a pause without a recorded reason. */
+	pause_reason: QueuePauseReason | null,
+	/**
+	 *  The toolbar's warning: a request needs attention, or the queue is paused for a reason
+	 *  other than the person's own Pause (a failure, a rejection, a restart or recovery).
+	 */
+	needs_attention: boolean,
 	mode_change_pending: boolean,
 	options: EditingOptions,
 	uses_app_default: boolean,
@@ -756,6 +767,21 @@ export type EditingJob = {
 	queue_position: number | null,
 	/**  The job's state needs the person's attention ([`EditingJobState::needs_attention`]). */
 	needs_attention: boolean,
+	/**
+	 *  `revise_queued_edit` admits this job: an ordered job of an ordered specification in a
+	 *  revisable state ([`EditingJobState::revisable`]).
+	 */
+	can_revise: boolean,
+	/**
+	 *  `retry_editing_job` admits this job: an ordered job of the specification's effective mode
+	 *  that ended without a result ([`EditingJobState::retryable`]), with no mode change pending.
+	 */
+	can_retry: boolean,
+	/**
+	 *  The earlier requests whose saved result a revision of this job may require, in queue
+	 *  order; empty unless `can_revise`. `revise_queued_edit` refuses any other prerequisite.
+	 */
+	prerequisite_choices: string[],
 	/**
 	 *  Run now is admissible by the claim rule: a waiting Sequential request without a
 	 *  prerequisite in a Sequential specification, with no source operation holding it. Capacity
@@ -1290,18 +1316,46 @@ export type QueueBlocker = {
 /**  Why a paused ordered queue does not continue, in the order the dispatcher checks it. */
 export type QueueBlockerKind = 
 /**
- *  Jobs ended Failed, Rejected, Cancelled or NeedsClarification. Skipping them
+ *  Jobs ended Failed, Rejected or NeedsClarification. Retrying or skipping them
  *  (`resume_editing_queue` with `continue_after_failure`) resumes the queue; requests that
  *  require a skipped result stay held.
  */
-"NeedsAttention" | 
+"NeedsAttention" |
 /**
  *  A job's source operation needs the user's resolution (RecoveryRequired); the queue cannot
  *  be skipped past it.
  */
-"RecoveryRequired" | 
+"RecoveryRequired" |
 /**  Waiting requests were admitted in another editing mode and need explicit resubmission. */
 "NeedsResubmission";
+
+/**
+ *  Why an ordered queue is paused. The core writes the canonical text of each reason as the
+ *  queue's stored pause text and derives the reason back from it, so no schema column holds it;
+ *  [`QueuePauseReason::DispatchFailed`] is the one reason whose text is a diagnostic.
+ */
+export type QueuePauseReason =
+/**  The person pressed Pause. */
+"User" |
+/**
+ *  The app quit or restarted while the queue held unsettled work (SPEC-002 REQ-1.3); the
+ *  queue waits for Resume.
+ */
+"Restart" |
+/**  The queue could not be restored after restart; a recovery blocker says why. */
+"RestoreFailed" |
+/**  A request failed; Retry runs it again, Resume continues without it. */
+"RequestFailed" |
+/**  A request's result was rejected; Retry runs it again, Resume continues without it. */
+"ResultRejected" |
+/**  A request needs the person's answer before the queue continues. */
+"NeedsClarification" |
+/**  A source operation needs the person's recovery before the queue continues. */
+"RecoveryRequired" |
+/**  Waiting requests were admitted in another editing mode and need resubmission. */
+"NeedsResubmission" |
+/**  Dispatching the next request failed unexpectedly; the stored text is the diagnostic. */
+"DispatchFailed";
 
 /**
  *  A confirmed action that resolves a blocker. Source operations take
