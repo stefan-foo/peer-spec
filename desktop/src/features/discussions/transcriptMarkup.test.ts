@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Message } from "../../generated/bindings";
-import { transcriptMarkup } from "./transcriptMarkup";
+import { messageTimes, transcriptMarkup } from "./transcriptMarkup";
 
 const message = (overrides: Partial<Message>): Message => ({
   id: "m1",
@@ -42,5 +42,33 @@ describe("transcriptMarkup", () => {
     expect(markup).not.toContain("<img src=x>");
     expect(markup).not.toContain("<script>");
     expect(markup).toContain("&lt;img src=x&gt;");
+  });
+});
+
+describe("messageTimes", () => {
+  // Local times, so the calendar days do not depend on the machine's time zone.
+  const now = new Date(2026, 9, 6, 15, 30);
+  const at = (year: number, month: number, day: number, hour: number, minute: number) =>
+    new Date(year, month, day, hour, minute).toISOString();
+  const time = (hour: number, minute: number) =>
+    new Date(2026, 0, 1, hour, minute).toLocaleTimeString(undefined, { timeStyle: "short" });
+
+  it("shows only the time for a message from today", () => {
+    expect(messageTimes(at(2026, 9, 6, 9, 5), now).short).toBe(time(9, 5));
+  });
+
+  it("adds the day for yesterday and the date for older messages, the year only when it is not this year", () => {
+    const yesterday = messageTimes(at(2026, 9, 5, 14, 5), now).short;
+    expect(yesterday).toMatch(/^Yesterday /);
+    expect(yesterday.endsWith(time(14, 5))).toBe(true);
+    const older = messageTimes(at(2026, 8, 3, 14, 5), now).short;
+    expect(older).not.toMatch(/2026/);
+    expect(older.endsWith(time(14, 5))).toBe(true);
+    expect(messageTimes(at(2025, 8, 3, 14, 5), now).short).toMatch(/2025/);
+  });
+
+  it("keeps the full timestamp for the tooltip and shows nothing for an unreadable instant", () => {
+    expect(messageTimes(at(2026, 9, 6, 9, 5), now).full).toMatch(/2026/);
+    expect(messageTimes("not a date", now)).toEqual({ short: "", full: "" });
   });
 });

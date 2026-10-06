@@ -15,6 +15,8 @@ export interface NotificationApi {
   agentAction: (runId: string) => Promise<AgentAction>;
   agentRunProposal: (runId: string) => Promise<ProposalSummary | null>;
   conversationSnapshot: (conversationId: string) => Promise<ConversationSnapshot>;
+  /** The title of a registered specification, or `null` once the catalog no longer holds it. */
+  specificationTitle: (specificationId: string) => Promise<string | null>;
 }
 
 /** A confirmed agent result kept for the window's lifetime; reading it accepts nothing (`AgentNotifications.swift`). */
@@ -23,11 +25,15 @@ export interface AgentNotification {
   id: string;
   conversationId: string;
   specificationId: string;
+  /** The specification's title; `null` when the catalog no longer holds the specification. */
+  specificationTitle: string | null;
   scope: DiscussionScope;
   /** The discussion's title. */
   title: string;
   /** What the run produced. */
   detail: string;
+  /** When this window recorded the result, in milliseconds since the Unix epoch. */
+  recordedAt: number;
 }
 
 /** The inbox for its view. A new object whenever anything in it changed. */
@@ -58,7 +64,10 @@ export class AgentNotificationStore {
   private reading: { runs: Set<string>; again: Set<string> } | null = null;
   private isShown: (conversationId: string) => boolean = () => false;
 
-  constructor(private readonly api: NotificationApi) {}
+  constructor(
+    private readonly api: NotificationApi,
+    private readonly now: () => number = Date.now,
+  ) {}
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -101,6 +110,12 @@ export class AgentNotificationStore {
     this.set({
       notifications: this.current.notifications.filter((entry) => entry.conversationId !== conversationId),
     });
+  }
+
+  /** Dismisses one result without opening its discussion. */
+  dismiss(id: string): void {
+    if (!this.current.notifications.some((entry) => entry.id === id)) return;
+    this.set({ notifications: this.current.notifications.filter((entry) => entry.id !== id) });
   }
 
   /** Clears the inbox without forgetting which results were already recorded. */
@@ -150,18 +165,21 @@ export class AgentNotificationStore {
       this.settled.add(runId);
       if (!wasWatched || run.status !== "Completed") return;
       if (this.isShown(run.conversation_id)) return;
-      const [action, proposal, discussion] = await Promise.all([
+      const [action, proposal, discussion, specificationTitle] = await Promise.all([
         this.api.agentAction(runId),
         this.api.agentRunProposal(runId),
         this.api.conversationSnapshot(run.conversation_id),
+        this.api.specificationTitle(run.specification_id),
       ]);
       const notification: AgentNotification = {
         id: runId,
         conversationId: run.conversation_id,
         specificationId: run.specification_id,
+        specificationTitle,
         scope: discussion.conversation.scope,
         title: discussion.conversation.title,
         detail: completionDetail(action.intent, action.intent === "RequestEdit" ? proposal : null),
+        recordedAt: this.now(),
       };
       this.set({
         notifications: [notification, ...this.current.notifications],
@@ -182,4 +200,22 @@ export class AgentNotificationStore {
     this.current = { ...this.current, ...change };
     for (const listener of this.listeners) listener();
   }
+}
+
+const minuteMilliseconds = 60_000;
+const hourMilliseconds = 60 * minuteMilliseconds;
+const dayMilliseconds = 24 * hourMilliseconds;
+
+/**
+ * How long ago a result was recorded, in words ("Just now", "5 minutes ago", "3 hours ago",
+ * "Yesterday", "2 days ago"), for the row; its full date and time is the tooltip.
+ */
+export function notificationAge(recordedAt: number, now: number): string {
+  const elapsed = Math.max(0, now - recordedAt);
+  const words = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  const sentence = (text: string) => text.charAt(0).toLocaleUpperCase() + text.slice(1);
+  if (elapsed < minuteMilliseconds) return "Just now";
+  if (elapsed < hourMilliseconds) return words.format(-Math.floor(elapsed / minuteMilliseconds), "minute");
+  if (elapsed < dayMilliseconds) return words.format(-Math.floor(elapsed / hourMilliseconds), "hour");
+  return sentence(words.format(-Math.floor(elapsed / dayMilliseconds), "day"));
 }

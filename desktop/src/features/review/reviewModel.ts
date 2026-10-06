@@ -55,6 +55,19 @@ export function fileCount(count: number): string {
   return `${String(count)} ${count === 1 ? "file" : "files"}`;
 }
 
+/**
+ * The label of Accept all, which says what it accepts when that is more than one change: "Accept
+ * all", "Accept all 12 changes" or, across files, "Accept all 12 changes in 3 files". The counts
+ * are the displayed evidence's blocks, the changes Accept all takes (and the acceptance digest binds).
+ */
+export function acceptAllLabel(detail: ProposalDetail): string {
+  const changed = detail.files.filter((file) => file.blocks.length > 0);
+  const changes = changed.reduce((total, file) => total + file.blocks.length, 0);
+  if (changes < 2) return "Accept all";
+  const files = changed.length > 1 ? ` in ${fileCount(changed.length)}` : "";
+  return `Accept all ${String(changes)} changes${files}`;
+}
+
 /** A decision on the displayed suggestion. */
 export type Decision =
   { kind: "acceptAll" } | { kind: "acceptBlock"; relativePath: string; blockId: string } | { kind: "reject" };
