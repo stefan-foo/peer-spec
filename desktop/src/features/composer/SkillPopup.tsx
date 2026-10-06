@@ -12,6 +12,7 @@ import type { PopupFrame } from "./skillPopupLayout";
  */
 export function SkillPopup({
   id,
+  container,
   frame,
   skills,
   selectedIndex,
@@ -21,6 +22,8 @@ export function SkillPopup({
   onHover,
 }: {
   id: string;
+  /** Where the layer is attached: the window, or the modal dialog the input is in (its top layer hides the window's). */
+  container: HTMLElement;
   frame: PopupFrame;
   skills: ReadonlyArray<AgentSkill>;
   selectedIndex: number;
@@ -80,6 +83,6 @@ export function SkillPopup({
         </p>
       )}
     </div>,
-    document.body,
+    container,
   );
 }

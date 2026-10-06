@@ -13,7 +13,6 @@ import {
 import type { AgentSkill } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import { locateSkillMentions } from "../../ipc/composer";
-import type { ComposerSession } from "./composerSession";
 import { composerHeight } from "./composerHeight";
 import { ImeGuard } from "./imeGuard";
 import {
@@ -27,7 +26,9 @@ import {
 } from "./mentionProjection";
 import { SkillPopup } from "./SkillPopup";
 import { type PopupFrame, listHeight, placePopup } from "./skillPopupLayout";
-import { useSkillCompletion } from "./useSkillCompletion";
+import { type SkillCatalogSource, useSkillCompletion } from "./useSkillCompletion";
+
+import "./composer.css";
 
 /** Characters that a pasted selection carries a skill mention in (the core's marker). */
 const mentionMarker = "#peer-skill=";
@@ -91,33 +92,48 @@ function layerParts(
 }
 
 /**
- * The composer's text input (`conversations-review.md` §6.1, §7): a plain-text area that grows from
- * two to fifteen lines and then scrolls, Enter sends and Shift+Enter adds a line (never while an
- * input method is composing), `$` offers the skills, and a selected skill is a compact name that
- * serializes to the core's canonical mention. Mentions are highlighted by a layer behind the text,
- * so the input stays one native text field (selection, spelling, IME and accessibility are the
- * browser's); copy and paste carry the canonical Markdown.
+ * The text an input edits: the composer's session, or a Settings draft. `getProjection` returns the
+ * latest text, also within the event that just changed it.
+ */
+export interface ProjectionEditor {
+  getProjection: () => Projection;
+  setProjection: (projection: Projection) => void;
+}
+
+/**
+ * The skill-aware text input of the composers (`conversations-review.md` §6.1, §7) and of the
+ * prompt refiner's instructions in Settings: a plain-text area that grows from two to fifteen lines
+ * and then scrolls, `$` offers the skills of `catalog`, and a selected skill is a compact name that
+ * serializes to the core's canonical mention. With `submitsOnReturn`, Enter sends and Shift+Enter
+ * adds a line (never while an input method is composing); without it Enter adds a line. Mentions
+ * are highlighted by a layer behind the text, so the input stays one native text field (selection,
+ * spelling, IME and accessibility are the browser's); copy and paste carry the canonical Markdown.
+ * The suggestions open in the nearest modal dialog, so a dialog's top layer does not hide them.
  */
 export function SkillInput({
-  session,
+  editor,
   projection,
   disabled,
   label,
   placeholder,
-  specificationId,
+  catalog,
   focusRequest,
+  submitsOnReturn = true,
   onSend,
   onFailure,
 }: {
-  session: ComposerSession;
+  editor: ProjectionEditor;
   projection: Projection;
   disabled: boolean;
   label: string;
-  /** What the empty input suggests for the mode of the next message. */
+  /** What the empty input suggests. */
   placeholder: string;
-  specificationId: string;
+  /** Discovers the skills the text may mention; called when the first `$` token is typed. */
+  catalog: SkillCatalogSource;
   /** Increases to ask for the focus. */
   focusRequest: number;
+  /** Whether Enter sends (the composers) or adds a line (the refiner's instructions). */
+  submitsOnReturn?: boolean;
   /** Enter was pressed outside a composition and the suggestions. */
   onSend: () => void;
   onFailure: (message: string) => void;
@@ -126,9 +142,11 @@ export function SkillInput({
   const layer = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<HTMLSpanElement | null>(null);
   const [ime] = useState(() => new ImeGuard());
-  const completion = useSkillCompletion(specificationId);
+  const completion = useSkillCompletion(catalog);
   const popupId = useId();
   const [frame, setFrame] = useState<PopupFrame | null>(null);
+  // Where the suggestions are attached: the modal dialog around the input, if any, else the window.
+  const [popupHost, setPopupHost] = useState<HTMLElement | null>(null);
   // Where the caret goes after the text was changed by something other than typing.
   const pendingCaret = useRef<number | null>(null);
   const open = completion.token !== null;
@@ -140,10 +158,10 @@ export function SkillInput({
       const caret = element.selectionStart;
       const covered =
         element.selectionStart !== element.selectionEnd ||
-        mentionAt(session.getSnapshot().projection, caret - 1) !== undefined;
+        mentionAt(editor.getProjection(), caret - 1) !== undefined;
       completion.track(text, caret, ime.isComposing || covered);
     },
-    [completion, ime, session],
+    [completion, ime, editor],
   );
 
   // Grows the field with its text; the highlight layer follows its scrolling.
@@ -193,6 +211,7 @@ export function SkillInput({
       setFrame(null);
       return;
     }
+    setPopupHost(element.closest("dialog") ?? document.body);
     const box = element.getBoundingClientRect();
     const caretX = anchor?.getBoundingClientRect().left ?? box.left;
     setFrame(
@@ -217,17 +236,14 @@ export function SkillInput({
 
   const apply = (next: Projection, caret: number) => {
     pendingCaret.current = caret;
-    session.setProjection(next);
+    editor.setProjection(next);
   };
 
   const choose = (skill: AgentSkill | undefined) => {
     if (skill === undefined || completion.token === null) return;
     const { start, end } = completion.token;
     const insertion = insertionForSkill(skill);
-    apply(
-      replaceRange(session.getSnapshot().projection, start, end, insertion),
-      start + insertion.text.length,
-    );
+    apply(replaceRange(editor.getProjection(), start, end, insertion), start + insertion.text.length);
     completion.track("", 0, true);
   };
 
@@ -262,7 +278,14 @@ export function SkillInput({
       event.preventDefault();
       return;
     }
-    if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (
+      submitsOnReturn &&
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
       event.preventDefault();
       if (!owned) onSend();
     }
@@ -273,7 +296,7 @@ export function SkillInput({
     if (element === null || element.selectionStart === element.selectionEnd) return;
     const start = element.selectionStart;
     const end = element.selectionEnd;
-    const current = session.getSnapshot().projection;
+    const current = editor.getProjection();
     event.preventDefault();
     event.clipboardData.setData("text/plain", sourceOfRange(current, start, end));
     if (cut && !disabled) {
@@ -295,10 +318,7 @@ export function SkillInput({
     locateSkillMentions(text).then(
       (located) => {
         const insertion = insertionOf(text, located);
-        apply(
-          replaceRange(session.getSnapshot().projection, start, end, insertion),
-          start + insertion.text.length,
-        );
+        apply(replaceRange(editor.getProjection(), start, end, insertion), start + insertion.text.length);
       },
       (error: unknown) => {
         onFailure(`The pasted skill selection could not be read: ${describeFailure(error)}`);
@@ -326,11 +346,11 @@ export function SkillInput({
         value={projection.text}
         onChange={(event) => {
           const text = event.target.value;
-          session.setProjection(editProjection(session.getSnapshot().projection, text));
+          editor.setProjection(editProjection(editor.getProjection(), text));
           follow(text);
         }}
         onSelect={() => {
-          follow(session.getSnapshot().projection.text);
+          follow(editor.getProjection().text);
         }}
         onScroll={(event) => {
           layer.current?.style.setProperty(
@@ -358,9 +378,10 @@ export function SkillInput({
           completion.track("", 0, true);
         }}
       />
-      {frame !== null && (
+      {frame !== null && popupHost !== null && (
         <SkillPopup
           id={popupId}
+          container={popupHost}
           frame={frame}
           skills={completion.matches}
           selectedIndex={completion.selectedIndex}
