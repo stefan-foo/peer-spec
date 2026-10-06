@@ -208,3 +208,14 @@ Written on the Windows host; nothing here was built or run on macOS. The core ch
 
 **Check on the Mac**
 `./scripts/test-core.sh -p peer-spec-core agent::scheduling` and `./scripts/test-core.sh -p peer-spec-core recovery`, then `build-app.sh` and `scripts/test-native-proposals.sh --sequential-run-now-only` (Run now and the blocked-queue bar; any expectation that a removed request blocks the queue no longer holds).
+
+## 15. 2026-10-06: Large documents in the shared renderer (desktop/DESIGN.md item 58)
+
+Written on the Windows host; measured in headless Chrome only, nothing built or run on macOS. The changes are in the shared renderer (`renderer/renderer.js`, `renderer/diagram-viewport.js`), so the native reader gets them too. They keep its behaviour (same DOM, same positions, same messages) and only remove repeated work:
+
+- **Span lookups are indexed.** `sourceElementForSpan` used a document-wide `querySelectorAll` per call; positioning the start controls called it once per block on every layout change, which is quadratic (a 2 MB specification with the start controls on took 134 s per layout change in Chrome). It now uses an index rebuilt after the document's content changes, and validated on every hit.
+- **Gutter controls are positioned with batched reads and writes** (one or two layouts instead of one or two per block), and inserted with one fragment.
+- **Diagram viewports are sized together** (`peerSpecDiagramViewports.installAll`): one layout for all a document's diagrams instead of one per diagram.
+- **Rendered diagrams are cached** (64 entries, by appearance and definition, document renders only): a refresh or a return to a document copies the SVG instead of running Mermaid. `RendererCallbackDriver.swift` (the refresh test around line 960 that gates `mermaid.render`) renders the same definition twice, so its second render now takes the copy and never reaches the gate; it still passes by its checks as written (the swap happens a microtask later, after its scroll), but it no longer exercises waiting for Mermaid. Change the second diagram's definition (for example `A-->C`) to keep that coverage.
+
+**Check on the Mac:** `build-app.sh`, then `test-native-reader.sh`, `test-native-reader-rail.sh`, `scripts/test-diagram-zoom.sh` and the renderer callback driver. On screen: open a long specification, hover and use the gutter start control and a discussion marker on the same block (the control moves below the marker), resize the window, zoom a diagram, switch appearance, and refresh a document with diagrams (diagrams appear at once, the reading position holds).

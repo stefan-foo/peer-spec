@@ -340,6 +340,7 @@
     source.appendChild(sourceCode);
     container.append(heading, explanation, source);
     code.parentElement.replaceWith(container);
+    invalidateSourceElements();
   }
 
   // Mermaid embeds theme colors in SVG. Only that SVG needs replacement when appearance changes.
@@ -379,7 +380,36 @@
     }
   }
 
-  async function renderDiagram(code, index, generation, diagramID, pendingViewports) {
+  // Document diagrams Mermaid rendered, as sanitized and scoped SVG, by appearance and definition, least
+  // recently used first. Rendering a document again (a change on disk, a marker refresh, returning to it)
+  // copies each diagram it rendered before instead of running Mermaid again, which costs about 0.1 s a diagram.
+  // A copy keeps the id it was rendered with, so a document render takes each entry at most once (a second equal
+  // diagram renders anew); the document that showed the original is replaced before the copy is shown, and
+  // inline slots neither take nor add entries, so ids stay unique.
+  const maximumCachedDiagrams = 64;
+  const cachedDiagrams = new Map();
+  function diagramCacheKey(definition, diagramAppearance) {
+    return `${diagramAppearance}\n${definition}`;
+  }
+  function cacheDiagram(definition, result) {
+    const key = diagramCacheKey(definition, result.appearance);
+    cachedDiagrams.delete(key);
+    cachedDiagrams.set(key, result.svg.cloneNode(true));
+    while (cachedDiagrams.size > maximumCachedDiagrams) cachedDiagrams.delete(cachedDiagrams.keys().next().value);
+  }
+  function cachedDiagramSVG(definition, taken) {
+    const current = appearance.matches ? "dark" : "light";
+    const key = diagramCacheKey(definition, current);
+    const svg = cachedDiagrams.get(key);
+    if (!svg || taken.has(key)) return null;
+    taken.add(key);
+    cachedDiagrams.delete(key);
+    cachedDiagrams.set(key, svg);
+    return { svg: svg.cloneNode(true), appearance: current };
+  }
+
+  // `takenDiagrams` is given for a document render only: the cache entries this render already took.
+  async function renderDiagram(code, index, generation, diagramID, pendingViewports, takenDiagrams) {
     const definition = code.textContent;
     if (definition.length > maximumDiagramCharacters) {
       replaceWithLimitation(code, `This Mermaid diagram exceeds the ${maximumDiagramCharacters.toLocaleString("en-US")} character renderer limit.`, "diagram-limit");
@@ -395,7 +425,11 @@
     container.setAttribute("role", "img");
     container.setAttribute("aria-label", "Mermaid diagram");
     try {
-      const result = await themedDiagramSVG(definition);
+      let result = takenDiagrams ? cachedDiagramSVG(definition, takenDiagrams) : null;
+      if (result === null) {
+        result = await themedDiagramSVG(definition);
+        if (takenDiagrams) cacheDiagram(definition, result);
+      }
       if (generation !== renderGeneration) {
         return;
       }
@@ -403,6 +437,7 @@
       container.dataset.peerSpecAppearance = result.appearance;
       diagramSources.set(container, definition);
       code.parentElement.replaceWith(container);
+      invalidateSourceElements();
       if (pendingViewports) {
         pendingViewports.push({ container, diagramID, definition });
       } else if (!window.peerSpecDiagramViewports.install(container, diagramID, definition, sourceGeneration)) {
@@ -420,7 +455,7 @@
     }
   }
 
-  async function renderDiagramsIn(root, generation, pendingViewports) {
+  async function renderDiagramsIn(root, generation, pendingViewports, takenDiagrams) {
     const diagrams = Array.from(root.querySelectorAll("pre > code.language-mermaid"));
     for (let index = 0; index < diagrams.length; index += 1) {
       if (generation !== renderGeneration) {
@@ -435,7 +470,7 @@
         continue;
       }
       const owner = root === documentRoot || pendingViewports ? "document" : `slot:${root.dataset.peerSpecInlineSlotId}`;
-      await renderDiagram(diagrams[index], index, generation, `${owner}:${index}`, pendingViewports);
+      await renderDiagram(diagrams[index], index, generation, `${owner}:${index}`, pendingViewports, takenDiagrams);
     }
   }
 
@@ -504,7 +539,7 @@
     highlightSwift(stage);
     const pendingViewports = [];
     // Keep the current document visible until all bounded Mermaid work finishes.
-    await renderDiagramsIn(stage, generation, pendingViewports);
+    await renderDiagramsIn(stage, generation, pendingViewports, new Set());
     if (generation !== renderGeneration) return { generation, superseded: true };
     const retainedView = retainsSelection ? captureReadingState() : null;
     const retainedPosition = preservePosition && renderedMarkup !== null ? captureRefreshPosition() : null;
@@ -527,9 +562,10 @@
     const content = document.createDocumentFragment();
     while (stage.firstChild) content.appendChild(stage.firstChild);
     documentRoot.replaceChildren(content);
-    pendingViewports.forEach(({ container, diagramID, definition }) => {
-      if (!window.peerSpecDiagramViewports.install(container, diagramID, definition, sourceGeneration)) {
-        container.title = "Diagram zoom is unavailable because its rendered dimensions are missing.";
+    invalidateSourceElements();
+    window.peerSpecDiagramViewports.installAll(pendingViewports, sourceGeneration).forEach((installed, index) => {
+      if (!installed) {
+        pendingViewports[index].container.title = "Diagram zoom is unavailable because its rendered dimensions are missing.";
       }
     });
     installDiscussionMarkers(renderedDiscussionMarkers);
@@ -648,9 +684,35 @@
     return result;
   }
 
+  // The first document element of each source span, outside application-owned inline slots, by span index.
+  // Markers, start controls and slots look their blocks up once per block on every layout change, so a
+  // document-wide query per lookup made positioning quadratic in the document's size. The index is built on
+  // the first lookup after the document's content changed (`invalidateSourceElements`); an entry whose element
+  // left the document or changed rebuilds it once, so a stale entry is never returned.
+  const ownedInlineSlotSelector = ".peer-spec-inline-slot[data-peer-spec-inline-slot-owned=\"true\"]";
+  let sourceElementIndex = null;
+  function invalidateSourceElements() {
+    sourceElementIndex = null;
+  }
+  function indexSourceElements() {
+    sourceElementIndex = new Map();
+    documentRoot.querySelectorAll("[data-ps-source]").forEach(candidate => {
+      const key = candidate.getAttribute("data-ps-source");
+      if (!sourceElementIndex.has(key) && !candidate.closest(ownedInlineSlotSelector)) {
+        sourceElementIndex.set(key, candidate);
+      }
+    });
+  }
   function sourceElementForSpan(spanIndex) {
-    const candidates = documentRoot.querySelectorAll(`[data-ps-source="${spanIndex}"]`);
-    return Array.from(candidates).find(candidate => !candidate.closest(".peer-spec-inline-slot[data-peer-spec-inline-slot-owned=\"true\"]")) || null;
+    const key = String(spanIndex);
+    if (sourceElementIndex === null) indexSourceElements();
+    let element = sourceElementIndex.get(key);
+    if (element && !(element.isConnected && documentRoot.contains(element)
+        && element.getAttribute("data-ps-source") === key && !element.closest(ownedInlineSlotSelector))) {
+      indexSourceElements();
+      element = sourceElementIndex.get(key);
+    }
+    return element || null;
   }
 
   function sourceBlockElement(source) {
@@ -862,6 +924,16 @@
       .find(marker => discussionHighlightElement(discussionSourceElement(marker.dataset.discussionMarkerId)) === block) || null;
   }
 
+  // Each block's first marker, as discussionMarkerForBlock finds it, for one pass over many blocks.
+  function discussionMarkersByBlock() {
+    const markers = new Map();
+    documentRoot.querySelectorAll('.discussion-marker[data-peer-spec-discussion-marker-owned="true"]').forEach(marker => {
+      const block = discussionHighlightElement(discussionSourceElement(marker.dataset.discussionMarkerId));
+      if (block && !markers.has(block)) markers.set(block, marker);
+    });
+    return markers;
+  }
+
   function setDiscussionStartVisibility(control, visible) {
     if (visible && visibleDiscussionStartControl && visibleDiscussionStartControl !== control) {
       visibleDiscussionStartControl.classList.remove("discussion-start-visible");
@@ -886,7 +958,7 @@
       && event.clientY <= Math.max(blockRect.bottom, controlRect.bottom) + 4;
   }
 
-  function discussionStartDescription(block, ordinal) {
+  function discussionStartDescription(block, ordinal, parent) {
     const text = block.matches(".mermaid-diagram") ? "Mermaid diagram"
       : block.textContent.replace(/\s+/g, " ").trim().slice(0, 160);
     const description = document.createElement("span");
@@ -900,7 +972,7 @@
     }
     description.id = identifier;
     description.textContent = text ? `Source block: ${text}` : "Source block";
-    documentRoot.appendChild(description);
+    parent.appendChild(description);
     return identifier;
   }
 
@@ -919,6 +991,8 @@
       sourcesByBlock.set(block, sources);
     });
     let blockOrdinal = 0;
+    // One insertion for every control and description: a document has a control per block.
+    const controls = document.createDocumentFragment();
     sourcesByBlock.forEach((sources, block) => {
       const selection = discussionCreationSelectionForSources(sources);
       if (!selection) return;
@@ -929,7 +1003,7 @@
       control.dataset.peerSpecDiscussionCreationOwned = "true";
       control.dataset.peerSpecDiscussionCreationFirstSpan = String(selection.startSpan);
       control.setAttribute("aria-label", "Start discussion on block");
-      control.setAttribute("aria-describedby", discussionStartDescription(block, blockOrdinal));
+      control.setAttribute("aria-describedby", discussionStartDescription(block, blockOrdinal, controls));
       control.title = "Start discussion on block";
       control.appendChild(discussionStartIcon());
       control.addEventListener("click", event => {
@@ -965,38 +1039,54 @@
       }
       control.addEventListener("pointerenter", () => setDiscussionStartVisibility(control, true));
       control.addEventListener("pointerleave", () => setDiscussionStartVisibility(control, false));
-      documentRoot.appendChild(control);
+      controls.appendChild(control);
       discussionCreationControlsByBlock.set(block, control);
       discussionCreationBlocksByControl.set(control, block);
     });
+    documentRoot.appendChild(controls);
     positionDiscussionCreationControls();
   }
 
+  // Every rectangle is read before any control moves, and the moved controls are measured once, so a document
+  // with a control per block takes a few layouts here instead of one or two per block.
   function positionDiscussionCreationControls() {
+    const controls = Array.from(documentRoot.querySelectorAll("button.discussion-start-control[data-peer-spec-discussion-creation-owned=\"true\"]"));
+    if (controls.length === 0) return;
     const documentPadding = Number.parseFloat(getComputedStyle(documentRoot).paddingLeft);
     const baseGutter = Number.isFinite(documentPadding) ? Math.max(0, documentPadding - 32) : 0;
-    documentRoot.querySelectorAll("button.discussion-start-control[data-peer-spec-discussion-creation-owned=\"true\"]").forEach(control => {
+    const enabled = discussionCreationEnabled && discussionCreationGeneration === sourceGeneration;
+    const markers = enabled ? discussionMarkersByBlock() : new Map();
+    const rootRect = documentRoot.getBoundingClientRect();
+    const placements = controls.map(control => {
       const firstSpan = Number(control.dataset.peerSpecDiscussionCreationFirstSpan);
-      const block = discussionCreationBlock(sourceElementForSpan(firstSpan));
-      if (!discussionCreationEnabled || discussionCreationGeneration !== sourceGeneration || !block) {
-        control.hidden = true;
-        return;
-      }
-      const rootRect = documentRoot.getBoundingClientRect();
+      const block = enabled ? discussionCreationBlock(sourceElementForSpan(firstSpan)) : null;
+      if (!block) return null;
       const rect = block.getBoundingClientRect();
-      if (![rect.left, rect.top, rootRect.left, rootRect.top].every(Number.isFinite)) {
-        control.hidden = true;
-        return;
-      }
-      control.hidden = false;
-      const marker = discussionMarkerForBlock(block);
+      if (![rect.left, rect.top, rootRect.left, rootRect.top].every(Number.isFinite)) return null;
+      return { top: Math.max(0, rect.top - rootRect.top), markerRect: markers.get(block)?.getBoundingClientRect() };
+    });
+    let measured = null;
+    controls.forEach((control, index) => {
+      const placement = placements[index];
+      control.hidden = placement === null;
+      if (placement === null) return;
       // Creation stays just left of the base content edge even when lists or quotes indent their content.
       control.style.left = `${baseGutter}px`;
-      control.style.top = `${Math.max(0, rect.top - rootRect.top)}px`;
-      const controlRect = control.getBoundingClientRect();
-      const markerRect = marker?.getBoundingClientRect();
-      if (markerRect && controlRect.left < markerRect.right && markerRect.left < controlRect.right
-        && controlRect.top < markerRect.bottom && markerRect.top < controlRect.bottom) {
+      control.style.top = `${placement.top}px`;
+      measured ||= { control, placement };
+    });
+    if (measured === null) return;
+    // The controls share one class, so they have one size and one offset from their position: measuring one
+    // gives every control's rectangle.
+    const reference = measured.control.getBoundingClientRect();
+    const left = reference.left;
+    const offsetY = reference.top - measured.placement.top;
+    controls.forEach((control, index) => {
+      const markerRect = placements[index]?.markerRect;
+      if (!markerRect) return;
+      const top = placements[index].top + offsetY;
+      if (left < markerRect.right && markerRect.left < left + reference.width
+        && top < markerRect.bottom && markerRect.top < top + reference.height) {
         control.style.top = `${Math.max(0, markerRect.bottom - rootRect.top + 4)}px`;
       }
     });
@@ -1116,19 +1206,17 @@
     const rootRect = documentRoot.getBoundingClientRect();
     const documentPadding = Number.parseFloat(getComputedStyle(documentRoot).paddingLeft);
     const baseGutter = Number.isFinite(documentPadding) ? Math.max(0, documentPadding - 32) : 0;
-    documentRoot.querySelectorAll(".discussion-marker[data-peer-spec-discussion-marker-owned=\"true\"]").forEach(marker => {
-      const markerID = marker.dataset.discussionMarkerId;
-      const block = discussionHighlightElement(discussionSourceElement(markerID));
-      if (!block) {
-        marker.hidden = true;
-        return;
-      }
-      const rect = block.getBoundingClientRect();
-      if (![rect.left, rect.top, rootRect.left, rootRect.top].every(Number.isFinite)) {
-        marker.hidden = true;
-        return;
-      }
-      marker.hidden = false;
+    // Reads before writes: one layout for every marker.
+    const markers = Array.from(documentRoot.querySelectorAll(".discussion-marker[data-peer-spec-discussion-marker-owned=\"true\"]"));
+    const rects = markers.map(marker => {
+      const block = discussionHighlightElement(discussionSourceElement(marker.dataset.discussionMarkerId));
+      const rect = block?.getBoundingClientRect();
+      return rect && [rect.left, rect.top, rootRect.left, rootRect.top].every(Number.isFinite) ? rect : null;
+    });
+    markers.forEach((marker, index) => {
+      const rect = rects[index];
+      marker.hidden = rect === null;
+      if (rect === null) return;
       marker.style.left = `${baseGutter}px`;
       marker.style.top = `${Math.max(0, rect.top - rootRect.top)}px`;
     });
