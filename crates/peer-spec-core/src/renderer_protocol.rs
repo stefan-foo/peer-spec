@@ -342,6 +342,19 @@ const MESSAGES: &[Message] = &[
         ],
     },
     Message {
+        name: "documentHeight",
+        purpose: "The rendered document's height in CSS pixels, for a host that owns scrolling and sizes the frame to it, sent when the layout changes (never because the host scrolled); scrollTo, when not null, asks the host to scroll to that document offset, smoothly or at once. A higher sequence is newer. Posted by the Tauri host's shim only.",
+        fields: &[
+            GENERATION,
+            Field::new("sequence", Kind::Integer).limited("maximumPlacementSequence"),
+            Field::new("height", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("scrollTo", Kind::Number)
+                .nullable()
+                .limited("maximumGeometryMagnitude"),
+            Field::new("smooth", Kind::Boolean),
+        ],
+    },
+    Message {
         name: "focusedDiscussionPlacement",
         purpose: "Where the focused discussion's source block is, for the native discussion card.",
         fields: &[
@@ -393,15 +406,6 @@ const MESSAGES: &[Message] = &[
             Field::new("height", Kind::Number).limited("maximumGeometryMagnitude"),
             Field::new("markers", Kind::RecordsByIdentifier("markerBounds")),
             Field::new("requestID", Kind::String).nullable(),
-        ],
-    },
-    Message {
-        name: "scrollPosition",
-        purpose: "Where the document is scrolled to, in CSS pixels, so the host can restore it later. Posted by the Tauri host's shim only.",
-        fields: &[
-            GENERATION,
-            Field::new("x", Kind::Number).limited("maximumGeometryMagnitude"),
-            Field::new("y", Kind::Number).limited("maximumGeometryMagnitude"),
         ],
     },
     Message {
@@ -610,6 +614,15 @@ const HOST_MESSAGES: &[HostMessage] = &[
             Field::new("appearance", Kind::String),
             Field::new("fontFamily", Kind::String).limited("maximumIdentifierBytes"),
             Field::new("monospaceFamily", Kind::String).limited("maximumIdentifierBytes"),
+        ],
+    },
+    HostMessage {
+        name: "setReaderViewport",
+        function: "peerSpecSetReaderViewport",
+        purpose: "Tells a frame whose host owns scrolling which part of the document is visible: the offset of its top and its height, in document CSS pixels. Sent when that changes. Defined by the Tauri host's shim only.",
+        arguments: &[
+            Field::new("y", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("height", Kind::Number).limited("maximumGeometryMagnitude"),
         ],
     },
     HostMessage {
@@ -1286,12 +1299,12 @@ mod tests {
                 "contentHeight",
                 "diagramViewports",
                 "discussionMarker",
+                "documentHeight",
                 "focusedDiscussionPlacement",
                 "inlineSlots",
                 "openDocumentLink",
                 "repairDiagram",
                 "scrollOverview",
-                "scrollPosition",
                 "sourceSelection",
                 "startDiscussion",
             ]

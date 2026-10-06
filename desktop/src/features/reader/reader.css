@@ -53,32 +53,51 @@
   padding: var(--space-2) var(--space-3);
 }
 
-/* The frame area holds the frame and the controls over it. */
-.content-surface-frame-area {
-  position: relative;
+/*
+ * The surface owns vertical scrolling (hostScrolling.ts): the frame is as tall as its document and
+ * scrolls here with the card and the diagram controls, so the compositor moves them together. The
+ * gutter is kept so that a scroll bar appearing never narrows the frame and reflows the document.
+ */
+.content-surface-scroller {
   display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
   min-height: 0;
+  overflow: hidden auto;
+  scrollbar-gutter: stable;
+  background: var(--color-content);
 }
 
-/* The frame owns scrolling; it fills the area and never scrolls the window. */
+/* The scroll content: the frame, then the room kept after it while a card is open. */
+.content-surface-canvas {
+  position: relative;
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+
+/* The document's height (set from the frame's reports), and at least the surface's. */
 .content-surface-frame {
-  flex: 1 1 auto;
+  display: block;
+  flex: 1 0 auto;
   width: 100%;
-  min-height: 0;
   border: 0;
   background: var(--color-content);
 }
 
+.content-surface-trailing-space {
+  flex: none;
+  height: 0;
+}
+
 /*
- * The layer of the inline discussion card (T3.2). The card hangs under its block and moves with it,
- * so the layer covers the frame and clips the card at the frame's edges instead of keeping it
- * inside them (conversations-review.md section 4). Only the card takes pointer input.
+ * The layer of the inline discussion card (T3.2). The card hangs under its block in document
+ * coordinates and scrolls with it (conversations-review.md section 4); the scroll container clips
+ * it, and a card below the last block extends the scroll range. Only the card takes pointer input.
  */
 .discussion-card-layer {
   position: absolute;
   inset: 0;
-  overflow: clip;
   pointer-events: none;
 }
 
@@ -86,13 +105,23 @@
 .diagram-controls {
   position: absolute;
   inset: 0;
-  overflow: clip;
+  pointer-events: none;
+}
+
+/* The diagram's rectangle; the pill sticks to the top of the view within it. */
+.diagram-controls-anchor {
+  position: absolute;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
   pointer-events: none;
 }
 
 .diagram-controls-hud {
-  position: absolute;
+  position: sticky;
+  top: 4px;
   display: flex;
+  margin: 4px;
   gap: 2px;
   align-items: center;
   padding: 1px 2px;

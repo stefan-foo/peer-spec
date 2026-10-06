@@ -15,9 +15,10 @@
 // The host validates every envelope (source window, generation, schema and limits) and reports rejections.
 //
 // The shim also implements the host messages the native macOS app does not need (its web view follows the
-// system and magnifies itself): peerSpecSetPresentation, peerSpecSetMagnification, peerSpecFindInDocument and
-// peerSpecClearFind. It posts "openDocumentLink" when a document link is followed and "scrollPosition" while
-// the document scrolls. Nothing here changes the shared renderer's scripts.
+// system and magnifies itself): peerSpecSetPresentation, peerSpecSetMagnification, peerSpecFindInDocument,
+// peerSpecClearFind and peerSpecSetReaderViewport. It posts "openDocumentLink" when a document link is followed
+// and "documentHeight" when the document's layout changes or it asks the host to scroll: the host window owns
+// scrolling (peerSpecHost.viewport, see "Host-owned scrolling"). Nothing here changes the renderer's scripts.
 (function () {
   const protocol = window.peerSpecProtocol;
   const origins = window.peerSpecTauriOrigins;
@@ -82,7 +83,13 @@
       },
       citationURL(reference) {
         return `peerspec-document:///citation/${encode(reference.path)}#L${reference.line}`;
-      }
+      },
+      // The host owns scrolling; see "Host-owned scrolling" below.
+      viewport: Object.freeze({
+        offset: () => ({ x: window.scrollX, y: hostOffset }),
+        height: () => hostHeight,
+        scrollTo: (x, y) => requestScroll(x, y, false)
+      })
     })
   });
 
@@ -114,9 +121,13 @@
       fail(`window.${definition.function} is not defined`);
       return;
     }
-    // A render replaces the document: scroll reports pause until it settles, and then name its generation.
+    // A render replaces the document: while it is pending, what this frame posts names the generation it
+    // renders, which the host already expects; once it settles, the generation it rendered.
     const rendering = call.name === "render";
-    if (rendering) pendingRenders++;
+    if (rendering) {
+      pendingRenders++;
+      renderingGeneration = String(values.generationID);
+    }
     const settled = () => {
       if (rendering) pendingRenders--;
     };
@@ -128,6 +139,7 @@
           if (rendering && value && !value.superseded) {
             renderedGeneration = String(values.generationID);
             markUnavailableImages();
+            reportDocumentHeight(null, false, true);
           }
           if (!send("result", { id, ok: true, value: value === undefined ? null : value, error: null })) {
             fail(`the result of "${call.name}" could not be sent`);
@@ -221,40 +233,102 @@
   };
 
   // Page magnification, as the native web view's: the layout reflows at the zoomed width. The reading position
-  // keeps its fraction of the document height.
+  // keeps its fraction of the scrollable height.
   window.peerSpecSetMagnification = function (factor) {
     if (typeof factor !== "number" || !Number.isFinite(factor) || factor <= 0) {
       throw new Error(`the magnification ${String(factor)} is not a positive number`);
     }
-    const scrollable = () => Math.max(1, document.scrollingElement.scrollHeight - window.innerHeight);
-    const fraction = window.scrollY / scrollable();
+    const scrollable = () => Math.max(1, documentHeight() - hostHeight);
+    const fraction = hostOffset / scrollable();
     magnification = factor;
     root.style.zoom = String(factor);
-    window.scrollTo({ left: 0, top: fraction * scrollable(), behavior: "instant" });
+    requestScroll(0, fraction * scrollable(), false);
     return true;
   };
 
-  // --- Reading position --------------------------------------------------------------------------------------
-  // The scroll offset is reported (throttled) for the generation that is on screen, so the host can restore it
-  // when the document is shown again. Nothing is reported while a render is pending: the old document is
-  // still on screen and the new one's position is its own.
+  // --- Host-owned scrolling ----------------------------------------------------------------------------------
+  // The host window owns vertical scrolling (desktop/DESIGN.md, "Improvements" 51): it sizes this frame to the
+  // document and scrolls the frame together with the inline discussion card in one scroll container, so the
+  // compositor moves both and the card cannot lag behind its block. This frame never scrolls vertically
+  // (tauri.html hides its vertical overflow). It posts "documentHeight" when the document's layout changes,
+  // never because the host scrolled, and with scrollTo when it asks the host to scroll. The host tells it the
+  // visible range (peerSpecSetReaderViewport) when that changes; offset() is that range, moved ahead by this
+  // frame's own scroll requests until the host's next report. The host keeps the reading positions.
   let renderedGeneration = "";
+  let renderingGeneration = "";
   let pendingRenders = 0;
-  let scrollTimer = null;
+  let hostOffset = 0;
+  let hostHeight = window.innerHeight;
+  let heightSequence = 0;
+  let reportedHeight = -1;
+  const maximumGeometryMagnitude = protocol.limits.maximumGeometryMagnitude;
 
-  function reportScrollPosition() {
-    scrollTimer = null;
-    if (pendingRenders === 0 && renderedGeneration !== "") {
-      send("message", {
-        name: "scrollPosition",
-        payload: { generation: renderedGeneration, x: window.scrollX, y: window.scrollY }
-      });
-    }
+  // The document's height in this frame's CSS pixels, independent of the frame's own height.
+  function documentHeight() {
+    const main = document.getElementById("document");
+    // A horizontal scrollbar of the frame (a document wider than it) takes height as well.
+    const scrollbar = Math.max(0, window.innerHeight - document.documentElement.clientHeight);
+    const height = Math.ceil(main.getBoundingClientRect().bottom + window.scrollY + scrollbar);
+    return Math.min(maximumGeometryMagnitude, Math.max(0, height));
   }
 
-  window.addEventListener("scroll", () => {
-    if (scrollTimer === null) scrollTimer = window.setTimeout(reportScrollPosition, 100);
-  }, { passive: true });
+  // Posts the document's height when it changed (or `force`), and where to scroll when `scrollTo` is a number.
+  function reportDocumentHeight(scrollTo, smooth, force) {
+    const generation = pendingRenders > 0 ? renderingGeneration : renderedGeneration;
+    if (generation === "") return;
+    const height = documentHeight();
+    if (scrollTo === null && !force && height === reportedHeight) return;
+    reportedHeight = height;
+    send("message", {
+      name: "documentHeight",
+      payload: { generation, sequence: ++heightSequence, height, scrollTo, smooth }
+    });
+  }
+
+  // Asks the host to scroll to `y` (document CSS pixels); the host clamps it to what it can scroll.
+  function requestScroll(x, y, smooth) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (x !== window.scrollX) window.scrollTo({ left: x, top: 0, behavior: "instant" });
+    const target = Math.min(maximumGeometryMagnitude, Math.max(0, y));
+    hostOffset = Math.min(target, Math.max(0, documentHeight() - hostHeight));
+    reportDocumentHeight(target, smooth, true);
+  }
+
+  window.peerSpecSetReaderViewport = function (y, height) {
+    if (typeof y !== "number" || !Number.isFinite(y) || y < 0
+        || typeof height !== "number" || !Number.isFinite(height) || height < 0) {
+      throw new Error("a reader viewport needs a non-negative offset and height");
+    }
+    hostOffset = y;
+    hostHeight = height;
+    return true;
+  };
+
+  document.addEventListener("DOMContentLoaded", () => {
+    new ResizeObserver(() => reportDocumentHeight(null, false, false)).observe(document.getElementById("document"));
+  }, { once: true });
+
+  // Keyboard scrolling with focus in this frame, which cannot scroll itself: the keys a browser scrolls with,
+  // unless a control or editable text takes them, scroll the host, smoothly as the browser would.
+  const lineStep = 40;
+  window.addEventListener("keydown", event => {
+    if (event.defaultPrevented || event.altKey || event.metaKey || event.isComposing) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target && target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
+    const page = Math.max(lineStep, hostHeight * 0.875);
+    const control = target !== null && target.closest("button, [role='button'], summary") !== null;
+    let y = null;
+    if (event.key === "ArrowDown" && !event.ctrlKey) y = hostOffset + lineStep;
+    else if (event.key === "ArrowUp" && !event.ctrlKey) y = hostOffset - lineStep;
+    else if (event.key === "PageDown") y = hostOffset + page;
+    else if (event.key === "PageUp") y = hostOffset - page;
+    else if (event.key === " " && !event.ctrlKey && !control) y = hostOffset + (event.shiftKey ? -page : page);
+    else if (event.key === "Home") y = 0;
+    else if (event.key === "End") y = maximumGeometryMagnitude;
+    if (y === null) return;
+    event.preventDefault();
+    requestScroll(window.scrollX, y, true);
+  });
 
   // --- Find in document --------------------------------------------------------------------------------------
   // Matches are found in the document's text (across inline elements, case-insensitively), painted with the CSS
@@ -340,7 +414,7 @@
     if (step === "first" || query !== find.query || stale) {
       const ranges = matchesOf(query);
       // The first match at or below the top of the view, else the first of the document.
-      const below = ranges.findIndex(range => range.getBoundingClientRect().bottom > 0);
+      const below = ranges.findIndex(range => range.getBoundingClientRect().bottom + window.scrollY > hostOffset);
       find = { query, ranges, current: ranges.length === 0 ? -1 : Math.max(below, 0) };
     } else if (find.ranges.length > 0) {
       const count = find.ranges.length;
@@ -348,11 +422,11 @@
     }
     paintFind();
     if (find.current >= 0) {
-      // Scrolled by hand: scrollIntoView would also scroll the application window around this frame.
+      // The host scrolls a match that is not in view to the middle of the view.
       const rectangle = find.ranges[find.current].getBoundingClientRect();
-      if (rectangle.top < 0 || rectangle.bottom > window.innerHeight) {
-        window.scrollTo({ left: window.scrollX,
-          top: window.scrollY + rectangle.top + rectangle.height / 2 - window.innerHeight / 2, behavior: "instant" });
+      const top = rectangle.top + window.scrollY;
+      if (top < hostOffset || top + rectangle.height > hostOffset + hostHeight) {
+        requestScroll(window.scrollX, top + rectangle.height / 2 - hostHeight / 2, false);
       }
     }
     return { count: find.ranges.length, current: find.current + 1 };

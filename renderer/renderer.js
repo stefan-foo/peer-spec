@@ -104,6 +104,31 @@
     throw new Error("Packaged renderer dependencies are unavailable.");
   }
 
+  // The reader's viewport. By default the window scrolls the document. A host that owns scrolling sizes the
+  // frame to the document and supplies peerSpecHost.viewport (see host-bridge.js): the frame then never
+  // scrolls vertically, client rectangles are document coordinates, and the viewport's offset and height are
+  // the host's. Every scroll the renderer makes goes through these functions.
+  const hostViewport = window.peerSpecHost && window.peerSpecHost.viewport ? window.peerSpecHost.viewport : null;
+  function viewportOffset() {
+    return hostViewport ? hostViewport.offset() : { x: window.scrollX, y: window.scrollY };
+  }
+  function viewportHeight() {
+    return hostViewport ? hostViewport.height() : window.innerHeight;
+  }
+  // A client y coordinate, measured from the top of the reader's viewport instead of the frame's.
+  function viewportY(clientY) {
+    return hostViewport ? clientY + window.scrollY - hostViewport.offset().y : clientY;
+  }
+  function scrollViewportTo(x, y) {
+    if (hostViewport) hostViewport.scrollTo(x, y);
+    else window.scrollTo(x, y);
+  }
+  // Brings an element to the top of the reader's viewport.
+  function revealAtTop(element) {
+    if (hostViewport) hostViewport.scrollTo(viewportOffset().x, element.getBoundingClientRect().top + window.scrollY);
+    else element.scrollIntoView({ block: "start", inline: "nearest" });
+  }
+
   DOMPurify.addHook("uponSanitizeAttribute", function (node, data) {
     const tag = node.nodeName.toLowerCase();
     const attribute = data.attrName.toLowerCase();
@@ -433,16 +458,16 @@
 
   function captureRefreshPosition() {
     const blocks = renderedSourceBlocks.map(block => ({
-      key: block.key, top: block.node.getBoundingClientRect().top,
-      bottom: block.node.getBoundingClientRect().bottom
+      key: block.key, top: viewportY(block.node.getBoundingClientRect().top),
+      bottom: viewportY(block.node.getBoundingClientRect().bottom)
     }));
     // Prefer the visible passage, then the next unchanged block, then a preceding block.
     const following = blocks.filter(block => block.bottom > 0);
     const preceding = blocks.filter(block => block.bottom <= 0).reverse();
     const counts = new Map();
     blocks.forEach(block => counts.set(block.key, (counts.get(block.key) || 0) + 1));
-    return { x: window.scrollX, y: window.scrollY,
-      blocks: following.concat(preceding).filter(block => counts.get(block.key) === 1) };
+    const { x, y } = viewportOffset();
+    return { x, y, blocks: following.concat(preceding).filter(block => counts.get(block.key) === 1) };
   }
 
   function restoreRefreshPosition(position) {
@@ -455,10 +480,10 @@
     for (const block of position.blocks) {
       const nodes = matches.get(block.key);
       if (nodes?.length !== 1) continue;
-      window.scrollTo(position.x, window.scrollY + nodes[0].getBoundingClientRect().top - block.top);
+      scrollViewportTo(position.x, viewportOffset().y + viewportY(nodes[0].getBoundingClientRect().top) - block.top);
       return;
     }
-    window.scrollTo(position.x, position.y);
+    scrollViewportTo(position.x, position.y);
   }
 
   window.peerSpecRender = async function (markup, generationID, discussionMarkers, preservePosition = false, savedPosition = null) {
@@ -512,7 +537,7 @@
     installDiscussionCreationControls();
     if (retainedView) restoreReadingState(retainedView);
     else if (retainedPosition) restoreRefreshPosition(retainedPosition);
-    else if (savedPosition) window.scrollTo(savedPosition.x, savedPosition.y);
+    else if (savedPosition) scrollViewportTo(savedPosition.x, savedPosition.y);
     await slots;
     if (generation !== renderGeneration) return { generation, superseded: true };
     if (retainedView && focusedDiscussionMarkerID) window.peerSpecSetFocusedDiscussion(focusedDiscussionMarkerID);
@@ -526,7 +551,7 @@
     const selection = window.getSelection();
     const range = selection?.rangeCount === 1 ? selection.getRangeAt(0) : null;
     return {
-      x: window.scrollX, y: window.scrollY,
+      ...viewportOffset(),
       start: range ? sourceEndpoint(range.startContainer, range.startOffset) : null,
       end: range ? sourceEndpoint(range.endContainer, range.endOffset) : null,
       diagram: documentRoot.querySelector(".diagram-selected")?.getAttribute("data-ps-source")
@@ -558,7 +583,7 @@
     if (state.diagram !== undefined) {
       sourceElementForSpan(Number(state.diagram))?.classList.add("diagram-selected");
     }
-    window.scrollTo(state.x, state.y);
+    scrollViewportTo(state.x, state.y);
     reportReaderGeometry();
   }
 
@@ -1204,7 +1229,7 @@
     if (!focused) return false;
     const source = discussionSourceElement(markerID);
     if (!source) return false;
-    source.scrollIntoView({ block: "start", inline: "nearest" });
+    revealAtTop(source);
     scheduleFocusedDiscussionPlacement();
     return true;
   };
@@ -1282,6 +1307,7 @@
   }
 
   // Keep drag selection moving at viewport edges. No animation frame runs outside an active edge drag.
+  // The pointer's y is kept in reader-viewport coordinates, so it stays at the edge while the content moves.
   let selectionDrag = null;
   let selectionScrollFrame = null;
   function stopSelectionScroll() {
@@ -1290,9 +1316,10 @@
     selectionDrag = null;
   }
   function selectionScrollDirection(y) {
-    const edge = Math.min(48, window.innerHeight / 4);
+    const height = viewportHeight();
+    const edge = Math.min(48, height / 4);
     if (y < edge) return -Math.min(1, (edge - y) / edge);
-    if (y > window.innerHeight - edge) return Math.min(1, (y - window.innerHeight + edge) / edge);
+    if (y > height - edge) return Math.min(1, (y - height + edge) / edge);
     return 0;
   }
   function scrollSelection(now) {
@@ -1307,12 +1334,13 @@
     drag.previous = now;
     const speed = 240 + 720 * direction * direction;
     const acceleration = Math.min(1.8, 1 + (now - drag.started) / 1500);
-    const oldY = window.scrollY;
-    window.scrollBy(0, Math.sign(direction) * speed * acceleration * elapsed / 1000);
-    if (window.scrollY === oldY) return;
+    const old = viewportOffset();
+    scrollViewportTo(old.x, old.y + Math.sign(direction) * speed * acceleration * elapsed / 1000);
+    if (viewportOffset().y === old.y) return;
+    const visibleY = Math.max(1, Math.min(viewportHeight() - 2, drag.y));
     const caret = document.caretRangeFromPoint(
       Math.max(1, Math.min(window.innerWidth - 1, drag.x)),
-      Math.max(1, Math.min(window.innerHeight - 2, drag.y)));
+      visibleY - viewportY(0));
     if (caret && sourceEndpoint(caret.startContainer, caret.startOffset)) {
       selection.setBaseAndExtent(selection.anchorNode, selection.anchorOffset, caret.startContainer, caret.startOffset);
     }
@@ -1324,7 +1352,7 @@
     if (event.button !== 0 || documentRoot.querySelector(":scope > .discussion-transcript")
       || !target?.closest("[data-ps-source]")
       || target.closest("button, a, .mermaid-container, .peer-spec-inline-slot")) return;
-    selectionDrag = { pointerID: event.pointerId, x: event.clientX, y: event.clientY,
+    selectionDrag = { pointerID: event.pointerId, x: event.clientX, y: viewportY(event.clientY),
       started: performance.now(), previous: performance.now(), generation: sourceGeneration };
     // Capture only an actual pressed pointer; synthetic fixtures don't have an active capture target.
     if (event.isTrusted) documentRoot.setPointerCapture(event.pointerId);
@@ -1334,8 +1362,8 @@
     if (!(event.buttons & 1)) { stopSelectionScroll(); return; }
     const oldDirection = Math.sign(selectionScrollDirection(selectionDrag.y));
     selectionDrag.x = event.clientX;
-    selectionDrag.y = event.clientY;
-    const direction = Math.sign(selectionScrollDirection(event.clientY));
+    selectionDrag.y = viewportY(event.clientY);
+    const direction = Math.sign(selectionScrollDirection(selectionDrag.y));
     if (oldDirection !== direction) selectionDrag.started = performance.now();
     if (direction && selectionScrollFrame === null) {
       selectionDrag.previous = performance.now();
@@ -1365,7 +1393,10 @@
   });
 
   // Shrink trailing space only as the reader scrolls out of it, so dismiss/delete never clamps scrollY.
+  // A host that owns scrolling reserves this space after the frame itself: padding measured in the frame's
+  // own viewport units would grow a frame that is sized to its document.
   function updateDiscussionScrollSpace() {
+    if (hostViewport) return;
     if (focusedDiscussionMarkerID && reservesDiscussionScrollSpace) {
       if (!documentRoot.style.paddingBottom) {
         restingDiscussionPadding = parseFloat(getComputedStyle(documentRoot).paddingBottom);
@@ -1560,7 +1591,7 @@
     if (!target) {
       return false;
     }
-    target.scrollIntoView({ block: "start", inline: "nearest" });
+    revealAtTop(target);
     return true;
   };
 

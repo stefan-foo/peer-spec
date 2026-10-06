@@ -17,6 +17,11 @@
        which no other engine knows, so without these the text falls back to the engine's serif default. */
     :root { font: 13px/1.55 var(--host-font-family, system-ui, sans-serif); }
     code, pre { font-family: var(--host-monospace-family, ui-monospace, Consolas, monospace); }
+    /* The host owns vertical scrolling and sizes this frame to the document (hosts/tauri.js): the frame never
+       scrolls vertically, so wheel scrolling passes to the host, and the document takes its own height, not
+       the frame's, which would otherwise keep the frame from ever getting shorter. */
+    html { overflow-y: hidden; }
+    #document { min-height: 0; }
     /* A find match, and the selected one (the colours of the native discussion find). */
     ::highlight(peer-spec-find) { background-color: #ffd65a; color: #151515; }
     ::highlight(peer-spec-find-current) { background-color: #ff9632; color: #151515; }

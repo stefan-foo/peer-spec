@@ -8,11 +8,19 @@ import {
   type BlockCardHost,
   BlockCardHostContext,
   PlacementFeed,
+  cardFrame,
   parseBlockPlacement,
 } from "./blockPlacement";
 import { ContentFrameChannel, type FrameDiagnostic } from "./contentFrame";
 import { type DiagramReport, DiagramControls, parseDiagramReport } from "./DiagramControls";
 import type { FindResult, FindStep, FindTarget } from "./FindBar";
+import {
+  type DocumentHeightReport,
+  DocumentHeightOrder,
+  parseDocumentHeight,
+  revealScrollTop,
+  trailingSpace,
+} from "./hostScrolling";
 import type { DocumentKey, ReadingPositions } from "./readerState";
 
 /** Diagnostics kept on screen; older ones are dropped. */
@@ -76,8 +84,15 @@ interface ContentSurfaceProps {
   onContentHeight?: (height: number) => void;
 }
 
-/** Further than any view scrolls; the renderer clamps a saved position to the content. */
+/** Further than any view scrolls; the surface clamps a saved position to the content. */
 const endOfContent = 1_000_000;
+
+/** How long scrolling rests before the reading position is kept and the frame told what it shows. */
+const scrollSettleMilliseconds = 100;
+
+function scrollBehavior(smooth: boolean): ScrollBehavior {
+  return smooth && !window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "instant";
+}
 
 /** A rejection handler that shows what failed on the surface, like the calls that await their result. */
 function failureOf(report: (diagnostic: FrameDiagnostic) => void, what: string): (error: unknown) => void {
@@ -108,11 +123,15 @@ function themeFonts(): { fontFamily: string; monospaceFamily: string } {
 
 /**
  * The content surface (SPEC-008 T2.4, T2.9): the shared renderer in an opaque-origin iframe
- * (`sandbox="allow-scripts"`), loaded from the host's renderer protocol. The frame owns scrolling.
- * This component sends it the theme (appearance and fonts), the magnification and the document to
- * render, restores the document's reading position, finds text in it, scrolls to a heading and
- * opens a link to another document, which the core validated. It shows what the host rejected or
- * the frame blocked. Rendering starts no other work.
+ * (`sandbox="allow-scripts"`), loaded from the host's renderer protocol. The surface, not the frame,
+ * owns vertical scrolling (`hostScrolling.ts`): the frame is as tall as its document and scrolls in
+ * the surface's scroll container together with the inline discussion card and the diagram controls,
+ * so they stay locked to the text without any message while scrolling. The frame reports its
+ * document's height and asks the surface to scroll; the surface tells it what is visible.
+ * This component sends the frame the theme (appearance and fonts), the magnification and the document
+ * to render, keeps and restores the document's reading position, finds text in it, scrolls to a
+ * heading and opens a link to another document, which the core validated. It shows what the host
+ * rejected or the frame blocked. Rendering starts no other work.
  */
 export function ContentSurface({
   title,
@@ -129,8 +148,11 @@ export function ContentSurface({
   onContentHeight,
 }: ContentSurfaceProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const trailingRef = useRef<HTMLDivElement>(null);
   const channelRef = useRef<ContentFrameChannel | null>(null);
   const [ready, setReady] = useState(false);
+  const readyRef = useRef(false);
   const [diagnostics, setDiagnostics] = useState<FrameDiagnostic[]>([]);
   const [rendered, setRendered] = useState<DocumentKey | null>(null);
   const [diagramReport, setDiagramReport] = useState<DiagramReport | null>(null);
@@ -142,15 +164,106 @@ export function ContentSurface({
   });
   // The focused discussion's block, as the frame reports it, for the card hanging under it.
   const [placement] = useState(() => new PlacementFeed());
-  // The document each renderer generation showed, to attribute its scroll reports.
-  const generationDocuments = useRef(new Map<string, DocumentKey>());
+  const [heightOrder] = useState(() => new DocumentHeightOrder());
 
   const renderedRef = useRef<DocumentKey | null>(null);
+  // Renders sent and not settled: the scroll offset then belongs to no document yet.
+  const pendingRenders = useRef(0);
   // The markers the shown render holds, so an unchanged set is not sent again.
   const appliedMarkers = useRef("{}");
   const report = useCallback((diagnostic: FrameDiagnostic) => {
     setDiagnostics((shown) => [...shown, diagnostic].slice(-shownDiagnostics));
   }, []);
+
+  // The room after the document while a card hangs in it (`trailingSpace`).
+  const trailing = useRef(0);
+  const updateTrailingSpace = useCallback(() => {
+    const scroller = scrollerRef.current;
+    const frame = frameRef.current;
+    const spacer = trailingRef.current;
+    if (scroller === null || frame === null || spacer === null) return;
+    const shown = latest.current.discussions;
+    const reserving = shown?.card != null && shown.focused !== null;
+    const next = trailingSpace(
+      trailing.current,
+      reserving,
+      scroller.scrollTop,
+      scroller.clientHeight,
+      frame.offsetHeight,
+    );
+    if (next === trailing.current) return;
+    trailing.current = next;
+    spacer.style.height = `${String(next)}px`;
+  }, []);
+
+  // Tells the frame which part of its document is visible, when that changed.
+  const sentViewport = useRef("");
+  const syncViewport = useCallback(() => {
+    const channel = channelRef.current;
+    const scroller = scrollerRef.current;
+    if (!readyRef.current || channel === null || scroller === null) return;
+    const viewport = { y: scroller.scrollTop, height: scroller.clientHeight };
+    const key = `${String(viewport.y)}/${String(viewport.height)}`;
+    if (key === sentViewport.current) return;
+    sentViewport.current = key;
+    channel
+      .call("setReaderViewport", viewport)
+      .catch(failureOf(report, "The visible part could not be sent"));
+  }, [report]);
+
+  // A height report of the frame: the frame takes the document's height first, so that a scroll
+  // the frame asks for (a restored reading position, a heading, a find match) is not cut short.
+  const applyDocumentHeight = useCallback(
+    (reported: DocumentHeightReport) => {
+      const frame = frameRef.current;
+      const scroller = scrollerRef.current;
+      if (frame === null || scroller === null) return;
+      const { height, scrollTo } = heightOrder.take(reported);
+      if (height !== null) {
+        frame.style.height = `${String(height)}px`;
+        updateTrailingSpace();
+      }
+      if (scrollTo !== null) scroller.scrollTo({ top: scrollTo, behavior: scrollBehavior(reported.smooth) });
+    },
+    [heightOrder, updateTrailingSpace],
+  );
+
+  // Scrolling moves nothing by script. It keeps the reading position of the shown document (none
+  // while a render is pending: the offset then belongs to no document yet), shrinks the room after
+  // the document as the reader leaves it and, once it rests, tells the frame what it shows.
+  const scrollTimer = useRef<number | null>(null);
+  const scrolled = () => {
+    const scroller = scrollerRef.current;
+    const shown = renderedRef.current;
+    if (scroller !== null && shown !== null && pendingRenders.current === 0) {
+      latest.current.positions.set(shown, "read", { x: 0, y: scroller.scrollTop });
+    }
+    if (trailing.current > 0) updateTrailingSpace();
+    scrollTimer.current ??= window.setTimeout(() => {
+      scrollTimer.current = null;
+      syncViewport();
+    }, scrollSettleMilliseconds);
+  };
+  useEffect(
+    () => () => {
+      if (scrollTimer.current !== null) window.clearTimeout(scrollTimer.current);
+    },
+    [],
+  );
+
+  // A resized surface shows another part of the document and needs other room after it.
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (scroller === null) return;
+    const observer = new ResizeObserver(() => {
+      updateTrailingSpace();
+      syncViewport();
+    });
+    observer.observe(scroller);
+    return () => {
+      observer.disconnect();
+    };
+  }, [updateTrailingSpace, syncViewport]);
 
   useEffect(() => {
     const channel = new ContentFrameChannel(
@@ -201,15 +314,9 @@ export function ContentSurface({
             if (typeof height === "number") latest.current.onContentHeight?.(height);
           } else if (name === "diagramViewports") {
             setDiagramReport(parseDiagramReport(payload));
-          } else if (name === "scrollPosition") {
-            const generation = payloadField(payload, "generation");
-            const x = payloadField(payload, "x");
-            const y = payloadField(payload, "y");
-            const shown =
-              typeof generation === "string" ? generationDocuments.current.get(generation) : undefined;
-            if (shown !== undefined && typeof x === "number" && typeof y === "number") {
-              latest.current.positions.set(shown, "read", { x, y });
-            }
+          } else if (name === "documentHeight") {
+            const reported = parseDocumentHeight(payload);
+            if (reported !== null) applyDocumentHeight(reported);
           }
         },
         diagnostic: report,
@@ -225,7 +332,14 @@ export function ContentSurface({
       channel.dispose();
       channelRef.current = null;
     };
-  }, [report, placement]);
+  }, [report, placement, applyDocumentHeight]);
+
+  // The frame starts with the visible part of the surface, and learns again whenever it reloads.
+  useEffect(() => {
+    readyRef.current = ready;
+    sentViewport.current = "";
+    if (ready) syncViewport();
+  }, [ready, syncViewport]);
 
   // The theme: appearance and fonts. Sent before the first render and again when the theme changes.
   useEffect(() => {
@@ -250,14 +364,15 @@ export function ContentSurface({
       return;
     }
     const generation = channel.beginGeneration();
-    generationDocuments.current.set(generation, content.document);
     // The same document again (its markup changed): keep the place in it. Another document: the
-    // position it was left at, if any.
+    // position it was left at, if any. The renderer asks the surface to scroll there.
     const shown = renderedRef.current;
     const sameDocument =
       shown?.specificationId === content.document.specificationId && shown.path === content.document.path;
     const render = async () => {
       await channel.call("setOverviewScrolling", { enabled: false, endSpans: {} });
+      // The place in the same document is found from what is visible now.
+      syncViewport();
       await channel.call("render", {
         markup: content.markup,
         generationID: generation,
@@ -275,12 +390,17 @@ export function ContentSurface({
         setRendered(content.document);
       }
     };
-    render().catch((error: unknown) => {
-      if (channel.generation === generation) {
-        report({ kind: "failed", message: `The document could not be rendered: ${String(error)}` });
-      }
-    });
-  }, [ready, content, positions, startAt, report]);
+    pendingRenders.current += 1;
+    render()
+      .catch((error: unknown) => {
+        if (channel.generation === generation) {
+          report({ kind: "failed", message: `The document could not be rendered: ${String(error)}` });
+        }
+      })
+      .finally(() => {
+        pendingRenders.current -= 1;
+      });
+  }, [ready, content, positions, startAt, report, syncViewport]);
 
   // A link's heading, once the linked document is on screen.
   useEffect(() => {
@@ -335,6 +455,11 @@ export function ContentSurface({
     if (focused !== null && placement.latest?.markerIds.includes(focused) === true) return;
     placement.clear();
   }, [focused, placement]);
+  // A card under the last block needs room below it, and that block room to reach the top.
+  const reservesCardSpace = discussions?.card != null && focused !== null;
+  useEffect(() => {
+    updateTrailingSpace();
+  }, [reservesCardSpace, updateTrailingSpace]);
 
   // A request to bring a discussion's block into view, once its document is shown with the marker.
   const discussionReveal = discussions?.reveal ?? null;
@@ -391,6 +516,8 @@ export function ContentSurface({
     if (!ready || channel === null) return;
     const target: FindTarget = {
       find: async (query: string, step: FindStep) => {
+        // The first match is the first at or below the top of what is visible now.
+        syncViewport();
         const result = await channel.call("findInDocument", { query, step });
         if (!isFindResult(result)) throw new Error("The document view returned no find result.");
         return result;
@@ -403,30 +530,27 @@ export function ContentSurface({
     return () => {
       onFindTarget(null);
     };
-  }, [ready, onFindTarget, report]);
+  }, [ready, onFindTarget, report, syncViewport]);
 
   // What the card under the focused block may ask of the frame.
   const cardHost = useMemo<BlockCardHost>(
     () => ({
       placement,
       reveal: (height) => {
-        const channel = channelRef.current;
+        const scroller = scrollerRef.current;
         const shown = placement.latest;
-        if (channel === null || focused === null || shown === null || shown.viewport.height <= 0) return;
-        channel
-          .call("revealDiscussionCard", {
-            markerID: focused,
-            generationID: channel.generation,
-            height,
-            // The card's pixels are the frame's, so the renderer's scale is 1.
-            viewportHeight: shown.viewport.height,
-          })
-          .catch(failureOf(report, "The discussion card could not be brought into view"));
+        if (scroller === null || shown === null) return;
+        const card = cardFrame(shown, null);
+        if (!card.placed) return;
+        // The card lies in the scroll content (and extends it), so the surface scrolls it into view.
+        const top = revealScrollTop(card.top, card.top + height, scroller.scrollTop, scroller.clientHeight);
+        if (top !== null) scroller.scrollTo({ top, behavior: "instant" });
       },
       focusMarker: () => {
         const channel = channelRef.current;
         if (channel === null || focused === null) return;
-        frameRef.current?.focus();
+        // The frame is as tall as its document: focusing it must not scroll the surface.
+        frameRef.current?.focus({ preventScroll: true });
         channel
           .call("focusDiscussionMarker", { markerID: focused, generationID: channel.generation })
           .catch(failureOf(report, "The discussion marker could not be focused"));
@@ -484,25 +608,30 @@ export function ContentSurface({
           ))}
         </div>
       )}
-      <div className="content-surface-frame-area">
-        <iframe
-          ref={frameRef}
-          className="content-surface-frame"
-          style={{ colorScheme: theme }}
-          title={title}
-          src={rendererDocumentUrl()}
-          sandbox="allow-scripts"
-          referrerPolicy="no-referrer"
-          tabIndex={hidden ? -1 : 0}
-        />
-        {diagramReport !== null && (
-          <DiagramControls report={diagramReport} onZoom={zoomDiagram} onReset={resetDiagram} />
-        )}
-        {discussions?.card != null && focused !== null && (
-          <div className="discussion-card-layer">
-            <BlockCardHostContext.Provider value={cardHost}>{discussions.card}</BlockCardHostContext.Provider>
-          </div>
-        )}
+      <div ref={scrollerRef} className="content-surface-scroller" onScroll={scrolled}>
+        <div className="content-surface-canvas">
+          <iframe
+            ref={frameRef}
+            className="content-surface-frame"
+            style={{ colorScheme: theme }}
+            title={title}
+            src={rendererDocumentUrl()}
+            sandbox="allow-scripts"
+            referrerPolicy="no-referrer"
+            tabIndex={hidden ? -1 : 0}
+          />
+          <div ref={trailingRef} className="content-surface-trailing-space" />
+          {diagramReport !== null && (
+            <DiagramControls report={diagramReport} onZoom={zoomDiagram} onReset={resetDiagram} />
+          )}
+          {discussions?.card != null && focused !== null && (
+            <div className="discussion-card-layer">
+              <BlockCardHostContext.Provider value={cardHost}>
+                {discussions.card}
+              </BlockCardHostContext.Provider>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
