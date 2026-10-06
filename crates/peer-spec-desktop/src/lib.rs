@@ -195,6 +195,7 @@ pub fn run() {
             commands::editing_activity::resume_editing_queue,
             commands::editing_activity::reorder_editing_queue,
             commands::editing_activity::cancel_queued_edit,
+            commands::editing_activity::retry_editing_job,
             commands::editing_activity::run_queued_edit_now,
             commands::editing_activity::next_worker_context,
             commands::editing_activity::revise_queued_edit,

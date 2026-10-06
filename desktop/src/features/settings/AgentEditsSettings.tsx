@@ -10,32 +10,12 @@ import {
   updateEditingOptions,
 } from "../../ipc/editing";
 import { describeFailure, hasHost } from "../../ipc/host";
-import { useAgentModels } from "../composer/AgentModels";
 import { SpecificationAgentMode } from "../editing/SpecificationAgentMode";
 import type { SelectedEntry } from "../projects/ProjectSidebar";
-import {
-  conflictChoices,
-  conflictInfo,
-  contextInfo,
-  idleChoices,
-  idleMinutes,
-  idleValue,
-  sameAsDiscussions,
-  selectionForModel,
-  type WorkerSelection,
-  withWorker,
-  workerModelChoices,
-  workerModelInfo,
-  workerReasoningChoices,
-  workerSelectionOf,
-} from "./agentEdits";
-import { agentModelKey, modelKey } from "./agentChoice";
-import { type RowStatus, useSavedChoice } from "./savedChoice";
+import { conflictChoices, conflictInfo } from "./agentEdits";
+import { useSavedChoice } from "./savedChoice";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsRow } from "./SettingsRow";
-
-/** The status of a row whose value was not the last one changed. */
-const quietStatus: RowStatus = { kind: "idle" };
 
 const approvalInfo = {
   title: "About automatic agent edits",
@@ -48,18 +28,15 @@ const approvalInfo = {
  * Every control is a choice that saves when it changes. The approval default is its own file; every
  * other control is one field of the core's `EditingOptions`, which the core replaces as a whole, so
  * each change reads the saved options, changes its field and saves the result (re-read at each
- * change, and when the page opens). The Single worker defaults are always shown: they apply to any
- * specification that runs in Single worker mode, whether or not one is open. The specification
- * shown in the window has its own agent mode on top, the control the Activity popover shares.
+ * change, and when the page opens). The Single worker defaults are not offered in the desktop app
+ * (decision 4, DESIGN.md 60); the core keeps them. The specification shown in the window has its
+ * own agent mode on top, the control the Activity popover shares.
  */
 export function AgentEditsSettings({ selected }: { selected: SelectedEntry | null }): ReactElement {
-  const models = useAgentModels();
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
   const [retries, setRetries] = useState(0);
   // Another window saved the approval default or the editing options.
   const settingsRevision = useSettingsRevision("AgentEdits");
-  // The model and its reasoning are one saved choice; its status shows under the row last changed.
-  const [changedRow, setChangedRow] = useState<"model" | "reasoning">("model");
 
   const approval = useSavedChoice<boolean>(async (automaticallyApply) => {
     await saveAgentEditPreferences({ automatically_apply: automaticallyApply });
@@ -67,21 +44,8 @@ export function AgentEditsSettings({ selected }: { selected: SelectedEntry | nul
   const conflict = useSavedChoice<ConflictPolicy>(async (policy) => {
     await updateEditingOptions((saved) => ({ ...saved, conflict_policy: policy }));
   });
-  const freshContext = useSavedChoice<boolean>(async (fresh) => {
-    await updateEditingOptions((saved) => ({ ...saved, fresh_context: fresh }));
-  });
-  // The pop-up value of the inactivity choice ("0" is disabled).
-  const idle = useSavedChoice<string>(async (value) => {
-    await updateEditingOptions((saved) => ({ ...saved, idle_context_minutes: idleMinutes(value) }));
-  });
-  const worker = useSavedChoice<WorkerSelection>(async (selection) => {
-    await updateEditingOptions((saved) => withWorker(saved, selection));
-  });
   const loadApproval = approval.load;
   const loadConflict = conflict.load;
-  const loadFreshContext = freshContext.load;
-  const loadIdle = idle.load;
-  const loadWorker = worker.load;
 
   useEffect(() => {
     if (!hasHost()) return;
@@ -92,9 +56,6 @@ export function AgentEditsSettings({ selected }: { selected: SelectedEntry | nul
         setLoadFailure(null);
         loadApproval(preferences.automatically_apply);
         loadConflict(options.conflict_policy);
-        loadFreshContext(options.fresh_context);
-        loadIdle(idleValue(options.idle_context_minutes));
-        loadWorker(workerSelectionOf(options));
       })
       .catch((error: unknown) => {
         if (current) setLoadFailure(describeFailure(error));
@@ -102,26 +63,7 @@ export function AgentEditsSettings({ selected }: { selected: SelectedEntry | nul
     return () => {
       current = false;
     };
-  }, [settingsRevision, retries, loadApproval, loadConflict, loadFreshContext, loadIdle, loadWorker]);
-
-  const available = models.setup?.models ?? null;
-  const savedModel = worker.value?.model ?? null;
-  const savedReasoning = worker.value?.reasoning ?? null;
-  const selectedModel =
-    savedModel === null
-      ? null
-      : (available?.find((model) => agentModelKey(model) === modelKey(savedModel)) ?? null);
-
-  const chooseWorkerModel = (key: string): void => {
-    if (savedModel !== null && key === modelKey(savedModel)) return;
-    setChangedRow("model");
-    if (key === sameAsDiscussions) {
-      worker.choose(selectionForModel(null));
-      return;
-    }
-    const chosen = available?.find((model) => agentModelKey(model) === key);
-    if (chosen !== undefined) worker.choose(selectionForModel(chosen));
-  };
+  }, [settingsRevision, retries, loadApproval, loadConflict]);
 
   return (
     <SettingsPage title="Agent edits">
@@ -173,89 +115,6 @@ export function AgentEditsSettings({ selected }: { selected: SelectedEntry | nul
             onChange={conflict.choose}
           />
         </SettingsRow>
-      )}
-      <hr className="settings-rule" />
-
-      <div className="settings-heading">
-        <h3>Single worker defaults</h3>
-      </div>
-      <p className="settings-caption">Used when a specification runs in Single worker mode.</p>
-      {freshContext.value !== null && (
-        <SettingsRow
-          label="Worker context"
-          info={contextInfo}
-          status={freshContext.status}
-          onRetry={freshContext.retry}
-        >
-          <PopUpButton<"reuse" | "fresh">
-            label="Worker context"
-            options={[
-              { value: "reuse", label: "Automatic reuse" },
-              { value: "fresh", label: "Fresh for each job" },
-            ]}
-            value={freshContext.value ? "fresh" : "reuse"}
-            disabled={freshContext.busy}
-            onChange={(value) => {
-              freshContext.choose(value === "fresh");
-            }}
-          />
-        </SettingsRow>
-      )}
-      {freshContext.value === false && idle.value !== null && (
-        <SettingsRow label="Fresh context after inactivity" status={idle.status} onRetry={idle.retry}>
-          <PopUpButton<string>
-            label="Fresh context after inactivity"
-            options={idleChoices(idleMinutes(idle.value))}
-            value={idle.value}
-            disabled={idle.busy}
-            onChange={idle.choose}
-          />
-        </SettingsRow>
-      )}
-      {worker.value !== null && (
-        <>
-          <SettingsRow
-            label="Worker model"
-            info={workerModelInfo}
-            status={changedRow === "model" ? worker.status : quietStatus}
-            onRetry={worker.retry}
-          >
-            <PopUpButton<string>
-              label="Worker model"
-              options={workerModelChoices(savedModel, available)}
-              value={savedModel === null ? sameAsDiscussions : modelKey(savedModel)}
-              disabled={worker.busy}
-              onChange={chooseWorkerModel}
-            />
-          </SettingsRow>
-          {models.setup === null && (
-            <div className="settings-actions">
-              <Button size="small" disabled={models.discovering} onClick={models.discover}>
-                {models.discovering ? "Loading models…" : "Load models"}
-              </Button>
-              <span className="settings-caption">Models load from Codex when you ask.</span>
-            </div>
-          )}
-          {models.failure !== null && <InlineNotice>{models.failure}</InlineNotice>}
-          {savedModel !== null && savedReasoning !== null && (
-            <SettingsRow
-              label="Worker reasoning"
-              status={changedRow === "reasoning" ? worker.status : quietStatus}
-              onRetry={worker.retry}
-            >
-              <PopUpButton<string>
-                label="Worker reasoning"
-                options={workerReasoningChoices(selectedModel?.reasoning_efforts ?? null, savedReasoning)}
-                value={savedReasoning}
-                disabled={worker.busy}
-                onChange={(effort) => {
-                  setChangedRow("reasoning");
-                  worker.choose({ model: savedModel, reasoning: effort });
-                }}
-              />
-            </SettingsRow>
-          )}
-        </>
       )}
     </SettingsPage>
   );

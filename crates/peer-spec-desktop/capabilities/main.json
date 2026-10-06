@@ -117,6 +117,7 @@
     "allow-resume-editing-queue",
     "allow-reorder-editing-queue",
     "allow-cancel-queued-edit",
+    "allow-retry-editing-job",
     "allow-run-queued-edit-now",
     "allow-next-worker-context",
     "allow-revise-queued-edit",

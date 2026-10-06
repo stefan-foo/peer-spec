@@ -1324,6 +1324,22 @@
 - [ ] Verified on macOS
 - Depends on: T4.1–T4.3.
 
+### T4.5 Queue simplification
+
+- [ ] Implemented
+- Status 2026-10-06 (agent session on Windows; nothing verified on screen):
+  - **Core (`agent/scheduling/`):** Remove (`cancel_queued_edit`) marks the request Skipped ("Removed before it started"); a stopped (Cancelled) request no longer holds or pauses the queue and offers Retry; a failure, rejection, question or recovery pauses with a typed `QueuePauseReason` (derived from the stored pause text; no schema change); a head whose prerequisite ended without a result fails ("The request it requires ended without a saved result.") instead of holding the queue; an unavailable specification, closed project or source reservation makes the head wait; a deleted discussion's waiting request is withdrawn; a start failure other than capacity fails the request and pauses for Retry. New `retry_editing_job` (shared `resubmit` with `revise_queued_edit`). Resume clears the session's `QueueActivation` blocker (`RecoveryRegistry::activation_resolved`) and the kept dispatch diagnostic. Restart and shutdown pause only a running queue, so an earlier reason stays. `UNSETTLED_STATES` replaces the restart, shutdown and admission-limit lists (mode settlement keeps its evidence-based check, commented). New fields: `EditingActivity.pause_reason`, `needs_attention`; `EditingJob.can_revise`, `can_retry`, `prerequisite_choices`.
+  - **Contracts:** no schema change. FFI: `QueuePauseReason`, the five fields and `retry_editing_job` forwarded (`crates/peer-spec-ffi/src/scheduling.rs`); Swift follow-through in `mac-session.md` §10. Host: `retry_editing_job` (`commands/editing_activity.rs`, `names.rs`, `capabilities/main.json`, `lib.rs`).
+  - **Interface:** composer receipts show the discussion's waiting requests as pending items with Edit (back to the draft, before any typed text) and Remove, the paused indicator (reason, Show request, Retry, Resume) in every affected discussion and in Activity, and a status line with Retry; the toolbar dot stays while the queue is paused; the mode pop-up offers "At the same time" and "One at a time" and shows Single worker read-only; reorder, Run now, the prerequisite picker, the worker context menu and the Single worker settings (Activity settings and Settings → Agent edits) are gone from the desktop app. `desktop/DESIGN.md` 60.
+  - **Checks run (Windows):** `cargo fmt --all --check`; `cargo test -p peer-spec-core --lib -- agent::scheduling recovery agent::turn_tests::shutdown agent::composer` (new tests: stopped request lets the next start, failure pauses with its reason and Retry resumes, removed prerequisite fails its dependent for Retry, temporary refusal waits, Resume clears the restart notice, pause-text round trip, state lists match their predicates); `cargo test -p peer-spec-core --test project_trust`; `cargo check -p peer-spec-ffi` (host and `aarch64-apple-darwin`); in `desktop/` `npm run typecheck`, `lint`, `test`, `build`. **Not run:** `cargo test -p peer-spec-desktop` and the bindings regeneration — the desktop crate's CEF build step could not copy `libcef.dll` into the shared target directory while a Peer Spec desktop app was running from it. `desktop/src/generated/bindings.ts` was therefore updated by hand to the new types; run `PEER_SPEC_UPDATE_DESKTOP_BINDINGS=1 cargo test -p peer-spec-desktop bindings` and then `cargo test -p peer-spec-desktop` with the app closed.
+  - **Not done:** any check on screen; Linux and macOS; Swift adoption (`mac-session.md` §10).
+- [ ] Verified on Windows
+- [ ] Verified on Linux
+- [ ] Verified on macOS
+- Objective: carry out the user's queue decisions (D41): Remove and Stop never wedge the queue, a failure or rejection pauses with a typed reason and Retry, temporary refusals wait, Resume clears the restart notice, every eligibility rule stays in the core, and the desktop app shows queued requests as Claude-Code-style pending items with two plain modes.
+- Traceability: D41; REQ-046.5, REQ-047.1; SCN-250. Supersedes the SPEC-002 behaviours listed in D41.
+- Depends on: T3.4.
+
 ## Increment 5 — Team pilot
 
 ### T5.1 Licences, notices and SBOM

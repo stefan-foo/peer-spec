@@ -3,109 +3,104 @@ import { describe, expect, it } from "vitest";
 import { activity, job } from "./editingFixtures";
 import {
   blockerDescription,
-  movedBefore,
-  movedBy,
-  prerequisiteChoices,
-  queueOrder,
+  modeChoices,
+  pauseAffects,
+  pauseSummary,
+  pendingJobsOf,
   receiptJobOf,
-  skipLabel,
   waitingJobOf,
-  workerContextChoices,
 } from "./editingModel";
 
-const waiting = (id: string, position: number, order: number) =>
-  job(id, { queue_position: position, submission_order: order });
-
-describe("queue order", () => {
-  const jobs = [
-    waiting("c", 3, 1),
-    waiting("a", 1, 3),
-    job("done", { state: "Applied" }),
-    waiting("b", 2, 2),
-  ];
-
-  it("lists the waiting requests by the position the core gave them", () => {
-    expect(queueOrder(jobs)).toEqual(["a", "b", "c"]);
-  });
-
-  it("swaps a request with its neighbour and refuses to move past an end", () => {
-    const order = queueOrder(jobs);
-    expect(movedBy(order, "b", -1)).toEqual(["b", "a", "c"]);
-    expect(movedBy(order, "b", 1)).toEqual(["a", "c", "b"]);
-    expect(movedBy(order, "a", -1)).toBeNull();
-    expect(movedBy(order, "c", 1)).toBeNull();
-    expect(movedBy(order, "missing", 1)).toBeNull();
-  });
-
-  it("drops a request before another and ignores a drop that changes nothing", () => {
-    const order = ["a", "b", "c"];
-    expect(movedBefore(order, "c", "a")).toEqual(["c", "a", "b"]);
-    expect(movedBefore(order, "a", "c")).toEqual(["b", "a", "c"]);
-    expect(movedBefore(order, "b", "c")).toBeNull();
-    expect(movedBefore(order, "a", "a")).toBeNull();
+describe("agent modes", () => {
+  it("offers only the two modes the desktop app supports, in sentence case", () => {
+    expect(modeChoices.map((choice) => [choice.value, choice.label])).toEqual([
+      ["ParallelSessions", "At the same time"],
+      ["SequentialSessions", "One at a time"],
+    ]);
   });
 });
 
 describe("a discussion's requests", () => {
   const snapshot = activity([
     job("old", { conversation_id: "chat", submission_order: 1, state: "Applied" }),
-    job("skipped", { conversation_id: "chat", submission_order: 3, state: "Skipped" }),
-    job("newest", { conversation_id: "chat", submission_order: 2, queue_position: 1 }),
-    job("other", { conversation_id: "elsewhere", submission_order: 4 }),
+    job("skipped", { conversation_id: "chat", submission_order: 4, state: "Skipped" }),
+    job("second", { conversation_id: "chat", submission_order: 3, queue_position: 3 }),
+    job("first", { conversation_id: "chat", submission_order: 2, queue_position: 1 }),
+    job("other", { conversation_id: "elsewhere", submission_order: 5, queue_position: 2 }),
   ]);
 
-  it("shows the newest request that was not skipped in the receipt", () => {
-    expect(receiptJobOf(snapshot, "chat")?.job_id).toBe("newest");
-    expect(receiptJobOf(snapshot, "nobody")).toBeNull();
+  it("lists the discussion's waiting requests as pending items in queue order", () => {
+    expect(pendingJobsOf(snapshot, "chat").map((pending) => pending.job_id)).toEqual(["first", "second"]);
+    expect(pendingJobsOf(snapshot, null)).toEqual([]);
+    expect(waitingJobOf(snapshot, "chat")?.job_id).toBe("first");
+  });
+
+  it("gives a status line only to the newest request that no longer waits", () => {
+    expect(receiptJobOf(snapshot, "chat")).toBeNull();
+    const ran = activity([
+      job("done", { conversation_id: "chat", submission_order: 1, state: "Applied" }),
+      job("failed", { conversation_id: "chat", submission_order: 2, state: "Failed" }),
+    ]);
+    expect(receiptJobOf(ran, "chat")?.job_id).toBe("failed");
+    expect(receiptJobOf(ran, "nobody")).toBeNull();
     expect(receiptJobOf(null, "chat")).toBeNull();
-  });
-
-  it("finds the request that holds a place in the queue", () => {
-    expect(waitingJobOf(snapshot, "chat")?.job_id).toBe("newest");
-    expect(waitingJobOf(snapshot, "elsewhere")).toBeNull();
-  });
-
-  it("offers the earlier requests that were not skipped as prerequisites", () => {
-    const dependent = job("d");
-    const jobs = [job("a"), job("b", { state: "Skipped" }), job("c"), dependent];
-    expect(prerequisiteChoices(jobs, dependent).map((choice) => choice.job_id)).toEqual(["a", "c"]);
   });
 });
 
-describe("blocked queue", () => {
-  const failed = job("failed", { state: "Failed" });
+describe("paused queue", () => {
+  const failed = job("failed", { conversation_id: "chat", state: "Failed", can_retry: true });
+  const waiting = job("next", { conversation_id: "later", queue_position: 1 });
+  const pausedByFailure = activity([failed, waiting], {
+    paused: true,
+    pause_reason: "RequestFailed",
+    needs_attention: true,
+    blocker: { job_ids: ["failed"], kind: "NeedsAttention" },
+  });
+
+  it("says why a failure paused the queue and offers Retry and a skipping Resume", () => {
+    const summary = pauseSummary(pausedByFailure);
+    expect(summary).toMatchObject({
+      title: "Queue paused: a request failed",
+      detail: "Retry the request, or resume with the next one.",
+      showJobId: "failed",
+      resumeSkips: true,
+    });
+    expect(summary?.retryJob?.job_id).toBe("failed");
+  });
+
+  it("words the restart pause from the core's typed reason, without Retry", () => {
+    const summary = pauseSummary(activity([waiting], { paused: true, pause_reason: "Restart" }));
+    expect(summary).toMatchObject({
+      title: "Queue paused after restart",
+      retryJob: null,
+      resumeSkips: false,
+      showJobId: null,
+    });
+  });
+
+  it("shows nothing while the queue runs or edits run at the same time", () => {
+    expect(pauseSummary(activity([waiting]))).toBeNull();
+    expect(
+      pauseSummary(activity([], { paused: true, pause_reason: "User", effective_mode: "ParallelSessions" })),
+    ).toBeNull();
+  });
+
+  it("repeats the indicator only in the discussions the pause affects", () => {
+    expect(pauseAffects(pausedByFailure, "chat")).toBe(true);
+    expect(pauseAffects(pausedByFailure, "later")).toBe(true);
+    expect(pauseAffects(pausedByFailure, "unrelated")).toBe(false);
+    expect(pauseAffects(activity([failed, waiting]), "later")).toBe(false);
+  });
 
   it("names a single blocking request by its state and several by their count", () => {
     expect(blockerDescription({ job_ids: ["failed"], kind: "NeedsAttention" }, [failed])).toBe(
-      "A failed request blocks the queue",
+      "A request failed",
     );
     expect(blockerDescription({ job_ids: ["a", "b"], kind: "NeedsAttention" }, [failed])).toBe(
-      "2 requests block the queue",
+      "2 requests need attention",
     );
     expect(blockerDescription({ job_ids: ["x"], kind: "RecoveryRequired" }, [])).toBe(
-      "A request needs recovery before the queue can continue",
+      "A request needs recovery",
     );
-  });
-
-  it("words the skip action by how many requests it skips", () => {
-    expect(skipLabel({ job_ids: ["a"], kind: "NeedsAttention" })).toBe("Skip and resume");
-    expect(skipLabel({ job_ids: ["a", "b", "c"], kind: "NeedsAttention" })).toBe("Skip 3 and resume");
-  });
-});
-
-describe("worker context", () => {
-  it("disables Compact, and only Compact, when the provider cannot compact (SCN-252)", () => {
-    const choices = workerContextChoices({ next_context_action: null, compact_context: "Unavailable" });
-    expect(choices.map((choice) => [choice.compact, choice.disabled])).toEqual([
-      [false, false],
-      [true, true],
-    ]);
-  });
-
-  it("keeps Compact available while the core reports a capability or none yet", () => {
-    for (const compact_context of ["Available", null] as const) {
-      const choices = workerContextChoices({ next_context_action: "Compact", compact_context });
-      expect(choices.find((choice) => choice.compact)).toMatchObject({ disabled: false, checked: true });
-    }
   });
 });

@@ -88,7 +88,13 @@ pub enum EditingJobState {
     Skipped,
     NeedsClarification,
 }
+/// The SQL form of [`EditingJobState::unsettled`], for `state IN` conditions; the two lists change
+/// together (`tests::the_unsettled_sql_list_matches_the_predicate`). Restart and shutdown pauses,
+/// the admission limits and every other "unsettled work exists" question use this one list.
+pub(crate) const UNSETTLED_STATES: &str = "('Queued','Running','WaitingForReview','NeedsResubmission','RecoveryRequired','NeedsClarification')";
 impl EditingJobState {
+    /// The job still owes a result: it waits, runs, waits for review, recovery, resubmission or an
+    /// answer. Its SQL form is [`UNSETTLED_STATES`].
     pub fn unsettled(self) -> bool {
         matches!(
             self,
@@ -127,6 +133,15 @@ pub struct EditingJob {
     pub queue_position: Option<u64>,
     /// The job's state needs the person's attention ([`EditingJobState::needs_attention`]).
     pub needs_attention: bool,
+    /// `revise_queued_edit` admits this job: an ordered job of an ordered specification in a
+    /// revisable state ([`EditingJobState::revisable`]).
+    pub can_revise: bool,
+    /// `retry_editing_job` admits this job: an ordered job of the specification's effective mode
+    /// that ended without a result ([`EditingJobState::retryable`]), with no mode change pending.
+    pub can_retry: bool,
+    /// The earlier requests whose saved result a revision of this job may require, in queue
+    /// order; empty unless `can_revise`. `revise_queued_edit` refuses any other prerequisite.
+    pub prerequisite_choices: Vec<String>,
     /// Run now is admissible by the claim rule: a waiting Sequential request without a
     /// prerequisite in a Sequential specification, with no source operation holding it. Capacity
     /// and source fences are checked again when it starts.
@@ -146,7 +161,14 @@ pub struct EditingActivity {
     pub generation: i64,
     pub revision: i64,
     pub paused: bool,
+    /// The stored pause text: the canonical text of `pause_reason`, or the diagnostic of a failed
+    /// dispatch. Kept for interfaces that show it as written.
     pub reason: Option<String>,
+    /// Why the queue is paused; absent while it runs, or for a pause without a recorded reason.
+    pub pause_reason: Option<QueuePauseReason>,
+    /// The toolbar's warning: a request needs attention, or the queue is paused for a reason
+    /// other than the person's own Pause (a failure, a rejection, a restart or recovery).
+    pub needs_attention: bool,
     pub mode_change_pending: bool,
     pub options: EditingOptions,
     pub uses_app_default: bool,
