@@ -196,6 +196,12 @@ pub fn run() {
             commands::editing_activity::next_worker_context,
             commands::editing_activity::revise_queued_edit,
             commands::editing_activity::preview_proposal,
+            commands::review::list_proposals,
+            commands::review::latest_proposal,
+            commands::review::proposal_presentation,
+            commands::review::accept_reviewed_proposal,
+            commands::review::accept_proposal_block,
+            commands::review::reject_proposal,
         ])
         .register_uri_scheme_protocol(content::RENDERER_SCHEME, content::serve_renderer)
         .register_asynchronous_uri_scheme_protocol(content::ASSET_SCHEME, content::serve_asset)

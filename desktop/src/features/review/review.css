@@ -1,0 +1,258 @@
+/* Proposal review (conversations-review.md §11): diff blocks, suggestion cards, full review. */
+
+.proposal-diff {
+  box-sizing: border-box;
+  max-height: 180px;
+  min-height: 56px;
+  overflow: auto;
+  font-family: var(--font-family-mono);
+  font-size: 12px;
+  line-height: 18px;
+  user-select: text;
+  background: var(--color-field);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-small);
+}
+
+.proposal-diff:focus-visible,
+.proposal-source:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -1px;
+}
+
+.proposal-diff-row {
+  display: grid;
+  grid-template-columns: 3.5ch 3.5ch 2ch minmax(max-content, 1fr);
+  white-space: pre;
+}
+
+.proposal-diff-number {
+  padding-inline: var(--space-2);
+  color: var(--color-text-tertiary);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.proposal-diff-marker {
+  text-align: center;
+}
+
+.proposal-diff-ending {
+  color: var(--color-text-secondary);
+}
+
+.proposal-diff-row[data-kind="Removed"] {
+  background: color-mix(in srgb, var(--color-error) 16%, transparent);
+}
+
+.proposal-diff-row[data-kind="Added"] {
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+}
+
+/* Suggestions of a discussion, between its transcript and its composer. */
+.proposal-suggestions {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 45%;
+  padding: var(--space-2) var(--space-4);
+  overflow: auto;
+  border-top: 1px solid var(--color-separator);
+}
+
+.proposal-suggestions[data-presentation="inline"] {
+  max-height: 200px;
+}
+
+.proposal-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--color-notice-fill);
+  border: 1px solid var(--color-separator);
+  border-radius: 7px;
+}
+
+.proposal-card-header {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.proposal-card-toggle {
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  font: inherit;
+  font-size: var(--font-size-caption);
+  color: var(--color-text);
+  text-align: start;
+  cursor: default;
+  background: none;
+  border: none;
+}
+
+.proposal-card-toggle:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-small);
+}
+
+.proposal-secondary {
+  color: var(--color-text-secondary);
+}
+
+.proposal-rationale {
+  margin: 0;
+  font-size: var(--font-size-callout);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.proposal-caption {
+  margin: 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.proposal-file {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.proposal-file-path {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+  font-size: var(--font-size-caption);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.proposal-block-actions,
+.proposal-decisions,
+.proposal-review-footer {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.proposal-decisions-spacer {
+  flex: 1 1 auto;
+}
+
+/* Full review (conversations-review.md §11.4): 880 x 680, never larger than the window. */
+.proposal-review {
+  --modal-width: 880px;
+  box-sizing: border-box;
+  height: min(680px, calc(100vh - 2 * var(--space-6)));
+  padding: 14px;
+}
+
+.proposal-review[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.proposal-review .modal-dialog-title {
+  margin: 0;
+}
+
+.proposal-review-header {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.proposal-review-title {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+}
+
+.proposal-review-id {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-caption);
+  user-select: text;
+}
+
+.proposal-review-rationale {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  user-select: text;
+}
+
+.proposal-review-selectors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.proposal-review-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  overflow: auto;
+}
+
+.proposal-source {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-4);
+  margin: 0;
+  overflow: auto;
+  font-family: var(--font-family-mono);
+  white-space: pre;
+  user-select: text;
+  background: var(--color-field);
+  border: 1px solid var(--color-separator);
+}
+
+.proposal-unavailable {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  border: 1px solid var(--color-separator);
+}
+
+.proposal-unavailable h3 {
+  margin: 0;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+}
+
+@media (forced-colors: active) {
+  .proposal-diff-row[data-kind="Removed"],
+  .proposal-diff-row[data-kind="Added"] {
+    border-inline-start: 3px solid CanvasText;
+  }
+
+  .proposal-card {
+    border: 1px solid CanvasText;
+  }
+}

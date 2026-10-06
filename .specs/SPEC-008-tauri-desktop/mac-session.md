@@ -106,3 +106,10 @@ Never built on macOS. Code exists but is untested:
 
 - **T5.8 Mac session B:** signing and notarization of the macOS Tauri build, installed-app checks, Tauri macOS ledger evidence and the native regression suites.
 - Per-task macOS boxes of T1.21 (schema 12 upgrade: both macOS apps writing schema 12 release together, D18), T1.22–T1.26, T2.x and T5.x. T5.4 (updater) moved to SPEC-013 (D40) and has no macOS box here.
+
+## 7. T4.1 Proposal review (added 2026-10-06)
+
+- **FFI:** unchanged. The core change is feature-gated `specta::Type` derives on the `review::presentation` types (for the desktop bindings); the UniFFI mapping in `crates/peer-spec-ffi/src/proposal_presentation.rs` and `review.rs` needs no edit. Swift needs no change to compile.
+- **Parity notes (desktop vs native):** the desktop shows a discussion's suggestions in one region between transcript and composer (the native rows sit after the message they follow); Full review is a modal panel (native: a separate 880 x 680 window) without the Preview view; the Activity request detail opens Full review as the native one does. Wording and blocker texts are the native ones (`ProposalPresentationText.swift`).
+- **SCN-217 gap affecting Swift later:** when the core gains a read-only volume mode (T1.8) and reports write availability in `ProposalDecisions` (for example a new `DecisionBlocker` with the volume's reason), `ProposalPresentationText.swift` must map the new case (the generated enum gains a variant, so the Swift `switch` stops compiling until it does). Until then both apps only show the core's `unavailable` refusal of an attempted acceptance; the desktop keeps accepting disabled with that reason until Refresh (DESIGN.md 45), the native app shows "Decision not confirmed".
+- **Checks on the Mac:** `./scripts/test-core.sh -p peer-spec-core review` (nothing behavioural changed; confirms the derives compile without the `specta` feature), `build-app.sh`, `test-native-proposals.sh`. For the Tauri app on macOS (section 5): accept a block, accept all and reject in the pane and in Full review, Full review from Activity, and an auto-applied suggestion showing "Applied changes".

@@ -15,6 +15,7 @@ import { ContentSurface } from "../reader/ContentSurface";
 import { FindBar, type FindTarget } from "../reader/FindBar";
 import { type ReaderControls, useReaderControls } from "../reader/ReaderControls";
 import { transcriptKey } from "../reader/readerState";
+import { ProposalSuggestions } from "../review/ProposalSuggestions";
 import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
 import { useDiscussions } from "./DiscussionsContext";
 import { attachmentOf, displayTitle } from "./discussionModel";
@@ -70,8 +71,9 @@ export interface PageThreadChrome {
  * another is shown. Showing a discussion acknowledges the messages read, which the core turns into
  * the list's unread state. The detached window shows the pane's thread over the full window, as the
  * native app's discussion window does, without what needs the main window's reader (Show in
- * document, Reattach, document links). Under the transcript of every presentation is the
- * discussion’s composer (`ThreadComposer`), where a reply is written, saved and sent.
+ * document, Reattach, document links). Under the transcript of every presentation are the
+ * discussion’s suggestions (`ProposalSuggestions`) and its composer (`ThreadComposer`), where a
+ * reply is written, saved and sent.
  */
 export function DiscussionThread({
   conversationId: selectedId,
@@ -546,6 +548,21 @@ export function DiscussionThread({
           onContentHeight={setContentHeight}
         />
       </div>
+      <ProposalSuggestions
+        conversationId={selectedId}
+        presentation={presentation}
+        resolution={
+          conversation === null
+            ? null
+            : {
+                resolved: conversation.resolved,
+                busy: resolving,
+                onToggle: () => {
+                  toggleResolved(conversation);
+                },
+              }
+        }
+      />
       <ThreadComposer conversationId={selectedId} presentation={presentation} onPosted={state.reload} />
       {editing && editable !== undefined && (
         <EditMessageDialog
