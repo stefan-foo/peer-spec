@@ -33,6 +33,14 @@
   background: var(--color-separator);
 }
 
+.ps-list-heading {
+  padding: var(--space-2) var(--space-3-5) var(--space-1);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+  user-select: none;
+}
+
 .ps-list-row:hover:not([data-selected="true"]) {
   background: var(--color-borderless-hover);
 }

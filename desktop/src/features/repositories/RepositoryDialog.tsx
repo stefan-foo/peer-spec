@@ -318,17 +318,22 @@ export function RepositoryDialog({
                   selectedId={shownReference}
                   onSelect={setSelectedReference}
                   emptyContent={query === "" ? "No branches yet" : "No matching branches"}
+                  groupHeading={(branch, index) =>
+                    index === 0 || branch.remote !== branches[index - 1]?.remote
+                      ? branch.remote
+                        ? "Remote branches"
+                        : "Local branches"
+                      : null
+                  }
                   renderItem={(branch) => (
                     <div className="repository-row">
                       <Icon name="branch" size={13} />
                       <span className="repository-row-title" title={branch.name}>
                         {branch.name}
                       </span>
-                      <span className="repository-caption">
+                      <span className="repository-row-status">
                         {branch.worktree_path === null
-                          ? branch.remote
-                            ? "Remote"
-                            : ""
+                          ? ""
                           : branch.worktree_path === snapshot.root
                             ? "Current"
                             : "In worktree"}
@@ -348,12 +353,15 @@ export function RepositoryDialog({
                     <div className="repository-row">
                       <WorktreeIcon linked={!isMainWorktree(snapshot, tree.path)} size={13} />
                       <span className="repository-row-stack">
-                        <span className="repository-row-title">{worktreeName(tree)}</span>
-                        <span className="repository-caption repository-path" title={tree.path}>
-                          {tree.path}
+                        <span className="repository-row-title" title={worktreeName(tree)}>
+                          {worktreeName(tree)}
+                        </span>
+                        {/* Truncated at the start: the folder name at the end tells worktrees apart. */}
+                        <span className="repository-caption repository-path-start" title={tree.path}>
+                          <bdi>{tree.path}</bdi>
                         </span>
                       </span>
-                      <span className="repository-caption">
+                      <span className="repository-row-status">
                         {[
                           tree.path === snapshot.root ? "Current" : "",
                           tree.prunable ? "Missing" : "",

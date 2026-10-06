@@ -49,6 +49,12 @@ pub(crate) fn open_child(parent: &File, name: &OsStr, directory: bool) -> io::Re
     }
 }
 
+/// Opens one named child of a held directory for its metadata, as [`open_child`] does; Unix opens
+/// have no share modes that another process could use to refuse this.
+pub(crate) fn open_child_metadata(parent: &File, name: &OsStr) -> io::Result<File> {
+    open_child(parent, name, false)
+}
+
 /// Removes one named entry of a held directory: a file, or an empty directory when `directory`.
 /// Never recursive; a non-empty directory or a changed entry type fails.
 pub(crate) fn remove_child(parent: &File, name: &OsStr, directory: bool) -> io::Result<()> {

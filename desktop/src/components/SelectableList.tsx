@@ -19,6 +19,8 @@ export interface SelectableListProps<T> {
   emptyContent?: ReactNode;
   /** Draws a thin separator above an item that starts a new group; navigation ignores it. */
   startsGroup?: (item: T, index: number) => boolean;
+  /** A heading above an item that starts a titled section (for example "Local"); `null` for none. Not selectable. */
+  groupHeading?: (item: T, index: number) => string | null;
 }
 
 /**
@@ -36,6 +38,7 @@ export function SelectableList<T>({
   renderItem,
   emptyContent,
   startsGroup,
+  groupHeading,
 }: SelectableListProps<T>): ReactElement {
   const listId = useId();
   const rowId = (id: string): string => `${listId}-${id}`;
@@ -73,8 +76,14 @@ export function SelectableList<T>({
       {items.map((item, index) => {
         const id = getId(item);
         const selected = id === selectedId;
+        const heading = groupHeading?.(item, index) ?? null;
         return (
           <Fragment key={id}>
+            {heading === null ? null : (
+              <div role="presentation" className="ps-list-heading">
+                {heading}
+              </div>
+            )}
             {index > 0 && startsGroup?.(item, index) === true ? (
               <div className="ps-list-divider" aria-hidden="true" />
             ) : null}

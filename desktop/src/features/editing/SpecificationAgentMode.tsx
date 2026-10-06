@@ -59,7 +59,7 @@ export function SpecificationAgentMode({ selected }: { selected: SelectedEntry |
   return (
     <>
       <div className="settings-heading">
-        <h3>{`Settings for “${specification.title}”`}</h3>
+        <h3>This specification</h3>
       </div>
       {project !== null && project.trust === "Untrusted" && (
         <div className="settings-row-notice">

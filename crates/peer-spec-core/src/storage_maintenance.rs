@@ -565,14 +565,31 @@ fn measure_opened(
     }
     let mut bytes: u64 = 0;
     for name in crate::files::names_with_cancellation(file, cancellation)? {
-        let child = match crate::files::open_child(file, &name, false) {
+        let skipped = |error: &std::io::Error| {
+            error.kind() == std::io::ErrorKind::NotFound
+                || platform::open_refusal(error) == Some(OpenRefusal::Link)
+        };
+        // Metadata first: files that another process holds exclusively (the web view keeps its
+        // profile in the data directory) refuse a read open on Windows but not this one.
+        let child = match platform::open_child_metadata(file, name.as_ref()) {
             Ok(child) => child,
-            Err(error)
-                if error.kind() == std::io::ErrorKind::NotFound
-                    || platform::open_refusal(&error) == Some(OpenRefusal::Link) =>
-            {
-                continue;
-            }
+            Err(error) if skipped(&error) => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let metadata = child.metadata()?;
+        if !metadata.is_dir() {
+            bytes = bytes
+                .checked_add(if metadata.is_file() {
+                    metadata.len()
+                } else {
+                    0
+                })
+                .ok_or_else(|| WorkbenchError::Limit("Storage size overflow.".into()))?;
+            continue;
+        }
+        let child = match crate::files::open_child(file, &name, true) {
+            Ok(child) => child,
+            Err(error) if skipped(&error) => continue,
             Err(error) => return Err(error.into()),
         };
         let size = measure_opened(&child, depth + 1, cancellation)?;
