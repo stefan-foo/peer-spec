@@ -1,0 +1,201 @@
+import type {
+  DecisionAvailability,
+  DecisionBlocker,
+  ProposalDetail,
+  ProposalPresentation,
+  ProposalRow,
+  ProposalStatus,
+} from "../../generated/bindings";
+import type { DisplayedProposal } from "../../ipc/review";
+
+/**
+ * Wording for the core's typed proposal presentation (`ProposalPresentationText.swift`). The core
+ * decides which decisions the displayed evidence permits; this file only turns its typed answers
+ * into control state and sentence-case text, and builds a decision from the evidence shown.
+ */
+
+/** The words for a proposal's review state (the native labels; "Conflict" for a conflicted one). */
+export const statusLabels: Readonly<Record<ProposalStatus, string>> = {
+  Pending: "Pending",
+  Accepted: "Accepted",
+  Rejected: "Rejected",
+  Conflicted: "Conflict",
+};
+
+const blockerTexts: Readonly<Record<DecisionBlocker, string>> = {
+  AlreadyDecided: "This suggestion has already been accepted or rejected.",
+  SourceOperationPreparing: "A source change for this suggestion is still being applied.",
+  RecoveryRequired: "A source change for this suggestion needs recovery before anything else can be decided.",
+  NoCurrentPreview: "No current preview is available. Refresh the suggestion to recalculate it.",
+};
+
+/** The reason the core blocked a decision, or `null` while it is available. */
+export function blockerOf(availability: DecisionAvailability): DecisionBlocker | null {
+  return availability === "Available" ? null : availability.Blocked.reason;
+}
+
+/** The tooltip of a decision control: what it does while available, otherwise why it cannot be used. */
+export function decisionHelp(availability: DecisionAvailability, available: string): string {
+  const blocker = blockerOf(availability);
+  return blocker === null ? available : blockerTexts[blocker];
+}
+
+/** The core refuses every decision of an accepted or rejected suggestion as already decided. */
+export function isDecided(presentation: ProposalPresentation): boolean {
+  return blockerOf(presentation.decisions.reject) === "AlreadyDecided";
+}
+
+/** The card's title: "Applied changes" once accepted, otherwise "Suggestion". */
+export function suggestionTitle(status: ProposalStatus): string {
+  return status === "Accepted" ? "Applied changes" : "Suggestion";
+}
+
+/** "1 file", "3 files". */
+export function fileCount(count: number): string {
+  return `${String(count)} ${count === 1 ? "file" : "files"}`;
+}
+
+/** A decision on the displayed suggestion. */
+export type Decision =
+  { kind: "acceptAll" } | { kind: "acceptBlock"; relativePath: string; blockId: string } | { kind: "reject" };
+
+/** The command a decision sends, bound to the exact evidence displayed. */
+export type DecisionRequest =
+  | { kind: "acceptAll"; shown: DisplayedProposal; acceptanceDigest: string }
+  | {
+      kind: "acceptBlock";
+      shown: DisplayedProposal;
+      acceptanceDigest: string;
+      relativePath: string;
+      blockId: string;
+    }
+  | { kind: "reject"; shown: DisplayedProposal };
+
+function availabilityOf(presentation: ProposalPresentation, decision: Decision): DecisionAvailability {
+  switch (decision.kind) {
+    case "acceptAll":
+      return presentation.decisions.accept_all;
+    case "acceptBlock":
+      return presentation.decisions.accept_block;
+    case "reject":
+      return presentation.decisions.reject;
+  }
+}
+
+/**
+ * The command for `decision` on the displayed presentation, or `null` when the core's decisions
+ * for that evidence do not allow it, or an acceptance has no reviewed preview to bind to. The
+ * command still revalidates every rule; this only avoids sending what the core already refused.
+ */
+export function decisionRequest(
+  presentation: ProposalPresentation,
+  decision: Decision,
+): DecisionRequest | null {
+  if (blockerOf(availabilityOf(presentation, decision)) !== null) return null;
+  const { summary, acceptance_digest: acceptanceDigest } = presentation.detail;
+  const shown: DisplayedProposal = {
+    proposal_id: summary.proposal_id,
+    group_digest: summary.group_digest,
+    expected_base_revision: summary.base_revision,
+  };
+  if (decision.kind === "reject") return { kind: "reject", shown };
+  if (acceptanceDigest === null) return null;
+  return decision.kind === "acceptAll"
+    ? { kind: "acceptAll", shown, acceptanceDigest }
+    : {
+        kind: "acceptBlock",
+        shown,
+        acceptanceDigest,
+        relativePath: decision.relativePath,
+        blockId: decision.blockId,
+      };
+}
+
+/**
+ * Whether the retained evidence read after a failed decision shows that the decision took effect
+ * anyway (the call's answer was lost, not the decision): the status it asked for, or for one block
+ * more accepted blocks than were displayed.
+ */
+export function decisionConfirmed(
+  decision: Decision,
+  displayed: ProposalDetail,
+  retained: ProposalDetail,
+): boolean {
+  switch (decision.kind) {
+    case "acceptAll":
+      return retained.summary.status === "Accepted";
+    case "acceptBlock":
+      return (
+        retained.summary.status === "Accepted" ||
+        retained.accepted_block_count > displayed.accepted_block_count
+      );
+    case "reject":
+      return retained.summary.status === "Rejected";
+  }
+}
+
+/** What a refused or failed decision leaves on screen. */
+export interface DecisionRefusal {
+  /** The error notice, or `null` when nothing failed that the person must know about. */
+  failure: string | null;
+  /**
+   * The core's reason why accepting cannot be carried out here (a platform capability the volume
+   * lacks, REQ-045.4, SCN-217); accepting is shown as unavailable with it until the suggestion is
+   * refreshed. `null` otherwise.
+   */
+  acceptUnavailable: string | null;
+}
+
+/**
+ * Maps a decision the core did not confirm (`code` and `message` of its failure) and the evidence
+ * read again afterwards (`null` when that read failed too) to what is shown. A decision that took
+ * effect after all shows nothing; an acceptance the core refused as `unavailable` shows accepting
+ * as unavailable with the core's reason; anything else is "Decision not confirmed".
+ */
+export function decisionRefusal(
+  decision: Decision,
+  code: string | undefined,
+  message: string,
+  displayed: ProposalDetail,
+  retained: ProposalDetail | null,
+): DecisionRefusal {
+  if (retained !== null && decisionConfirmed(decision, displayed, retained)) {
+    return { failure: null, acceptUnavailable: null };
+  }
+  if (decision.kind !== "reject" && code === "unavailable") {
+    return { failure: null, acceptUnavailable: message };
+  }
+  return { failure: `Decision not confirmed: ${message}`, acceptUnavailable: null };
+}
+
+/** The history pages and the newest suggestion as one list in creation order, each once. */
+export function mergedRows(pages: readonly ProposalRow[], latest: ProposalRow | null): ProposalRow[] {
+  const rows = [...pages];
+  if (latest !== null && !rows.some((row) => row.proposal_id === latest.proposal_id)) rows.push(latest);
+  return rows.sort((a, b) => a.ordinal - b.ordinal);
+}
+
+/**
+ * The source notes of a suggestion: how many blocks were accepted, and a warning about affected
+ * files that changed since it was made (the core's diagnostic when it gives one).
+ */
+export function sourceNotes(detail: ProposalDetail): { accepted: string | null; warning: string | null } {
+  const count = detail.accepted_block_count;
+  const accepted =
+    count > 0 ? `${String(count)} ${count === 1 ? "block accepted" : "blocks accepted"}` : null;
+  const warning =
+    detail.acceptance_diagnostic ??
+    (detail.changed_paths.length > 0
+      ? `Changed since this suggestion: ${detail.changed_paths.join(", ")}. The diff shows non-conflicting changes at their current lines.`
+      : null);
+  return { accepted, warning };
+}
+
+/** The exact bytes of a current file as text, or `null` when they are not UTF-8. */
+export function decodeCurrentFile(bytes: readonly number[]): string | null {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes));
+  } catch {
+    return null;
+  }
+}

@@ -36,7 +36,7 @@ use peer_spec_core::renderer_protocol::FrameMessage;
 use peer_spec_core::repository::{
     ProjectSpecificationSelection, RepositoryBranchPreview, RepositorySnapshot,
 };
-use peer_spec_core::review::{ProposalDetail, ProposalSummary};
+use peer_spec_core::review::{ProposalDetail, ProposalPresentation, ProposalSummary};
 use peer_spec_core::skill_mentions::LocatedSkillMention;
 use peer_spec_core::storage_maintenance::{
     StorageCategory, StorageCleanupResult, StorageUsage, StorageUsageRow,
@@ -55,6 +55,7 @@ use crate::commands::app::AppInfo;
 use crate::commands::changes::ChangeFeedEvent;
 use crate::commands::documents::ImageDocument;
 use crate::commands::folders::ChosenFolder;
+use crate::commands::review::ProposalRow;
 use crate::commands::shutdown::ShutdownReport;
 use crate::commands::startup::FreshStarted;
 
@@ -137,6 +138,8 @@ fn types() -> Types {
         .register::<EditingMode>()
         .register::<EditingActivity>()
         .register::<ProposalDetail>()
+        .register::<ProposalRow>()
+        .register::<ProposalPresentation>()
 }
 
 /// The generated `bindings.ts`.
