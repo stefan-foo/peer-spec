@@ -493,6 +493,16 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* A held follow-up waits for the person: its reason is a badge, shaped like the queue badge. */
+.pending-request-position[data-held="true"] {
+  padding: 0 6px;
+  font-weight: var(--font-weight-medium);
+  line-height: 16px;
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--color-text-secondary) 14%, transparent);
+  border-radius: 8px;
+}
+
 .editing-receipt {
   display: flex;
   flex-wrap: wrap;
@@ -531,7 +541,8 @@
 @media (forced-colors: active) {
   .activity-popover,
   .activity-options,
-  .queue-badge {
+  .queue-badge,
+  .pending-request-position[data-held="true"] {
     border: 1px solid CanvasText;
   }
 

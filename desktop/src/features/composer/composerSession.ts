@@ -8,6 +8,10 @@ import type {
   ConversationSnapshot,
   DiscussionComposerMode,
   Draft,
+  FollowUp,
+  FollowUpMode,
+  FollowUpReceipt,
+  FollowUpRequest,
   InlineChatDefaults,
   LocatedSkillMention,
   Message,
@@ -20,10 +24,32 @@ import { describeFailure, failureCode } from "../../ipc/host";
 import { canResumeConversation, resumeIntent, steersTurn } from "./composerAdvice";
 import { type Projection, joinProjections, projectBody, sourceOf } from "./mentionProjection";
 import { submissionDigest } from "./submissionDigest";
-import { type SubmissionApi, failureWording, submitOnce } from "./submitFlow";
+import {
+  type SubmissionApi,
+  type SubmissionOutcome,
+  failureWording,
+  mayHaveTakenEffect,
+  submitOnce,
+} from "./submitFlow";
+
+/**
+ * What a send does while the discussion's own turn is running: the default keeps the message as a
+ * follow-up for the next turn (Enter); `steer` steers the running turn now (Ctrl+Enter). Without a
+ * running turn both send as the mode says.
+ */
+export type SendKind = "default" | "steer";
 
 /** The commands a composer session uses, so a test can stand in for the host. */
 export interface ComposerApi extends SubmissionApi {
+  /** `queue_follow_up`: keeps the draft for the next turn, or submits it when nothing runs. */
+  queueFollowUp: (request: FollowUpRequest) => Promise<FollowUpReceipt>;
+  /** `edit_follow_up`: takes a follow-up back into this draft. */
+  editFollowUp: (
+    followUpId: string,
+    expectedVersion: number,
+    draftId: string,
+    expectedDraftRevision: number,
+  ) => Promise<Draft>;
   saveDraft: (draftId: string, expectedRevision: number, title: string, body: string) => Promise<Draft>;
   readDraft: (draftId: string) => Promise<Draft>;
   saveComposerPreferences: (draftId: string, preferences: ComposerPreferences) => Promise<unknown>;
@@ -154,6 +180,8 @@ export interface ComposerSnapshot {
 interface FrozenSubmission {
   mode: SubmitMode;
   targetRun: string | null;
+  /** The message waits for the running turn to end as a follow-up of this mode (`queue_follow_up`). */
+  followUp: FollowUpMode | null;
   choice: AgentChoice | null;
   /** What the core keys a retry on; absent until the first call to the core. */
   identity: { id: string; revision: number; digest: string } | null;
@@ -163,6 +191,18 @@ function submitModeOf(mode: DiscussionComposerMode): SubmitMode {
   switch (mode) {
     case "comment":
       return "Post";
+    case "ask":
+      return "Ask";
+    case "agent":
+      return "Agent";
+  }
+}
+
+/** The follow-up mode of an agent mode; a comment is never a follow-up. */
+function followUpModeOf(mode: DiscussionComposerMode): FollowUpMode | null {
+  switch (mode) {
+    case "comment":
+      return null;
     case "ask":
       return "Ask";
     case "agent":
@@ -488,15 +528,18 @@ export class ComposerSession {
    * Posts the draft and acts on it as the mode says. The behavior is frozen at the call, the text
    * is saved first, pinned skill selections are checked, and the submission goes to the core once
    * under its own identity; a draft that moved on is submitted once more with its current text.
-   * Resolves when the attempt has settled; the outcome is in the snapshot.
+   * While the discussion's own turn runs, the default send keeps the draft as a follow-up for the
+   * next turn and `steer` steers the running turn ({@link SendKind}). A retained submission is
+   * replayed as it was frozen, whichever kind is asked. Resolves when the attempt has settled; the
+   * outcome is in the snapshot.
    */
-  async submit(): Promise<void> {
+  async submit(kind: SendKind = "default"): Promise<void> {
     if (this.submitting) return;
     this.submitting = true;
     this.cancelRunningRefinement();
     this.patch({ posting: true, failure: null, refinement: { kind: "idle" } });
     try {
-      this.frozen ??= this.freeze();
+      this.frozen ??= this.freeze(kind);
       await this.save();
       if (this.hasUnsaved()) {
         this.patch({ failure: "Message not sent: the draft could not be saved. Your draft is kept." });
@@ -513,14 +556,17 @@ export class ComposerSession {
     }
   }
 
-  private freeze(): FrozenSubmission {
+  private freeze(kind: SendKind): FrozenSubmission {
     const { mode, model, activeRunId } = this.current;
-    // A turn in progress is steered by the next message, unless this one is queued or handed to the worker.
-    const steers = steersTurn(this.current);
-    const submitMode: SubmitMode = steers ? { Steer: { allow_new_turn: false } } : submitModeOf(mode);
+    // While the discussion's own turn is in progress the message waits for it as a follow-up, or
+    // steers it when asked to; a steer that arrives after the turn ended starts the next turn.
+    const duringTurn = steersTurn(this.current);
+    const steers = duringTurn && kind === "steer";
+    const submitMode: SubmitMode = steers ? { Steer: { allow_new_turn: true } } : submitModeOf(mode);
     return {
       mode: submitMode,
       targetRun: steers ? activeRunId : null,
+      followUp: duringTurn && !steers ? followUpModeOf(mode) : null,
       choice:
         mode === "comment" || model === null
           ? null
@@ -567,7 +613,14 @@ export class ComposerSession {
         choice: frozen.choice,
         refinement_id: null,
       };
-      const outcome = await submitOnce(this.deps.api, request);
+      const outcome =
+        frozen.followUp === null
+          ? await submitOnce(this.deps.api, request)
+          : await this.queueOnce(request, frozen.followUp);
+      if (outcome.kind === "queued") {
+        await this.adoptQueued();
+        return;
+      }
       if (outcome.kind === "committed") {
         await this.adopt(outcome.receipt);
         return;
@@ -606,6 +659,83 @@ export class ComposerSession {
             : `Message not sent: ${outcome.message} Your draft is kept.`,
       });
       return;
+    }
+  }
+
+  /**
+   * Keeps the saved draft as a follow-up once (`queue_follow_up`). The core replays the same
+   * identity, so after a failure that may have taken effect the identity is kept and the next send
+   * replays it instead of keeping the text twice. A core that found nothing running submitted the
+   * text instead, and its receipt is adopted as a submission's.
+   */
+  private async queueOnce(
+    request: SubmitRequest,
+    mode: FollowUpMode,
+  ): Promise<SubmissionOutcome | { kind: "queued" }> {
+    try {
+      const receipt = await this.deps.api.queueFollowUp({
+        draft_id: request.draft_id,
+        draft_revision: request.draft_revision,
+        submission_id: request.submission_id,
+        content_digest: request.content_digest,
+        mode,
+        choice: request.choice,
+      });
+      return "Submitted" in receipt
+        ? { kind: "committed", receipt: receipt.Submitted.receipt }
+        : { kind: "queued" };
+    } catch (error: unknown) {
+      const code = failureCode(error);
+      const message = failureWording(error);
+      return mayHaveTakenEffect(code)
+        ? {
+            kind: "unconfirmed",
+            message: `Follow-up not confirmed: ${message} Your draft is kept; send again to check it.`,
+          }
+        : { kind: "refused", code, message };
+    }
+  }
+
+  /** A kept follow-up: the cleared draft is shown; the follow-ups' own notice refreshes their list. */
+  private async adoptQueued(): Promise<void> {
+    try {
+      await this.adoptHead(await this.deps.api.readDraft(this.draftId));
+    } catch (error: unknown) {
+      this.patch({
+        failure: `Follow-up kept, but the draft could not be refreshed: ${describeFailure(error)} Send again to refresh it.`,
+      });
+      return;
+    }
+    this.frozen = null;
+    this.patch({ failure: null });
+    this.requestState();
+  }
+
+  /**
+   * Takes a follow-up back into this draft, after its text (Edit on a follow-up, or Up in an empty
+   * composer). The text is saved first, because the core appends to the saved revision. Returns
+   * whether the follow-up was taken back; a refusal is shown as the composer's failure.
+   */
+  async editFollowUp(followUp: FollowUp): Promise<boolean> {
+    if (this.current.posting || this.submitting) return false;
+    await this.save();
+    if (this.hasUnsaved()) {
+      this.patch({ failure: "The follow-up was not taken back: the draft could not be saved." });
+      return false;
+    }
+    try {
+      const head = await this.deps.api.editFollowUp(
+        followUp.id,
+        followUp.version,
+        this.draftId,
+        this.current.draft.revision,
+      );
+      await this.adoptHead(head);
+      this.patch({ failure: null });
+      return true;
+    } catch (error: unknown) {
+      this.patch({ failure: `The follow-up could not be edited: ${failureWording(error)}` });
+      return false;
     }
   }
 

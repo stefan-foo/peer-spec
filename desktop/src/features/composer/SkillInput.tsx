@@ -122,6 +122,9 @@ export function SkillInput({
   focusRequest,
   submitsOnReturn = true,
   onSend,
+  onSendAlternate,
+  onRecall,
+  onEscape,
   onFailure,
 }: {
   editor: ProjectionEditor;
@@ -141,6 +144,12 @@ export function SkillInput({
   submitsOnReturn?: boolean;
   /** Enter was pressed outside a composition and the suggestions. */
   onSend: () => void;
+  /** Ctrl+Enter (Command+Return on macOS) was pressed outside a composition and the suggestions. */
+  onSendAlternate?: () => void;
+  /** Up was pressed in the empty input; returns whether it was used (the key then does nothing else). */
+  onRecall?: () => boolean;
+  /** Escape was pressed outside a composition and the suggestions; returns whether it was used. */
+  onEscape?: () => boolean;
   onFailure: (message: string) => void;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
@@ -281,6 +290,37 @@ export function SkillInput({
     if (event.key === "Escape" && owned) {
       // Cancelling a composition must not close the pane or card around the composer.
       event.preventDefault();
+      return;
+    }
+    if (event.key === "Escape" && onEscape?.() === true) {
+      // Used here (Stop), so it must not also close the pane or card around the composer.
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (
+      event.key === "ArrowUp" &&
+      !owned &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      event.currentTarget.value === "" &&
+      onRecall?.() === true
+    ) {
+      event.preventDefault();
+      return;
+    }
+    if (
+      submitsOnReturn &&
+      onSendAlternate !== undefined &&
+      event.key === "Enter" &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      if (!owned) onSendAlternate();
       return;
     }
     if (

@@ -140,7 +140,7 @@ pub struct SubmitReceipt {
 }
 
 impl SubmitRequest {
-    fn validate(&self) -> Result<(), WorkbenchError> {
+    pub(super) fn validate(&self) -> Result<(), WorkbenchError> {
         crate::conversations::valid_id(&self.draft_id)?;
         crate::conversations::valid_id(&self.submission_id)?;
         if self.content_digest.is_empty()
@@ -193,7 +193,7 @@ enum Committed {
 }
 
 /// What must happen after the commit.
-enum Effect {
+pub(super) enum Effect {
     None,
     Started(Box<PendingStart>),
     Queued(Box<Enqueued>),
@@ -201,7 +201,7 @@ enum Effect {
 }
 
 /// A turn admitted or queued inside the submission's transaction.
-enum Acted {
+pub(super) enum Acted {
     Started(Box<PendingStart>),
     Queued(Box<Enqueued>),
 }
@@ -313,7 +313,8 @@ impl Workbench {
             return Ok(Committed::Done(receipt));
         }
         let reused: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM submissions WHERE id=?1)",
+            "SELECT EXISTS(SELECT 1 FROM submissions WHERE id=?1)
+                 OR EXISTS(SELECT 1 FROM discussion_follow_up_receipts WHERE submission_id=?1)",
             [&request.submission_id],
             |row| row.get(0),
         )?;
@@ -424,6 +425,18 @@ impl Workbench {
         )?;
         transaction.commit()?;
         crate::conversations::publish_changed(&state, &posted.conversation_id)?;
+        self.apply_effect(state, effect)?;
+        Ok(Committed::Done(receipt))
+    }
+
+    /// Publishes and starts what a committed submission admitted: launches a started turn, wakes
+    /// the editing queue of a queued job, or wakes the worker of a steered run. Takes the writer
+    /// section of the commit and releases it before anything starts.
+    pub(super) fn apply_effect(
+        &self,
+        state: WriterSection<'_>,
+        effect: Effect,
+    ) -> Result<(), WorkbenchError> {
         match effect {
             Effect::None => {}
             Effect::Started(pending) => {
@@ -444,14 +457,14 @@ impl Workbench {
                 self.wake_steering(&target);
             }
         }
-        Ok(Committed::Done(receipt))
+        Ok(())
     }
 
     /// Admits the turn of a posted message inside the submission's transaction: a queued editing
     /// job when the intent is Request edit and the effective mode is not Parallel sessions,
     /// otherwise a provider turn. The run (or job) identity is `run_id`.
     #[allow(clippy::too_many_arguments)]
-    fn act(
+    pub(super) fn act(
         &self,
         state: &WriterSection<'_>,
         transaction: &Connection,
@@ -511,7 +524,10 @@ impl Workbench {
 }
 
 /// Maps an admitted turn or job to its receipt action and post-commit effect.
-fn started_or_queued(acted: Acted, reason: Option<TurnStartReason>) -> (SubmitAction, Effect) {
+pub(super) fn started_or_queued(
+    acted: Acted,
+    reason: Option<TurnStartReason>,
+) -> (SubmitAction, Effect) {
     match acted {
         Acted::Started(pending) => {
             let run_id = pending.run().run_id.clone();
@@ -542,7 +558,7 @@ fn identity_in_use() -> WorkbenchError {
 }
 
 /// The stored receipt of `request`'s identity, refusing a reuse with other content.
-fn stored_receipt(
+pub(super) fn stored_receipt(
     connection: &Connection,
     request: &SubmitRequest,
 ) -> Result<Option<SubmitReceipt>, WorkbenchError> {
