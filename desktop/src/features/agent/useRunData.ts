@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
+import { useCoalescedRead } from "../../app/useCoalescedRead";
 import { useWorkbenchData } from "../../app/workbenchData";
 import type {
   AgentActionIntent,
@@ -22,63 +23,27 @@ export interface RunRead {
 /**
  * Follows one run: reads its snapshot (`agent_run`) and reads it again whenever the change feed
  * announces a change to it (`RunChanged`, which also covers the streamed provisional text and the
- * live question). Reads are coalesced: notices arriving during a read cause one more read, so
- * reads never overtake each other and a burst of streamed text is not one read per notice.
+ * live question). Reads are coalesced (`useCoalescedRead`), so a burst of streamed text is not one
+ * read per notice.
  */
 export function useAgentRun(runId: string | null): RunRead {
-  const { cache, ready } = useWorkbenchData();
   const [state, setState] = useState<{ runId: string; run: AgentRun | null; failure: string | null } | null>(
     null,
   );
-  // The run being followed, and the read in flight: a notice during a read makes it read once more.
-  const target = useRef<string | null>(null);
-  const flight = useRef<{ again: boolean } | null>(null);
-
-  const read = useCallback(async () => {
-    if (flight.current !== null) {
-      flight.current.again = true;
-      return;
-    }
-    const mine = { again: false };
-    const noticeArrived = (): boolean => mine.again;
-    flight.current = mine;
+  useCoalescedRead(runId, entityKeys.run, async (id, isCurrent) => {
     try {
-      for (;;) {
-        mine.again = false;
-        const id = target.current;
-        if (id === null) break;
-        try {
-          const run = await agentRun(id);
-          if (target.current === id) setState({ runId: id, run, failure: null });
-        } catch (error: unknown) {
-          if (target.current === id) {
-            setState((previous) => ({
-              runId: id,
-              run: previous?.runId === id ? previous.run : null,
-              failure: describeFailure(error),
-            }));
-          }
-        }
-        // A notice that arrived during the read set `again` meanwhile.
-        if (!noticeArrived()) break;
+      const run = await agentRun(id);
+      if (isCurrent()) setState({ runId: id, run, failure: null });
+    } catch (error: unknown) {
+      if (isCurrent()) {
+        setState((previous) => ({
+          runId: id,
+          run: previous?.runId === id ? previous.run : null,
+          failure: describeFailure(error),
+        }));
       }
-    } finally {
-      flight.current = null;
     }
-  }, []);
-
-  useEffect(() => {
-    target.current = runId;
-    if (!ready || runId === null) return;
-    void read();
-    const unsubscribe = cache.subscribe(entityKeys.run(runId), () => {
-      void read();
-    });
-    return () => {
-      unsubscribe();
-      target.current = null;
-    };
-  }, [cache, ready, runId, read]);
+  });
 
   if (runId === null || state?.runId !== runId) return { run: null, failure: null };
   return { run: state.run, failure: state.failure };

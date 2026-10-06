@@ -6,6 +6,7 @@ import type {
   DiscussionScope,
   ProposalSummary,
 } from "../../generated/bindings";
+import { calendarDaysBetween, relativeTime, sentenceStart } from "../../components/localTime";
 import { describeFailure } from "../../ipc/host";
 import { completionDetail, isActiveStatus } from "./runPresentation";
 
@@ -109,15 +110,15 @@ export class AgentNotificationStore {
   }
 
   /** Dismisses one result without opening its discussion. */
-  dismiss(id: string): void {
+  readonly dismiss = (id: string): void => {
     if (!this.current.notifications.some((entry) => entry.id === id)) return;
     this.set({ notifications: this.current.notifications.filter((entry) => entry.id !== id) });
-  }
+  };
 
   /** Clears the inbox without forgetting which results were already recorded. */
-  clearAll(): void {
+  readonly clearAll = (): void => {
     if (this.current.notifications.length > 0) this.set({ notifications: [] });
-  }
+  };
 
   /** Reads the named runs one after another, and a run named while it is read once more after. */
   private request(runId: string): void {
@@ -200,12 +201,6 @@ const minuteMilliseconds = 60_000;
 const hourMilliseconds = 60 * minuteMilliseconds;
 const dayMilliseconds = 24 * hourMilliseconds;
 
-/** Local midnight of an instant, in milliseconds since the Unix epoch. */
-function startOfLocalDay(instant: number): number {
-  const date = new Date(instant);
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-}
-
 /**
  * How long ago a result was recorded, in words ("Just now", "5 minutes ago", "3 hours ago",
  * "Yesterday", "2 days ago"), for the row; its full date and time is the tooltip. From a day on,
@@ -213,12 +208,10 @@ function startOfLocalDay(instant: number): number {
  */
 export function notificationAge(recordedAt: number, now: number): string {
   const elapsed = Math.max(0, now - recordedAt);
-  const words = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-  const sentence = (text: string) => text.charAt(0).toLocaleUpperCase() + text.slice(1);
   if (elapsed < minuteMilliseconds) return "Just now";
-  if (elapsed < hourMilliseconds) return words.format(-Math.floor(elapsed / minuteMilliseconds), "minute");
-  if (elapsed < dayMilliseconds) return words.format(-Math.floor(elapsed / hourMilliseconds), "hour");
-  // Rounded: a day across a daylight saving change is 23 or 25 hours long.
-  const days = Math.round((startOfLocalDay(now) - startOfLocalDay(recordedAt)) / dayMilliseconds);
-  return sentence(words.format(-days, "day"));
+  if (elapsed < hourMilliseconds) {
+    return relativeTime.format(-Math.floor(elapsed / minuteMilliseconds), "minute");
+  }
+  if (elapsed < dayMilliseconds) return relativeTime.format(-Math.floor(elapsed / hourMilliseconds), "hour");
+  return sentenceStart(relativeTime.format(-calendarDaysBetween(recordedAt, now), "day"));
 }
