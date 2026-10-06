@@ -152,6 +152,11 @@ pub fn run() {
             commands::composer::validate_skill_mentions,
             commands::composer::rank_skills,
             commands::composer::locate_skill_mentions,
+            commands::agent_settings::configure_agent,
+            commands::agent_settings::inline_chat_defaults,
+            commands::agent_settings::save_inline_chat_defaults,
+            commands::agent_settings::diagram_repair_defaults,
+            commands::agent_settings::save_diagram_repair_defaults,
         ])
         .register_uri_scheme_protocol(content::RENDERER_SCHEME, content::serve_renderer)
         .register_asynchronous_uri_scheme_protocol(content::ASSET_SCHEME, content::serve_asset)
