@@ -1,6 +1,6 @@
 import { type ReactNode, createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 
-import type { Draft, SubmitReceipt } from "../../generated/bindings";
+import type { AgentRun, Draft, SubmitReceipt } from "../../generated/bindings";
 import {
   composerState,
   composerStateForDraft,
@@ -13,6 +13,14 @@ import {
   submitAndAct,
   validateSkillMentions,
 } from "../../ipc/composer";
+import {
+  agentSteering,
+  beginAgentAction,
+  findAgentRun,
+  latestHumanMessage,
+  messagePageContaining,
+  stopAgent,
+} from "../../ipc/agentRuns";
 import { conversationSnapshot } from "../../ipc/discussions";
 import { cancelOperation } from "../../ipc/projects";
 import {
@@ -30,7 +38,13 @@ const hostApi: ComposerApi = {
   saveComposerPreferences,
   composerState,
   composerStateForDraft,
-  activeRunId: async (conversationId) => (await conversationSnapshot(conversationId)).active_run_id,
+  conversationSnapshot,
+  latestHumanMessage,
+  beginAgentAction,
+  findAgentRun,
+  stopAgent,
+  agentSteering,
+  messagePageContaining,
   locateSkillMentions,
   validateSkillMentions,
   refinePrompt,
@@ -56,6 +70,7 @@ const hostDeps: ComposerDeps = {
 export class ComposerRegistry {
   private readonly sessions = new Map<string, ComposerSession>();
   private readonly observers = new Set<(draftId: string, receipt: SubmitReceipt) => void>();
+  private readonly admissionObservers = new Set<(draftId: string, run: AgentRun) => void>();
   private readonly deps: ComposerDeps;
 
   constructor(deps: ComposerDeps = hostDeps) {
@@ -63,6 +78,9 @@ export class ComposerRegistry {
       ...deps,
       posted: (draftId, receipt) => {
         for (const observer of this.observers) observer(draftId, receipt);
+      },
+      admitted: (draftId, run) => {
+        for (const observer of this.admissionObservers) observer(draftId, run);
       },
     };
   }
@@ -72,6 +90,14 @@ export class ComposerRegistry {
     this.observers.add(observer);
     return () => {
       this.observers.delete(observer);
+    };
+  }
+
+  /** Has `observer` told about every turn any session of this window had the core admit for Continue conversation. */
+  observeAdmitted(observer: (draftId: string, run: AgentRun) => void): () => void {
+    this.admissionObservers.add(observer);
+    return () => {
+      this.admissionObservers.delete(observer);
     };
   }
 

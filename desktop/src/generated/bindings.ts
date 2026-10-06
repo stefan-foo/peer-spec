@@ -20,6 +20,32 @@ export type AddProjectResult = {
 	catalog: CatalogSnapshot,
 };
 
+/**  Retained action metadata names the exact posted human message version in an immutable capture. */
+export type AgentAction = {
+	intent: AgentActionIntent,
+	trigger_message_id: string,
+	trigger_message_version: number,
+};
+
+/**  Explicit discussion actions separate answering from authoring immutable review suggestions. */
+export type AgentActionIntent = "Answer" | "RequestEdit" | 
+/**  Uses the personal session to prepare an explicit, reviewable worker handoff without source edits. */
+"PrepareWorkerRequest";
+
+/**  Explicit submitted text; empty or stale answers are never inferred as consent. */
+export type AgentAnswer = {
+	question_id: string,
+	answers: string[],
+};
+
+/**  Distinguishes local admission from confirmed provider delivery or a posted-only response. */
+export type AgentAnswerDelivery = "Queued" | "Delivered" | "Uncertain" | "Posted";
+
+/**  Capture publication is separate from admission; Pending never supplies source evidence to a provider. */
+export type AgentCaptureState = "Pending" | { Ready: {
+	digest: string,
+} };
+
 /**
  *  The provider choice an interface made for one turn. `integrations` absent uses the Settings
  *  switches. On the interface wire `integrations` is required (`null` for absent) and unknown
@@ -86,6 +112,64 @@ export type AgentPromptTemplates = {
 	steer: string,
 };
 
+/**  A bounded clarification question with its provider-owned identity. */
+export type AgentQuestion = {
+	id: string,
+	header: string,
+	question: string,
+	options: AgentQuestionOption[],
+	is_secret: boolean,
+	is_other?: boolean,
+};
+
+/**  Versioned local input for one immutable question request; submission is a separate operation. */
+export type AgentQuestionDraft = {
+	run_id: string,
+	request: AgentQuestionRequest,
+	revision: number,
+	answers: AgentAnswer[],
+	submitted: boolean,
+	is_live: boolean,
+	delivery: AgentAnswerDelivery | null,
+	answer_message_id: string | null,
+};
+
+/**  A provider option is untrusted text presented without executing it. */
+export type AgentQuestionOption = {
+	label: string,
+	description: string,
+};
+
+/**  A live request belongs to exactly one originating run and provider turn. */
+export type AgentQuestionRequest = {
+	request_id: string,
+	questions: AgentQuestion[],
+	is_blocking?: boolean,
+	/**  Async message questions receive answers as explicit user messages, not RPC responses. */
+	is_async_message?: boolean,
+};
+
+/**  Native snapshot retains its originating identities through navigation and provider loss. */
+export type AgentRun = {
+	run_id: string,
+	conversation_id: string,
+	specification_id: string,
+	captured_message_version: number,
+	context_id: string,
+	status: AgentRunStatus,
+	requested_model: ModelRef,
+	requested_reasoning_effort: string,
+	effective_model: ModelRef | null,
+	effective_reasoning_effort: string | null,
+	provisional_text: string,
+	error: string | null,
+	question_request: AgentQuestionRequest | null,
+	capture: AgentCaptureState,
+};
+
+/**  Durable execution state. Terminal states cannot accept clarification answers. */
+export type AgentRunStatus = "Preparing" | "Running" | "WaitingForAnswers" | "Completed" | "Stopped" | "Failed" | "Interrupted" | "Queued" | "Applying";
+
 /**  Explicit setup result; absence or verification failure never starts a turn. */
 export type AgentSetup = {
 	executable_path: string,
@@ -105,6 +189,19 @@ export type AgentSkill = {
 	/**  Persisted draft text pins the complete package digest without starting a model turn. */
 	mention: string,
 };
+
+/**  Exact posted comment and delivery status for an explicit, idempotent steering request. */
+export type AgentSteering = {
+	request_id: string,
+	run_id: string,
+	message_id: string,
+	message_version: number,
+	status: AgentSteeringStatus,
+	detail: string | null,
+};
+
+/**  Durable steering acknowledgement; queued or sending never implies model delivery. */
+export type AgentSteeringStatus = "Queued" | "Sending" | "Delivered" | "Rejected" | "Uncertain";
 
 /**  A separately returned current attachment; it never replaces original anchor evidence. */
 export type AnchorAttachment = {
@@ -342,6 +439,19 @@ export type ContainmentPolicyNotice = {
 	current_version: number,
 };
 
+/**  A property of the containment policy (design §5.1, §5.2). */
+export type ContainmentProperty = 
+/**  Reads of the credential catalog fail. */
+"DeniedReads" | 
+/**  Writes outside the run's scratch fail. */
+"ScratchOnlyWrites" | 
+/**  Commands cannot open network connections. */
+"NoNetwork" | 
+/**  Commands receive only the environment allowlist. */
+"EnvironmentAllowlist" | 
+/**  Integrations the user disabled are absent from the provider session. */
+"DisabledIntegrations";
+
 /**  Stable conversation identity and independent message/resolution concurrency tokens. */
 export type Conversation = {
 	scope: DiscussionScope,
@@ -542,6 +652,22 @@ export type EditingOptions = {
 };
 
 /**
+ *  What enforces a property or an integration (design §5.2). Ordered from strongest to weakest
+ *  by [`Enforcement::strength`].
+ */
+export type Enforcement = 
+/**  An OS mechanism configured by the provider enforces it. */
+"OsEnforced" | 
+/**  Only the provider's own checks or configuration enforce it. */
+"ProviderEnforced" | 
+/**  An OS mechanism enforces it with a named gap ([`ResidualRisk`]). */
+"Partial" | 
+/**  Not verified on this OS yet. */
+"Unverified" | 
+/**  An enabled integration that runs outside the command sandbox. */
+"NotSandboxed";
+
+/**
  *  What a host makes of one envelope its sandboxed renderer frame posted (S-10).
  * 
  *  Produced by [`check_frame_message`]. Only [`FrameMessage::RendererMessage`] and
@@ -598,6 +724,28 @@ export type InlineChatDefaults = {
 };
 
 /**
+ *  An integration that runs outside the command sandbox (T0.9): MCP servers are child
+ *  processes started without the sandbox; the others are hosted or remote.
+ */
+export type Integration = "McpServers" | "Plugins" | "Apps" | "WebSearch" | "ImageGeneration";
+
+/**  One integration of a run (D19, REQ-053.3). */
+export type IntegrationRecord = {
+	integration: Integration,
+	state: IntegrationState,
+	/**
+	 *  [`Enforcement::NotSandboxed`] unless the provider's configuration disabled it
+	 *  ([`Enforcement::ProviderEnforced`]).
+	 */
+	enforcement: Enforcement,
+};
+
+/**  An integration's effective state as the provider reported it for the run's session. */
+export type IntegrationState = "Enabled" | "Disabled" | 
+/**  The provider did not report it, so its own default applies. */
+"NotReported";
+
+/**
  *  One active mention of a body as an interface receives it. The `utf8` offsets index the body's
  *  bytes and the `utf16` offsets its UTF-16 code units (JavaScript string and TextKit indices),
  *  so the interface never converts between them. Both cover the complete Markdown link.
@@ -643,6 +791,9 @@ export type ModelRef = {
 	provider: ProviderKind,
 	model_id: string,
 };
+
+/**  The operating system a run's matrix applies to. */
+export type OperatingSystem = "Macos" | "Linux" | "Windows";
 
 /**  How a registered operation settled. */
 export type OperationOutcome = "Succeeded" | 
@@ -738,6 +889,41 @@ export type PromptRefinementSettings = {
 	model: InlineChatDefaults | null,
 };
 
+/**  One row of the enforcement matrix: a property of one tool class and its label. */
+export type PropertyRecord = {
+	tool_class: ToolClass,
+	property: ContainmentProperty,
+	enforcement: Enforcement,
+	residual_risk: ResidualRisk | null,
+	/**
+	 *  Whether the enforcement probe checked this row before the session opened. A row that is
+	 *  not probed (Codex file tools, T0.9) carries the label its provider documents.
+	 */
+	probed: boolean,
+};
+
+/**  A decision does not resolve its originating conversation. */
+export type ProposalStatus = "Pending" | "Accepted" | "Rejected" | "Conflicted";
+
+/**  Bounded history rows retain the exact immutable version and acceptance-group identity. */
+export type ProposalSummary = {
+	ordinal: number,
+	proposal_id: string,
+	predecessor_id: string | null,
+	conversation_id: string,
+	specification_id: string,
+	run_id: string,
+	rationale: string,
+	group_digest: string,
+	base_revision: string,
+	affected_paths: string[],
+	status: ProposalStatus,
+	operation_status: SourceOperationStatus | null,
+	diagnostic: string | null,
+	/**  Transcript placement; the committed run answer takes precedence over this publication anchor. */
+	after_message_id?: string | null,
+};
+
 /**
  *  A registered agent provider. Its wire and persisted form is the variant name (`"Codex"`); its
  *  [`id`](Self::id) is the lowercase prefix of a provider message's stored author.
@@ -825,12 +1011,47 @@ export type RepositoryWorktree = {
 	prunable: boolean,
 };
 
+/**  A documented gap of a [`Enforcement::Partial`] property. */
+export type ResidualRisk = 
+/**
+ *  Codex's elevated Windows sandbox refuses non-loopback connections but lets commands
+ *  reach services listening on 127.0.0.1 (P2).
+ */
+"LoopbackReachable";
+
 /**  Observed message and resolution versions authorizing one target in a bulk resolution. */
 export type ResolutionTarget = {
 	conversation_id: string,
 	message_version: number,
 	resolution_version: number,
 };
+
+/**
+ *  What contained one run, recorded when its provider session opened (D19, REQ-053.8): the
+ *  provider, OS, policy and probe versions, the enforcement matrix that passed the probe and the
+ *  integrations the provider reported. The same value shape serves a run's details and, later,
+ *  an app-level status read; [`Self::weakest_label`] is the label the run header shows.
+ */
+export type RunContainment = {
+	provider: ProviderKind,
+	operating_system: OperatingSystem,
+	policy_version: number,
+	/**  The [`peer_spec_probe::PROBE_VERSION`] whose checks passed. */
+	probe_version: number,
+	/**  The enforcement matrix: one row per tool class and property. */
+	properties: PropertyRecord[],
+	integrations: IntegrationRecord[],
+};
+
+/**
+ *  What contained one run's provider session as the core recorded it, with the label the run's
+ *  header shows: the weakest of the matrix and the integrations (REQ-053.8). The label is the
+ *  core's [`RunContainment::weakest_label`], never computed by the interface.
+ */
+export type RunContainmentView = {
+	/**  `null` only for an empty record. */
+	weakest_label: Enforcement | null,
+} & RunContainment;
 
 /**
  *  Why the composer cannot send now. Interfaces map each reason to text and, where it applies, to
@@ -897,6 +1118,17 @@ export type SourceContext = {
 	before: string,
 	after: string,
 };
+
+/**
+ *  Filesystem preparation and recovery are distinct from the proposal's review decision.
+ * 
+ *  `Preparing` is an operation in flight (or interrupted, until startup classifies it).
+ *  `RecoveryRequired` holds the specification's source reservation until the user resolves it
+ *  (see [`SourceRecoveryAction`]). The remaining states are settled and released the reservation:
+ *  `Applied` (every file installed), `Failed` (no file changed), `Reverted` (installed files were
+ *  swapped back) and `Abandoned` (released by the user with every file kept as found).
+ */
+export type SourceOperationStatus = "Preparing" | "Applied" | "Failed" | "RecoveryRequired" | "Reverted" | "Abandoned";
 
 /**  App-generated source map; its index is valid only for this exact document revision. */
 export type SourceSpan = {
@@ -1068,6 +1300,18 @@ export type SubmitRequest = {
 	/**  The proposal an `Agent` submission refines; refused for other modes. */
 	refinement_id: string | null,
 };
+
+/**
+ *  A class of provider tools whose enforcement can differ (T0.9, design §5.2): the matrix has
+ *  one row per tool class and property.
+ */
+export type ToolClass = 
+/**  Commands the provider runs in its command sandbox (Codex shell and unified exec). */
+"ShellCommands" | 
+/**  File reads and writes the provider performs itself (Codex `apply_patch`, `view_image`). */
+"FileTools" | 
+/**  MCP servers, plugins, apps and hosted tools, governed by the provider's configuration. */
+"Integrations";
 
 /**  Why a submission started a turn other than the one it asked for. */
 export type TurnStartReason = 

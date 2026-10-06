@@ -1,0 +1,129 @@
+import { describe, expect, it } from "vitest";
+
+import type { AgentRun, AgentRunStatus, ChangeNotice, ConversationSnapshot } from "../../generated/bindings";
+import { AgentNotificationStore, type NotificationApi } from "./agentNotifications";
+
+function run(runId: string, status: AgentRunStatus): AgentRun {
+  return {
+    run_id: runId,
+    conversation_id: "c1",
+    specification_id: "s1",
+    captured_message_version: 1,
+    context_id: "ctx",
+    status,
+    requested_model: { provider: "Codex", model_id: "m" },
+    requested_reasoning_effort: "high",
+    effective_model: null,
+    effective_reasoning_effort: null,
+    provisional_text: "",
+    error: null,
+    question_request: null,
+    capture: "Pending",
+  };
+}
+
+/** A host whose runs a test moves between states. */
+function fakeApi() {
+  const statuses = new Map<string, AgentRunStatus>();
+  const api: NotificationApi = {
+    agentRun: (runId) => Promise.resolve(run(runId, statuses.get(runId) ?? "Running")),
+    agentAction: () =>
+      Promise.resolve({ intent: "Answer", trigger_message_id: "m1", trigger_message_version: 1 }),
+    agentRunProposal: () => Promise.resolve(null),
+    conversationSnapshot: () =>
+      Promise.resolve({
+        conversation: { scope: "Global", title: "Naming", id: "c1" },
+      } as unknown as ConversationSnapshot),
+  };
+  return { api, statuses };
+}
+
+const notice = (runId: string): ChangeNotice => ({
+  sequence: 1,
+  kind: { RunChanged: { run_id: runId, version: 1 } },
+});
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("AgentNotificationStore", () => {
+  it("records a result once for a run it saw working, whatever the later notices say", async () => {
+    const { api, statuses } = fakeApi();
+    const store = new AgentNotificationStore(api);
+
+    store.observeRuns([notice("r1")]);
+    await settle();
+    expect(store.getSnapshot().notifications).toEqual([]);
+
+    statuses.set("r1", "Completed");
+    store.observeRuns([notice("r1")]);
+    await settle();
+    store.observeRuns([notice("r1")]);
+    await settle();
+
+    expect(store.getSnapshot().notifications).toEqual([
+      {
+        id: "r1",
+        conversationId: "c1",
+        specificationId: "s1",
+        scope: "Global",
+        title: "Naming",
+        detail: "Agent finished answering",
+      },
+    ]);
+    expect(store.getSnapshot().announcement).toBe("Agent finished answering: Naming");
+  });
+
+  it("stays quiet for a run it never saw working, for one that failed, and for an open discussion", async () => {
+    const { api, statuses } = fakeApi();
+    const store = new AgentNotificationStore(api);
+    statuses.set("old", "Completed");
+    store.observeRuns([notice("old")]);
+    await settle();
+
+    statuses.set("failed", "Running");
+    store.observeRuns([notice("failed")]);
+    await settle();
+    statuses.set("failed", "Failed");
+    store.observeRuns([notice("failed")]);
+    await settle();
+
+    store.setShown((conversationId) => conversationId === "c1");
+    statuses.set("open", "Running");
+    store.observeRuns([notice("open")]);
+    await settle();
+    statuses.set("open", "Completed");
+    store.observeRuns([notice("open")]);
+    await settle();
+
+    expect(store.getSnapshot().notifications).toEqual([]);
+  });
+
+  it("notifies for a turn this window started even when it ended before a notice was read", async () => {
+    const { api, statuses } = fakeApi();
+    const store = new AgentNotificationStore(api);
+    statuses.set("quick", "Completed");
+
+    store.watch("quick");
+    await settle();
+
+    expect(store.getSnapshot().notifications.map((entry) => entry.id)).toEqual(["quick"]);
+  });
+
+  it("dismisses the results of a discussion that was opened, and clearing keeps the run recorded", async () => {
+    const { api, statuses } = fakeApi();
+    const store = new AgentNotificationStore(api);
+    statuses.set("r1", "Completed");
+    store.watch("r1");
+    await settle();
+    expect(store.getSnapshot().notifications).toHaveLength(1);
+
+    store.clearFor("other");
+    expect(store.getSnapshot().notifications).toHaveLength(1);
+    store.clearFor("c1");
+    expect(store.getSnapshot().notifications).toEqual([]);
+
+    // The run was recorded, so a later notice for it adds nothing.
+    store.observeRuns([notice("r1")]);
+    await settle();
+    expect(store.getSnapshot().notifications).toEqual([]);
+  });
+});

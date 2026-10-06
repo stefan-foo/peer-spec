@@ -11,6 +11,7 @@ pub struct ProposedEdit {
 
 /// A decision does not resolve its originating conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ProposalStatus {
     Pending,
     Accepted,
@@ -26,6 +27,7 @@ pub enum ProposalStatus {
 /// `Applied` (every file installed), `Failed` (no file changed), `Reverted` (installed files were
 /// swapped back) and `Abandoned` (released by the user with every file kept as found).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SourceOperationStatus {
     Preparing,
     Applied,
@@ -73,6 +75,7 @@ pub enum SourceRecoveryAction {
 
 /// Bounded history rows retain the exact immutable version and acceptance-group identity.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalSummary {
     pub ordinal: i64,
     pub proposal_id: String,

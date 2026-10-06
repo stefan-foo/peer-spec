@@ -407,6 +407,22 @@ Each is a deliberate departure, with its reason:
     sidebar's "Show more" link.
 30. **Transient "Copied"** beside Copy complete discussion, and Resolve and Reopen disabled while
     the core saves; the native buttons show neither.
+31. **A run's last state stays as one quiet line** (agent.md §5, T3.3). The native composer shows
+    the run line only while the turn is active. The desktop composer keeps one caption line for the
+    discussion's newest run after it ended (state, model and effort, **Run details**), so the
+    enforcement matrix and weakest label of a finished turn (REQ-053.8, SCN-185) stay reachable on
+    a computer where a turn can end before anyone opens its details.
+32. **The weakest label sits in the run line, and Run details shows the whole matrix** with each
+    row's label, whether the probe checked it, the integrations, what each label means and the
+    documented residual risk. The native app has no such view yet.
+33. **Send stays beside Stop while a turn runs and a steering message is typed**; the native Send is
+    replaced by Stop and only Enter steers. The settled steering lines have **Dismiss**.
+34. **Continue conversation names its target.** The tooltip says "your latest comment" because the
+    desktop has no comment picker (the native default selection is the newest comment of a person).
+35. **Secret answers are masked.** A question the provider marks secret gets a password field; the
+    native form shows a plain field.
+36. **The provisional answer follows its end** while it streams, until the reader scrolls up; it is
+    a keyboard-reachable region and is not announced word by word (the state line is, politely).
 
 ## Implementation map
 
@@ -420,6 +436,7 @@ Each is a deliberate departure, with its reason:
 | `src/app/`                                    | Shell: `App` (split view), `WindowToolbar`, `Breadcrumb`, `WindowControls`, `windowChrome`                                                                 |
 | `src/features/discussions/`                   | The Discussions pane: list, thread, transcript markup, dialogs, anchors and markers (T3.1)                                                                 |
 | `src/features/composer/`                      | The composer: session (draft autosave, send, refinement), text input with skill mentions and popup, model controls, drafts of a specification (T3.2)       |
+| `src/features/agent/`                         | Agent runs in the composer: run line, details and enforcement matrix, question form, steering, retained action, notification bell (T3.3)                   |
 | `src/components/Gallery.tsx`                  | Non-routed gallery in the workbench layout; dev URL `/src/components/gallery.html`                                                                         |
 
 The shell uses the design tokens directly; the old alias tokens are gone. `main.tsx` applies the
