@@ -90,11 +90,14 @@ export function useDiscussionList(
     read().then(
       (result) => {
         if (request.current === mine) {
+          // This reload superseded any "More" request in flight.
+          setLoadingMore(false);
           setLoaded(result);
         }
       },
       (error: unknown) => {
         if (request.current === mine) {
+          setLoadingMore(false);
           // The loaded pages stay; the failure says why they may be out of date.
           setLoaded((previous) => ({
             key,
@@ -109,7 +112,15 @@ export function useDiscussionList(
   }, [ready, specificationId, scope, filter, key, reloads]);
 
   const loadMore = useCallback(() => {
-    if (specificationId === null || loaded?.key !== key || loaded.next === null) return;
+    // While a reload is pending its result would replace the extra page, so wait for it.
+    if (
+      specificationId === null ||
+      loaded?.key !== key ||
+      loaded.reloads !== reloads ||
+      loaded.next === null
+    ) {
+      return;
+    }
     const { next } = loaded;
     const mine = ++request.current;
     setLoadingMore(true);
@@ -139,7 +150,7 @@ export function useDiscussionList(
         }
       },
     );
-  }, [specificationId, scope, filter, key, loaded]);
+  }, [specificationId, scope, filter, key, loaded, reloads]);
 
   if (loaded?.key !== key) {
     return empty;
