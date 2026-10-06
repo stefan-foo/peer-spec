@@ -91,8 +91,9 @@ export function DiscussionList() {
           value={scope}
           onChange={discussions.setScope}
         />
-        <label className="discussion-filter">
-          <span>Show</span>
+        {/* The pop-up is named by its own label; the visible caption is not a second name. */}
+        <div className="discussion-filter">
+          <span aria-hidden="true">Show</span>
           <PopUpButton<DiscussionFilter>
             label="Show"
             size="small"
@@ -100,7 +101,7 @@ export function DiscussionList() {
             value={filter}
             onChange={discussions.setFilter}
           />
-        </label>
+        </div>
       </div>
       {discussions.creationFailure !== null && (
         <div className="discussion-list-notice">
@@ -137,7 +138,9 @@ export function DiscussionList() {
         }}
         emptyContent={
           list.loading ? (
-            <span className="discussion-list-empty">Loading…</span>
+            <span className="discussion-list-empty" role="status">
+              Loading…
+            </span>
           ) : (
             <span className="discussion-list-empty">
               <Icon name="discussions" size={24} />
@@ -218,7 +221,7 @@ function DraftRow({ draft }: { draft: Draft }) {
       </span>
       <span className="discussion-row-text">
         <span className="discussion-row-title">{preview}</span>
-        <span className="discussion-row-status">{snapshot.unsaved ? "Draft · Saving" : "Draft"}</span>
+        <span className="discussion-row-status">{snapshot.unsaved ? "Draft · Saving…" : "Draft"}</span>
       </span>
     </div>
   );

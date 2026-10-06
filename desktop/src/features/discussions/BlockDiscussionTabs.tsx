@@ -44,11 +44,14 @@ export function BlockDiscussionTabs({
     if (element === null) return;
     const measure = () => {
       const scrolls = element.scrollWidth > element.clientWidth + 1;
-      setOverflow({
-        scrolls,
-        before: element.scrollLeft > 1,
-        after: element.scrollLeft + element.clientWidth < element.scrollWidth - 1,
-      });
+      const before = element.scrollLeft > 1;
+      const after = element.scrollLeft + element.clientWidth < element.scrollWidth - 1;
+      // Scrolling measures on every event; only a change re-renders.
+      setOverflow((current) =>
+        current.scrolls === scrolls && current.before === before && current.after === after
+          ? current
+          : { scrolls, before, after },
+      );
     };
     measure();
     element.addEventListener("scroll", measure, { passive: true });
@@ -72,8 +75,11 @@ export function BlockDiscussionTabs({
     }
   }, [selectedId, tabs]);
 
+  // The arrows are `aria-disabled`, not `disabled`, at the strip's ends: focus stays on the arrow
+  // that was used, and it does nothing there.
   const scrollBy = (direction: -1 | 1) => {
     const element = strip.current;
+    if (direction === -1 ? !overflow.before : !overflow.after) return;
     element?.scrollBy({ left: direction * element.clientWidth * arrowStep });
   };
 
@@ -85,7 +91,7 @@ export function BlockDiscussionTabs({
           size="small"
           label="Scroll tabs left"
           icon={<Icon name="disclosure" size={12} />}
-          disabled={!overflow.before}
+          aria-disabled={!overflow.before}
           data-direction="before"
           onClick={() => {
             scrollBy(-1);
@@ -117,7 +123,7 @@ export function BlockDiscussionTabs({
           size="small"
           label="Scroll tabs right"
           icon={<Icon name="disclosure" size={12} />}
-          disabled={!overflow.after}
+          aria-disabled={!overflow.after}
           onClick={() => {
             scrollBy(1);
           }}

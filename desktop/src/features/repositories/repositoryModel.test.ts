@@ -12,8 +12,10 @@ import {
   filterBranches,
   footerTitle,
   isLinkedWorktree,
+  newBranchName,
+  progressFigure,
   progressForOperation,
-  progressText,
+  progressPhase,
 } from "./repositoryModel";
 
 const snapshot: RepositorySnapshot = {
@@ -127,14 +129,15 @@ describe("Git progress", () => {
     expect(progressForOperation(notices, "c")).toBeNull();
   });
 
-  it("shows the label until Git reports, then a percentage or a count", () => {
-    expect(progressText("Fetching branches…", null)).toBe("Fetching branches…");
-    expect(
-      progressText("Fetching branches…", { phase: "Receiving objects", completed: 45, total: 100 }),
-    ).toBe("Receiving objects 45%");
-    expect(
-      progressText("Fetching branches…", { phase: "Counting objects", completed: 812, total: null }),
-    ).toBe("Counting objects (812)");
+  it("shows the label until Git reports, then its phase with a percentage or a count", () => {
+    const receiving = { phase: "Receiving objects", completed: 45, total: 100 };
+    const counting = { phase: "Counting objects", completed: 812, total: null };
+    expect(progressPhase("Fetching branches…", null)).toBe("Fetching branches…");
+    expect(progressFigure(null)).toBeNull();
+    expect(progressPhase("Fetching branches…", receiving)).toBe("Receiving objects");
+    expect(progressFigure(receiving)).toBe("45%");
+    expect(progressPhase("Fetching branches…", counting)).toBe("Counting objects");
+    expect(progressFigure(counting)).toBe("(812)");
   });
 });
 
@@ -161,6 +164,15 @@ describe("the worktree sheet", () => {
     expect(existingWorktreeFor(draft({ newBranch: "next" }), inUse)).toBeNull();
     expect(existingWorktreeFor(draft({ detached: true }), inUse)).toBeNull();
     expect(existingWorktreeFor(draft({ useExisting: false }), free)).toBeNull();
+  });
+
+  it("treats a blank or padded new branch name by its trimmed value", () => {
+    expect(newBranchName(draft({ newBranch: "  next " }))).toBe("next");
+    expect(newBranchName(draft({ newBranch: "   " }))).toBe("");
+    // Only spaces do not count as a new branch: the existing worktree still opens.
+    expect(existingWorktreeFor(draft({ newBranch: "   " }), inUse)).toBe("C:/repo-topic");
+    expect(branchCheckedOutElsewhere(draft({ useExisting: false, newBranch: "  " }), inUse)).toBe(true);
+    expect(branchCheckedOutElsewhere(draft({ useExisting: false, newBranch: " next " }), inUse)).toBe(false);
   });
 
   it("refuses a branch that is checked out elsewhere until another way is chosen", () => {
