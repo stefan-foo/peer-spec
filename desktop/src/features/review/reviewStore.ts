@@ -118,6 +118,8 @@ export class DiscussionReview {
   private pageRows: ProposalRow[] = [];
   private latest: ProposalRow | null = null;
   private readonly presentationReads = new Map<string, Promise<void>>();
+  /** The newest started presentation read of each suggestion; older reads' results are ignored. */
+  private readonly readSequence = new Map<string, number>();
 
   constructor(
     readonly conversationId: string,
@@ -234,18 +236,29 @@ export class DiscussionReview {
 
   /**
    * Reads again the presentations views hold: an outstanding suggestion's preview depends on the
-   * current files, and a decided one changes only when its recorded state does.
+   * current files, and a decided one changes only when its recorded state does. A suggestion
+   * whose read failed is tried again. A shown unavailable acceptance is cleared, so the core is
+   * asked again against what the files are now.
    */
   private async rereadPresentations(): Promise<void> {
-    for (const [proposalId, held] of this.view.presentations) {
+    const ids = new Set([...this.view.presentations.keys(), ...this.view.readFailures.keys()]);
+    for (const proposalId of ids) {
+      const held = this.view.presentations.get(proposalId);
       const row = this.view.rows.find((candidate) => candidate.proposal_id === proposalId);
-      const summary = held.detail.summary;
+      const summary = held?.detail.summary;
       const changed =
+        held === undefined ||
+        summary === undefined ||
         row === undefined ||
         row.is_outstanding ||
         row.status !== summary.status ||
         row.operation_status !== summary.operation_status;
-      if (changed && this.view.deciding !== proposalId) await this.readPresentation(proposalId);
+      if (!changed || this.view.deciding === proposalId) continue;
+      this.set({
+        acceptUnavailable: without(this.view.acceptUnavailable, proposalId),
+        readFailures: without(this.view.readFailures, proposalId),
+      });
+      await this.readPresentation(proposalId);
     }
   }
 
@@ -255,24 +268,40 @@ export class DiscussionReview {
     void this.readPresentation(proposalId);
   }
 
-  private readPresentation(proposalId: string): Promise<void> {
+  /**
+   * Reads the suggestion's presentation, joining a read in flight unless `fresh` asks for a new
+   * one. A failure is kept in `readFailures`; neither result is applied once a newer read started.
+   */
+  private readPresentation(proposalId: string, fresh = false): Promise<void> {
     const inFlight = this.presentationReads.get(proposalId);
-    if (inFlight !== undefined) return inFlight;
-    const read = this.api
-      .presentation(proposalId)
+    if (inFlight !== undefined && !fresh) return inFlight;
+    const reading = this.read(proposalId);
+    const sequence = this.readSequence.get(proposalId);
+    const read: Promise<void> = reading
       .then(
-        (presentation) => {
-          this.adopt(presentation);
-        },
+        () => undefined,
         (error: unknown) => {
+          if (this.readSequence.get(proposalId) !== sequence) return;
           this.set({ readFailures: withEntry(this.view.readFailures, proposalId, describeFailure(error)) });
         },
       )
       .finally(() => {
-        this.presentationReads.delete(proposalId);
+        if (this.presentationReads.get(proposalId) === read) this.presentationReads.delete(proposalId);
       });
     this.presentationReads.set(proposalId, read);
     return read;
+  }
+
+  /**
+   * Starts a presentation read and shows its result unless a newer read of the suggestion started
+   * meanwhile. Returns what the core presented; rejects with the read's failure.
+   */
+  private async read(proposalId: string): Promise<ProposalPresentation> {
+    const sequence = (this.readSequence.get(proposalId) ?? 0) + 1;
+    this.readSequence.set(proposalId, sequence);
+    const presentation = await this.api.presentation(proposalId);
+    if (this.readSequence.get(proposalId) === sequence) this.adopt(presentation);
+    return presentation;
   }
 
   /** Shows a presentation and keeps the loaded rows in step with its summary. */
@@ -307,10 +336,14 @@ export class DiscussionReview {
       acceptUnavailable: without(this.view.acceptUnavailable, proposalId),
       readFailures: without(this.view.readFailures, proposalId),
     });
-    try {
-      this.adopt(await this.api.presentation(proposalId));
-    } catch (error: unknown) {
-      this.set({ failure: { proposalId, message: describeFailure(error) } });
+    await this.readPresentation(proposalId, true);
+    // A shown suggestion keeps its last presentation, so the failure is shown as a notice.
+    const message = this.view.readFailures.get(proposalId);
+    if (message !== undefined && this.view.presentations.has(proposalId)) {
+      this.set({
+        readFailures: without(this.view.readFailures, proposalId),
+        failure: { proposalId, message },
+      });
     }
   }
 
@@ -328,23 +361,24 @@ export class DiscussionReview {
     this.set({ deciding: proposalId, failure: null });
     try {
       await this.api.decide(request);
+      this.set({ acceptUnavailable: without(this.view.acceptUnavailable, proposalId) });
       try {
-        this.adopt(await this.api.presentation(proposalId));
+        await this.read(proposalId);
       } catch (error: unknown) {
+        // The shown evidence is out of date, so it is not shown; the failure offers another read.
         this.set({
           presentations: without(this.view.presentations, proposalId),
-          failure: {
+          readFailures: withEntry(
+            this.view.readFailures,
             proposalId,
-            message: `The decision was recorded, but the suggestion could not be read again: ${describeFailure(error)}. Review this version again.`,
-          },
+            `The decision was recorded, but the suggestion could not be read again: ${describeFailure(error)}`,
+          ),
         });
       }
     } catch (error: unknown) {
       let retained: ProposalDetail | null = null;
       try {
-        const read = await this.api.presentation(proposalId);
-        this.adopt(read);
-        retained = read.detail;
+        retained = (await this.read(proposalId)).detail;
       } catch (readError: unknown) {
         this.set({
           failure: {
@@ -363,11 +397,12 @@ export class DiscussionReview {
       if (retained !== null) {
         this.set({ failure: refusal.failure === null ? null : { proposalId, message: refusal.failure } });
       }
-      if (refusal.acceptUnavailable !== null) {
-        this.set({
-          acceptUnavailable: withEntry(this.view.acceptUnavailable, proposalId, refusal.acceptUnavailable),
-        });
-      }
+      this.set({
+        acceptUnavailable:
+          refusal.acceptUnavailable === null
+            ? without(this.view.acceptUnavailable, proposalId)
+            : withEntry(this.view.acceptUnavailable, proposalId, refusal.acceptUnavailable),
+      });
     } finally {
       this.set({ deciding: null });
     }

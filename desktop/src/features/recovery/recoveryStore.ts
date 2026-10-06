@@ -101,8 +101,8 @@ export class RecoveryBlockers {
       this.repeat = true;
       return this.reading;
     }
-    const reading = this.readUntilCurrent().finally(() => {
-      this.reading = null;
+    const reading: Promise<void> = this.readUntilCurrent().finally(() => {
+      if (this.reading === reading) this.reading = null;
     });
     this.reading = reading;
     return reading;
@@ -119,15 +119,19 @@ export class RecoveryBlockers {
       }
       again = this.repeat;
     }
+    // Cleared here rather than when the promise settles, so a refresh asked for between the last
+    // read and that settling starts a read instead of joining one that is over.
+    this.reading = null;
   }
 
   /**
-   * Sends the person's confirmed `action` for `blocker` and reads the blockers again. Does nothing
-   * when the blocker does not offer the action or an action for its operation is in flight.
+   * Sends the person's confirmed `action` for `blocker` and reads the blockers again; the
+   * operation counts as resolving until that read settled. Returns whether the action was sent:
+   * `false` when the blocker does not offer the action or an action for its operation is in flight.
    */
-  async resolve(blocker: RecoveryBlocker, action: RecoveryAction): Promise<void> {
+  async resolve(blocker: RecoveryBlocker, action: RecoveryAction): Promise<boolean> {
     const request = recoveryRequest(blocker, action);
-    if (request === null || this.view.resolving.has(request.operationId)) return;
+    if (request === null || this.view.resolving.has(request.operationId)) return false;
     const { operationId } = request;
     this.set({ resolving: withMember(this.view.resolving, operationId, true) });
     try {
@@ -135,10 +139,13 @@ export class RecoveryBlockers {
       this.set({ actionFailures: withEntry(this.view.actionFailures, operationId, null) });
     } catch (error: unknown) {
       this.set({ actionFailures: withEntry(this.view.actionFailures, operationId, describeFailure(error)) });
+    }
+    try {
+      await this.refresh();
     } finally {
       this.set({ resolving: withMember(this.view.resolving, operationId, false) });
     }
-    await this.refresh();
+    return true;
   }
 
   private set(change: Partial<RecoveryView>): void {

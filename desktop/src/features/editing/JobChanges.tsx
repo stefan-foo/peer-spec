@@ -7,7 +7,7 @@ import { describeFailure } from "../../ipc/host";
 import { FullReviewDialog } from "../review/FullReviewDialog";
 import { ProposalDiffBlock } from "../review/ProposalDiff";
 import { statusLabels } from "../review/reviewModel";
-import { useDiscussionReview } from "../review/useDiscussionReview";
+import { type ReviewState, useDiscussionReview } from "../review/useDiscussionReview";
 
 /**
  * The changes a request retained, read for the selected request only (`agent.md` §2.5): the
@@ -15,7 +15,7 @@ import { useDiscussionReview } from "../review/useDiscussionReview";
  * passages as numbered lines (removed and added lines marked), or the whole before and after
  * where the core could not compute a comparison. Reading previews the files against the current
  * source and decides nothing; Full review opens the suggestion's review, where it is accepted or
- * rejected. Read again when the request's state changes.
+ * rejected. Read again when the request's state or the suggestion's review state changes.
  */
 export function JobChanges({
   proposalId,
@@ -28,8 +28,11 @@ export function JobChanges({
   state: EditingJobState;
 }): ReactElement {
   const [reviewing, setReviewing] = useState(false);
-  const key = `${proposalId}/${state}`;
+  const review = useDiscussionReview(conversationId);
+  const row = review.rows.find((candidate) => candidate.proposal_id === proposalId);
+  const key = `${proposalId}/${state}/${row?.status ?? ""}/${row?.operation_status ?? ""}`;
   const [read, setRead] = useState<{
+    proposalId: string;
     key: string;
     detail: ProposalDetail | null;
     failure: string | null;
@@ -38,10 +41,10 @@ export function JobChanges({
     let current = true;
     previewProposal(proposalId).then(
       (detail) => {
-        if (current) setRead({ key, detail, failure: null });
+        if (current) setRead({ proposalId, key, detail, failure: null });
       },
       (error: unknown) => {
-        if (current) setRead({ key, detail: null, failure: describeFailure(error) });
+        if (current) setRead({ proposalId, key, detail: null, failure: describeFailure(error) });
       },
     );
     return () => {
@@ -49,7 +52,8 @@ export function JobChanges({
     };
   }, [key, proposalId]);
 
-  const shown = read?.key === key ? read : null;
+  // The last read of this suggestion stays shown while a changed review state is read again.
+  const shown = read?.proposalId === proposalId ? read : null;
   return (
     <section className="activity-changes" aria-label="Changes">
       <h4 className="activity-section-title">Changes</h4>
@@ -80,7 +84,7 @@ export function JobChanges({
       {reviewing && (
         <JobFullReview
           proposalId={proposalId}
-          conversationId={conversationId}
+          state={review}
           onClose={() => {
             setReviewing(false);
           }}
@@ -93,14 +97,13 @@ export function JobChanges({
 /** The full review of the request's suggestion, following its discussion's review while open. */
 function JobFullReview({
   proposalId,
-  conversationId,
+  state,
   onClose,
 }: {
   proposalId: string;
-  conversationId: string;
+  state: ReviewState;
   onClose: () => void;
 }): ReactElement | null {
-  const state = useDiscussionReview(conversationId);
   if (state.review === null) return null;
   return <FullReviewDialog proposalId={proposalId} view={state} review={state.review} onClose={onClose} />;
 }

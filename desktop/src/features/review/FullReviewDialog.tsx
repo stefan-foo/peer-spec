@@ -67,7 +67,21 @@ export function FullReviewDialog({
       {presentation === undefined && readFailure === null && (
         <LoadingStatus>Loading suggestion…</LoadingStatus>
       )}
-      {presentation === undefined && readFailure !== null && <InlineNotice>{readFailure}</InlineNotice>}
+      {presentation === undefined && readFailure !== null && (
+        <>
+          <InlineNotice>{readFailure}</InlineNotice>
+          <div className="proposal-decisions">
+            <Button
+              disabled={busy}
+              onClick={() => {
+                void review.refreshPresentation(proposalId);
+              }}
+            >
+              Try again
+            </Button>
+          </div>
+        </>
+      )}
       {presentation !== undefined && (
         <ReviewContent
           presentation={presentation}

@@ -183,11 +183,27 @@ pub(super) fn configuration_at<C: std::ops::Deref<Target = Connection>>(
 /// Atomically writes only personal provider choices; review and source records remain in SQLite.
 /// The default model is written as its provider's identifier (`model_provider`) and model
 /// identifier (`model`).
+///
+/// The switches are saved on their own ([`save_switches`]) and may change while the caller
+/// validates its selection, so a store that already holds settings keeps its saved switches; the
+/// caller's switches are used only for the first save.
 pub(super) fn save_configuration(
     store: &Store,
     configuration: &AgentConfiguration,
 ) -> Result<(), WorkbenchError> {
-    write_settings(store, Some(configuration), &configuration.switches())
+    let stored = settings(store)?;
+    let first_save =
+        stored.configuration.is_none() && !store.directory.join(SETTINGS_FILE).try_exists()?;
+    let switches = if first_save {
+        configuration.switches()
+    } else {
+        stored.switches
+    };
+    write_settings(
+        store,
+        Some(&configuration.clone().with_switches(switches)),
+        &switches,
+    )
 }
 
 /// Atomically saves the switches, keeping the saved model selection as it is. Without a saved
@@ -195,13 +211,7 @@ pub(super) fn save_configuration(
 pub(super) fn save_switches(store: &Store, switches: AgentSwitches) -> Result<(), WorkbenchError> {
     let saved = settings(store)?
         .configuration
-        .map(|saved| AgentConfiguration {
-            mcp_servers_enabled: switches.mcp_servers_enabled,
-            plugins_enabled: switches.plugins_enabled,
-            skills_enabled: switches.skills_enabled,
-            debug_diagnostics: switches.debug_diagnostics,
-            ..saved
-        });
+        .map(|saved| saved.with_switches(switches));
     write_settings(store, saved.as_ref(), &switches)
 }
 
@@ -530,12 +540,21 @@ fn recover_run(store: &Store, snapshot: &str) -> Result<bool, WorkbenchError> {
 
 /// [`recover`] on the section's writer, publishing every run it interrupted after its commit.
 /// A run whose recovery fails becomes a blocker for its discussion (with `RecoveryChanged` for
-/// its specification) instead of failing the caller.
+/// its specification) instead of failing the caller; a run that recovers clears its blocker with
+/// the same notice.
 pub(super) fn recover_published(state: &WriterSection<'_>) -> Result<(), WorkbenchError> {
     let recovery = recover(&state.store)?;
     for run_id in recovery.interrupted {
-        state.recovery().run_recovered(&run_id);
+        let cleared = state.recovery().run_recovered(&run_id);
         publish_run(state, &run_id)?;
+        if let Some(blocker) = cleared {
+            match blocker.specification_id {
+                Some(specification_id) => {
+                    state.publish(ChangeKind::RecoveryChanged { specification_id })?
+                }
+                None => state.publish(ChangeKind::Resync)?,
+            };
+        }
     }
     for failure in recovery.failures {
         let specification_id = failure.specification_id.clone();
@@ -645,9 +664,12 @@ mod tests {
             saved.configuration,
             Some(AgentConfiguration {
                 skills_enabled: true,
-                ..selection
+                ..selection.clone()
             })
         );
+        // A selection validated before the switches changed does not write its stale switches.
+        save_configuration(&store, &selection).unwrap();
+        assert_eq!(settings(&store).unwrap().switches, flipped);
         let source = std::fs::read_to_string(directory.join(SETTINGS_FILE)).unwrap();
         assert!(
             parse_settings(&source.replace("model = \"gpt-6-astra\"\n", "")).is_err(),
