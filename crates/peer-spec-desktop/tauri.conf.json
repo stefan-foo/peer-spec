@@ -65,9 +65,16 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "cef": {
+      "embed": true
+    },
     "windows": {
+      "webviewInstallMode": {
+        "type": "skip"
+      },
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "compression": "zlib"
       }
     },
     "macOS": {
