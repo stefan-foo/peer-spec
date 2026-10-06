@@ -17,7 +17,8 @@
 //! title (`capabilities/window-discussion.json`).
 //!
 //! The main window is the application window: when it is destroyed the application exits, and
-//! with it every detached discussion window ([`exit_with_main_window`]).
+//! with it every detached discussion window. Closing it quits on Windows and Linux and hides it on
+//! macOS ([`on_main_window_event`]).
 
 use tauri::webview::NewWindowResponse;
 use tauri::{
@@ -172,11 +173,44 @@ pub(crate) fn open_discussion<R: Runtime>(
     }
 }
 
-/// Ends the application when its main window is destroyed, so that no detached discussion window
-/// keeps the process running without it.
-pub(crate) fn exit_with_main_window<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
-    if window.label() == MAIN && matches!(event, WindowEvent::Destroyed) {
-        window.app_handle().exit(0);
+/// Applies each OS's rule for closing the main window (T3.5).
+///
+/// - Windows and Linux: closing the main window quits. The interface takes the close request
+///   (`desktop/src/app/QuitFlow.tsx` listens for it, so Tauri keeps the window open) and runs the
+///   quit flow, which exits through `release_and_quit`. A window whose interface does not take it
+///   (a refused launch, or an interface that has not started) closes, and its destruction exits.
+/// - macOS: closing the last window keeps the application running with its menu bar, as the
+///   native app does. The main window is hidden, not destroyed, so its drafts, selection and
+///   reading positions stay; the Dock icon ([`reopen`]) and any menu command bring it back, and
+///   Quit (Cmd+Q) runs the quit flow.
+///
+/// On every OS the destruction of the main window ends the application, so that no detached
+/// discussion window keeps the process running without it.
+pub(crate) fn on_main_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
+    if window.label() != MAIN {
+        return;
+    }
+    match event {
+        #[cfg(target_os = "macos")]
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            if let Err(error) = window.hide() {
+                eprintln!("Peer Spec could not hide its window: {error}");
+            }
+        }
+        WindowEvent::Destroyed => window.app_handle().exit(0),
+        _ => {}
+    }
+}
+
+/// macOS: a click on the Dock icon while no window is visible shows the main window again.
+#[cfg(target_os = "macos")]
+pub(crate) fn reopen<R: Runtime>(app: &AppHandle<R>, has_visible_windows: bool) {
+    if has_visible_windows {
+        return;
+    }
+    if let Err(error) = focus_main(app) {
+        eprintln!("Peer Spec could not show its window: {error}");
     }
 }
 

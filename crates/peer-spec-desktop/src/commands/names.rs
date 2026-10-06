@@ -103,4 +103,7 @@ pub const COMMANDS: &[&str] = &[
     "save_agent_question_draft",
     "answer_agent_questions",
     "agent_steering",
+    "prepare_shutdown",
+    "stop_all_agents",
+    "release_and_quit",
 ];

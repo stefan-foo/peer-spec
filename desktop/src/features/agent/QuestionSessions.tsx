@@ -66,9 +66,22 @@ export class QuestionRegistry {
   flushAll(): Promise<unknown> {
     return Promise.all([...this.sessions.values()].map((session) => session.flush()));
   }
+
+  /** Saves every session's answers before quitting and tells whether every answer was saved. */
+  async prepareToQuit(): Promise<boolean> {
+    await this.flushAll();
+    return [...this.sessions.values()].every((session) => !session.getSnapshot().hasUnsavedInput);
+  }
 }
 
 const QuestionRegistryContext = createContext<QuestionRegistry | null>(null);
+
+/** The window's question sessions. */
+export function useQuestionRegistry(): QuestionRegistry {
+  const registry = useContext(QuestionRegistryContext);
+  if (registry === null) throw new Error("useQuestionRegistry needs a QuestionSessionsProvider");
+  return registry;
+}
 
 /** Provides the window's question sessions and saves them when the window hides or closes. */
 export function QuestionSessionsProvider({ children }: { children: ReactNode }) {
