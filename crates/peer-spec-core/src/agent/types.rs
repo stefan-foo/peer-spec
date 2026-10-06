@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// Explicit discussion actions separate answering from authoring immutable review suggestions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum AgentActionIntent {
     Answer,
     RequestEdit,
@@ -13,6 +14,7 @@ pub enum AgentActionIntent {
 
 /// Retained action metadata names the exact posted human message version in an immutable capture.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentAction {
     pub intent: AgentActionIntent,
     pub trigger_message_id: String,
@@ -75,6 +77,7 @@ pub struct AgentSetup {
 }
 /// Durable execution state. Terminal states cannot accept clarification answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum AgentRunStatus {
     Preparing,
     Running,
@@ -96,12 +99,14 @@ impl AgentRunStatus {
 }
 /// A provider option is untrusted text presented without executing it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentQuestionOption {
     pub label: String,
     pub description: String,
 }
 /// A bounded clarification question with its provider-owned identity.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentQuestion {
     pub id: String,
     pub header: String,
@@ -113,6 +118,7 @@ pub struct AgentQuestion {
 }
 /// A live request belongs to exactly one originating run and provider turn.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentQuestionRequest {
     pub request_id: String,
     pub questions: Vec<AgentQuestion>,
@@ -124,12 +130,15 @@ pub struct AgentQuestionRequest {
 }
 /// Explicit submitted text; empty or stale answers are never inferred as consent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(deny_unknown_fields)]
 pub struct AgentAnswer {
     pub question_id: String,
     pub answers: Vec<String>,
 }
 /// Distinguishes local admission from confirmed provider delivery or a posted-only response.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum AgentAnswerDelivery {
     Queued,
     Delivered,
@@ -139,6 +148,7 @@ pub enum AgentAnswerDelivery {
 
 /// Versioned local input for one immutable question request; submission is a separate operation.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentQuestionDraft {
     pub run_id: String,
     pub request: AgentQuestionRequest,
@@ -151,6 +161,7 @@ pub struct AgentQuestionDraft {
 }
 /// Capture publication is separate from admission; Pending never supplies source evidence to a provider.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum AgentCaptureState {
     Pending,
     Ready { digest: String },
@@ -168,6 +179,7 @@ impl AgentCaptureState {
 }
 /// Native snapshot retains its originating identities through navigation and provider loss.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentRun {
     pub run_id: String,
     pub conversation_id: String,
@@ -187,6 +199,7 @@ pub struct AgentRun {
 
 /// Durable steering acknowledgement; queued or sending never implies model delivery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum AgentSteeringStatus {
     Queued,
     Sending,
@@ -197,6 +210,7 @@ pub enum AgentSteeringStatus {
 
 /// Exact posted comment and delivery status for an explicit, idempotent steering request.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentSteering {
     pub request_id: String,
     pub run_id: String,

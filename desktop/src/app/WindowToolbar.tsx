@@ -1,6 +1,8 @@
 import { Icon, IconButton, SegmentedControl } from "../components";
 import type { SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
+import type { AgentNotification } from "../features/agent/agentNotifications";
+import { NotificationBell } from "../features/agent/NotificationInbox";
 import { useDiscussions } from "../features/discussions/DiscussionsContext";
 import { discussionsToggleId } from "../features/discussions/DiscussionsPanel";
 import { useReaderControls } from "../features/reader/ReaderControls";
@@ -62,6 +64,8 @@ interface WindowToolbarProps {
   /** The selected project or specification, shown as the location. */
   selected: SelectedEntry | null;
   onSelect: (selection: CatalogSelection) => void;
+  /** Opens the discussion a notification names. */
+  onOpenNotification: (notification: AgentNotification) => void;
 }
 
 const readerModes = [
@@ -72,9 +76,10 @@ const readerModes = [
 /**
  * The content column's part of the unified title bar, in the native order: the app name and the
  * location, then the document tools. The presentation (Read or Source) and the zoom work on the
- * shown document (T2.9). Discussions shows or hides the discussions pane (T3.1). Tools of features
- * that are not built yet (notifications, activity, open in editor, outline) are present but disabled, so the layout is final and nothing
- * pretends to work. On Windows the caption buttons end the bar.
+ * shown document (T2.9). Discussions shows or hides the discussions pane (T3.1), and the bell is the
+ * agent notification inbox (T3.3). Tools of features that are not built yet (activity, open in
+ * editor, outline) are present but disabled, so the layout is final and nothing pretends to work.
+ * On Windows the caption buttons end the bar.
  */
 export function WindowToolbar({
   chrome,
@@ -82,6 +87,7 @@ export function WindowToolbar({
   onToggleSidebar,
   selected,
   onSelect,
+  onOpenNotification,
 }: WindowToolbarProps) {
   const reader = useReaderControls();
   const discussions = useDiscussions();
@@ -109,12 +115,7 @@ export function WindowToolbar({
               discussions.setPanelOpen(!discussions.panelOpen);
             }}
           />
-          <IconButton
-            variant="toolbar"
-            label="Agent notifications"
-            icon={<Icon name="notifications" />}
-            disabled
-          />
+          <NotificationBell onOpen={onOpenNotification} />
           <IconButton variant="toolbar" label="Activity" icon={<Icon name="activity" />} disabled />
         </div>
         <div className="toolbar-group toolbar-group-open" role="group" aria-label="Open">

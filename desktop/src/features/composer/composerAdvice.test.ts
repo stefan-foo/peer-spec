@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import type { ComposerState, Draft } from "../../generated/bindings";
+import type { AgentRunStatus, ComposerState, Draft, Message } from "../../generated/bindings";
 import type { ComposerSnapshot } from "./composerSession";
-import { modeLabel, sendAdvice, sendUnavailableMessage } from "./composerAdvice";
+import {
+  canResumeConversation,
+  hasComposerActiveRun,
+  modeLabel,
+  sendAdvice,
+  sendUnavailableMessage,
+} from "./composerAdvice";
 
 const draft = (conversationId: string | null): Draft => ({
   composer_preferences: { mode: "comment", model: null },
@@ -34,6 +40,13 @@ function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
     state: readyState,
     stateFailure: null,
     activeRunId: null,
+    latestRunId: null,
+    messageVersion: 3,
+    latestHuman: null,
+    pendingAction: null,
+    steering: null,
+    stopFailure: null,
+    stopping: false,
     posting: false,
     submissionPending: false,
     failure: null,
@@ -45,8 +58,23 @@ function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
   };
 }
 
-const advise = (overrides: Partial<ComposerSnapshot>, discoveringModels = false) =>
-  sendAdvice({ snapshot: snapshot(overrides), discoveringModels });
+const comment: Message = {
+  id: "m1",
+  conversation_id: "c1",
+  ordinal: 1,
+  version: 1,
+  body: "Please look",
+  html: "<p>Please look</p>",
+  actor: "local-human",
+  author: "LocalHuman",
+  recorded_at: "2026-10-06T10:00:00Z",
+};
+
+const advise = (
+  overrides: Partial<ComposerSnapshot>,
+  discoveringModels = false,
+  runStatus: AgentRunStatus | null = "Running",
+) => sendAdvice({ snapshot: snapshot(overrides), discoveringModels, runStatus });
 
 describe("sendAdvice", () => {
   it("lets a comment through whatever the core says about agents", () => {
@@ -93,6 +121,82 @@ describe("sendAdvice", () => {
   it("replays a submission whose outcome is not known, even for a draft the core would refuse", () => {
     const refused = { ...readyState, send_unavailable: "ModelMissing" } as const;
     expect(advise({ submissionPending: true, state: refused }).canSend).toBe(true);
+  });
+
+  it("steers only a turn that is working, and settles a held action or steering comment first", () => {
+    expect(advise({ activeRunId: "r1" }, false, "Preparing").canSend).toBe(false);
+    expect(advise({ activeRunId: "r1" }, false, "WaitingForAnswers").canSend).toBe(false);
+    expect(advise({ activeRunId: "r1" }, false, null).canSend).toBe(false);
+    const steering = { requestId: "s", runId: "r1", comment: null, status: null, failure: null };
+    expect(advise({ activeRunId: "r1", steering: { ...steering, following: true } }).canSend).toBe(false);
+    expect(advise({ activeRunId: "r1", steering: { ...steering, following: false } }).canSend).toBe(true);
+    const pending = {
+      runId: "a",
+      conversationId: "c1",
+      expectedMessageVersion: 3,
+      triggerMessageId: "m1",
+      intent: "Answer",
+      admitting: false,
+      mayRetire: false,
+      notice: null,
+    } as const;
+    expect(advise({ pendingAction: pending }).canSend).toBe(false);
+    // A comment is only a note: it posts whatever agent action is held.
+    expect(advise({ mode: "comment", pendingAction: pending }).canSend).toBe(true);
+  });
+});
+
+describe("Continue conversation", () => {
+  const empty = { projection: { text: "", mentions: [] }, latestHuman: comment };
+
+  it("acts on the newest posted comment when an Ask or Agent composer is empty", () => {
+    expect(advise(empty)).toMatchObject({ canSend: true, resume: true });
+    expect(advise({ ...empty, mode: "ask" }).help).toBe("Ask Codex about your latest comment");
+    expect(advise({ ...empty, mode: "agent" }).help).toBe(
+      "Ask Codex to propose changes from your latest comment",
+    );
+  });
+
+  it("is not offered for a comment, without a comment to act on, or when the worker takes the draft", () => {
+    expect(advise({ ...empty, mode: "comment" }).resume).toBe(false);
+    expect(advise({ ...empty, latestHuman: null }).resume).toBe(false);
+    const worker = { ...readyState, editing_action: "SubmitWork" } as const;
+    expect(advise({ ...empty, mode: "agent", state: worker }).resume).toBe(false);
+  });
+
+  it("follows the core's answer and holds back for a turn, a retained action or a steering comment", () => {
+    const unavailable = { ...readyState, send_unavailable: "ModelMissing" } as const;
+    expect(advise({ ...empty, state: unavailable })).toMatchObject({
+      canSend: false,
+      resume: true,
+      notice: "Choose a model before sending.",
+    });
+    expect(advise({ ...empty, state: null }).canSend).toBe(false);
+    expect(advise({ ...empty, activeRunId: "r1" }).canSend).toBe(false);
+    expect(canResumeConversation(snapshot(empty))).toBe(true);
+    expect(canResumeConversation(snapshot({ ...empty, messageVersion: null }))).toBe(false);
+    expect(advise(empty, true).canSend).toBe(false);
+  });
+});
+
+describe("Stop", () => {
+  it("is the composer's own turn in progress, not one the next message queues behind or the worker runs", () => {
+    expect(hasComposerActiveRun(snapshot({ activeRunId: "r1" }))).toBe(true);
+    expect(hasComposerActiveRun(snapshot({}))).toBe(false);
+    expect(
+      hasComposerActiveRun(
+        snapshot({ activeRunId: "r1", state: { ...readyState, next_submission_queued: true } }),
+      ),
+    ).toBe(false);
+    expect(
+      hasComposerActiveRun(
+        snapshot({
+          activeRunId: "r1",
+          mode: "agent",
+          state: { ...readyState, editing_action: "SubmitWork" },
+        }),
+      ),
+    ).toBe(false);
   });
 });
 

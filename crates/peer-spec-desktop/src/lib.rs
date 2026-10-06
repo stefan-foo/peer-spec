@@ -167,6 +167,20 @@ pub fn run() {
             commands::editing::save_agent_edit_preferences,
             commands::editing::editing_options,
             commands::editing::save_editing_options,
+            commands::agent_runs::agent_run,
+            commands::agent_runs::find_agent_run,
+            commands::agent_runs::stop_agent,
+            commands::agent_runs::agent_action,
+            commands::agent_runs::agent_run_proposal,
+            commands::agent_runs::agent_run_containment,
+            commands::agent_runs::begin_agent_action,
+            commands::agent_runs::latest_human_message,
+            commands::agent_runs::message_page_containing,
+            commands::agent_runs::list_agent_question_drafts,
+            commands::agent_runs::read_agent_question_draft,
+            commands::agent_runs::save_agent_question_draft,
+            commands::agent_runs::answer_agent_questions,
+            commands::agent_runs::agent_steering,
         ])
         .register_uri_scheme_protocol(content::RENDERER_SCHEME, content::serve_renderer)
         .register_asynchronous_uri_scheme_protocol(content::ASSET_SCHEME, content::serve_asset)
