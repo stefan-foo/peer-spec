@@ -354,7 +354,7 @@
  */
 .settings-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 20px 56px;
+  grid-template-columns: max-content minmax(0, 1fr) 20px 56px;
   column-gap: var(--space-3);
   align-items: center;
   min-height: var(--size-row-height);
@@ -371,8 +371,11 @@
   justify-content: flex-end;
 }
 
-/* The pop-up of a row is 250 wide, so the pop-ups of a page line up. */
-.settings-row-control .ps-popup {
+/*
+ * The pop-up of a row is 250 wide, so the pop-ups of a page line up. Only a direct child: the model
+ * and reasoning pop-ups nested in a model pair size themselves (.agent-model-choice).
+ */
+.settings-row-control > .ps-popup {
   flex: 0 0 250px;
   width: 250px;
 }
@@ -535,19 +538,30 @@
   user-select: text;
 }
 
-/* The model and reasoning pop-ups of a model row; the model one gets the room. */
+/*
+ * The model and reasoning pop-ups of a model row; the model one gets the room. Both share the
+ * control column with flex-basis 0 and shrink (min-width 0) up to their maximum width, so a narrow
+ * window never pushes the pair over the info and status columns.
+ */
 .agent-model-choice {
-  display: inline-flex;
+  display: flex;
+  flex: 1 1 0;
   gap: var(--space-3);
   align-items: center;
+  min-width: 0;
+  max-width: calc(170px + 80px + var(--space-3));
 }
 
 .agent-model-choice > .ps-popup:nth-last-child(2) {
-  width: 170px;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 170px;
 }
 
 .agent-model-choice > .ps-popup:last-child {
-  width: 80px;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 80px;
 }
 
 .agent-model-warning {
