@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Button, Icon, InlineNotice, ModalDialog } from "../components";
+import { Button, Icon, InlineNotice, ModalDialog, useFocusAfterBusy } from "../components";
 import type { WorkbenchFailure } from "../generated/bindings";
 import { describeFailure } from "../ipc/host";
 import { quitApplication, retryOpen, startFresh } from "../ipc/startup";
@@ -33,6 +33,7 @@ export function StoreRefusalScreen({ failure, onOpened }: StoreRefusalScreenProp
   const [busy, setBusy] = useState(false);
   const [attemptFailure, setAttemptFailure] = useState<string | null>(null);
   const [confirmingStartFresh, setConfirmingStartFresh] = useState(false);
+  useFocusAfterBusy(busy);
 
   const retry = async () => {
     setBusy(true);

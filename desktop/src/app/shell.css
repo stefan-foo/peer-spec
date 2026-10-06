@@ -80,3 +80,13 @@ body {
   font-size: var(--font-size-caption);
   color: var(--color-text-secondary);
 }
+
+/* Text for assistive technology only, for example the text of a live region that has no visual. */
+.ps-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}

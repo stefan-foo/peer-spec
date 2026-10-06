@@ -109,7 +109,7 @@ export function Gallery(): ReactElement {
       {noticeVisible ? (
         <div className="gallery-notice">
           <InlineNotice
-            title="Couldn't open specification"
+            title="Couldn’t open specification"
             onDismiss={() => {
               setNoticeVisible(false);
             }}

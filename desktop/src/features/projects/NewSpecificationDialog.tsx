@@ -145,6 +145,7 @@ export function NewSpecificationDialog({
           <span>Title</span>
           <input
             type="text"
+            autoComplete="off"
             value={title}
             disabled={creating}
             autoFocus
@@ -159,6 +160,7 @@ export function NewSpecificationDialog({
           <input
             id={folderId}
             type="text"
+            autoComplete="off"
             value={folder}
             spellCheck={false}
             disabled={creating}

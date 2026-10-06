@@ -89,15 +89,15 @@
 
 .search-field-clear {
   position: absolute;
-  right: 3px;
+  right: 2px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   margin: 0;
   padding: 0;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   background: transparent;
   border: 0;
   border-radius: 50%;
@@ -105,11 +105,15 @@
 }
 
 .search-field-clear:hover {
-  color: var(--color-text-secondary);
+  color: var(--color-text);
 }
 
 .search-field-clear:focus-visible {
   outline: var(--size-focus-ring) solid var(--color-focus-ring);
+}
+
+.sidebar-search-count:empty {
+  position: absolute;
 }
 
 .sidebar-search-count {
@@ -287,6 +291,18 @@
   background: var(--color-selection-active);
 }
 
+/* Forced colors turn the selection into Highlight, so its text and glyphs must be HighlightText. */
+@media (forced-colors: active) {
+  .tree-row-selected,
+  .tree-row-selected .tree-icon,
+  .tree-row-selected .tree-disclosure,
+  .tree-row-selected .tree-secondary,
+  .tree-row-selected .tree-trust-badge,
+  .tree-row-selected .tree-row-actions .ps-button {
+    color: HighlightText;
+  }
+}
+
 .tree-row-section {
   margin-top: var(--space-3);
   font-size: var(--font-size-caption);
@@ -366,7 +382,7 @@
 .tree-link {
   padding-left: calc(14px + var(--space-2-5));
   font-size: var(--font-size-callout);
-  color: var(--color-accent);
+  color: var(--color-link);
 }
 
 /* Row actions: shown on hover, keyboard focus, selection and while the menu is open. */
@@ -379,6 +395,7 @@
 .tree-row:hover > .tree-row-actions,
 .tree-row-selected > .tree-row-actions,
 .tree-row-actions[data-open="true"],
+.tree-row:focus-within > .tree-row-actions,
 .catalog-tree [role="treeitem"]:focus-visible > .tree-row > .tree-row-actions {
   visibility: visible;
 }
@@ -492,11 +509,22 @@
   white-space: nowrap;
 }
 
-/* Specification locations: one field per row with its remove button; Tab choices open below. */
+/*
+ * Scrolling lists clip at the padding box, which cuts the focus ring (width plus its 1 px offset)
+ * of the controls at their edge. `--ring-room` is that space as padding, taken back with an equal
+ * negative margin, so the layout does not move.
+ */
+.location-list,
+.visibility-list,
+.archive-list {
+  --ring-room: calc(var(--size-focus-ring) + 1px);
+}
+
+/* Specification locations: one field per row with its remove button; Tab choices open in a popup. */
 .location-list {
   max-height: 240px;
-  margin: 0;
-  padding: 0;
+  margin: calc(-1 * var(--ring-room));
+  padding: var(--ring-room);
   overflow: auto;
   list-style: none;
 }
@@ -520,14 +548,15 @@
   min-width: 0;
 }
 
+/* Fixed and placed under the field by useAnchoredOverlay, so the scrolling list cannot clip it. */
 .location-choices {
-  position: absolute;
-  top: 100%;
-  right: 0;
+  position: fixed;
+  top: 0;
   left: 0;
-  z-index: 1;
+  z-index: 1000;
+  box-sizing: border-box;
   max-height: 160px;
-  margin: 2px 0 0;
+  margin: 0;
   padding: var(--space-1);
   overflow: auto;
   list-style: none;
@@ -603,8 +632,8 @@
   flex-direction: column;
   gap: var(--space-2);
   max-height: 240px;
-  margin: 0;
-  padding: 0;
+  margin: calc(-1 * var(--ring-room));
+  padding: var(--ring-room);
   overflow: auto;
   list-style: none;
 }
@@ -618,8 +647,8 @@
 
 .archive-list {
   list-style: none;
-  margin: var(--space-4) 0;
-  padding: 0;
+  margin: calc(var(--space-4) - var(--ring-room)) calc(-1 * var(--ring-room));
+  padding: var(--ring-room);
   max-height: 50vh;
   overflow: auto;
 }
@@ -660,6 +689,7 @@
 }
 
 .archive-entry-path {
+  overflow-wrap: anywhere;
   font-size: var(--font-size-caption);
   color: var(--color-text-secondary);
 }
@@ -675,6 +705,7 @@
 }
 
 .reader-selection-title {
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: var(--font-size-title1);
   font-weight: var(--font-weight-semibold);

@@ -1,6 +1,6 @@
 import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { Button, Icon, IconButton, InlineNotice } from "../../components";
+import { Button, Icon, IconButton, InlineNotice, useFocusAfterBusy } from "../../components";
 import type { Conversation, DiscussionAnchor } from "../../generated/bindings";
 import {
   exportDiscussion,
@@ -25,6 +25,9 @@ import { useTranscript } from "./useTranscript";
 
 /** The part of an original revision digest the native app shows. */
 const shownRevisionCharacters = 8;
+
+/** How long "Copied" stays after copying the discussion. */
+const copiedStatusMilliseconds = 2000;
 
 /** The tallest the transcript of an inline card grows before it scrolls (`conversations-review.md` §4). */
 const inlineTranscriptMaximumHeight = 250;
@@ -52,12 +55,12 @@ export interface InlineThreadChrome {
 export interface PageThreadChrome {
   /** The discussion no longer exists (it was deleted); the window has nothing left to show. */
   onGone: () => void;
-  /** The discussion's current title, for the window's title. */
+  /** The discussion’s current title, for the window's title. */
   onTitle: (title: string) => void;
 }
 
 /**
- * One discussion's thread (`conversations-review.md` §3, §4, §5, §9), in the Discussions pane, in
+ * One discussion’s thread (`conversations-review.md` §3, §4, §5, §9), in the Discussions pane, in
  * a detached window or in the inline card under its block. The pane shows the title with Rename, the actions (Show in
  * document, Edit comment, Copy, Resolve or Reopen, Delete), for an inline discussion its source
  * evidence and attachment with Reattach, a find bar, and the transcript. The card shows a compact
@@ -68,7 +71,7 @@ export interface PageThreadChrome {
  * the list's unread state. The detached window shows the pane's thread over the full window, as the
  * native app's discussion window does, without what needs the main window's reader (Show in
  * document, Reattach, document links). Under the transcript of every presentation is the
- * discussion's composer (`ThreadComposer`), where a reply is written, saved and sent.
+ * discussion’s composer (`ThreadComposer`), where a reply is written, saved and sent.
  */
 export function DiscussionThread({
   conversationId: selectedId,
@@ -111,6 +114,32 @@ export function DiscussionThread({
   const [deleting, setDeleting] = useState(false);
   const [find, setFind] = useState<ReaderControls["find"]>({ open: false, focusRequest: 0, step: null });
   const [findTarget, setFindTarget] = useState<FindTarget | null>(null);
+  // Resolve and Reopen wait for the core; Copy says it worked for a moment.
+  const [resolving, setResolving] = useState(false);
+  useFocusAfterBusy(resolving);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => {
+      setCopied(false);
+    }, copiedStatusMilliseconds);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [copied]);
+  // Closing the rename field puts focus back on the Rename button that opened it.
+  const renameButton = useRef<HTMLButtonElement>(null);
+  const restoreRenameFocus = useRef(false);
+  useEffect(() => {
+    if (renaming === null && restoreRenameFocus.current) {
+      restoreRenameFocus.current = false;
+      renameButton.current?.focus();
+    }
+  }, [renaming]);
+  const closeRename = () => {
+    restoreRenameFocus.current = true;
+    setRenaming(null);
+  };
 
   // Another discussion starts without the previous one's transient state.
   const [stateFor, setStateFor] = useState(selectedId);
@@ -120,6 +149,7 @@ export function DiscussionThread({
     setRenaming(null);
     setEditing(false);
     setDeleting(false);
+    setCopied(false);
     setFind((current) => ({ ...current, open: false }));
   }
 
@@ -201,7 +231,9 @@ export function DiscussionThread({
           if (entries.some((entry) => entry.relative_path === path)) {
             onOpenDocument(specificationId, path);
           } else {
-            setActionFailure(`The linked path is not in this specification's document inventory: ${path}`);
+            setActionFailure(
+              `The link points to ${path}, which is not a document of this specification. Check the link in the message.`,
+            );
           }
         },
         (error: unknown) => {
@@ -241,6 +273,23 @@ export function DiscussionThread({
     );
   };
 
+  const toggleResolved = (target: Conversation) => {
+    setResolving(true);
+    setActionFailure(null);
+    setConversationResolved(target, !target.resolved)
+      .then(
+        () => {
+          state.reload();
+        },
+        (error: unknown) => {
+          setActionFailure(describeFailure(error));
+        },
+      )
+      .finally(() => {
+        setResolving(false);
+      });
+  };
+
   const editableId = transcript?.snapshot.editable_message_id ?? null;
   const editable =
     editableId === null ? undefined : transcript?.messages.find((message) => message.id === editableId);
@@ -249,6 +298,9 @@ export function DiscussionThread({
     setActionFailure(null);
     exportDiscussion(selectedId)
       .then((markdown) => navigator.clipboard.writeText(markdown))
+      .then(() => {
+        setCopied(true);
+      })
       .catch((error: unknown) => {
         setActionFailure(
           error instanceof Error && error.name === "NotAllowedError"
@@ -268,7 +320,7 @@ export function DiscussionThread({
   const saveTitle = () => {
     if (conversation === null || renaming === null) return;
     const title = renaming.trim();
-    setRenaming(null);
+    closeRename();
     if (title === "" || title === conversation.title) return;
     run(() => renameConversation(conversation.id, conversation.title, title));
   };
@@ -279,8 +331,9 @@ export function DiscussionThread({
         <InlineThreadHeader
           chrome={inline}
           conversation={conversation}
+          resolving={resolving}
           onResolve={() => {
-            run(() => setConversationResolved(conversation, !conversation.resolved));
+            toggleResolved(conversation);
           }}
           onDelete={() => {
             setDeleting(true);
@@ -302,6 +355,7 @@ export function DiscussionThread({
               >
                 <input
                   type="text"
+                  autoComplete="off"
                   aria-label="Discussion title"
                   value={renaming}
                   autoFocus
@@ -311,7 +365,7 @@ export function DiscussionThread({
                   onKeyDown={(event) => {
                     if (event.key === "Escape") {
                       event.preventDefault();
-                      setRenaming(null);
+                      closeRename();
                     }
                   }}
                 />
@@ -321,7 +375,7 @@ export function DiscussionThread({
                 <Button
                   size="small"
                   onClick={() => {
-                    setRenaming(null);
+                    closeRename();
                   }}
                 >
                   Cancel
@@ -333,6 +387,7 @@ export function DiscussionThread({
                   {conversation === null ? "" : displayTitle(conversation.title)}
                 </h2>
                 <IconButton
+                  ref={renameButton}
                   variant="borderless"
                   size="small"
                   label="Rename discussion"
@@ -370,6 +425,10 @@ export function DiscussionThread({
                 Edit comment
               </Button>
             )}
+            {/* Mounted always, so the confirmation is announced when it appears. */}
+            <span className="discussion-copy-status" role="status">
+              {copied ? "Copied" : ""}
+            </span>
             <IconButton
               size="small"
               label="Copy complete discussion as Markdown"
@@ -387,13 +446,14 @@ export function DiscussionThread({
             {conversation !== null && (
               <Button
                 size="small"
+                disabled={resolving}
                 title={
                   conversation.resolved
                     ? "Reopen this discussion"
                     : "Resolve this discussion without changing source files"
                 }
                 onClick={() => {
-                  run(() => setConversationResolved(conversation, !conversation.resolved));
+                  toggleResolved(conversation);
                 }}
               >
                 <Icon name={conversation.resolved ? "reopen" : "selected"} size={12} />
@@ -431,7 +491,7 @@ export function DiscussionThread({
       {(state.failure !== null || actionFailure !== null) && (
         <div className="discussion-thread-notices">
           {state.failure !== null && (
-            <InlineNotice title="Couldn't load the discussion">{state.failure}</InlineNotice>
+            <InlineNotice title="Couldn’t load the discussion">{state.failure}</InlineNotice>
           )}
           {actionFailure !== null && (
             <InlineNotice
@@ -518,7 +578,7 @@ export function DiscussionThread({
 }
 
 /**
- * An inline discussion's source: its exact selected passage and original revision, and where the
+ * An inline discussion’s source: its exact selected passage and original revision, and where the
  * core finds the passage now. A passage the core cannot place is a visible warning with Reattach,
  * which asks the reader for a new block (the core appends it as evidence).
  */
@@ -587,7 +647,7 @@ export function SourceEvidence({
 }
 
 /**
- * The header of an inline card (`conversations-review.md` §4): close, the discussion's title when
+ * The header of an inline card (`conversations-review.md` §4): close, the discussion’s title when
  * the card has no tabs, and the borderless Resolve or Reopen, Delete, Show in pane and Open in
  * window actions. The pane's rename, copy and source evidence stay in the pane, one action away.
  */
@@ -595,12 +655,15 @@ function InlineThreadHeader({
   chrome,
   conversation,
   onResolve,
+  resolving,
   onDelete,
   onOpenInWindow,
 }: {
   chrome: InlineThreadChrome;
   conversation: Conversation;
   onResolve: () => void;
+  /** The change is being saved. */
+  resolving: boolean;
   onDelete: () => void;
   onOpenInWindow: () => void;
 }) {
@@ -622,6 +685,7 @@ function InlineThreadHeader({
         size="small"
         label={conversation.resolved ? "Reopen discussion" : "Resolve discussion"}
         icon={<Icon name={conversation.resolved ? "reopen" : "selected"} size={12} />}
+        disabled={resolving}
         onClick={onResolve}
       />
       <IconButton
