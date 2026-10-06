@@ -8,6 +8,7 @@ import {
   PopUpButton,
   SegmentedControl,
   SelectableList,
+  useMinuteClock,
 } from "../../components";
 import type { DiscussionFilter, DiscussionScope, DiscussionSummary, Draft } from "../../generated/bindings";
 import { useComposerSession, useComposerSnapshot } from "../composer/ComposerSessions";
@@ -28,7 +29,7 @@ import {
   statusFilters,
 } from "./discussionModel";
 import { ResolveAllDialog } from "./ResolveAllDialog";
-import { useDiscussionList, useMinuteClock } from "./useDiscussionList";
+import { useDiscussionList } from "./useDiscussionList";
 
 /** A row of the list: a posted discussion, or an unposted one that has no message yet. */
 type Entry = { kind: "draft"; draft: Draft } | { kind: "posted"; summary: DiscussionSummary };

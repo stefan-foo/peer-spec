@@ -39,14 +39,25 @@ export interface Shortcut {
   alt?: boolean;
 }
 
+function keyLabel(key: string, platform: Platform | undefined): string {
+  switch (key) {
+    // The Delete key of a Mac keyboard is the backspace key.
+    case "delete":
+      return platform === "macos" ? "⌫" : "Delete";
+    // A Mac keyboard names its Enter key Return.
+    case "enter":
+      return platform === "macos" ? "Return" : "Enter";
+    default:
+      return key.toUpperCase();
+  }
+}
+
 /**
  * `shortcut` spelled as the platform spells it in menus and tooltips: `⌥⇧⌘F` on macOS,
  * `Ctrl+Alt+Shift+F` elsewhere.
  */
 export function shortcutLabel(shortcut: Shortcut, platform: Platform | undefined): string {
-  // The Delete key of a Mac keyboard is the backspace key.
-  const key =
-    shortcut.key === "delete" ? (platform === "macos" ? "⌫" : "Delete") : shortcut.key.toUpperCase();
+  const key = keyLabel(shortcut.key, platform);
   if (platform === "macos") {
     return `${shortcut.alt === true ? "⌥" : ""}${shortcut.shift === true ? "⇧" : ""}⌘${key}`;
   }
