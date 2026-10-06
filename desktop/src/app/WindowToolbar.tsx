@@ -3,6 +3,7 @@ import type { SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
 import type { AgentNotification } from "../features/agent/agentNotifications";
 import { NotificationBell } from "../features/agent/NotificationInbox";
+import { ActivityButton } from "../features/editing/ActivityPopover";
 import { useDiscussions } from "../features/discussions/DiscussionsContext";
 import { discussionsToggleId } from "../features/discussions/DiscussionsPanel";
 import { useReaderControls } from "../features/reader/ReaderControls";
@@ -77,8 +78,8 @@ const readerModes = [
  * The content column's part of the unified title bar, in the native order: the app name and the
  * location, then the document tools. The presentation (Read or Source) and the zoom work on the
  * shown document (T2.9). Discussions shows or hides the discussions pane (T3.1), and the bell is the
- * agent notification inbox (T3.3). Tools of features that are not built yet (activity, open in
- * editor, outline) are present but disabled, so the layout is final and nothing pretends to work.
+ * agent notification inbox (T3.3). Activity opens the specification's editing activity (T3.4). Tools
+ * of features that are not built yet (open in editor, outline) are present but disabled, so the layout is final and nothing pretends to work.
  * On Windows the caption buttons end the bar.
  */
 export function WindowToolbar({
@@ -116,7 +117,7 @@ export function WindowToolbar({
             }}
           />
           <NotificationBell onOpen={onOpenNotification} />
-          <IconButton variant="toolbar" label="Activity" icon={<Icon name="activity" />} disabled />
+          <ActivityButton />
         </div>
         <div className="toolbar-group toolbar-group-open" role="group" aria-label="Open">
           <span className="toolbar-split-button">

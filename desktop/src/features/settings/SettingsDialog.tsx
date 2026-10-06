@@ -2,6 +2,7 @@ import { type ReactElement, useId, useRef, useState } from "react";
 
 import { Icon, IconButton, type IconName, SelectableList, useModalDialog } from "../../components";
 import type { HostState } from "../../ipc/appInfo";
+import type { SelectedEntry } from "../projects/ProjectSidebar";
 import type { AppearanceModel } from "../../theme/useAppearance";
 import { AboutSettings } from "./AboutSettings";
 import { AgentEditsSettings } from "./AgentEditsSettings";
@@ -19,6 +20,8 @@ import "./settings.css";
 interface PageContext {
   appearance: AppearanceModel;
   host: HostState;
+  /** The project or specification shown in the window; Agent edits acts on its specification. */
+  selected: SelectedEntry | null;
 }
 
 interface PageDefinition {
@@ -49,7 +52,7 @@ const pages: ReadonlyArray<PageDefinition> = [
     id: "agent-edits",
     title: "Agent edits",
     icon: "rename",
-    content: () => <AgentEditsSettings />,
+    content: ({ selected }) => <AgentEditsSettings selected={selected} />,
   },
   {
     id: "agent-safety",
@@ -78,6 +81,7 @@ const pages: ReadonlyArray<PageDefinition> = [
 interface SettingsDialogProps {
   appearance: AppearanceModel;
   host: HostState;
+  selected: SelectedEntry | null;
   onClose: () => void;
 }
 
@@ -88,7 +92,7 @@ interface SettingsDialogProps {
  * registers it with the dialog, stays mounted while the draft is unsaved, shows a dot in the
  * navigation, and closing the dialog then asks to Save, Discard or Cancel.
  */
-export function SettingsDialog({ appearance, host, onClose }: SettingsDialogProps): ReactElement {
+export function SettingsDialog({ appearance, host, selected, onClose }: SettingsDialogProps): ReactElement {
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [pageId, setPageId] = useState("general");
@@ -138,7 +142,7 @@ export function SettingsDialog({ appearance, host, onClose }: SettingsDialogProp
             const shown = page.id === pageId;
             return shown || registry.dirtyIds.has(page.id) ? (
               <div key={page.id} className="settings-page" hidden={!shown}>
-                {page.content({ appearance, host })}
+                {page.content({ appearance, host, selected })}
               </div>
             ) : null;
           })}

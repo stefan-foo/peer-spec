@@ -31,6 +31,7 @@ pub(crate) mod content;
 pub(crate) mod discussions;
 pub(crate) mod documents;
 pub(crate) mod editing;
+pub(crate) mod editing_activity;
 pub(crate) mod folders;
 pub(crate) mod locations;
 pub(crate) mod operations;

@@ -8,6 +8,7 @@ const PROPOSAL_DIFF_BUDGET: Duration = Duration::from_millis(250);
 
 /// Semantic state of one line emitted by a proposal comparison.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ProposalDiffRowKind {
     Context,
     Removed,
@@ -16,6 +17,7 @@ pub enum ProposalDiffRowKind {
 
 /// Exact terminator retained separately from a proposal row's source text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ProposalDiffLineEnding {
     Lf,
     Crlf,
@@ -24,6 +26,7 @@ pub enum ProposalDiffLineEnding {
 
 /// One exact source line with its position on each applicable side of the comparison.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalDiffRow {
     pub kind: ProposalDiffRowKind,
     pub before_line_number: Option<u64>,

@@ -10,8 +10,12 @@ import {
 } from "../../ipc/editing";
 import { describeFailure, hasHost } from "../../ipc/host";
 import { useAgentModels } from "../composer/AgentModels";
+import { SpecificationAgentMode } from "../editing/SpecificationAgentMode";
+import type { SelectedEntry } from "../projects/ProjectSidebar";
 import {
   conflictChoices,
+  conflictInfo,
+  contextInfo,
   idleChoices,
   idleMinutes,
   idleValue,
@@ -20,6 +24,7 @@ import {
   type WorkerSelection,
   withWorker,
   workerModelChoices,
+  workerModelInfo,
   workerReasoningChoices,
   workerSelectionOf,
 } from "./agentEdits";
@@ -37,34 +42,16 @@ const approvalInfo = {
     "Agent requests apply completed edits to existing specification files without an Accept step. This switch saves immediately as the default for new requests. Each session can choose its own approval beside the model selector. Ask stays read-only. Changed target files require review unless the request separately opted into clean merging or bounded reconciliation; source history and recovery evidence are retained.",
 };
 
-const conflictInfo = {
-  title: "About conflict handling",
-  details:
-    "Applies to future requests. Clean merging preserves unambiguous independent line changes. Reconciliation permits one additional model turn for overlap and requires a compatibility decision. Automatic source application still requires each request's separate Auto-approve selection. A clean text merge does not prove that requirements agree.",
-};
-
-const contextInfo = {
-  title: "About worker context",
-  details:
-    "Compatible worker jobs may reuse a specification-owned provider session with fresh source and verified receipts. Chat history stays separate. Fresh context retains source history and job attribution. Queued requests keep their submitted choices.",
-};
-
-const workerModelInfo = {
-  title: "About the worker model",
-  details:
-    "The single worker uses this model and reasoning effort instead of the defaults for discussions. Models are loaded from Codex only when you ask, so opening this page starts no agent.",
-};
-
 /**
  * The Agent edits page: how agent edits are approved and how specifications run them by default.
  * Every control is a choice that saves when it changes. The approval default is its own file; every
  * other control is one field of the core's `EditingOptions`, which the core replaces as a whole, so
  * each change reads the saved options, changes its field and saves the result (re-read at each
  * change, and when the page opens). The Single worker defaults are always shown: they apply to any
- * specification that runs in Single worker mode, whether or not one is open. The choice of a
- * specification's own agent mode waits for the specification's activity (T3.4).
+ * specification that runs in Single worker mode, whether or not one is open. The specification
+ * shown in the window has its own agent mode on top, the control the Activity popover shares.
  */
-export function AgentEditsSettings(): ReactElement {
+export function AgentEditsSettings({ selected }: { selected: SelectedEntry | null }): ReactElement {
   const models = useAgentModels();
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
@@ -139,10 +126,7 @@ export function AgentEditsSettings(): ReactElement {
 
   return (
     <SettingsPage title="Agent edits">
-      <div className="settings-heading">
-        <h3>This specification</h3>
-      </div>
-      <p className="settings-body settings-secondary">Select a specification to choose its agent mode.</p>
+      <SpecificationAgentMode selected={selected} />
       <hr className="settings-rule" />
 
       <div className="settings-heading">

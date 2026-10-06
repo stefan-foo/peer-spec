@@ -162,7 +162,8 @@ export function canResumeConversation(snapshot: ComposerSnapshot): boolean {
   );
 }
 
-function isModeChangePending(reason: SendUnavailableReason | null): boolean {
+/** Whether the core holds editing input back because the selected mode is not effective yet. */
+export function isModeChangePending(reason: SendUnavailableReason | null): boolean {
   return reason !== null && typeof reason === "object" && "ModeChangePending" in reason;
 }
 
