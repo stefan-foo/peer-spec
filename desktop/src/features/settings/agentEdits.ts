@@ -14,6 +14,25 @@ export const conflictChoices: ReadonlyArray<{ value: ConflictPolicy; label: stri
   { value: "ReconcileOverlap", label: "Merge and reconcile overlap" },
 ];
 
+/** The explanations behind the info icons of the options, shared by Settings and Activity. */
+export const conflictInfo = {
+  title: "About conflict handling",
+  details:
+    "Applies to future requests. Clean merging preserves unambiguous independent line changes. Reconciliation permits one additional model turn for overlap and requires a compatibility decision. Automatic source application still requires each request's separate Auto-approve selection. A clean text merge does not prove that requirements agree.",
+};
+
+export const contextInfo = {
+  title: "About worker context",
+  details:
+    "Compatible worker jobs may reuse a specification-owned provider session with fresh source and verified receipts. Chat history stays separate. Fresh context retains source history and job attribution. Queued requests keep their submitted choices.",
+};
+
+export const workerModelInfo = {
+  title: "About the worker model",
+  details:
+    "The single worker uses this model and reasoning effort instead of the defaults for discussions. Models are loaded from Codex only when you ask, so opening this page starts no agent.",
+};
+
 /** The inactivity presets in minutes; 0 is disabled (stored as `null`). */
 const idlePresets: ReadonlyArray<{ minutes: number; label: string }> = [
   { minutes: 0, label: "Disabled" },

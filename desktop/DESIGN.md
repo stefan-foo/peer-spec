@@ -423,6 +423,27 @@ Each is a deliberate departure, with its reason:
     native form shows a plain field.
 36. **The provisional answer follows its end** while it streams, until the reader scrolls up; it is
     a keyboard-reachable region and is not announced word by word (the state line is, politely).
+37. **Pause, Resume and Options are text buttons** in the Activity header (the native ones are icon-only
+    `pause.fill`, `play.fill` and `slider.horizontal.3`, which the vendored glyph set does not have); the
+    tooltips keep the native wording.
+38. **The Agent mode pop-up is in the Activity header**, the same component as Settings → Agent edits
+    (`AgentModePicker`), so the mode can be changed where its queue is shown; the native Activity only
+    names the mode. The pending caption and the failure notices are shared too.
+39. **A waiting request moves by keyboard and with a visible drop line.** Alt+Up and Alt+Down in the
+    request list move the selected request (the native app only has the arrows and drag), the arrows
+    carry their shortcut in the tooltip, the new place is announced politely, and a drag shows an
+    insertion line. Whether a move keeps every prerequisite first stays the core's flag on each request.
+40. **Activity puts focus where the work is.** The list takes focus when the popover opens; Revise and
+    resubmit selects the revised request and keeps focus in the panel; Escape closes the panel and
+    returns focus to the toolbar button, and the Run now warning (Cancel first, as the native alert)
+    returns focus to the control that opened it.
+41. **The receipt and the toolbar say a little more.** Above the composer a request that is not waiting
+    shows its state (the native receipt only offers Show activity), a paused queue says "Paused", the
+    toolbar button gets a warning dot while a request needs attention, a request's prerequisite is named
+    by the start of its instruction (not the first eight characters of an identifier), and a worker
+    whose provider cannot compact says so beside the disabled Compact entry.
+42. **Activity settings is a panel inside the popover** (Cancel and Save, "Use app default"), not a second
+    native popover, because a nested popover would need its own dismissal rules in a 720 px panel.
 
 ## Implementation map
 
@@ -437,6 +458,7 @@ Each is a deliberate departure, with its reason:
 | `src/features/discussions/`                   | The Discussions pane: list, thread, transcript markup, dialogs, anchors and markers (T3.1)                                                                 |
 | `src/features/composer/`                      | The composer: session (draft autosave, send, refinement), text input with skill mentions and popup, model controls, drafts of a specification (T3.2)       |
 | `src/features/agent/`                         | Agent runs in the composer: run line, details and enforcement matrix, question form, steering, retained action, notification bell (T3.3)                   |
+| `src/features/editing/`                       | Editing coordination: the shared activity model, the Activity popover and its options, receipt, queue badges, the shared Agent mode control (T3.4)         |
 | `src/components/Gallery.tsx`                  | Non-routed gallery in the workbench layout; dev URL `/src/components/gallery.html`                                                                         |
 
 The shell uses the design tokens directly; the old alias tokens are gone. `main.tsx` applies the

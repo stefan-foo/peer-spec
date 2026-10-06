@@ -232,6 +232,16 @@ export type AppInfo = {
 /**  Why a returned attachment refers to the current snapshot. */
 export type AttachmentBasis = "SameRevision" | "UniqueChangedRevision";
 
+/**  Whether a provider can perform one worker-context maintenance action (REQ-062.3). */
+export type Capability = 
+/**
+ *  The provider performs it and confirms it with a correlated success; an uncertain outcome
+ *  blocks the request that needed it.
+ */
+"Available" | 
+/**  The provider cannot perform it; the action is refused before any provider starts. */
+"Unavailable";
+
 /**  The ordered, filtered and projected catalog of one published generation. */
 export type CatalogPresentation = {
 	/**
@@ -637,6 +647,75 @@ export type Draft = {
  */
 export type EditingAction = "Agent" | "SubmitWork";
 
+/**  Current and saved policy plus an ordered, attributable view of this specification's editing work. */
+export type EditingActivity = {
+	specification_id: string,
+	effective_mode: EditingMode,
+	selected_mode: EditingMode,
+	generation: number,
+	revision: number,
+	paused: boolean,
+	reason: string | null,
+	mode_change_pending: boolean,
+	options: EditingOptions,
+	uses_app_default: boolean,
+	jobs: EditingJob[],
+	/**
+	 *  Why a paused ordered queue does not continue; absent when the queue runs, is empty of
+	 *  blocking jobs or the specification runs Parallel sessions.
+	 */
+	blocker: QueueBlocker | null,
+	context_events: string[],
+	next_context_action: string | null,
+	/**
+	 *  Whether the worker's provider can compact its context ("Compact before next request"):
+	 *  the provider of the worker override, else of the Settings default model; absent while no
+	 *  provider is configured. Fresh context needs no provider action and is always available
+	 *  (REQ-062.3, SCN-252).
+	 */
+	compact_context: Capability | null,
+};
+
+/**  Durable originating-chat receipt; provider completion and the actual source result are inspectable separately. */
+export type EditingJob = {
+	job_id: string,
+	conversation_id: string,
+	instruction: string,
+	/**  Durable admission time; absent when an older request's triggering discussion was deleted. */
+	submitted_at: string | null,
+	/**  Immutable admission order, independent of mutable execution order. */
+	submission_order: number,
+	mode: EditingMode,
+	version: number,
+	state: EditingJobState,
+	requires_job_id: string | null,
+	diagnostic: string | null,
+	run: AgentRun,
+	proposal_id: string | null,
+	/**
+	 *  One-based place among the waiting jobs of the ordered queue (Queued, not Parallel), in queue
+	 *  order, including a paused queue; absent for any other job.
+	 */
+	queue_position: number | null,
+	/**  The job's state needs the person's attention ([`EditingJobState::needs_attention`]). */
+	needs_attention: boolean,
+	/**
+	 *  Run now is admissible by the claim rule: a waiting Sequential request without a
+	 *  prerequisite in a Sequential specification, with no source operation holding it. Capacity
+	 *  and source fences are checked again when it starts.
+	 */
+	can_run_now: boolean,
+	/**
+	 *  Swapping with the previous or next waiting job keeps every prerequisite before its
+	 *  dependent, which `reorder_editing_queue` enforces.
+	 */
+	can_move_earlier: boolean,
+	can_move_later: boolean,
+};
+
+/**  Scheduling and source settlement remain distinct; review and recovery never imply provider activity. */
+export type EditingJobState = "Queued" | "Running" | "WaitingForReview" | "Applied" | "AlreadySatisfied" | "NoChanges" | "Failed" | "Cancelled" | "Rejected" | "RecoveryRequired" | "NeedsResubmission" | "Skipped" | "NeedsClarification";
+
 /**  Per-specification execution policy; changes activate after existing editing work settles. */
 export type EditingMode = "ParallelSessions" | "SequentialSessions" | "SingleWorker";
 
@@ -902,6 +981,63 @@ export type PropertyRecord = {
 	probed: boolean,
 };
 
+/**
+ *  One contiguous line edit in the displayed preview, identified by its exact bytes and offsets.
+ *  Context rows are presentation only; acceptance revalidates the ID and complete preview digest.
+ */
+export type ProposalBlock = {
+	id: string,
+	before_start: number,
+	before_end: number,
+	after_source: string,
+	rows: ProposalDiffRow[],
+};
+
+/**  First stable conflict observation retains raw bytes, including invalid UTF-8 or an absent file. */
+export type ProposalCurrentFile = {
+	relative_path: string,
+	bytes: number[] | null,
+	revision: string | null,
+};
+
+/**  A review reads retained objects even when the canonical folder is unavailable or has changed. */
+export type ProposalDetail = {
+	summary: ProposalSummary,
+	files: ProposalFile[],
+	current_files: ProposalCurrentFile[],
+	/**  Present only for a current, applicable preview; binds the exact target identities and bytes. */
+	acceptance_digest: string | null,
+	changed_paths: string[],
+	acceptance_diagnostic: string | null,
+	accepted_block_count: number,
+};
+
+/**  Exact terminator retained separately from a proposal row's source text. */
+export type ProposalDiffLineEnding = "Lf" | "Crlf" | "None";
+
+/**  One exact source line with its position on each applicable side of the comparison. */
+export type ProposalDiffRow = {
+	kind: ProposalDiffRowKind,
+	before_line_number: number | null,
+	after_line_number: number | null,
+	source: string,
+	line_ending: ProposalDiffLineEnding,
+};
+
+/**  Semantic state of one line emitted by a proposal comparison. */
+export type ProposalDiffRowKind = "Context" | "Removed" | "Added";
+
+/**  Exact UTF-8 source preserves line endings; bounded core diffs have presentation authority only. */
+export type ProposalFile = {
+	relative_path: string,
+	before_source: string,
+	after_source: string,
+	after_html: string | null,
+	before_revision: string,
+	after_revision: string,
+	blocks: ProposalBlock[],
+};
+
 /**  A decision does not resolve its originating conversation. */
 export type ProposalStatus = "Pending" | "Accepted" | "Rejected" | "Conflicted";
 
@@ -929,6 +1065,28 @@ export type ProposalSummary = {
  *  [`id`](Self::id) is the lowercase prefix of a provider message's stored author.
  */
 export type ProviderKind = "Codex";
+
+/**  The jobs that hold a paused ordered queue, and why. */
+export type QueueBlocker = {
+	job_ids: string[],
+	kind: QueueBlockerKind,
+};
+
+/**  Why a paused ordered queue does not continue, in the order the dispatcher checks it. */
+export type QueueBlockerKind = 
+/**
+ *  Jobs ended Failed, Rejected, Cancelled or NeedsClarification. Skipping them
+ *  (`resume_editing_queue` with `continue_after_failure`) resumes the queue; requests that
+ *  require a skipped result stay held.
+ */
+"NeedsAttention" | 
+/**
+ *  A job's source operation needs the user's resolution (RecoveryRequired); the queue cannot
+ *  be skipped past it.
+ */
+"RecoveryRequired" | 
+/**  Waiting requests were admitted in another editing mode and need explicit resubmission. */
+"NeedsResubmission";
 
 /**
  *  A checked current-file destination and how an interface may open it. A citation is a locator,

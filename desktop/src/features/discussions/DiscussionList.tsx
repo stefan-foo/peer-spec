@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Button, Icon, InlineNotice, PopUpButton, SegmentedControl, SelectableList } from "../../components";
 import type { DiscussionFilter, DiscussionScope, DiscussionSummary, Draft } from "../../generated/bindings";
 import { useComposerSession, useComposerSnapshot } from "../composer/ComposerSessions";
+import { QueueBadge, useQueuePositions } from "../editing/QueueBadge";
 import { useDiscussions } from "./DiscussionsContext";
 import {
   type Attachment,
@@ -39,6 +40,7 @@ export function DiscussionList() {
   const discussions = useDiscussions();
   const { specificationId, scope, filter, selectedId, selectedDraftId, anchors, drafts } = discussions;
   const list = useDiscussionList(specificationId, scope, filter);
+  const queuePositions = useQueuePositions(specificationId);
   const [resolvingAll, setResolvingAll] = useState(false);
 
   const attachmentOfRow = (summary: DiscussionSummary): Attachment | undefined => {
@@ -152,6 +154,7 @@ export function DiscussionList() {
             : attachment !== undefined && attachment.kind !== "attached"
               ? "problem"
               : "normal";
+          const queuePosition = queuePositions.get(summary.id);
           return (
             <div className="discussion-row">
               <span className="discussion-row-icon" data-tone={tone}>
@@ -161,6 +164,7 @@ export function DiscussionList() {
                 <span className="discussion-row-title">{displayTitle(summary.title)}</span>
                 <span className="discussion-row-status">{rowStatus(summary, attachment)}</span>
               </span>
+              {queuePosition !== undefined && <QueueBadge position={queuePosition} />}
               {summary.is_unread && <span className="discussion-unread-dot" aria-hidden="true" />}
             </div>
           );
