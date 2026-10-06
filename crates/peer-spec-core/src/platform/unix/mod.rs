@@ -14,15 +14,18 @@ pub(crate) use access::{
     is_executable, set_access_mode, set_file_access_mode,
 };
 pub(in crate::platform) use fs::c_name;
+#[cfg(test)]
+pub(crate) use fs::symlink;
 pub(crate) use fs::{
     create_child_directory, create_new_child_file, open_child, open_directory,
     open_directory_following, open_guarded, open_refusal, read_directory, remove_child,
-    set_modified_time, symlink, sync_directory, sync_directory_path,
+    set_modified_time, sync_directory, sync_directory_path,
 };
 #[cfg(test)]
 pub(crate) use metadata::file_index;
 pub(crate) use metadata::{link_count, modified_time, path_stat};
 pub(crate) use paths::{canonicalize, reported_path, user_folders};
 pub(crate) use process::{
-    ProcessTree, exit_signal, git_install_locations, unblock_child_exit_signal,
+    ProcessTree, exit_signal, git_install_locations, operating_system_release,
+    unblock_child_exit_signal,
 };

@@ -138,11 +138,13 @@ fn durable_stop_is_observed_during_every_provider_check_within_one_second() {
     assert_stop_observed(&fixture, "runtime proof", |stop| {
         policy::verify_runtime(
             &runtime,
+            &runtime,
             &scratch,
             &configuration(&runtime),
             &crate::agent::policy::ContainmentPolicy::Initial,
             stop,
         )
+        .map(drop)
     });
 }
 

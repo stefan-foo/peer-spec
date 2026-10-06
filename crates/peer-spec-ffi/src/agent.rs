@@ -666,13 +666,14 @@ impl From<core::ContainmentPolicyNotice> for ContainmentPolicyNotice {
     }
 }
 
-/// A property of the containment policy for agent commands.
+/// A property of the containment policy.
 #[derive(uniffi::Enum)]
 pub enum ContainmentProperty {
     DeniedReads,
     ScratchOnlyWrites,
     NoNetwork,
     EnvironmentAllowlist,
+    DisabledIntegrations,
 }
 impl From<core::ContainmentProperty> for ContainmentProperty {
     fn from(value: core::ContainmentProperty) -> Self {
@@ -681,6 +682,41 @@ impl From<core::ContainmentProperty> for ContainmentProperty {
             core::ContainmentProperty::ScratchOnlyWrites => Self::ScratchOnlyWrites,
             core::ContainmentProperty::NoNetwork => Self::NoNetwork,
             core::ContainmentProperty::EnvironmentAllowlist => Self::EnvironmentAllowlist,
+            core::ContainmentProperty::DisabledIntegrations => Self::DisabledIntegrations,
+        }
+    }
+}
+
+/// A class of provider tools with its own row in the enforcement matrix.
+#[derive(uniffi::Enum)]
+pub enum ToolClass {
+    ShellCommands,
+    FileTools,
+    Integrations,
+}
+impl From<core::ToolClass> for ToolClass {
+    fn from(value: core::ToolClass) -> Self {
+        match value {
+            core::ToolClass::ShellCommands => Self::ShellCommands,
+            core::ToolClass::FileTools => Self::FileTools,
+            core::ToolClass::Integrations => Self::Integrations,
+        }
+    }
+}
+
+/// The operating system a run's matrix applies to.
+#[derive(uniffi::Enum)]
+pub enum OperatingSystem {
+    Macos,
+    Linux,
+    Windows,
+}
+impl From<core::OperatingSystem> for OperatingSystem {
+    fn from(value: core::OperatingSystem) -> Self {
+        match value {
+            core::OperatingSystem::Macos => Self::Macos,
+            core::OperatingSystem::Linux => Self::Linux,
+            core::OperatingSystem::Windows => Self::Windows,
         }
     }
 }
@@ -719,19 +755,24 @@ impl From<core::ResidualRisk> for ResidualRisk {
     }
 }
 
-/// One property and its label for a run.
+/// One row of a run's enforcement matrix: a property of one tool class and its label.
 #[derive(uniffi::Record)]
 pub struct PropertyRecord {
+    pub tool_class: ToolClass,
     pub property: ContainmentProperty,
     pub enforcement: Enforcement,
     pub residual_risk: Option<ResidualRisk>,
+    /// Whether the enforcement probe checked this row.
+    pub probed: bool,
 }
 impl From<core::PropertyRecord> for PropertyRecord {
     fn from(value: core::PropertyRecord) -> Self {
         Self {
+            tool_class: value.tool_class.into(),
             property: value.property.into(),
             enforcement: value.enforcement.into(),
             residual_risk: value.residual_risk.map(Into::into),
+            probed: value.probed,
         }
     }
 }
@@ -791,17 +832,26 @@ impl From<core::IntegrationRecord> for IntegrationRecord {
     }
 }
 
-/// What contained one run's provider session (D19, REQ-053.3).
+/// What contained one run's provider session (D19, REQ-053.3, REQ-053.8).
 #[derive(uniffi::Record)]
 pub struct RunContainment {
+    pub provider: ProviderKind,
+    pub operating_system: OperatingSystem,
     pub policy_version: i64,
+    pub probe_version: u32,
+    /// The label the run header shows: the weakest of the matrix and the integrations.
+    pub weakest_label: Option<Enforcement>,
     pub properties: Vec<PropertyRecord>,
     pub integrations: Vec<IntegrationRecord>,
 }
 impl From<core::RunContainment> for RunContainment {
     fn from(value: core::RunContainment) -> Self {
         Self {
+            weakest_label: value.weakest_label().map(Into::into),
+            provider: value.provider.into(),
+            operating_system: value.operating_system.into(),
             policy_version: value.policy_version,
+            probe_version: value.probe_version,
             properties: value.properties.into_iter().map(Into::into).collect(),
             integrations: value.integrations.into_iter().map(Into::into).collect(),
         }
