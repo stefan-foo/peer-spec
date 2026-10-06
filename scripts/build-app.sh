@@ -44,8 +44,12 @@ cargo_bin_dir=$(cd -- "$(dirname -- "$cargo_bin")" && pwd)
 export PATH="$cargo_bin_dir:$PATH"
 
 "$script_dir/prepare-sqlite.sh" "$sqlite_prefix"
-"$script_dir/prepare-renderer.sh"
-python3 "$script_dir/prepare-rust-licenses.py"
+# Renderer manifest, licence inventory, notices and SBOM for this target (SPEC-008 T5.1). The
+# inventory reads the locked crates' .crate archives from the offline Cargo cache
+# (`cargo fetch --locked` fills it) and fails on a checksum or licence-text problem.
+release_output="$build_root/release/aarch64-apple-darwin"
+python3 "$script_dir/release-inventory.py" verify-renderer
+python3 "$script_dir/release-inventory.py" all --target aarch64-apple-darwin --cargo "$cargo_bin" --out "$release_output"
 
 export LIBSQLITE3_SYS_USE_PKG_CONFIG=1
 export SQLITE3_LIB_DIR="$sqlite_prefix/lib"
@@ -203,7 +207,9 @@ mkdir -p "$contents/Resources/Renderer/vendor" "$contents/Resources/THIRD_PARTY_
 cp -R "$renderer_source/." "$contents/Resources/Renderer/"
 cp -R "$repo_root/vendor/renderer/vendor/." "$contents/Resources/Renderer/vendor/"
 cp -R "$repo_root/vendor/renderer/licenses/." "$contents/Resources/THIRD_PARTY_NOTICES/"
-cp "$repo_root/vendor/RUST_NOTICES.txt" "$contents/Resources/THIRD_PARTY_NOTICES/rust/RUST_NOTICES.txt"
+cp "$release_output/RUST_NOTICES.txt" "$contents/Resources/THIRD_PARTY_NOTICES/rust/RUST_NOTICES.txt"
+cp "$release_output/THIRD_PARTY_NOTICES.txt" "$contents/Resources/THIRD_PARTY_NOTICES/third-party-notices.txt"
+cp "$release_output/sbom.cdx.json" "$contents/Resources/THIRD_PARTY_NOTICES/sbom.cdx.json"
 cp -R "$repo_root/vendor/build-metadata/." "$contents/Resources/THIRD_PARTY_NOTICES/build-metadata/"
 cp "$repo_root/THIRD_PARTY_NOTICES.md" "$contents/Resources/THIRD_PARTY_NOTICES/THIRD_PARTY_NOTICES.md"
 cp "$repo_root/vendor/sqlite/NOTICE.md" "$contents/Resources/THIRD_PARTY_NOTICES/sqlite-NOTICE.md"
