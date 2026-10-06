@@ -145,7 +145,10 @@ fn open_workbench(arguments: &[OsString]) -> Result<Arc<Workbench>, WorkbenchFai
 /// host's other non-fatal failures.
 fn follow_file_events(workbench: &Workbench) {
     if let Err(error) = workbench.start_file_events() {
-        eprintln!("Peer Spec could not watch project folders for changes: {error}");
+        crate::log::warning(
+            "desktop.watch",
+            format_args!("could not watch project folders for changes: {error}"),
+        );
     }
 }
 

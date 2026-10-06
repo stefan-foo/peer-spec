@@ -202,7 +202,10 @@ fn save_geometry(window: &Window) {
         maximized: window.is_maximized().unwrap_or(false),
     };
     if let Err(error) = save(&data_directory, state) {
-        eprintln!("Peer Spec could not save the window state: {error}");
+        crate::log::warning(
+            "desktop.window",
+            format_args!("could not save the window state: {error}"),
+        );
     }
 }
 

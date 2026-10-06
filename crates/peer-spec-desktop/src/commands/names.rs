@@ -29,6 +29,8 @@ pub const COMMANDS: &[&str] = &[
     "check_frame_message",
     "storage_usage",
     "clear_temporary_storage",
+    "export_diagnostics",
+    "reveal_diagnostics_export",
     "repository_snapshot",
     "repository_branch_preview",
     "open_reference",

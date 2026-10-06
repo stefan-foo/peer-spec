@@ -5,6 +5,7 @@ import type { StorageCategory, StorageUsage } from "../../generated/bindings";
 import { describeFailure, failureCode, hasHost } from "../../ipc/host";
 import { cancelOperation, newOperationId } from "../../ipc/projects";
 import { clearTemporaryStorage, storageUsage } from "../../ipc/storage";
+import { DiagnosticsExportRow } from "./DiagnosticsExportRow";
 import { IntegrationSwitchRow } from "./IntegrationSwitchRow";
 import { SettingsPage } from "./SettingsPage";
 
@@ -265,6 +266,7 @@ export function StorageSettings({ dataDirectory }: { dataDirectory: string | nul
         <h3>Diagnostics</h3>
       </div>
       <IntegrationSwitchRow label="Debug diagnostics" field="debug_diagnostics" info={diagnosticsInfo} />
+      <DiagnosticsExportRow />
     </SettingsPage>
   );
 }
