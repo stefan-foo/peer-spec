@@ -39,6 +39,7 @@ pub enum SourceOperationStatus {
 
 /// Why an operation needs a decision, which also fixes the actions it offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SourceRecoveryKind {
     /// Some files were installed and others not, or an installed file no longer verifies:
     /// Complete, Revert and Abandon (keep files) apply.
@@ -64,6 +65,7 @@ impl SourceRecoveryKind {
 
 /// A user-confirmed resolution of an operation that needs recovery (REQ-049.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SourceRecoveryAction {
     /// Install the remaining files, then settle `Applied`.
     Complete,

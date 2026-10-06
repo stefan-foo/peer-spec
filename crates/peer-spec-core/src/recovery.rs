@@ -24,6 +24,7 @@ use std::sync::Mutex;
 /// What a blocker is attached to.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum RecoveryScope {
     Specification {
         specification_id: String,
@@ -40,6 +41,7 @@ pub enum RecoveryScope {
 /// What needs recovery.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum RecoveryBlockerKind {
     /// A proposal application holds its specification's source reservation.
     SourceOperation {
@@ -63,6 +65,7 @@ pub enum RecoveryBlockerKind {
 /// take [`Workbench::discard_creation`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum RecoveryAction {
     Complete,
     Revert,
@@ -87,6 +90,7 @@ impl From<SourceRecoveryAction> for RecoveryAction {
 /// queue keeps its own Resume control).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct RecoveryBlocker {
     pub scope: RecoveryScope,
     pub kind: RecoveryBlockerKind,

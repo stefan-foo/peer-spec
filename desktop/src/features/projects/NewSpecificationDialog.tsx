@@ -4,6 +4,7 @@ import { Button, Icon, InlineNotice, ModalDialog, PopUpButton } from "../../comp
 import type { CreationPlan, ProjectRow, SpecificationRow } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import { createSpecification, previewCreation } from "../../ipc/projects";
+import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
 
 /** How long typing pauses before the core plans the destination. */
 const PREVIEW_DELAY_MS = 150;
@@ -197,6 +198,7 @@ export function NewSpecificationDialog({
           )}
         </section>
         {failure !== null && <InlineNotice>{failure}</InlineNotice>}
+        <RecoveryBlockerList placement={{ kind: "project", id: project.id }} />
         <div className="dialog-actions">
           <Button disabled={creating} onClick={onClose}>
             Cancel

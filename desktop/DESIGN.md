@@ -461,6 +461,27 @@ Each is a deliberate departure, with its reason:
 46. **Full review's glyph** is `openExternally` (Phosphor ArrowSquareOut) for the native
     `arrow.up.left.and.arrow.down.right`: the matching Phosphor glyph (ArrowsOut) is not vendored, and
     glyphs are only copied from the package, never drawn.
+47. **A recovery confirmation shows what the core found** (T4.2, `RecoveryBlockerViews.swift`). The
+    native confirmation only explains the action; the desktop panel also shows the blocker's
+    diagnostic under "What Peer Spec found" (which files were installed, moved aside or not
+    installed), so the person confirms against the core's own observation, not a summary.
+48. **Every action that changes or releases files starts on Cancel.** Revert, Discard and also Abandon
+    (keep files), which cannot be undone and can leave a specification mixing old and new content,
+    never make the action the default button; Complete does. The confirmation stays open, and
+    cannot be dismissed, until the core answered (native: the dialog closes and the notice shows a
+    spinner); the blocker then shows the core's refusal or disappears when the core no longer
+    reports it.
+49. **Wording that holds for the Windows move-aside steps** (REQ-048.8, SCN-221). A partly applied
+    change says "An accepted change was interrupted part way" (native: "Some files ... were
+    installed", untrue when an original was only moved aside), and Complete, Revert and Abandon
+    say what happens to an original moved into the private staging folder (installed over, moved
+    back, or left there with the file missing from the specification).
+50. **Blockers are placed by the core's scope, and their badges are spoken.** A specification's
+    blockers sit in a bar above its document or under its summary, a project's under its summary
+    and in Add specification, a discussion's at the top of its composer; the caution symbol on a
+    project or specification row adds "Needs recovery" to the row's accessible name (the name
+    replaces the row's content). A failure to read the blockers shows in the reader (native: an
+    alert).
 
 ## Implementation map
 
@@ -476,6 +497,7 @@ Each is a deliberate departure, with its reason:
 | `src/features/composer/`                      | The composer: session (draft autosave, send, refinement), text input with skill mentions and popup, model controls, drafts of a specification (T3.2)       |
 | `src/features/agent/`                         | Agent runs in the composer: run line, details and enforcement matrix, question form, steering, retained action, notification bell (T3.3)                   |
 | `src/features/review/`                        | Proposal review: the discussion's shared review model, suggestion cards, the shared diff block, the full review panel (T4.1)                               |
+| `src/features/recovery/`                      | Recovery blockers: the window's shared blocker store, wording and request mapping, the notices, confirmation and catalog badge (T4.2)                      |
 | `src/features/editing/`                       | Editing coordination: the shared activity model, the Activity popover and its options, receipt, queue badges, the shared Agent mode control (T3.4)         |
 | `src/components/Gallery.tsx`                  | Non-routed gallery in the workbench layout; dev URL `/src/components/gallery.html`                                                                         |
 

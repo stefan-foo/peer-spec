@@ -38,6 +38,7 @@ pub(crate) mod operations;
 pub(crate) mod preferences;
 pub(crate) mod projects;
 pub(crate) mod prompts;
+pub(crate) mod recovery;
 pub(crate) mod references;
 pub(crate) mod repositories;
 pub(crate) mod review;
