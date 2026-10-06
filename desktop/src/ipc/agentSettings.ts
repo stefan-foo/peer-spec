@@ -1,4 +1,5 @@
 import type { AgentConfiguration, InlineChatDefaults } from "../generated/bindings";
+import { agentConfiguration } from "./composer";
 import { call } from "./host";
 
 /**
@@ -8,6 +9,29 @@ import { call } from "./host";
  */
 export function configureAgent(configuration: AgentConfiguration): Promise<null> {
   return call("configure_agent", { configuration });
+}
+
+/** The tail of the queued {@link updateAgentConfiguration} calls. */
+let configurationUpdates: Promise<unknown> = Promise.resolve();
+
+/**
+ * Changes part of the saved provider selection: reads it (`null` when none is saved), applies
+ * `change` and saves the result with {@link configureAgent}, because the core replaces the whole
+ * selection. Updates run one at a time, so two settings changed in quick succession cannot both
+ * read the same selection and the later save undo the earlier one. Resolves with the saved
+ * selection.
+ */
+export function updateAgentConfiguration(
+  change: (saved: AgentConfiguration | null) => AgentConfiguration,
+): Promise<AgentConfiguration> {
+  const update = configurationUpdates.then(async () => {
+    const next = change(await agentConfiguration());
+    await configureAgent(next);
+    return next;
+  });
+  // The queue only orders the updates; each caller still receives its own failure.
+  configurationUpdates = update.catch(() => undefined);
+  return update;
 }
 
 /** `inline_chat_defaults`: the saved default model of new discussions; `null` when none is saved. */
