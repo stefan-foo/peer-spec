@@ -510,11 +510,11 @@ Each is a deliberate departure, with its reason:
     project already works the same way. Needs `repository_membership` in the host and a
     window-level checkout state.
 56. **The reader, not its frame, scrolls, so the inline card is locked to its block** (2026-10-06,
-    user report; conversations-review.md §4, T2.4, T3.2). *Problem:* the inline discussion card
+    user report; conversations-review.md §4, T2.4, T3.2). _Problem:_ the inline discussion card
     wobbled while the document scrolled. The sandboxed content frame scrolled itself on the
     compositor, reported its block's rectangle once per animation frame through `postMessage`, the
     core checked each report over IPC, and only then did the host move the card: always one or more
-    frames behind the text. *Chosen:* the content surface owns vertical scrolling. The frame is sized
+    frames behind the text. _Chosen:_ the content surface owns vertical scrolling. The frame is sized
     to its document (`documentHeight`, sent by `hosts/tauri.js` when the layout changes, never on
     scroll; `tauri.html` hides the frame's vertical overflow and drops the document's `100vh`
     minimum), and the frame, the card and the diagram controls share one scroll container
@@ -528,7 +528,7 @@ Each is a deliberate departure, with its reason:
     open, shrinking as the reader leaves it) and the card's opening reveal moved from the renderer
     to the surface (`hostScrolling.ts`). The diagram controls ride the same container and stick to
     the top of a tall diagram (`position: sticky`), so item 16 holds without per-frame reports.
-    *Rejected:* (b) a read-only placeholder of the card's size in the frame's flow, with the live
+    _Rejected:_ (b) a read-only placeholder of the card's size in the frame's flow, with the live
     card hidden while scrolling and shown again at rest: no lag while moving, but the card's content
     blinks out on every scroll and the first scrolled frame still shows the stale card; (c) the host
     intercepts wheel and keys and scrolls frame and card by the same delta: the frame's scroll still
@@ -536,7 +536,7 @@ Each is a deliberate departure, with its reason:
     and wheel events over the frame never reach the host; (d) the card docks to the view's edge with
     a connector while its block scrolls: no wobble, but it breaks the required "locked to the block"
     behaviour of the native app; prediction or smoothing of the reports, and polling per animation
-    frame: still behind the compositor by construction. *Cost:* a frame as tall as its document
+    frame: still behind the compositor by construction. _Cost:_ a frame as tall as its document
     (CEF rasterizes only the visible part), a 1 to 2 frame window when a different document opens in
     which the new text can show at the old offset before the surface applies the restored one, and
     keyboard scrolling with focus inside the frame is the shim's (lines of 40 px, pages of 87.5 % of
