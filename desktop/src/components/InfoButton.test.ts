@@ -7,8 +7,9 @@ import { click, fire, mount, pressKey, query } from "./mountForTest";
 
 const details = "A single worker runs submitted requests one at a time.";
 
-function popover(container: HTMLElement): Element | null {
-  return container.querySelector(".ps-info-popover");
+/** The popover is portalled to the document body, outside the button's container. */
+function popover(): Element | null {
+  return document.querySelector(".ps-info-popover");
 }
 
 describe("InfoButton", () => {
@@ -26,7 +27,7 @@ describe("InfoButton", () => {
     expect(button.getAttribute("aria-expanded")).toBe("false");
     const description = document.getElementById(button.getAttribute("aria-describedby") ?? "");
     expect(description?.textContent).toBe(details);
-    expect(popover(view.container)).toBeNull();
+    expect(popover()).toBeNull();
     view.unmount();
   });
 
@@ -35,10 +36,10 @@ describe("InfoButton", () => {
     const button = query(view.container, "button");
     click(button);
     expect(button.getAttribute("aria-expanded")).toBe("true");
-    expect(popover(view.container)?.textContent).toBe(details);
-    expect(button.getAttribute("aria-controls")).toBe(popover(view.container)?.id);
+    expect(popover()?.textContent).toBe(details);
+    expect(button.getAttribute("aria-controls")).toBe(popover()?.id);
     click(button);
-    expect(popover(view.container)).toBeNull();
+    expect(popover()).toBeNull();
     view.unmount();
   });
 
@@ -48,7 +49,7 @@ describe("InfoButton", () => {
     button.focus();
     click(button);
     pressKey(button, "Escape");
-    expect(popover(view.container)).toBeNull();
+    expect(popover()).toBeNull();
     expect(document.activeElement).toBe(button);
     view.unmount();
   });
@@ -57,7 +58,7 @@ describe("InfoButton", () => {
     const view = mount(h(InfoButton, { title: "About editing mode", details }));
     click(query(view.container, "button"));
     fire(document.body, "pointerdown");
-    expect(popover(view.container)).toBeNull();
+    expect(popover()).toBeNull();
     view.unmount();
   });
 
@@ -69,7 +70,7 @@ describe("InfoButton", () => {
     act(() => {
       vi.advanceTimersByTime(500);
     });
-    expect(popover(view.container)).not.toBeNull();
+    expect(popover()).not.toBeNull();
     view.unmount();
   });
 
@@ -77,13 +78,13 @@ describe("InfoButton", () => {
     const view = mount(h(InfoButton, { title: "About editing mode", details }));
     const button = query(view.container, "button");
     fire(button, "pointerover");
-    expect(popover(view.container)).not.toBeNull();
+    expect(popover()).not.toBeNull();
     fire(button, "pointerout");
-    expect(popover(view.container)).not.toBeNull();
+    expect(popover()).not.toBeNull();
     act(() => {
       vi.advanceTimersByTime(200);
     });
-    expect(popover(view.container)).toBeNull();
+    expect(popover()).toBeNull();
     view.unmount();
   });
 });
