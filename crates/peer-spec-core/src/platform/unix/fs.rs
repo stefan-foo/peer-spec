@@ -203,7 +203,8 @@ pub(crate) fn set_modified_time(path: &Path, time: SystemTime) -> io::Result<()>
     File::open(path)?.set_modified(time)
 }
 
-/// Creates a symbolic link at `link` that points to `target`.
+/// Creates a symbolic link at `link` that points to `target`. Test fixtures only.
+#[cfg(test)]
 pub(crate) fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }
