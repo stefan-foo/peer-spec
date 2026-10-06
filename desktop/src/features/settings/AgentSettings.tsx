@@ -2,13 +2,12 @@ import { type ReactElement, useCallback, useEffect, useState } from "react";
 
 import { Button, InfoButton, InlineNotice } from "../../components";
 import {
-  configureAgent,
   diagramRepairDefaults,
   inlineChatDefaults,
   saveDiagramRepairDefaults,
   saveInlineChatDefaults,
+  updateAgentConfiguration,
 } from "../../ipc/agentSettings";
-import { agentConfiguration } from "../../ipc/composer";
 import { describeFailure, hasHost } from "../../ipc/host";
 import { useAgentModels } from "../composer/AgentModels";
 import { type ModelPair, discussionChoice, selectionWithDefault, updatedText } from "./agentChoice";
@@ -74,11 +73,11 @@ export function AgentSettings(): ReactElement {
     async (pair: ModelPair): Promise<void> => {
       try {
         if (setup === null) throw new Error("Refresh models before choosing a default model.");
-        const selection = selectionWithDefault(await agentConfiguration(), setup, pair);
-        await configureAgent(selection);
+        const selection = await updateAgentConfiguration((saved) => selectionWithDefault(saved, setup, pair));
+        // The selection is saved even when the discussion default below fails to save.
+        configurationSaved(selection);
         await saveInlineChatDefaults(pair);
         setDiscussion(pair);
-        configurationSaved(selection);
       } catch (error: unknown) {
         noteFailure(error);
         throw error;

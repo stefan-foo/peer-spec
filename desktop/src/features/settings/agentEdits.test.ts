@@ -5,13 +5,13 @@ import {
   idleChoices,
   idleMinutes,
   idleValue,
-  modelKey,
   sameAsDiscussions,
   selectionForModel,
   withWorker,
   workerModelChoices,
   workerReasoningChoices,
 } from "./agentEdits";
+import { modelKey } from "./agentChoice";
 
 const model: AgentModel = {
   provider: "Codex",
