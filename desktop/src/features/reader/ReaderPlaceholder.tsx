@@ -1,4 +1,5 @@
 import { LocateSpecificationButton } from "../projects/LocateSpecificationButton";
+import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
 import type { SelectedEntry } from "../projects/ProjectSidebar";
 import type { HostState } from "../../ipc/appInfo";
 import { DocumentReader } from "./DocumentReader";
@@ -22,6 +23,11 @@ export function ReaderPlaceholder({
   if (host.kind === "ready" && selected?.kind === "specification" && selected.document !== undefined) {
     return (
       <main className="reader reader-document" aria-label="Reader">
+        <RecoveryBlockerList
+          placement={{ kind: "specification", id: selected.specification.id }}
+          layout="bar"
+          showsReadFailure
+        />
         <DocumentReader
           key={selected.specification.id}
           specification={selected.specification}
@@ -44,6 +50,13 @@ export function ReaderPlaceholder({
               ? "1 specification"
               : `${String(selected.project.specifications.length)} specifications`}
           </p>
+          {host.kind === "ready" && (
+            <RecoveryBlockerList
+              placement={{ kind: "project", id: selected.project.id }}
+              layout="summary"
+              showsReadFailure
+            />
+          )}
         </section>
       ) : (
         <section className="reader-selection" aria-label={selected.specification.title}>
@@ -56,6 +69,13 @@ export function ReaderPlaceholder({
             </>
           )}
           {selected.specification.available && <p className="empty-state">Select a document to read it</p>}
+          {host.kind === "ready" && (
+            <RecoveryBlockerList
+              placement={{ kind: "specification", id: selected.specification.id }}
+              layout="summary"
+              showsReadFailure
+            />
+          )}
         </section>
       )}
       {host.kind !== "ready" && (

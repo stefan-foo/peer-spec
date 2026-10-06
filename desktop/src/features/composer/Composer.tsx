@@ -17,6 +17,7 @@ import { discoverSkills } from "../../ipc/composer";
 import { AgentRunArea } from "../agent/AgentRunArea";
 import { useActivityPresenter } from "../editing/ActivityPresenter";
 import { EditingReceipt } from "../editing/EditingReceipt";
+import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
 import { useAgentRun } from "../agent/useRunData";
 import { useAgentModels } from "./AgentModels";
 import {
@@ -142,6 +143,9 @@ export function Composer({
   return (
     <div className="composer" data-presentation={presentation}>
       {models.failure !== null && <InlineNotice>{models.failure}</InlineNotice>}
+      <RecoveryBlockerList
+        placement={conversationId === null ? null : { kind: "discussion", id: conversationId }}
+      />
       <EditingReceipt specificationId={draft.specification_id} conversationId={conversationId} />
       <AgentRunArea session={session} snapshot={snapshot} run={run} readFailure={runReadFailure} />
       {snapshot.refinementFailure !== null && (
