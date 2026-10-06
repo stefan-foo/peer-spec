@@ -660,6 +660,7 @@ Each is a deliberate departure, with its reason:
 | `src/theme/appearance.ts`, `useAppearance.ts` | Preference (system, light, dark) and `data-theme`                                                                                                          |
 | `src/components/*.tsx`                        | Button, IconButton, MenuButton, PopUpButton, SegmentedControl, Switch, InfoButton, SelectableList and ListRow, SplitView, Toolbar, InlineNotice, Separator |
 | `src/components/icons/`                       | `Icon` and the meaning-to-glyph map; vendored Phosphor geometry and licence                                                                                |
+| `src/components/localTime.ts`                 | Local calendar days, "Yesterday" and short dates for every relative time, with formatters built once; `useMinuteClock.ts`, the window's one minute clock   |
 | `src/app/`                                    | Shell: `App` (split view), `WindowToolbar`, `Breadcrumb`, `WindowControls`, `windowChrome`                                                                 |
 | `src/features/discussions/`                   | The Discussions pane: list, thread, transcript markup, dialogs, anchors and markers (T3.1)                                                                 |
 | `src/features/composer/`                      | The composer: session (draft autosave, send, refinement), text input with skill mentions and popup, model controls, drafts of a specification (T3.2)       |

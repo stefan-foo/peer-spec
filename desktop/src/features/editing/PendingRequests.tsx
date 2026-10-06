@@ -6,17 +6,14 @@ import { instructionExcerpt } from "./editingModel";
 
 import "./activity.css";
 
-/** One action of a pending item: an icon button, or a small text button when it has no icon. */
-export interface PendingItemAction {
+/** One action of a pending item: an icon button, or a small text button. */
+export type PendingItemAction = {
   /** The accessible name. */
   label: string;
   /** What the action does, shown on hover. */
   title: string;
-  icon?: IconName;
-  /** The visible text of a text button. */
-  text?: string;
   onSelect: () => void;
-}
+} & ({ kind: "icon"; icon: IconName } | { kind: "text"; text: string });
 
 /** A message waiting above a composer. */
 export interface PendingItem {
@@ -25,10 +22,8 @@ export interface PendingItem {
   text: string;
   /** Where it waits (“Queued · 2”), or why it is held. */
   status: string;
-  /** It waits for the person, not for its turn: the status is a badge. */
-  held?: boolean;
-  /** Why it is held, shown on hover of the badge. */
-  statusDetail?: string;
+  /** It waits for the person, not for its turn: the status is a badge, with why on hover. */
+  badge?: { detail: string | null };
   actions: readonly PendingItemAction[];
 }
 
@@ -56,13 +51,13 @@ export function PendingItemList({
           <span className="pending-request-text">{instructionExcerpt(item.text, 120)}</span>
           <span
             className="pending-request-position"
-            data-held={item.held === true ? "true" : undefined}
-            title={item.statusDetail}
+            data-held={item.badge === undefined ? undefined : "true"}
+            title={item.badge?.detail ?? undefined}
           >
             {item.status}
           </span>
           {item.actions.map((action) =>
-            action.icon === undefined ? (
+            action.kind === "text" ? (
               <Button
                 key={action.label}
                 size="small"
@@ -119,6 +114,7 @@ export function PendingRequests({
       actions.push({
         label: `Edit queued request “${excerpt}”`,
         title: "Take this request out of the queue and edit it in the composer",
+        kind: "icon",
         icon: "rename",
         onSelect: () => {
           onEdit(job);
@@ -128,6 +124,7 @@ export function PendingRequests({
     actions.push({
       label: `Remove queued request “${excerpt}”`,
       title: "Remove this request from the queue; its comment stays in the discussion",
+      kind: "icon",
       icon: "close",
       onSelect: () => {
         onRemove(job);

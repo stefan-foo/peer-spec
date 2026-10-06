@@ -1,9 +1,8 @@
 // @vitest-environment happy-dom
-import { createElement as h, act, useRef } from "react";
+import { createElement as h, act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mount } from "../../components/mountForTest";
-import { surfaceEndClassName } from "../reader/ContentSurface";
 import {
   type ReadAcknowledgementState,
   readDwellMilliseconds,
@@ -39,95 +38,71 @@ describe("versionToAcknowledge", () => {
 });
 
 describe("useReadAcknowledgement", () => {
-  type Notify = (entries: { isIntersecting: boolean }[]) => void;
-  let notify: Notify | null = null;
-
   beforeEach(() => {
     vi.useFakeTimers();
-    notify = null;
-    class FakeObserver {
-      constructor(callback: Notify) {
-        notify = callback;
-      }
-      observe() {}
-      disconnect() {}
-    }
-    vi.stubGlobal("IntersectionObserver", FakeObserver);
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
   });
   afterEach(() => {
     vi.useRealTimers();
-    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
   function Thread({
     conversationId,
+    endVisible,
     acknowledge,
   }: {
     conversationId: string;
+    endVisible: boolean;
     acknowledge: (id: string, version: number) => Promise<unknown>;
   }) {
-    const area = useRef<HTMLDivElement>(null);
     useReadAcknowledgement({
-      area,
       shown: true,
       conversationId,
       readVersion: 1,
       messageVersion: 3,
+      endVisible,
       onAcknowledge: acknowledge,
       onFailure: () => undefined,
     });
-    return h("div", { ref: area }, h("div", { className: surfaceEndClassName }));
+    return null;
   }
 
-  const seeEnd = (visible: boolean) => {
+  const wait = (milliseconds: number) => {
     act(() => {
-      notify?.([{ isIntersecting: visible }]);
+      vi.advanceTimersByTime(milliseconds);
     });
   };
 
   it("acknowledges the seen version after the dwell, and not before", () => {
     const acknowledge = vi.fn(() => Promise.resolve());
-    const view = mount(h(Thread, { conversationId: "c1", acknowledge }));
-    seeEnd(true);
-    act(() => {
-      vi.advanceTimersByTime(readDwellMilliseconds - 1);
-    });
+    const view = mount(h(Thread, { conversationId: "c1", endVisible: false, acknowledge }));
+    wait(readDwellMilliseconds * 2);
     expect(acknowledge).not.toHaveBeenCalled();
-    act(() => {
-      vi.advanceTimersByTime(1);
-    });
+    view.rerender(h(Thread, { conversationId: "c1", endVisible: true, acknowledge }));
+    wait(readDwellMilliseconds - 1);
+    expect(acknowledge).not.toHaveBeenCalled();
+    wait(1);
     expect(acknowledge).toHaveBeenCalledExactlyOnceWith("c1", 3);
     view.unmount();
   });
 
   it("does not acknowledge a discussion the selection moved past during the dwell", () => {
     const acknowledge = vi.fn(() => Promise.resolve());
-    const view = mount(h(Thread, { conversationId: "c1", acknowledge }));
-    seeEnd(true);
-    act(() => {
-      vi.advanceTimersByTime(readDwellMilliseconds / 2);
-    });
-    view.rerender(h(Thread, { conversationId: "c2", acknowledge }));
-    act(() => {
-      vi.advanceTimersByTime(readDwellMilliseconds * 2);
-    });
+    const view = mount(h(Thread, { conversationId: "c1", endVisible: true, acknowledge }));
+    wait(readDwellMilliseconds / 2);
+    view.rerender(h(Thread, { conversationId: "c2", endVisible: false, acknowledge }));
+    wait(readDwellMilliseconds * 2);
     expect(acknowledge).not.toHaveBeenCalled();
     view.unmount();
   });
 
   it("does not acknowledge when the end leaves the view during the dwell", () => {
     const acknowledge = vi.fn(() => Promise.resolve());
-    const view = mount(h(Thread, { conversationId: "c1", acknowledge }));
-    seeEnd(true);
-    act(() => {
-      vi.advanceTimersByTime(readDwellMilliseconds / 2);
-    });
-    seeEnd(false);
-    act(() => {
-      vi.advanceTimersByTime(readDwellMilliseconds * 2);
-    });
+    const view = mount(h(Thread, { conversationId: "c1", endVisible: true, acknowledge }));
+    wait(readDwellMilliseconds / 2);
+    view.rerender(h(Thread, { conversationId: "c1", endVisible: false, acknowledge }));
+    wait(readDwellMilliseconds * 2);
     expect(acknowledge).not.toHaveBeenCalled();
     view.unmount();
   });

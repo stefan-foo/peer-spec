@@ -2,25 +2,8 @@ import { useEffect, useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
-import type { CatalogPresentation, CatalogSort } from "../../generated/bindings";
-import { catalogView } from "../../ipc/catalog";
+import { completeCatalogRows } from "../../ipc/catalog";
 import { describeFailure } from "../../ipc/host";
-
-/** Any order: only membership of the complete catalog is read. */
-const anyOrder: CatalogSort = {
-  projects: "LastUpdate",
-  specifications: "LastUpdate",
-  manual_project_order: [],
-};
-
-function registers(catalog: CatalogPresentation, specificationId: string): boolean {
-  const rows = [
-    ...catalog.projects.flatMap((project) => project.specifications),
-    ...catalog.standalone_specs,
-    ...catalog.archived,
-  ];
-  return rows.some((row) => row.id === specificationId);
-}
 
 /** Whether the catalog still holds a specification, and why that could not be read. */
 export interface SpecificationRegistration {
@@ -51,9 +34,9 @@ export function useSpecificationRegistered(specificationId: string): Specificati
   useEffect(() => {
     if (!ready) return;
     let current = true;
-    catalogView(anyOrder, "", "Complete").then(
-      (catalog) => {
-        if (current) setState({ registered: registers(catalog, specificationId), failure: null });
+    completeCatalogRows().then(
+      (rows) => {
+        if (current) setState({ registered: rows.some((row) => row.id === specificationId), failure: null });
       },
       (error: unknown) => {
         if (current) setState((previous) => ({ ...previous, failure: describeFailure(error) }));

@@ -10,6 +10,7 @@ import type {
   UnattachedReason,
 } from "../../generated/bindings";
 import type { IconName } from "../../components";
+import { calendarDaysBetween, shortDate } from "../../components/localTime";
 
 /**
  * Presentation of discussions (SPEC-008 T3.1). Ordering, filtering, unread state, paging, the
@@ -189,13 +190,8 @@ export function attentionBadge(attention: DiscussionAttention): AttentionBadge {
 
 const minute = 60_000;
 
-/** Calendar days from the local day of `earlier` to the local day of `later`. */
-function calendarDaysBetween(earlier: Date, later: Date): number {
-  const start = new Date(earlier.getFullYear(), earlier.getMonth(), earlier.getDate());
-  const end = new Date(later.getFullYear(), later.getMonth(), later.getDate());
-  // Rounded, so a daylight saving change inside the span does not shift the count.
-  return Math.round((end.getTime() - start.getTime()) / (24 * 60 * minute));
-}
+/** The full local date and time of a row's last activity, for its tooltip and spoken label. */
+const activityFullTime = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "short" });
 
 /**
  * The compact time of a row's last activity relative to `now`: "now", "5m", "2h" (earlier today),
@@ -203,28 +199,19 @@ function calendarDaysBetween(earlier: Date, later: Date): number {
  * the full local date and time for the tooltip and the spoken label. A time after `now` (clocks
  * of another device) reads "now". `null` when the core reported no time or one that cannot be read.
  */
-export function activityTime(
-  recordedAt: string | null,
-  now: Date,
-  locale?: string,
-): { text: string; full: string } | null {
+export function activityTime(recordedAt: string | null, now: Date): { text: string; full: string } | null {
   if (recordedAt === null) return null;
   const instant = new Date(recordedAt);
   if (Number.isNaN(instant.getTime())) return null;
-  const full = instant.toLocaleString(locale, { dateStyle: "full", timeStyle: "short" });
+  const full = activityFullTime.format(instant);
   const elapsed = now.getTime() - instant.getTime();
-  const days = calendarDaysBetween(instant, now);
+  const days = calendarDaysBetween(instant.getTime(), now.getTime());
   let text: string;
   if (elapsed < minute) text = "now";
   else if (elapsed < 60 * minute) text = `${String(Math.floor(elapsed / minute))}m`;
   else if (days === 0) text = `${String(Math.floor(elapsed / (60 * minute)))}h`;
   else if (days === 1) text = "Yesterday";
-  else
-    text = instant.toLocaleDateString(locale, {
-      day: "numeric",
-      month: "short",
-      ...(instant.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
-    });
+  else text = shortDate(instant, now);
   return { text, full };
 }
 
