@@ -35,6 +35,13 @@ export function ModalDialog({ title, onCancel, busy, children, className }: Moda
   const dialogRef = useRef<HTMLDialogElement>(null);
   useModalDialog(dialogRef);
   useFocusAfterBusy(busy === true);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   return (
     <dialog
@@ -44,6 +51,18 @@ export function ModalDialog({ title, onCancel, busy, children, className }: Moda
       onCancel={(event) => {
         event.preventDefault();
         if (busy !== true) {
+          onCancel();
+        }
+      }}
+      onClose={(event) => {
+        // Chromium closes a dialog on a second Escape even though the first was cancelled: while
+        // work is running the sheet is shown again, otherwise the close is a cancel. Our own close
+        // on unmount, or one that reopened, is not a request.
+        const dialog = event.currentTarget;
+        if (!mounted.current || dialog.open) return;
+        if (busy === true) {
+          dialog.showModal();
+        } else {
           onCancel();
         }
       }}

@@ -35,7 +35,7 @@ export function SuggestionNotices({
       {notes.warning !== null && <InlineNotice severity="warning">{notes.warning}</InlineNotice>}
       {diagnostic !== null && <InlineNotice severity="warning">{diagnostic}</InlineNotice>}
       {acceptUnavailable !== null && (
-        <InlineNotice severity="warning" title="Accepting is unavailable">
+        <InlineNotice severity="warning" title="Accepting was refused">
           {acceptUnavailable}
         </InlineNotice>
       )}
@@ -166,7 +166,22 @@ export function SuggestionCard({
               {row.diagnostic !== null && <InlineNotice severity="warning">{row.diagnostic}</InlineNotice>}
             </>
           )}
-          {presentation === undefined && readFailure !== null && <InlineNotice>{readFailure}</InlineNotice>}
+          {presentation === undefined && readFailure !== null && (
+            <>
+              <InlineNotice>{readFailure}</InlineNotice>
+              <div className="proposal-decisions">
+                <Button
+                  size="small"
+                  disabled={view.deciding !== null}
+                  onClick={() => {
+                    void review.refreshPresentation(id);
+                  }}
+                >
+                  Try again
+                </Button>
+              </div>
+            </>
+          )}
           {presentation === undefined && readFailure === null && (
             <LoadingStatus>Loading suggestion…</LoadingStatus>
           )}

@@ -351,7 +351,9 @@ impl Workbench {
     }
     /// Validates explicit selection against its provider's models before storing it (for Codex,
     /// an actual discovery). Active runs keep their capture. This Settings command is the only
-    /// writer of `settings.toml`; turns never write it (A-03).
+    /// writer of `settings.toml`; turns never write it (A-03). The saved switches are kept as they
+    /// are when settings exist (they change only through [`Self::save_agent_switches`]); the
+    /// configuration's own switches apply to discovery and to the first save.
     pub fn configure_agent(&self, configuration: AgentConfiguration) -> Result<(), WorkbenchError> {
         match configuration.model.provider {
             ProviderKind::Codex => {

@@ -39,11 +39,18 @@ export function RecoveryBlockerList({
 }): ReactElement | null {
   const { state, blockers } = useRecoveryBlockers(placement);
   const readFailure = showsReadFailure ? state.loadFailure : null;
+  // A failed read keeps the blockers last read, which may no longer be what the core holds.
+  const staleReason = !showsReadFailure && blockers.length > 0 ? state.loadFailure : null;
   if (blockers.length === 0 && readFailure === null) return null;
   return (
     <div className="recovery-list" data-placement={layout} role="group" aria-label="Needs recovery">
       {readFailure !== null && (
         <InlineNotice title="Couldn’t read what needs recovery">{readFailure}</InlineNotice>
+      )}
+      {staleReason !== null && (
+        <InlineNotice severity="warning" title="This may be out of date">
+          {staleReason}
+        </InlineNotice>
       )}
       {blockers.map((blocker) => (
         <RecoveryBlockerNotice
@@ -126,8 +133,9 @@ function RecoveryBlockerNotice({
           blocker={blocker}
           action={confirming}
           onConfirm={async () => {
-            await recovery.resolve(blocker, confirming);
-            setConfirming(null);
+            const sent = await recovery.resolve(blocker, confirming);
+            if (sent) setConfirming(null);
+            return sent;
           }}
           onClose={() => {
             setConfirming(null);
@@ -152,10 +160,12 @@ function RecoveryConfirmation({
 }: {
   blocker: RecoveryBlocker;
   action: RecoveryAction;
-  onConfirm: () => Promise<void>;
+  /** Resolves to whether the action was sent. */
+  onConfirm: () => Promise<boolean>;
   onClose: () => void;
 }): ReactElement {
   const [working, setWorking] = useState(false);
+  const [notSent, setNotSent] = useState(false);
   const destructive = isDestructive(action);
   return (
     <ModalDialog
@@ -172,6 +182,12 @@ function RecoveryConfirmation({
           </section>
         )}
         <p className="dialog-note">{confirmationText(blocker, action)}</p>
+        {notSent && (
+          <InlineNotice severity="warning">
+            Peer Spec did not send this action: it is no longer offered, or another action is running. Close
+            this and check the current options.
+          </InlineNotice>
+        )}
         <div className="dialog-actions">
           {working && (
             <span className="recovery-progress" role="status">
@@ -187,7 +203,13 @@ function RecoveryConfirmation({
             disabled={working}
             onClick={() => {
               setWorking(true);
-              void onConfirm();
+              setNotSent(false);
+              void onConfirm().then((sent) => {
+                if (!sent) {
+                  setWorking(false);
+                  setNotSent(true);
+                }
+              });
             }}
           >
             {actionLabel(action)}
@@ -201,7 +223,7 @@ function RecoveryConfirmation({
 /** A caution glyph for a catalog row whose specification or project has a blocker. */
 export function RecoveryBadge(): ReactElement {
   return (
-    <span className="recovery-badge" title="Needs recovery. Select it to review the options.">
+    <span className="recovery-badge" title="Needs recovery. Select it for details.">
       <Icon name="warning" size={12} filled />
       <span className="ps-visually-hidden">Needs recovery</span>
     </span>
