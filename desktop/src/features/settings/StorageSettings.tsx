@@ -7,6 +7,7 @@ import { cancelOperation, newOperationId } from "../../ipc/projects";
 import { clearTemporaryStorage, storageUsage } from "../../ipc/storage";
 import { DiagnosticsExportRow } from "./DiagnosticsExportRow";
 import { IntegrationSwitchRow } from "./IntegrationSwitchRow";
+import { PathText } from "./PathText";
 import { SettingsPage } from "./SettingsPage";
 
 const categoryTitles: Readonly<Record<StorageCategory, string>> = {
@@ -142,7 +143,9 @@ export function StorageSettings({ dataDirectory }: { dataDirectory: string | nul
       {dataDirectory !== null && (
         <dl className="settings-facts">
           <dt>Data directory</dt>
-          <dd className="settings-path">{dataDirectory}</dd>
+          <dd>
+            <PathText path={dataDirectory} />
+          </dd>
         </dl>
       )}
       {usage !== null ? (
