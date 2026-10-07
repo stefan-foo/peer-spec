@@ -12,6 +12,50 @@ fn row(usage: &StorageUsage, category: StorageCategory) -> &StorageUsageRow {
         .unwrap()
 }
 
+#[test]
+fn temporary_files_leases_preserve_shared_and_exclusive_ownership() {
+    let fixture = ProposalFixture::new();
+    let directory = fixture.root.join("state");
+    let first = TemporaryFilesLease::acquire(&directory, false)
+        .unwrap()
+        .unwrap();
+    let second = TemporaryFilesLease::acquire(&directory, false)
+        .unwrap()
+        .unwrap();
+    crate::platform::fixtures::assert_not_inheritable(&first._file);
+    assert!(
+        TemporaryFilesLease::acquire(&directory, true)
+            .unwrap()
+            .is_none()
+    );
+    drop(first);
+    assert!(
+        TemporaryFilesLease::acquire(&directory, true)
+            .unwrap()
+            .is_none()
+    );
+    drop(second);
+    let exclusive = TemporaryFilesLease::acquire(&directory, true)
+        .unwrap()
+        .unwrap();
+    assert!(
+        TemporaryFilesLease::acquire(&directory, false)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        TemporaryFilesLease::acquire(&directory, true)
+            .unwrap()
+            .is_none()
+    );
+    drop(exclusive);
+    assert!(
+        TemporaryFilesLease::acquire(&directory, false)
+            .unwrap()
+            .is_some()
+    );
+}
+
 #[cfg_attr(not(unix), ignore = "runs ulimit through /bin/sh")]
 #[test]
 fn many_run_folders_refresh_and_clear_with_a_low_file_limit() {

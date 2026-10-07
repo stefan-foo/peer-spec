@@ -120,7 +120,6 @@ impl Drop for Fixture {
     }
 }
 
-#[cfg_attr(not(unix), ignore = "provider profile is macOS-only (T1.23)")]
 #[test]
 fn discovery_runs_once_for_consecutive_turns_with_the_turn_integration_switches() {
     let fixture = Fixture::new();
