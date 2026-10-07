@@ -35,18 +35,33 @@ function segmentsOf(selected: SelectedEntry | null): Segment[] {
     detail: specification.path,
     selection: { kind: "specification", id: specification.id },
   };
-  return project === null
-    ? [specificationSegment]
-    : [
-        {
-          key: "project",
-          icon: "project",
-          label: project.label,
-          detail: project.path,
-          selection: { kind: "project", id: project.id },
-        },
-        specificationSegment,
-      ];
+  const segments: Segment[] =
+    project === null
+      ? [specificationSegment]
+      : [
+          {
+            key: "project",
+            icon: "project",
+            label: project.label,
+            detail: project.path,
+            selection: { kind: "project", id: project.id },
+          },
+          specificationSegment,
+        ];
+  if (selected.document !== undefined) {
+    segments.push({
+      key: "document",
+      icon: "document",
+      label: selected.document.title,
+      detail: selected.document.relative_path,
+      selection: {
+        kind: "document",
+        specificationId: specification.id,
+        path: selected.document.relative_path,
+      },
+    });
+  }
+  return segments;
 }
 
 /**
