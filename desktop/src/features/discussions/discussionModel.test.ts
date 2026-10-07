@@ -6,6 +6,8 @@ import {
   attachmentOf,
   attentionBadge,
   discussionMarkers,
+  linesLabel,
+  rowLocation,
   rowSecondLine,
   rowStatus,
   unattachedReasonText,
@@ -27,9 +29,14 @@ function anchorWith(current: DiscussionAttachment): DiscussionAnchor {
   };
 }
 
-const attachedAt = (start: number, end: number, revision = "r2"): DiscussionAttachment => ({
+const attachedAt = (
+  start: number,
+  end: number,
+  revision = "r2",
+  lines = { first: 3, last: 3 },
+): DiscussionAttachment => ({
   Located: {
-    Attached: { relative_path: "design.md", revision, range: { start, end }, basis: "SameRevision" },
+    Attached: { relative_path: "design.md", revision, range: { start, end }, lines, basis: "SameRevision" },
   },
 });
 
@@ -54,16 +61,39 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
 describe("row details", () => {
   it("shows the preview after what is not the usual state, naming only the agent", () => {
     const fromAgent = { author: { Provider: { provider: "codex", model: "m" } }, text: "Done" } as const;
-    expect(rowSecondLine(summary({ scope: "Global", preview: fromAgent }), undefined)).toBe("Codex: Done");
+    expect(rowSecondLine(summary({ scope: "Global", preview: fromAgent }), undefined, null)).toBe(
+      "Codex: Done",
+    );
     expect(
       rowSecondLine(
         summary({ resolved: true, is_unread: true, preview: { author: "LocalHuman", text: "Thanks" } }),
         attachmentOf(anchorWith(attachedAt(0, 1))),
+        null,
       ),
     ).toBe("Resolved · Thanks");
-    expect(rowSecondLine(summary({}), attachmentOf(anchorWith({ SourceUnavailable: "gone" })))).toBe(
+    expect(rowSecondLine(summary({}), attachmentOf(anchorWith({ SourceUnavailable: "gone" })), null)).toBe(
       "Source unavailable · No messages",
     );
+  });
+
+  it("says where an inline discussion is: the file and lines the core located, else the file it began in", () => {
+    const located = anchorWith(attachedAt(0, 1, "r2", { first: 21, last: 28 }));
+    expect(rowLocation("Inline", located)).toBe("design.md · Lines 21–28");
+    expect(rowLocation("Inline", anchorWith(attachedAt(0, 1)))).toBe("design.md · Line 3");
+    expect(rowLocation("Inline", anchorWith({ Located: { Unattached: "RemovedContent" } }))).toBe(
+      "design.md",
+    );
+    expect(rowLocation("Global", located)).toBeNull();
+    expect(rowLocation("Inline", undefined)).toBeNull();
+    expect(linesLabel(4, 4)).toBe("Line 4");
+    // The location sits between what is unusual and the newest message.
+    expect(
+      rowSecondLine(
+        summary({ resolved: true, preview: { author: "LocalHuman", text: "Why?" } }),
+        attachmentOf(located),
+        rowLocation("Inline", located),
+      ),
+    ).toBe("Resolved · design.md · Lines 21–28 · Why?");
   });
 
   it("words each attention state with a short label", () => {
@@ -150,6 +180,7 @@ describe("discussionMarkers", () => {
           relative_path: "tasks.md",
           revision: "r2",
           range: { start: 10, end: 20 },
+          lines: { first: 1, last: 1 },
           basis: "SameRevision",
         },
       },

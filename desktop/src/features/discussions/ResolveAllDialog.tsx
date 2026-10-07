@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 
 import { Button, InlineNotice, ModalDialog } from "../../components";
-import type { DiscussionCursor, DiscussionScope, ResolutionTarget } from "../../generated/bindings";
+import type { DiscussionCursor, DiscussionListScope, ResolutionTarget } from "../../generated/bindings";
 import { discussionSummaries, resolveDiscussions } from "../../ipc/discussions";
 import { describeFailure } from "../../ipc/host";
 
 /**
  * Resolve all (native: a button; here with the count first, an improvement over the native app that
- * resolves without asking). It reads every open discussion of the scope, whatever page the list
+ * resolves without asking). It reads every open discussion of the scope (or of both scopes), whatever page the list
  * shows, and resolves exactly those at the versions it read: the core refuses all of them if any
  * changed. Drafts, source and history are not touched.
  */
@@ -18,7 +18,7 @@ export function ResolveAllDialog({
   onClose,
 }: {
   specificationId: string;
-  scope: DiscussionScope;
+  scope: DiscussionListScope;
   onResolved: () => void;
   onClose: () => void;
 }) {
@@ -73,10 +73,11 @@ export function ResolveAllDialog({
     );
   };
 
-  const noun = scope === "Global" ? "global" : "inline";
+  // Both scopes together need no qualifier: "Resolve all discussions?".
+  const kind = scope === "Global" ? "global " : scope === "Inline" ? "inline " : "";
   const count = targets?.length ?? 0;
   return (
-    <ModalDialog title={`Resolve all ${noun} discussions?`} onCancel={onClose} busy={resolving}>
+    <ModalDialog title={`Resolve all ${kind}discussions?`} onCancel={onClose} busy={resolving}>
       <div className="dialog-form">
         {/* One status line from counting to the result; a failed count shows only the notice. */}
         {(targets !== null || failure === null) && (
@@ -84,8 +85,8 @@ export function ResolveAllDialog({
             {targets === null
               ? "Counting open discussions…"
               : count === 0
-                ? `There are no open ${noun} discussions.`
-                : `${String(count)} open ${noun} ${count === 1 ? "discussion" : "discussions"} will be resolved, including those the list has not loaded. Source files and history stay unchanged.`}
+                ? `There are no open ${kind}discussions.`
+                : `${String(count)} open ${kind}${count === 1 ? "discussion" : "discussions"} will be resolved, including those the list has not loaded. Source files and history stay unchanged.`}
           </p>
         )}
         {failure !== null && <InlineNotice>{failure}</InlineNotice>}

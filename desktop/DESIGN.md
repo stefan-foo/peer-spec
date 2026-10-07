@@ -651,6 +651,35 @@ Each is a deliberate departure, with its reason:
     the turn (only when no skill suggestions are open). A steer that arrives after the turn ended
     starts the next turn instead of failing. Native app: Send steers only, and a late steer fails.
 
+62. **Home, and one discussion list per specification** (2026-10-08, `discussions-direction.md`
+    items 1 and 2, under SPEC-008; the larger chat-first work is SPEC-014).
+    - _Home._ While nothing is selected the reader's place shows **Start a discussion**: a chip "In
+      [specification]" (a small pop-up over the open projects' specifications, then the opened
+      standalone ones, in the sidebar's order, "Title — Project"; unavailable ones disabled) and the
+      usual composer (mode, model, effort, Refine, `$` skills) with the prompt "Start a
+      discussion…". Enter posts through the composer's own path and opens the new discussion in its
+      specification, in the Discussions pane. The chip shows the specification viewed last in this
+      window; with none (a fresh launch) it says "Choose a specification" and nothing can be sent,
+      instead of guessing one. Each specification keeps its own Home composer for the window's
+      lifetime (an unposted global discussion, saved by the core once it has text), so navigation
+      and switching the chip keep every text. **New specification…** opens the existing Add
+      specification dialog (disabled while no project has a location). _Reason:_ an obvious start
+      before choosing where to read. _Not built:_ the cross-specification "Needs attention" and
+      recent list below the composer, because the core has no query across specifications
+      (SPEC-014); reopening the last specification on launch, which needs a saved preference.
+      Native app: an empty reader.
+    - _One list._ The Global and Inline segmented control is gone: the core lists both scopes in one
+      order (`DiscussionListScope::All`), the row icon is the kind, and an inline row's second line
+      names where the core finds its passage ("requirements.md · Lines 21–28", the lines counted by
+      the core) before the newest message. The Show filter applies across both. Selecting an inline
+      discussion whose passage is located opens its document, scrolls to the block and opens its
+      card there; the thread column then says "Open at its passage in …" with **Show in document**
+      and **Open here**, instead of repeating the thread. An inline discussion that cannot be
+      located opens in the pane, where it can be reattached. Resolve all resolves the open
+      discussions of both scopes ("Resolve all discussions?"). _Reason:_ a reviewer sweeps one list,
+      and selecting no longer flips a scope toggle. _Cost:_ arrowing over inline rows moves the
+      reader with the selection. Native app: the Global/Inline toggle, a thread for every row.
+
 ## Implementation map
 
 | File                                          | Role                                                                                                                                                       |
@@ -664,6 +693,7 @@ Each is a deliberate departure, with its reason:
 | `src/app/`                                    | Shell: `App` (split view), `WindowToolbar`, `Breadcrumb`, `WindowControls`, `windowChrome`                                                                 |
 | `src/features/discussions/`                   | The Discussions pane: list, thread, transcript markup, dialogs, anchors and markers (T3.1)                                                                 |
 | `src/features/composer/`                      | The composer: session (draft autosave, send, refinement), text input with skill mentions and popup, model controls, drafts of a specification (T3.2)       |
+| `src/features/home/`                          | Home: the specification chip, the window's Home composers, the view shown while nothing is selected (2026-10-08)                                           |
 | `src/features/agent/`                         | Agent runs in the composer: run line, details and enforcement matrix, question form, steering, retained action, notification bell (T3.3)                   |
 | `src/features/review/`                        | Proposal review: the discussion's shared review model, suggestion cards, the shared diff block, the full review panel (T4.1)                               |
 | `src/features/recovery/`                      | Recovery blockers: the window's shared blocker store, wording and request mapping, the notices, confirmation and catalog badge (T4.2)                      |
