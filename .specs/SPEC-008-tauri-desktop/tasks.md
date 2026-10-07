@@ -1022,6 +1022,11 @@
 
 ### T2.7 Application shell
 
+- Status 2026-10-08 (reader and shell gaps): built the shown-document breadcrumb and window-scoped
+  open-document lifecycle, including detached inline discussion source files. Add specification…
+  already had Ctrl+N/Cmd+N, a handler and native menu entry in this checkout; focused coverage added.
+  Validation results recorded after the final checks below. Not checked on screen.
+
 - [ ] Implemented
 - Status 2026-10-05, visual part (`7d684b2`, `2feea6b`):
   - **Title bar:** a unified 40 px toolbar with the sidebar toggle, the app name, a clickable breadcrumb, and disabled placeholders for tools not built yet.
@@ -1055,6 +1060,12 @@
 
 ### T2.8 Projects and catalog
 
+- Status 2026-10-08 (reader and shell gaps): document inventory now also refreshes on its
+  specification's `DocumentChanged` notices, coalesced per batch; existing CatalogChanged,
+  Resync and manual-refresh paths remain. Document breadcrumb built; Add specification… shortcut
+  and menu wiring verified by source and a focused keymap test. Validation results recorded after
+  the final checks below. Not checked on screen.
+
 - [ ] Implemented
 - Status 2026-10-05 (`cab4c1d`): partial, following `desktop/design/swift-reference/projects.md` (D36).
   - **Built:**
@@ -1077,17 +1088,17 @@
   - The rows come from `list_documents`, in core order, with a kind icon and a caption when the title differs from the path, and a tooltip "<path> · <size>". Notice rows show "Loading files…", "No supported files" or the failure.
   - Rows are part of the tree's keyboard model; selecting a specification expands it, and selecting a Markdown document renders it in the content surface.
   - Vitest covers the document rows and notices.
-  - **Not yet:** a document segment in the title-bar breadcrumb (shell, T2.7); refreshing the list on change notices; showing images and other kinds.
+  - **Closed 2026-10-08:** document breadcrumb and refresh on change notices (see the dated status above). Images were built in T2.9; unsupported kinds still have no preview.
   - **Review fixes 2026-10-05:**
     - The document rows come from `document_inventory`; each skipped entry is a notice row (info icon, caption, secondary) after the documents. Vitest covers it in the existing tree test.
     - The document list and the reader refresh: both subscribe to the catalog entry of the entity cache (stale on `CatalogChanged`, which every background scan publishes, and on `Resync`), and the reader also to its document's entry (`DocumentChanged`). A manual project refresh calls `EntityCache.refresh(catalog)`, so it reaches the catalog, the list and the reader even when the feed has ended. An unchanged revision keeps the shown reading; a changed one of the same document keeps its reading position.
-    - **Open:** the desktop does not register open documents (`set_open_documents`), so the core publishes no `DocumentChanged` for it yet; refreshes come from `CatalogChanged`. Not checked on screen.
+    - **Closed 2026-10-08:** the desktop registers displayed revisions per window, so `DocumentChanged` reaches the reader and open inline discussions. Not checked on screen.
 - Update 2026-10-05 (projects remainder, `swift-reference/projects.md` §5, §8, §10): built; typecheck, lint, build and Vitest pass, and the desktop app builds, but no dialog or drag was exercised on screen (no synthetic input was sent to the user's desktop).
   - **Host:** thin commands over existing core calls, no domain logic: `moved_manual_order` (`catalog.rs`), `complete_project_location` and `set_project_roots` (cancellable; `locations.rs`), `preview_creation`, `create_specification`, `repair_specification`, `project_specification_selections` and `save_project_specification_selection` (`specifications.rs`). `choose_project_folder` takes an optional dialog title. `CreationPlan` and `ProjectSpecificationSelection` gained the `specta` derive; bindings regenerated.
   - **Manual drag ordering:** project rows drag with the pointer (not HTML5 drag and drop, which the Windows host's file-drop handling disturbs), with an insertion line, Escape to cancel, and the native drop rules (upper half before, lower half or children after). Only in Manual order and not while searching. The keyboard alternative is Move up and Move down in the project menus. The core computes the order (`moved_manual_order`); the interface saves it in the presentation preferences. Vitest covers the gap computation.
   - **Dialogs (narrow, `ModalDialog`):** Specification locations (a field per location with Tab completion by the core, shared prefix first and then choices, Remove, Add location, cancellable Save with "Scanning locations…"); Add specification (project and location pop-ups, title, folder name, the core's destination preview with the parent folders to create, Create only from a current plan); Visible specifications (All specifications, a checkbox per specification, saved paths that match nothing stay listed). Menu entries on project rows and in the header menu: Add specification… (disabled without locations), Specification locations… (Configure… when none), Visible specifications….
   - **Repair:** Locate… in the menu of an unavailable specification and next to the "folder is not available" message in the reader; the core accepts the folder only with the recorded identity.
-  - **Not built:** cloud-folder warnings (the core refuses cloud-provider folders when a project is added and exposes no warning for them); the recovery-blocker list in Add specification (increment 4); project trust (separate work); a menu-bar command and shortcut for Add specification; a Visible specifications entry in the Git dialog.
+  - **Not built at that date:** cloud-folder warnings (the core refuses cloud-provider folders when a project is added and exposes no warning for them); the recovery-blocker list in Add specification (increment 4); project trust (separate work); a menu-bar command and shortcut for Add specification (confirmed built 2026-10-08); a Visible specifications entry in the Git dialog.
 - Update 2026-10-05 (project trust, D39, with T1.21):
   - Add project has a required segmented choice, "Do you trust the files in this folder?" (Trust / Don't trust), with no default and an info popover. Add stays disabled until it is answered.
   - An untrusted project row shows a secondary "Untrusted" caption.
@@ -1104,6 +1115,13 @@
 
 ### T2.9 Reader
 
+- Status 2026-10-08 (reader and shell gaps): registers shown text/image revisions and shown inline
+  discussion source files per window; `DocumentChanged` refreshes keep reading positions. Added
+  core-owned inventory document resolution and Open in editor / per-OS Reveal actions. Mermaid
+  re-themes its SVGs on explicit appearance changes while retaining viewports; shared canvas now
+  uses `#1e1e1e` in dark appearance. No renderer message or protocol JSON change. Validation
+  results recorded after the final checks below. Not checked on screen.
+
 - [ ] Implemented
 - Status 2026-10-05 (Windows; `Implemented` stays open for external opening):
   - **Done and seen in the real app (CEF, dark and light, 100 % and 144 %):**
@@ -1118,11 +1136,11 @@
   - **Open:**
     - diagram zoom was not checked together with a magnified document (HUD placement under CSS zoom), nor with pinch;
     - external opening through T1.26 (links and the Open button are inert);
-      - 2026-10-05: `open_reference` exists for message citations (T1.26). External links stay inert, as in the native reader ("External links are unavailable in the local reader", now the tooltip); the native app opens no http(s) link from the reader. The toolbar's Open in editor stays disabled: the shown document is not a citation, and opening it needs a core location for an inventory document with the same reveal-only check (not built); the Choose an editor menu belongs with Settings.
-    - Mermaid theme on an appearance change was not checked; the outline, discussions and overlays are later tasks;
-    - the frame's dark canvas is Chromium's `#121212`, not the `#1e1e1e` token (DESIGN.md);
+      - 2026-10-08: shown-document external opening is built through the core's inventory resolver and T1.26 policy. `open_reference` remains the citation route. External http(s) links remain inert, as in the native reader; Choose an editor belongs with Settings.
+    - Mermaid re-theming is built and covered by focused tests (2026-10-08), but not checked on screen; outline remains separate work;
+    - dark canvas now uses `#1e1e1e` (2026-10-08), not checked on screen;
     - the reading position is stored in the frame's own pixels, so it is only approximate after the zoom changed;
-    - no `docs/features` entry exists for the desktop reader (docs/features/reader.md describes the macOS app); open;
+    - desktop reader behavior and focused commands are now in `docs/features/reader.md` (2026-10-08);
     - the native reader suites must run in a Mac session only if `renderer/protocol.json` is considered a shared change (it gained entries); `renderer/hosts/tauri.*` are not used by the native app.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
