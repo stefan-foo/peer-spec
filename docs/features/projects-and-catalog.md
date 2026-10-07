@@ -24,6 +24,8 @@ Projects → … → Sort projects → Manual order enables drag-and-drop orderi
 
 The project tree shows currently available specifications. Missing roots and specs reconcile quietly after filesystem changes; retained records are available from Projects → … → Specification Archive. Returning folders reuse history only when their filesystem identity verifies. Recreated folders appear separately, preserving the old history in the archive. The archive retains existing discussions and captured history, not uncaptured source files; bulk archive deletion is not yet implemented.
 
+The core file-event source checks configured watch roots every second and re-arms a returning root even when no catalog update or watched ancestor announces it. A failed watch registration is reported once per outage and retried. Focused core check: `./scripts/test-core.sh -p peer-spec-core watch::` (on Windows, use the MSVC and reviewed SQLite core-test wrapper).
+
 ## Sort projects and specifications
 
 The Projects menu saves **Sort projects** (Last update time, Last activity, Manual order) and **Sort specifications** (Last update time, Last activity, alphabetical ascending/descending) in `presentation.json`. Manual order supports native project dragging. Each project initially shows five specifications and a Show more row. Show less restores the compact list while keeping the selected specification visible; search includes every specification. Update time comes from the latest filesystem modification time within each specification, collected by the existing bounded discovery walk. Activity comes from posted comments, corrections, agent replies and resolution changes; reading and drafts do not affect it. Project dates are the latest dates of their available specifications.

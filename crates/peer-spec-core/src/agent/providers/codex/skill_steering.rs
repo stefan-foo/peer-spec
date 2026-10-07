@@ -88,7 +88,6 @@ mod tests {
     use crate::review::test_support::ProposalFixture;
     use std::time::{Duration, Instant};
 
-    #[cfg_attr(not(unix), ignore = "provider profile is macOS-only (T1.23)")]
     #[test]
     fn stalled_skill_discovery_runs_off_loop_and_cancels_on_drop() {
         let fixture = ProposalFixture::new();

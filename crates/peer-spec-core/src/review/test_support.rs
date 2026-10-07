@@ -24,7 +24,8 @@ impl ProposalFixture {
     }
 
     fn new_with_inline_discussion(inline: bool) -> Self {
-        let root = std::env::temp_dir().join(format!("peer-spec-review-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_support::non_repository_temp_dir()
+            .join(format!("peer-spec-review-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(root.join("spec")).unwrap();
         std::fs::write(root.join("spec/README.md"), "# Original\r\nCafé 🚀\r\n").unwrap();
         std::fs::write(root.join("spec/rules.yaml"), "enabled: false\n").unwrap();

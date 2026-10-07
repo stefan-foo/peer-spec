@@ -24,6 +24,8 @@ pub(crate) mod repository;
 mod review_comments;
 mod run_summaries;
 mod runner;
+#[cfg(test)]
+mod runtime_tests;
 pub mod scheduling;
 mod shutdown;
 pub mod skills;
