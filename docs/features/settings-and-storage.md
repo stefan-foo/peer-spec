@@ -12,6 +12,8 @@ Peer Spec → Settings (⌘,) groups Appearance, Inline chat, Capabilities, Prom
 
 ## Immediate settings saves
 
+Windows settings replacement retries transient sharing violations within a bounded delay. If another program keeps the settings file open without delete sharing, saving returns a conflict, retains the previous contents and removes the staged file; close the other program's handle and retry. Focused core check: `./scripts/test-core.sh -p peer-spec-core storage::settings` on macOS, or the Windows MSVC/SQLite test command in `AGENTS.md` with the same filter.
+
 Settings save independent choices immediately: appearance, discussion tab layout, provider capabilities, diagnostics and automatic approval. Related model/reasoning choices, worker defaults and prompt editors use **Save**. Settings labels align left; compact, equal-width menus align on the right in Settings, worker configuration and the prompt refiner. Worker drafts remain intact while switching settings pages. Changing a specification's agent mode in Settings → Agent edits saves one selection and applies it immediately when idle, or after existing work and review finish. It does not require restarting. Queues restore paused after an app launch and require explicit Resume. Run `scripts/test-native-proposals.sh --settings-feedback-only` for settings persistence and layout checks, and `--editing-coordination-only` for the mounted Activity and pending mode controls.
 
 ## Desktop Settings: Prompts and Agent edits

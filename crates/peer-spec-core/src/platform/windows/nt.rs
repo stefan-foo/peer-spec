@@ -57,6 +57,7 @@ pub(in crate::platform::windows) struct Request<'a> {
 /// without traversing any reparse point, and with read, write and delete sharing. The handle is
 /// synchronous and not inheritable, so `std` I/O works on it and provider children never receive
 /// it. The name must already satisfy the caller's name rules; an empty name reopens `parent`.
+/// Existing entries must use their long name: an 8.3 alias is refused from the opened handle.
 ///
 /// Cloud placeholders are not yet opened without recall: `FILE_OPEN_NO_RECALL` failed with an
 /// invalid-parameter error in combination with these options on NTFS, and SPEC-008 T1.12 owns the
@@ -106,7 +107,13 @@ pub(in crate::platform::windows) fn open_relative(
         };
         if status >= 0 {
             // SAFETY: a successful NtCreateFile returned a fresh handle nothing else owns.
-            return Ok(unsafe { File::from_raw_handle(handle as _) });
+            let file = unsafe { File::from_raw_handle(handle as _) };
+            if !request.name.is_empty()
+                && request.disposition == windows_sys::Wdk::Storage::FileSystem::FILE_OPEN
+            {
+                super::names::require_long_name(&file, request.name)?;
+            }
+            return Ok(file);
         }
         let error = status_error(status);
         if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) && attempt < SHARING_RETRIES

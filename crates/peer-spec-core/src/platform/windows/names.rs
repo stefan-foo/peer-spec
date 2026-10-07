@@ -10,8 +10,49 @@
 //!
 //! Existing entries with legacy names (trailing dots, device names) stay readable, because the
 //! handle-relative opens do not apply Win32 path parsing.
+use crate::platform::OpenRefusal;
+use crate::platform::windows::metadata::normalized_name;
 use std::ffi::OsStr;
+use std::fs::File;
 use std::io;
+use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
+use windows_sys::Wdk::System::SystemServices::RtlEqualUnicodeString;
+use windows_sys::Win32::Foundation::UNICODE_STRING;
+
+/// Refuses a successful open through an 8.3 alias. Case-only spellings stay valid; the kernel's
+/// own Unicode comparison avoids confusing them with aliases. A literal `~` is not an alias.
+pub(in crate::platform::windows) fn require_long_name(file: &File, name: &OsStr) -> io::Result<()> {
+    let normalized = normalized_name(file)?;
+    let stored = Path::new(&normalized).file_name().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "The opened entry has no normalized file name",
+        )
+    })?;
+    let mut requested: Vec<u16> = name.encode_wide().collect();
+    let mut stored: Vec<u16> = stored.encode_wide().collect();
+    let unicode = |units: &mut Vec<u16>| -> io::Result<UNICODE_STRING> {
+        let length = u16::try_from(units.len() * 2).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidInput, "The file name is too long")
+        })?;
+        Ok(UNICODE_STRING {
+            Length: length,
+            MaximumLength: length,
+            Buffer: units.as_mut_ptr(),
+        })
+    };
+    let requested = unicode(&mut requested)?;
+    let stored = unicode(&mut stored)?;
+    // SAFETY: both initialized strings refer to live UTF-16 buffers of their declared lengths.
+    if !unsafe { RtlEqualUnicodeString(&requested, &stored, true) } {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            OpenRefusal::ShortNameAlias,
+        ));
+    }
+    Ok(())
+}
 
 /// Device names Win32 path parsing maps to devices, in any case and with any extension. `COM0`
 /// and `LPT0` are reserved since Windows 11; `CONIN$` and `CONOUT$` name the console buffers.
