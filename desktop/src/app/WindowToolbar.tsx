@@ -9,6 +9,7 @@ import { ActivityButton } from "../features/editing/ActivityPopover";
 import { useDiscussions } from "../features/discussions/DiscussionsContext";
 import { discussionsToggleId } from "../features/discussions/DiscussionsPanel";
 import { useReaderControls } from "../features/reader/ReaderControls";
+import { DocumentOpenButton } from "../features/reader/DocumentOpenButton";
 import { zoomLabel, zoomLimits } from "../features/reader/readerState";
 import { commandShortcutLabel, useAppCommand } from "./appCommands";
 import { Breadcrumb } from "./Breadcrumb";
@@ -90,7 +91,7 @@ const readerModes = [
  * location, then the document tools. The presentation (Read or Source) and the zoom work on the
  * shown document (T2.9). Discussions shows or hides the discussions pane (T3.1), and the bell is the
  * agent notification inbox (T3.3). Activity opens the specification's editing activity (T3.4). Tools
- * of features that are not built yet (open in editor, outline) are present but disabled, so the layout is final and nothing pretends to work;
+ * of features that are not built yet (outline) are present but disabled, so the layout is final and nothing pretends to work;
  * their tooltip and description say "Not available yet". Discussions, notifications and activity
  * have keyboard commands (`appCommands.ts`).
  * On Windows the caption buttons end the bar.
@@ -137,23 +138,7 @@ export function WindowToolbar({
           <ActivityButton />
         </div>
         <div className="toolbar-group toolbar-group-open" role="group" aria-label="Open">
-          <span className="toolbar-split-button">
-            <IconButton
-              variant="toolbar"
-              label="Open in editor"
-              {...notAvailable("Open in editor")}
-              icon={<Icon name="openExternally" />}
-              disabled
-            />
-            <IconButton
-              variant="toolbar"
-              label="Choose an editor"
-              {...notAvailable("Choose an editor")}
-              icon={<Icon name="menu" size={10} />}
-              disabled
-              aria-haspopup="menu"
-            />
-          </span>
+          <DocumentOpenButton selected={selected} />
         </div>
         <div className="toolbar-group toolbar-group-presentation">
           <SegmentedControl

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppCommandSources } from "../../app/appCommands";
 import { AppearanceSync } from "../../app/AppearanceSync";
 import { WorkbenchDataProvider } from "../../app/workbenchData";
+import { OpenDocumentNotice, OpenDocumentsProvider } from "../../app/OpenDocuments";
 import { InlineNotice, LoadingStatus } from "../../components";
 import { conversationSnapshot } from "../../ipc/discussions";
 import { describeFailure, failureCode } from "../../ipc/host";
@@ -26,8 +27,10 @@ export function DiscussionWindow({ conversationId }: { conversationId: string })
   const appearance = useAppearance();
   return (
     <WorkbenchDataProvider>
-      <AppearanceSync appearance={appearance} />
-      <DiscussionWindowContent conversationId={conversationId} />
+      <OpenDocumentsProvider>
+        <AppearanceSync appearance={appearance} />
+        <DiscussionWindowContent conversationId={conversationId} />
+      </OpenDocumentsProvider>
     </WorkbenchDataProvider>
   );
 }
@@ -92,6 +95,7 @@ function DiscussionWindowContent({ conversationId }: { conversationId: string })
 
   return (
     <main className="discussion-window">
+      <OpenDocumentNotice />
       {windowFailure !== null && (
         <div className="discussion-window-notices">
           <InlineNotice

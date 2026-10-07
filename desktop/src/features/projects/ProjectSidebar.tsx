@@ -155,13 +155,20 @@ export function ProjectSidebar({
   }
   const [listing, setListing] = useState<DocumentListing | null>(null);
   const [documentReloads, setDocumentReloads] = useState(0);
-  useEffect(
-    () =>
-      cache.subscribe(entityKeys.catalog, () => {
-        setDocumentReloads((count) => count + 1);
-      }),
-    [cache],
-  );
+  useEffect(() => {
+    const reload = () => {
+      setDocumentReloads((count) => count + 1);
+    };
+    const unsubscribeCatalog = cache.subscribe(entityKeys.catalog, reload);
+    const unsubscribeDocuments =
+      activeSpecification === null
+        ? null
+        : cache.subscribe(entityKeys.documents(activeSpecification), reload);
+    return () => {
+      unsubscribeCatalog();
+      unsubscribeDocuments?.();
+    };
+  }, [cache, activeSpecification]);
   useEffect(() => {
     if (activeSpecification === null) {
       return;

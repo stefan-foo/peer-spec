@@ -10,3 +10,16 @@ import { call } from "./host";
 export function openReference(specificationId: string, reference: string): Promise<ReferenceTarget> {
   return call("open_reference", { specification_id: specificationId, reference });
 }
+
+/** Explicitly opens or reveals the shown inventory document through the core's T1.26 policy. */
+export function openDocumentExternally(
+  specificationId: string,
+  relativePath: string,
+  reveal: boolean,
+): Promise<ReferenceTarget> {
+  return call("open_document_externally", {
+    specification_id: specificationId,
+    relative_path: relativePath,
+    reveal,
+  });
+}

@@ -22,7 +22,8 @@ pub enum ReferenceTarget {
         start_utf8: u64,
         end_utf8: u64,
     },
-    /// A repository text file whose cited line exists; safe to hand to a text editor.
+    /// A checked file safe to open externally: a repository citation with its verified line, or
+    /// an inventory document (including images and empty files) with line 1 as its opening point.
     OpenInEditor { path: String, line: u32 },
     /// An executable or launcher file; interfaces only reveal it, never open it.
     RevealOnly { path: String },
@@ -162,6 +163,58 @@ fn valid_suffix(suffix: &str) -> bool {
 }
 
 impl Workbench {
+    /// Resolves an inventory document for explicit external opening. Checks the registered root
+    /// identity and inventory authority (including links and exclusions), then applies T1.26's
+    /// launcher policy even for specification source. Launchers are only revealed; other files
+    /// may use the system application. Text must pass the citation policy's bounded UTF-8/binary
+    /// checks, but needs no cited line (empty files are valid). Images need no text read.
+    /// The core launches nothing and changes no source or persistent state.
+    pub fn resolve_document_reference(
+        &self,
+        specification_id: &str,
+        relative_path: &str,
+        cancellation: &Cancellation,
+    ) -> Result<ReferenceTarget, WorkbenchError> {
+        cancellation.check()?;
+        let specification = crate::specification(&self.core.catalog(), specification_id)?;
+        let identity = crate::storage::spec_identity(&*self.core.reads()?, specification_id)?;
+        let root = files::open_root(Path::new(&specification.path), Some(&identity))?;
+        let relative = SpecPath::parse(relative_path)?;
+        if files::inventory_entry(&root, &relative, cancellation)?.is_none() {
+            return Err(WorkbenchError::Unavailable(
+                "The document is outside this specification inventory.".into(),
+            ));
+        }
+        let path = files::os_path(Path::new(&specification.path), &relative);
+        let path_string = files::path_string(&path)?;
+        cancellation.check()?;
+        let kind = files::kind(relative.as_str());
+        if is_reveal_only(&path) {
+            Ok(ReferenceTarget::RevealOnly { path: path_string })
+        } else {
+            if !matches!(kind, DocumentKind::Image) {
+                let bytes = files::read_verified_with_cancellation(
+                    &root,
+                    &relative,
+                    files::TEXT_LIMIT,
+                    cancellation,
+                )?;
+                let source = std::str::from_utf8(&bytes).map_err(|_| {
+                    WorkbenchError::InvalidEncoding("The document is not UTF-8 text.".into())
+                })?;
+                if source.contains('\0') {
+                    return Err(WorkbenchError::InvalidEncoding(
+                        "The document is binary content.".into(),
+                    ));
+                }
+            }
+            Ok(ReferenceTarget::OpenInEditor {
+                path: path_string,
+                line: 1,
+            })
+        }
+    }
+
     /// Resolves a clicked reference against its discussion's specification and live repository.
     /// Refuses ambiguous paths, escapes, symlinks, binary/oversize files and missing lines as
     /// typed errors. Launcher types outside specification text resolve to `RevealOnly` without
