@@ -136,9 +136,10 @@ function ActivityPopover({
 
   const goToChat = (job: EditingJob): void => {
     setNavigationFailure(null);
+    // The discussion is read first, so a deleted one reports why instead of opening nothing.
     conversationSnapshot(job.conversation_id).then(
-      (snapshot) => {
-        discussions.openDiscussionIn(specificationId, job.conversation_id, snapshot.conversation.scope);
+      () => {
+        discussions.openDiscussionIn(specificationId, job.conversation_id);
         close(false);
       },
       (error: unknown) => {

@@ -7,7 +7,7 @@
 use peer_spec_core::anchors::{AnchorKind, Utf16Range};
 use peer_spec_core::conversations::{
     Conversation, ConversationSnapshot, DiscussionCursor, DiscussionDeletionPreview,
-    DiscussionFilter, DiscussionPage, DiscussionScope, DiscussionSort, Message, MessagePage,
+    DiscussionFilter, DiscussionListScope, DiscussionPage, DiscussionSort, Message, MessagePage,
     ResolutionTarget,
 };
 use peer_spec_core::discussions::{DiscussionAnchor, ReattachmentRequest};
@@ -20,14 +20,14 @@ use super::{failure, submit, workbench};
 use crate::app_windows;
 use crate::state::LaunchedWorkbench;
 
-/// One page of the posted discussions of `specification_id` in `scope`, already filtered and
-/// ordered by the core. Pass the previous page's `next_cursor` with the same `sort` to continue.
+/// One page of the posted discussions of `specification_id` in `scope` (one scope or `All`),
+/// already filtered and ordered by the core. Pass the previous page's `next_cursor` with the same `sort` to continue.
 /// The Unattached filter reads current source files.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn discussion_summaries(
     launched: State<'_, LaunchedWorkbench>,
     specification_id: String,
-    scope: DiscussionScope,
+    scope: DiscussionListScope,
     filter: DiscussionFilter,
     sort: DiscussionSort,
     cursor: Option<DiscussionCursor>,
@@ -185,13 +185,13 @@ pub async fn set_conversation_resolved(
     .await
 }
 
-/// Resolves the observed set of discussions of one scope together; the core refuses all of them
-/// when any changed.
+/// Resolves the observed set of discussions of one scope (or `All`) together; the core refuses
+/// all of them when any changed.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn resolve_discussions(
     launched: State<'_, LaunchedWorkbench>,
     specification_id: String,
-    scope: DiscussionScope,
+    scope: DiscussionListScope,
     targets: Vec<ResolutionTarget>,
 ) -> Result<Vec<Conversation>, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
@@ -284,7 +284,8 @@ pub async fn open_discussion_window<R: Runtime>(
 mod tests {
     use peer_spec_core::anchors::AnchorKind;
     use peer_spec_core::conversations::{
-        DiscussionCursor, DiscussionFilter, DiscussionScope, DiscussionSort, ResolutionTarget,
+        DiscussionCursor, DiscussionFilter, DiscussionListScope, DiscussionScope, DiscussionSort,
+        ResolutionTarget,
     };
     use serde_json::json;
 
@@ -295,6 +296,11 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<DiscussionScope>(json!("Inline")).unwrap(),
             DiscussionScope::Inline
+        );
+        // The listing and Resolve all also take both scopes together.
+        assert_eq!(
+            serde_json::from_value::<DiscussionListScope>(json!("All")).unwrap(),
+            DiscussionListScope::All
         );
         assert_eq!(
             serde_json::from_value::<DiscussionFilter>(json!("Unattached")).unwrap(),

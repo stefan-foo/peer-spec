@@ -123,7 +123,13 @@ fn pages(
     let mut cursor: Option<DiscussionCursor> = None;
     loop {
         let page = app
-            .discussion_summaries(specification_id, scope, filter, sort, cursor.as_ref())
+            .discussion_summaries(
+                specification_id,
+                scope.into(),
+                filter,
+                sort,
+                cursor.as_ref(),
+            )
             .unwrap();
         assert_eq!(page.has_more, page.next_cursor.is_some());
         cursor = page.next_cursor.clone();
@@ -308,7 +314,7 @@ fn cursors_stay_valid_while_discussions_change_and_reject_other_orders() {
     let first = app
         .discussion_summaries(
             &fixture.specification_id,
-            DiscussionScope::Global,
+            DiscussionScope::Global.into(),
             DiscussionFilter::All,
             DiscussionSort::LatestActivity,
             None,
@@ -323,7 +329,7 @@ fn cursors_stay_valid_while_discussions_change_and_reject_other_orders() {
     let second = app
         .discussion_summaries(
             &fixture.specification_id,
-            DiscussionScope::Global,
+            DiscussionScope::Global.into(),
             DiscussionFilter::All,
             DiscussionSort::LatestActivity,
             Some(&cursor),
@@ -344,7 +350,7 @@ fn cursors_stay_valid_while_discussions_change_and_reject_other_orders() {
     assert!(matches!(
         app.discussion_summaries(
             &fixture.specification_id,
-            DiscussionScope::Global,
+            DiscussionScope::Global.into(),
             DiscussionFilter::All,
             DiscussionSort::NewestCreated,
             Some(&cursor)
@@ -354,7 +360,7 @@ fn cursors_stay_valid_while_discussions_change_and_reject_other_orders() {
     assert!(matches!(
         app.discussion_summaries(
             &fixture.specification_id,
-            DiscussionScope::Global,
+            DiscussionScope::Global.into(),
             DiscussionFilter::All,
             DiscussionSort::LatestActivity,
             Some(&DiscussionCursor::new("not a cursor".into()))
