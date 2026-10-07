@@ -5,6 +5,8 @@
   overflow-wrap: break-word;
   --error-accent: #9e403d;
   --warning-accent: #875e29;
+  --content-canvas: light-dark(#ffffff, #1e1e1e);
+  background: var(--content-canvas);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -15,7 +17,7 @@ body {
   box-sizing: border-box;
   margin: 0;
   color: CanvasText;
-  background: Canvas;
+  background: var(--content-canvas);
 }
 
 #document {
