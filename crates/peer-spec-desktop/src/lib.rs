@@ -107,6 +107,8 @@ pub fn run() {
             commands::documents::list_documents,
             commands::documents::document_inventory,
             commands::documents::read_document,
+            commands::documents::set_open_documents,
+            commands::references::open_document_externally,
             commands::documents::describe_image,
             commands::content::check_frame_message,
             commands::storage::storage_usage,
@@ -233,6 +235,13 @@ pub fn run() {
             window_state::on_window_event(window, event);
             app_windows::on_main_window_event(window, event);
             if let tauri::WindowEvent::Destroyed = event {
+                if let Ok(workbench) = window.state::<state::LaunchedWorkbench>().workbench() {
+                    if let Err(error) =
+                        workbench.set_open_documents_for_view(window.label(), Vec::new())
+                    {
+                        log::warning("desktop.documents", error.code());
+                    }
+                }
                 window
                     .state::<commands::changes::ChangeFeeds>()
                     .stop(window.label());

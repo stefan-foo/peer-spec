@@ -25,6 +25,8 @@ pub const COMMANDS: &[&str] = &[
     "list_documents",
     "document_inventory",
     "read_document",
+    "set_open_documents",
+    "open_document_externally",
     "describe_image",
     "check_frame_message",
     "storage_usage",

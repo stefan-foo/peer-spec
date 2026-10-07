@@ -25,6 +25,8 @@
     "allow-list-documents",
     "allow-document-inventory",
     "allow-read-document",
+    "allow-set-open-documents",
+    "allow-open-document-externally",
     "allow-describe-image",
     "allow-check-frame-message",
     "allow-storage-usage",
