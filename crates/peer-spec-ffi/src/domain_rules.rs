@@ -246,7 +246,7 @@ impl Workbench {
         Ok(run(Lane::Interactive, move |_| {
             inner.discussion_summaries(
                 &specification_id,
-                scope.into(),
+                core::DiscussionScope::from(scope).into(),
                 filter.into(),
                 sort.into(),
                 cursor.as_ref(),
