@@ -55,7 +55,7 @@ export function describeChoice(saved: ModelPair | null, models: readonly AgentMo
     return {
       modelOptions: [{ value: unsetValue, label: "Choose a model", disabled: true }, ...listed],
       modelValue: unsetValue,
-      effortOptions: [{ value: unsetValue, label: "Choose reasoning", disabled: true }],
+      effortOptions: [{ value: unsetValue, label: "Choose…", disabled: true }],
       effortValue: unsetValue,
       unavailable: false,
     };

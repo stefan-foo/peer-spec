@@ -87,7 +87,7 @@ interface SettingsDialogProps {
 
 /**
  * Settings as an in-window modal panel: 720 x 560, never taller than the window minus 48, so the
- * page content scrolls inside the panel instead of clipping; left navigation 175 wide, content
+ * page content scrolls inside the panel instead of clipping; left navigation 208 wide, content
  * padding 24. Choice controls save when they change (`SettingsRow`); a page with a text draft
  * registers it with the dialog, stays mounted while the draft is unsaved, shows a dot in the
  * navigation, and closing the dialog then asks to Save, Discard or Cancel.
@@ -115,7 +115,9 @@ export function SettingsDialog({ appearance, host, selected, onClose }: Settings
           renderItem={(item) => (
             <span className="settings-nav-row">
               <Icon name={item.icon} size={14} />
-              <span className="settings-nav-title">{item.title}</span>
+              <span className="settings-nav-title" title={item.title}>
+                {item.title}
+              </span>
               {registry.dirtyIds.has(item.id) && (
                 <span className="settings-dirty-dot" role="img" aria-label="Unsaved changes" />
               )}
