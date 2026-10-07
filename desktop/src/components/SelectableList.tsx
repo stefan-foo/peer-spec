@@ -1,4 +1,12 @@
-import { Fragment, type KeyboardEvent, type ReactElement, type ReactNode, useEffect, useId } from "react";
+import {
+  Fragment,
+  type KeyboardEvent,
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+} from "react";
 
 import { nextIndexForKey } from "./indexNavigation";
 
@@ -27,7 +35,9 @@ export interface SelectableListProps<T> {
  * A single-selection list with macOS behavior: selection follows the keyboard, the list is one tab
  * stop, and the selected row is gray while the list is not focused and tinted while it is. It is an
  * ARIA listbox with `aria-activedescendant`; arrow keys move the selection, Home and End jump to the
- * ends.
+ * ends. The focus ring shows for keyboard focus only: a pointer press marks the list
+ * `data-pointer-focus` until the next key or blur, because the browser keeps `:focus-visible` on a
+ * list that was focused with the keyboard before the click.
  */
 export function SelectableList<T>({
   label,
@@ -41,6 +51,7 @@ export function SelectableList<T>({
   groupHeading,
 }: SelectableListProps<T>): ReactElement {
   const listId = useId();
+  const listRef = useRef<HTMLDivElement>(null);
   const rowId = (id: string): string => `${listId}-${id}`;
 
   const ids = items.map(getId);
@@ -53,6 +64,7 @@ export function SelectableList<T>({
   }, [activeRowId]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    delete listRef.current?.dataset.pointerFocus;
     const next = nextIndexForKey(event.key, selectedIndex, items.length, { axes: "vertical", wrap: false });
     const target = next === undefined ? undefined : ids[next];
     if (target === undefined) return;
@@ -66,12 +78,19 @@ export function SelectableList<T>({
 
   return (
     <div
+      ref={listRef}
       className="ps-list"
       role="listbox"
       aria-label={label}
       tabIndex={0}
       aria-activedescendant={activeRowId}
       onKeyDown={handleKeyDown}
+      onPointerDown={() => {
+        if (listRef.current !== null) listRef.current.dataset.pointerFocus = "true";
+      }}
+      onBlur={() => {
+        delete listRef.current?.dataset.pointerFocus;
+      }}
     >
       {items.map((item, index) => {
         const id = getId(item);

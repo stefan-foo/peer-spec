@@ -4,6 +4,7 @@ import { Button, InlineNotice } from "../../components";
 import type { DiagnosticsExport } from "../../generated/bindings";
 import { exportDiagnostics, revealDiagnosticsExport } from "../../ipc/diagnostics";
 import { describeFailure } from "../../ipc/host";
+import { PathText } from "./PathText";
 import { type RowStatus } from "./savedChoice";
 import { SettingsRow } from "./SettingsRow";
 
@@ -102,7 +103,7 @@ export function DiagnosticsExportRow({
       </SettingsRow>
       {state.kind === "done" && (
         <div className="settings-export-result">
-          <span className="settings-path">{state.bundle.path}</span>
+          <PathText path={state.bundle.path} />
           <Button
             onClick={() => {
               void show(state.bundle.path);
