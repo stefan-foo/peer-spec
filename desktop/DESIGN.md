@@ -273,10 +273,9 @@ control that opens them follows this design.
   are not reproduced; the gray "unfocused list" selection is.
 - **Icons** are Phosphor glyphs, because SF Symbols are not redistributable to other platforms
   (see Icons).
-- **Reader canvas in dark** is Chromium's dark `Canvas` (`#121212`) inside the content frame, not
-  the window's `#1e1e1e` content token: the shared renderer's colours are system keywords and
-  `color-mix` over `Canvas`, which a frame cannot restyle. The find bar and source view use the
-  token. Revisit by giving the renderer a host-supplied canvas colour.
+- **Reader canvas** uses the content token (`#ffffff` / `#1e1e1e`) in the shared renderer as well
+  as the source view and find bar. The app's chosen color scheme selects it; semantic text and
+  highlight colors remain system keywords.
 - **Body text** in the reader is 13 px (the native body size) in the platform UI font stack that
   the theme names (`--font-family-ui`), sent to the frame with the appearance; code uses
   `--font-family-mono`. The frame follows the appearance the app chose (light, dark or system), not
@@ -315,8 +314,9 @@ Each is a deliberate departure, with its reason:
 1. **Row actions on hover, focus and selection** (projects.md §15.1). An always-visible `…` on
    every row adds noise at 310 px. The menu stays reachable by keyboard (context-menu key,
    Shift+F10), stays visible without hover (touch and pen) and while it is open.
-2. **Clickable breadcrumb** (app-shell.md §9.13). Each segment selects its project or
-   specification; in Swift the title is display only. The full path is the tooltip.
+2. **Clickable breadcrumb** (app-shell.md §9.13). Each segment selects its project,
+   specification or shown document; in Swift the title is display only. The path is the tooltip
+   (the document's inventory-relative path, without constructing an operating-system path).
 3. **Toolbar groups that drop by width** (app-shell.md §9.1). Whole groups leave in a fixed order
    as the content column narrows, instead of the system overflow hiding arbitrary items.
 4. **Shortcuts in tooltips and menus** (app-shell.md §9.12, §9.10). Tooltips and menu entries show
@@ -679,6 +679,16 @@ Each is a deliberate departure, with its reason:
       discussions of both scopes ("Resolve all discussions?"). _Reason:_ a reviewer sweeps one list,
       and selecting no longer flips a scope toggle. _Cost:_ arrowing over inline rows moves the
       reader with the selection. Native app: the Global/Inline toggle, a thread for every row.
+63. **Live reader refresh keeps the reading position** (2026-10-08, T2.9). Unlike Swift's changed
+    document banner and Reload action, the read-only desktop reader adopts changed saved bytes
+    automatically. The same document's rendering retains its position, and unchanged revisions
+    keep the existing view. Window-scoped registration also watches the source of a shown inline
+    discussion, including in a detached window, so leaving the reader does not stop its updates.
+64. **A compact document opening menu** (2026-10-08, T2.9). The toolbar's split control opens the
+    shown file through the system association and offers Reveal in Explorer / Finder / file
+    manager. Core-rejected actions show a failure sheet; launcher types only reveal.
+    The Swift app's installed-editor and Other application choices remain a later Settings task.
+    The menu names the actions that work today and keeps the existing toolbar footprint.
 
 ## Implementation map
 

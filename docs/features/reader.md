@@ -2,6 +2,30 @@
 
 Document reading, find, external opening and the inline-discussion rail.
 
+## Desktop reader
+
+The Tauri reader refreshes saved documents on the core's change feed, retaining the reading
+position when the same document changes. Documents and the source files of shown inline
+discussions are watched independently in each window; navigation and closing release them.
+The title-bar breadcrumb includes the shown document and selects its parent specification on click.
+
+**Open in editor** opens the shown inventory document using the system's registered application.
+Its adjacent menu offers **Reveal in Explorer** on Windows, **Reveal in Finder** on macOS, and
+**Reveal in file manager** on Linux. The core verifies inventory membership and file identity,
+refuses links and excluded files, and only reveals executable and launcher types. Text must pass
+the existing bounded UTF-8 and binary checks; empty files and image documents can be opened.
+Editor selection and opening at a particular line remain later work.
+
+Mermaid diagrams follow the app's chosen appearance, including when it differs from the system;
+changing appearance replaces the SVG while keeping its viewport and pan/zoom state. The dark
+content frame uses `#1e1e1e` like the rest of the reader. Reading positions remain session-only.
+
+Focused checks from `desktop/`: `npx vitest run src/app/openDocuments.test.ts
+src/features/reader/DocumentReader.test.ts src/features/reader/DocumentOpenButton.test.ts
+src/features/reader/sharedRenderer.test.ts src/features/reader/tauriPresentation.test.ts
+src/features/reader/hostViewport.test.ts`. On screen: edit an open file externally, navigate away
+and back, close a detached inline discussion window, and switch appearance with a zoomed diagram.
+
 ## Files without a preview
 
 Files that Peer Spec cannot preview offer **Open in browser** for HTML or **Open in native app** for other formats. HTML uses your default browser; other files use their macOS application association. The Open menu lets you choose another application or reveal the file in Finder. These choices preserve your saved reader editor, and failed document previews also offer external opening. Selecting a file does not launch an application. Run `scripts/test-native-external-files.sh` for the focused navigation and destination checks.

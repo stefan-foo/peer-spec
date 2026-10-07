@@ -29,6 +29,33 @@ const project: ProjectRow = {
 };
 
 describe("Breadcrumb", () => {
+  it("adds the shown document as the current segment and navigates to its parent specification", () => {
+    const onSelect = vi.fn();
+    const view = mount(
+      h(Breadcrumb, {
+        selected: {
+          kind: "specification",
+          specification,
+          project,
+          document: { relative_path: "adrs/opening.md", title: "Opening", kind: "Markdown", size: 100 },
+        },
+        onSelect,
+      }),
+    );
+    const segments = [...view.container.querySelectorAll<HTMLButtonElement>(".breadcrumb-segment")];
+    expect(segments.map((segment) => segment.textContent)).toEqual([
+      "peer-spec",
+      "SPEC-008-tauri-desktop",
+      "Opening",
+    ]);
+    expect(segments[2]?.getAttribute("aria-current")).toBe("location");
+    expect(segments[2]?.title).toBe("adrs/opening.md");
+    const parent = segments[1];
+    if (parent === undefined) throw new Error("Missing specification segment");
+    click(parent);
+    expect(onSelect).toHaveBeenCalledWith({ kind: "specification", id: "s1" });
+    view.unmount();
+  });
   it("shows nothing without a selection", () => {
     const view = mount(h(Breadcrumb, { selected: null, onSelect: vi.fn() }));
     expect(view.container.querySelector("nav")).toBeNull();

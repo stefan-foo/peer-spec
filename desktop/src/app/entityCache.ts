@@ -28,6 +28,7 @@ export type NoticeEffect =
 /** Keys of the entities this window caches. */
 export const entityKeys = {
   catalog: "catalog",
+  documents: (specificationId: string) => `documents:${specificationId}`,
   document: (specificationId: string, relativePath: string) => `document:${specificationId}:${relativePath}`,
   conversation: (conversationId: string) => `conversation:${conversationId}`,
   /**
@@ -187,6 +188,9 @@ export class EntityCache {
           invalidated.add(key);
         }
       } else if (effect.kind === "entity") {
+        if (typeof notice.kind === "object" && "DocumentChanged" in notice.kind) {
+          invalidated.add(entityKeys.documents(notice.kind.DocumentChanged.specification_id));
+        }
         if (this.invalidate(effect.key, effect.version)) {
           invalidated.add(effect.key);
         }

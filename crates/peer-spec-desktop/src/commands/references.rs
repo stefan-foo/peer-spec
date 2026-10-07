@@ -29,8 +29,35 @@ pub async fn open_reference(
         workbench.resolve_reference(&specification_id, &reference, &cancellation)
     })
     .await?;
+    perform_target(target, false).await
+}
+
+/// Opens or reveals the shown inventory document, using only the core's checked destination and
+/// opening policy. A reveal request can never upgrade a reveal-only result into an open.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn open_document_externally(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    relative_path: String,
+    reveal: bool,
+) -> Result<ReferenceTarget, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    let target = submit(Lane::Interactive, move |cancellation| {
+        workbench.resolve_document_reference(&specification_id, &relative_path, &cancellation)
+    })
+    .await?;
+    perform_target(target, reveal).await
+}
+
+async fn perform_target(
+    target: ReferenceTarget,
+    reveal: bool,
+) -> Result<ReferenceTarget, WorkbenchFailure> {
     let action = match &target {
         ReferenceTarget::Specification { .. } => return Ok(target),
+        ReferenceTarget::OpenInEditor { path, .. } if reveal => {
+            External::Reveal(PathBuf::from(path))
+        }
         ReferenceTarget::OpenInEditor { path, .. } => External::Open(PathBuf::from(path)),
         ReferenceTarget::RevealOnly { path } => External::Reveal(PathBuf::from(path)),
     };

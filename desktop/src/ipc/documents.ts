@@ -3,8 +3,14 @@ import type {
   DocumentInventory,
   DocumentSnapshot,
   ImageDocument,
+  OpenDocument,
 } from "../generated/bindings";
 import { call } from "./host";
+
+/** Replaces the calling window's displayed saved revisions, independently of other windows. */
+export function setOpenDocuments(documents: OpenDocument[]): Promise<void> {
+  return call("set_open_documents", { documents });
+}
 
 /** `list_documents`: the files of a specification's inventory, in the core's order. */
 export function listDocuments(specificationId: string): Promise<DocumentEntry[]> {
