@@ -151,6 +151,8 @@ const DISABLED_BACKGROUND_FEATURES: &[&str] = &[
 /// first time it checks a language the system does not provide. When there is no open data
 /// directory (the core refused the workbench), CEF keeps its own default profile location, so no
 /// profile lands in a directory the core refused.
+///
+/// Debug builds alone also honour [`E2E_CDP_PORT_VARIABLE`] (see [`end_to_end_remote_debugging`]).
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) fn runtime(data_directory: Option<&Path>) -> tauri_runtime_cef::Cef {
     let cef = tauri_runtime_cef::Cef::default()
@@ -163,9 +165,61 @@ pub(crate) fn runtime(data_directory: Option<&Path>) -> tauri_runtime_cef::Cef {
         .component_updates(false)
         .safe_browsing(false)
         .disable_features(DISABLED_BACKGROUND_FEATURES.iter().copied());
+    #[cfg(debug_assertions)]
+    let cef = match end_to_end_remote_debugging() {
+        Some(remote_debugging) => cef.remote_debugging(remote_debugging),
+        None => cef,
+    };
     match data_directory {
         Some(directory) => cef.root_cache_path(cef_cache_directory(directory)),
         None => cef,
+    }
+}
+
+/// The environment variable that opens Chromium's DevTools protocol server for the end-to-end
+/// harness (`scripts/e2e/`), as `PEER_SPEC_E2E_CDP_PORT=<port>`. Test only: it exists in debug
+/// builds alone, so release builds contain no path to a DevTools listener, and without the
+/// variable debug builds keep the runtime's default (no server, preference pinned off).
+#[cfg(all(debug_assertions, any(target_os = "windows", target_os = "linux")))]
+const E2E_CDP_PORT_VARIABLE: &str = "PEER_SPEC_E2E_CDP_PORT";
+
+/// The DevTools protocol server the end-to-end harness asked for through
+/// [`E2E_CDP_PORT_VARIABLE`], or `None` when the variable is absent.
+///
+/// This is a deliberate, test-only network listener: Chromium binds `--remote-debugging-port` to
+/// the loopback address (127.0.0.1) and accepts WebSocket connections from `localhost` only (no
+/// extra origins are allowed), but the protocol has no authentication, so any local process can
+/// read and drive every page while it listens. The opening is recorded in the application log.
+///
+/// # Panics
+///
+/// Panics when the variable is set but is not a port between 1024 and 65535: the harness would
+/// otherwise wait for a server that never starts.
+#[cfg(all(debug_assertions, any(target_os = "windows", target_os = "linux")))]
+fn end_to_end_remote_debugging() -> Option<tauri_runtime_cef::RemoteDebugging> {
+    let value = std::env::var_os(E2E_CDP_PORT_VARIABLE)?;
+    let port = parse_end_to_end_port(&value.to_string_lossy())
+        .unwrap_or_else(|reason| panic!("{E2E_CDP_PORT_VARIABLE}: {reason}"));
+    crate::log::warning(
+        "desktop.web_engine",
+        format_args!(
+            "{E2E_CDP_PORT_VARIABLE} opened the DevTools protocol on 127.0.0.1:{port} (debug build, end-to-end tests only)"
+        ),
+    );
+    Some(tauri_runtime_cef::RemoteDebugging::Port {
+        port,
+        allowed_origins: Vec::new(),
+    })
+}
+
+/// A port Chromium accepts for `--remote-debugging-port` (it ignores ports below 1024).
+#[cfg(all(debug_assertions, any(target_os = "windows", target_os = "linux")))]
+fn parse_end_to_end_port(value: &str) -> Result<u16, String> {
+    match value.trim().parse::<u16>() {
+        Ok(port) if port >= 1024 => Ok(port),
+        _ => Err(format!(
+            "expected a port between 1024 and 65535, found {value:?}"
+        )),
     }
 }
 
@@ -205,6 +259,16 @@ mod tests {
                 !feature.is_empty() && !feature.contains([',', '-', '=', ' ']),
                 "{feature}"
             );
+        }
+    }
+
+    #[cfg(all(debug_assertions, any(target_os = "windows", target_os = "linux")))]
+    #[test]
+    fn end_to_end_port_accepts_only_ports_chromium_listens_on() {
+        assert_eq!(parse_end_to_end_port("9333"), Ok(9333));
+        assert_eq!(parse_end_to_end_port("65535"), Ok(65535));
+        for refused in ["", "0", "1023", "65536", "port", "-1"] {
+            assert!(parse_end_to_end_port(refused).is_err(), "{refused:?}");
         }
     }
 
