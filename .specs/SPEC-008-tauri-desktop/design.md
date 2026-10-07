@@ -370,7 +370,7 @@ GitHub Actions on `windows-2025`, `ubuntu-24.04` and `macos-14`:
 | gate | fmt, clippy `-D warnings`, cargo-deny, npm licence/signature checks, component classification, notices/SBOM generation |
 | core | `cargo test --locked` on all three OSes, using the fake provider and an isolated Git environment |
 | native | UniFFI generation and SwiftPM release build of the native app (macOS; from SPEC-007) |
-| desktop | Tauri build on all three OSes, with CEF prepared by `tools/cef-fetch` on Windows and Linux; component tests (Vitest); end-to-end tests on Windows and Linux (the driver for CEF is open; the earlier tauri-driver plan assumed WebView2 and WebKitGTK) |
+| desktop | Tauri build on all three OSes, with CEF prepared by `tools/cef-fetch` on Windows and Linux; component tests (Vitest); end-to-end tests on Windows and Linux (the driver for CEF is open; the earlier tauri-driver plan assumed WebView2 and WebKitGTK; on Windows `scripts/e2e/` drives debug builds over the DevTools protocol, T2.12) |
 | renderer | Renderer tests on CEF (Windows and Linux) and WebKit (macOS) |
 | proofs (manual/self-hosted) | Identity matrix, containment probe with a real Codex, cloud placeholders, Git neutralisation, installed-package and signing checks |
 

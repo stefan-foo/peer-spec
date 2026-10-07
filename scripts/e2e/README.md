@@ -1,0 +1,55 @@
+# End-to-end harness (Windows)
+
+Drives the real Peer Spec desktop window through the Chrome DevTools protocol (CDP): real mouse
+and keyboard input, script evaluation in the window and the reader frame, PNG screenshots and the
+console errors of every frame. Plain Node 24 ESM with the built-in `WebSocket` and `fetch`; no npm
+dependencies.
+
+## Build the debug app
+
+```powershell
+pwsh scripts/run-desktop.ps1 -BuildOnly
+```
+
+This builds `%LOCALAPPDATA%\peerspec-target\debug\peer-spec-desktop.exe` (shared Cargo target).
+Add `-SkipFrontend` to reuse an existing `desktop\dist` (and to avoid `npm ci` when
+`desktop\node_modules` is a junction to another checkout: `npm ci` deletes it first).
+
+## Run
+
+```powershell
+node scripts/e2e/run.mjs              # every scenario
+node scripts/e2e/run.mjs reader       # one or more by name
+```
+
+Each scenario launches its own app with a fresh data directory and a copy of
+`fixtures/reading-project` committed into a new Git repository, both under
+`%LOCALAPPDATA%\peerspec-e2e\<scenario>-<time>` (data directories under OneDrive are refused).
+Screenshots and the app's log go to `.build/e2e/<scenario>/`. The run directory is removed after a
+passing scenario and kept after a failing one. `PEER_SPEC_E2E_APP` selects another executable.
+
+A scenario fails on a missing element, a timeout, an app that does not quit within 20 s of Ctrl+Q,
+or any console error, uncaught exception or error log entry that `known-console-errors.mjs` does
+not list. Listed errors are printed with their recorded cause; remove an entry once it is fixed.
+
+| Scenario | What it does |
+|---|---|
+| `reader` | Adds the fixture project through Add project (path typed), opens `requirements.md` and `design.md` (table and Mermaid checks in the reader frame) |
+| `settings` | Ctrl+, then every Settings page |
+| `appearance` | The reader with Light and then Dark chosen in Settings > General |
+
+## How it reaches the window
+
+Debug builds alone read `PEER_SPEC_E2E_CDP_PORT` (`crates/peer-spec-desktop/src/web_engine.rs`)
+and open CEF's DevTools server on 127.0.0.1 at that port. It is a test-only listener: release
+builds have no code path to it, and debug builds without the variable keep it off. The protocol has
+no authentication, so any local process can drive the app while a harness run is in progress.
+
+Modules: `cdp.mjs` (protocol connection), `window.mjs` (the window API: `evaluate`,
+`evaluateInFrame`, `waitForSelector`, `waitForName`, `waitForText`, `click`, `clickByName`,
+`type`, `press`, `screenshot`, `consoleErrors`), `app.mjs` (fixture, launch, quit), `run.mjs`
+(runner), `scenarios/*.scenario.mjs` (scenarios; `scenarios/fixture-project.mjs` holds their shared
+fixture steps). A new scenario exports `name`, `description` and `run(app)`.
+
+Not covered: Linux (CEF too, untested) and macOS (system WebKit, no CDP), CI, the native folder
+dialog (paths are typed instead).

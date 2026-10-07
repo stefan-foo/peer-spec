@@ -1,0 +1,170 @@
+// App lifecycle for the end-to-end harness: a disposable run directory with a fixture project,
+// the debug app started with the test-only DevTools port, the main window's target, and a clean
+// quit through the app's own Ctrl+Q flow.
+
+import { spawn, spawnSync } from "node:child_process";
+import { cpSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { CdpConnection, fetchJson } from "./cdp.mjs";
+import { AppWindow, StepFailure } from "./window.mjs";
+
+const HARNESS_DIRECTORY = dirname(fileURLToPath(import.meta.url));
+export const REPOSITORY = resolve(HARNESS_DIRECTORY, "..", "..");
+const FIXTURE_PROJECT = join(HARNESS_DIRECTORY, "fixtures", "reading-project");
+/** The variable the debug host reads to open the DevTools port (`web_engine.rs`). */
+const CDP_PORT_VARIABLE = "PEER_SPEC_E2E_CDP_PORT";
+const LAUNCH_TIMEOUT_MS = 60_000;
+const QUIT_TIMEOUT_MS = 20_000;
+
+/** The debug executable: `PEER_SPEC_E2E_APP`, or the shared Cargo target's debug build. */
+function appExecutable() {
+  const configured = process.env.PEER_SPEC_E2E_APP;
+  if (configured) return configured;
+  if (!process.env.LOCALAPPDATA) throw new StepFailure("LOCALAPPDATA is not set; the harness runs on Windows.");
+  return join(process.env.LOCALAPPDATA, "peerspec-target", "debug", "peer-spec-desktop.exe");
+}
+
+/** A TCP port that is free on 127.0.0.1 right now. */
+function freePort() {
+  return new Promise((resolvePort, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolvePort(port));
+    });
+  });
+}
+
+function git(directory, ...args) {
+  const result = spawnSync("git", args, { cwd: directory, encoding: "utf8" });
+  if (result.status !== 0) throw new StepFailure(`git ${args.join(" ")} failed: ${result.stderr.trim()}`);
+}
+
+/**
+ * Copies the fixture project into `directory` and commits it, so the project is a Git repository
+ * as a real one is. The repository is disposable: the identity and the unsigned commit are local
+ * to this command and change no configuration.
+ */
+function createFixtureProject(directory) {
+  cpSync(FIXTURE_PROJECT, directory, { recursive: true });
+  git(directory, "init", "--quiet", "--initial-branch=main");
+  git(directory, "add", "--all");
+  git(
+    directory,
+    "-c", "user.name=Peer Spec E2E",
+    "-c", "user.email=e2e@peer-spec.invalid",
+    "-c", "commit.gpgsign=false",
+    "commit", "--quiet", "-m", "Add the reading fixture",
+  );
+}
+
+/** A launched app: its process, DevTools connection, main window and run directory. */
+export class LaunchedApp {
+  constructor({ process, connection, window, runDirectory, projectDirectory, logPath }) {
+    this.process = process;
+    this.connection = connection;
+    this.window = window;
+    this.runDirectory = runDirectory;
+    this.projectDirectory = projectDirectory;
+    this.logPath = logPath;
+  }
+
+  /**
+   * Quits through the app's own quit flow (Ctrl+Q) and waits for the process to exit. When it does
+   * not exit in time the process tree is ended and a failure is thrown, because an app that does
+   * not quit is a defect the scenario must report.
+   */
+  async quit() {
+    const exited = new Promise((resolveExit) => {
+      if (this.process.exitCode !== null) resolveExit(true);
+      else this.process.once("exit", () => resolveExit(true));
+    });
+    try {
+      await this.window.press("q", { ctrl: true });
+    } catch {
+      // The connection may close while the app quits; the exit below is what counts.
+    }
+    const quitInTime = await Promise.race([
+      exited,
+      new Promise((resolveTimeout) => setTimeout(() => resolveTimeout(false), QUIT_TIMEOUT_MS)),
+    ]);
+    this.connection.close();
+    if (!quitInTime) {
+      spawnSync("taskkill", ["/PID", String(this.process.pid), "/T", "/F"]);
+      throw new StepFailure(`The app did not exit within ${QUIT_TIMEOUT_MS} ms of Ctrl+Q; its process tree was ended.`);
+    }
+  }
+
+  /** Removes the run directory (data directory and fixture project). */
+  removeRunDirectory() {
+    rmSync(this.runDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  }
+}
+
+/**
+ * Starts the debug app for `scenario` with a fresh data directory and fixture project under
+ * %LOCALAPPDATA%\peerspec-e2e (data directories under OneDrive are refused), waits for its main
+ * window's DevTools target and attaches to it. Screenshots go to `outputDirectory`.
+ */
+export async function launchApp(scenario, outputDirectory) {
+  const executable = appExecutable();
+  if (!existsSync(executable)) {
+    throw new StepFailure(`${executable} does not exist. Build it first: pwsh scripts/run-desktop.ps1 -BuildOnly (see scripts/e2e/README.md).`);
+  }
+  const runDirectory = join(process.env.LOCALAPPDATA, "peerspec-e2e", `${scenario}-${Date.now()}`);
+  const dataDirectory = join(runDirectory, "data");
+  const projectDirectory = join(runDirectory, "project");
+  mkdirSync(dataDirectory, { recursive: true });
+  createFixtureProject(projectDirectory);
+
+  mkdirSync(outputDirectory, { recursive: true });
+  const logPath = join(outputDirectory, "app.log");
+  const log = createWriteStream(logPath);
+  const port = await freePort();
+  const child = spawn(executable, ["--data-directory", dataDirectory], {
+    cwd: dirname(executable),
+    env: { ...process.env, [CDP_PORT_VARIABLE]: String(port) },
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: false,
+  });
+  child.stdout.pipe(log);
+  child.stderr.pipe(log);
+
+  const target = await waitForMainWindowTarget(child, port, logPath);
+  const connection = await CdpConnection.connect(port);
+  const window = await AppWindow.attach(connection, target.id, outputDirectory);
+  return new LaunchedApp({ process: child, connection, window, runDirectory, projectDirectory, logPath });
+}
+
+/** Waits for the main window's page target: the packaged interface without a window route query. */
+async function waitForMainWindowTarget(child, port, logPath) {
+  const deadline = Date.now() + LAUNCH_TIMEOUT_MS;
+  for (;;) {
+    if (child.exitCode !== null) {
+      throw new StepFailure(`The app exited with code ${child.exitCode} before its window appeared. Log: ${logTail(logPath)}`);
+    }
+    try {
+      const targets = await fetchJson(port, "/json/list");
+      const main = targets.find((target) => target.type === "page" && /^http:\/\/tauri\.localhost\/[^?]*$/.test(target.url));
+      if (main !== undefined) return main;
+    } catch {
+      // The DevTools server is not listening yet.
+    }
+    if (Date.now() > deadline) {
+      throw new StepFailure(`No main window target on 127.0.0.1:${port} after ${LAUNCH_TIMEOUT_MS} ms. Log: ${logTail(logPath)}`);
+    }
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 250));
+  }
+}
+
+function logTail(logPath) {
+  try {
+    return readFileSync(logPath, "utf8").split(/\r?\n/).slice(-15).join("\n");
+  } catch {
+    return "(no log)";
+  }
+}
