@@ -24,6 +24,69 @@ fn interrupted_detail(result: Result<(ExitStatus, Vec<u8>, Vec<u8>), WorkbenchEr
     }
 }
 
+/// Cancelling a Git runner must end its descendant too. The fake ignores EOF and its descendant
+/// holds both output pipes, so a direct-child kill would leave execute blocked in its reader joins.
+#[test]
+fn cancelling_git_terminates_the_whole_process_tree() {
+    let root = std::env::temp_dir().join(format!("peer-git-tree-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&root).unwrap();
+    let descendant = root.join("descendant");
+    let ready = root.join("ready");
+    let executable = fake_provider::install(
+        &root,
+        "git-stand-in",
+        &serde_json::json!({
+            "start": [
+                {"hold_stdout": {"seconds": 60, "pid_file": descendant}},
+                {"touch": ready},
+                {"stall": true}
+            ]
+        }),
+    );
+    let cancellation = Cancellation::new();
+    let cancel = cancellation.clone();
+    let (returned, returns) = mpsc::channel();
+    let runner = std::thread::spawn(move || {
+        let mut command = Command::new(executable);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let result = execute(
+            &mut command,
+            &cancel,
+            GitAccess::UserCommand(UserOperation::Fetch),
+            None,
+            &mut |_| {},
+        );
+        returned.send(result).unwrap();
+    });
+    assert!(crate::test_support::wait_until(
+        Duration::from_secs(5),
+        || ready.exists()
+            && std::fs::read_to_string(&descendant).is_ok_and(|pid| pid.parse::<u32>().is_ok())
+    ));
+    let pid: u32 = std::fs::read_to_string(&descendant)
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(!platform::fixtures::process_is_gone(pid));
+    let stopped = Instant::now();
+    cancellation.cancel();
+    let result = returns
+        .recv_timeout(STOP_GRACE + Duration::from_secs(5))
+        .expect("Git cancellation left an output pipe held by a descendant");
+    let detail = interrupted_detail(result);
+    assert!(detail.starts_with("Fetch was cancelled"), "{detail}");
+    assert!(stopped.elapsed() < STOP_GRACE + Duration::from_secs(5));
+    assert!(crate::test_support::wait_until(
+        Duration::from_secs(5),
+        || platform::fixtures::process_is_gone(pid)
+    ));
+    runner.join().unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// R-10: with the short limit standing at 1 s, a fetch-like command that runs for 3 s
 /// completes, while inspection and worktree deletion are stopped at the limit.
 #[test]

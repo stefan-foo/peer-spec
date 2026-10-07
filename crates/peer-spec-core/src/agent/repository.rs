@@ -136,11 +136,10 @@ mod tests {
         std::fs::remove_dir_all(base).unwrap();
     }
 
-    #[cfg_attr(not(unix), ignore = "temp folder is inside a Git repo on Windows")]
     #[test]
     fn non_git_project_uses_registered_root_and_independent_folder_uses_itself() {
-        let base =
-            std::env::temp_dir().join(format!("peer-project-context-{}", uuid::Uuid::new_v4()));
+        let base = crate::test_support::non_repository_temp_dir()
+            .join(format!("peer-project-context-{}", uuid::Uuid::new_v4()));
         let spec = base.join("project/.specs/change");
         std::fs::create_dir_all(&spec).unwrap();
         std::fs::write(spec.join("README.md"), "# Specification\n").unwrap();

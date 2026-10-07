@@ -3,6 +3,209 @@ use super::*;
 use crate::agent::output::{self, action_tests};
 use crate::review::test_support::ProposalFixture;
 
+/// Queue evidence retains the acknowledged bytes in editing_jobs; agent_admissions records
+/// the input that actually ran, including the session context authorized for dispatch.
+fn assert_retained_queue_authority(db: &rusqlite::Connection, id: &str, original: &str) {
+    let retained: String = db
+        .query_row("SELECT input FROM editing_jobs WHERE id=?1", [id], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(retained, original);
+    let executed: String = db
+        .query_row(
+            "SELECT input FROM agent_admissions WHERE run_id=?1",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let original: serde_json::Value = serde_json::from_str(original).unwrap();
+    let executed: serde_json::Value = serde_json::from_str(&executed).unwrap();
+    for field in [
+        "configuration",
+        "source_path",
+        "source_identity",
+        "submitted_at",
+        "refinement",
+        "review_comments",
+    ] {
+        assert_eq!(
+            executed[field], original[field],
+            "immutable input field {field}"
+        );
+    }
+    for field in [
+        "repository",
+        "action",
+        "submitted_instruction",
+        "automatically_apply_edits",
+        "conflict_policy",
+        "selected_refinement_proposal_id",
+        "reconciliation",
+    ] {
+        assert_eq!(
+            executed["manifest"][field], original["manifest"][field],
+            "immutable authority field {field}"
+        );
+    }
+}
+
+/// SCN-251: kill an owner at the durable Applying boundary while it holds the dispatcher and
+/// run leases. Restart must recover the run, pause the queue and leave the next request untouched.
+#[test]
+fn scn_251_killed_applying_owner_releases_dispatcher_lease_without_replay() {
+    const CHILD: &str = "PEER_SPEC_APPLYING_LEASE_CHILD";
+    const RUN: &str = "PEER_SPEC_APPLYING_LEASE_RUN";
+    const SPEC: &str = "PEER_SPEC_APPLYING_LEASE_SPEC";
+    use std::time::Duration;
+    if let Some(root) = std::env::var_os(CHILD) {
+        let root = std::path::PathBuf::from(root);
+        let directory = root.join("state");
+        let run_id = std::env::var(RUN).unwrap();
+        let specification_id = std::env::var(SPEC).unwrap();
+        let dispatcher = crate::agent::RunLease::acquire(&directory, &specification_id)
+            .unwrap()
+            .unwrap();
+        let owner = crate::agent::RunLease::acquire(&directory, &run_id)
+            .unwrap()
+            .unwrap();
+        let app = Workbench::new(directory.to_str().unwrap()).unwrap();
+        let frozen =
+            persistence::admission(&app.writer().unwrap().store.connection, &run_id).unwrap();
+        let capture = capture::build(
+            &directory,
+            &run_id,
+            frozen,
+            &Cancellation::new(),
+            &|| Ok(()),
+        )
+        .unwrap();
+        {
+            let state = app.writer().unwrap();
+            let tx = state.store.connection.unchecked_transaction().unwrap();
+            let mut run = persistence::load(&tx, &run_id).unwrap().unwrap();
+            run.capture = AgentCaptureState::Ready {
+                digest: capture.digest.clone(),
+            };
+            run.status = AgentRunStatus::Applying;
+            persistence::save(&tx, &run).unwrap();
+            tx.execute(
+                "INSERT INTO agent_captures(run_id,manifest,digest) VALUES(?1,?2,?3)",
+                params![run_id, capture.manifest, capture.digest],
+            )
+            .unwrap();
+            tx.execute(
+                "UPDATE editing_jobs SET state='Running' WHERE id=?1",
+                [&run_id],
+            )
+            .unwrap();
+            tx.execute(
+                "UPDATE editing_specs SET paused=0,reason=NULL WHERE specification_id=?1",
+                [&specification_id],
+            )
+            .unwrap();
+            tx.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES(?1,?2,?3,?4)", params![run_id,run.conversation_id,specification_id,owner.token]).unwrap();
+            tx.commit().unwrap();
+        }
+        std::fs::write(root.join("applying-ready"), "Applying").unwrap();
+        let mut release = String::new();
+        std::io::stdin().read_line(&mut release).unwrap();
+        drop((app, dispatcher, owner));
+        return;
+    }
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let applying = enqueue(&app, &fixture.conversation_id, None);
+    let next_conversation = new_conversation(&app, &fixture.specification_id, "Must stay queued");
+    let next = enqueue(&app, &next_conversation, None);
+    let before = std::fs::read(fixture.root.join("spec/README.md")).unwrap();
+    drop(app);
+    let mut child = crate::test_support::TestChild(std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "agent::scheduling::tests::scn_251_killed_applying_owner_releases_dispatcher_lease_without_replay", "--nocapture"])
+        .env(CHILD, &fixture.root).env(RUN, &applying.run_id).env(SPEC, &fixture.specification_id)
+        .stdin(std::process::Stdio::piped()).spawn().unwrap());
+    assert!(crate::test_support::wait_until(
+        Duration::from_secs(10),
+        || {
+            assert!(
+                child.0.try_wait().unwrap().is_none(),
+                "the lease owner exited before Applying"
+            );
+            fixture.root.join("applying-ready").exists()
+        }
+    ));
+    let directory = fixture.root.join("state");
+    for id in [&fixture.specification_id, &applying.run_id] {
+        assert!(
+            crate::agent::RunLease::acquire(&directory, id)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert_eq!(
+        persistence::load(&fixture.database(), &applying.run_id)
+            .unwrap()
+            .unwrap()
+            .status,
+        AgentRunStatus::Applying
+    );
+    child.0.kill().unwrap();
+    child.0.wait().unwrap();
+    for id in [&fixture.specification_id, &applying.run_id] {
+        assert!(
+            crate::agent::RunLease::acquire(&directory, id)
+                .unwrap()
+                .is_some()
+        );
+    }
+    for _restart in 0..2 {
+        let app = fixture.app();
+        let activity = app.editing_activity(&fixture.specification_id).unwrap();
+        assert!(activity.paused);
+        assert_eq!(activity.pause_reason, Some(QueuePauseReason::Restart));
+        let recovered = activity
+            .jobs
+            .iter()
+            .find(|job| job.job_id == applying.run_id)
+            .unwrap();
+        assert_eq!(recovered.run.status, AgentRunStatus::Interrupted);
+        assert_eq!(recovered.state, EditingJobState::RecoveryRequired);
+        assert!(matches!(
+            recovered.run.capture,
+            AgentCaptureState::Ready { .. }
+        ));
+        assert_eq!(
+            activity
+                .jobs
+                .iter()
+                .find(|job| job.job_id == next.run_id)
+                .unwrap()
+                .state,
+            EditingJobState::Queued
+        );
+        assert_eq!(
+            app.agent_run(&next.run_id).unwrap().status,
+            AgentRunStatus::Queued
+        );
+        assert_eq!(
+            std::fs::read(fixture.root.join("spec/README.md")).unwrap(),
+            before
+        );
+        assert_eq!(
+            fixture
+                .database()
+                .query_row(
+                    "SELECT COUNT(*) FROM agent_result_receipts WHERE run_id IN(?1,?2)",
+                    params![applying.run_id, next.run_id],
+                    |row| row.get::<_, i64>(0)
+                )
+                .unwrap(),
+            0
+        );
+        assert!(!directory.join("agent-runs").join(&next.run_id).exists());
+    }
+}
+
 pub(super) fn restart_in_mode(fixture: &ProposalFixture, mode: EditingMode) -> Workbench {
     let app = fixture.app();
     action_tests::configure(fixture);
@@ -1106,7 +1309,6 @@ fn scheduling_final_source_admission_refuses_cancellation_and_obsolete_generatio
     );
 }
 
-#[cfg_attr(not(unix), ignore = "fixture is inside a Git repo on Windows (T1.18)")]
 #[test]
 fn scheduling_run_now_retains_frozen_input_and_replays_while_another_edit_is_active() {
     let fixture = ProposalFixture::new();
@@ -1151,7 +1353,7 @@ fn scheduling_run_now_retains_frozen_input_and_replays_while_another_edit_is_act
         &other,
         "Later text must not replace the frozen instruction",
     );
-    fixture.database().execute("UPDATE agent_settings SET configuration=json_set(configuration,'$.model','changed-after-queueing')",[]).unwrap();
+    fixture.database().execute("UPDATE agent_settings SET configuration=json_set(configuration,'$.model.model_id','changed-after-queueing')",[]).unwrap();
     assert!(app.run_queued_edit_now(&second.run_id, 1).is_err());
     let admitted = app.run_queued_edit_now(&second.run_id, 0).unwrap();
     assert_eq!(admitted.run_id, second.run_id);
@@ -1172,15 +1374,7 @@ fn scheduling_run_now_retains_frozen_input_and_replays_while_another_edit_is_act
         "Run this frozen instruction now"
     );
     let db = fixture.database();
-    assert_eq!(
-        db.query_row(
-            "SELECT input FROM agent_admissions WHERE run_id=?1",
-            [&second.run_id],
-            |r| r.get::<_, String>(0)
-        )
-        .unwrap(),
-        frozen
-    );
+    assert_retained_queue_authority(&db, &second.run_id, &frozen);
     assert_eq!(db.query_row("SELECT COUNT(*) FROM editing_context_events WHERE run_id=?1 AND kind LIKE 'Queued request explicitly started in parallel%'",[&second.run_id],|r|r.get::<_,i64>(0)).unwrap(),1);
     assert_eq!(
         db.query_row(
@@ -1664,7 +1858,6 @@ fn scheduling_session_update_preserves_order_history_dependencies_and_latest_aut
     }
 }
 
-#[cfg_attr(not(unix), ignore = "fixture is inside a Git repo on Windows (T1.18)")]
 #[test]
 fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_frozen_authority() {
     for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
@@ -1751,15 +1944,7 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
         assert_eq!(manifest["automatically_apply_edits"], false);
         assert!(text.contains("Ask answer: cancellation keeps verified history"));
         assert!(text.contains("Comment: keep the original title"));
-        assert_eq!(
-            db.query_row(
-                "SELECT input FROM agent_admissions WHERE run_id=?1",
-                [&job.run_id],
-                |r| r.get::<_, String>(0)
-            )
-            .unwrap(),
-            original
-        );
+        assert_retained_queue_authority(&db, &job.run_id, &original);
         // Worker reuse includes unseen Ask answers, retaining the exact admission's authority.
         let mut input = persistence::admission(&db, &job.run_id).unwrap();
         input
@@ -1993,7 +2178,6 @@ fn scheduling_session_legacy_dependencies_combine_only_without_inversion_or_lost
     }
 }
 
-#[cfg_attr(not(unix), ignore = "fixture is inside a Git repo on Windows (T1.18)")]
 #[test]
 fn scheduling_session_run_now_keeps_updated_admission_and_refreshes_only_authorized_context() {
     let fixture = ProposalFixture::new();
@@ -2026,15 +2210,7 @@ fn scheduling_session_run_now_keeps_updated_admission_and_refreshes_only_authori
         app.run_queued_edit_now(&updated.run_id, 0).unwrap().run_id,
         final_run.run_id
     );
-    assert_eq!(
-        db.query_row(
-            "SELECT input FROM agent_admissions WHERE run_id=?1",
-            [&updated.run_id],
-            |r| r.get::<_, String>(0)
-        )
-        .unwrap(),
-        frozen
-    );
+    assert_retained_queue_authority(&db, &updated.run_id, &frozen);
     assert!(
         db.query_row(
             "SELECT manifest FROM agent_captures WHERE run_id=?1",
@@ -2046,7 +2222,6 @@ fn scheduling_session_run_now_keeps_updated_admission_and_refreshes_only_authori
     );
 }
 
-#[cfg_attr(not(unix), ignore = "fixture is inside a Git repo on Windows (T1.18)")]
 #[test]
 fn scheduling_session_legacy_admissions_keep_frozen_scope_until_explicit_update() {
     for update in [false, true] {
@@ -2111,15 +2286,7 @@ fn scheduling_session_legacy_admissions_keep_frozen_scope_until_explicit_update(
             captured.contains("Later session context explicitly authorized only by update"),
             update
         );
-        assert_eq!(
-            db.query_row(
-                "SELECT input FROM agent_admissions WHERE run_id=?1",
-                [&old.run_id],
-                |r| r.get::<_, String>(0)
-            )
-            .unwrap(),
-            bytes
-        );
+        assert_retained_queue_authority(&db, &old.run_id, &bytes);
     }
 }
 
@@ -2388,7 +2555,6 @@ fn run_changed(run_id: &str) -> impl Fn(&ChangeKind) -> bool + '_ {
 
 /// REQ-050.10, SCN-246: a dispatcher waiting for its running head is woken by the commit that
 /// settles that run and starts the next job, without a fixed-interval re-check.
-#[cfg_attr(not(unix), ignore = "fixture is inside a Git repo on Windows (T1.18)")]
 #[test]
 fn scheduling_dispatcher_starts_the_next_job_when_the_running_one_settles() {
     let fixture = ProposalFixture::new();
@@ -2396,6 +2562,9 @@ fn scheduling_dispatcher_starts_the_next_job_when_the_running_one_settles() {
     let first = enqueue(&app, &fixture.conversation_id, None);
     let second_chat = new_conversation(&app, &fixture.specification_id, "The next request");
     let second = enqueue(&app, &second_chat, None);
+    let owner = crate::agent::RunLease::acquire(&fixture.root.join("state"), &first.run_id)
+        .unwrap()
+        .unwrap();
     unpause_without_dispatch(&app, &fixture.specification_id);
     // The first job was dispatched and its provider turn is still running.
     let mut running = first.clone();
@@ -2425,7 +2594,11 @@ fn scheduling_dispatcher_starts_the_next_job_when_the_running_one_settles() {
     let after = app.latest_change_sequence();
     // The run worker's terminal save: committed, then published under the same writer section.
     running.status = AgentRunStatus::Completed;
-    persistence::save_published(&app.writer().unwrap(), &running).unwrap();
+    {
+        let state = app.writer().unwrap();
+        drop(owner);
+        persistence::save_published(&state, &running).unwrap();
+    }
     assert!(
         await_notice(&app, after, run_changed(&second.run_id)),
         "the next job was not started after the running job settled"
@@ -2449,7 +2622,6 @@ fn scheduling_dispatcher_starts_the_next_job_when_the_running_one_settles() {
 
 /// Failure-path obligation (T2.5): a dispatcher waiting for provider capacity is woken when a turn
 /// of another specification ends and releases its reservation.
-#[cfg_attr(not(unix), ignore = "fixture is inside a Git repo on Windows (T1.18)")]
 #[test]
 fn scheduling_dispatcher_wakes_when_another_specification_releases_capacity() {
     let fixture = ProposalFixture::new();
@@ -2469,6 +2641,9 @@ fn scheduling_dispatcher_wakes_when_another_specification_releases_capacity() {
         holder.conversation_id = conversation;
         holder.specification_id = other.clone();
         holder.status = AgentRunStatus::Running;
+        let owner = crate::agent::RunLease::acquire(&fixture.root.join("state"), &holder.run_id)
+            .unwrap()
+            .unwrap();
         let state = app.writer().unwrap();
         state
             .store
@@ -2483,10 +2658,10 @@ fn scheduling_dispatcher_wakes_when_another_specification_releases_capacity() {
             )
             .unwrap();
         state.store.connection.execute(
-            "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES(?1,?2,?3,'capacity-test')",
-            params![holder.run_id, holder.conversation_id, other],
+            "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES(?1,?2,?3,?4)",
+            params![holder.run_id, holder.conversation_id, other, owner.token],
         ).unwrap();
-        holders.push(holder);
+        holders.push((holder, owner));
     }
     app.wake_editing_queue(&fixture.specification_id).unwrap();
     assert!(
@@ -2499,9 +2674,13 @@ fn scheduling_dispatcher_wakes_when_another_specification_releases_capacity() {
         AgentRunStatus::Queued
     );
     let after = app.latest_change_sequence();
-    let mut finished = holders.pop().unwrap();
+    let (mut finished, owner) = holders.pop().unwrap();
     finished.status = AgentRunStatus::Completed;
-    persistence::save_published(&app.writer().unwrap(), &finished).unwrap();
+    {
+        let state = app.writer().unwrap();
+        drop(owner);
+        persistence::save_published(&state, &finished).unwrap();
+    }
     assert!(
         await_notice(&app, after, run_changed(&job.run_id)),
         "the queued job was not started after capacity was released"

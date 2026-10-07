@@ -69,8 +69,8 @@ fn a_name_with_a_backslash_is_a_warning_not_a_failure() {
     assert!(inventory.warnings[0].starts_with(&format!("notes/{name}: ")));
 }
 
-/// SCN-157. APFS refuses a Latin-1 name, so the fixture reports that and the test ends there.
-#[cfg_attr(not(unix), ignore = "the Windows fixtures create no non-Unicode names")]
+/// SCN-157: invalid UTF-8 on Unix or an unpaired UTF-16 surrogate on Windows. APFS refuses
+/// a Latin-1 name, so the fixture reports that and the test ends there.
 #[test]
 fn a_latin_1_name_is_skipped_with_a_warning_and_the_other_documents_read() {
     let specification = Specification::new();
