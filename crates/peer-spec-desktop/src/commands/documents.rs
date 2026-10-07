@@ -9,6 +9,18 @@ use tauri::State;
 use super::{submit, workbench};
 use crate::state::LaunchedWorkbench;
 
+/// Replaces only the calling window's displayed documents. No caller-supplied window identity.
+#[tauri::command(rename_all = "snake_case")]
+pub fn set_open_documents(
+    launched: State<'_, LaunchedWorkbench>,
+    window: tauri::Window,
+    documents: Vec<peer_spec_core::OpenDocument>,
+) -> Result<(), WorkbenchFailure> {
+    workbench(&launched)?
+        .set_open_documents_for_view(window.label(), documents)
+        .map_err(super::failure)
+}
+
 /// The files of a specification's bounded inventory, in the core's order.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn list_documents(

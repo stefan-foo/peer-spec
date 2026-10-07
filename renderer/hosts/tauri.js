@@ -232,6 +232,7 @@
     root.dataset.appearance = appearance;
     root.style.setProperty("--host-font-family", String(fontFamily));
     root.style.setProperty("--host-monospace-family", String(monospaceFamily));
+    window.peerSpecRefreshAppearance();
     return true;
   };
 

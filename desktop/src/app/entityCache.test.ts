@@ -12,6 +12,22 @@ function notice(kind: ChangeKind): ChangeNotice {
 const catalogChanged = (generation: number) => notice({ CatalogChanged: { generation } });
 
 describe("EntityCache", () => {
+  it("refreshes only the changed specification's document list, coalescing a notice batch", () => {
+    const cache = new EntityCache();
+    const active = vi.fn();
+    const other = vi.fn();
+    cache.subscribe(entityKeys.documents("s1"), active);
+    cache.subscribe(entityKeys.documents("s2"), other);
+    cache.apply([
+      notice({ DocumentChanged: { specification_id: "s1", relative_path: "tasks.md", revision: "r2" } }),
+      notice({ DocumentChanged: { specification_id: "s1", relative_path: "design.md", revision: "r3" } }),
+    ]);
+    expect(active).toHaveBeenCalledOnce();
+    expect(other).not.toHaveBeenCalled();
+    cache.apply([notice("Resync")]);
+    expect(active).toHaveBeenCalledTimes(2);
+    expect(other).toHaveBeenCalledOnce();
+  });
   it("marks a snapshot stale when a newer version is announced and notifies its subscribers", () => {
     const cache = new EntityCache();
     cache.store(entityKeys.catalog, "v3", 3, cache.requestToken());

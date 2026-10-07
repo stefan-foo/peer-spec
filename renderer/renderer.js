@@ -72,6 +72,12 @@
   ]);
   const contentDataAttributes = ["data-ps-source", ...referenceRules.keys()];
   const appearance = window.matchMedia("(prefers-color-scheme: dark)");
+  // A host's explicit theme takes precedence over the system appearance (Tauri Settings).
+  function isDarkAppearance() {
+    const explicit = document.documentElement.dataset.appearance;
+    return explicit === "dark" || (explicit !== "light" && appearance.matches);
+  }
+  let displayedAppearance = isDarkAppearance();
   let renderGeneration = 0;
   let diagramRenderOrdinal = 0;
   let appearanceGeneration = 0;
@@ -159,9 +165,9 @@
       suppressErrorRendering: true,
       maxTextSize: maximumDiagramCharacters,
       flowchart: { useMaxWidth: true, htmlLabels: false },
-      theme: appearance.matches ? "dark" : "base"
+      theme: isDarkAppearance() ? "dark" : "base"
     };
-    if (!appearance.matches) {
+    if (!isDarkAppearance()) {
       configuration.themeVariables = {
         background: "#ffffff",
         primaryColor: "#e7f0ff",
@@ -346,11 +352,11 @@
   // Mermaid embeds theme colors in SVG. Only that SVG needs replacement when appearance changes.
   async function themedDiagramSVG(definition) {
     for (;;) {
-      const dark = appearance.matches;
+      const dark = isDarkAppearance();
       await loadMermaid();
       configureMermaid();
       const result = await window.mermaid.render("peer-spec-diagram-" + (++diagramRenderOrdinal), definition);
-      if (dark !== appearance.matches) continue;
+      if (dark !== isDarkAppearance()) continue;
       const template = document.createElement("template");
       template.innerHTML = sanitizeSVG(result.svg);
       const svg = template.content.querySelector("svg");
@@ -398,7 +404,7 @@
     while (cachedDiagrams.size > maximumCachedDiagrams) cachedDiagrams.delete(cachedDiagrams.keys().next().value);
   }
   function cachedDiagramSVG(definition, taken) {
-    const current = appearance.matches ? "dark" : "light";
+    const current = isDarkAppearance() ? "dark" : "light";
     const key = diagramCacheKey(definition, current);
     const svg = cachedDiagrams.get(key);
     if (!svg || taken.has(key)) return null;
@@ -1687,9 +1693,13 @@
     return true;
   };
 
-  appearance.addEventListener("change", function () {
+  window.peerSpecRefreshAppearance = function () {
+    const current = isDarkAppearance();
+    if (displayedAppearance === current) return;
+    displayedAppearance = current;
     if (renderedMarkup !== null) {
       void refreshDiagramAppearance();
     }
-  });
+  };
+  appearance.addEventListener("change", window.peerSpecRefreshAppearance);
 }());

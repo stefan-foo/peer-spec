@@ -303,7 +303,41 @@ fn open_documents_are_bounded_and_unique() {
         Err(WorkbenchError::InvalidInput(_))
     ));
     // A refused list leaves the previous one in place.
-    assert_eq!(watch.lock().open_documents.len(), OPEN_DOCUMENT_LIMIT);
+    assert_eq!(watch.lock().open_documents[""].len(), OPEN_DOCUMENT_LIMIT);
+}
+
+#[test]
+fn open_document_views_do_not_replace_each_other_and_release_on_close() {
+    let watch = ProjectWatchSet::new();
+    let document = OpenDocument {
+        specification_id: "s".into(),
+        relative_path: "tasks.md".into(),
+        revision: "r".into(),
+    };
+    watch
+        .set_open_documents_for_view("main", vec![document.clone()])
+        .unwrap();
+    watch
+        .set_open_documents_for_view("discussion", vec![document.clone()])
+        .unwrap();
+    watch
+        .set_open_documents_for_view("main", Vec::new())
+        .unwrap();
+    assert_eq!(watch.lock().open_documents["discussion"], vec![document]);
+    assert!(!watch.lock().open_documents.contains_key("main"));
+    assert!(matches!(
+        watch.set_open_documents(
+            (0..OPEN_DOCUMENT_LIMIT)
+                .map(|i| OpenDocument {
+                    specification_id: "s".into(),
+                    relative_path: format!("{i}.md"),
+                    revision: "r".into(),
+                })
+                .collect()
+        ),
+        Err(WorkbenchError::Limit(_))
+    ));
+    assert_eq!(watch.lock().open_documents.len(), 1);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -447,6 +481,16 @@ fn a_due_batch_refreshes_the_project_and_reports_changed_open_documents() {
         relative_path: "README.md".into(),
         revision: displayed.clone(),
     }])
+    .unwrap();
+    // Another window of the same file must not duplicate the notice or lose its registration.
+    app.set_open_documents_for_view(
+        "discussion",
+        vec![OpenDocument {
+            specification_id: specification_id.clone(),
+            relative_path: "README.md".into(),
+            revision: displayed.clone(),
+        }],
+    )
     .unwrap();
     let start = app.latest_change_sequence();
 
