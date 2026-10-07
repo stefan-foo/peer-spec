@@ -31,9 +31,9 @@ The macOS rows require an Apple Silicon Mac (Rust 1.98.1 from `rust-toolchain.to
 | macOS | APFS remount identity check (deliberate only) | `python3 scripts/test-identity-remount.py` |
 | Windows | Build and run the Tauri desktop app (prepares CEF and the reviewed SQLite under `%LOCALAPPDATA%`, reuses them when they verify; disposable state in `%LOCALAPPDATA%\peerspec-demo-data`, because data directories under OneDrive are refused; `-DataDirectory`, `-SkipFrontend`, `-BuildOnly`) | `pwsh scripts/run-desktop.ps1` |
 | Windows | End-to-end scenarios that drive the real debug app window over the DevTools protocol (after `run-desktop.ps1 -BuildOnly`); screenshots in `.build/e2e/<scenario>/`, see `scripts/e2e/README.md` | `node scripts/e2e/run.mjs [scenario...]` |
-| Windows | Core tests (MSVC environment loaded, then the reviewed SQLite env) | `cargo run -q --release --locked --manifest-path tools/sqlite-build/Cargo.toml -- build --target x86_64-pc-windows-msvc --out $env:LOCALAPPDATA\peerspec-sqlite --format powershell \| Invoke-Expression; cargo test -p peer-spec-core` |
+| Windows | Focused core tests (loads MSVC and the reviewed SQLite; shared target dir; never the full suite while other builds run) | `pwsh scripts/test-core.ps1 [-p <crate>] [<test-filter>]` |
 
-On a non-macOS host the macOS scripts cannot run (`test-core.sh` forces `aarch64-apple-darwin`, and the core uses Darwin APIs). Do not work around the target or stub platform code to make them run; report validation as not run and give the macOS command. Windows core tests are not yet validated; run them from a developer prompt (`vcvars64.bat`).
+On a non-macOS host the macOS scripts cannot run (`test-core.sh` forces `aarch64-apple-darwin`, and the core uses Darwin APIs). Do not work around the target or stub platform code to make them run; report validation as not run and give the macOS command. Windows core tests run through `scripts/test-core.ps1`, which loads the MSVC environment itself.
 
 ## Repository map
 
