@@ -74,7 +74,7 @@
   align-items: center;
 }
 
-.toolbar-split-button > .ps-button:last-child {
+.toolbar-split-button > .ps-menu-button > .ps-button[data-variant="toolbar"] {
   min-width: 14px;
   margin-left: -2px;
 }

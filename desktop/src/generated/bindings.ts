@@ -1194,6 +1194,17 @@ export type ModelRef = {
 	model_id: string,
 };
 
+/**  A document the interface displays, with the revision it displays. */
+export type OpenDocument = {
+	specification_id: string,
+	relative_path: string,
+	/**
+	 *  The revision the interface has loaded; a `DocumentChanged` notice follows when the saved
+	 *  bytes have a different one.
+	 */
+	revision: string,
+};
+
 /**  The operating system a run's matrix applies to. */
 export type OperatingSystem = "Macos" | "Linux" | "Windows";
 
@@ -1597,7 +1608,10 @@ export type ReferenceTarget =
 	start_utf8: number,
 	end_utf8: number,
 } }) & { OpenInEditor?: never; RevealOnly?: never } | 
-/**  A repository text file whose cited line exists; safe to hand to a text editor. */
+/**
+ *  A checked file safe to open externally: a repository citation with its verified line, or
+ *  an inventory document (including images and empty files) with line 1 as its opening point.
+ */
 ({ OpenInEditor: {
 	path: string,
 	line: number,

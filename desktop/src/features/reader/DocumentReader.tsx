@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
+import { useOpenDocument } from "../../app/OpenDocuments";
 import { useWorkbenchData } from "../../app/workbenchData";
 import { InlineNotice, LoadingStatus } from "../../components";
 import type {
@@ -30,7 +31,7 @@ import { SourceView } from "./SourceView";
 /** What opening a document produced: its text and rendering, or an image reference. */
 type Opened =
   | { kind: "text"; snapshot: DocumentSnapshot }
-  | { kind: "image"; markup: string }
+  | { kind: "image"; markup: string; revision: string }
   | { kind: "failed"; message: string };
 
 /** Whether two readings of one document show the same thing. */
@@ -108,6 +109,7 @@ export function DocumentReader({
       describeImage(specification.id, path).then((image) => {
         settle({
           kind: "image",
+          revision: image.revision,
           markup: imageMarkup(specification.id, path, image.revision, document.title),
         });
       }, failed);
@@ -155,6 +157,15 @@ export function DocumentReader({
 
   const key = useMemo(() => ({ specificationId: specification.id, path }), [specification.id, path]);
   const result = opened?.path === path ? opened.result : null;
+  useOpenDocument(
+    result?.kind === "text" || result?.kind === "image"
+      ? {
+          specification_id: specification.id,
+          relative_path: path,
+          revision: result.kind === "text" ? result.snapshot.revision : result.revision,
+        }
+      : null,
+  );
   // The surface re-renders when its content changes, so the content keeps its identity until then.
   const surface = useMemo<SurfaceContent | null>(() => {
     if (result?.kind === "text" && document.kind === "Markdown") {

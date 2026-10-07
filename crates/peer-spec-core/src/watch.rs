@@ -116,6 +116,7 @@ pub struct WatchRoots {
 
 /// A document the interface displays, with the revision it displays.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct OpenDocument {
     pub specification_id: String,
     pub relative_path: String,
@@ -164,6 +165,19 @@ impl Workbench {
     pub fn set_open_documents(&self, documents: Vec<OpenDocument>) -> Result<(), WorkbenchError> {
         self.core.watch().set_open_documents(documents)
     }
+
+    /// Replaces one view's displayed documents without changing registrations of other views.
+    /// An empty list releases the view. Registrations are session-only; the combined list is
+    /// bounded to 64 entries, and repeated specification paths within a view are refused.
+    pub fn set_open_documents_for_view(
+        &self,
+        view_id: &str,
+        documents: Vec<OpenDocument>,
+    ) -> Result<(), WorkbenchError> {
+        self.core
+            .watch()
+            .set_open_documents_for_view(view_id, documents)
+    }
 }
 
 /// Owns the coalescer and the open documents of one workbench.
@@ -183,7 +197,7 @@ struct WatchState {
     /// Deadlines that have a live alarm. The earliest one covers every later deadline: when it
     /// fires it re-arms for whatever is still pending.
     armed: BTreeSet<Instant>,
-    open_documents: Vec<OpenDocument>,
+    open_documents: BTreeMap<String, Vec<OpenDocument>>,
 }
 
 impl ProjectWatchSet {
@@ -196,7 +210,7 @@ impl ProjectWatchSet {
             state: Mutex::new(WatchState {
                 coalescer: Coalescer::new(debounce, max_wait),
                 armed: BTreeSet::new(),
-                open_documents: Vec::new(),
+                open_documents: BTreeMap::new(),
             }),
             source: Mutex::new(None),
         }
@@ -382,13 +396,15 @@ impl ProjectWatchSet {
         let candidates: Vec<OpenDocument> = self
             .lock()
             .open_documents
-            .iter()
+            .values()
+            .flatten()
             .filter(|document| {
                 owner_of_specification(&catalog, &document.specification_id).as_ref() == Some(owner)
             })
             .cloned()
             .collect();
         let mut failure = None;
+        let mut published = BTreeSet::new();
         for document in candidates {
             cancellation.check()?;
             match core.document_revision(
@@ -402,7 +418,8 @@ impl ProjectWatchSet {
                     let advanced = self
                         .lock()
                         .open_documents
-                        .iter_mut()
+                        .values_mut()
+                        .flatten()
                         .find(|open| {
                             open.specification_id == document.specification_id
                                 && open.relative_path == document.relative_path
@@ -410,7 +427,12 @@ impl ProjectWatchSet {
                         })
                         .map(|open| open.revision = revision.clone())
                         .is_some();
-                    if advanced {
+                    if advanced
+                        && published.insert((
+                            document.specification_id.clone(),
+                            document.relative_path.clone(),
+                        ))
+                    {
                         core.changes().publish(ChangeKind::DocumentChanged {
                             specification_id: document.specification_id,
                             relative_path: document.relative_path,
@@ -433,6 +455,14 @@ impl ProjectWatchSet {
     }
 
     fn set_open_documents(&self, documents: Vec<OpenDocument>) -> Result<(), WorkbenchError> {
+        self.set_open_documents_for_view("", documents)
+    }
+
+    fn set_open_documents_for_view(
+        &self,
+        view_id: &str,
+        documents: Vec<OpenDocument>,
+    ) -> Result<(), WorkbenchError> {
         if documents.len() > OPEN_DOCUMENT_LIMIT {
             return Err(WorkbenchError::Limit(format!(
                 "At most {OPEN_DOCUMENT_LIMIT} open documents can be watched."
@@ -447,7 +477,23 @@ impl ProjectWatchSet {
                 )));
             }
         }
-        self.lock().open_documents = documents;
+        let mut state = self.lock();
+        let other_count: usize = state
+            .open_documents
+            .iter()
+            .filter(|(id, _)| id.as_str() != view_id)
+            .map(|(_, documents)| documents.len())
+            .sum();
+        if other_count + documents.len() > OPEN_DOCUMENT_LIMIT {
+            return Err(WorkbenchError::Limit(format!(
+                "At most {OPEN_DOCUMENT_LIMIT} open documents can be watched."
+            )));
+        }
+        if documents.is_empty() {
+            state.open_documents.remove(view_id);
+        } else {
+            state.open_documents.insert(view_id.to_owned(), documents);
+        }
         Ok(())
     }
 }

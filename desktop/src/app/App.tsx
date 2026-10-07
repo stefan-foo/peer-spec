@@ -28,6 +28,7 @@ import {
 import { AppearanceSync } from "./AppearanceSync";
 import { QuitFlowDialogs } from "./QuitFlowDialogs";
 import { WorkbenchDataProvider } from "./workbenchData";
+import { OpenDocumentNotice, OpenDocumentsProvider } from "./OpenDocuments";
 
 const chrome = windowChromeFor(currentPlatform);
 
@@ -65,23 +66,25 @@ export function App({ appearance }: { appearance: AppearanceModel }) {
 
   return (
     <WorkbenchDataProvider>
-      <AppearanceSync appearance={appearance} />
-      <DiscussionsProvider specificationId={discussionsSpecificationId} openDocument={openDocument}>
-        <ReaderControlsProvider document={readerDocument}>
-          <AgentNotificationsProvider>
-            <ActivityPresenterProvider>
-              <Workbench
-                appearance={appearance}
-                selection={selection}
-                onSelectionChange={setSelection}
-                onSelectedEntryChange={setSelectedEntry}
-                shownEntry={shownEntry}
-                onOpenDocument={openDocument}
-              />
-            </ActivityPresenterProvider>
-          </AgentNotificationsProvider>
-        </ReaderControlsProvider>
-      </DiscussionsProvider>
+      <OpenDocumentsProvider>
+        <AppearanceSync appearance={appearance} />
+        <DiscussionsProvider specificationId={discussionsSpecificationId} openDocument={openDocument}>
+          <ReaderControlsProvider document={readerDocument}>
+            <AgentNotificationsProvider>
+              <ActivityPresenterProvider>
+                <Workbench
+                  appearance={appearance}
+                  selection={selection}
+                  onSelectionChange={setSelection}
+                  onSelectedEntryChange={setSelectedEntry}
+                  shownEntry={shownEntry}
+                  onOpenDocument={openDocument}
+                />
+              </ActivityPresenterProvider>
+            </AgentNotificationsProvider>
+          </ReaderControlsProvider>
+        </DiscussionsProvider>
+      </OpenDocumentsProvider>
     </WorkbenchDataProvider>
   );
 }
@@ -211,6 +214,7 @@ function Workbench({
                   onSelect={onSelectionChange}
                   onOpenNotification={openNotification}
                 />
+                <OpenDocumentNotice />
                 <ContentArea host={host} selected={shownEntry} onOpenDocument={onOpenDocument} />
               </div>
             ),
