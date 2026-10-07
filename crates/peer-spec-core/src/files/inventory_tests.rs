@@ -69,10 +69,9 @@ fn a_name_with_a_backslash_is_a_warning_not_a_failure() {
     assert!(inventory.warnings[0].starts_with(&format!("notes/{name}: ")));
 }
 
-/// SCN-157. APFS refuses a Latin-1 name, so the fixture reports that and the test ends there.
-#[cfg_attr(not(unix), ignore = "the Windows fixtures create no non-Unicode names")]
+/// SCN-157 / DR-29: Latin-1 on Unix, an unpaired surrogate on Windows. APFS may refuse it.
 #[test]
-fn a_latin_1_name_is_skipped_with_a_warning_and_the_other_documents_read() {
+fn a_non_unicode_name_is_skipped_with_a_typed_warning_and_the_other_documents_read() {
     let specification = Specification::new();
     if !fixtures::create_non_unicode_file(&specification.0, "# Latin\n") {
         eprintln!("this filesystem refuses non-Unicode names");
@@ -82,6 +81,19 @@ fn a_latin_1_name_is_skipped_with_a_warning_and_the_other_documents_read() {
     assert_eq!(paths(&inventory), ["README.md", "notes/Other.md"]);
     assert_eq!(inventory.warnings.len(), 1);
     assert!(inventory.warnings[0].contains("caf"));
+    let listing = listing_with_cancellation(&specification.root(), &Cancellation::new()).unwrap();
+    assert!(
+        matches!(listing.warnings.as_slice(), [EntryWarning::InvalidEncoding(name)] if name.starts_with("caf"))
+    );
+    let candidate =
+        inspect_candidate_with_cancellation(&specification.root(), 0, &mut 0, &Cancellation::new())
+            .unwrap();
+    assert!(candidate.has_markdown);
+    assert_eq!(candidate.warnings, inventory.warnings);
+    assert!(matches!(
+        inventory.into_complete(),
+        Err(WorkbenchError::Io(_))
+    ));
     assert!(
         inventory_entry(
             &specification.root(),
@@ -121,4 +133,107 @@ fn membership_of_one_path_does_not_visit_other_entries() {
             "{absent}"
         );
     }
+}
+
+#[test]
+fn case_collisions_use_the_directory_policy_and_skip_every_member() {
+    for case in [NameCase::Sensitive, NameCase::Insensitive] {
+        let mut listing = DirectoryListing {
+            names: vec!["README.md".into(), "Readme.md".into(), "other.md".into()],
+            warnings: Vec::new(),
+        };
+        listing.exclude_case_collisions(case);
+        if case == NameCase::Sensitive {
+            assert_eq!(listing.names, ["other.md"]);
+            assert_eq!(
+                listing.warnings,
+                [
+                    EntryWarning::CaseCollision("README.md".into()),
+                    EntryWarning::CaseCollision("Readme.md".into()),
+                ]
+            );
+        } else {
+            assert_eq!(listing.names, ["README.md", "Readme.md", "other.md"]);
+            assert!(listing.warnings.is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_case_sensitive_directory_reports_colliding_files_and_folders_without_traversing_them() {
+    let specification = Specification::new();
+    let folder = specification.0.join("collision");
+    std::fs::create_dir(&folder).unwrap();
+    if let Err(error) = fixtures::make_case_sensitive(&folder) {
+        if platform::HOST_OS != platform::HostOs::Windows
+            && error.kind() == std::io::ErrorKind::Unsupported
+        {
+            eprintln!("case-collision fixture unavailable: {error}");
+            return;
+        }
+        panic!("enable directory case sensitivity: {error}");
+    }
+    assert_eq!(
+        name_case(&platform::open_directory(&folder).unwrap()).unwrap(),
+        NameCase::Sensitive
+    );
+    for name in ["README.md", "Readme.md", "readme.MD", "other.md"] {
+        std::fs::write(folder.join(name), format!("# {name}\n")).unwrap();
+    }
+    for name in ["Docs", "docs"] {
+        std::fs::create_dir(folder.join(name)).unwrap();
+        std::fs::write(folder.join(name).join("hidden.md"), "# Hidden\n").unwrap();
+    }
+    let inventory = specification.inventory();
+    assert_eq!(
+        paths(&inventory),
+        ["README.md", "collision/other.md", "notes/Other.md"]
+    );
+    assert_eq!(inventory.warnings.len(), 5);
+    for name in ["Docs", "README.md", "Readme.md", "docs", "readme.MD"] {
+        assert!(
+            inventory
+                .warnings
+                .iter()
+                .any(|warning| warning.starts_with(&format!("collision/{name}: ")))
+        );
+        assert!(
+            inventory_entry(
+                &specification.root(),
+                &SpecPath::parse(&format!("collision/{name}")).unwrap(),
+                &Cancellation::new()
+            )
+            .unwrap()
+            .is_none()
+        );
+    }
+    let candidate =
+        inspect_candidate_with_cancellation(&specification.root(), 0, &mut 0, &Cancellation::new())
+            .unwrap();
+    assert_eq!(candidate.warnings, inventory.warnings);
+    assert!(matches!(
+        inventory.into_complete(),
+        Err(WorkbenchError::Io(_))
+    ));
+}
+
+#[test]
+fn os_metadata_is_excluded_from_inventory_and_discovery() {
+    let specification = Specification::new();
+    for name in [".DS_Store", "Thumbs.db", "Desktop.INI"] {
+        std::fs::write(specification.0.join(name), "metadata").unwrap();
+        assert!(skipped(name));
+        assert!(
+            inventory_entry(
+                &specification.root(),
+                &SpecPath::parse(name).unwrap(),
+                &Cancellation::new()
+            )
+            .unwrap()
+            .is_none()
+        );
+    }
+    let inventory = specification.inventory();
+    assert_eq!(paths(&inventory), ["README.md", "notes/Other.md"]);
+    assert!(inventory.warnings.is_empty());
 }

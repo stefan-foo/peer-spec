@@ -216,8 +216,13 @@ pub(crate) fn observe_project(
         let mut complete = true;
         let names = match files::listing_with_cancellation(&directory, cancellation) {
             Ok(listing) => {
-                for name in &listing.undecodable {
-                    warnings.push(files::undecodable_warning(Some(relative_root), name));
+                complete &= !listing
+                    .warnings
+                    .iter()
+                    .any(|warning| matches!(warning, files::EntryWarning::CaseCollision(_)));
+                examined += listing.warnings.len();
+                for warning in &listing.warnings {
+                    warnings.push(warning.message(Some(relative_root)));
                 }
                 listing.names
             }
@@ -461,6 +466,69 @@ pub(crate) fn publish_project_scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_root_name_warnings_leave_other_candidates_available_and_collisions_incomplete() {
+        let directory =
+            std::env::temp_dir().join(format!("peer-spec-names-{}", uuid::Uuid::new_v4()));
+        let project_path = directory.join("project");
+        let specs = project_path.join("specs");
+        std::fs::create_dir_all(&specs).unwrap();
+        if let Err(error) = crate::platform::fixtures::make_case_sensitive(&specs) {
+            if crate::platform::HOST_OS != crate::platform::HostOs::Windows
+                && error.kind() == std::io::ErrorKind::Unsupported
+            {
+                std::fs::remove_dir_all(&directory).unwrap();
+                eprintln!("case-collision fixture unavailable: {error}");
+                return;
+            }
+            panic!("enable directory case sensitivity: {error}");
+        }
+        for name in ["COLLISION", "Collision", "Readable"] {
+            std::fs::create_dir(specs.join(name)).unwrap();
+            std::fs::write(specs.join(name).join("README.md"), "# Specification\n").unwrap();
+        }
+        let non_unicode = crate::platform::fixtures::create_non_unicode_file(&specs, "metadata");
+        let store = Store::open(
+            crate::storage::DataDirectory::acquire(&directory.join("data"), "test").unwrap(),
+        )
+        .unwrap();
+        let (canonical, identity) = files::canonical_directory(&project_path).unwrap();
+        let id = crate::projects::register_project(
+            &store,
+            &canonical,
+            &identity,
+            "Project",
+            crate::ProjectTrust::Trusted,
+        )
+        .unwrap();
+        let project = store.catalog().unwrap().projects.remove(0);
+        let mut scan = observe_project(&project, &identity, &Cancellation::new()).unwrap();
+        let root = scan
+            .roots
+            .iter()
+            .find(|root| root.relative.as_str() == "specs")
+            .unwrap();
+        assert!(!root.complete);
+        assert!(!root.unavailable);
+        assert_eq!(root.specifications.len(), 1);
+        assert_eq!(scan.warnings().len(), 2 + usize::from(non_unicode));
+        for name in ["COLLISION", "Collision"] {
+            assert!(
+                scan.warnings()
+                    .iter()
+                    .any(|warning| warning.starts_with(&format!("specs/{name}: ")))
+            );
+        }
+        publish_project_scan(&store, &project, &mut scan, &Cancellation::new()).unwrap();
+        let specifications = store.catalog().unwrap().projects.remove(0).specifications;
+        assert_eq!(specifications.len(), 1);
+        assert!(specifications[0].path.ends_with("Readable"));
+        assert!(specifications[0].available);
+        assert_eq!(store.project_identity(&id).unwrap(), identity);
+        drop(store);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn reappearing_project_cannot_publish_an_obsolete_unavailable_scan() {

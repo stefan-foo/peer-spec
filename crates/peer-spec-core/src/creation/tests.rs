@@ -259,6 +259,52 @@ fn a_failed_creation_is_offered_for_discard_and_blocks_neither_creation_nor_remo
 }
 
 #[test]
+fn os_metadata_does_not_block_cleanup_or_publication_of_an_owned_stage() {
+    for (kind, expected) in [
+        (StepKind::Staged, Expected::Abandoned),
+        (StepKind::PublishIntent, Expected::Registered),
+    ] {
+        let fixture = Fixture::new();
+        let app = fixture.app();
+        let project = fixture.project(&app);
+        let crash = faults::arm(app.data_directory(), kind, Phase::AfterRecord, 1);
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                fixture.create(&app, &project, "Created")
+            }))
+            .is_err()
+        );
+        assert!(crash.fired());
+        drop(app);
+        let stage = fixture.stages().remove(0);
+        for name in [".DS_Store", "Thumbs.db", "Desktop.INI"] {
+            std::fs::write(stage.join(name), "OS metadata").unwrap();
+        }
+        let app = fixture.app();
+        assert!(fixture.stages().is_empty());
+        assert!(app.recovery_blockers().unwrap().is_empty());
+        match expected {
+            Expected::Abandoned => assert_eq!(fixture.state(), ["abandoned"]),
+            Expected::Registered => {
+                assert_eq!(fixture.state(), ["complete"]);
+                let target = fixture.root.join("project/specs/Created");
+                assert_eq!(
+                    std::fs::read(target.join("README.md")).unwrap(),
+                    b"# Created\n"
+                );
+                for name in [".DS_Store", "Thumbs.db", "Desktop.INI"] {
+                    assert_eq!(
+                        std::fs::read_to_string(target.join(name)).unwrap(),
+                        "OS metadata"
+                    );
+                }
+            }
+            Expected::NotAdmitted => unreachable!(),
+        }
+    }
+}
+
+#[test]
 fn a_bad_creation_journal_opens_with_a_discardable_blocker() {
     let fixture = Fixture::new();
     let app = fixture.app();

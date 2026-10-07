@@ -121,6 +121,20 @@ pub(crate) fn create_non_unicode_file(dir: &Path, contents: &str) -> bool {
     std::fs::write(dir.join(name), contents).is_ok()
 }
 
+/// Unix test directories use their filesystem's case policy; a case-insensitive volume cannot
+/// host the collision fixture and reports that explicitly.
+pub(crate) fn make_case_sensitive(dir: &Path) -> std::io::Result<()> {
+    let directory = crate::platform::open_directory(dir)?;
+    if crate::platform::name_case(&directory)? == crate::platform::NameCase::Sensitive {
+        Ok(())
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "the test volume is case-insensitive",
+        ))
+    }
+}
+
 /// Creates a FIFO at the free path `path`, whose reads block until a writer
 /// opens it. Returns whether one was created; Unix always creates it.
 pub(crate) fn create_fifo(path: &Path) -> bool {
