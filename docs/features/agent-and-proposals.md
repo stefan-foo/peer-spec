@@ -162,6 +162,8 @@ The Swift app does not show follow-ups yet. Validate with `cargo test -p peer-sp
 
 ## Editing coordination in the desktop app
 
+After an interrupted application step, restart releases the abandoned run and dispatcher leases, pauses the queue, and marks the interrupted ordered request as **Recovery required**. It retains its captured input and leaves subsequent requests queued; it does not replay the interrupted edit. Focused core check: `./scripts/test-core.sh -p peer-spec-core scn_251` (on Windows, use the MSVC and reviewed SQLite core-test wrapper).
+
 The desktop app shows a specification's agent mode and request queue in Activity and beside each composer; every eligibility value (which request may be revised, retried or removed, why the queue is paused, whether it needs attention) is a field the core returns, and the view follows `EditingChanged` and `RecoveryChanged` notices (and the runs of its requests) without polling. Since 2026-10-06 (SPEC-008 D41, `desktop/DESIGN.md` 60) the desktop queue works like Claude Code's queued messages.
 
 - **Agent mode.** **At the same time** (each discussion's agent edits independently; the default) or **One at a time** (Agent requests wait in a queue and run in order, each after the previous result is reviewed). Ask always runs at once. A specification another app put in Single worker shows that mode read-only, with a line saying to choose one of the two to switch. The pending caption reads "Current: ... Existing work will finish before switching."
