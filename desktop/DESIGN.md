@@ -341,7 +341,7 @@ Each is a deliberate departure, with its reason:
    sentence and have no controls. Choice controls save when changed, with a row status (spinner,
    "Saved" for 2 s, or the stored value back with the failure and Retry); text drafts use a footer
    with Revert and Save, a dot on the page in the navigation, and Save / Discard / Cancel when
-   closing with unsaved text. The toolbar has no View options menu: Appearance lives in Settings.
+   closing with unsaved text. The toolbar has no View options menu: Appearance lives in Settings. The navigation is 208 wide (175 in the native window) so that "Storage and diagnostics" stays on one line at the default font size, and the empty reasoning pop-up of a model row reads "Choose…" instead of "Choose reasoning" (the pop-up is 96 wide).
 10. **Narrower dialogs** (projects.md §8, user feedback 2026-10-05). The Swift sheet widths (440 and
     520 pt) read as too wide on Windows at 125–150 % scaling, where a two-field form stretches
     across half the window. Small form dialogs are 360 px, Add project is 400 px; list dialogs
