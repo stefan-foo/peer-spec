@@ -10,6 +10,7 @@ use crate::platform::{self, NameCase, OpenRefusal};
 use crate::spec_path::SpecPath;
 use crate::{cancellation::Cancellation, domain::*};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs::{File, Metadata};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -145,16 +146,40 @@ pub(crate) fn open_relative(
     }
     Ok(current)
 }
-/// The entries of one directory, split by whether their names are Unicode.
+/// The entries of one directory, with unaddressable names retained as typed warnings.
 pub(crate) struct DirectoryListing {
-    /// Sorted Unicode names, without `.` and `..`.
+    /// Sorted, unambiguous Unicode names, without `.` and `..`.
     pub names: Vec<String>,
-    /// Lossy spellings of names that are not Unicode (a Latin-1 name on Linux, an unpaired
-    /// surrogate on Windows). Such entries cannot be addressed by a [`SpecPath`].
-    pub undecodable: Vec<String>,
+    pub warnings: Vec<EntryWarning>,
 }
 
-/// Lists a directory, reporting names that are not Unicode instead of failing on them.
+/// Why a listed entry cannot be addressed safely. Inventory and discovery render these into
+/// their existing warning channel; complete-capture callers fail closed instead.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum EntryWarning {
+    /// A Latin-1 name on Unix or an unpaired surrogate on Windows; the label is lossy.
+    InvalidEncoding(String),
+    /// Multiple stored names in a case-sensitive directory have the same folded spelling.
+    CaseCollision(String),
+}
+
+impl EntryWarning {
+    /// Names the skipped entry relative to its walked folder, preserving the warning format.
+    pub(crate) fn message(&self, location: Option<&str>) -> String {
+        match self {
+            Self::InvalidEncoding(name) => format!(
+                "{}: the entry name is not valid Unicode, so the entry was skipped.",
+                entry_label(location, name)
+            ),
+            Self::CaseCollision(name) => format!(
+                "{}: the entry name collides with another name differing only in case, so the entry was skipped.",
+                entry_label(location, name)
+            ),
+        }
+    }
+}
+
+/// Lists a directory, excluding non-Unicode names and case collisions with per-entry warnings.
 pub(crate) fn listing_with_cancellation(
     directory: &File,
     cancellation: &Cancellation,
@@ -162,7 +187,7 @@ pub(crate) fn listing_with_cancellation(
     let mut entries = platform::read_directory(directory)?;
     let mut listing = DirectoryListing {
         names: Vec::new(),
-        undecodable: Vec::new(),
+        warnings: Vec::new(),
     };
     loop {
         cancellation.check()?;
@@ -175,37 +200,61 @@ pub(crate) fn listing_with_cancellation(
                     listing.names.push(name)
                 }
             }
-            Err(name) => listing
-                .undecodable
-                .push(name.to_string_lossy().into_owned()),
+            Err(name) => listing.warnings.push(EntryWarning::InvalidEncoding(
+                name.to_string_lossy().into_owned(),
+            )),
         }
-        if listing.names.len() + listing.undecodable.len() > 10_000 {
+        if listing.names.len() + listing.warnings.len() > 10_000 {
             return Err(WorkbenchError::Limit(
                 "A directory contains more than 10,000 entries. Choose a narrower root.".into(),
             ));
         }
     }
     listing.names.sort();
+    listing.exclude_case_collisions(name_case(directory)?);
     Ok(listing)
 }
-/// The Unicode names of a directory; any other name is an error. Callers that can skip such
-/// entries use [`listing_with_cancellation`].
+
+impl DirectoryListing {
+    /// A case-sensitive directory can hold ambiguous folded names. Exclude every member of
+    /// each collision, using the same comparison key as specification path matching.
+    fn exclude_case_collisions(&mut self, case: NameCase) {
+        if case == NameCase::Insensitive {
+            return;
+        }
+        let mut counts = HashMap::new();
+        for name in &self.names {
+            *counts
+                .entry(crate::spec_path::folded_name(name))
+                .or_insert(0usize) += 1;
+        }
+        self.names.retain(|name| {
+            if counts[&crate::spec_path::folded_name(name)] > 1 {
+                self.warnings
+                    .push(EntryWarning::CaseCollision(name.clone()));
+                false
+            } else {
+                true
+            }
+        });
+    }
+}
+/// The unambiguous Unicode names of a directory; any skipped name is a typed error. Callers that
+/// can skip such entries use [`listing_with_cancellation`].
 pub(crate) fn names_with_cancellation(
     directory: &File,
     cancellation: &Cancellation,
 ) -> Result<Vec<String>, WorkbenchError> {
     let listing = listing_with_cancellation(directory, cancellation)?;
-    if !listing.undecodable.is_empty() {
-        return Err(WorkbenchError::InvalidEncoding(
-            "A directory entry is not Unicode.".into(),
-        ));
+    if let Some(warning) = listing.warnings.first() {
+        return Err(match warning {
+            EntryWarning::InvalidEncoding(_) => {
+                WorkbenchError::InvalidEncoding(warning.message(None))
+            }
+            EntryWarning::CaseCollision(_) => WorkbenchError::Conflict(warning.message(None)),
+        });
     }
     Ok(listing.names)
-}
-/// The warning for a skipped entry whose name is not Unicode; `location` is its folder text.
-pub(crate) fn undecodable_warning(location: Option<&str>, lossy_name: &str) -> String {
-    let label = entry_label(location, lossy_name);
-    format!("{label}: the entry name is not valid Unicode, so the entry was skipped.")
 }
 fn entry_label(location: Option<&str>, name: &str) -> String {
     match location {
@@ -216,8 +265,9 @@ fn entry_label(location: Option<&str>, name: &str) -> String {
 pub(crate) fn skipped(name: &str) -> bool {
     matches!(
         name,
-        ".git" | ".build" | ".peer-spec" | "node_modules" | "DerivedData" | ".DS_Store"
-    ) || name.starts_with(".peer-spec-create-")
+        ".git" | ".build" | ".peer-spec" | "node_modules" | "DerivedData"
+    ) || platform::is_os_metadata(name)
+        || name.starts_with(".peer-spec-create-")
         || name.starts_with(".peer-spec-apply-")
 }
 pub(crate) fn kind(path: &str) -> DocumentKind {
@@ -340,8 +390,14 @@ fn walk(
     let Some(listing) = walked_listing(dir, location, &mut output.warnings, cancellation)? else {
         return Ok(());
     };
-    for name in &listing.undecodable {
-        output.warnings.push(undecodable_warning(location, name));
+    for warning in &listing.warnings {
+        *entries += 1;
+        if *entries > 10_000 {
+            return Err(WorkbenchError::Limit(
+                "The specification exceeds 10,000 directory entries.".into(),
+            ));
+        }
+        output.warnings.push(warning.message(location));
     }
     for name in listing.names {
         cancellation.check()?;
@@ -495,8 +551,14 @@ fn inspect_folder(
     let Some(listing) = walked_listing(dir, location, &mut result.warnings, cancellation)? else {
         return Ok(());
     };
-    for name in &listing.undecodable {
-        result.warnings.push(undecodable_warning(location, name));
+    for warning in &listing.warnings {
+        *examined += 1;
+        if *examined > 10_000 {
+            return Err(WorkbenchError::Limit(
+                "Discovery examined 10,000 entries. Choose a narrower root.".into(),
+            ));
+        }
+        result.warnings.push(warning.message(location));
     }
     for name in listing.names {
         cancellation.check()?;

@@ -1,7 +1,9 @@
-//! Stable-read metadata from open handles: hard-link count, timestamps and the volume file index.
+//! Metadata from open handles: link count, timestamps, file index, normalized names and directory case sensitivity.
 use crate::platform::{FileIndex, NameCase, PathStat, Timestamp};
+use std::ffi::OsString;
 use std::fs::{File, Metadata, OpenOptions};
 use std::io;
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES};
@@ -107,6 +109,35 @@ pub(crate) fn modified_time(metadata: &Metadata) -> Timestamp {
 fn status_changed_time(file: &File) -> io::Result<Timestamp> {
     let info: FILE_BASIC_INFO = query(file)?;
     Ok(filetime(info.ChangeTime))
+}
+
+/// The stored name of the entry opened by this handle. Normalized names expand 8.3 aliases;
+/// the query uses no drive letter and does not reopen the file by a raced pathname.
+pub(in crate::platform::windows) fn normalized_name(file: &File) -> io::Result<OsString> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW, VOLUME_NAME_NONE,
+    };
+    let mut buffer = vec![0u16; 512];
+    loop {
+        // SAFETY: the live handle and writable UTF-16 buffer outlive the call; the capacity
+        // passed is the buffer's length in UTF-16 units, including room for the terminator.
+        let length = unsafe {
+            GetFinalPathNameByHandleW(
+                file.as_raw_handle() as _,
+                buffer.as_mut_ptr(),
+                buffer.len() as u32,
+                FILE_NAME_NORMALIZED | VOLUME_NAME_NONE,
+            )
+        } as usize;
+        if length == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if length >= buffer.len() {
+            buffer.resize(length + 1, 0);
+            continue;
+        }
+        return Ok(OsString::from_wide(&buffer[..length]));
+    }
 }
 
 /// The volume serial number and 128-bit file ID of the open file.
