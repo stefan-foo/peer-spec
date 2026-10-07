@@ -1025,7 +1025,15 @@
 - Status 2026-10-08 (reader and shell gaps): built the shown-document breadcrumb and window-scoped
   open-document lifecycle, including detached inline discussion source files. Add specification…
   already had Ctrl+N/Cmd+N, a handler and native menu entry in this checkout; focused coverage added.
-  Validation results recorded after the final checks below. Not checked on screen.
+  Validation 2026-10-08 (Windows): from `desktop/`, `npm run typecheck`, `npm run lint` and
+  `npx vitest run` pass (72 files, 364 tests); `core-test.ps1 -p peer-spec-core --lib watch::` (19
+  passed, including `open_document_views_do_not_replace_each_other_and_release_on_close`) and
+  `--test references` (5 passed, 1 ignored on Windows; includes
+  `inventory_documents_resolve_for_external_opening_without_a_citation`) pass;
+  `desktop-cargo.ps1 test -p peer-spec-desktop --lib` (42 passed, checked-in bindings current) and
+  `check -p peer-spec-ffi` pass. `renderer/protocol.json` unchanged, so `renderer_protocol` was not
+  run. Not checked on screen: this branch predates the CDP end-to-end harness (`scripts/e2e`), so
+  `node scripts/e2e/run.mjs reader appearance` must run after merging it.
 
 - [ ] Implemented
 - Status 2026-10-05, visual part (`7d684b2`, `2feea6b`):
@@ -1063,8 +1071,7 @@
 - Status 2026-10-08 (reader and shell gaps): document inventory now also refreshes on its
   specification's `DocumentChanged` notices, coalesced per batch; existing CatalogChanged,
   Resync and manual-refresh paths remain. Document breadcrumb built; Add specification… shortcut
-  and menu wiring verified by source and a focused keymap test. Validation results recorded after
-  the final checks below. Not checked on screen.
+  and menu wiring verified by source and a focused keymap test. Validation as under T2.7 (Windows); not checked on screen.
 
 - [ ] Implemented
 - Status 2026-10-05 (`cab4c1d`): partial, following `desktop/design/swift-reference/projects.md` (D36).
@@ -1119,8 +1126,10 @@
   discussion source files per window; `DocumentChanged` refreshes keep reading positions. Added
   core-owned inventory document resolution and Open in editor / per-OS Reveal actions. Mermaid
   re-themes its SVGs on explicit appearance changes while retaining viewports; shared canvas now
-  uses `#1e1e1e` in dark appearance. No renderer message or protocol JSON change. Validation
-  results recorded after the final checks below. Not checked on screen.
+  uses `#1e1e1e` in dark appearance. No renderer message or protocol JSON change. Focused
+  tests: `DocumentReader`, `DocumentOpenButton`, `openDocuments`, `sharedRenderer` (appearance) and
+  `tauriPresentation`. Validation as under T2.7 (Windows); not checked on screen, so the dark
+  canvas colour and the Mermaid re-theme still need the `reader appearance` harness run.
 
 - [ ] Implemented
 - Status 2026-10-05 (Windows; `Implemented` stays open for external opening):
