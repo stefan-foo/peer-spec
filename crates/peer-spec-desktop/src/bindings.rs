@@ -84,6 +84,7 @@ fn types() -> Types {
         .register::<DocumentEntry>()
         .register::<DocumentInventory>()
         .register::<DocumentSnapshot>()
+        .register::<peer_spec_core::OpenDocument>()
         .register::<ImageDocument>()
         .register::<FrameMessage>()
         .register::<StorageUsage>()

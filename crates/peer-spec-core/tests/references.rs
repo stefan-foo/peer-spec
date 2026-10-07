@@ -57,6 +57,69 @@ impl Fixture {
 }
 
 #[test]
+fn inventory_documents_resolve_for_external_opening_without_a_citation() {
+    let f = Fixture::new();
+    let folder = f.root.join("repo/specs/change");
+    for name in [
+        "empty.md",
+        "image.png",
+        "build.PY",
+        "Run.COMMAND",
+        "task.sct",
+        "unknown.bin",
+    ] {
+        std::fs::write(folder.join(name), b"").unwrap();
+        let target = f
+            .app
+            .resolve_document_reference(&f.spec, name, &Cancellation::new())
+            .unwrap();
+        if ["empty.md", "image.png", "unknown.bin"].contains(&name) {
+            assert!(
+                matches!(target, ReferenceTarget::OpenInEditor { path, line: 1 } if Path::new(&path) == folder.join(name))
+            );
+        } else {
+            assert!(
+                matches!(target, ReferenceTarget::RevealOnly { path } if Path::new(&path) == folder.join(name))
+            );
+        }
+    }
+    std::fs::write(folder.join("binary.md"), b"text\0binary").unwrap();
+    assert!(matches!(
+        f.app
+            .resolve_document_reference(&f.spec, "binary.md", &Cancellation::new()),
+        Err(WorkbenchError::InvalidEncoding(_))
+    ));
+    std::fs::create_dir_all(folder.join("node_modules")).unwrap();
+    std::fs::write(folder.join("node_modules/hidden.md"), b"text").unwrap();
+    for path in [
+        "../tasks.md",
+        "node_modules/hidden.md",
+        "missing.md",
+        "details",
+    ] {
+        assert!(
+            f.app
+                .resolve_document_reference(&f.spec, path, &Cancellation::new())
+                .is_err(),
+            "{path}"
+        );
+    }
+    symlink(folder.join("tasks.md"), folder.join("linked.md"));
+    assert!(
+        f.app
+            .resolve_document_reference(&f.spec, "linked.md", &Cancellation::new())
+            .is_err()
+    );
+    let cancellation = Cancellation::new();
+    cancellation.cancel();
+    assert!(matches!(
+        f.app
+            .resolve_document_reference(&f.spec, "tasks.md", &cancellation),
+        Err(WorkbenchError::Cancelled(_))
+    ));
+}
+
+#[test]
 fn citations_reveal_spec_source_and_open_repository_code() {
     let f = Fixture::new();
     std::fs::write(f.root.join("repo/tasks.md"), "Repository tasks\n").unwrap();

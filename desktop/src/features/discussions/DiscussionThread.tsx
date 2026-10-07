@@ -2,6 +2,7 @@ import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef
 
 import { Button, Icon, IconButton, InlineNotice, useFocusAfterBusy, useMinuteClock } from "../../components";
 import { startOfLocalDay } from "../../components/localTime";
+import { useOpenDocument } from "../../app/OpenDocuments";
 import type { Conversation, DiscussionAnchor } from "../../generated/bindings";
 import {
   exportDiscussion,
@@ -113,6 +114,15 @@ export function DiscussionThread({
   const anchor: DiscussionAnchor | undefined =
     selectedId === null ? undefined : anchors.anchors.get(selectedId);
   const attachment = anchor === undefined ? undefined : attachmentOf(anchor);
+  useOpenDocument(
+    shown && specificationId !== null && attachment?.kind === "attached"
+      ? {
+          specification_id: specificationId,
+          relative_path: attachment.path,
+          revision: attachment.revision,
+        }
+      : null,
+  );
 
   const [actionFailure, setActionFailure] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
