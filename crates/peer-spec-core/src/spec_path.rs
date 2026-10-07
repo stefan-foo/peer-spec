@@ -146,7 +146,7 @@ impl SpecPath {
                     && self
                         .names()
                         .zip(other.names())
-                        .all(|(left, right)| folded(left) == folded(right))
+                        .all(|(left, right)| folded_name(left) == folded_name(right))
             }
         }
     }
@@ -158,7 +158,8 @@ impl std::fmt::Display for SpecPath {
     }
 }
 
-fn folded(name: &str) -> String {
+/// The shared comparison key for names that differ only in Unicode normalization or case.
+pub(crate) fn folded_name(name: &str) -> String {
     name.nfc().collect::<String>().case_fold().collect()
 }
 

@@ -8,6 +8,7 @@ mod volume;
 pub(in crate::platform) use fs::clear_errno;
 pub(crate) use fs::{
     HELD_DIRECTORY_RENAME, SOURCE_REPLACEMENT, exchange, is_sharing_violation, rename_no_replace,
+    rename_replace,
 };
 pub(crate) use identity::object_identity;
 pub(crate) use programs::{

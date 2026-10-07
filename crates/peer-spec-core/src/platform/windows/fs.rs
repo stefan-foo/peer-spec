@@ -26,8 +26,8 @@ use std::path::Path;
 use std::time::SystemTime;
 use windows_sys::Wdk::Storage::FileSystem::{
     FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_RENAME_INFORMATION,
-    FILE_RENAME_POSIX_SEMANTICS, FileRenameInformation, FileRenameInformationEx,
-    NtSetInformationFile,
+    FILE_RENAME_POSIX_SEMANTICS, FILE_RENAME_REPLACE_IF_EXISTS, FileRenameInformation,
+    FileRenameInformationEx, NtSetInformationFile,
 };
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_DIRECTORY, ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER,
@@ -362,6 +362,12 @@ impl DirectoryEntries {
 
 /// Classifies the open failures that domain code handles as expected outcomes.
 pub(crate) fn open_refusal(error: &io::Error) -> Option<OpenRefusal> {
+    if let Some(refusal) = error
+        .get_ref()
+        .and_then(|reason| reason.downcast_ref::<OpenRefusal>())
+    {
+        return Some(*refusal);
+    }
     match error.raw_os_error()? as u32 {
         ERROR_STOPPED_ON_SYMLINK => Some(OpenRefusal::Link),
         ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Some(OpenRefusal::NotFound),
@@ -407,8 +413,52 @@ pub(crate) fn rename_no_replace(
     to_parent: &File,
     to: &OsStr,
 ) -> io::Result<()> {
+    rename(from_parent, from, to_parent, to, false)
+}
+
+/// Atomically replaces a core-owned file with a staged sibling. Sharing violations are retried
+/// within the same bound as no-replace publication; existing readers without delete sharing
+/// keep the old target intact and receive a conflict from the domain caller.
+pub(crate) fn rename_replace(
+    from_parent: &File,
+    from: &OsStr,
+    to_parent: &File,
+    to: &OsStr,
+) -> io::Result<()> {
+    rename(from_parent, from, to_parent, to, true)
+}
+
+/// One owner for both rename policies, including source-open and rename sharing retries.
+fn rename(
+    from_parent: &File,
+    from: &OsStr,
+    to_parent: &File,
+    to: &OsStr,
+    replace: bool,
+) -> io::Result<()> {
     require_component(from)?;
     require_creatable(to)?;
+    if replace {
+        // NT replacement can report access denied for a target held without delete sharing.
+        // Request its required delete access first: the open distinguishes a sharing violation
+        // (with the existing bounded retry) from a permissions failure. Release this handle
+        // before the non-POSIX replacement, which needs the target's file object to close.
+        match open_relative(
+            to_parent,
+            &Request {
+                access: DELETE | FILE_READ_ATTRIBUTES,
+                disposition: FILE_OPEN,
+                options: 0,
+                attributes: 0,
+                security: std::ptr::null(),
+                name: to,
+            },
+        ) {
+            Ok(target) => drop(target),
+            Err(error) if open_refusal(&error) == Some(OpenRefusal::NotFound) => {}
+            Err(error) => return Err(error),
+        }
+    }
     let entry = open_relative(
         from_parent,
         &Request {
@@ -426,9 +476,9 @@ pub(crate) fn rename_no_replace(
     let directory = entry.metadata()?.is_dir();
     let mut attempt = 0;
     loop {
-        let result = match rename_by_handle(&entry, to_parent, &target, true) {
+        let result = match rename_by_handle(&entry, to_parent, &target, true, replace) {
             Err(error) if is_unsupported_class(&error) => {
-                rename_by_handle(&entry, to_parent, &target, false)
+                rename_by_handle(&entry, to_parent, &target, false, replace)
             }
             result => result,
         };
@@ -447,14 +497,15 @@ pub(crate) fn rename_no_replace(
     }
 }
 
-/// One rename through `FileRenameInformationEx` (POSIX semantics, never replacing) or, when
-/// `extended` is false, `FileRenameInformation` with `ReplaceIfExists` false. `NtSetInformationFile`
+/// One rename through `FileRenameInformationEx` or, when `extended` is false,
+/// `FileRenameInformation`, with the requested replacement policy. `NtSetInformationFile`
 /// is used because only it honours a `RootDirectory` handle for the target name.
 fn rename_by_handle(
     entry: &File,
     to_parent: &File,
     target: &[u16],
     extended: bool,
+    replace: bool,
 ) -> io::Result<()> {
     let header = std::mem::size_of::<FILE_RENAME_INFORMATION>();
     let bytes = header + target.len() * 2;
@@ -464,9 +515,15 @@ fn rename_by_handle(
     // the name is copied into the trailing FileName array that the buffer extends.
     unsafe {
         if extended {
-            (*info).Anonymous.Flags = FILE_RENAME_POSIX_SEMANTICS;
+            // Settings replacement respects a reader's refusal of delete sharing. POSIX
+            // replacement could bypass it, so that flag is used only for no-replace moves.
+            (*info).Anonymous.Flags = if replace {
+                FILE_RENAME_REPLACE_IF_EXISTS
+            } else {
+                FILE_RENAME_POSIX_SEMANTICS
+            };
         } else {
-            (*info).Anonymous.ReplaceIfExists = false;
+            (*info).Anonymous.ReplaceIfExists = replace;
         }
         (*info).RootDirectory = to_parent.as_raw_handle() as HANDLE;
         (*info).FileNameLength = (target.len() * 2) as u32;
@@ -779,5 +836,67 @@ mod tests {
         let root = open_directory(&scratch.0).unwrap();
         let error = exchange(&root, OsStr::new("a"), &root, OsStr::new("b")).unwrap_err();
         assert!(crate::platform::unavailable_reason(&error).is_some());
+    }
+
+    #[test]
+    fn short_aliases_are_refused_while_long_names_and_hard_links_keep_their_identity() {
+        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+        let scratch = scratch();
+        let long = scratch.0.join("A long document filename.md");
+        std::fs::write(&long, b"# Long name\n").unwrap();
+        let wide = wide_path(long.as_os_str());
+        let mut buffer = vec![0u16; 32_768];
+        // SAFETY: the NUL-terminated input and writable buffer live for the duration of the call.
+        let length =
+            unsafe { GetShortPathNameW(wide.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32) }
+                as usize;
+        assert!(
+            length > 0 && length < buffer.len(),
+            "query the fixture's short name: {}",
+            io::Error::last_os_error()
+        );
+        let short = OsString::from_wide(&buffer[..length]);
+        let alias = Path::new(&short).file_name().unwrap();
+        assert_ne!(
+            alias,
+            long.file_name().unwrap(),
+            "the test volume must support 8.3 alias creation"
+        );
+        let root = open_directory(&scratch.0).unwrap();
+        let long_file = open_child(&root, long.file_name().unwrap(), false).unwrap();
+        let direct_alias = File::open(scratch.0.join(alias)).unwrap();
+        assert_eq!(
+            crate::platform::file_index(&long_file).unwrap(),
+            crate::platform::file_index(&direct_alias).unwrap()
+        );
+        drop(direct_alias);
+        let refused = open_child(&root, alias, false).unwrap_err();
+        assert_eq!(open_refusal(&refused), Some(OpenRefusal::ShortNameAlias));
+        assert_eq!(
+            open_refusal(&open_child_metadata(&root, alias).unwrap_err()),
+            Some(OpenRefusal::ShortNameAlias)
+        );
+        let relative = crate::spec_path::SpecPath::name(alias.to_str().unwrap()).unwrap();
+        assert!(matches!(
+            crate::files::open_relative(&root, &relative, false),
+            Err(crate::WorkbenchError::InvalidInput(_))
+        ));
+        assert_eq!(
+            crate::platform::canonicalize(&scratch.0.join(alias)).unwrap(),
+            crate::platform::canonicalize(&long).unwrap()
+        );
+        assert!(open_child(&root, OsStr::new("a LONG document FILENAME.md"), false).is_ok());
+        std::fs::hard_link(&long, scratch.0.join("Another long name.md")).unwrap();
+        let linked = open_child(&root, OsStr::new("Another long name.md"), false).unwrap();
+        assert_eq!(
+            crate::platform::file_index(&long_file).unwrap(),
+            crate::platform::file_index(&linked).unwrap()
+        );
+        std::fs::write(scratch.0.join("literal~1.md"), b"literal").unwrap();
+        assert!(open_child(&root, OsStr::new("literal~1.md"), false).is_ok());
+        let inventory =
+            crate::files::inventory_with_cancellation(&root, &crate::Cancellation::new()).unwrap();
+        assert!(inventory.warnings.is_empty(), "{:?}", inventory.warnings);
+        assert_eq!(inventory.files.len(), 3);
     }
 }
