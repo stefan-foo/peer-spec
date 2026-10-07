@@ -9,13 +9,7 @@ import {
   useState,
 } from "react";
 
-import type {
-  DiscussionAnchor,
-  DiscussionFilter,
-  DiscussionScope,
-  Draft,
-  SubmitReceipt,
-} from "../../generated/bindings";
+import type { DiscussionAnchor, DiscussionFilter, Draft, SubmitReceipt } from "../../generated/bindings";
 import { startChatDraft } from "../../ipc/composer";
 import { describeFailure } from "../../ipc/host";
 import { QuestionSessionsProvider } from "../agent/QuestionSessions";
@@ -62,20 +56,28 @@ export interface DiscussionsState {
   specificationId: string | null;
   panelOpen: boolean;
   setPanelOpen: (open: boolean) => void;
-  scope: DiscussionScope;
-  setScope: (scope: DiscussionScope) => void;
   filter: DiscussionFilter;
   setFilter: (filter: DiscussionFilter) => void;
   /** The open discussion of this specification; kept while the panel is closed. */
   selectedId: string | null;
   select: (id: string | null) => void;
+  /**
+   * The selected discussion is shown in the reader, as the inline card at its passage, not in the
+   * pane: the list selected an attached inline discussion ({@link selectAtPassage}).
+   */
+  selectedAtPassage: boolean;
+  /**
+   * Selects an attached inline discussion and shows it where it belongs: the reader opens its
+   * document, scrolls to the passage and opens its card there; the pane does not repeat the thread.
+   */
+  selectAtPassage: (id: string) => void;
   /** The open unposted discussion (a composer that has not posted its first message), or `null`. */
   selectedDraftId: string | null;
   selectDraft: (id: string) => void;
-  /** Opens the panel on a discussion, in its own scope. */
-  openDiscussion: (id: string, scope: DiscussionScope) => void;
+  /** Opens the panel on a discussion and shows its thread there. */
+  openDiscussion: (id: string) => void;
   /** The same for a discussion of any specification, which the caller shows (a notification names it). */
-  openDiscussionIn: (specificationId: string, id: string, scope: DiscussionScope) => void;
+  openDiscussionIn: (specificationId: string, id: string) => void;
   /** The inline discussions of the specification with their current attachment. */
   anchors: SpecificationAnchors;
   /** The composers of the specification: unposted discussions and the reply composers of posted ones. */
@@ -118,7 +120,7 @@ const DiscussionsContext = createContext<DiscussionsState | null>(null);
 
 /**
  * Presentation state of the discussions of the shown specification: whether the panel is open, the
- * list's scope and status filter, the open discussion or unposted composer, the inline card open
+ * list's status filter (the list holds global and inline discussions together), the open discussion or unposted composer, the inline card open
  * in the reader (a discussion of its own, apart from the pane's), a pending reattachment and a
  * request to reveal a passage. It stays in memory for the window's lifetime, so navigation keeps
  * what was chosen, and so do the composers' unsent text (the composer sessions). It reads the
@@ -142,7 +144,13 @@ export function DiscussionsProvider(props: {
   );
 }
 
-type Selection = { specificationId: string; kind: "conversation" | "draft"; id: string };
+type Selection = {
+  specificationId: string;
+  kind: "conversation" | "draft";
+  id: string;
+  /** Shown at its passage in the reader instead of in the pane. */
+  atPassage?: boolean;
+};
 
 function DiscussionsStateProvider({
   specificationId,
@@ -154,7 +162,6 @@ function DiscussionsStateProvider({
   children: ReactNode;
 }) {
   const [panelOpen, setPanelOpen] = useState(false);
-  const [scope, setScope] = useState<DiscussionScope>("Global");
   const [filter, setFilter] = useState<DiscussionFilter>(defaultStatusFilter);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [reattach, setReattach] = useState<ReattachRequest | null>(null);
@@ -173,6 +180,7 @@ function DiscussionsStateProvider({
   const current = selection !== null && selection.specificationId === specificationId ? selection : null;
   const selectedId = current?.kind === "conversation" ? current.id : null;
   const selectedDraftId = current?.kind === "draft" ? current.id : null;
+  const selectedAtPassage = current?.kind === "conversation" && current.atPassage === true;
   const inlineDraft = useMemo<OpenInlineDraft | null>(
     () =>
       openDraftCard !== null && openDraftCard.specificationId === specificationId
@@ -221,19 +229,17 @@ function DiscussionsStateProvider({
     [specificationId, selectedDraftId, inlineDraft, discardIfEmpty],
   );
   const openDiscussion = useCallback(
-    (id: string, discussionScope: DiscussionScope) => {
+    (id: string) => {
       if (specificationId === null) return;
       if (selectedDraftId !== null) discardIfEmpty(selectedDraftId, inlineDraft?.draftId === selectedDraftId);
-      setScope(discussionScope);
       setSelection({ specificationId, kind: "conversation", id });
       setPanelOpen(true);
     },
     [specificationId, selectedDraftId, inlineDraft, discardIfEmpty],
   );
   const openDiscussionIn = useCallback(
-    (targetSpecificationId: string, id: string, discussionScope: DiscussionScope) => {
+    (targetSpecificationId: string, id: string) => {
       if (selectedDraftId !== null) discardIfEmpty(selectedDraftId, inlineDraft?.draftId === selectedDraftId);
-      setScope(discussionScope);
       // The selection is kept per specification, so it applies once the caller shows that specification.
       setSelection({ specificationId: targetSpecificationId, kind: "conversation", id });
       setPanelOpen(true);
@@ -283,7 +289,6 @@ function DiscussionsStateProvider({
     startChatDraft(specificationId, crypto.randomUUID()).then(
       (draft) => {
         addDraft(draft);
-        setScope("Global");
         selectDraft(draft.id);
         setPanelOpen(true);
       },
@@ -345,6 +350,15 @@ function DiscussionsStateProvider({
     },
     [anchors.anchors, specificationId, openDocument, openInline],
   );
+  const selectAtPassage = useCallback(
+    (id: string) => {
+      if (specificationId === null) return;
+      if (selectedDraftId !== null) discardIfEmpty(selectedDraftId, inlineDraft?.draftId === selectedDraftId);
+      setSelection({ specificationId, kind: "conversation", id, atPassage: true });
+      showInDocument(id);
+    },
+    [specificationId, selectedDraftId, inlineDraft, discardIfEmpty, showInDocument],
+  );
   const draftAnchors = drafts.anchors;
   const showDraftInDocument = useCallback(
     (draftId: string) => {
@@ -366,12 +380,12 @@ function DiscussionsStateProvider({
       specificationId,
       panelOpen,
       setPanelOpen,
-      scope,
-      setScope,
       filter,
       setFilter,
       selectedId,
       select,
+      selectedAtPassage,
+      selectAtPassage,
       selectedDraftId,
       selectDraft,
       openDiscussion,
@@ -402,10 +416,11 @@ function DiscussionsStateProvider({
     [
       specificationId,
       panelOpen,
-      scope,
       filter,
       selectedId,
       select,
+      selectedAtPassage,
+      selectAtPassage,
       selectedDraftId,
       selectDraft,
       openDiscussion,

@@ -34,15 +34,18 @@ export const statusFilters: ReadonlyArray<{ value: DiscussionFilter; label: stri
 
 export const defaultStatusFilter: DiscussionFilter = "Open";
 
-/** The scopes of the list, Global first. */
-export const scopes: ReadonlyArray<{ value: DiscussionScope; label: string }> = [
-  { value: "Global", label: "Global" },
-  { value: "Inline", label: "Inline" },
-];
-
 /** Where the core found an inline discussion’s passage in the current source of its file. */
 export type Attachment =
-  | { kind: "attached"; path: string; revision: string; start: number; end: number }
+  | {
+      kind: "attached";
+      path: string;
+      revision: string;
+      start: number;
+      end: number;
+      /** The 1-based lines the passage covers, as the core counted them. */
+      firstLine: number;
+      lastLine: number;
+    }
   | { kind: "unattached"; reason: string }
   | { kind: "unavailable"; message: string };
 
@@ -86,7 +89,28 @@ export function attachmentOf(anchor: DiscussionAnchor): Attachment {
     revision: attached.revision,
     start: attached.range.start,
     end: attached.range.end,
+    firstLine: attached.lines.first,
+    lastLine: attached.lines.last,
   };
+}
+
+/** "Line 21" or "Lines 21–28". */
+export function linesLabel(first: number, last: number): string {
+  return first === last ? `Line ${String(first)}` : `Lines ${String(first)}–${String(last)}`;
+}
+
+/**
+ * Where an inline discussion is, as its row says it: the file and lines the core located its
+ * passage at ("requirements.md · Lines 21–28"), or only the file it was started in when the core
+ * cannot locate it now (the row's problem says why). `null` for a specification-wide discussion,
+ * and while the anchor is not read yet.
+ */
+export function rowLocation(scope: DiscussionScope, anchor: DiscussionAnchor | undefined): string | null {
+  if (scope === "Global" || anchor === undefined) return null;
+  const attachment = attachmentOf(anchor);
+  return attachment.kind === "attached"
+    ? `${attachment.path} · ${linesLabel(attachment.firstLine, attachment.lastLine)}`
+    : anchor.original.relative_path;
 }
 
 /** A discussion’s title as listed; an untitled one says so. */
@@ -125,16 +149,22 @@ export function rowStatus(summary: DiscussionSummary, attachment: Attachment | u
 
 /**
  * The visible second line of a posted row: what is not the usual state (resolved, a passage the
- * core cannot locate), then the newest message. Open, attached and unread are left to the icon and
- * the unread dot; the full status stays available to assistive technology through `rowStatus`.
- * The line is always present, so every posted row has the same height.
+ * core cannot locate), where an inline discussion is (`location`, from {@link rowLocation}), then
+ * the newest message. Open, attached and unread are left to the icon and the unread dot; the full
+ * status stays available to assistive technology through `rowStatus`. The line is always present,
+ * so every posted row has the same height.
  */
-export function rowSecondLine(summary: DiscussionSummary, attachment: Attachment | undefined): string {
+export function rowSecondLine(
+  summary: DiscussionSummary,
+  attachment: Attachment | undefined,
+  location: string | null,
+): string {
   const parts: string[] = [];
   if (summary.resolved) parts.push("Resolved");
   if (summary.scope === "Inline" && attachment !== undefined && attachment.kind !== "attached") {
     parts.push(attachment.kind === "unattached" ? "Unattached" : "Source unavailable");
   }
+  if (location !== null) parts.push(location);
   parts.push(previewLine(summary.preview) ?? "No messages");
   return parts.join(" · ");
 }
