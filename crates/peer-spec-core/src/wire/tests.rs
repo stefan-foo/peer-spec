@@ -4,8 +4,9 @@ use crate::agent::{
     SubmitRequest,
 };
 use crate::conversations::{
-    Actor, DiscussionAttention, DiscussionCursor, DiscussionFilter, DiscussionPage,
-    DiscussionPreview, DiscussionScope, DiscussionSort, DiscussionSummary, ResolutionTarget,
+    Actor, DiscussionAttention, DiscussionCursor, DiscussionFilter, DiscussionListScope,
+    DiscussionPage, DiscussionPreview, DiscussionScope, DiscussionSort, DiscussionSummary,
+    ResolutionTarget,
 };
 use crate::references::ReferenceTarget;
 use crate::review::SourceRecoveryKind;
@@ -359,6 +360,7 @@ fn discussion_inputs_round_trip() {
     pinned(DiscussionFilter::NeedsAttention, json!("NeedsAttention"));
     pinned(DiscussionSort::LatestActivity, json!("LatestActivity"));
     pinned(DiscussionScope::Global, json!("Global"));
+    pinned(DiscussionListScope::All, json!("All"));
     // A cursor is an opaque string: any string deserializes; only the listing judges it.
     pinned(DiscussionCursor::new("d1.a.4.2".into()), json!("d1.a.4.2"));
     pinned(DiscussionCursor::new("garbage".into()), json!("garbage"));

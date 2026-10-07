@@ -404,6 +404,7 @@ impl SourceAnchor {
                         relative_path: current.relative_path.clone(),
                         revision: current.revision.clone(),
                         range: self.range,
+                        lines: SourceLines::of(text, start, end),
                         basis: AttachmentBasis::SameRevision,
                     })
                 }
@@ -417,6 +418,7 @@ impl SourceAnchor {
                 relative_path: current.relative_path.clone(),
                 revision: current.revision.clone(),
                 range,
+                lines: SourceLines::of(text, range.start as usize, range.end as usize),
                 basis: AttachmentBasis::UniqueChangedRevision,
             }),
         }
@@ -438,6 +440,8 @@ pub struct AnchorAttachment {
     relative_path: String,
     revision: String,
     range: Utf8Range,
+    /// The lines `range` covers in this revision, for showing where the passage is.
+    lines: SourceLines,
     basis: AttachmentBasis,
 }
 impl AnchorAttachment {
@@ -457,6 +461,31 @@ impl AnchorAttachment {
     /// Returns the evidence basis used for this attachment.
     pub const fn basis(&self) -> AttachmentBasis {
         self.basis
+    }
+    /// Returns the lines the verified range covers.
+    pub const fn lines(&self) -> SourceLines {
+        self.lines
+    }
+}
+
+/// The 1-based, inclusive lines a source range covers. A range that ends right after a line break
+/// does not cover the following line.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SourceLines {
+    pub first: u64,
+    pub last: u64,
+}
+impl SourceLines {
+    /// The lines of the non-empty byte range `start..end` of `text`, which the caller verified.
+    pub(crate) fn of(text: &str, start: usize, end: usize) -> Self {
+        let breaks = |slice: &[u8]| slice.iter().filter(|byte| **byte == b'\n').count() as u64;
+        let bytes = text.as_bytes();
+        let first = breaks(&bytes[..start]) + 1;
+        // The last byte selected decides the last line, so a selection ending in its line break
+        // stays on that line.
+        let last = breaks(&bytes[..end.saturating_sub(1).max(start)]) + 1;
+        Self { first, last }
     }
 }
 
