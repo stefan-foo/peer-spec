@@ -49,7 +49,6 @@ export interface DocumentListing {
     | { kind: "failed"; message: string };
 }
 
-/** The specification whose documents the tree shows: the selected one, or the selected document's. */
 /**
  * Whether Add specification can start: some project has a specification location to create the
  * folder in (the native app's rule; a project without locations is asked for them first).
@@ -58,6 +57,7 @@ export function canAddSpecification(presentation: CatalogPresentation | null): b
   return presentation?.projects.some((project) => project.roots.length > 0) === true;
 }
 
+/** The specification whose documents the tree shows: the selected one, or the selected document's. */
 export function activeSpecificationId(selection: CatalogSelection | null): string | null {
   if (selection === null || selection.kind === "project") {
     return null;
