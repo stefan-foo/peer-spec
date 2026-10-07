@@ -255,3 +255,55 @@ Written on the Windows host; nothing here was built or run on macOS.
 
 **Check on the Mac**
 `./scripts/test-core.sh -p peer-spec-core follow_ups` and `./scripts/test-core.sh -p peer-spec-core storage`, then `build-app.sh` (the Swift `switch` over `ChangeKind`).
+
+## 18. 2026-10-08: Open documents in multiple windows (T2.7–T2.9)
+
+Written on Windows; nothing built or run on macOS. No persistence or existing FFI shape changed.
+
+- **Core:** `set_open_documents_for_view(view_id, documents)` retains each view's displayed saved
+  revisions independently. An empty list releases that view. The combined registrations are
+  bounded to 64; duplicate paths within one view are refused. The existing `set_open_documents`
+  remains the native app's default view. A scan publishes at most one DocumentChanged per file,
+  even when several windows display it, and advances only the registrations it compared.
+- **Swift adoption:** forward the additive method through FFI when native windows register their
+  own documents. Keep a stable view id, update the displayed revision on load/navigation, and
+  release it on close. A shown inline discussion registers its attached source file too; avoid
+  replacing the reader's registration. The desktop automatically reloads changed saved bytes
+  while preserving reading position; Swift may retain its Reload decision or adopt that UX.
+- **Verify:** `./scripts/test-core.sh -p peer-spec-core watch::tests`, then `build-app.sh` after
+  forwarding, `scripts/test-native-reader.sh` and `scripts/test-native-reader-rail.sh`. Open the
+  same source in a reader and detached discussion, edit it externally, navigate and close each
+  independently; check notices, attachments and reading positions.
+
+## 19. 2026-10-08: External opening of inventory documents (T2.9)
+
+Written on Windows; nothing built or run on macOS. Additive core method, no FFI change yet.
+
+- **Core:** `resolve_document_reference(specification_id, relative_path, cancellation)` checks
+  the recorded specification identity, inventory membership, links and exclusions. T1.26's
+  existing launcher list determines RevealOnly even for specification source. Other text must
+  pass the existing bounded UTF-8/binary checks; no cited line is required, so empty files work.
+  Supported images need no text read. OpenInEditor uses line 1; the core never launches anything.
+- **Swift adoption:** forward the method through FFI and use its result in the selected-file
+  external-open control; OpenInEditor goes to ExternalEditor, RevealOnly only to Finder. This
+  brings the toolbar under the same core policy as citations. The desktop uses the system
+  association without a line argument; editor preferences remain separate work.
+- **Verify:** `./scripts/test-core.sh -p peer-spec-core --test references`, then `build-app.sh`
+  after forwarding. Check empty text, images, a Python/command launcher, missing files, symlinks
+  and excluded paths. A launcher must never execute from the toolbar.
+
+## 20. 2026-10-08: Shared diagram appearance and canvas (T2.9)
+
+Written on Windows; renderer behavior tested under happy-dom only, not checked on screen.
+
+- **Shared renderer:** explicit `data-appearance` takes precedence over the media query. The
+  existing Tauri `setPresentation` calls `peerSpecRefreshAppearance`; SVGs are re-rendered for
+  the new theme without replacing their viewports or pan/zoom transforms. WebKit keeps its
+  media-query path. Shared root/body canvas uses white / `#1e1e1e`; native message surfaces keep
+  their transparent overrides. No protocol messages changed and `protocol.json` is untouched.
+- **Swift adoption:** no new message handler. Copy the renderer through `build-app.sh`; check
+  both system and app-selected appearance. If Swift sets an explicit renderer appearance, call
+  `peerSpecRefreshAppearance` after it, matching the Tauri shim.
+- **Verify:** `scripts/test-native-reader.sh`, `scripts/test-native-reader-rail.sh` and
+  `scripts/test-diagram-zoom.sh`. Change appearance with a zoomed/panned diagram, during a slow
+  render, in a transcript, and with an inline card open. Verify theme, canvas, viewport and scroll.

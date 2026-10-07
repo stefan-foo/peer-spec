@@ -2,6 +2,16 @@
 
 Projects, specification discovery, catalog search, sorting, renaming and the specification archive.
 
+## Desktop document navigation
+
+The selected specification's document inventory refreshes on catalog changes, changes to its
+open documents, missed change notices, and manual Refresh. The previous list stays visible while
+the new inventory loads. The title-bar breadcrumb includes the shown document; its project and
+specification segments navigate back to those entries. **Add specification…** is available from
+the Projects menu and Ctrl+N (Cmd+N on macOS), as well as the native File menu on macOS and Linux.
+Focused checks from `desktop/`: `npx vitest run src/app/entityCache.test.ts
+src/app/Breadcrumb.test.ts src/app/appCommands.test.ts`.
+
 ## Specification discovery and catalog search
 
 V1's sidebar automatically discovers specs under **`.specs` and `specs`** in each added project. Directories are configurable per project. In Specification locations, press **Tab** to complete project-relative folders, including `.specs`, and continue into nested folders. For ambiguous matches, Tab completes the shared prefix; another Tab opens native choices with arrow-key/Return selection and Escape dismissal. Shift-Tab moves focus backward; Save applies the locations. Native search covers **all projects and specifications** without a scope selector, retains parent context and never changes the open document or draft merely because a row is filtered out.
