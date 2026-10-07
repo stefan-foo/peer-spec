@@ -9,6 +9,27 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, WaitForSingleObject,
 };
 
+/// Shared writable storage outside a user's profile, for fixtures when the profile is a Git
+/// root. Windows' system Temp requires elevated access on some installations; Public Documents
+/// permits ordinary interactive and batch users to create their own disposable directories.
+pub(crate) fn system_temp_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var_os("PUBLIC").expect("Windows has PUBLIC"))
+        .join("Documents")
+}
+
+/// Checks the kernel inheritance flag of an app-owned lease handle.
+pub(crate) fn assert_not_inheritable(file: &std::fs::File) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{GetHandleInformation, HANDLE_FLAG_INHERIT};
+    let mut flags = 0;
+    // SAFETY: `file` owns the live handle and `flags` is writable for this call.
+    assert_ne!(
+        unsafe { GetHandleInformation(file.as_raw_handle() as _, &mut flags) },
+        0
+    );
+    assert_eq!(flags & HANDLE_FLAG_INHERIT, 0);
+}
+
 /// The access mode `path` grants, read back from its DACL: an owner-only mode when the DACL is
 /// protected and allows only the current user (owner bits from that entry's rights); otherwise
 /// the owner bits plus read for others, as a shared mode.

@@ -800,9 +800,8 @@ mod tests {
         ));
     }
 
-    #[cfg_attr(not(unix), ignore = "no executable bit on Windows (T1.2)")]
     #[test]
-    fn symlinked_package_root_is_supported_but_resource_mode_changes_affect_digest() {
+    fn symlinked_package_root_preserves_resources_and_digest() {
         let fixture = Fixture::new();
         let skill = fixture.skill("source", "test", "user");
         crate::platform::symlink(fixture.root.join("source"), fixture.root.join("alias")).unwrap();
@@ -815,6 +814,20 @@ mod tests {
                 .unwrap()
                 .digest
         );
+        assert_eq!(
+            fs::read(fixture.root.join("alias/references/rules.md")).unwrap(),
+            b"Exact rules"
+        );
+    }
+
+    #[cfg_attr(not(unix), ignore = "no executable bit on Windows (T1.2)")]
+    #[test]
+    fn resource_executable_mode_changes_affect_digest() {
+        let fixture = Fixture::new();
+        let skill = fixture.skill("source", "test", "user");
+        let original = read_package(Path::new(&skill.path), &Cancellation::new())
+            .unwrap()
+            .digest;
         crate::platform::fixtures::make_executable(
             &fixture.root.join("source/references/rules.md"),
         );
@@ -826,7 +839,6 @@ mod tests {
         );
     }
 
-    #[cfg_attr(not(unix), ignore = "provider profile is macOS-only (T1.23)")]
     #[test]
     fn capture_preserves_resources_and_original_provider_path_while_rewriting_selection() {
         let fixture = Fixture::new();
