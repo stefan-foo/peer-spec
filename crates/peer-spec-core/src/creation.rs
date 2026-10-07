@@ -16,7 +16,7 @@
 //! | Observation | Outcome |
 //! |---|---|
 //! | the destination is the journaled staging directory (published) | register, `complete` |
-//! | the stage holds only the expected README (`.DS_Store` ignored) and publication was journaled, destination absent | publish, register, `complete` |
+//! | the stage holds only the expected README (OS metadata ignored) and publication was journaled, destination absent | publish, register, `complete` |
 //! | the stage holds only an unpublished, partial or unexpected-for-publication README | remove the stage, `abandoned` |
 //! | neither stage nor own destination exists | `abandoned` |
 //! | anything else, or the project cannot be observed | `failed`, Discard offered |
@@ -30,8 +30,6 @@ use std::io::Write;
 use std::path::Path;
 
 const README: &str = "README.md";
-/// Finder metadata that browsing a folder may add; never treated as user content in a stage.
-const FINDER_METADATA: &str = ".DS_Store";
 
 /// Immutable preview inputs. An existing parent must retain identity; an absent one must stay absent.
 #[derive(Clone)]
@@ -517,12 +515,12 @@ enum Observed {
     /// The stage holds only the expected README and publication was journaled.
     ReadyToPublish {
         identity: String,
-        has_metadata: bool,
+        metadata_names: Vec<String>,
     },
     /// The stage is app-owned and holds only an unpublishable README (or nothing).
     RemovableStage {
         has_readme: bool,
-        has_metadata: bool,
+        metadata_names: Vec<String>,
     },
     /// Neither the stage nor an own destination exists.
     Nothing,
@@ -587,11 +585,15 @@ fn observe(record: &CreationRecord, steps: &Steps, root: Result<File, WorkbenchE
             return Observed::Blocked(format!("The private stage cannot be read: {error}"));
         }
     };
-    let has_metadata = names.iter().any(|name| name == FINDER_METADATA);
+    let metadata_names = names
+        .iter()
+        .filter(|name| platform::is_os_metadata(name))
+        .cloned()
+        .collect();
     let has_readme = names.iter().any(|name| name == README);
     if names
         .iter()
-        .any(|name| name != README && name != FINDER_METADATA)
+        .any(|name| name != README && !platform::is_os_metadata(name))
     {
         return Observed::Blocked(
             "The private stage folder contains files the creation did not write; they are retained."
@@ -606,12 +608,12 @@ fn observe(record: &CreationRecord, steps: &Steps, root: Result<File, WorkbenchE
     ) {
         return Observed::ReadyToPublish {
             identity,
-            has_metadata,
+            metadata_names,
         };
     }
     Observed::RemovableStage {
         has_readme,
-        has_metadata,
+        metadata_names,
     }
 }
 
@@ -668,8 +670,8 @@ fn classify(
         }
         Observed::RemovableStage {
             has_readme,
-            has_metadata,
-        } => match remove_stage(open()?, record, has_readme, has_metadata) {
+            metadata_names,
+        } => match remove_stage(open()?, record, has_readme, &metadata_names) {
             Ok(()) => abandon(
                 writer,
                 &record.id,
@@ -693,19 +695,20 @@ fn classify(
     Ok(settled)
 }
 
-/// Removes the app-owned stage: its README and Finder metadata, then the empty folder.
+/// Removes the app-owned stage: its README and observed OS metadata, then the empty folder.
 fn remove_stage(
     root: File,
     record: &CreationRecord,
     has_readme: bool,
-    has_metadata: bool,
+    metadata_names: &[String],
 ) -> Result<(), WorkbenchError> {
     let parent = files::open_relative(&root, &parent_path(&record.stage)?, true)?;
     let stage = files::open_child(&parent, &record.stage_name()?, true)?;
-    for (present, name) in [(has_readme, README), (has_metadata, FINDER_METADATA)] {
-        if present {
-            files::remove_entry(&stage, name, false)?;
-        }
+    if has_readme {
+        files::remove_entry(&stage, README, false)?;
+    }
+    for name in metadata_names {
+        files::remove_entry(&stage, name, false)?;
     }
     platform::sync_directory(&stage)?;
     files::remove_entry(&parent, &record.stage_name()?, true)?;
@@ -911,14 +914,14 @@ pub(crate) fn discard(
     let contents = match observe(&record, &steps, open()) {
         Observed::RemovableStage {
             has_readme,
-            has_metadata,
-        } => Some((has_readme, has_metadata)),
-        Observed::ReadyToPublish { has_metadata, .. } => Some((true, has_metadata)),
+            metadata_names,
+        } => Some((has_readme, metadata_names)),
+        Observed::ReadyToPublish { metadata_names, .. } => Some((true, metadata_names)),
         Observed::Published(_) | Observed::Nothing | Observed::Blocked(_) => None,
     };
-    let removal = contents.and_then(|(has_readme, has_metadata)| {
+    let removal = contents.and_then(|(has_readme, metadata_names)| {
         open()
-            .and_then(|root| remove_stage(root, &record, has_readme, has_metadata))
+            .and_then(|root| remove_stage(root, &record, has_readme, &metadata_names))
             .err()
             .map(|error| format!(" The private stage was kept: {error}."))
     });
