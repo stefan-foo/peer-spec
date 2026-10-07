@@ -7,6 +7,9 @@
 //! specifications as they are added, changed and removed. A root that is removed, recreated or
 //! renamed (seen as an event on the root or an ancestor, an error naming it, or a root that is no
 //! longer a directory at the next resolution) is forgotten and watched again while still wanted.
+//! A periodic check of these configured directories re-arms a returning root even when no
+//! watched ancestor or catalog publication can announce its return. Failed roots are reported
+//! once per outage and retried; this never scans outside the configured roots.
 //!
 //! **What is reported.** Each change event is passed, as absolute paths, to the same entry that
 //! interface-owned sources use (`ProjectWatchSet::note_file_events`), so debounce, the maximum
@@ -31,16 +34,21 @@ use notify::event::ModifyKind;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
 
 /// Identifies the source in the operation id of a failure notice (`file-watch:events`).
 const SOURCE_LABEL: &str = "events";
+/// A root can lose its platform watch silently; reconciliation bounds the unwatched interval.
+const ROOT_RECHECK: Duration = Duration::from_secs(1);
 
 /// The running event source of one workbench; dropping it stops the watches.
 pub(super) struct FileEventSource {
     /// Wakes the follower thread; the thread ends when this sender is dropped.
     roots_changed: Sender<()>,
+    #[cfg(test)]
+    roots: Arc<Mutex<RootChanges>>,
 }
 
 impl FileEventSource {
@@ -58,15 +66,26 @@ impl FileEventSource {
         .map_err(|error| io_error("The file-event watcher could not be created", &error))?;
         let (roots_changed, wakes) = channel();
         let follower_core = Arc::downgrade(core);
+        let follower_roots = roots.clone();
         std::thread::Builder::new()
             .name("peer-spec-file-events".into())
-            .spawn(move || follow_roots(watcher, follower_core, roots, wakes))
+            .spawn(move || follow_roots(watcher, follower_core, follower_roots, wakes))
             .map_err(|error| io_error("The file-event thread could not be started", &error))?;
         // The first wake makes the follower watch the roots that exist now.
         roots_changed
             .send(())
             .map_err(|error| io_error("The file-event thread ended at once", &error))?;
-        Ok(Self { roots_changed })
+        Ok(Self {
+            roots_changed,
+            #[cfg(test)]
+            roots,
+        })
+    }
+
+    /// Observes a completed watch registration, so tests do not guess readiness from elapsed time.
+    #[cfg(test)]
+    pub(super) fn is_watched(&self, path: &std::path::Path) -> bool {
+        recover_lock(&self.roots).watched.contains(path)
     }
 
     /// Asks the follower to resolve the roots again. Never blocks, so the catalog publication
@@ -90,6 +109,8 @@ struct RootChanges {
     /// Roots that were removed, recreated or renamed (or an ancestor was), or that the watcher
     /// reported an error for. The follower unwatches them and watches them again if wanted.
     stale: BTreeSet<PathBuf>,
+    #[cfg(test)]
+    watched: BTreeSet<PathBuf>,
 }
 
 impl RootChanges {
@@ -159,7 +180,7 @@ fn deliver(core: &Weak<CoreState>, roots: &Mutex<RootChanges>, event: notify::Re
     }
 }
 
-/// The follower thread: keeps `watcher` on the current watch roots, once per wake.
+/// The follower thread: reconciles current roots on publication, root events and a bounded timer.
 fn follow_roots(
     mut watcher: RecommendedWatcher,
     core: Weak<CoreState>,
@@ -167,7 +188,12 @@ fn follow_roots(
     wakes: Receiver<()>,
 ) {
     let mut watched = BTreeSet::<PathBuf>::new();
-    while wakes.recv().is_ok() {
+    let mut unavailable = BTreeSet::<PathBuf>::new();
+    loop {
+        match wakes.recv_timeout(ROOT_RECHECK) {
+            Ok(()) | Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
         // One resolution covers every publication that arrived meanwhile.
         while wakes.try_recv().is_ok() {}
         let Some(core) = core.upgrade() else {
@@ -186,6 +212,7 @@ fn follow_roots(
             roots.wanted = wanted.clone();
             std::mem::take(&mut roots.stale)
         };
+        unavailable.retain(|root| wanted.contains(root));
         // A root that was deleted (some platforms drop its watch silently) or recreated keeps no
         // live platform watch, so it is forgotten and, while still wanted, watched again below.
         let lost: Vec<PathBuf> = watched
@@ -207,15 +234,97 @@ fn follow_roots(
         for added in wanted.difference(&watched).cloned().collect::<Vec<_>>() {
             match watcher.watch(&added, RecursiveMode::Recursive) {
                 Ok(()) => {
+                    unavailable.remove(&added);
                     watched.insert(added);
                 }
-                // Not remembered, so the next publication tries this root again.
-                Err(error) => report_failure(
-                    &core,
-                    SOURCE_LABEL,
-                    &io_error(&format!("{} could not be watched", added.display()), &error),
-                ),
+                Err(error) => {
+                    // Retry at the next reconciliation, but report only once per outage.
+                    if unavailable.insert(added.clone()) {
+                        report_failure(
+                            &core,
+                            SOURCE_LABEL,
+                            &io_error(&format!("{} could not be watched", added.display()), &error),
+                        );
+                    }
+                }
             }
         }
+        #[cfg(test)]
+        {
+            recover_lock(&roots).watched = watched.clone();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::wait_until;
+    use std::time::Instant;
+
+    /// Use the real watcher with its events observed directly, so no catalog refresh can wake
+    /// the follower. Both deletion detection and re-registration must come from reconciliation.
+    #[test]
+    fn a_deleted_root_is_rearmed_without_a_catalog_publication() {
+        let base = crate::test_support::non_repository_temp_dir()
+            .join(format!("peer-watch-return-{}", uuid::Uuid::new_v4()));
+        let root = base.join("watched");
+        let spec = root.join("Spec");
+        std::fs::create_dir_all(&spec).unwrap();
+        std::fs::write(spec.join("README.md"), "# Specification\n").unwrap();
+        let app = crate::Workbench::new(base.join("state").to_str().unwrap()).unwrap();
+        app.open_specification(spec.to_str().unwrap()).unwrap();
+        let root = crate::platform::canonicalize(&root).unwrap();
+        let generation = app.core.published_catalog().generation;
+        let (events, received) = channel();
+        let watcher = notify::recommended_watcher(move |event| {
+            let _ = events.send(event);
+        })
+        .unwrap();
+        let roots = Arc::new(Mutex::new(RootChanges::default()));
+        let follower_roots = roots.clone();
+        let core = Arc::downgrade(&app.core);
+        let (wake, wakes) = channel();
+        let follower =
+            std::thread::spawn(move || follow_roots(watcher, core, follower_roots, wakes));
+        wake.send(()).unwrap();
+        let observed = |watched| {
+            wait_until(Duration::from_secs(5), || {
+                recover_lock(&roots).watched.contains(&root) == watched
+            })
+        };
+        let registered = observed(true);
+        assert!(registered);
+        std::fs::remove_dir_all(&root).unwrap();
+        let removed = observed(false);
+        std::fs::create_dir(&root).unwrap();
+        let restored = observed(true);
+        let unchanged = app.core.published_catalog().generation == generation;
+        while received.try_recv().is_ok() {}
+        let file = root.join("return.txt");
+        std::fs::write(&file, "events are live again").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut delivered = false;
+        while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+            match received.recv_timeout(remaining) {
+                Ok(Ok(event)) if event.paths.contains(&file) => {
+                    delivered = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        drop(wake);
+        follower.join().unwrap();
+        drop(app);
+        std::fs::remove_dir_all(base).unwrap();
+        assert!(removed, "the deleted root remained registered");
+        assert!(restored, "the returning root was not re-registered");
+        assert!(unchanged, "no catalog publication should have been needed");
+        assert!(
+            delivered,
+            "the replacement watch did not deliver a real file event"
+        );
     }
 }
