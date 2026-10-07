@@ -1,8 +1,9 @@
 import { type KeyboardEvent, useRef, useState } from "react";
 
-import { SplitView } from "../../components";
+import { Button, Icon, SplitView } from "../../components";
 import { DiscussionList } from "./DiscussionList";
 import { useDiscussions } from "./DiscussionsContext";
+import { rowLocation } from "./discussionModel";
 import { DiscussionThread } from "./DiscussionThread";
 import { UnpostedDiscussion } from "./UnpostedDiscussion";
 
@@ -17,14 +18,17 @@ export const discussionsToggleId = "discussions-toggle";
 /**
  * The Discussions pane beside the reader (`conversations-review.md` §2): the list on the left and
  * the open discussion on the right. Escape closes it, unless a find bar, a dialog or a menu took the
- * key first. `onOpenDocument` selects a document a message links to.
+ * key first. An inline discussion the list showed at its passage is not repeated here: the thread
+ * column says where it is and offers to open it here instead. `onOpenDocument` selects a document a
+ * message links to.
  */
 export function DiscussionsPanel({
   onOpenDocument,
 }: {
   onOpenDocument: (specificationId: string, path: string) => void;
 }) {
-  const { specificationId, panelOpen, setPanelOpen, selectedId, selectedDraftId, drafts } = useDiscussions();
+  const { specificationId, panelOpen, setPanelOpen, selectedId, selectedAtPassage, selectedDraftId, drafts } =
+    useDiscussions();
   // An unposted discussion (a composer without a message yet) takes the thread's place.
   const unposted = drafts.drafts.find(
     (draft) => draft.id === selectedDraftId && draft.conversation_id === null,
@@ -68,6 +72,8 @@ export function DiscussionsPanel({
               content:
                 unposted !== undefined ? (
                   <UnpostedDiscussion key={unposted.id} draft={unposted} />
+                ) : selectedAtPassage && selectedId !== null ? (
+                  <ShownAtPassage conversationId={selectedId} />
                 ) : (
                   <DiscussionThread
                     conversationId={selectedId}
@@ -82,5 +88,41 @@ export function DiscussionsPanel({
         />
       )}
     </section>
+  );
+}
+
+/**
+ * The thread column while the selected inline discussion is shown as its card at the passage: where
+ * it is, Show in document to bring the passage back into view, and Open here to read it in the pane.
+ */
+function ShownAtPassage({ conversationId }: { conversationId: string }) {
+  const discussions = useDiscussions();
+  const location = rowLocation("Inline", discussions.anchors.anchors.get(conversationId));
+  return (
+    <div className="discussion-at-passage" role="status">
+      <Icon name="inlineDiscussion" size={24} />
+      <p className="discussion-at-passage-text">
+        Open at its passage{location === null ? "" : ` in ${location}`}
+      </p>
+      <span className="discussion-at-passage-actions">
+        <Button
+          size="small"
+          onClick={() => {
+            discussions.showInDocument(conversationId);
+          }}
+        >
+          <Icon name="showInDocument" size={12} />
+          Show in document
+        </Button>
+        <Button
+          size="small"
+          onClick={() => {
+            discussions.openDiscussion(conversationId);
+          }}
+        >
+          Open here
+        </Button>
+      </span>
+    </div>
   );
 }

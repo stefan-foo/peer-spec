@@ -5,13 +5,13 @@ import { useWorkbenchData } from "../../app/workbenchData";
 import type {
   DiscussionCursor,
   DiscussionFilter,
-  DiscussionScope,
+  DiscussionListScope,
   DiscussionSummary,
 } from "../../generated/bindings";
 import { discussionSummaries } from "../../ipc/discussions";
 import { describeFailure } from "../../ipc/host";
 
-/** The posted discussions of one scope and filter, as far as they were loaded. */
+/** The posted discussions of a scope (or all of them) and a filter, as far as they were loaded. */
 export interface DiscussionList {
   items: ReadonlyArray<DiscussionSummary>;
   /** The core has another page after the loaded ones. */
@@ -41,7 +41,7 @@ const empty: DiscussionList = {
 
 /**
  * The list of `scope` and `filter` for a specification, newest activity first, as the core orders
- * and filters it (`discussion_summaries`). Changing the scope or filter loads the first page.
+ * and filters it (`discussion_summaries`); `All` lists global and inline discussions together. Changing the scope or filter loads the first page.
  * Any discussion change in the change feed, a change of what a discussion needs from the person
  * (`DiscussionAttentionChanged`: a run, question, suggestion or queued request) and a catalog
  * change (which can alter what is unattached) load the pages shown so far again, so the list
@@ -49,7 +49,7 @@ const empty: DiscussionList = {
  */
 export function useDiscussionList(
   specificationId: string | null,
-  scope: DiscussionScope,
+  scope: DiscussionListScope,
   filter: DiscussionFilter,
 ): DiscussionList {
   const { cache, ready } = useWorkbenchData();

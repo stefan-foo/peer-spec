@@ -68,12 +68,15 @@ export function Composer({
   presentation,
   onPosted,
   focusRequest = 0,
+  placeholder,
 }: {
   draft: Draft;
   presentation: ComposerPresentation;
   onPosted?: (receipt: SubmitReceipt) => void;
   /** Increases to ask for the focus (a new composer takes it). */
   focusRequest?: number;
+  /** Replaces the mode's prompt in the empty input (Home: "Start a discussion…"). */
+  placeholder?: string;
 }) {
   const session = useComposerSession(draft);
   const snapshot = useComposerSnapshot(session);
@@ -270,7 +273,7 @@ export function Composer({
         disabled={!snapshot.loaded}
         readOnly={busy}
         label="Comment"
-        placeholder={placeholderFor(snapshot.mode, snapshot.state)}
+        placeholder={placeholder ?? placeholderFor(snapshot.mode, snapshot.state)}
         catalog={(operationId) => discoverSkills(operationId, draft.specification_id)}
         focusRequest={focusRequest + returnedFocus}
         onSend={send}

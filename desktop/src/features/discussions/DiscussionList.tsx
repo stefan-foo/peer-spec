@@ -6,28 +6,15 @@ import {
   InfoButton,
   InlineNotice,
   PopUpButton,
-  SegmentedControl,
   SelectableList,
   useMinuteClock,
 } from "../../components";
-import type { DiscussionFilter, DiscussionScope, DiscussionSummary, Draft } from "../../generated/bindings";
+import type { DiscussionFilter, DiscussionSummary, Draft } from "../../generated/bindings";
 import { useComposerSession, useComposerSnapshot } from "../composer/ComposerSessions";
-import { QueueBadge, useQueuePositions } from "../editing/QueueBadge";
+import { useQueuePositions } from "../editing/QueueBadge";
+import { PostedDiscussionRow } from "./DiscussionRow";
 import { useDiscussions } from "./DiscussionsContext";
-import {
-  type Attachment,
-  activityTime,
-  attachmentOf,
-  attentionBadge,
-  displayTitle,
-  emptyListText,
-  previewLine,
-  rowIcon,
-  rowSecondLine,
-  rowStatus,
-  scopes,
-  statusFilters,
-} from "./discussionModel";
+import { attachmentOf, emptyListText, rowIcon, statusFilters } from "./discussionModel";
 import { ResolveAllDialog } from "./ResolveAllDialog";
 import { useDiscussionList } from "./useDiscussionList";
 
@@ -44,36 +31,42 @@ const draftPreviewCharacters = 80;
 
 /**
  * The list half of the Discussions pane (`conversations-review.md` §2): New and Resolve all, the
- * Global and Inline scopes, the status filter, the rows and More discussions. The core orders,
- * filters and pages the rows; each row shows what it reports (unread, resolved, the newest
- * message, its time and what the discussion needs from the person) and, for an inline discussion,
- * where the core currently finds its passage. Every posted row has two lines, so rows keep one
- * height whether or not they carry a badge; relative times follow one shared minute clock. Unposted discussions (composers without a
- * message yet, including those saved before a restart) come first, as in the native list; they are
- * new and open, so they appear under All and Open only. New starts a specification-wide one.
+ * status filter, the rows and More discussions. One list holds the specification's global and
+ * inline discussions together (`discussions-direction.md` item 2): the core orders, filters and
+ * pages them across both scopes (`All`), and each row shows its kind as its icon and, for an
+ * inline discussion, the file and lines where the core finds its passage now. Selecting an inline
+ * discussion whose passage is located shows it there (the reader scrolls to the block and opens
+ * its card) instead of repeating the thread in the pane; one that cannot be located opens in the
+ * pane, where it can be reattached. Unposted discussions (composers without a message yet,
+ * including those saved before a restart) come first, as in the native list; they are new and
+ * open, so they appear under All and Open only. New starts a specification-wide one.
  */
 export function DiscussionList() {
   const discussions = useDiscussions();
-  const { specificationId, scope, filter, selectedId, selectedDraftId, anchors, drafts } = discussions;
-  const list = useDiscussionList(specificationId, scope, filter);
+  const { specificationId, filter, selectedId, selectedDraftId, anchors, drafts } = discussions;
+  const list = useDiscussionList(specificationId, "All", filter);
   const queuePositions = useQueuePositions(specificationId);
   const now = useMinuteClock();
   const [resolvingAll, setResolvingAll] = useState(false);
-
-  const attachmentOfRow = (summary: DiscussionSummary): Attachment | undefined => {
-    const anchor = anchors.anchors.get(summary.id);
-    return anchor === undefined ? undefined : attachmentOf(anchor);
-  };
 
   const showsDrafts = filter === "All" || filter === "Open";
   const entries: Entry[] = [
     ...(showsDrafts
       ? drafts.drafts
-          .filter((draft) => draft.conversation_id === null && draft.scope === scope)
+          .filter((draft) => draft.conversation_id === null)
           .map((draft): Entry => ({ kind: "draft", draft }))
       : []),
     ...list.items.map((summary): Entry => ({ kind: "posted", summary })),
   ];
+
+  const selectPosted = (id: string) => {
+    const summary = list.items.find((item) => item.id === id);
+    const anchor = anchors.anchors.get(id);
+    const located =
+      summary?.scope === "Inline" && anchor !== undefined && attachmentOf(anchor).kind === "attached";
+    if (located) discussions.selectAtPassage(id);
+    else discussions.select(id);
+  };
 
   return (
     <div className="discussion-list">
@@ -92,7 +85,7 @@ export function DiscussionList() {
           <Button
             size="small"
             disabled={specificationId === null}
-            title="Resolve all open discussions in this scope of the specification"
+            title="Resolve all open discussions of the specification, global and inline"
             onClick={() => {
               setResolvingAll(true);
             }}
@@ -101,13 +94,6 @@ export function DiscussionList() {
             Resolve all
           </Button>
         </div>
-        <SegmentedControl<DiscussionScope>
-          label="Scope"
-          size="small"
-          segments={scopes}
-          value={scope}
-          onChange={discussions.setScope}
-        />
         {/* The pop-up is named by its own label; the visible caption is not a second name. */}
         <div className="discussion-filter">
           <span aria-hidden="true">Show</span>
@@ -137,7 +123,7 @@ export function DiscussionList() {
           <InlineNotice title="Couldn’t load discussions">{list.failure}</InlineNotice>
         </div>
       )}
-      {anchors.failure !== null && scope === "Inline" && (
+      {anchors.failure !== null && (
         <div className="discussion-list-notice">
           <InlineNotice severity="warning" title="Some passages could not be located">
             {anchors.failure}
@@ -151,7 +137,7 @@ export function DiscussionList() {
         selectedId={selectedDraftId === null ? (selectedId ?? undefined) : `${draftPrefix}${selectedDraftId}`}
         onSelect={(id) => {
           if (id.startsWith(draftPrefix)) discussions.selectDraft(id.slice(draftPrefix.length));
-          else discussions.select(id);
+          else selectPosted(id);
         }}
         emptyContent={
           list.loading ? (
@@ -164,15 +150,13 @@ export function DiscussionList() {
               {emptyListText(filter)}
               {(filter === "All" || filter === "Open") && (
                 <span className="discussion-list-empty-actions">
-                  {scope === "Global" && (
-                    <Button
-                      size="small"
-                      disabled={specificationId === null}
-                      onClick={discussions.newDiscussion}
-                    >
-                      New discussion
-                    </Button>
-                  )}
+                  <Button
+                    size="small"
+                    disabled={specificationId === null}
+                    onClick={discussions.newDiscussion}
+                  >
+                    New discussion
+                  </Button>
                   <InfoButton
                     title="About inline discussions"
                     details="To discuss a passage, hover a paragraph in the document and choose +."
@@ -182,55 +166,18 @@ export function DiscussionList() {
             </span>
           )
         }
-        renderItem={(entry) => {
-          if (entry.kind === "draft") return <DraftRow draft={entry.draft} />;
-          const { summary } = entry;
-          const attachment = attachmentOfRow(summary);
-          const tone = summary.resolved
-            ? "resolved"
-            : attachment !== undefined && attachment.kind !== "attached"
-              ? "problem"
-              : "normal";
-          const queuePosition = queuePositions.get(summary.id);
-          const time = activityTime(summary.last_activity_at, now);
-          const badge = summary.attention === null ? null : attentionBadge(summary.attention);
-          return (
-            <div className="discussion-row">
-              <span className="discussion-row-icon" data-tone={tone}>
-                <Icon name={rowIcon(summary.scope, attachment)} size={14} />
-              </span>
-              <span className="discussion-row-text">
-                <span className="discussion-row-heading">
-                  <span className="discussion-row-title">{displayTitle(summary.title)}</span>
-                  {time !== null && (
-                    <span className="discussion-row-time" title={time.full}>
-                      <span aria-hidden="true">{time.text}</span>
-                      <span className="ps-visually-hidden">, last activity {time.full}</span>
-                    </span>
-                  )}
-                </span>
-                <span className="discussion-row-detail">
-                  <span className="discussion-row-status" aria-hidden="true">
-                    {rowSecondLine(summary, attachment)}
-                  </span>
-                  {/* Spoken in full: the visible line leaves Open, Unread and Attached to the icon and dot. */}
-                  <span className="ps-visually-hidden">
-                    , {rowStatus(summary, attachment)}, {previewLine(summary.preview) ?? "No messages"}
-                  </span>
-                  {badge !== null && (
-                    <span className="discussion-attention" data-tone={badge.tone} title={badge.description}>
-                      <Icon name={badge.icon} size={12} />
-                      <span aria-hidden="true">{badge.label}</span>
-                      <span className="ps-visually-hidden">, {badge.description}</span>
-                    </span>
-                  )}
-                </span>
-              </span>
-              {queuePosition !== undefined && <QueueBadge position={queuePosition} />}
-              {summary.is_unread && <span className="discussion-unread-dot" aria-hidden="true" />}
-            </div>
-          );
-        }}
+        renderItem={(entry) =>
+          entry.kind === "draft" ? (
+            <DraftRow draft={entry.draft} />
+          ) : (
+            <PostedDiscussionRow
+              summary={entry.summary}
+              anchor={anchors.anchors.get(entry.summary.id)}
+              queuePosition={queuePositions.get(entry.summary.id)}
+              now={now}
+            />
+          )
+        }
       />
       {list.hasMore && (
         <div className="discussion-list-footer">
@@ -242,7 +189,7 @@ export function DiscussionList() {
       {resolvingAll && specificationId !== null && (
         <ResolveAllDialog
           specificationId={specificationId}
-          scope={scope}
+          scope="All"
           onResolved={() => {
             setResolvingAll(false);
           }}

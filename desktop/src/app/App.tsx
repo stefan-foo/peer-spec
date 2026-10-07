@@ -7,6 +7,8 @@ import { ActivityPresenterProvider } from "../features/editing/ActivityPresenter
 import { ProjectSidebar, type SelectedEntry } from "../features/projects/ProjectSidebar";
 import { DiscussionsProvider, useDiscussions } from "../features/discussions/DiscussionsContext";
 import { DiscussionsPanel, discussionsPaneMinimum } from "../features/discussions/DiscussionsPanel";
+import { HomeProvider } from "../features/home/HomeState";
+import { HomeView } from "../features/home/HomeView";
 import { type CatalogSelection, activeSpecificationId } from "../features/projects/treeModel";
 import { ReaderControlsProvider, type ReaderDocument } from "../features/reader/ReaderControls";
 import { ReaderPlaceholder } from "../features/reader/ReaderPlaceholder";
@@ -67,20 +69,22 @@ export function App({ appearance }: { appearance: AppearanceModel }) {
     <WorkbenchDataProvider>
       <AppearanceSync appearance={appearance} />
       <DiscussionsProvider specificationId={discussionsSpecificationId} openDocument={openDocument}>
-        <ReaderControlsProvider document={readerDocument}>
-          <AgentNotificationsProvider>
-            <ActivityPresenterProvider>
-              <Workbench
-                appearance={appearance}
-                selection={selection}
-                onSelectionChange={setSelection}
-                onSelectedEntryChange={setSelectedEntry}
-                shownEntry={shownEntry}
-                onOpenDocument={openDocument}
-              />
-            </ActivityPresenterProvider>
-          </AgentNotificationsProvider>
-        </ReaderControlsProvider>
+        <HomeProvider viewedSpecificationId={discussionsSpecificationId}>
+          <ReaderControlsProvider document={readerDocument}>
+            <AgentNotificationsProvider>
+              <ActivityPresenterProvider>
+                <Workbench
+                  appearance={appearance}
+                  selection={selection}
+                  onSelectionChange={setSelection}
+                  onSelectedEntryChange={setSelectedEntry}
+                  shownEntry={shownEntry}
+                  onOpenDocument={openDocument}
+                />
+              </ActivityPresenterProvider>
+            </AgentNotificationsProvider>
+          </ReaderControlsProvider>
+        </HomeProvider>
       </DiscussionsProvider>
     </WorkbenchDataProvider>
   );
@@ -158,9 +162,17 @@ function Workbench({
       if (activeSpecificationId(selection) !== notification.specificationId) {
         onSelectionChange({ kind: "specification", id: notification.specificationId });
       }
-      openDiscussionIn(notification.specificationId, notification.conversationId, notification.scope);
+      openDiscussionIn(notification.specificationId, notification.conversationId);
     },
     [selection, onSelectionChange, openDiscussionIn],
+  );
+  // A discussion started on Home opens in its specification, in the Discussions pane.
+  const openStarted = useCallback(
+    (specificationId: string, conversationId: string) => {
+      onSelectionChange({ kind: "specification", id: specificationId });
+      openDiscussionIn(specificationId, conversationId);
+    },
+    [onSelectionChange, openDiscussionIn],
   );
 
   return (
@@ -211,7 +223,13 @@ function Workbench({
                   onSelect={onSelectionChange}
                   onOpenNotification={openNotification}
                 />
-                <ContentArea host={host} selected={shownEntry} onOpenDocument={onOpenDocument} />
+                <ContentArea
+                  host={host}
+                  selected={shownEntry}
+                  showsHome={selection === null}
+                  onOpenDocument={onOpenDocument}
+                  onStartedDiscussion={openStarted}
+                />
               </div>
             ),
           },
@@ -233,18 +251,23 @@ function Workbench({
 }
 
 /**
- * The content column under the toolbar: the reader, and the Discussions pane to its right while it
- * is shown. The pane stays mounted once opened, so its list, selection and transcript keep their
+ * The content column under the toolbar: the reader (Home while nothing is selected), and the
+ * Discussions pane to its right while it is shown. The pane stays mounted once opened, so its list, selection and transcript keep their
  * state; it is hidden, not unmounted, when closed.
  */
 function ContentArea({
   host,
   selected,
+  showsHome,
   onOpenDocument,
+  onStartedDiscussion,
 }: {
   host: HostState;
   selected: SelectedEntry | null;
+  /** Nothing is selected (not merely still loading), so Home takes the reader's place. */
+  showsHome: boolean;
   onOpenDocument: (specificationId: string, path: string) => void;
+  onStartedDiscussion: (specificationId: string, conversationId: string) => void;
 }) {
   const { panelOpen } = useDiscussions();
   return (
@@ -255,7 +278,12 @@ function ContentArea({
           id: "reader",
           label: "Reader",
           minSize: readerMinimum,
-          content: <ReaderPlaceholder host={host} selected={selected} onOpenDocument={onOpenDocument} />,
+          content:
+            host.kind === "ready" && showsHome ? (
+              <HomeView onStarted={onStartedDiscussion} />
+            ) : (
+              <ReaderPlaceholder host={host} selected={selected} onOpenDocument={onOpenDocument} />
+            ),
         },
         {
           id: "discussions",
