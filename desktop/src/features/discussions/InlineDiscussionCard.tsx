@@ -240,7 +240,7 @@ export function InlineDiscussionCard({
             inline={{
               onClose: close,
               onShowInPane: () => {
-                openDiscussion(subject.conversationId, "Inline");
+                openDiscussion(subject.conversationId);
               },
               tabs: tabStrip,
               onReady: reveal,

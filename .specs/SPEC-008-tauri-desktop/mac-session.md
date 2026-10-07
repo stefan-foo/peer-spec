@@ -255,3 +255,18 @@ Written on the Windows host; nothing here was built or run on macOS.
 
 **Check on the Mac**
 `./scripts/test-core.sh -p peer-spec-core follow_ups` and `./scripts/test-core.sh -p peer-spec-core storage`, then `build-app.sh` (the Swift `switch` over `ChangeKind`).
+
+## 18. 2026-10-08: One discussion list, line locations and Home (T3.1)
+
+Written on the Windows host; `cargo check -p peer-spec-ffi` passed (Windows target), nothing was built or run on macOS. The Swift app compiles unchanged: its FFI keeps `DiscussionScope`.
+
+**Core changes the Swift app inherits**
+- `Workbench::discussion_summaries` and `resolve_discussions` take `DiscussionListScope` (`Global`, `Inline`, `All`). The FFI maps its `DiscussionScope` to the matching single scope, so the native toggle behaves as before. `All` lists global and inline discussions in one order with the same filters and cursors, and resolves both scopes in one transaction.
+- `AnchorAttachment::lines()` returns `SourceLines { first, last }` (1-based, inclusive; a selection ending with its line break stays on its line). Not mapped to the FFI yet.
+
+**Follow-through to adopt (Swift)**
+- One list: add an `all` case to the FFI scope (or forward a `DiscussionListScope` record); drop the Global/Inline segmented control in `DiscussionNavigator`; show the kind as the row icon and, for an inline row, "file · Lines a–b" from a mapped `lines`; selecting a located inline discussion reveals it in the reader with its overlay instead of opening the thread; Resolve all with `all`.
+- Home: when no specification is selected, show a composer with a specification pop-up (default: the last viewed specification) that posts a new global discussion through the usual submission and opens it, and a New specification button for the existing sheet. The cross-specification "Needs attention" list waits for a core query (SPEC-014).
+
+**Check on the Mac**
+`./scripts/test-core.sh -p peer-spec-core conversations::summaries` and `./scripts/test-core.sh -p peer-spec-core --test conversations --test discussion_rules`, then `build-app.sh` (FFI regeneration) and `scripts/test-native-conversations.sh` once the list is adopted.

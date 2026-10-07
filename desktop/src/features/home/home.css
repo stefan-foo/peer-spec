@@ -1,0 +1,49 @@
+/*
+ * Home (discussions-direction.md item 1): one centered column, at most 640 wide, with the title,
+ * the specification chip, the composer and New specification. It sits where the reader is.
+ */
+.home {
+  justify-content: flex-start;
+  padding-top: 15vh;
+}
+
+.home-start {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  max-width: 640px;
+}
+
+.home-title {
+  margin: 0;
+  font-size: var(--font-size-title2);
+  font-weight: 600;
+}
+
+.home-chip {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.home-chip .ps-popup {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* The composer keeps its own field and controls; on Home it is a card, not a pane's footer. */
+.home .composer {
+  padding: var(--space-3);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-field);
+}
+
+.home-actions {
+  display: flex;
+  gap: var(--space-3);
+  justify-content: flex-end;
+}
