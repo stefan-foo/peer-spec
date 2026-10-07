@@ -113,9 +113,52 @@ pub(crate) fn create_file_with_backslash(_dir: &Path, _contents: &str) -> String
     unreachable!("a backslash cannot be part of a Windows file name")
 }
 
-/// These fixtures cannot create a file whose name is not Unicode on Windows; returns `false`.
-pub(crate) fn create_non_unicode_file(_dir: &Path, _contents: &str) -> bool {
-    false
+/// Creates a name containing an unpaired high surrogate. NTFS preserves these UTF-16 units;
+/// enumeration must pass them to the domain without lossy conversion.
+pub(crate) fn create_non_unicode_file(dir: &Path, contents: &str) -> bool {
+    use std::os::windows::ffi::OsStringExt;
+    let name = std::ffi::OsString::from_wide(&[
+        b'c' as u16,
+        b'a' as u16,
+        b'f' as u16,
+        0xD800,
+        b'.' as u16,
+        b'm' as u16,
+        b'd' as u16,
+    ]);
+    std::fs::write(dir.join(name), contents).expect("create an unpaired-surrogate name");
+    true
+}
+
+/// Enables NTFS's per-directory case-sensitive flag on an empty, owned test directory.
+pub(crate) fn make_case_sensitive(dir: &Path) -> std::io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_CASE_SENSITIVE_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES,
+        FileCaseSensitiveInfo, SetFileInformationByHandle,
+    };
+    use windows_sys::Win32::System::SystemServices::FILE_CS_FLAG_CASE_SENSITIVE_DIR;
+    let directory = std::fs::OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(dir)?;
+    let info = FILE_CASE_SENSITIVE_INFO {
+        Flags: FILE_CS_FLAG_CASE_SENSITIVE_DIR,
+    };
+    // SAFETY: the live handle has write-attributes access; `info` is exactly this class's data.
+    if unsafe {
+        SetFileInformationByHandle(
+            directory.as_raw_handle() as _,
+            FileCaseSensitiveInfo,
+            (&info as *const FILE_CASE_SENSITIVE_INFO).cast(),
+            std::mem::size_of_val(&info) as u32,
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Windows has no FIFO in the file namespace (named pipes live in their own namespace), so a file

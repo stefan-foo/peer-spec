@@ -15,6 +15,7 @@
 //!
 //! Layout. This file owns the neutral types and the re-exported function set; each OS directory
 //! is split by concern so every target follows the same shape:
+//! - `facts`: the OS metadata name catalog used by source and application-storage rules;
 //! - `unix/`: `fs` (descriptor-relative entries, directory streams, guarded opens, links,
 //!   durability), `access` (permission bits behind [`AccessMode`]), `metadata` (link count,
 //!   timestamps, file index), `paths` (canonical absolute paths), `process` (process groups behind
@@ -37,12 +38,14 @@
 //! Advisory leases use the standard library's `File::try_lock` and `File::try_lock_shared`
 //! (`flock` on Apple targets, `LockFileEx` on Windows), so no lock primitive lives here.
 
+mod facts;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
 mod windows;
+pub(crate) use facts::is_os_metadata;
 
 /// The current Unix target's OS-specific submodule, for calls the shared `unix` code delegates.
 #[cfg(target_os = "macos")]
@@ -55,6 +58,7 @@ pub(crate) use macos::{
     HELD_DIRECTORY_RENAME, NATIVE_TARGET_TRIPLE, SOURCE_REPLACEMENT, codex_fallback,
     codex_locations, codex_relocation, exchange, filesystem_kind, is_cloud_synced,
     is_sharing_violation, name_case, native_program_refusal, object_identity, rename_no_replace,
+    rename_replace,
 };
 #[cfg(unix)]
 pub(crate) use unix::{
@@ -75,8 +79,8 @@ pub(crate) use windows::{
     is_executable, is_sharing_violation, link_count, modified_time, name_case,
     native_program_refusal, object_identity, open_child, open_child_metadata, open_directory,
     open_directory_following, open_guarded, open_refusal, operating_system_release, path_stat,
-    read_directory, remove_child, rename_no_replace, reported_path, set_access_mode,
-    set_file_access_mode, set_modified_time, sync_directory, sync_directory_path,
+    read_directory, remove_child, rename_no_replace, rename_replace, reported_path,
+    set_access_mode, set_file_access_mode, set_modified_time, sync_directory, sync_directory_path,
     unblock_child_exit_signal, user_folders,
 };
 
@@ -192,7 +196,26 @@ pub(crate) enum OpenRefusal {
     NotFound,
     /// A directory was required but the entry is something else.
     NotADirectory,
+    /// Windows resolved a short (8.3) alias rather than the stored long name.
+    #[cfg_attr(
+        not(windows),
+        expect(dead_code, reason = "only Windows has short-name aliases")
+    )]
+    ShortNameAlias,
 }
+
+impl std::fmt::Display for OpenRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Link => "The entry is a refused link.",
+            Self::NotFound => "The entry does not exist.",
+            Self::NotADirectory => "The entry is not a directory.",
+            Self::ShortNameAlias => "The file name is a short-name (8.3) alias; use its long name.",
+        })
+    }
+}
+
+impl std::error::Error for OpenRefusal {}
 
 /// A primitive this operating system's module cannot provide yet. It travels inside an
 /// `std::io::Error` of kind `Unsupported`; [`unavailable_reason`] recovers it so the domain can

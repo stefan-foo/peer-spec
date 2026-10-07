@@ -209,17 +209,17 @@ impl DirectoryContents {
 }
 
 /// Entries that may exist before a baseline store is complete: the ownership records, a staged
-/// holder record, the database's own files and Finder metadata, which browsing the folder creates.
+/// holder record, the database's own files and OS metadata, which browsing the folder creates.
 fn is_creation_entry(name: &str) -> bool {
     matches!(
         name,
         data_directory::LOCK_FILE
             | data_directory::HOLDER_FILE
-            | ".DS_Store"
             | "workbench.sqlite-wal"
             | "workbench.sqlite-shm"
             | "workbench.sqlite-journal"
-    ) || (name.starts_with(".workbench.holder.") && name.ends_with(".tmp"))
+    ) || crate::platform::is_os_metadata(name)
+        || (name.starts_with(".workbench.holder.") && name.ends_with(".tmp"))
 }
 
 /// Creates every baseline table, trigger and index in one immediate transaction, then requires

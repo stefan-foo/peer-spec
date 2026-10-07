@@ -38,6 +38,16 @@ pub(crate) fn rename_no_replace(
     rename(from_parent, from, to_parent, to, libc::RENAME_EXCL)
 }
 
+/// Atomically replaces a core-owned file with its staged contents relative to held directories.
+pub(crate) fn rename_replace(
+    from_parent: &File,
+    from: &OsStr,
+    to_parent: &File,
+    to: &OsStr,
+) -> io::Result<()> {
+    rename(from_parent, from, to_parent, to, 0)
+}
+
 /// Atomically exchanges two existing entries (`RENAME_SWAP`): both names keep existing and each
 /// takes the other's file, including under an external race.
 pub(crate) fn exchange(

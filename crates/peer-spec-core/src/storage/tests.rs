@@ -133,6 +133,29 @@ fn older_unknown_and_newer_contents_are_classified_without_writes() {
 }
 
 #[test]
+fn os_metadata_keeps_a_data_directory_admissible_and_is_preserved() {
+    let scratch = Scratch::new("os-metadata");
+    for name in [".DS_Store", "Thumbs.db", "Desktop.INI"] {
+        std::fs::write(scratch.0.join(name), b"metadata").unwrap();
+    }
+    assert_eq!(inspect(&scratch.0).unwrap(), StoreGeneration::Empty);
+    // A real user file still refuses baseline creation, even beside recognized OS metadata.
+    std::fs::write(scratch.0.join("notes.txt"), b"user content").unwrap();
+    assert_eq!(inspect(&scratch.0).unwrap(), StoreGeneration::Unrelated);
+    std::fs::remove_file(scratch.0.join("notes.txt")).unwrap();
+    drop(scratch.open().unwrap());
+    assert_eq!(
+        inspect(&scratch.0).unwrap(),
+        StoreGeneration::Baseline {
+            layout_recorded: true
+        }
+    );
+    for name in [".DS_Store", "Thumbs.db", "Desktop.INI"] {
+        assert_eq!(std::fs::read(scratch.0.join(name)).unwrap(), b"metadata");
+    }
+}
+
+#[test]
 fn a_newer_object_layout_is_refused_unmodified() {
     let scratch = Scratch::new("layout-two");
     drop(scratch.open().unwrap());
