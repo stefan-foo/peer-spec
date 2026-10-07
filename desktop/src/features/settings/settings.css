@@ -1,6 +1,6 @@
 /*
  * Settings panel, after the native Settings window (desktop/design/swift-reference/app-shell.md
- * §7: left navigation 175 wide, content padding 24) and the design tokens. The panel is 720 x 560
+ * §7: left navigation 175 wide, content padding 24; 208 here so "Storage and diagnostics" fits one line) and the design tokens. The panel is 720 x 560
  * and never taller than the window minus 48 (the window minimum is 900 x 600, so it is 552 high there), so the page content
  * scrolls inside the panel and nothing clips.
  */
@@ -18,15 +18,18 @@
 }
 
 .settings-nav {
-  flex: 0 0 175px;
+  display: flex;
+  flex: 0 0 208px;
+  flex-direction: column;
   box-sizing: border-box;
-  padding: var(--space-4) 0;
-  overflow-y: auto;
   background: var(--color-sidebar);
   border-right: 1px solid var(--color-separator);
 }
 
+/* The list is the focus target, so it fills the navigation to its bottom edge. */
 .settings-nav .ps-list {
+  flex: 1 1 auto;
+  padding-block: var(--space-4);
   background: transparent;
 }
 
@@ -37,11 +40,15 @@
   font-size: var(--font-size-body);
 }
 
-/* Titles such as "Storage and diagnostics" wrap instead of truncating; the row grows. */
+/* One line; a title too long for a narrower navigation is cut with an ellipsis and has a tooltip. */
 .settings-nav-title {
   flex: 1 1 auto;
   min-width: 0;
-  overflow-wrap: anywhere;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .settings-content {
@@ -160,10 +167,33 @@
   user-select: text;
 }
 
+/* A path is one line: its start is shortened first and the last two segments stay (PathText). */
 .settings-path {
-  overflow-wrap: anywhere;
+  display: flex;
+  min-width: 0;
   font-family: var(--font-family-mono);
   font-size: var(--font-size-callout);
+  white-space: pre;
+  user-select: text;
+}
+
+.settings-path-head,
+.settings-path-tail {
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-path-head {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* The tail keeps its full text unless it alone is wider than the line. */
+.settings-path-tail {
+  flex: 0 0 auto;
+  max-width: 100%;
 }
 
 .settings-list {
@@ -343,8 +373,7 @@
 }
 
 .settings-export-result .settings-path {
-  min-width: 0;
-  user-select: text;
+  flex: 1 1 auto;
 }
 
 /* A live region that is empty adds no height: it takes back the gap above it. */
@@ -555,9 +584,10 @@
 }
 
 /*
- * The model and reasoning pop-ups of a model row; the model one gets the room. Both share the
- * control column with flex-basis 0 and shrink (min-width 0) up to their maximum width, so a narrow
- * window never pushes the pair over the info and status columns.
+ * The model and reasoning pop-ups of a model row; the model one gets the room. The model pop-up
+ * has flex-basis 0 and shrinks (min-width 0) up to its maximum width; the reasoning one keeps room
+ * for its value ("Medium", "Choose...") and gives up little of it, so a narrow window never
+ * pushes the pair over the info and status columns.
  */
 .agent-model-choice {
   display: flex;
@@ -565,19 +595,18 @@
   gap: var(--space-3);
   align-items: center;
   min-width: 0;
-  max-width: calc(170px + 80px + var(--space-3));
+  max-width: calc(152px + 96px + var(--space-3));
 }
 
 .agent-model-choice > .ps-popup:nth-last-child(2) {
   flex: 1 1 0;
   min-width: 0;
-  max-width: 170px;
+  max-width: 152px;
 }
 
 .agent-model-choice > .ps-popup:last-child {
-  flex: 1 1 0;
-  min-width: 0;
-  max-width: 80px;
+  flex: 0 1 96px;
+  min-width: 88px;
 }
 
 .agent-model-warning {
