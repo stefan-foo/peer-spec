@@ -66,8 +66,9 @@ pub(crate) fn options_at(
 ///
 /// Each specification is activated in its own immediate transaction (design §4.3): a queue whose
 /// specification lease is free and that holds unsettled jobs is paused with "Queue paused after
-/// restart", and a pending mode change settles when its work has. Nothing is dispatched or
-/// replayed. A failure for one specification rolls back only its activation and is returned as
+/// restart"; interrupted ordered jobs become RecoveryRequired. A pending mode change settles
+/// when its work has. Nothing is dispatched or replayed. A failure for one specification rolls
+/// back only its activation and is returned as
 /// (specification, diagnostic); the queue is then paused with that reason when possible. Only a
 /// failure to list the queues is an error.
 pub(crate) fn activate(store: &Store) -> Result<Vec<(String, String)>, WorkbenchError> {
@@ -114,6 +115,21 @@ fn activate_specification(store: &Store, id: &str) -> Result<(), WorkbenchError>
         )?;
         if unsettled {
             pause_queue(&tx, id, QueuePauseReason::Restart)?;
+        }
+        // Run recovery has already interrupted abandoned owners. Ordered queues are paused
+        // before any dispatcher can settle their jobs, so activation must expose their recovery
+        // state now rather than leave an apparently Running head until Resume (SCN-251).
+        let recovered = tx.execute(
+            "UPDATE editing_jobs SET state='RecoveryRequired',version=version+1
+             WHERE specification_id=?1 AND mode!='ParallelSessions'
+               AND state IN('Running','WaitingForReview','NeedsClarification')
+               AND EXISTS(SELECT 1 FROM agent_runs r
+                   WHERE r.id=COALESCE(editing_jobs.reconciliation_run_id,editing_jobs.id)
+                     AND json_extract(r.snapshot,'$.status')='Interrupted')",
+            [id],
+        )?;
+        if recovered != 0 {
+            bump_revision(&tx, id)?;
         }
     }
     settle_mode_transition(store, id)?;

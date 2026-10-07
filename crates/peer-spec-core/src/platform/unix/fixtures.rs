@@ -5,6 +5,20 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
+/// System temporary storage when the caller's configured temporary folder is in a Git root.
+pub(crate) fn system_temp_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from("/tmp")
+}
+
+/// Checks that an app-owned lease descriptor closes on exec.
+pub(crate) fn assert_not_inheritable(file: &std::fs::File) {
+    use std::os::fd::AsRawFd;
+    // SAFETY: `file` owns the live descriptor; F_GETFD only reads its descriptor flags.
+    let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFD) };
+    assert_ne!(flags, -1);
+    assert_ne!(flags & libc::FD_CLOEXEC, 0);
+}
+
 /// The access mode (`0o777` mask of the permission bits) of `path`, following links.
 pub(crate) fn access_mode(path: &Path) -> AccessMode {
     AccessMode(std::fs::metadata(path).unwrap().permissions().mode() & 0o777)

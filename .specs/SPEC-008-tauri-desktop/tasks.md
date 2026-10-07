@@ -510,6 +510,12 @@
 ### T1.15 Leases on Windows and Linux
 
 - [ ] Implemented
+- Status 2026-10-08 (Windows lease recovery and inheritance): added SCN-251 with a killed child holding real run/dispatcher leases and durable Applying capture. Fixed startup activation to mark interrupted ordered jobs RecoveryRequired under the specification lease; both restarts retain evidence, pause the queue and replay nothing. Added kernel non-inheritance, live-provider lease release, and shared/exclusive temporary-files tests. Validation 2026-10-08 (Windows 11, one combined focused run after the final edits, `CARGO_INCREMENTAL=0`, shared target; lib unit tests 243 passed, 0 failed, 12 ignored, integration binaries all filtered out): `scn_251_killed_applying_owner_releases_dispatcher_lease_without_replay`, `run_lease_handle_is_not_inheritable`, `a_provider_child_does_not_inherit_run_or_dispatcher_leases` and `temporary_files_leases_preserve_shared_and_exclusive_ownership` passed. Command, from a developer prompt in the worktree root after loading the reviewed SQLite env (AGENTS.md Windows core-tests row):
+  ```powershell
+  $env:CARGO_INCREMENTAL='0'; cargo test --locked -p peer-spec-core -- agent::scheduling agent::runtime_tests agent::ownership agent::providers::codex::transport::process agent::composer agent::skills agent::providers::codex::provider_cache agent::providers::codex::skill_steering repository:: watch:: storage_maintenance:: files::inventory_tests review::
+  ```
+  - Still open: Linux/macOS runtime validation and T1.29 lease-under-writer measurements; implementation/verification boxes are not newly checked. See [dated audit](evidence/windows-test-gaps-2026-10-08.md).
+
 - Status 2026-10-05 (merge `3d76e2c` of `9322288` and `1201baa`): the lock primitive is std `try_lock` (`LockFileEx` on Windows, `flock` on macOS) in place of `unix/lock.rs`. SCN-251 is not tested.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
@@ -524,12 +530,18 @@
 ### T1.16 File-event source
 
 - [x] Implemented
+- Status 2026-10-08 (returning watch roots): fixed the open root-reappearance gap below. A bounded one-second reconciliation re-resolves only configured roots, retries unavailable registrations and reports each registration outage once. Added a real watcher regression proving removal, re-registration and file-event delivery without a catalog publication; existing event tests observe completed watch registration instead of guessing startup readiness. Validation 2026-10-08 (Windows 11, one combined focused run after the final edits, `CARGO_INCREMENTAL=0`, shared target; lib unit tests 243 passed, 0 failed, 12 ignored, integration binaries all filtered out): `a_deleted_root_is_rearmed_without_a_catalog_publication` and the existing `watch::` event tests passed. Command, from a developer prompt in the worktree root after loading the reviewed SQLite env (AGENTS.md Windows core-tests row):
+  ```powershell
+  $env:CARGO_INCREMENTAL='0'; cargo test --locked -p peer-spec-core -- agent::scheduling agent::runtime_tests agent::ownership agent::providers::codex::transport::process agent::composer agent::skills agent::providers::codex::provider_cache agent::providers::codex::skill_steering repository:: watch:: storage_maintenance:: files::inventory_tests review::
+  ```
+  - Still open: Linux/macOS runtime and host/sidebar visual validation; no Verified box is checked.
+
 - Status 2026-10-05: implemented and tested on Windows.
   - `notify` 8.2.0 (pinned, recorded in `supply-chain/approvals.toml`; the cargo gate passes). `Workbench::start_file_events` starts one watcher (`watch/file_events.rs`) on `watch_roots()`, recursively. A follower thread re-resolves the roots after each catalog publication and on start. Events enter `note_file_events`' coalescing path. A lost-events error publishes a failed `file-watch:events` operation and notes every root. The source stops on `close` or drop. Opening starts no watcher.
   - Tests (`watch::tests`, real events and timer): a change under a root yields `DocumentChanged` after the debounce; a 100 ms writer is refreshed within the 2 s maximum wait.
   - Type-checked for `aarch64-apple-darwin`; platform-boundary check passes. Not run on Linux or macOS.
   - Host wiring 2026-10-05: `state.rs` calls `start_file_events` after every successful open and Start fresh; a watcher failure is reported on stderr and does not refuse the open. The host builds and runs on Windows; the sidebar update from a disk change was not confirmed on screen.
-  - **Open:** a root deleted without any catalog change is not re-watched until the next catalog publication.
+  - **Closed 2026-10-08:** a root deleted without any catalog change previously waited for the next catalog publication; bounded reconciliation now re-arms it (see dated status above).
   - **Review fixes 2026-10-05:** a watched root no longer stays watched forever. A create, remove or rename event on a root or an ancestor, or a watcher error naming it, marks it stale and wakes the follower (`ProjectWatchSet::watch_roots_changed`, renamed from `catalog_published`); at each resolution a stale root, or one that is no longer a directory, is unwatched and watched again while wanted. A recreated root is re-watched at once when an event reaches it through a watched ancestor, otherwise at the next catalog publication. Existing `watch::` tests pass on Windows; no new test (it would need real timing).
 - [ ] Verified on Windows
 - [ ] Verified on Linux
@@ -542,10 +554,16 @@
 ### T1.17 Provider and Git process ownership
 
 - [ ] Implemented
+- Status 2026-10-08 (Windows process ownership): added Git cancellation with a descendant holding both pipes, and bounded AgentRuntime drop with a worker ignoring cancellation while its provider ignores EOF. Windows cannot ignore TerminateJobObject; the harder simulated case is a worker stalled before teardown, which drop must detach within its ten-second bound. The test explicitly releases/reaps the worker afterward. Validation 2026-10-08 (Windows 11, one combined focused run after the final edits, `CARGO_INCREMENTAL=0`, shared target; lib unit tests 243 passed, 0 failed, 12 ignored, integration binaries all filtered out): `cancelling_git_terminates_the_whole_process_tree` and `runtime_drop_is_bounded_when_a_worker_ignores_cancellation` passed. Command, from a developer prompt in the worktree root after loading the reviewed SQLite env (AGENTS.md Windows core-tests row):
+  ```powershell
+  $env:CARGO_INCREMENTAL='0'; cargo test --locked -p peer-spec-core -- agent::scheduling agent::runtime_tests agent::ownership agent::providers::codex::transport::process agent::composer agent::skills agent::providers::codex::provider_cache agent::providers::codex::skill_steering repository:: watch:: storage_maintenance:: files::inventory_tests review::
+  ```
+  - Status correction: Unix `ProcessTree::request_exit` already sends SIGTERM and Git calls it. The provider EOF-to-kill teardown still omits that step. Provider SIGTERM/no-signal-after-reap and Linux pidfd/subreaper remain open; Linux/macOS runs are deferred.
+
 - Status 2026-10-05 (merge `3d76e2c` of `9322288` and `1201baa`): partial. A platform `ProcessTree` replaces the process-group functions. On Windows each child is created suspended, assigned to a kill-on-close Job object, then resumed. Git, schema generation and the provider transport spawn through it.
 - Status 2026-10-05 (bounded waits): stdin frames are written on a writer thread (`transport/process.rs`); a send waits at most 5 s, a run stop during the wait interrupts it, and after a failed or unfinished write every later send fails. Teardown closes stdin, waits 2 s, kills the tree, then waits at most 2 s for the child and the pipe threads; anything still running is detached, named on stderr and traced (`teardown_incomplete`). `AgentRuntime::drop` joins within 10 s and detaches the rest with a diagnostic; a detached worker keeps its own core reference, so the store and data-directory lock stay held until it exits.
   - Tests (pass on Windows): `a_descendant_holding_stdout_ends_with_the_tree_and_teardown_is_bounded` (SCN-169 through `fake-codex`) and `a_provider_that_never_reads_stdin_does_not_block_stop_or_teardown`. Type-checked for `aarch64-apple-darwin`; not run on Linux or macOS.
-  - **Open:** Unix teardown sends no SIGTERM step and kills the group even when `try_wait` already reaped the leader ("no signal after reap"); Linux pidfd and subreaper (DR-11); a Git cancellation test through the same API; no dedicated test of the bounded drop.
+  - **Open (corrected 2026-10-08):** provider teardown omits the Unix SIGTERM step; `ProcessTree::request_exit` implements it and Git uses it. Group killing after `try_wait` reaps the leader ("no signal after reap") and Linux pidfd/subreaper (DR-11) remain open. Windows Git cancellation and bounded-drop tests are covered by the dated status above.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS
@@ -560,13 +578,19 @@
 ### T1.18 Portable fake provider and portable tests
 
 - [ ] Implemented
+- Status 2026-10-08 (Windows fixture/skip audit): isolated non-Git fixtures outside enclosing repositories without changing intentional Git discovery. Removed all six scheduling and both repository fixture ignores. Fixed the exposed scheduling fixtures (typed model, actual live leases, exact queued authority versus refreshed execution context), replaced the composer shell fake, removed four obsolete profile gates, split portable symlink coverage from Unix executable-bit coverage, and added an NTFS invalid-Unicode fixture. Validation 2026-10-08 (Windows 11, one combined focused run after the final edits, `CARGO_INCREMENTAL=0`, shared target; lib unit tests 243 passed, 0 failed, 12 ignored, integration binaries all filtered out): the six formerly gated scheduling tests, both repository/context non-Git tests, the four former provider-profile gates, `symlinked_package_root_preserves_resources_and_digest` and `a_latin_1_name_is_skipped_with_a_warning_and_the_other_documents_read` passed. Command, from a developer prompt in the worktree root after loading the reviewed SQLite env (AGENTS.md Windows core-tests row):
+  ```powershell
+  $env:CARGO_INCREMENTAL='0'; cargo test --locked -p peer-spec-core -- agent::scheduling agent::runtime_tests agent::ownership agent::providers::codex::transport::process agent::composer agent::skills agent::providers::codex::provider_cache agent::providers::codex::skill_steering repository:: watch:: storage_maintenance:: files::inventory_tests review::
+  ```
+  - Still open: three legacy gates need policy/contract/lifecycle decisions (approved read roots, Windows absolute citations, post-reply suggestion presentation); inherently Unix tests and deliberate real-provider/native-seed opt-ins remain gated. Full-suite validation was explicitly excluded; Linux/macOS runs are deferred. The [dated audit](evidence/windows-test-gaps-2026-10-08.md) inventories every Windows skip and records shared-cache interference, including the rejected stale-binary run. No dependency/lockfile/schema/FFI change.
+
 - Status 2026-10-05 (merge `3d76e2c` of `9322288` and `1201baa`): partial. The core builds and its tests run on Windows; fixtures use `AccessMode`.
 - Status 2026-10-05 (fake provider): partial.
   - `tools/fake-codex/main.rs` is a scripted JSONL app-server built as the `fake-codex` binary target of `peer-spec-core`, so `cargo test -p peer-spec-core` builds it beside the test binaries. `test_support::fake_provider` installs a copy next to a JSON script: rules per method, templated responses and errors, delays, stalls, file barriers, schema generation, a descendant holding stdout, never reading stdin. A `--lib`-only run does not build it; run `cargo build -p peer-spec-core --bin fake-codex` first.
   - The provider shebang fakes (transport, stop, continuity, provider cache, refinement, session, session protocol, skill steering, skills) use it. `/bin/sleep` is `fake_provider::sleep_command`; `/usr/bin/git` and `/opt/homebrew/bin/python3` in the real-Codex tests resolve from `PATH`. The remaining `#!/bin/sh` files are never run as providers (Git filter scripts, executable-bit fixtures, the real-Codex wrapper).
   - `test_support::git::command` gives fixtures an isolated Git (empty `HOME`, `GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL`, ambient `GIT_*` removed). `test_support::absolute` turns POSIX-absolute fixtures into `C:\…` paths on Windows. The FIFO step uses a platform fixture and is skipped on Windows, which has no FIFO.
   - Windows results after merging `12b4c8c`: 502 unit tests pass, 0 fail, 34 ignored; 68 integration tests pass, 7 ignored. The boundary check counts 27 gates (53 before).
-  - **Open:** six scheduling tests are gated `fixture is inside a Git repo on Windows (T1.18)`. On this host the temp folder lies inside a Git repository (the user's home) and they fail; the cause was not isolated. Two repository tests are gated for the same host reason. Not run on Linux or macOS.
+  - **Closed 2026-10-08:** the six scheduling and two repository fixture gates described here are removed; the enclosing-home repository and stale fixture assumptions are diagnosed in the dated audit. Linux/macOS runs remain deferred.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
 - [ ] Verified on macOS

@@ -38,3 +38,19 @@ impl RunLease {
         }))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_lease_handle_is_not_inheritable() {
+        let root = std::env::temp_dir().join(format!("peer-lease-handle-{}", uuid::Uuid::new_v4()));
+        let lease = RunLease::acquire(&root, &uuid::Uuid::new_v4().to_string())
+            .unwrap()
+            .unwrap();
+        crate::platform::fixtures::assert_not_inheritable(&lease._file);
+        drop(lease);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

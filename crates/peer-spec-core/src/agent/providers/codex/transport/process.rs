@@ -390,6 +390,43 @@ mod tests {
         EXIT_GRACE + TEARDOWN_DEADLINE * 2 + Duration::from_secs(1)
     }
 
+    /// A live provider must not keep an app-owned run/dispatcher lease alive after its owner
+    /// closes it. Assert the child is running on both sides of the reacquisition.
+    #[test]
+    fn a_provider_child_does_not_inherit_run_or_dispatcher_leases() {
+        let folder = Folder::new();
+        let ready = folder.0.join("ready");
+        let run_id = uuid::Uuid::new_v4().to_string();
+        let specification_id = uuid::Uuid::new_v4().to_string();
+        let run = crate::agent::RunLease::acquire(&folder.0, &run_id)
+            .unwrap()
+            .unwrap();
+        let dispatcher = crate::agent::RunLease::acquire(&folder.0, &specification_id)
+            .unwrap()
+            .unwrap();
+        let mut process = folder.spawn(json!({"start": [{"touch": ready}, {"stall": true}]}));
+        assert!(wait_until(Duration::from_secs(5), || ready.exists()));
+        assert!(process.tree.child_mut().try_wait().unwrap().is_none());
+        for id in [&run_id, &specification_id] {
+            assert!(
+                crate::agent::RunLease::acquire(&folder.0, id)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        drop((run, dispatcher));
+        for id in [&run_id, &specification_id] {
+            assert!(
+                crate::agent::RunLease::acquire(&folder.0, id)
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        assert!(process.tree.child_mut().try_wait().unwrap().is_none());
+        process.terminate();
+        assert!(process.teardown_incomplete.is_empty());
+    }
+
     /// SCN-169: a descendant that inherited stdout keeps the pipe open after the provider exits.
     /// Teardown still ends the whole tree, joins the reader and finishes within its bound.
     #[test]
