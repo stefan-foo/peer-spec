@@ -725,8 +725,16 @@ fn watched_project(fixture: &Fixture, app: &Workbench) -> String {
     }])
     .unwrap();
     app.start_file_events().unwrap();
-    // The follower thread starts the platform watch asynchronously; there is no readiness signal.
-    std::thread::sleep(Duration::from_millis(700));
+    let root = PathBuf::from(fixture.path("project"));
+    assert!(
+        crate::test_support::wait_until(Duration::from_secs(5), || {
+            recover_lock(&app.core.watch().source)
+                .as_ref()
+                .unwrap()
+                .is_watched(&root)
+        }),
+        "the project watch was not registered"
+    );
     specification_id
 }
 
