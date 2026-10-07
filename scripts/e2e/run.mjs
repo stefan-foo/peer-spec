@@ -1,0 +1,76 @@
+// Runs end-to-end scenarios against the real debug app: node scripts/e2e/run.mjs [scenario...]
+// Without arguments every scenario in scenarios/ runs. Screenshots and the app log of each go to
+// .build/e2e/<scenario>/. Exits with 1 when any scenario fails.
+
+import { readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { REPOSITORY, launchApp } from "./app.mjs";
+import { knownConsoleError } from "./known-console-errors.mjs";
+
+const SCENARIO_DIRECTORY = join(REPOSITORY, "scripts", "e2e", "scenarios");
+const OUTPUT_DIRECTORY = join(REPOSITORY, ".build", "e2e");
+
+async function loadScenarios() {
+  const scenarios = new Map();
+  for (const file of readdirSync(SCENARIO_DIRECTORY).filter((name) => name.endsWith(".scenario.mjs")).sort()) {
+    const scenario = await import(pathToFileURL(join(SCENARIO_DIRECTORY, file)).href);
+    scenarios.set(scenario.name, scenario);
+  }
+  return scenarios;
+}
+
+/** Runs one scenario in its own app launch; returns the failure messages (empty when it passed). */
+async function runScenario(scenario) {
+  const output = join(OUTPUT_DIRECTORY, scenario.name);
+  rmSync(output, { recursive: true, force: true });
+  const failures = [];
+  let app = null;
+  try {
+    app = await launchApp(scenario.name, output);
+    await scenario.run(app);
+  } catch (error) {
+    failures.push(error.stack ?? String(error));
+  }
+  if (app !== null) {
+    const errors = app.window.consoleErrors;
+    for (const error of errors.filter((candidate) => knownConsoleError(candidate) !== undefined)) {
+      console.log(`    known console error (${knownConsoleError(error).reason}): ${error.slice(0, 160)}…`);
+    }
+    const unexpected = errors.filter((candidate) => knownConsoleError(candidate) === undefined);
+    if (unexpected.length > 0) failures.push(`Console errors:\n  ${unexpected.join("\n  ")}`);
+    try {
+      await app.quit();
+    } catch (error) {
+      failures.push(error.message);
+    }
+    // A failed run keeps its data directory and fixture project for inspection.
+    if (failures.length === 0) app.removeRunDirectory();
+    else failures.push(`Run directory kept: ${app.runDirectory}`);
+  }
+  return { output, failures };
+}
+
+const scenarios = await loadScenarios();
+const requested = process.argv.slice(2);
+const unknown = requested.filter((name) => !scenarios.has(name));
+if (unknown.length > 0) {
+  console.error(`Unknown scenario: ${unknown.join(", ")}. Known: ${[...scenarios.keys()].join(", ")}.`);
+  process.exit(2);
+}
+
+let failed = 0;
+for (const name of requested.length > 0 ? requested : scenarios.keys()) {
+  const scenario = scenarios.get(name);
+  console.log(`--> ${name}: ${scenario.description}`);
+  const { output, failures } = await runScenario(scenario);
+  if (failures.length === 0) {
+    console.log(`    passed; screenshots in ${output}`);
+  } else {
+    failed += 1;
+    console.log(`    FAILED (output in ${output})`);
+    for (const failure of failures) console.log(`    ${failure.replaceAll("\n", "\n    ")}`);
+  }
+}
+process.exit(failed === 0 ? 0 : 1);
