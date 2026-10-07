@@ -626,3 +626,29 @@
 .delete-discussion-dialog {
   --modal-width: 420px;
 }
+
+/* The thread column while the selected inline discussion is shown as its card at the passage. */
+.discussion-at-passage {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
+.discussion-at-passage-text {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-callout);
+}
+
+.discussion-at-passage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  justify-content: center;
+}

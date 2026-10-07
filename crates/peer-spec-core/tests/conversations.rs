@@ -88,7 +88,11 @@ fn bulk_resolution_preserves_scope_drafts_history_and_reopens_on_reply() {
         .map(resolution_target)
         .collect::<Vec<_>>();
     let resolved = app
-        .resolve_discussions(&fixture.specification_id, DiscussionScope::Global, &targets)
+        .resolve_discussions(
+            &fixture.specification_id,
+            DiscussionScope::Global.into(),
+            &targets,
+        )
         .unwrap();
     assert_eq!(resolved.len(), 2);
     for (before, after) in conversations.iter().zip(&resolved) {
@@ -117,9 +121,13 @@ fn bulk_resolution_preserves_scope_drafts_history_and_reopens_on_reply() {
     let app = fixture.app();
     assert!(app.read_conversation(&resolved[0].id).unwrap().resolved);
     assert!(
-        app.resolve_discussions(&fixture.specification_id, DiscussionScope::Global, &[])
-            .unwrap()
-            .is_empty()
+        app.resolve_discussions(
+            &fixture.specification_id,
+            DiscussionScope::Global.into(),
+            &[]
+        )
+        .unwrap()
+        .is_empty()
     );
     let reply = app.start_reply_draft(&resolved[0].id, &id()).unwrap();
     let saved = app
@@ -159,23 +167,35 @@ fn bulk_resolution_refuses_stale_membership_duplicates_deletion_and_rolls_back_s
     let mut stale = targets.clone();
     stale[1].message_version -= 1;
     assert!(
-        app.resolve_discussions(&fixture.specification_id, DiscussionScope::Global, &stale)
-            .is_err()
+        app.resolve_discussions(
+            &fixture.specification_id,
+            DiscussionScope::Global.into(),
+            &stale
+        )
+        .is_err()
     );
     stale = targets.clone();
     stale[1].resolution_version += 1;
     assert!(
-        app.resolve_discussions(&fixture.specification_id, DiscussionScope::Global, &stale)
-            .is_err()
-    );
-    assert!(
-        app.resolve_discussions(&fixture.specification_id, DiscussionScope::Inline, &targets)
-            .is_err()
+        app.resolve_discussions(
+            &fixture.specification_id,
+            DiscussionScope::Global.into(),
+            &stale
+        )
+        .is_err()
     );
     assert!(
         app.resolve_discussions(
             &fixture.specification_id,
-            DiscussionScope::Global,
+            DiscussionScope::Inline.into(),
+            &targets
+        )
+        .is_err()
+    );
+    assert!(
+        app.resolve_discussions(
+            &fixture.specification_id,
+            DiscussionScope::Global.into(),
             &[targets[0].clone(), targets[0].clone()]
         )
         .is_err()
@@ -185,14 +205,18 @@ fn bulk_resolution_refuses_stale_membership_duplicates_deletion_and_rolls_back_s
         .open_specification(other.root.join("spec").to_str().unwrap())
         .unwrap();
     assert!(
-        app.resolve_discussions(&other_spec.id, DiscussionScope::Global, &targets)
+        app.resolve_discussions(&other_spec.id, DiscussionScope::Global.into(), &targets)
             .is_err()
     );
     let database = fixture.database();
     database.execute_batch(&format!("CREATE TRIGGER refuse_resolution BEFORE INSERT ON resolution_events WHEN NEW.conversation_id='{}' BEGIN SELECT RAISE(ABORT,'fixture failure'); END;", conversations[1].id)).unwrap();
     assert!(
-        app.resolve_discussions(&fixture.specification_id, DiscussionScope::Global, &targets)
-            .is_err()
+        app.resolve_discussions(
+            &fixture.specification_id,
+            DiscussionScope::Global.into(),
+            &targets
+        )
+        .is_err()
     );
     for conversation in &conversations {
         assert_eq!(
@@ -216,8 +240,12 @@ fn bulk_resolution_refuses_stale_membership_duplicates_deletion_and_rolls_back_s
     app.delete_discussion(&conversations[1].id, &preview.revision_token)
         .unwrap();
     assert!(
-        app.resolve_discussions(&fixture.specification_id, DiscussionScope::Global, &targets)
-            .is_err()
+        app.resolve_discussions(
+            &fixture.specification_id,
+            DiscussionScope::Global.into(),
+            &targets
+        )
+        .is_err()
     );
     assert_eq!(
         app.read_conversation(&conversations[0].id).unwrap(),

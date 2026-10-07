@@ -52,6 +52,7 @@ import {
   type DocumentListing,
   type TreeNode,
   activeSpecificationId,
+  canAddSpecification,
   catalogTree,
 } from "./treeModel";
 import { useCatalog } from "./useCatalog";
@@ -459,7 +460,7 @@ export function ProjectSidebar({
    * selected specification), asking for its locations first when it has none, else the first project
    * that has locations. Unavailable while no project has locations.
    */
-  const canStartCreation = presentation?.projects.some((project) => project.roots.length > 0) === true;
+  const canStartCreation = canAddSpecification(presentation);
   const startCreation = useCallback(() => {
     const target = selectedProject ?? presentation?.projects.find((project) => project.roots.length > 0);
     if (!canStartCreation || target === undefined) {
