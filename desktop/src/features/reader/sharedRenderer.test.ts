@@ -29,6 +29,7 @@ type RendererWindow = Window & {
   peerSpecSetDiscussionMarkers: (markers: Record<string, number>, generation: string) => boolean;
   peerSpecSetFocusedDiscussion: (markerID: string | null) => boolean;
   peerSpecSetDiscussionCreationEnabled: (enabled: boolean, generation: string) => boolean;
+  peerSpecRefreshAppearance: () => void;
 };
 
 const rendererWindow = window as unknown as RendererWindow;
@@ -193,6 +194,34 @@ describe("Rendering a document again", () => {
     expect(stub.render).toHaveBeenCalledTimes(2);
     expect(ids).toHaveLength(2);
     expect(new Set(ids).size).toBe(2);
+  });
+});
+
+describe("Appearance changes", () => {
+  it("replaces themed SVGs for the host's explicit appearance while preserving diagram viewports", async () => {
+    const stub = mermaidStub();
+    document.documentElement.dataset["appearance"] = "light";
+    rendererWindow.peerSpecRefreshAppearance();
+    await renderWithMermaid(diagram("flowchart TD\nTheme-->Changes"), stub);
+    const container = documentRoot().querySelector(".mermaid-diagram");
+    const viewport = container?.querySelector(".diagram-viewport");
+    const svg = container?.querySelector("svg");
+    expect(container?.getAttribute("data-peer-spec-appearance")).toBe("light");
+    document.documentElement.dataset["appearance"] = "dark";
+    rendererWindow.peerSpecRefreshAppearance();
+    await vi.waitFor(() => {
+      expect(container?.getAttribute("data-peer-spec-appearance")).toBe("dark");
+    });
+    expect(stub.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ theme: "dark" }));
+    expect(container?.querySelector("svg")).not.toBe(svg);
+    expect(documentRoot().querySelector(".mermaid-diagram")).toBe(container);
+    expect(container?.querySelector(".diagram-viewport")).toBe(viewport);
+    document.documentElement.dataset["appearance"] = "light";
+    rendererWindow.peerSpecRefreshAppearance();
+    await vi.waitFor(() => {
+      expect(container?.getAttribute("data-peer-spec-appearance")).toBe("light");
+    });
+    expect(stub.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ theme: "base" }));
   });
 });
 
