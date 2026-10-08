@@ -7,16 +7,19 @@ Document reading, find, external opening and the inline-discussion rail.
 The Tauri reader refreshes saved documents on the core's change feed, retaining the reading
 position when the same document changes. Documents and the source files of shown inline
 discussions are watched independently in each window; navigation and closing release them.
-The title bar names the selected specification once, as a plain label, and shows its files as a
-**file strip** beside it. The strip lists the specification's documents in the order the core's
-inventory returns them; each Markdown file is a tab named by its file stem in sentence case without
-`.md` ("Requirements"), with its relative path as the tooltip, and the shown file is the selected
-tab. Markdown files in a subfolder are one menu tab named after the folder ("ADRs"), and files that
-are not Markdown are in a trailing **More** menu by file name. When the strip is too narrow, the
-last tabs move into More; a label is never cut. Left and Right arrow, Home and End move between
-tabs, Enter or Space opens one, and **Ctrl+Tab** and **Ctrl+Shift+Tab** (the Control key on macOS
-too; View menu, Next file and Previous file) move to the next and previous file. On Home, with no
-specification, the title bar has no document tools. The sidebar still lists the files too.
+The title bar names the selected specification once, as a plain label, and navigates its documents
+without assuming which files it has. Beside the title, tabs for the conventional `requirements.md`,
+`design.md` and `tasks.md` appear first, in that order, only for the ones the specification has;
+then one **Documents** pop-up lists every document the core's inventory returns: the top-level
+Markdown files (the conventional ones leading), each folder as a labelled section, and the files that
+are not Markdown under **Other files**, all by real file name, with the shown one checked. A shown
+file that has no quick tab is named on the pop-up (its relative path inside a folder), with the full
+path as the tooltip. With more than eight documents the menu has a filter field: type anywhere in
+the menu, Return chooses the first match. Specifications of other formats show only the pop-up. Left
+and Right arrow, Home and End move between tabs, Enter or Space opens one, and **Ctrl+Tab** and
+**Ctrl+Shift+Tab** (the Control key on macOS too; View menu, Next file and Previous file) move to the
+next and previous document in the pop-up's order. On Home, with no specification, the title bar has
+no document tools. The sidebar still lists the files too.
 
 The **View** button (`…`, shown with Read | Source while a document is open) holds **Zoom out**,
 **Zoom in**, **Actual size** (with the current value and the shortcuts; the menu stays open so a
@@ -38,7 +41,8 @@ src/app/appCommands.test.ts src/features/reader/DocumentReader.test.ts
 src/features/reader/useExternalOpening.test.ts src/features/reader/sharedRenderer.test.ts
 src/features/reader/tauriPresentation.test.ts src/features/reader/hostViewport.test.ts`. On screen
 (`node scripts/e2e/run.mjs toolbar home reader` after `pwsh scripts/run-desktop.ps1 -BuildOnly`):
-the title and the file strip at 1200 x 800 and maximized without an ellipsis, the open View menu,
+the title and the document tabs at 1200 x 800 and maximized without an ellipsis, the open document
+switcher with and without a filter, the open View menu,
 Home's bare title bar; then edit an open file externally, navigate away and back, close a detached
 inline discussion window, and switch appearance with a zoomed diagram.
 
