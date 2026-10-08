@@ -239,22 +239,24 @@ impl DirectoryListing {
         if case == NameCase::Insensitive {
             return;
         }
+        let keys: Vec<String> = self
+            .names
+            .iter()
+            .map(|name| crate::spec_path::folded_name(name))
+            .collect();
         let mut counts = HashMap::new();
-        for name in &self.names {
-            *counts
-                .entry(crate::spec_path::folded_name(name))
-                .or_insert(0usize) += 1;
+        for key in &keys {
+            *counts.entry(key.as_str()).or_insert(0usize) += 1;
         }
-        self.names.retain(|name| {
-            if counts[&crate::spec_path::folded_name(name)] > 1 {
-                self.warnings
-                    .push(EntryWarning::CaseCollision(name.clone()));
-                self.online_only.remove(name);
-                false
+        let names = std::mem::take(&mut self.names);
+        for (name, key) in names.into_iter().zip(&keys) {
+            if counts[key.as_str()] > 1 {
+                self.online_only.remove(&name);
+                self.warnings.push(EntryWarning::CaseCollision(name));
             } else {
-                true
+                self.names.push(name);
             }
-        });
+        }
     }
 }
 /// The unambiguous Unicode names of a directory; any skipped name is a typed error. Callers that

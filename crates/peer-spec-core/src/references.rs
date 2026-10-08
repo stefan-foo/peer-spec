@@ -199,14 +199,7 @@ impl Workbench {
                     files::TEXT_LIMIT,
                     cancellation,
                 )?;
-                let source = std::str::from_utf8(&bytes).map_err(|_| {
-                    WorkbenchError::InvalidEncoding("The document is not UTF-8 text.".into())
-                })?;
-                if source.contains('\0') {
-                    return Err(WorkbenchError::InvalidEncoding(
-                        "The document is binary content.".into(),
-                    ));
-                }
+                text_source(&bytes, "document")?;
             }
             Ok(ReferenceTarget::OpenInEditor {
                 path: path_string,
@@ -346,14 +339,7 @@ impl Workbench {
             files::TEXT_LIMIT,
             cancellation,
         )?;
-        let source = std::str::from_utf8(&bytes).map_err(|_| {
-            WorkbenchError::InvalidEncoding("The reference is not UTF-8 text.".into())
-        })?;
-        if source.contains('\0') {
-            return Err(WorkbenchError::InvalidEncoding(
-                "The reference is binary content.".into(),
-            ));
-        }
+        let source = text_source(&bytes, "reference")?;
         let (start, end) = line_range(source, line)?;
         context.verify()?;
         if let Some((spec, relative_path)) = spec {
@@ -377,6 +363,20 @@ impl Workbench {
             line,
         })
     }
+}
+
+/// Decodes verified bytes as UTF-8 text without NUL, the citation policy's text check. `subject`
+/// names the checked thing in the refusal ("document", "reference").
+fn text_source<'a>(bytes: &'a [u8], subject: &str) -> Result<&'a str, WorkbenchError> {
+    let source = std::str::from_utf8(bytes).map_err(|_| {
+        WorkbenchError::InvalidEncoding(format!("The {subject} is not UTF-8 text."))
+    })?;
+    if source.contains('\0') {
+        return Err(WorkbenchError::InvalidEncoding(format!(
+            "The {subject} is binary content."
+        )));
+    }
+    Ok(source)
 }
 
 fn normalize(path: &Path) -> Result<PathBuf, WorkbenchError> {

@@ -1,4 +1,5 @@
 import type { OpenDocument } from "../generated/bindings";
+import { entityKeys } from "./entityCache";
 
 /** One window's displayed documents. Writes are serialized and coalesced so a slow navigation
  * update cannot overwrite a newer one. Multiple controls can display the same file. */
@@ -40,7 +41,7 @@ export class OpenDocumentRegistrations {
       this.pending = false;
       const unique = new Map<string, OpenDocument>();
       for (const document of this.documents.values()) {
-        const key = JSON.stringify([document.specification_id, document.relative_path]);
+        const key = entityKeys.document(document.specification_id, document.relative_path);
         if (!unique.has(key)) unique.set(key, document);
       }
       try {

@@ -293,19 +293,23 @@ fn open_documents_are_bounded_and_unique() {
     };
     assert!(
         watch
-            .set_open_documents((0..OPEN_DOCUMENT_LIMIT).map(document).collect())
+            .set_open_documents_for_view("main", (0..OPEN_DOCUMENT_LIMIT).map(document).collect())
             .is_ok()
     );
     assert!(matches!(
-        watch.set_open_documents((0..=OPEN_DOCUMENT_LIMIT).map(document).collect()),
+        watch
+            .set_open_documents_for_view("main", (0..=OPEN_DOCUMENT_LIMIT).map(document).collect()),
         Err(WorkbenchError::Limit(_))
     ));
     assert!(matches!(
-        watch.set_open_documents(vec![document(1), document(1)]),
+        watch.set_open_documents_for_view("main", vec![document(1), document(1)]),
         Err(WorkbenchError::InvalidInput(_))
     ));
     // A refused list leaves the previous one in place.
-    assert_eq!(watch.lock().open_documents[""].len(), OPEN_DOCUMENT_LIMIT);
+    assert_eq!(
+        watch.lock().open_documents["main"].len(),
+        OPEN_DOCUMENT_LIMIT
+    );
 }
 
 #[test]
@@ -328,7 +332,8 @@ fn open_document_views_do_not_replace_each_other_and_release_on_close() {
     assert_eq!(watch.lock().open_documents["discussion"], vec![document]);
     assert!(!watch.lock().open_documents.contains_key("main"));
     assert!(matches!(
-        watch.set_open_documents(
+        watch.set_open_documents_for_view(
+            "main",
             (0..OPEN_DOCUMENT_LIMIT)
                 .map(|i| OpenDocument {
                     specification_id: "s".into(),
@@ -478,11 +483,14 @@ fn a_due_batch_refreshes_the_project_and_reports_changed_open_documents() {
     let displayed = app
         .document_revision(&specification_id, "README.md")
         .unwrap();
-    app.set_open_documents(vec![OpenDocument {
-        specification_id: specification_id.clone(),
-        relative_path: "README.md".into(),
-        revision: displayed.clone(),
-    }])
+    app.set_open_documents_for_view(
+        "main",
+        vec![OpenDocument {
+            specification_id: specification_id.clone(),
+            relative_path: "README.md".into(),
+            revision: displayed.clone(),
+        }],
+    )
     .unwrap();
     // Another window of the same file must not duplicate the notice or lose its registration.
     app.set_open_documents_for_view(
@@ -575,11 +583,14 @@ fn a_standalone_batch_refreshes_standalone_specifications_and_open_documents() {
     let app = fixture.app();
     let opened = app.open_specification(&fixture.path("solo/Spec")).unwrap();
     let displayed = app.document_revision(&opened.id, "README.md").unwrap();
-    app.set_open_documents(vec![OpenDocument {
-        specification_id: opened.id.clone(),
-        relative_path: "README.md".into(),
-        revision: displayed,
-    }])
+    app.set_open_documents_for_view(
+        "main",
+        vec![OpenDocument {
+            specification_id: opened.id.clone(),
+            relative_path: "README.md".into(),
+            revision: displayed,
+        }],
+    )
     .unwrap();
     let start = app.latest_change_sequence();
 
@@ -764,11 +775,14 @@ fn watched_project(fixture: &Fixture, app: &Workbench) -> String {
     let revision = app
         .document_revision(&specification_id, "README.md")
         .unwrap();
-    app.set_open_documents(vec![OpenDocument {
-        specification_id: specification_id.clone(),
-        relative_path: "README.md".into(),
-        revision,
-    }])
+    app.set_open_documents_for_view(
+        "main",
+        vec![OpenDocument {
+            specification_id: specification_id.clone(),
+            relative_path: "README.md".into(),
+            revision,
+        }],
+    )
     .unwrap();
     app.start_file_events().unwrap();
     let root = PathBuf::from(fixture.path("project"));

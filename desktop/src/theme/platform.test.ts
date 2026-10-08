@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 
-import { applyPlatform, detectPlatform, shortcutLabel } from "./platform";
+import { applyPlatform, detectPlatform, fileManagerLabel, shortcutLabel } from "./platform";
 
 describe("detectPlatform", () => {
   it("names the supported systems from a user agent", () => {
@@ -36,5 +36,13 @@ describe("shortcutLabel", () => {
   it("names the Enter key as each keyboard does", () => {
     expect(shortcutLabel({ key: "enter" }, "macos")).toBe("⌘Return");
     expect(shortcutLabel({ key: "enter" }, "windows")).toBe("Ctrl+Enter");
+  });
+});
+
+describe("fileManagerLabel", () => {
+  it("uses OS file manager names", () => {
+    expect(fileManagerLabel("windows")).toBe("Reveal in Explorer");
+    expect(fileManagerLabel("macos")).toBe("Reveal in Finder");
+    expect(fileManagerLabel("linux")).toBe("Reveal in file manager");
   });
 });

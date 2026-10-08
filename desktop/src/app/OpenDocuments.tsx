@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useContext, useEffect, useId, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useId, useMemo, useState } from "react";
 
 import { InlineNotice } from "../components";
 import type { OpenDocument } from "../generated/bindings";
@@ -23,7 +23,8 @@ export function OpenDocumentsProvider({ children }: { children: ReactNode }) {
       registrations.clear();
     };
   }, [registrations]);
-  return <Context.Provider value={{ registrations, failure }}>{children}</Context.Provider>;
+  const value = useMemo(() => ({ registrations, failure }), [registrations, failure]);
+  return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
 /** An actionable registration failure, shown with the window's other content notices. */

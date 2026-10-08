@@ -4,16 +4,7 @@ import { Button, Icon, IconButton, InlineNotice, MenuButton, ModalDialog } from 
 import type { SelectedEntry } from "../projects/ProjectSidebar";
 import { describeFailure } from "../../ipc/host";
 import { openDocumentExternally } from "../../ipc/references";
-import { currentPlatform, type Platform } from "../../theme/platform";
-
-/** The file manager's name follows the operating system, as the native app's Finder action does. */
-export function revealDocumentLabel(platform: Platform | undefined): string {
-  return platform === "macos"
-    ? "Reveal in Finder"
-    : platform === "windows"
-      ? "Reveal in Explorer"
-      : "Reveal in file manager";
-}
+import { currentPlatform, fileManagerLabel } from "../../theme/platform";
 
 /** Explicit external actions on the shown file. Only the core decides whether opening is allowed. */
 export function DocumentOpenButton({ selected }: { selected: SelectedEntry | null }) {
@@ -59,7 +50,7 @@ export function DocumentOpenButton({ selected }: { selected: SelectedEntry | nul
           onOpenChange={setMenuOpen}
           actions={[
             {
-              label: revealDocumentLabel(currentPlatform),
+              label: fileManagerLabel(currentPlatform),
               onSelect: () => {
                 void perform(true);
               },
