@@ -9,7 +9,7 @@
 //! ([`ProviderKind::compact_context`](super::ProviderKind::compact_context)).
 use crate::agent::{
     AgentAnswerDelivery, AgentModel, AgentQuestion, AgentQuestionOption, AgentQuestionRequest,
-    AgentRun, AgentRunStatus, ProviderKind, capture::Capture, output::CompletedOutput, persistence,
+    AgentRun, AgentRunStatus, ProviderKind, capture::Capture, output::FinalOutput, persistence,
     questions, runner::Command, runner::persist, stop::StopCheckpoint, unavailable,
 };
 use crate::{CoreState, WorkbenchError};
@@ -48,7 +48,7 @@ pub(in crate::agent) fn turn(
     capture: &Capture,
     stop: &StopCheckpoint,
     commands: &mpsc::Receiver<Command>,
-) -> Result<CompletedOutput, WorkbenchError> {
+) -> Result<FinalOutput, WorkbenchError> {
     stop.check()?;
     run.status = AgentRunStatus::Running;
     run.effective_model = Some(run.requested_model.clone());
@@ -59,14 +59,32 @@ pub(in crate::agent) fn turn(
     }
     let reply = ask(state, run, stop, commands)?;
     let manifest: Value = serde_json::from_str(&capture.manifest)?;
+    if capture.uses_creation()? {
+        std::fs::create_dir_all(capture.scratch.join("proposals"))?;
+        let source = "# Requirements\nExact staged bytes\r\n";
+        std::fs::write(capture.scratch.join("proposals/requirements.md"), source)?;
+        // JSON answers supply bounded failure cases in creation tests. The ordinary script
+        // returns one staged and two inline files, including a subfolder.
+        let creation = serde_json::from_str::<Value>(&reply).unwrap_or_else(|_| json!({
+            "rationale":"Create the reviewed specification", "predecessor_id":manifest["project"]["pending_creation"]["summary"]["proposal_id"],
+            "title":"Export specification", "root":manifest["project"]["roots"][0], "folder":"Exports",
+            "files":[{"relative_path":"requirements.md","staged_file":{"relative_path":"proposals/requirements.md","digest":crate::files::digest(source.as_bytes())}},
+                     {"relative_path":"design.md","source":"# Design\n"}, {"relative_path":"adrs/ADR-001.md","source":"# Decision\n"}]
+        }));
+        return FinalOutput::parse(
+            &json!({"answer": "Creation ready for review", "creation": creation}).to_string(),
+            true,
+        );
+    }
     let proposal = (manifest["action"]["intent"] == "RequestEdit").then(|| {
         let source = &manifest["sources"][0];
         json!({"rationale": "Proposed by the fake provider", "predecessor_id": null,
             "edits": [{"relative_path": source["relative_path"],
                 "expected_revision": source["digest"], "after_source": "Fake revision\n"}]})
     });
-    CompletedOutput::parse(
+    FinalOutput::parse(
         &json!({"answer": format!("Fake answer for {reply}"), "proposal": proposal}).to_string(),
+        false,
     )
 }
 

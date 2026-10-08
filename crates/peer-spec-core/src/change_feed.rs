@@ -77,6 +77,11 @@ pub struct ChangeNotice {
 #[cfg_attr(test, derive(serde::Deserialize))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ChangeKind {
+    /// Immutable creation evidence was published or its review decision changed.
+    CreationProposalChanged {
+        conversation_id: String,
+        proposal_id: String,
+    },
     /// The published catalog changed; `generation` is its publication generation.
     CatalogChanged { generation: u64 },
     /// The core changed or learned of a change to a document's saved bytes; `revision` is the

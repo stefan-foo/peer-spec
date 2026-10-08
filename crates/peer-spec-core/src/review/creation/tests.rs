@@ -1,0 +1,464 @@
+//! SPEC-014 creation publication through the neutral fake provider, with no canonical writes.
+use super::*;
+use crate::agent::{
+    AgentAnswer, AgentConfiguration, AgentRun, AgentRunStatus, ModelRef, ProviderKind,
+    SubmitAction, SubmitMode, SubmitRequest,
+};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+pub(crate) struct Fixture {
+    pub root: PathBuf,
+    pub app: Option<Workbench>,
+    pub project_id: String,
+}
+
+impl Fixture {
+    pub fn new() -> Self {
+        let root = crate::test_support::non_repository_temp_dir()
+            .join(format!("creation-proposals-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("project")).unwrap();
+        let app = Workbench::new(root.join("state").to_str().unwrap()).unwrap();
+        let project_id = app
+            .add_project(
+                root.join("project").to_str().unwrap(),
+                "Project",
+                crate::ProjectTrust::Trusted,
+            )
+            .unwrap()
+            .project_id;
+        app.configure_agent(AgentConfiguration {
+            executable_path: crate::test_support::absolute("/unused/fake"),
+            model: ModelRef {
+                provider: ProviderKind::Fake,
+                model_id: "fake-model".into(),
+            },
+            reasoning_effort: "standard".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        })
+        .unwrap();
+        Self {
+            root,
+            app: Some(app),
+            project_id,
+        }
+    }
+    pub fn app(&self) -> &Workbench {
+        self.app.as_ref().unwrap()
+    }
+    pub fn start(&self, conversation: Option<&str>, mode: SubmitMode) -> AgentRun {
+        let app = self.app();
+        let draft = match conversation {
+            Some(id) => app
+                .start_reply_draft(id, &uuid::Uuid::new_v4().to_string())
+                .unwrap(),
+            None => app
+                .start_chat_draft(
+                    &DiscussionOwner::project(&self.project_id),
+                    &uuid::Uuid::new_v4().to_string(),
+                )
+                .unwrap(),
+        };
+        let draft = app
+            .save_draft(
+                &draft.id,
+                draft.revision,
+                "",
+                "Please draft a specification",
+            )
+            .unwrap();
+        app.save_composer_preferences(
+            &draft.id,
+            crate::conversations::ComposerPreferences {
+                automatically_apply_edits: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let receipt = app
+            .submit_and_act(SubmitRequest {
+                draft_id: draft.id,
+                draft_revision: draft.revision,
+                submission_id: uuid::Uuid::new_v4().to_string(),
+                content_digest: "fixture-digest".into(),
+                mode,
+                target_run: None,
+                choice: None,
+                refinement_id: None,
+            })
+            .unwrap();
+        let id = match receipt.action {
+            SubmitAction::TurnStarted { run_id } => run_id,
+            other => panic!("{other:?}"),
+        };
+        self.await_run(&id, |r| r.status == AgentRunStatus::WaitingForAnswers)
+    }
+    pub fn await_run(&self, id: &str, predicate: impl Fn(&AgentRun) -> bool) -> AgentRun {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let run = self.app().agent_run(id).unwrap();
+            if predicate(&run) {
+                return run;
+            }
+            assert!(Instant::now() < deadline, "{run:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    pub fn finish(&self, run: &AgentRun, output: Option<Value>) -> AgentRun {
+        let app = self.app();
+        let request = run.question_request.as_ref().unwrap();
+        let draft = app
+            .read_agent_question_draft(&run.run_id, &request.request_id)
+            .unwrap();
+        let draft = app
+            .save_agent_question_draft(
+                &run.run_id,
+                &request.request_id,
+                draft.revision,
+                vec![AgentAnswer {
+                    question_id: "scope".into(),
+                    answers: vec![
+                        output
+                            .map(|v| v.to_string())
+                            .unwrap_or_else(|| "README".into()),
+                    ],
+                }],
+            )
+            .unwrap();
+        app.answer_agent_questions(&run.run_id, &request.request_id, draft.revision)
+            .unwrap();
+        self.await_run(&run.run_id, |r| !r.status.is_active())
+    }
+    pub fn propose(&self) -> CreationProposalDetail {
+        let run = self.start(None, SubmitMode::Agent);
+        let run = self.finish(&run, None);
+        assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+        let summary = self
+            .app()
+            .list_creation_proposals(&run.conversation_id)
+            .unwrap()
+            .pop()
+            .unwrap();
+        self.app()
+            .read_creation_proposal(&summary.proposal_id)
+            .unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        if let Some(app) = self.app.take() {
+            app.stop_all_agents().unwrap();
+            app.wait_for_agents_to_stop(Duration::from_secs(20))
+                .unwrap();
+            drop(app);
+        }
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn suggestion() -> Value {
+    json!({"rationale":"Draft the specification","predecessor_id":null,"title":"Export specification","root":"specs","folder":"Exports","files":[{"relative_path":"requirements.md","source":"# Requirements\n"}]})
+}
+
+#[test]
+fn three_files_are_verified_pending_and_never_automatic_with_review_attention() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
+        automatically_apply: true,
+    })
+    .unwrap();
+    let run = fixture.start(None, SubmitMode::Agent);
+    let run = fixture.finish(&run, None);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    let summary = app
+        .list_creation_proposals(&run.conversation_id)
+        .unwrap()
+        .pop()
+        .unwrap();
+    let detail = app.read_creation_proposal(&summary.proposal_id).unwrap();
+    assert_eq!(detail.status, CreationProposalStatus::Pending);
+    assert_eq!(detail.files.len(), 3);
+    assert!(
+        detail
+            .files
+            .iter()
+            .all(|f| files::digest(f.source.as_bytes()) == f.revision && f.html.is_some())
+    );
+    assert_eq!(
+        detail
+            .files
+            .iter()
+            .find(|f| f.relative_path == "requirements.md")
+            .unwrap()
+            .source,
+        "# Requirements\nExact staged bytes\r\n"
+    );
+    let capture: Value = serde_json::from_str(
+        &app.writer()
+            .unwrap()
+            .store
+            .connection
+            .query_row(
+                "SELECT manifest FROM agent_captures WHERE run_id=?1",
+                [&run.run_id],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(capture["automatically_apply_edits"], false);
+    assert!(!fixture.root.join("project/specs").exists());
+    assert_eq!(app.bell(50).unwrap().attention_count, 1);
+    assert_eq!(
+        app.list_agent_run_summaries(&run.conversation_id).unwrap()[0].creation_proposal_id,
+        Some(summary.proposal_id.clone())
+    );
+    app.reject_creation_proposal(&summary.proposal_id).unwrap();
+    assert_eq!(app.bell(50).unwrap().attention_count, 0);
+    assert_eq!(
+        app.read_creation_proposal(&summary.proposal_id)
+            .unwrap()
+            .status,
+        CreationProposalStatus::Rejected
+    );
+    assert!(app.reject_creation_proposal(&summary.proposal_id).is_err());
+    assert!(!fixture.root.join("project/specs").exists());
+}
+
+#[test]
+fn invalid_creation_checks_fail_the_run_without_partial_answer() {
+    let cases: Vec<(&str, Box<dyn Fn(&mut Value)>)> = vec![
+        (
+            "5 (path)",
+            Box::new(|v| v["files"][0]["relative_path"] = json!("../outside.md")),
+        ),
+        (
+            "5 (path)",
+            Box::new(|v| v["files"][0]["relative_path"] = json!("C:/outside.md")),
+        ),
+        (
+            "5 (duplicate)",
+            Box::new(|v| {
+                v["files"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"relative_path":"REQUIREMENTS.md","source":"# Duplicate"}))
+            }),
+        ),
+        (
+            "5 (file/folder clash)",
+            Box::new(|v| {
+                v["files"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"relative_path":"requirements.md/child.md","source":"# Clash"}))
+            }),
+        ),
+        (
+            "5 (kind)",
+            Box::new(|v| v["files"][0]["relative_path"] = json!("image.png")),
+        ),
+        (
+            "5 (text)",
+            Box::new(|v| v["files"][0]["source"] = json!("a\0b")),
+        ),
+        (
+            "5 (Markdown)",
+            Box::new(|v| v["files"][0]["relative_path"] = json!("config.json")),
+        ),
+        ("3 (root)", Box::new(|v| v["root"] = json!("other"))),
+        (
+            "4 (folder)",
+            Box::new(|v| v["folder"] = json!(".peer-spec-create-bad")),
+        ),
+        ("4 (folder)", Box::new(|v| v["folder"] = json!("CON"))),
+        (
+            "6 (staged file)",
+            Box::new(
+                |v| v["files"] = json!([{"relative_path":"requirements.md","staged_file":{"relative_path":"outside.md","digest":"wrong"}}]),
+            ),
+        ),
+        (
+            "6 (staged file)",
+            Box::new(
+                |v| v["files"] = json!([{"relative_path":"requirements.md","staged_file":{"relative_path":"proposals/requirements.md","digest":"wrong"}}]),
+            ),
+        ),
+        (
+            "2 (title)",
+            Box::new(|v| v["title"] = json!("invalid\ntitle")),
+        ),
+    ];
+    let fixture = Fixture::new();
+    for (check, change) in cases {
+        let run = fixture.start(None, SubmitMode::Agent);
+        let mut output = suggestion();
+        change(&mut output);
+        let ended = fixture.finish(&run, Some(output));
+        assert_eq!(ended.status, AgentRunStatus::Failed, "{check}: {ended:?}");
+        assert!(
+            ended.error.as_ref().unwrap().contains(check),
+            "{check}: {ended:?}"
+        );
+        assert_eq!(
+            fixture
+                .app()
+                .list_messages(&run.conversation_id, 0)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            fixture
+                .app()
+                .list_creation_proposals(&run.conversation_id)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    assert!(!fixture.root.join("project/specs").exists());
+}
+
+#[test]
+fn limits_and_existing_destination_refuse_publication() {
+    let fixture = Fixture::new();
+    let run = fixture.start(None, SubmitMode::Agent);
+    for (sources, check) in [
+        (
+            vec![("requirements.md".into(), "x".repeat(2 * 1024 * 1024 + 1))],
+            "file size",
+        ),
+        (
+            vec![
+                ("requirements.md".into(), "x".repeat(2 * 1024 * 1024)),
+                ("design.md".into(), "x".repeat(2 * 1024 * 1024)),
+                ("tasks.md".into(), "x".into()),
+            ],
+            "total size",
+        ),
+    ] {
+        let error = prepare_publication(
+            &fixture.app().core,
+            &run,
+            None,
+            "Rationale",
+            "Title",
+            "specs",
+            "Exports",
+            sources,
+        )
+        .err()
+        .unwrap();
+        assert!(
+            matches!(error,WorkbenchError::Limit(ref reason) if reason.contains(check)),
+            "{error}"
+        );
+    }
+    std::fs::create_dir_all(fixture.root.join("project/specs/Exports")).unwrap();
+    let ended = fixture.finish(&run, Some(suggestion()));
+    assert_eq!(ended.status, AgentRunStatus::Failed);
+    assert!(ended.error.unwrap().contains("specs/Exports"));
+    assert_eq!(
+        fixture
+            .app()
+            .list_messages(&run.conversation_id, 0)
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn revision_captures_predecessor_supersedes_atomically_and_rechecks_folder() {
+    let fixture = Fixture::new();
+    let first = fixture.propose();
+    let run = fixture.start(Some(&first.summary.conversation_id), SubmitMode::Agent);
+    let capture = fixture
+        .root
+        .join("state/agent-runs")
+        .join(&run.run_id)
+        .join("capture/creation");
+    for file in &first.files {
+        assert_eq!(
+            std::fs::read_to_string(capture.join(&file.relative_path)).unwrap(),
+            file.source
+        );
+    }
+    let ended = fixture.finish(&run, Some(suggestion()));
+    assert_eq!(ended.status, AgentRunStatus::Failed);
+    assert!(ended.error.unwrap().contains("7 (predecessor)"));
+    let run = fixture.start(Some(&first.summary.conversation_id), SubmitMode::Agent);
+    let ended = fixture.finish(&run, None);
+    assert_eq!(ended.status, AgentRunStatus::Completed, "{:?}", ended.error);
+    let history = fixture
+        .app()
+        .list_creation_proposals(&first.summary.conversation_id)
+        .unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].status, CreationProposalStatus::Superseded);
+    assert_eq!(
+        history[1].predecessor_id,
+        Some(history[0].proposal_id.clone())
+    );
+    std::fs::create_dir_all(
+        fixture
+            .root
+            .join("project")
+            .join(&history[1].root)
+            .join("Changed"),
+    )
+    .unwrap();
+    let error = fixture
+        .app()
+        .preview_creation_proposal(&history[1].proposal_id, Some("Changed".into()))
+        .unwrap_err();
+    assert!(
+        matches!(error,WorkbenchError::Conflict(ref reason) if reason.contains(&format!("{}/Changed",history[1].root)))
+    );
+    assert!(
+        fixture
+            .app()
+            .preview_creation_proposal(&history[1].proposal_id, Some("Fresh".into()))
+            .is_ok()
+    );
+    let state = fixture.app().writer().unwrap();
+    state.store.connection.execute("UPDATE creation_proposals SET evidence=json_set(evidence,'$.summary.title','tampered') WHERE id=?1",[&history[1].proposal_id]).unwrap();
+    assert!(matches!(
+        load(&state.store.connection, &history[1].proposal_id),
+        Err(WorkbenchError::RecoveryRequired(_))
+    ));
+}
+
+#[test]
+fn exact_creation_receipt_replay_reconciles_and_different_result_is_refused() {
+    let fixture = Fixture::new();
+    let run = fixture.start(None, SubmitMode::Agent);
+    let output = suggestion();
+    let ended = fixture.finish(&run, Some(output.clone()));
+    assert_eq!(ended.status, AgentRunStatus::Completed, "{:?}", ended.error);
+    let final_text = json!({"answer":"Creation ready for review","creation":output});
+    let parsed = crate::agent::output::FinalOutput::parse(&final_text.to_string(), true).unwrap();
+    parsed.commit(&fixture.app().core, &ended).unwrap();
+    let mut different = final_text;
+    different["answer"] = json!("Different");
+    assert!(matches!(
+        crate::agent::output::FinalOutput::parse(&different.to_string(), true)
+            .unwrap()
+            .commit(&fixture.app().core, &ended),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert_eq!(
+        fixture
+            .app()
+            .list_messages(&run.conversation_id, 0)
+            .unwrap()
+            .len(),
+        2
+    );
+}

@@ -31,7 +31,6 @@ use super::{
     scheduling::{Enqueued, QueuedRequest},
     steering::{self, PreparedSteering, SteeringAdmission},
 };
-use crate::conversations::DiscussionOwner;
 use crate::{Workbench, WorkbenchError, WriterSection, wire::required_option};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -221,16 +220,11 @@ impl Workbench {
             return Ok(receipt);
         }
         let _in_flight = self.agents.begin_submission(&request.submission_id);
-        // A project discussion's turns run from its repository root (SPEC-014 §4); its Agent
-        // mode creates specifications and is refused until creation proposals exist (T6),
-        // before anything is posted.
+        // Project turns run from the repository root; their admission selects creation authority.
         let owner = {
             let reads = self.core.reads()?;
             crate::conversations::required_draft(&reads, &request.draft_id)?.owner()?
         };
-        if matches!(owner, DiscussionOwner::Project { .. }) && request.mode == SubmitMode::Agent {
-            return Err(capture::project_agent_mode_unavailable());
-        }
         let mut needs_turn = match request.mode {
             SubmitMode::Post => false,
             SubmitMode::Ask | SubmitMode::Agent => true,

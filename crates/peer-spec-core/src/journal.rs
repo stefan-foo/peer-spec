@@ -51,6 +51,8 @@ pub(crate) enum StepKind {
     ParentCreated,
     StagingIntent,
     StagingCreated,
+    FolderIntent,
+    FolderCreated,
     StageIntent,
     Staged,
     SwapIntent,
@@ -69,12 +71,14 @@ pub(crate) enum StepKind {
 }
 
 impl StepKind {
-    const ALL: [Self; 20] = [
+    const ALL: [Self; 22] = [
         Self::Reserved,
         Self::ParentIntent,
         Self::ParentCreated,
         Self::StagingIntent,
         Self::StagingCreated,
+        Self::FolderIntent,
+        Self::FolderCreated,
         Self::StageIntent,
         Self::Staged,
         Self::SwapIntent,
@@ -99,6 +103,8 @@ impl StepKind {
             Self::ParentCreated => "ParentCreated",
             Self::StagingIntent => "StagingIntent",
             Self::StagingCreated => "StagingCreated",
+            Self::FolderIntent => "FolderIntent",
+            Self::FolderCreated => "FolderCreated",
             Self::StageIntent => "StageIntent",
             Self::Staged => "Staged",
             Self::SwapIntent => "SwapIntent",

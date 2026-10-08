@@ -77,9 +77,9 @@ pub(super) fn persist(state: &Arc<CoreState>, run: &AgentRun) -> Result<(), Work
 pub(super) fn finish(
     state: &Arc<CoreState>,
     run: &AgentRun,
-    output: &output::CompletedOutput,
+    output: &output::FinalOutput,
 ) -> Result<(), WorkbenchError> {
-    output::commit(state, run, output)
+    output.commit(state, run)
 }
 /// The provider turn of `run`, dispatched on its provider (D22). A requested compaction that the
 /// provider cannot perform blocks the turn before the provider starts (REQ-062.3).
@@ -90,7 +90,7 @@ fn turn(
     capture: &Capture,
     stop: &StopCheckpoint,
     commands: &mpsc::Receiver<Command>,
-) -> Result<output::CompletedOutput, WorkbenchError> {
+) -> Result<output::FinalOutput, WorkbenchError> {
     let provider = configuration.model.provider;
     if provider.compact_context() == Capability::Unavailable && capture.compact_requested()? {
         return Err(unavailable(&format!(
@@ -189,7 +189,7 @@ mod tests {
             json!({"answer":"Late synthetic answer", "proposal":null}),
         )
         .unwrap();
-        assert!(finish(&app.core, &run, &result).is_err());
+        assert!(finish(&app.core, &run, &output::FinalOutput::Edits(result)).is_err());
         assert_eq!(app.list_messages(&run.conversation_id, 0).unwrap().len(), 1);
         assert_eq!(
             database
