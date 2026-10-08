@@ -75,44 +75,8 @@
   border-radius: 7px;
 }
 
-.proposal-card-header {
-  display: flex;
-  gap: var(--space-2);
-  align-items: center;
-}
-
-.proposal-card-toggle {
-  display: flex;
-  flex: 1 1 auto;
-  gap: var(--space-3);
-  align-items: center;
-  min-width: 0;
-  padding: 0;
-  font: inherit;
-  font-size: var(--font-size-caption);
-  color: var(--color-text);
-  text-align: start;
-  cursor: default;
-  background: none;
-  border: none;
-}
-
-.proposal-card-toggle:focus-visible {
-  outline: var(--size-focus-ring) solid var(--color-focus-ring);
-  outline-offset: 2px;
-  border-radius: var(--radius-small);
-}
-
 .proposal-secondary {
   color: var(--color-text-secondary);
-}
-
-.proposal-rationale {
-  margin: 0;
-  font-size: var(--font-size-callout);
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  user-select: text;
 }
 
 .proposal-caption {
