@@ -279,6 +279,29 @@ Each blocker shows the core's diagnostic (which files were installed, moved asid
 
 Validate with `npm test` in `desktop/` (`recoveryModel.test.ts`) and `cargo test -p peer-spec-desktop` (the command list, capabilities and generated bindings); none of it has been checked on screen, and no interrupted operation has been resolved through the desktop app.
 
+## Creation proposals from project discussions (core and host)
+
+An Agent turn in a trusted, open project discussion can propose a new specification under a
+configured discovery root. The provider returns a single-line title, a new folder name and
+Markdown or supported configuration text files. Paths are relative to that folder; subfolders
+such as `adrs/` are allowed. Limits are 2 MiB per file, 4 MiB total and 2,000 files, with at least
+one Markdown file. Invalid output fails the run without publishing an answer or proposal.
+
+The core retains exact object bytes and digest-verified evidence. Review reads source and rendered
+Markdown, and previews the live destination with an optional folder override. Conflicts name the
+folder and keep the proposed source readable. A revision must name the Pending version captured
+by that turn; it supersedes that version atomically. Reject records a decision and keeps evidence.
+Pending creations appear in Ready for review and the durable bell. **Creation is always reviewed**,
+including when automatic edit approval is enabled: no project folder or file is written by a run.
+
+Core/host APIs: `list_creation_proposals`, `read_creation_proposal`,
+`preview_creation_proposal`, `reject_creation_proposal`. The creation review UI is a later increment.
+Schema 16 preserves schema 15 data in one transaction; older builds refuse the upgraded store.
+Focused Windows validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- review::creation
+agent::output agent::capture creation storage conversations::summaries change_feed wire`, and
+`pwsh scripts/test-core.ps1 -p peer-spec-core --test baseline_store --test agent_runs`.
+On macOS run `./scripts/test-core.sh -p peer-spec-core review::creation`; native adoption is pending.
+
 ## Durable agent status in the desktop app
 
 The popover reads `Workbench::bell` from the same durable state as the inbox. Attention is **NeedsInput + ReadyForReview**, also Home's count; unread human comments do not count as agent replies. Pending review and unread agent replies survive reopening the same data directory. Attention disappears when its cause is resolved; **Mark replies read** acknowledges the displayed versions atomically, so a newer reply remains unread. Resolved discussions never appear. Nothing is dismissed just by opening the status popover.

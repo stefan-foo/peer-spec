@@ -154,10 +154,12 @@ fn operation_active(connection: &Connection) -> Result<bool, WorkbenchError> {
 }
 
 /// Every text column that can name an object, as described on [`ObjectSweep`].
-const REFERENCE_QUERIES: [&str; 6] = [
+const REFERENCE_QUERIES: [&str; 8] = [
     "SELECT source_revision || ' ' || original_evidence FROM discussion_anchors",
     "SELECT source_revision || ' ' || evidence FROM discussion_reattachments",
     "SELECT evidence FROM proposals",
+    "SELECT evidence FROM creation_proposals",
+    "SELECT manifest FROM creation_operations",
     "SELECT inventory FROM proposal_conflicts",
     "SELECT journal FROM source_operations",
     "SELECT input FROM editing_jobs

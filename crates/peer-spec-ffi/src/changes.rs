@@ -16,6 +16,11 @@ pub struct ChangeNotice {
 /// least.
 #[derive(uniffi::Enum)]
 pub enum ChangeKind {
+    /// Creation review is desktop-only until native adoption; re-read a visible transcript.
+    CreationProposalChanged {
+        conversation_id: String,
+        proposal_id: String,
+    },
     CatalogChanged {
         generation: u64,
     },
@@ -196,6 +201,13 @@ impl From<core::ChangeKind> for ChangeKind {
             } => Self::DiscussionGroupChanged {
                 project_id,
                 specification_id,
+            },
+            core::ChangeKind::CreationProposalChanged {
+                conversation_id,
+                proposal_id,
+            } => Self::CreationProposalChanged {
+                conversation_id,
+                proposal_id,
             },
             core::ChangeKind::Resync => Self::Resync,
         }

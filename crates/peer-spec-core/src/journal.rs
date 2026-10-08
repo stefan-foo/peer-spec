@@ -43,7 +43,8 @@ BEGIN SELECT RAISE(ABORT,'Operation steps are append-only.'); END;";
 /// design §4.5), each file's swap pair is replaced by `OriginalMoveIntent`/`OriginalMoved` (the
 /// target moves to its original slot) and `InstallIntent`/`Installed` (the stage moves to the
 /// target); these four names are additive persisted values. Creation uses `Reserved`, `ParentIntent`/`ParentCreated`, the staging
-/// and stage pairs, `PublishIntent`/`Published` and `SettleIntent`/`Settled`.
+/// and stage pairs, `FolderIntent`/`FolderCreated` for manifest directories, `Verified`,
+/// `PublishIntent`/`Published` and `SettleIntent`/`Settled`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum StepKind {
     Reserved,
@@ -51,6 +52,8 @@ pub(crate) enum StepKind {
     ParentCreated,
     StagingIntent,
     StagingCreated,
+    FolderIntent,
+    FolderCreated,
     StageIntent,
     Staged,
     SwapIntent,
@@ -69,12 +72,14 @@ pub(crate) enum StepKind {
 }
 
 impl StepKind {
-    const ALL: [Self; 20] = [
+    const ALL: [Self; 22] = [
         Self::Reserved,
         Self::ParentIntent,
         Self::ParentCreated,
         Self::StagingIntent,
         Self::StagingCreated,
+        Self::FolderIntent,
+        Self::FolderCreated,
         Self::StageIntent,
         Self::Staged,
         Self::SwapIntent,
@@ -99,6 +104,8 @@ impl StepKind {
             Self::ParentCreated => "ParentCreated",
             Self::StagingIntent => "StagingIntent",
             Self::StagingCreated => "StagingCreated",
+            Self::FolderIntent => "FolderIntent",
+            Self::FolderCreated => "FolderCreated",
             Self::StageIntent => "StageIntent",
             Self::Staged => "Staged",
             Self::SwapIntent => "SwapIntent",

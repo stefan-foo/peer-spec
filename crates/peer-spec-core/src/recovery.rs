@@ -291,7 +291,7 @@ impl Workbench {
     }
 
     /// Discards a failed specification creation (REQ-049.3). Its private stage folder is removed
-    /// when it still holds only the creation's own README; any other file is kept as found. The
+    /// only for journal-owned manifest entries; any other file is kept as found. The
     /// creation then no longer appears as a blocker. Publishes `CatalogChanged`.
     ///
     /// Errors: `Conflict` when the creation is in progress or already settled.

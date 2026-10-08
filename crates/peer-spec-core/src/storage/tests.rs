@@ -595,7 +595,7 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        15
+        SCHEMA_VERSION
     );
     // Every row, ordinal, rowid and the discussion high-water mark (10) is kept.
     assert_eq!(owned_rows(db), rows_before);
@@ -639,6 +639,10 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "conversations_project",
             "drafts_project",
             "agent_reservations_project",
+            "creation_proposals_conversation",
+            "creation_proposals_one_pending",
+            "sqlite_autoindex_creation_proposals_1",
+            "sqlite_autoindex_creation_proposals_2",
         ]
         .map(str::to_owned),
     );
@@ -808,4 +812,70 @@ fn a_failed_owner_rebuild_leaves_the_schema_14_store_unmodified() {
         )
         .unwrap();
     assert!(!project_column, "the conversations rebuild rolled back");
+}
+
+#[test]
+fn schema_15_creation_operations_upgrade_to_manifests_preserving_all_states() {
+    let scratch = Scratch::new("creation-upgrade");
+    populated_schema_14(&scratch);
+    let db = database(&scratch.0);
+    db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+        .unwrap();
+    upgrade_to_15(&db).unwrap();
+    db.execute_batch("PRAGMA user_version=15; COMMIT; PRAGMA foreign_keys=ON;")
+        .unwrap();
+    let digest = files::digest(b"# Old README\n");
+    for (index, state) in ["preparing", "complete", "failed", "abandoned"]
+        .iter()
+        .enumerate()
+    {
+        db.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents,title,readme_digest) VALUES(?1,'p1',?2,?3,?4,'[]','Old',?5)", rusqlite::params![format!("old-{index}"),format!("specs/Old-{index}"),format!("specs/.peer-spec-create-old-{index}"),state,digest]).unwrap();
+    }
+    drop(db);
+    let store = scratch.open().unwrap();
+    let rows: Vec<(String, String)> = store
+        .connection
+        .prepare("SELECT state,manifest FROM creation_operations ORDER BY rowid")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(rows.len(), 4);
+    for (state, manifest) in rows {
+        assert!(["preparing", "complete", "failed", "abandoned"].contains(&state.as_str()));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&manifest).unwrap(),
+            serde_json::json!([{"relative_path":"README.md","digest":digest}])
+        );
+    }
+    assert_eq!(inspect_for(&scratch.0, 15).unwrap(), StoreGeneration::Newer);
+    assert!(
+        !store
+            .connection
+            .prepare("SELECT readme_digest FROM creation_operations")
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_failed_creation_upgrade_rolls_back_every_change() {
+    let scratch = Scratch::new("creation-rollback");
+    populated_schema_14(&scratch);
+    let db = database(&scratch.0);
+    db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+        .unwrap();
+    upgrade_to_15(&db).unwrap();
+    db.execute_batch("PRAGMA user_version=15; COMMIT; PRAGMA foreign_keys=ON;")
+        .unwrap();
+    db.execute_batch("CREATE TABLE creation_proposals(blocking INTEGER);")
+        .unwrap();
+    let schema_before = schema_entries(&db);
+    assert!(upgrade(&db).is_err());
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        15
+    );
+    assert_eq!(schema_entries(&db), schema_before);
 }

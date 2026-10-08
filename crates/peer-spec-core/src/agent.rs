@@ -11,7 +11,7 @@ mod composer;
 mod continuity;
 mod follow_ups;
 mod launch_discovery;
-mod output;
+pub(crate) mod output;
 mod ownership;
 mod persistence;
 mod policy;

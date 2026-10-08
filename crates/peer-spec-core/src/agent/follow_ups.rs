@@ -306,10 +306,6 @@ impl Workbench {
             ));
         }
         let draft = crate::conversations::required_draft(&transaction, &request.draft_id)?;
-        // Agent mode in a project discussion is refused when kept, not only when delivered.
-        if draft.project_id.is_some() && request.mode.intent() == AgentActionIntent::RequestEdit {
-            return Err(super::capture::project_agent_mode_unavailable());
-        }
         let Some(conversation_id) = draft.conversation_id else {
             // A first message has no discussion, so no turn to wait for.
             return Ok(None);

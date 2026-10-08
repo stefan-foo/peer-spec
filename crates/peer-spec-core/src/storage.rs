@@ -55,6 +55,10 @@ const UPGRADES: &[Upgrade] = &[
         apply: upgrade_to_15,
         rebuilds_tables: true,
     },
+    Upgrade {
+        apply: upgrade_to_16,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
@@ -381,6 +385,21 @@ fn upgrade_to_13(connection: &Connection) -> Result<(), WorkbenchError> {
 fn upgrade_to_15(connection: &Connection) -> Result<(), WorkbenchError> {
     crate::conversations::upgrade_to_15(connection)?;
     crate::agent::upgrade_to_15(connection)
+}
+
+/// Creation evidence and multi-file operation manifests. Runs in the upgrade transaction;
+/// old README operations retain their exact object digest and journal steps.
+fn upgrade_to_16(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(crate::review::creation::SCHEMA)?;
+    connection.execute_batch(
+        "ALTER TABLE agent_result_receipts ADD COLUMN creation_proposal_id TEXT REFERENCES creation_proposals(id);
+         ALTER TABLE creation_operations ADD COLUMN manifest TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(manifest));
+         ALTER TABLE creation_operations ADD COLUMN creation_proposal_id TEXT REFERENCES creation_proposals(id);
+         ALTER TABLE creation_operations ADD COLUMN specification_id TEXT REFERENCES specifications(id);
+         UPDATE creation_operations SET manifest=json_array(json_object('relative_path','README.md','digest',readme_digest));
+         ALTER TABLE creation_operations DROP COLUMN readme_digest;",
+    )?;
+    Ok(())
 }
 
 /// Replaces `table` with `replacement`, which the caller created and filled inside the open

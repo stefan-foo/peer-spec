@@ -17,6 +17,59 @@ use tauri::State;
 use super::{submit, workbench};
 use crate::state::LaunchedWorkbench;
 
+/// Retained creation versions for one discussion, including decided history.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_creation_proposals(
+    launched: State<'_, LaunchedWorkbench>,
+    conversation_id: String,
+) -> Result<Vec<peer_spec_core::review::CreationProposalSummary>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.list_creation_proposals(&conversation_id)
+    })
+    .await
+}
+
+/// Exact proposed source and current destination plan.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn read_creation_proposal(
+    launched: State<'_, LaunchedWorkbench>,
+    proposal_id: String,
+) -> Result<peer_spec_core::review::CreationProposalDetail, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.read_creation_proposal(&proposal_id)
+    })
+    .await
+}
+
+/// Rechecks the optional reviewed folder override and returns its core plan identity.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn preview_creation_proposal(
+    launched: State<'_, LaunchedWorkbench>,
+    proposal_id: String,
+    folder: Option<String>,
+) -> Result<peer_spec_core::CreationPlan, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.preview_creation_proposal(&proposal_id, folder)
+    })
+    .await
+}
+
+/// Records rejection while preserving immutable evidence.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn reject_creation_proposal(
+    launched: State<'_, LaunchedWorkbench>,
+    proposal_id: String,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.reject_creation_proposal(&proposal_id)
+    })
+    .await
+}
+
 /// All current outstanding versions and remaining affected files, as derived by the core.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn outstanding_proposals(

@@ -331,6 +331,7 @@ fn discussion_preview(
     id: &str,
 ) -> Result<DiscussionDeletionPreview, WorkbenchError> {
     let conversation = required_conversation(&store.connection, id)?;
+    crate::review::creation::require_no_preparing(&store.connection, id)?;
     let active: bool = store.connection.query_row("SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1) OR EXISTS(SELECT 1 FROM agent_runs WHERE conversation_id=?1 AND json_extract(snapshot,'$.status') IN ('Preparing','Running','WaitingForAnswers','Applying'))", [id], |r| r.get(0))?;
     if active {
         return Err(conflict(
@@ -351,6 +352,8 @@ fn discussion_preview(
         "SELECT json_array(id,snapshot) FROM agent_runs WHERE conversation_id=?1 ORDER BY ordinal",
         "SELECT json_array(a.run_id,a.digest) FROM agent_admissions a WHERE EXISTS (SELECT 1 FROM json_each(a.input, '$.review_comments.discussions') d WHERE json_extract(d.value, '$.conversation_id')=?1) ORDER BY a.run_id",
         "SELECT json_array(id,evidence,status) FROM proposals WHERE conversation_id=?1 ORDER BY ordinal",
+        "SELECT json_array(id,evidence,status,specification_id,decided_at) FROM creation_proposals WHERE conversation_id=?1 ORDER BY ordinal",
+        "SELECT json_array(o.id,o.state,o.manifest,o.specification_id) FROM creation_operations o JOIN creation_proposals p ON p.id=o.creation_proposal_id WHERE p.conversation_id=?1 ORDER BY o.id",
         "SELECT json_array(o.id,o.journal) FROM source_operations o JOIN proposals p ON p.id=o.proposal_id WHERE p.conversation_id=?1 ORDER BY o.id",
         "SELECT json_array(q.run_id,q.request_id,q.revision) FROM agent_question_drafts q JOIN agent_runs r ON r.id=q.run_id WHERE r.conversation_id=?1 ORDER BY q.run_id,q.request_id",
         "SELECT json_array(request_id,version) FROM discussion_reattachments WHERE conversation_id=?1 ORDER BY version",
@@ -368,9 +371,11 @@ fn discussion_preview(
         retained_run_count: count(
             "SELECT COUNT(*) FROM agent_runs r WHERE r.conversation_id=?1 OR EXISTS (SELECT 1 FROM agent_admissions a, json_each(a.input, '$.review_comments.discussions') d WHERE a.run_id=r.id AND json_extract(d.value, '$.conversation_id')=?1)",
         )?,
-        retained_proposal_count: count("SELECT COUNT(*) FROM proposals WHERE conversation_id=?1")?,
+        retained_proposal_count: count(
+            "SELECT (SELECT COUNT(*) FROM proposals WHERE conversation_id=?1)+(SELECT COUNT(*) FROM creation_proposals WHERE conversation_id=?1)",
+        )?,
         retained_source_operation_count: count(
-            "SELECT COUNT(*) FROM source_operations o JOIN proposals p ON p.id=o.proposal_id WHERE p.conversation_id=?1",
+            "SELECT (SELECT COUNT(*) FROM source_operations o JOIN proposals p ON p.id=o.proposal_id WHERE p.conversation_id=?1)+(SELECT COUNT(*) FROM creation_operations o JOIN creation_proposals p ON p.id=o.creation_proposal_id WHERE p.conversation_id=?1)",
         )?,
         revision_token: hash
             .finalize()
