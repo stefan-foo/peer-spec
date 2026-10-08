@@ -2,6 +2,7 @@ import type {
   Actor,
   DiscussionAnchor,
   DiscussionAttention,
+  DiscussionGroup,
   DiscussionPreview,
   DiscussionScope,
   DiscussionSummary,
@@ -173,6 +174,14 @@ export interface AttentionBadge {
   /** The tooltip and the spoken description. */
   description: string;
   tone: "accent" | "warning" | "error";
+}
+
+/**
+ * Whether the core's group of a discussion is one that waits for the person (the groups its
+ * Waiting for you count adds up): the agent asked a question or finished work to review.
+ */
+export function waitsForPerson(group: DiscussionGroup | null): boolean {
+  return group === "NeedsInput" || group === "ReadyForReview";
 }
 
 /** The badge of the core's attention state of a discussion. */
