@@ -1,0 +1,104 @@
+/*
+ * The file strip in the title bar (FileStrip.tsx): compact 22 px text tabs for the specification's
+ * files, the shown one raised on a quiet fill. It takes the room the toolbar leaves and measures
+ * itself against a hidden copy of the tabs, so no label is ever cut. Colors are the toolbar's, so
+ * light and dark follow the theme tokens.
+ */
+.file-strip {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.file-strip-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  align-items: center;
+}
+
+.file-strip-menu {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.file-strip-tab {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: var(--space-1);
+  align-items: center;
+  height: var(--size-control-height);
+  margin: 0;
+  padding: 0 var(--space-2-5);
+  font: inherit;
+  font-size: var(--font-size-callout);
+  line-height: var(--line-height-tight);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-small);
+  transition:
+    background-color var(--motion-duration-short) var(--motion-easing-standard),
+    color var(--motion-duration-short) var(--motion-easing-standard);
+}
+
+.file-strip-tab .ps-icon {
+  color: var(--color-text-tertiary);
+}
+
+.file-strip-tab:hover {
+  color: var(--color-text);
+  background: var(--color-borderless-hover);
+}
+
+.file-strip-tab[aria-selected="true"] {
+  color: var(--color-text);
+  background: var(--color-borderless-pressed);
+}
+
+.file-strip-tab[aria-expanded="true"] {
+  background: var(--color-borderless-pressed);
+}
+
+.file-strip-tab:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -1px;
+}
+
+.file-strip-label {
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+}
+
+/* Only measured: laid out like the tabs, never painted or reachable. */
+.file-strip-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  gap: 2px;
+  width: max-content;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+@media (forced-colors: active) {
+  .file-strip-tab[aria-selected="true"] {
+    color: HighlightText;
+    background: Highlight;
+  }
+
+  .file-strip-tab[aria-selected="true"] .ps-icon {
+    color: HighlightText;
+  }
+}
