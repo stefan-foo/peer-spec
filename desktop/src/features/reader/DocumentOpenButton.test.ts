@@ -17,6 +17,7 @@ const specification: SpecificationRow = {
   available: true,
   modified_at: null,
   last_activity_at: null,
+  cloud_synced: null,
 };
 
 describe("shown document external actions", () => {

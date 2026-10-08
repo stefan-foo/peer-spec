@@ -116,6 +116,8 @@ Unix keeps descriptor-relative `openat` with `O_NOFOLLOW`; Linux may use `openat
 | macOS | Process I/O policy `IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES` set to off | `SF_DATALESS` in `st_flags` | A dataless read fails instead of downloading and maps to `Unavailable(OnlineOnly)`. |
 | Linux | No placeholder system; FUSE-backed mounts are network filesystems | — | — |
 
+Amendment 2026-10-08 (T1.12): the Windows row's open is replaced. `FILE_OPEN_NO_RECALL` is rejected with "invalid parameter" together with the handle-relative options on NTFS here, so the entry is first opened for `FILE_READ_ATTRIBUTES` only with `FILE_OPEN_REPARSE_POINT` and refused as `Unavailable(OnlineOnly)` when its attributes carry `RECALL_ON_DATA_ACCESS`, `RECALL_ON_OPEN` or `OFFLINE`; only then is the same file object reopened for reading and the check repeated on that handle. There is no no-recall read failure: a dehydration between that check and the read downloads the file (the race D26 accepts; P6 measures the OneDrive case).
+
 Inventories classify entries from directory metadata without opening data. A placeholder entry is `Unavailable(OnlineOnly)` with guidance. A document that references it as an image renders an unavailable-image block with the same guidance (SCN-219, SCN-220). An entry that fails to open becomes a per-entry warning (R-03). On Linux a non-UTF-8 name is skipped with a warning. Membership checks for a single path walk only that path's components (P-02).
 
 ### 4.4 Durable writes

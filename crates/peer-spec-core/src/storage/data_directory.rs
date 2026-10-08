@@ -321,6 +321,54 @@ pub(crate) fn is_in_cloud_provider_root(path: &Path, home: &Path) -> bool {
         .any(|root| path.starts_with(home.join(root)))
 }
 
+/// The one rule for a cloud-synchronized location (design §4.6, DR-24): a home-relative provider
+/// root ([`is_in_cloud_provider_root`]) or whatever the platform recognizes from the nearest
+/// existing folder (`platform::is_cloud_synced`: OneDrive roots and cloud attributes on Windows).
+/// `canonical` is the canonical spelling of the location, `canonical_existing` its nearest
+/// existing ancestor (itself when it exists). Only attributes are read, so nothing downloads.
+fn is_cloud_location(
+    canonical: &Path,
+    canonical_existing: &Path,
+    home: Option<&Path>,
+) -> std::io::Result<bool> {
+    // Without a known home directory there is no known cloud root to compare against.
+    if let Some(home) = home {
+        // A home that does not exist cannot be canonicalized; its spelling is then the root.
+        let home = platform::canonicalize(home).unwrap_or_else(|_| home.to_owned());
+        if is_in_cloud_provider_root(canonical, &home) {
+            return Ok(true);
+        }
+    }
+    platform::is_cloud_synced(canonical_existing)
+}
+
+/// Whether the folder at the absolute `path` lies in a cloud-synchronized location, by the same
+/// rule that refuses such a data directory ([`is_cloud_location`]) and this process's home
+/// directory. A folder that no longer exists is judged by its nearest existing ancestor. Used for
+/// the project and specification warning (SPEC-008 D26): Peer Spec's own reads skip online-only
+/// files there, while Git and agents are not blocked.
+pub(crate) fn is_cloud_synced_folder(path: &Path) -> std::io::Result<bool> {
+    let mut existing = path;
+    while !existing.try_exists()? {
+        existing = existing.parent().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "The folder has no existing ancestor.",
+            )
+        })?;
+    }
+    let remainder = path
+        .strip_prefix(existing)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+    let canonical_existing = platform::canonicalize(existing)?;
+    let canonical = canonical_existing.join(remainder);
+    is_cloud_location(
+        &canonical,
+        &canonical_existing,
+        std::env::home_dir().as_deref(),
+    )
+}
+
 /// Formats seconds since the Unix epoch as UTC `(year, month, day, hour, minute, second)`.
 pub(crate) fn utc_fields(seconds: u64) -> (u64, u64, u64, u64, u64, u64) {
     let days = seconds / 86_400;
@@ -400,20 +448,14 @@ fn refuse_location(path: &Path, home: Option<&Path>) -> Result<(), WorkbenchErro
     let canonical_existing =
         platform::canonicalize(existing).map_err(|error| not_writable(path, &error))?;
     let canonical = canonical_existing.join(remainder);
-    let cloud_root = WorkbenchError::StoreRefused(StoreRefusal::CloudProviderRoot {
-        path: display(path),
-    });
-    // Without a known home directory there is no known cloud root to compare against.
-    if let Some(home) = home {
-        // A home that does not exist cannot be canonicalized; its spelling is then the root.
-        let home = platform::canonicalize(home).unwrap_or_else(|_| home.to_owned());
-        if is_in_cloud_provider_root(&canonical, &home) {
-            return Err(cloud_root);
-        }
-    }
-    // The OS's own signals: OneDrive roots and cloud-provider attributes on Windows.
-    if platform::is_cloud_synced(&canonical_existing).map_err(|error| not_writable(path, &error))? {
-        return Err(cloud_root);
+    if is_cloud_location(&canonical, &canonical_existing, home)
+        .map_err(|error| not_writable(path, &error))?
+    {
+        return Err(WorkbenchError::StoreRefused(
+            StoreRefusal::CloudProviderRoot {
+                path: display(path),
+            },
+        ));
     }
     if platform::filesystem_kind(existing).map_err(|error| not_writable(path, &error))?
         != FilesystemKind::Local
