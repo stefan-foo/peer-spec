@@ -167,7 +167,14 @@ pub(crate) fn runtime(data_directory: Option<&Path>) -> tauri_runtime_cef::Cef {
         .disable_features(DISABLED_BACKGROUND_FEATURES.iter().copied());
     #[cfg(debug_assertions)]
     let cef = match end_to_end_remote_debugging() {
-        Some(remote_debugging) => cef.remote_debugging(remote_debugging),
+        Some(remote_debugging) => cef
+            .remote_debugging(remote_debugging)
+            .command_line_args(
+                E2E_ALWAYS_VISIBLE_SWITCHES
+                    .iter()
+                    .map(|switch| (*switch, None::<&str>)),
+            )
+            .disable_features(E2E_ALWAYS_VISIBLE_FEATURES.iter().copied()),
         None => cef,
     };
     match data_directory {
@@ -212,6 +219,27 @@ fn end_to_end_remote_debugging() -> Option<tauri_runtime_cef::RemoteDebugging> {
     })
 }
 
+/// Chromium switches that keep a harness-driven window painting while Windows reports it hidden.
+/// With the display asleep, the session locked or the window covered, Chromium marks the page
+/// `hidden`: it stops animation frames, so `Page.captureScreenshot` and the input the harness
+/// dispatches wait for a frame that never comes. Applied only with [`E2E_CDP_PORT_VARIABLE`].
+///
+/// - `--disable-backgrounding-occluded-windows`: `content/public/common/content_switches.cc`, an
+///   occluded window is not backgrounded.
+/// - `--disable-renderer-backgrounding`: `content/public/common/content_switches.cc`, a hidden
+///   renderer keeps its priority and timers.
+#[cfg(all(debug_assertions, any(target_os = "windows", target_os = "linux")))]
+const E2E_ALWAYS_VISIBLE_SWITCHES: &[&str] = &[
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+];
+
+/// Chromium features switched off with [`E2E_ALWAYS_VISIBLE_SWITCHES`]: `CalculateNativeWinOcclusion`
+/// (`ui/aura/native_window_occlusion_tracker_win.cc`) marks every window occluded when the display
+/// turns off or the session locks, which is what hid the window during unattended runs.
+#[cfg(all(debug_assertions, any(target_os = "windows", target_os = "linux")))]
+const E2E_ALWAYS_VISIBLE_FEATURES: &[&str] = &["CalculateNativeWinOcclusion"];
+
 /// A port Chromium accepts for `--remote-debugging-port` (it ignores ports below 1024).
 #[cfg(all(debug_assertions, any(target_os = "windows", target_os = "linux")))]
 fn parse_end_to_end_port(value: &str) -> Result<u16, String> {
@@ -248,13 +276,19 @@ mod tests {
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     #[test]
     fn chromium_switches_are_spelled_as_switches_and_features_as_names() {
-        for switch in NO_BROWSER_EXTENSIONS.iter().chain(NO_BACKGROUND_NETWORKING) {
+        let switches = NO_BROWSER_EXTENSIONS.iter().chain(NO_BACKGROUND_NETWORKING);
+        #[cfg(debug_assertions)]
+        let switches = switches.chain(E2E_ALWAYS_VISIBLE_SWITCHES);
+        for switch in switches {
             assert!(
                 switch.starts_with("--") && !switch.contains('='),
                 "{switch}"
             );
         }
-        for feature in DISABLED_BACKGROUND_FEATURES {
+        let features = DISABLED_BACKGROUND_FEATURES.iter();
+        #[cfg(debug_assertions)]
+        let features = features.chain(E2E_ALWAYS_VISIBLE_FEATURES);
+        for feature in features {
             assert!(
                 !feature.is_empty() && !feature.contains([',', '-', '=', ' ']),
                 "{feature}"
