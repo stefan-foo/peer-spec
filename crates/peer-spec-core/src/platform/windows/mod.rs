@@ -7,8 +7,7 @@
 //! - `metadata`: link count, timestamps, file index and directory case sensitivity from handles;
 //! - `identity`: `windows-v1` identities and volume admission;
 //! - `paths`: canonical absolute paths without the verbatim prefix;
-//! - `placeholders`: cloud placeholders whose data is not on this device, from attributes only;
-//! - `volume`: network-drive and cloud-synchronized-folder detection;
+//! - `volume`: network-drive detection;
 //! - `process`: Job objects behind `ProcessTree`;
 //! - `programs`: Codex search locations and native-program checks;
 //! - `fixtures` (tests only).
@@ -19,7 +18,6 @@ mod metadata;
 mod names;
 mod nt;
 mod paths;
-mod placeholders;
 mod process;
 mod programs;
 mod volume;
@@ -52,4 +50,4 @@ pub(crate) use process::{
 pub(crate) use programs::{
     NATIVE_TARGET_TRIPLE, codex_fallback, codex_locations, codex_relocation, native_program_refusal,
 };
-pub(crate) use volume::{filesystem_kind, is_cloud_synced};
+pub(crate) use volume::filesystem_kind;

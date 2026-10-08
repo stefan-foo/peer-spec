@@ -18,7 +18,6 @@ const specification: SpecificationRow = {
   available: true,
   modified_at: null,
   last_activity_at: null,
-  cloud_synced: null,
 };
 
 /** Two buttons that run the hook's two actions. */

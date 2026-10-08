@@ -89,7 +89,6 @@ describe("the specification a window reopens on", () => {
     available,
     modified_at: null,
     last_activity_at: null,
-    cloud_synced: null,
   });
   const presentation: CatalogPresentation = {
     catalog_generation: 1,
@@ -103,7 +102,6 @@ describe("the specification a window reopens on", () => {
         warnings: [],
         catalog_generation: 1,
         trust: "Trusted",
-        cloud_synced: null,
       },
     ],
     standalone_specs: [{ ...specification("c"), project_id: null }],

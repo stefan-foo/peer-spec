@@ -23,7 +23,7 @@ The user approved this design together with the [design review](design-review.md
 | File events | Core-owned `notify` source on all three OSes. | D25, DR-16 |
 | UI state | Reading positions per session; WebView data and window state under the data directory; single instance keyed by data directory. | D25, DR-20, DR-22 |
 | Git | In-memory reservations plus startup lock detection; confirmation naming any non-neutralisable program before a network operation; progress through a new `ChangeKind` variant. | D26, DR-18 |
-| Cloud files | Own reads never open non-local data; race accepted; Git and agents documented with a project warning. | D26, DR-24 |
+| Cloud files | Own reads never open non-local data; race accepted; Git and agents documented with a project warning. *Superseded 2026-10-08 (D43): cloud files are ordinary files, see §4.3.* | D26, DR-24 |
 | Bindings | `specta` derives behind an optional core feature. tauri-specta has no Tauri 3 release, so `specta-typescript` generates the bindings and the call wrappers are hand-written (§2, T2.2 deviation). | D27, DR-34, D29 |
 | Other findings | DR-11–DR-15, DR-19, DR-21, DR-23, DR-25–DR-33, DR-35, DR-37, DR-38 as written in the review and traced in the tasks. | Review |
 
@@ -118,7 +118,9 @@ Unix keeps descriptor-relative `openat` with `O_NOFOLLOW`; Linux may use `openat
 
 Amendment 2026-10-08 (T1.12): the Windows row's open is replaced. `FILE_OPEN_NO_RECALL` is rejected with "invalid parameter" together with the handle-relative options on NTFS here, so the entry is first opened for `FILE_READ_ATTRIBUTES` only with `FILE_OPEN_REPARSE_POINT` and refused as `Unavailable(OnlineOnly)` when its attributes carry `RECALL_ON_DATA_ACCESS`, `RECALL_ON_OPEN` or `OFFLINE`; only then is the same file object reopened for reading and the check repeated on that handle. There is no no-recall read failure: a dehydration between that check and the read downloads the file (the race D26 accepts; P6 measures the OneDrive case).
 
-Inventories classify entries from directory metadata without opening data. A placeholder entry is `Unavailable(OnlineOnly)` with guidance. A document that references it as an image renders an unavailable-image block with the same guidance (SCN-219, SCN-220). An entry that fails to open becomes a per-entry warning (R-03). On Linux a non-UTF-8 name is skipped with a warning. Membership checks for a single path walk only that path's components (P-02).
+Amendment 2026-10-08 (D43, supersedes the cloud-placeholder table and the T1.12 amendment above): Peer Spec no longer classifies or refuses cloud placeholders. On Windows `open_child` is again one handle-relative `NtCreateFile` with `FILE_OPEN_REPARSE_POINT` and read access; the reparse-point policy (data tags such as cloud files accepted, name surrogates refused), the 8.3 short-name alias refusal and the identity checks around a read are unchanged. Directory enumeration returns names only. A read of an online-only file leaves fetching its data to the sync engine, as any application does; listing and watching never read file data, so data is fetched only for a document the user opens, an image a rendered document shows, or an agent capture. A fetch that fails is an ordinary read error for that entry. `OpenRefusal::OnlineOnly`, `platform::Residency`, `Inventory::online_only` and the Windows `placeholders` module are removed. On macOS the dataless I/O policy and the `SF_DATALESS` check are not built. Not verified: a read through a `FILE_OPEN_REPARSE_POINT` handle of a dehydrated OneDrive file was not observed on this host (OneDrive did not free the probe file's space); `FILE_ATTRIBUTE_OFFLINE` stands in for it in the regression test.
+
+Inventories classify entries from directory metadata without opening data. A placeholder entry is `Unavailable(OnlineOnly)` with guidance. A document that references it as an image renders an unavailable-image block with the same guidance (SCN-219, SCN-220). *Withdrawn 2026-10-08 (D43): placeholders are inventoried and read like other files.* An entry that fails to open becomes a per-entry warning (R-03). On Linux a non-UTF-8 name is skipped with a warning. Membership checks for a single path walk only that path's components (P-02).
 
 ### 4.4 Durable writes
 
@@ -155,6 +157,8 @@ Windows has no atomic exchange. The SPEC-007 journaled steps ([SPEC-007 design �
 | Watch events | Core-owned `notify` source feeding the core watch set, on every OS including macOS (D25) | Same |
 | Second launch | One instance per data directory: a second launch for the same directory focuses the existing window (SCN-238); a different directory starts normally (D25, DR-22) | Same |
 | Run and queue leases (REQ-073.6) | `RunLease` today uses `flock(LOCK_EX \| LOCK_NB)` on a file opened with `O_NOFOLLOW \| O_CLOEXEC`, mode `0600` (`agent/ownership.rs`). Windows: `LockFileEx(LOCKFILE_EXCLUSIVE_LOCK \| LOCKFILE_FAIL_IMMEDIATELY)` on a handle opened without following reparse points and not inherited by provider processes; the OS releases it when the process exits. | `flock` as on macOS, with `O_NOFOLLOW \| O_CLOEXEC` |
+
+Amendment 2026-10-08 (D43): the cloud-root refusal row is withdrawn on every OS, including the macOS home-relative roots `~/Library/CloudStorage` and `~/Library/Mobile Documents` and the project cloud-folder warning that reused the rule (DR-24); `StoreRefusal::CloudProviderRoot` is removed. Network refusal and the default directory are unchanged, and the default directory stays outside synced folders. Accepted risk: a data directory that the user places in a synced folder can see sync conflicts or conflicting copies of its SQLite database and lock files while Peer Spec holds it.
 
 Leases are used by run recovery, queue dispatch and activation, storage cleanup and source admission. The handle must never be inherited by a provider child, or a stopped app would leave a lease held by an orphan. SCN-251 covers a kill during `Applying` on each OS.
 
@@ -422,7 +426,7 @@ Tauri work (increments 2–4) can start on macOS and Linux before Windows file s
 | CEF rendering, CSP, IME or accessibility problems | P5; recorded and worked around within Tauri; no Electron fallback (D37) |
 | Windows application leaves a missing-target window | Journaled 4a/4b rows, POSIX renames, crash tests, explicit resolve actions |
 | Git neutralisation incomplete | P7 hostile fixture; explicit-refresh fallback (REQ-055.7) |
-| Cloud placeholder hydrates despite flags | P6; such files are refused before any data read |
+| Cloud placeholder hydrates despite flags | P6; such files are refused before any data read. *Withdrawn 2026-10-08 (D43): hydration on read is intended; P6 is removed.* |
 | Signing identities or legal review delayed | Unsigned internal builds clearly labeled; pilot gated on user-owned prerequisites |
 | Scope size | SPEC-007 split; increments with exit evidence; tracked findings stay out of scope |
 | Native parity target keeps moving (upstream feature work despite D3) | Baseline fixed at a named commit; later native features added as ledger rows (REQ-046.5); D3 returned to the user (Q4) |

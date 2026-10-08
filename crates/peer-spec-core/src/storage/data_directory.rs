@@ -20,8 +20,6 @@ const DEFAULT_DIRECTORY_NAME: &str = ".peerspec";
 pub(crate) const LOCK_FILE: &str = "workbench.lock";
 /// Informational holder record written after the lock is acquired.
 pub(crate) const HOLDER_FILE: &str = "workbench.holder";
-/// Known cloud-provider synchronization roots, relative to the home directory (design §2.1).
-const CLOUD_PROVIDER_ROOTS: [&str; 2] = ["Library/CloudStorage", "Library/Mobile Documents"];
 
 /// Suffix of the sibling lock `<dir>.start-fresh.lock` that guards a data directory whose own
 /// lock must be closed before it can be renamed ([`HeldDirectoryRename::AfterClosingHandles`],
@@ -63,16 +61,7 @@ impl DataDirectory {
     /// the holder. Nothing inside the directory is read or written before the lock is held, except
     /// the lock file itself and, when the lock is busy, the holder record.
     pub(crate) fn acquire(path: &Path, interface: &str) -> Result<Self, WorkbenchError> {
-        Self::acquire_with_home(path, interface, std::env::home_dir().as_deref())
-    }
-
-    /// [`Self::acquire`] with an explicit home directory for the cloud-root check.
-    pub(crate) fn acquire_with_home(
-        path: &Path,
-        interface: &str,
-        home: Option<&Path>,
-    ) -> Result<Self, WorkbenchError> {
-        Self::acquire_as(path, interface, home, Acquisition::Open)
+        Self::acquire_as(path, interface, Acquisition::Open)
     }
 
     /// [`Self::acquire`] for Start fresh: the directory can then be [archived](Self::archive).
@@ -80,22 +69,16 @@ impl DataDirectory {
         path: &Path,
         interface: &str,
     ) -> Result<Self, WorkbenchError> {
-        Self::acquire_as(
-            path,
-            interface,
-            std::env::home_dir().as_deref(),
-            Acquisition::StartFresh,
-        )
+        Self::acquire_as(path, interface, Acquisition::StartFresh)
     }
 
     fn acquire_as(
         path: &Path,
         interface: &str,
-        home: Option<&Path>,
         acquisition: Acquisition,
     ) -> Result<Self, WorkbenchError> {
         require_absolute(path)?;
-        refuse_location(path, home)?;
+        refuse_location(path)?;
         let sibling = match (platform::HELD_DIRECTORY_RENAME, acquisition) {
             (HeldDirectoryRename::WhileOpen, _) | (_, Acquisition::Replacement) => None,
             (HeldDirectoryRename::AfterClosingHandles, _) => Some(acquire_start_fresh_lock(path)?),
@@ -196,12 +179,7 @@ impl ArchivedDataDirectory {
         &self,
         interface: &str,
     ) -> Result<DataDirectory, WorkbenchError> {
-        DataDirectory::acquire_as(
-            &self.original,
-            interface,
-            std::env::home_dir().as_deref(),
-            Acquisition::Replacement,
-        )
+        DataDirectory::acquire_as(&self.original, interface, Acquisition::Replacement)
     }
 }
 
@@ -314,83 +292,6 @@ pub(crate) fn resolve_for_process(explicit: Option<&str>) -> Result<PathBuf, Wor
     )
 }
 
-/// Whether `path` is inside a known cloud-provider root of `home`. Both must already be canonical.
-pub(crate) fn is_in_cloud_provider_root(path: &Path, home: &Path) -> bool {
-    CLOUD_PROVIDER_ROOTS
-        .iter()
-        .any(|root| path.starts_with(home.join(root)))
-}
-
-/// The one rule for a cloud-synchronized location (design §4.6, DR-24): a home-relative provider
-/// root ([`is_in_cloud_provider_root`]) or whatever the platform recognizes from the nearest
-/// existing folder (`platform::is_cloud_synced`: OneDrive roots and cloud attributes on Windows).
-/// `canonical` is the canonical spelling of the location, `canonical_existing` its nearest
-/// existing ancestor (itself when it exists). Only attributes are read, so nothing downloads.
-fn is_cloud_location(
-    canonical: &Path,
-    canonical_existing: &Path,
-    home: Option<&Path>,
-) -> std::io::Result<bool> {
-    // Without a known home directory there is no known cloud root to compare against.
-    if let Some(home) = home {
-        // A home that does not exist cannot be canonicalized; its spelling is then the root.
-        let home = platform::canonicalize(home).unwrap_or_else(|_| home.to_owned());
-        if is_in_cloud_provider_root(canonical, &home) {
-            return Ok(true);
-        }
-    }
-    platform::is_cloud_synced(canonical_existing)
-}
-
-/// Whether the folder at the absolute `path` lies in a cloud-synchronized location, by the same
-/// rule that refuses such a data directory ([`is_cloud_location`]) and this process's home
-/// directory. A folder that no longer exists is judged by its nearest existing ancestor. Used for
-/// the project and specification warning (SPEC-008 D26): Peer Spec's own reads skip online-only
-/// files there, while Git and agents are not blocked.
-pub(crate) fn is_cloud_synced_folder(path: &Path) -> std::io::Result<bool> {
-    let location = ResolvedLocation::of(path)?;
-    is_cloud_location(
-        &location.canonical,
-        &location.canonical_existing,
-        std::env::home_dir().as_deref(),
-    )
-}
-
-/// An absolute location judged through its nearest existing ancestor, which a missing location
-/// needs for every platform query.
-struct ResolvedLocation<'a> {
-    /// The nearest existing ancestor as given (the location itself when it exists).
-    existing: &'a Path,
-    /// The canonical spelling of the location: the canonical ancestor plus the missing remainder.
-    canonical: PathBuf,
-    /// The canonical spelling of the nearest existing ancestor.
-    canonical_existing: PathBuf,
-}
-
-impl<'a> ResolvedLocation<'a> {
-    fn of(path: &'a Path) -> std::io::Result<Self> {
-        let mut existing = path;
-        while !existing.try_exists()? {
-            existing = existing.parent().ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "The folder has no existing ancestor.",
-                )
-            })?;
-        }
-        let remainder = path
-            .strip_prefix(existing)
-            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
-        let canonical_existing = platform::canonicalize(existing)?;
-        let canonical = canonical_existing.join(remainder);
-        Ok(Self {
-            existing,
-            canonical,
-            canonical_existing,
-        })
-    }
-}
-
 /// Formats seconds since the Unix epoch as UTC `(year, month, day, hour, minute, second)`.
 pub(crate) fn utc_fields(seconds: u64) -> (u64, u64, u64, u64, u64, u64) {
     let days = seconds / 86_400;
@@ -446,21 +347,12 @@ fn require_absolute(path: &Path) -> Result<(), WorkbenchError> {
     Ok(())
 }
 
-/// Refuses cloud roots and network filesystems before anything is created, judging a missing
-/// directory by its nearest existing ancestor. Cloud roots are the home-relative provider folders
-/// and whatever the platform recognizes as cloud-synchronized (`platform::is_cloud_synced`).
-fn refuse_location(path: &Path, home: Option<&Path>) -> Result<(), WorkbenchError> {
-    let location = ResolvedLocation::of(path).map_err(|error| not_writable(path, &error))?;
-    if is_cloud_location(&location.canonical, &location.canonical_existing, home)
-        .map_err(|error| not_writable(path, &error))?
-    {
-        return Err(WorkbenchError::StoreRefused(
-            StoreRefusal::CloudProviderRoot {
-                path: display(path),
-            },
-        ));
-    }
-    if platform::filesystem_kind(location.existing).map_err(|error| not_writable(path, &error))?
+/// Refuses network filesystems before anything is created, judging a missing directory by its
+/// nearest existing ancestor. A folder that a cloud provider synchronizes (OneDrive, iCloud Drive)
+/// is a local folder and accepted (SPEC-008 design §4.6 amendment 2026-10-08).
+fn refuse_location(path: &Path) -> Result<(), WorkbenchError> {
+    let existing = nearest_existing(path).map_err(|error| not_writable(path, &error))?;
+    if platform::filesystem_kind(existing).map_err(|error| not_writable(path, &error))?
         != FilesystemKind::Local
     {
         return Err(WorkbenchError::StoreRefused(
@@ -470,6 +362,20 @@ fn refuse_location(path: &Path, home: Option<&Path>) -> Result<(), WorkbenchErro
         ));
     }
     Ok(())
+}
+
+/// The nearest existing ancestor of the absolute `path` (itself when it exists).
+fn nearest_existing(path: &Path) -> std::io::Result<&Path> {
+    let mut existing = path;
+    while !existing.try_exists()? {
+        existing = existing.parent().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "The folder has no existing ancestor.",
+            )
+        })?;
+    }
+    Ok(existing)
 }
 
 /// Creates the directory owner-only (mode 0700) and narrows an existing directory to its owner, unless it

@@ -79,61 +79,6 @@ fn empty_relative_or_homeless_resolution_is_refused_without_fallback() {
 }
 
 #[test]
-fn cloud_provider_roots_are_recognized_under_home_only() {
-    let home = Path::new("/Users/example");
-    assert!(is_in_cloud_provider_root(
-        Path::new("/Users/example/Library/CloudStorage/Dropbox/peer"),
-        home
-    ));
-    assert!(is_in_cloud_provider_root(
-        Path::new("/Users/example/Library/Mobile Documents/com~apple~CloudDocs/peer"),
-        home
-    ));
-    assert!(!is_in_cloud_provider_root(
-        Path::new("/Users/example/.peerspec"),
-        home
-    ));
-    assert!(!is_in_cloud_provider_root(
-        Path::new("/Users/other/Library/CloudStorage/peer"),
-        home
-    ));
-}
-
-/// The project warning uses the data directory's cloud rule (DR-24): a local folder, also one
-/// that no longer exists, is not synced; where OneDrive is configured, as on the development
-/// host, a folder below its root is, also when it is missing. Only attributes are read.
-#[test]
-fn project_folders_are_judged_by_the_data_directory_cloud_rule() {
-    let scratch = Scratch::new("cloud-folder");
-    assert!(!is_cloud_synced_folder(&scratch.0).unwrap());
-    assert!(!is_cloud_synced_folder(&scratch.0.join("missing/child")).unwrap());
-    // Only Windows' OneDrive client sets this variable.
-    if let Some(root) = std::env::var_os("OneDrive").filter(|root| !root.is_empty()) {
-        let missing = Path::new(&root).join(format!("peer-missing-{}", uuid::Uuid::new_v4()));
-        assert!(is_cloud_synced_folder(&missing).unwrap());
-    }
-}
-
-#[test]
-fn cloud_root_override_is_refused_before_anything_is_created() {
-    let scratch = Scratch::new("cloud");
-    let home = scratch.0.join("home");
-    std::fs::create_dir_all(home.join("Library/CloudStorage/Provider")).unwrap();
-    let target = home.join("Library/CloudStorage/Provider/peer-data");
-    assert_eq!(
-        refusal(DataDirectory::acquire_with_home(
-            &target,
-            "test",
-            Some(&home)
-        )),
-        StoreRefusal::CloudProviderRoot {
-            path: target.to_string_lossy().into_owned()
-        }
-    );
-    assert!(!target.exists());
-}
-
-#[test]
 fn unwritable_override_is_refused_naming_the_path() {
     let scratch = Scratch::new("unwritable");
     let parent = scratch.0.join("read-only");
@@ -298,26 +243,6 @@ fn archiving_needs_a_start_fresh_acquisition_where_handles_must_close() {
             assert!(directory.join(LOCK_FILE).exists());
         }
     }
-}
-
-/// Runs only where OneDrive is configured, as on the Windows development host.
-#[test]
-fn a_directory_inside_a_configured_onedrive_root_is_refused() {
-    let Some(root) = std::env::var_os("OneDrive").filter(|root| !root.is_empty()) else {
-        return;
-    };
-    let root = PathBuf::from(root);
-    if !root.is_dir() {
-        return;
-    }
-    let target = root.join(format!("peer-data-{}", uuid::Uuid::new_v4()));
-    assert_eq!(
-        refusal(DataDirectory::acquire_with_home(&target, "test", None)),
-        StoreRefusal::CloudProviderRoot {
-            path: target.to_string_lossy().into_owned()
-        }
-    );
-    assert!(!target.exists());
 }
 
 #[test]

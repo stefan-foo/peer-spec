@@ -32,7 +32,6 @@ describe("refusalView", () => {
     expect(refusalView(refused({ NeedsFreshStart: { path: "p" } })).canStartFresh).toBe(true);
     for (const refusal of [
       { CreatedByNewerVersion: { path: "p" } },
-      { CloudProviderRoot: { path: "p" } },
       { NetworkFilesystem: { path: "p" } },
     ] satisfies StoreRefusal[]) {
       const view = refusalView(refused(refusal));
