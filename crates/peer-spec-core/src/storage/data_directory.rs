@@ -348,25 +348,47 @@ fn is_cloud_location(
 /// the project and specification warning (SPEC-008 D26): Peer Spec's own reads skip online-only
 /// files there, while Git and agents are not blocked.
 pub(crate) fn is_cloud_synced_folder(path: &Path) -> std::io::Result<bool> {
-    let mut existing = path;
-    while !existing.try_exists()? {
-        existing = existing.parent().ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "The folder has no existing ancestor.",
-            )
-        })?;
-    }
-    let remainder = path
-        .strip_prefix(existing)
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
-    let canonical_existing = platform::canonicalize(existing)?;
-    let canonical = canonical_existing.join(remainder);
+    let location = ResolvedLocation::of(path)?;
     is_cloud_location(
-        &canonical,
-        &canonical_existing,
+        &location.canonical,
+        &location.canonical_existing,
         std::env::home_dir().as_deref(),
     )
+}
+
+/// An absolute location judged through its nearest existing ancestor, which a missing location
+/// needs for every platform query.
+struct ResolvedLocation<'a> {
+    /// The nearest existing ancestor as given (the location itself when it exists).
+    existing: &'a Path,
+    /// The canonical spelling of the location: the canonical ancestor plus the missing remainder.
+    canonical: PathBuf,
+    /// The canonical spelling of the nearest existing ancestor.
+    canonical_existing: PathBuf,
+}
+
+impl<'a> ResolvedLocation<'a> {
+    fn of(path: &'a Path) -> std::io::Result<Self> {
+        let mut existing = path;
+        while !existing.try_exists()? {
+            existing = existing.parent().ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "The folder has no existing ancestor.",
+                )
+            })?;
+        }
+        let remainder = path
+            .strip_prefix(existing)
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+        let canonical_existing = platform::canonicalize(existing)?;
+        let canonical = canonical_existing.join(remainder);
+        Ok(Self {
+            existing,
+            canonical,
+            canonical_existing,
+        })
+    }
 }
 
 /// Formats seconds since the Unix epoch as UTC `(year, month, day, hour, minute, second)`.
@@ -428,27 +450,8 @@ fn require_absolute(path: &Path) -> Result<(), WorkbenchError> {
 /// directory by its nearest existing ancestor. Cloud roots are the home-relative provider folders
 /// and whatever the platform recognizes as cloud-synchronized (`platform::is_cloud_synced`).
 fn refuse_location(path: &Path, home: Option<&Path>) -> Result<(), WorkbenchError> {
-    let mut existing = path;
-    loop {
-        match existing.try_exists() {
-            Ok(true) => break,
-            Ok(false) => {}
-            Err(error) => return Err(not_writable(path, &error)),
-        }
-        existing = existing.parent().ok_or_else(|| {
-            WorkbenchError::StoreRefused(StoreRefusal::NotWritable {
-                path: display(path),
-                reason: "no existing parent directory".into(),
-            })
-        })?;
-    }
-    let remainder = path.strip_prefix(existing).map_err(|_| {
-        WorkbenchError::InvalidInput(format!("Invalid data directory {}.", display(path)))
-    })?;
-    let canonical_existing =
-        platform::canonicalize(existing).map_err(|error| not_writable(path, &error))?;
-    let canonical = canonical_existing.join(remainder);
-    if is_cloud_location(&canonical, &canonical_existing, home)
+    let location = ResolvedLocation::of(path).map_err(|error| not_writable(path, &error))?;
+    if is_cloud_location(&location.canonical, &location.canonical_existing, home)
         .map_err(|error| not_writable(path, &error))?
     {
         return Err(WorkbenchError::StoreRefused(
@@ -457,7 +460,7 @@ fn refuse_location(path: &Path, home: Option<&Path>) -> Result<(), WorkbenchErro
             },
         ));
     }
-    if platform::filesystem_kind(existing).map_err(|error| not_writable(path, &error))?
+    if platform::filesystem_kind(location.existing).map_err(|error| not_writable(path, &error))?
         != FilesystemKind::Local
     {
         return Err(WorkbenchError::StoreRefused(
