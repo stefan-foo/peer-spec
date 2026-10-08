@@ -425,6 +425,20 @@ improvement 66. Core and FFI are unchanged. The Swift app needs an equivalent of
   window size that the full title and every tab label show without truncation, a narrow window
   collapses the last tabs into More, and Control+Tab moves between files.
 
+**Amendment 2026-10-08 (same day, after review): the file strip is a document switcher.** A tab per
+Markdown file assumed every specification has Requirements, Design and Tasks; specifications come
+from other skills and formats with many files, and the alphabetical tabs plus "More" showed an
+arbitrary subset. The Swift app should instead offer, after the title: quick tabs for those of
+top-level `requirements.md`, `design.md` and `tasks.md` that exist (in that order, labelled
+"Requirements", "Design", "Tasks"; a presentation default, nothing assumed when absent); then one
+pop-up button listing every document of the inventory, as the real file names, grouped as top-level
+Markdown (conventional ones first), one labelled section per folder, and "Other files", the shown one
+checked and named on the button when no quick tab shows it (relative path inside a folder, full path as
+the tooltip), with a filter field above eight documents. No stem prettifying, no overflow collapsing.
+The trailing Discussions tab, Control+Tab (now in the pop-up's order) and the View menu are unchanged.
+Verify: `npx vitest run src/app/fileStripModel.test.ts src/app/FileStrip.test.ts
+src/components/MenuButton.test.ts`.
+
 ## 26. 2026-10-08: Cloud restrictions removed (D43)
 
 Written on Windows; nothing built or run on macOS. Supersedes §22.
