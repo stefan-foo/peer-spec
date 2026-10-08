@@ -161,10 +161,34 @@ fn inbox_sql() -> String {
 }
 
 /// SQLite COUNT returns a signed integer; reject an impossible negative value at the boundary.
-fn count(row: &rusqlite::Row<'_>, name: &str) -> rusqlite::Result<u64> {
+pub(super) fn count(row: &rusqlite::Row<'_>, name: &str) -> rusqlite::Result<u64> {
     let index = row.as_ref().column_index(name)?;
     let value: i64 = row.get(index)?;
     u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, value))
+}
+
+/// Catalog membership shared by the inbox and durable bell; never probes source files.
+pub(super) fn catalog_ids(app: &Workbench) -> Result<String, WorkbenchError> {
+    let catalog = app.core.catalog();
+    let ids: Vec<&str> = catalog
+        .projects
+        .iter()
+        .flat_map(|project| &project.specifications)
+        .chain(&catalog.standalone_specs)
+        .map(|spec| spec.id.as_str())
+        .collect();
+    Ok(serde_json::to_string(&ids)?)
+}
+
+/// Shared catalog destination mapping for inbox and bell rows.
+pub(super) fn inbox_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DiscussionInboxRow> {
+    Ok(DiscussionInboxRow {
+        discussion: summary_row(row)?,
+        project_id: row.get("project_id")?,
+        project_title: row.get("project_title")?,
+        specification_id: row.get("specification_id")?,
+        specification_title: row.get("specification_title")?,
+    })
 }
 
 impl Workbench {
@@ -182,15 +206,7 @@ impl Workbench {
         let after = cursor
             .map(|cursor| cursor.decode(project_id, filter))
             .transpose()?;
-        let catalog = self.core.catalog();
-        let ids: Vec<&str> = catalog
-            .projects
-            .iter()
-            .flat_map(|project| &project.specifications)
-            .chain(&catalog.standalone_specs)
-            .map(|spec| spec.id.as_str())
-            .collect();
-        let ids = serde_json::to_string(&ids)?;
+        let ids = catalog_ids(self)?;
         let reads = self.core.reads()?;
         let mut query = reads.prepare(&inbox_sql())?;
         let mut rows = query.query(params![
@@ -213,13 +229,7 @@ impl Workbench {
                 recent: count(row, "recent")?,
             };
             if row.get::<_, Option<String>>("id")?.is_some() {
-                items.push(DiscussionInboxRow {
-                    discussion: summary_row(row)?,
-                    project_id: row.get("project_id")?,
-                    project_title: row.get("project_title")?,
-                    specification_id: row.get("specification_id")?,
-                    specification_title: row.get("specification_title")?,
-                });
+                items.push(inbox_row(row)?);
             }
         }
         let has_more = items.len() > DISCUSSION_PAGE_SIZE;

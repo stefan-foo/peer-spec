@@ -581,3 +581,42 @@ not exposed through the FFI. Swift should adopt:
   rejected messages.
 - **Verify:** `./scripts/test-core.sh -p peer-spec-core outstanding_proposals` on macOS (not run;
   Windows ran the same tests). On Windows the `review` e2e scenario passed on screen.
+
+## 31. 2026-10-08: Durable bell and one agent status (SPEC-014 T3, Direction C)
+
+Written on Windows. Seen on screen only in its empty state (toolbar e2e screenshots); rows,
+Stop and restart persistence not seen.
+Validation results are recorded in SPEC-014 T3. No schema upgrade (schema 14 retained).
+
+- **Core:** `DiscussionSummary.has_unread_agent_reply` is unread with the newest current
+  message's author other than local-human. `Workbench::bell(limit: u32)` returns `BellPage`
+  (`items: Vec<DiscussionInboxRow>`, `attention_count: u64`) in one read transaction over
+  the inbox catalog membership: NeedsInput, ReadyForReview, then unread agent replies,
+  each newest first, without duplicates or resolved/deleted rows. No source reads.
+  `mark_discussions_read(Vec<ReadTarget>)` acknowledges observed message versions atomically;
+  later messages stay unread. Unknown/deleted targets return NotFound and roll back the call.
+  Changed rows publish ConversationChanged and the existing derived group notice.
+- **Desktop:** the bell and Activity button, their warning dot and session-only completions
+  are removed. One Agent Status item shows idle, Working (inbox count) or N need you
+  (the inbox's Waiting for you count, shared with Home). Popover sections use the shared Home rows;
+  working rows offer Stop on active runs and Mark replies read sends observed versions.
+  Replies never navigate or focus by themselves. Reduce Motion uses a static glyph.
+  The selected specification's footer and Settings offer mode and Pause / Resume;
+  Edit history… opens the existing queue/history/job-detail/Options content in a dialog.
+- **FFI and Swift adoption:** only the new unread flag is mapped into the FFI summary record;
+  bell and bulk read are intentionally not exposed through UniFFI in T3. Regenerate the
+  Swift bindings with build-app.sh; Swift can ignore the field until adopting the durable
+  status. A later native increment must forward BellPage / ReadTarget and the two methods,
+  replace the bell and Activity together, share row wording/counts with Home, retain the
+  queue/history and paused controls, and preserve explicit navigation and Reduce Motion.
+  Do not hand-edit generated Swift sources.
+- **Verify on Mac:** `./scripts/test-core.sh -p peer-spec-core conversations::summaries`,
+  `./scripts/test-core.sh -p peer-spec-core conversations::inbox`,
+  `./scripts/test-core.sh -p peer-spec-core change_feed`,
+  `./scripts/test-core.sh -p peer-spec-core wire`, then
+  `CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh` and
+  `./scripts/test-native-conversations.sh` after native adoption. Restart with the same
+  data directory: a pending proposal and an unread reply remain; rejection and read remove
+  them, and a reply after the displayed version stays unread. Verify one status item,
+  no automatic navigation/focus, Stop, mode/Pause/Resume, history, resized/light/dark windows
+  and Reduce Motion. Desktop on-screen follow-up: `node scripts/e2e/run.mjs toolbar home`.

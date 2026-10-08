@@ -33,6 +33,17 @@ const titleBarLayout = `(() => {
 
 /** The title is whole and the strip lists the specification's files, whole, with the shown one selected. */
 async function checkTitleBar(window, shown) {
+  const agents = await window.evaluate(`(() => {
+    const bar = document.querySelector(".titlebar-content");
+    return {
+      status: bar.querySelectorAll(".agent-status-button").length,
+      oldButtons: [...bar.querySelectorAll("button")].filter((button) => /^(Notifications|Activity)(,|$)/.test(button.getAttribute("aria-label") ?? "")).length,
+      bell: bar.querySelectorAll(".notification-bell, .notification-inbox, .activity-button-icon").length,
+    };
+  })()`);
+  if (agents.status !== 1 || agents.oldButtons !== 0 || agents.bell !== 0) {
+    throw new StepFailure(`Expected one agent status item and no bell or Activity button: ${JSON.stringify(agents)}.`);
+  }
   const layout = await window.evaluate(titleBarLayout);
   if (layout.title !== FIXTURE_SPECIFICATION) {
     throw new StepFailure(`The title bar reads ${JSON.stringify(layout.title)}; expected ${JSON.stringify(FIXTURE_SPECIFICATION)}.`);
@@ -108,6 +119,17 @@ export async function run(app) {
   const normal = await checkTitleBar(window, "Requirements");
   console.log(`    default size: ${normal.title} · ${normal.tabs.join(" · ")}`);
   await window.screenshot("01-toolbar");
+
+  // The agent status opens one popover with its sections and the shown specification's footer.
+  await window.click(".titlebar-content .agent-status-button");
+  await window.waitForSelector(".agent-status-popover footer");
+  const sections = await window.evaluate(`[...document.querySelectorAll(".agent-status-popover h3")].map((heading) => heading.textContent)`);
+  if (JSON.stringify(sections) !== JSON.stringify(["Needs you", "Working", "Replies"])) {
+    throw new StepFailure(`The agent status lists ${sections.join(" · ")}; expected Needs you · Working · Replies.`);
+  }
+  await window.screenshot("01b-agent-status");
+  await window.press("Escape");
+  await window.waitUntil("the agent status to close", () => window.evaluate(`document.querySelector(".agent-status-popover") === null`));
 
   const entries = await checkViewMenu(window);
   console.log(`    View menu: ${entries.map((entry) => entry.detail ?? entry.label).join(" · ")}`);
