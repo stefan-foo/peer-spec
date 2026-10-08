@@ -44,6 +44,16 @@ not list. Listed errors are printed with their recorded cause; remove an entry o
 | `home` | Adds the project, restarts the app (nothing selected), chooses the specification in the Home chip, waits for the composer |
 | `discussions` | Opens the Discussions pane on the fixture specification: the empty unified list |
 | `toolbar` | The reader toolbar: breadcrumb project › specification › document (cut only when the toolbar has no room left), Open in editor enabled, at the default size and maximized |
+| `review` | Publishes two changes through the scripted fake provider; checks inline slots, Previous/Next across documents, block acceptance, Accept all and exact saved source |
+
+`review` additionally requires the existing `fake-codex.exe` binary target of `peer-spec-core`,
+built with the Windows MSVC/reviewed SQLite environment. Set `PEER_SPEC_E2E_FAKE_CODEX` if it is
+not in `%LOCALAPPDATA%\peerspec-target\debug`. A focused core test invocation without `--lib`,
+such as `pwsh scripts/test-core.ps1 -p peer-spec-core provider_cache`, builds that binary. The
+scenario copies it and its scripted JSON next to the disposable app state; it never calls a real
+model service or writes proposal rows directly. Its probe response is simulated exactly as in
+the core provider tests and does not validate containment. This scenario was added without
+running the app or harness.
 
 ## How it reaches the window
 

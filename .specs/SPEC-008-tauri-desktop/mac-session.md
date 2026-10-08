@@ -376,3 +376,34 @@ The behavior to match:
   secondary actions (open in a new window, reveal).
 - **Verify:** `desktop/` `npx vitest run src/features/palette src/app/appCommands.test.ts`; on Swift,
   a native check that Cmd+K opens the palette, filters, runs and restores focus.
+
+## 25. 2026-10-08: Suggestions in the document and the review bar (T4.1)
+
+The desktop now uses the core's `InlinePlacement` and the shared renderer's slots, as Swift does.
+It adds a specification-wide review bar and replaces expanded thread diffs with publication records.
+Swift should adopt:
+
+- **Review bar:** pinned above the reader while the specification has outstanding suggestions;
+  counts from the core preview blocks, grouped by inventory file. Accept all names the changes and
+  files in its scope; Reject all names the specification's outstanding suggestions. Both use exact
+  displayed evidence, stop on a refusal and leave the error visible. Unplaceable passages keep
+  “Review exact source”; Source hides slots and offers “Show in Read”.
+- **Previous/Next:** core span order within document inventory order, opening another document
+  through existing navigation. Brackets step while focus is in the host reader, excluding text
+  fields. Swift can handle the chord natively; the desktop's sandboxed frame cannot forward it
+  under today's protocol. No automatic navigation follows arrivals or refused decisions.
+- **Thread record:** “Suggested 4 changes in 2 files · Show in document”, scrolling to the first
+  slot even when the document first needs opening; “Review exact source” retains full review.
+  In discussion on a slot opens and focuses that record. Detached desktop threads retain exact
+  review; opening a document in another window needs a future navigation contract.
+- **Position and actions:** slot insertion/removal uses the shared renderer's existing live-refresh
+  anchor. Slot controls are native host buttons at reported rectangles, at 22 px regardless of reader
+  zoom. Core availability chooses block acceptance or proposal acceptance. The core has no block
+  rejection, so Reject is explicitly a whole-suggestion action.
+- **Verify:** from `desktop/`, `npm run typecheck`, `npm run lint`,
+  `npx vitest run src/features/review src/features/reader src/features/discussions`. Tests cover
+  collection/change-feed refresh, revision drop, ordering, scope labels, exact evidence, stopping on
+  refusal, slot wiring and insertion/removal anchoring. On Windows, typecheck and lint passed;
+  the focused suite passed 20 files and 86 tests before the lint/type corrections (only failed
+  checks were repeated). The e2e scenario also passed `node --check`. No app or e2e harness was run; mounted
+  light/dark, resizing, focus, accessibility and reading-position checks remain required.
