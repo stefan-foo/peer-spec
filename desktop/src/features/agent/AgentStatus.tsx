@@ -92,7 +92,11 @@ export function AgentStatus({
         aria-expanded={open}
         onClick={toggle}
       >
-        <span className={model?.kind === "working" ? "agent-status-working-glyph" : ""}>
+        <span
+          className={
+            model?.kind === "working" ? "agent-status-glyph agent-status-working-glyph" : "agent-status-glyph"
+          }
+        >
           <Icon name="agent" />
         </span>
         {model?.text}
@@ -164,7 +168,7 @@ export function AgentStatus({
                   </Button>
                 </div>
                 {sections.replies.length === 0 ? (
-                  <p>No other unread replies</p>
+                  <p>No unread replies</p>
                 ) : (
                   <ul className="home-waiting-list">
                     {sections.replies.map((item) => (
@@ -205,7 +209,6 @@ export function AgentStatus({
               <EditingPausedNotice editing={editing} onShowRequest={showHistory} />
               <EditingFailures editing={editing} />
               <Button
-                variant="borderless"
                 size="small"
                 onClick={() => {
                   showHistory();
