@@ -36,13 +36,13 @@
 //! Lock order: writer, then catalog, then this feed's lock. The feed lock is held only to append
 //! or copy notices and never while waiting; wakers are woken after it is released.
 //!
-//! [`ChangeKind::DiscussionAttentionChanged`] is the one notice deduplicated by value: the feed
-//! remembers the derived attention it last announced per discussion and publishes when a newly
+//! [`ChangeKind::DiscussionGroupChanged`] is the one notice deduplicated by value: the feed
+//! remembers the derived group and attention it last announced per discussion and publishes when a newly
 //! derived value differs.
 //!
 //! Dependencies: execution (timer), the error type and the discussion attention value. Committing
 //! modules depend on this one.
-use crate::conversations::DiscussionAttention;
+use crate::conversations::{DiscussionAttention, DiscussionGroup};
 use crate::execution::{Executor, Sleep, recover_lock};
 use crate::{Workbench, WorkbenchError};
 use std::collections::{HashMap, VecDeque};
@@ -129,12 +129,14 @@ pub enum ChangeKind {
     /// re-read the settings of `area`. Not versioned and not tied to a specification; every save
     /// publishes one, and an interface that made the save may ignore its own notice.
     SettingsChanged { area: SettingsArea },
-    /// What one or more discussions of a specification need from the person
-    /// (`DiscussionSummary::attention`) changed without a change to the discussions themselves:
-    /// a run, question, proposal or queued request changed it. Re-read that specification's
-    /// discussion lists. Not versioned; published only when a derived value differs from the one
+    /// The exclusive group or attention of one or more discussions changed. Re-read the inbox,
+    /// counts and the destination's discussion lists. Optional specification allows later project
+    /// discussions; standalone specifications have no project. Not versioned; published only when a derived value differs from the one
     /// last announced (or was not announced yet in this session).
-    DiscussionAttentionChanged { specification_id: String },
+    DiscussionGroupChanged {
+        project_id: Option<String>,
+        specification_id: Option<String>,
+    },
     /// Notices were missed or cannot be described; re-read every visible snapshot.
     Resync,
 }
@@ -205,9 +207,9 @@ struct FeedState {
     retained: VecDeque<ChangeNotice>,
     /// The last published version per versioned record.
     published: HashMap<VersionKey, u64>,
-    /// The derived attention last announced per discussion, for
-    /// [`ChangeKind::DiscussionAttentionChanged`]. Bounded like `published`.
-    attention: HashMap<String, Option<DiscussionAttention>>,
+    /// The derived attention and group last announced per discussion, for
+    /// [`ChangeKind::DiscussionGroupChanged`]. Bounded like `published`.
+    attention: HashMap<String, (Option<DiscussionAttention>, Option<DiscussionGroup>)>,
     waiters: Vec<(u64, Waker)>,
     next_waiter: u64,
     /// Set once by [`ChangeFeed::close`]; every wait then fails with [`WorkbenchError::Closed`].
@@ -290,31 +292,34 @@ impl ChangeFeed {
         self.append(state, kind)
     }
 
-    /// Records the attention just derived from committed rows for discussions of
-    /// `specification_id` and appends one [`ChangeKind::DiscussionAttentionChanged`] when any of
+    /// Records the group and attention just derived from committed rows for discussions of
+    /// `specification_id` and appends one [`ChangeKind::DiscussionGroupChanged`] when any of
     /// them differs from the value last announced for it, or was never announced. Returns whether
     /// a notice was appended.
-    pub(crate) fn publish_attention(
+    pub(crate) fn publish_groups(
         &self,
-        specification_id: &str,
-        observed: Vec<(String, Option<DiscussionAttention>)>,
+        project_id: Option<String>,
+        specification_id: Option<&str>,
+        observed: Vec<(String, Option<DiscussionAttention>, Option<DiscussionGroup>)>,
     ) -> bool {
         let mut state = recover_lock(&self.state);
         let mut changed = false;
-        for (conversation_id, attention) in observed {
-            if state.attention.get(&conversation_id) != Some(&attention) {
+        for (conversation_id, attention, group) in observed {
+            let derived = (attention, group);
+            if state.attention.get(&conversation_id) != Some(&derived) {
                 if state.attention.len() >= REMEMBERED_VERSIONS {
                     state.attention.clear();
                 }
-                state.attention.insert(conversation_id, attention);
+                state.attention.insert(conversation_id, derived);
                 changed = true;
             }
         }
         changed
             && self.append(
                 state,
-                ChangeKind::DiscussionAttentionChanged {
-                    specification_id: specification_id.to_owned(),
+                ChangeKind::DiscussionGroupChanged {
+                    project_id,
+                    specification_id: specification_id.map(str::to_owned),
                 },
             )
     }

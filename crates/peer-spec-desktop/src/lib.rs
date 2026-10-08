@@ -133,6 +133,7 @@ pub fn run() {
             commands::specifications::project_specification_selections,
             commands::specifications::save_project_specification_selection,
             commands::discussions::discussion_summaries,
+            commands::discussions::discussion_inbox,
             commands::discussions::conversation_snapshot,
             commands::discussions::message_page,
             commands::discussions::read_conversation_anchor,

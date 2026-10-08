@@ -64,10 +64,11 @@ pub enum ChangeKind {
     SettingsChanged {
         area: SettingsArea,
     },
-    /// What discussions of a specification need from the person changed; re-read its discussion
-    /// lists. Not versioned.
-    DiscussionAttentionChanged {
-        specification_id: String,
+    /// Group or attention changed; re-read the inbox/counts and destination's discussion lists.
+    /// Standalone specifications have no project; a later project discussion has no specification.
+    DiscussionGroupChanged {
+        project_id: Option<String>,
+        specification_id: Option<String>,
     },
     /// Notices were missed; re-read every visible snapshot, then continue from this notice's
     /// sequence.
@@ -189,9 +190,13 @@ impl From<core::ChangeKind> for ChangeKind {
                     core::SettingsArea::PromptRefinement => SettingsArea::PromptRefinement,
                 },
             },
-            core::ChangeKind::DiscussionAttentionChanged { specification_id } => {
-                Self::DiscussionAttentionChanged { specification_id }
-            }
+            core::ChangeKind::DiscussionGroupChanged {
+                project_id,
+                specification_id,
+            } => Self::DiscussionGroupChanged {
+                project_id,
+                specification_id,
+            },
             core::ChangeKind::Resync => Self::Resync,
         }
     }

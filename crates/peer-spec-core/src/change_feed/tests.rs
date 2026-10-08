@@ -196,6 +196,17 @@ fn a_conversation_post_publishes_the_version_a_refetch_returns() {
     assert_eq!(app.latest_change_sequence(), latest);
 }
 
+#[test]
+fn an_unreadable_conversation_commit_publishes_one_resync() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let before = app.latest_change_sequence();
+    crate::conversations::publish_changed(&app.writer().unwrap(), "missing-discussion").unwrap();
+    let notices = available(&app, before);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].kind, ChangeKind::Resync);
+}
+
 /// A transaction that rolls back publishes nothing, and no notice can be appended while a
 /// transaction is open.
 #[test]

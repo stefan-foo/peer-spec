@@ -28,6 +28,9 @@ use peer_spec_core::conversations::{
     DiscussionDeletionPreview, DiscussionFilter, DiscussionPage, DiscussionScope, DiscussionSort,
     Draft, Message, MessagePage, ResolutionTarget,
 };
+use peer_spec_core::conversations::{
+    DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
+};
 use peer_spec_core::discussions::DiscussionAnchor;
 use peer_spec_core::preferences::{
     AgentEditPreferences, InlineChatDefaults, PresentationPreferences,
@@ -102,6 +105,9 @@ fn types() -> Types {
         .register::<DiscussionSort>()
         .register::<DiscussionCursor>()
         .register::<DiscussionPage>()
+        .register::<DiscussionInboxCursor>()
+        .register::<DiscussionInboxFilter>()
+        .register::<DiscussionInboxPage>()
         .register::<Conversation>()
         .register::<ConversationSnapshot>()
         .register::<Message>()
