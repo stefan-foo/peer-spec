@@ -1023,6 +1023,19 @@ Each is a deliberate departure, with its reason:
     uses Escape). Focused validation, from `desktop/`:
     `npx vitest run src/features/home src/features/composer src/features/discussions`; on screen:
     `node scripts/e2e/run.mjs home project-discussions`.
+79. **Codex models are ready when the app opens** (2026-10-08, SPEC-014 D12, overriding SPEC-008
+    REQ-057.5 for the desktop app). The host starts one model discovery after the workbench opens
+    (also after Retry and Start fresh), on the core's external lane; quitting cancels it. Every
+    window adopts that result through `latest_agent_setup`, waiting while it runs ("Loading
+    models…") without starting a provider process of its own, and a window opened later reads it.
+    So the first composer shows the models instead of a "Choose model" step. A Codex that cannot
+    start shows its reason in the composer as before; Refresh models stays a manual action and its
+    result becomes the one later windows read. Swift discovers when a composer appears. The same
+    change makes every core path judge the executable discovery resolves: a saved Codex app path
+    whose version an update replaced no longer reads "Codex is unavailable" while the models list
+    loads. Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core launch_discovery`,
+    from `desktop/` `npx vitest run src/features/composer`.
+
 80. **Creation proposals are cards and a modal review** (2026-10-08, SPEC-014 T8, REQ-080.5,
     REQ-081.3). No Swift reference exists (the native app refuses project discussions), so this
     reuses the existing review language rather than improving on it. A project discussion's
@@ -1038,19 +1051,6 @@ Each is a deliberate departure, with its reason:
     Markdown file) with the moved discussion selected in its list. Decided proposals stay read-only
     cards. Focused validation, from `desktop/`: `npx vitest run src/features/review`; on screen:
     `node scripts/e2e/run.mjs creation-review`. Item 81 is not used.
-
-79. **Codex models are ready when the app opens** (2026-10-08, SPEC-014 D12, overriding SPEC-008
-    REQ-057.5 for the desktop app). The host starts one model discovery after the workbench opens
-    (also after Retry and Start fresh), on the core's external lane; quitting cancels it. Every
-    window adopts that result through `latest_agent_setup`, waiting while it runs ("Loading
-    models…") without starting a provider process of its own, and a window opened later reads it.
-    So the first composer shows the models instead of a "Choose model" step. A Codex that cannot
-    start shows its reason in the composer as before; Refresh models stays a manual action and its
-    result becomes the one later windows read. Swift discovers when a composer appears. The same
-    change makes every core path judge the executable discovery resolves: a saved Codex app path
-    whose version an update replaced no longer reads "Codex is unavailable" while the models list
-    loads. Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core launch_discovery`,
-    from `desktop/` `npx vitest run src/features/composer`.
 
 ## Implementation map
 
