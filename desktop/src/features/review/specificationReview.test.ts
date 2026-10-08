@@ -62,7 +62,7 @@ describe("specification review collector", () => {
     expect(f.api.list).not.toHaveBeenCalledWith("question", 0);
     expect(f.discovery.discussions).toHaveBeenCalledWith("spec", "next");
     for (const kind of [
-      { DiscussionAttentionChanged: { specification_id: "spec" } },
+      { DiscussionGroupChanged: { project_id: "p", specification_id: "spec" } },
       { ConversationChanged: { conversation_id: "c1", version: 2 } },
       { DocumentChanged: { specification_id: "spec", relative_path: "requirements.md", revision: "r2" } },
       { RunChanged: { run_id: "run-p1", version: 2 } },

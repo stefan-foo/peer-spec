@@ -112,6 +112,7 @@ export function reviewDiscussionPage(ids = ["c1"]): DiscussionPage {
       last_activity_at: null,
       preview: null,
       attention: "Review",
+      group: "ReadyForReview",
     })),
   };
 }
