@@ -45,9 +45,9 @@
   color: var(--color-text-secondary);
   text-align: start;
   cursor: text;
-  background: var(--color-content);
-  border: 1px solid var(--color-separator);
-  border-radius: var(--radius-small);
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-field);
 }
 
 .discussion-start-field:hover:not(:disabled) {
@@ -559,9 +559,12 @@
   padding: var(--space-3-5) var(--space-3-5) 0;
 }
 
+/* The card's messages sit in a rounded inset, like the composer's field below them. */
 .discussion-thread[data-presentation="inline"] .discussion-transcript-area {
   flex: 0 0 auto;
   margin: var(--space-3-5);
+  overflow: clip;
+  border-radius: var(--radius-field);
 }
 
 .discussion-thread[data-presentation="inline"] .discussion-transcript-area[data-empty] {
