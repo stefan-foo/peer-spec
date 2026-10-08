@@ -968,19 +968,6 @@ Each is a deliberate departure, with its reason:
 
 <!-- Items 72 to 78 are reserved for concurrent work; keep 79 numbered as is. -->
 
-79. **Codex models are ready when the app opens** (2026-10-08, SPEC-014 D12, overriding SPEC-008
-    REQ-057.5 for the desktop app). The host starts one model discovery after the workbench opens
-    (also after Retry and Start fresh), on the core's external lane; quitting cancels it. Every
-    window adopts that result through `latest_agent_setup`, waiting while it runs ("Loading
-    models…") without starting a provider process of its own, and a window opened later reads it.
-    So the first composer shows the models instead of a "Choose model" step. A Codex that cannot
-    start shows its reason in the composer as before; Refresh models stays a manual action and its
-    result becomes the one later windows read. Swift discovers when a composer appears. The same
-    change makes every core path judge the executable discovery resolves: a saved Codex app path
-    whose version an update replaced no longer reads "Codex is unavailable" while the models list
-    loads. Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core launch_discovery`,
-    from `desktop/` `npx vitest run src/features/composer`.
-
 76. **Home's start composer, with a project menu** (2026-10-08, SPEC-014 D11 and T5, REQ-076.3,
     076.4; supersedes "Home has no composer" in item 65; user: "similar to the Claude Code or Codex
     select for project … I don't want recent … also have Open project…"). Under Home's title row
@@ -998,9 +985,9 @@ Each is a deliberate departure, with its reason:
     Choosing in the menu stays on Home. Each project keeps its own unsent start text: the core's
     unposted project draft (the first unposted one `list_drafts` returns, else a new
     `start_chat_draft`), so it survives navigation and restart; which project was chosen does not
-    survive a restart. Agent mode is offered only where the core says so (`ComposerState
-    .agent_mode_available`, false in a project discussion until creation proposals, T6); a saved
-    Agent choice stays listed. Posting opens the new discussion on its project page (item 78).
+    survive a restart. Agent mode is offered only where the core says so
+    (`ComposerState.agent_mode_available`, false in a project discussion until creation proposals,
+    T6); a saved Agent choice stays listed. Posting opens the new discussion on its project page (item 78).
     _Departures:_ Codex and Claude Code put a "No folder" entry first; a project discussion needs
     a project, so the menu has none. No keyboard shortcut opens the menu (none requested while the
     core is unfinished). Native app: no Home composer (adoption in SPEC-011).
@@ -1036,6 +1023,19 @@ Each is a deliberate departure, with its reason:
     uses Escape). Focused validation, from `desktop/`:
     `npx vitest run src/features/home src/features/composer src/features/discussions`; on screen:
     `node scripts/e2e/run.mjs home project-discussions`.
+
+79. **Codex models are ready when the app opens** (2026-10-08, SPEC-014 D12, overriding SPEC-008
+    REQ-057.5 for the desktop app). The host starts one model discovery after the workbench opens
+    (also after Retry and Start fresh), on the core's external lane; quitting cancels it. Every
+    window adopts that result through `latest_agent_setup`, waiting while it runs ("Loading
+    models…") without starting a provider process of its own, and a window opened later reads it.
+    So the first composer shows the models instead of a "Choose model" step. A Codex that cannot
+    start shows its reason in the composer as before; Refresh models stays a manual action and its
+    result becomes the one later windows read. Swift discovers when a composer appears. The same
+    change makes every core path judge the executable discovery resolves: a saved Codex app path
+    whose version an update replaced no longer reads "Codex is unavailable" while the models list
+    loads. Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core launch_discovery`,
+    from `desktop/` `npx vitest run src/features/composer`.
 
 ## Implementation map
 
