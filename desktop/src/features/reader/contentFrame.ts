@@ -112,13 +112,7 @@ export class ContentFrameChannel {
     if (!fromFrame) {
       // Tauri's isolation frame also posts to this window; only an envelope is ours to judge, and
       // another content frame's envelope belongs to that frame's channel.
-      // A message whose sender is gone (`source` is null: a frame closed while its message was on
-      // its way, such as a card's) has nothing left to judge and is no event worth a banner.
-      if (
-        event.source !== null &&
-        field(event.data, versionKey) !== undefined &&
-        !isContentFrame(event.source)
-      ) {
+      if (field(event.data, versionKey) !== undefined && !isContentFrame(event.source)) {
         this.events.diagnostic({
           kind: "rejected",
           message: "A message that did not come from the document view was rejected.",
