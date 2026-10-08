@@ -49,11 +49,12 @@
   padding-left: calc(var(--size-traffic-lights) - var(--space-5));
 }
 
+/* The app name names the window and stays quiet: the specification below it is what the bar is about. */
 .toolbar-app-name {
   flex: 0 0 auto;
   font-size: var(--font-size-body);
   font-weight: var(--font-weight-semibold);
-  color: var(--color-text);
+  color: var(--color-text-secondary);
   white-space: nowrap;
 }
 
@@ -66,7 +67,8 @@
 /* That room between the title and the tools, holding the file strip (nothing on Home). */
 .toolbar-middle {
   display: flex;
-  flex: 1 1 0;
+  /* The tabs stay whole while the title can still give room (see FileStrip.css for narrower). */
+  flex: 1 0 auto;
   align-items: center;
   min-width: var(--space-3);
   height: 100%;
@@ -79,12 +81,12 @@
   align-items: center;
 }
 
-/* A 14 px hairline between the app name and the title, as in the native title. */
+/* A 14 px hairline between the bar's groups: app name, location, documents and tools (the native title has one after the app name). */
 .toolbar-divider {
   flex: 0 0 auto;
   width: 1px;
   height: 14px;
-  margin: 0 var(--space-1);
+  margin: 0 calc(-1 * var(--space-1));
   background: var(--color-separator);
 }
 
@@ -93,14 +95,14 @@
  * words whole up to 15rem and only then ends in an ellipsis; the file strip takes what is left.
  */
 .toolbar-title {
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: 0 8 auto;
+  min-width: 5rem;
   max-width: 15rem;
   padding-block: var(--clip-bleed);
   margin-block: calc(-1 * var(--clip-bleed));
   overflow: hidden;
   font-size: var(--font-size-callout);
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-semibold);
   color: var(--color-text);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -123,10 +125,65 @@
 }
 
 /*
- * Narrow windows: the least used tools leave first, instead of an overflow menu hiding arbitrary
- * items; the document switcher (FileStrip.tsx) truncates its file name and the title truncates last.
+ * Narrow content columns (DESIGN.md, improvement 73): whole parts leave in a fixed order, instead of
+ * an overflow menu hiding arbitrary items and instead of every part ending in an ellipsis. The
+ * title shrinks first (it ends in an ellipsis down to 5rem); then the app name leaves (below 860 px;
+ * only while a specification's title takes its place), the title (780), and the presentation
+ * (660). While the agent status is a pill (it works or needs the person) it takes 117 px, so the
+ * app name leaves below 1000 px, the title below 880 and the presentation below 820. The document
+ * tabs and the agent status stay; below 720 px the tabs may shorten their labels (FileStrip.css) and
+ * the document switcher truncates its file name. At the default 1200 px window the column is 890 px
+ * and, with the status idle, everything is shown.
  */
-@container content (width < 540px) {
+@container content (width < 860px) {
+  .toolbar:has(.toolbar-title) .toolbar-app-name,
+  .toolbar:has(.toolbar-title) .toolbar-app-name + .toolbar-divider {
+    display: none;
+  }
+}
+
+/* The agent status grows to a pill while it works or needs the person, so the app name leaves earlier. */
+@container content (width < 1000px) {
+  .toolbar:has(.toolbar-title):has(
+      .agent-status-button[data-state="needs-you"],
+      .agent-status-button[data-state="working"]
+    )
+    :is(.toolbar-app-name, .toolbar-app-name + .toolbar-divider) {
+    display: none;
+  }
+}
+
+@container content (width < 880px) {
+  .toolbar:has(.toolbar-title):has(
+      .agent-status-button[data-state="needs-you"],
+      .agent-status-button[data-state="working"]
+    )
+    :is(.toolbar-title, .toolbar-title + .toolbar-divider) {
+    display: none;
+  }
+}
+
+@container content (width < 780px) {
+  .toolbar-title,
+  .toolbar-title + .toolbar-divider {
+    display: none;
+  }
+}
+
+@container content (width < 820px) {
+  .toolbar:has(.agent-status-button[data-state="needs-you"], .agent-status-button[data-state="working"])
+    .toolbar-group-presentation {
+    display: none;
+  }
+}
+
+@container content (width < 720px) {
+  .toolbar-middle {
+    flex-shrink: 1;
+  }
+}
+
+@container content (width < 660px) {
   .toolbar-group-presentation {
     display: none;
   }

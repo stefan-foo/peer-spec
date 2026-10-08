@@ -145,6 +145,11 @@
   flex: 1 1 auto;
 }
 
+/* Worktree rows are two lines; a tighter inset keeps a list of many worktrees readable. */
+.repository-list .ps-list-row {
+  padding-block: var(--space-2);
+}
+
 .repository-row {
   display: flex;
   align-items: center;

@@ -45,9 +45,9 @@
   color: var(--color-text-secondary);
   text-align: start;
   cursor: text;
-  background: var(--color-content);
-  border: 1px solid var(--color-separator);
-  border-radius: var(--radius-small);
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-field);
 }
 
 .discussion-start-field:hover:not(:disabled) {
@@ -559,9 +559,12 @@
   padding: var(--space-3-5) var(--space-3-5) 0;
 }
 
+/* The card's messages sit in a rounded inset, like the composer's field below them. */
 .discussion-thread[data-presentation="inline"] .discussion-transcript-area {
   flex: 0 0 auto;
   margin: var(--space-3-5);
+  overflow: clip;
+  border-radius: var(--radius-field);
 }
 
 .discussion-thread[data-presentation="inline"] .discussion-transcript-area[data-empty] {
@@ -772,7 +775,7 @@
   min-width: 0;
   padding-inline-start: 8px;
   overflow: hidden;
-  font-size: var(--font-size-mini);
+  font-size: var(--font-size-caption);
   color: var(--color-text-secondary);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -788,49 +791,60 @@
   }
 }
 
-/* An entry: the glyph, the title cut to one line and the unread dot (Swift's rail row: radius 7,
- * selected accent 14 %, a 6 px accent dot). */
+/*
+ * An entry is a two-line card (Swift's rail row: radius 7, selected accent 14 %, a 6 px accent dot):
+ * the state glyph and the title, then where the passage is and its state. It rests on the list
+ * color with a hairline, so it reads as a card against the page; hovering lifts it, an open card's
+ * entry takes the accent.
+ */
 .discussion-rail-entry {
   position: absolute;
   left: 0;
   right: 0;
   display: flex;
-  gap: var(--space-2);
-  align-items: center;
+  gap: var(--space-3);
+  align-items: flex-start;
   box-sizing: border-box;
   min-width: 0;
-  padding: 0 8px;
+  padding: 6px 10px 0 8px;
   font: inherit;
-  font-size: var(--font-size-caption);
+  font-size: var(--font-size-callout);
   line-height: var(--line-height-body);
   color: var(--color-text);
   text-align: start;
   cursor: default;
   pointer-events: auto;
-  background: color-mix(in srgb, var(--color-text) 4%, transparent);
-  border: 0;
-  border-radius: 7px;
+  background: var(--color-list);
+  border: 0.5px solid var(--color-separator);
+  border-radius: var(--radius-field);
+  box-shadow: var(--shadow-control);
+  transition:
+    background-color var(--motion-duration-short) var(--motion-easing-standard),
+    border-color var(--motion-duration-short) var(--motion-easing-standard);
 }
 
+/* Markers only: a square chip with the glyph centred and the unread dot at its corner. */
 .discussion-rail[data-mode="markers"] .discussion-rail-entry {
+  align-items: center;
   justify-content: center;
   padding: 0;
 }
 
 .discussion-rail-entry:hover {
-  background: color-mix(in srgb, var(--color-text) 9%, transparent);
+  background: color-mix(in srgb, var(--color-text) 6%, var(--color-list));
 }
 
 .discussion-rail-entry:active {
-  background: color-mix(in srgb, var(--color-text) 13%, transparent);
+  background: color-mix(in srgb, var(--color-text) 10%, var(--color-list));
 }
 
 .discussion-rail-entry[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 14%, var(--color-list));
+  border-color: color-mix(in srgb, var(--color-accent) 45%, transparent);
 }
 
 .discussion-rail-entry[aria-pressed="true"]:hover {
-  background: color-mix(in srgb, var(--color-accent) 20%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 20%, var(--color-list));
 }
 
 .discussion-rail-entry:focus-visible {
@@ -841,7 +855,14 @@
 .discussion-rail-glyph {
   display: inline-flex;
   flex: 0 0 auto;
+  align-items: center;
+  /* On the title's line, so the glyph sits with the first line of text. */
+  height: calc(var(--font-size-callout) * var(--line-height-body));
   color: var(--color-text-secondary);
+}
+
+.discussion-rail[data-mode="markers"] .discussion-rail-glyph {
+  height: auto;
 }
 
 .discussion-rail-entry[data-tone="accent"] .discussion-rail-glyph {
@@ -856,22 +877,40 @@
   color: var(--color-error);
 }
 
-.discussion-rail-entry[data-resolved] .discussion-rail-title {
-  color: var(--color-text-secondary);
+.discussion-rail-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .discussion-rail-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: calc(1px + var(--clip-bleed)) 0;
+  padding-block: var(--clip-bleed);
   margin-block: calc(-1 * var(--clip-bleed));
   overflow: hidden;
+  font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discussion-rail-entry[data-resolved] .discussion-rail-title {
+  font-weight: var(--font-weight-regular);
+  color: var(--color-text-secondary);
+}
+
+.discussion-rail-caption {
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .discussion-rail-unread {
   flex: 0 0 auto;
+  align-self: center;
   width: 6px;
   height: 6px;
   background: var(--color-accent);
@@ -882,10 +921,32 @@
   position: absolute;
   top: 2px;
   right: 2px;
-  box-shadow: 0 0 0 1px var(--color-content);
+  box-shadow: 0 0 0 1px var(--color-list);
 }
 
-/* The whole title and where it is, beside the entry while it is hovered or focused. */
+/*
+ * The bar beside the text that spans a discussion's passage, drawn where the document's own
+ * discussion marker is not (it is at the text's left). It is quiet until its discussion needs the
+ * person or its card is open.
+ */
+.discussion-rail-extent {
+  position: absolute;
+  left: -6px;
+  width: 2px;
+  pointer-events: none;
+  background: var(--color-text-tertiary);
+  border-radius: 1px;
+}
+
+.discussion-rail-extent[data-needs-you] {
+  background: color-mix(in srgb, var(--color-accent) 55%, transparent);
+}
+
+.discussion-rail-extent[data-open] {
+  background: var(--color-accent);
+}
+
+/* In markers mode, the whole title and where it is, beside the marker while it is hovered or focused. */
 .discussion-rail-detail {
   position: absolute;
   top: 0;
@@ -947,6 +1008,10 @@
   }
 
   .discussion-rail-unread {
+    background: CanvasText;
+  }
+
+  .discussion-rail-extent {
     background: CanvasText;
   }
 }

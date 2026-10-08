@@ -104,6 +104,13 @@ async function checkRail(window, mode, shot) {
     throw new StepFailure(`The rail entry is at ${String(rail.top)} px, its block's marker at ${String(block.markerTop)} px.`);
   }
   await window.screenshot(`${shot}-rail`);
+  // The same rail in the light appearance (the reader frame follows the root's theme).
+  const theme = await window.evaluate(`document.documentElement.dataset.theme ?? "dark"`);
+  await window.evaluate(`document.documentElement.dataset.theme = "light"`);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  await window.screenshot(`${shot}-rail-light`);
+  await window.evaluate(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
+  await new Promise((resolve) => setTimeout(resolve, 400));
   const before = await readerScrollTop(window);
   await window.click(RAIL_ENTRY);
   await window.waitForSelector(".inline-card .discussion-card-header");
@@ -131,6 +138,7 @@ export async function run(app) {
   );
   if (!started) throw new StepFailure("The reader offers no control to start a block discussion.");
   await window.waitForSelector(".inline-card .composer textarea");
+  await window.screenshot("00a-new-block-discussion");
   await postComment(window, ".inline-card", "E2E block comment");
   await window.waitForName("Open in Discussions", { role: "button" });
   await window.press("Escape");
@@ -162,6 +170,7 @@ export async function run(app) {
   await window.waitForSelector('.discussions-view .discussion-row[data-scope="Inline"]');
   await window.click(".discussion-start-field");
   await window.waitForSelector(".discussions-view-thread .composer textarea:focus");
+  await window.screenshot("00b-new-discussion");
   await postComment(window, ".discussions-view-thread", "E2E specification-wide comment");
   await window.waitForSelector('.discussions-view .discussion-row[data-scope="Global"]');
   const list = await window.evaluate(`({
