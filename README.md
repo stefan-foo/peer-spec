@@ -39,7 +39,7 @@ For focused Rust checks, use `./scripts/test-core.sh -p peer-spec-core <test-fil
 
 ## Local data
 
-The app stores local state in the data directory: the SQLite database, captured objects, provider settings/run files and presentation preferences. It is `--data-directory` if given, else `PEERSPEC_HOME`, else `~/.peerspec`. Only one Peer Spec application can use a data directory at a time, and network shares and iCloud/CloudStorage folders are refused. A store from before the schema 11 baseline is refused unmodified; **Start fresh** archives it beside the new one and never deletes it. Details are in [Settings and storage](docs/features/settings-and-storage.md#data-directory). Specification files stay in the folders you select. Old Application Support state and macOS preferences are not imported. To try the app with separate disposable local state:
+The app stores local state in the data directory: the SQLite database, captured objects, provider settings/run files and presentation preferences. It is `--data-directory` if given, else `PEERSPEC_HOME`, else `~/.peerspec`. Only one Peer Spec application can use a data directory at a time, and network shares are refused. A store from before the schema 11 baseline is refused unmodified; **Start fresh** archives it beside the new one and never deletes it. Details are in [Settings and storage](docs/features/settings-and-storage.md#data-directory). Specification files stay in the folders you select. Old Application Support state and macOS preferences are not imported. To try the app with separate disposable local state:
 
 ```sh
 open -n ".build/Peer Spec.app" --args --data-directory "$PWD/.build/demo-data"
