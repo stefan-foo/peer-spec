@@ -33,6 +33,11 @@ function statusOf(entry: RailEntry): string {
   return parts.join(" · ");
 }
 
+/** The entry's second line: where the passage is, then its state. */
+function captionOf(entry: RailEntry): string {
+  return entry.location === null ? statusOf(entry) : `${entry.location} · ${statusOf(entry)}`;
+}
+
 function spokenLabel(entry: RailEntry): string {
   const parts = [entry.title];
   if (entry.location !== null) parts.push(entry.location);
@@ -47,9 +52,11 @@ function spokenLabel(entry: RailEntry): string {
  * `ReaderDiscussionRail.swift`): the shown document's block discussions in the margin beside the
  * text, each at the height of its block and stacked below the one before when they would overlap.
  * It lies in the content surface's scroll content like the inline card, so it scrolls with the
- * text. A wide margin shows each discussion's glyph, title and unread dot; a narrow one shows
- * markers only; neither moves the text. Hovering or focusing an entry shows its whole title and
- * where it is. The entries are one tab stop in document order (arrow keys, Home and End); a click,
+ * text. A wide margin shows each discussion as a two-line card (glyph and title, then the line and
+ * state, and the unread dot); a narrow one shows markers only, whose hovered or focused detail names
+ * the discussion and where it is; neither moves the text. A thin bar beside the text spans each
+ * discussion's passage, so the card reads as belonging to it even when it was pushed down by
+ * another. The entries are one tab stop in document order (arrow keys, Home and End); a click,
  * Enter or Space opens the discussion's card at its block, or closes it when it is open, and Escape
  * closes the open card. The toggle at the top hides the rail for the window.
  */
@@ -175,6 +182,21 @@ export function DiscussionRail({
               onClick={onToggle}
             />
           </div>
+          {shown &&
+            layout.gap >= railSizes.extentBarGap &&
+            placed.map(({ entry, anchor }) => {
+              const extent = extents[entry.id];
+              return extent === undefined ? null : (
+                <span
+                  key={entry.id}
+                  className="discussion-rail-extent"
+                  data-open={entry.id === openId || undefined}
+                  data-needs-you={entry.attention !== null || undefined}
+                  aria-hidden="true"
+                  style={{ top: anchor, height: Math.max(3, (extent.end - extent.start) * frameHeight) }}
+                />
+              );
+            })}
           {shown && placed.length > 0 && (
             <div
               className="discussion-rail-entries"
@@ -193,6 +215,7 @@ export function DiscussionRail({
                   data-tone={entry.attention?.tone}
                   aria-pressed={entry.id === openId}
                   aria-label={spokenLabel(entry)}
+                  title={layout.mode === "entries" ? entry.title : undefined}
                   tabIndex={entry.id === current ? 0 : -1}
                   style={{ top: tops[index], height: entryHeight }}
                   onFocus={() => {
@@ -206,14 +229,19 @@ export function DiscussionRail({
                   <span className="discussion-rail-glyph">
                     <Icon name={glyphOf(entry)} size={14} />
                   </span>
-                  {layout.mode === "entries" && <span className="discussion-rail-title">{entry.title}</span>}
-                  {entry.unread && <span className="discussion-rail-unread" aria-hidden="true" />}
-                  <span className="discussion-rail-detail" aria-hidden="true">
-                    <span className="discussion-rail-detail-title">{entry.title}</span>
-                    <span className="discussion-rail-detail-line">
-                      {entry.location === null ? statusOf(entry) : `${entry.location} · ${statusOf(entry)}`}
+                  {layout.mode === "entries" && (
+                    <span className="discussion-rail-text">
+                      <span className="discussion-rail-title">{entry.title}</span>
+                      <span className="discussion-rail-caption">{captionOf(entry)}</span>
                     </span>
-                  </span>
+                  )}
+                  {entry.unread && <span className="discussion-rail-unread" aria-hidden="true" />}
+                  {layout.mode === "markers" && (
+                    <span className="discussion-rail-detail" aria-hidden="true">
+                      <span className="discussion-rail-detail-title">{entry.title}</span>
+                      <span className="discussion-rail-detail-line">{captionOf(entry)}</span>
+                    </span>
+                  )}
                 </button>
               ))}
             </div>

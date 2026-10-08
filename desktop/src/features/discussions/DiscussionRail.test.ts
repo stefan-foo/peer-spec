@@ -58,9 +58,23 @@ describe("the discussion rail", () => {
   it("places each entry at its block in document order, stacking those on one block", () => {
     const { buttons } = render();
     expect(buttons.map((button) => button.dataset.entryId)).toEqual(["b", "a", "c"]);
-    expect(buttons.map((button) => button.style.top)).toEqual(["100px", "500px", "530px"]);
+    expect(buttons.map((button) => button.style.top)).toEqual(["100px", "500px", "548px"]);
     expect(buttons[1]?.getAttribute("aria-label")).toBe("Naming, Line 3, open, unread");
     expect(buttons[1]?.querySelector(".discussion-rail-unread")).not.toBeNull();
+  });
+
+  it("shows each entry as a title over where the passage is and its state, with a bar beside its passage", () => {
+    const { buttons, container } = render();
+    expect(buttons[1]?.querySelector(".discussion-rail-title")?.textContent).toBe("Naming");
+    expect(buttons[1]?.querySelector(".discussion-rail-caption")?.textContent).toBe("Line 3 · Open");
+    // The whole title is the tooltip, since the line is cut; a bar spans each passage in the gap.
+    expect(buttons[1]?.title).toBe("Naming");
+    const bars = [...container.querySelectorAll<HTMLElement>(".discussion-rail-extent")];
+    expect(bars.map((bar) => [bar.style.top, bar.style.height])).toEqual([
+      ["100px", "100px"],
+      ["500px", "100px"],
+      ["500px", "100px"],
+    ]);
   });
 
   it("is one tab stop that arrow keys move through, and opens or closes cards", () => {

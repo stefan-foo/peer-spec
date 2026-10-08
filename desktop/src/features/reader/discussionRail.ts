@@ -66,8 +66,11 @@ export const railSizes = {
   markersWidth: 24,
   /** The space kept between the text and the rail, and between the rail and the frame's edge. */
   gap: 12,
-  entryHeight: 26,
-  markerHeight: 22,
+  /** Two lines: the title, then where the passage is and its state (Swift's rail row). */
+  entryHeight: 44,
+  markerHeight: 24,
+  /** The least space between the text and the rail that has room for the passage bars. */
+  extentBarGap: 8,
   /** The space between stacked entries. */
   spacing: 4,
 } as const;
@@ -78,6 +81,8 @@ export interface RailLayout {
   /** The rail's left edge in the frame. */
   left: number;
   width: number;
+  /** The space between the right edge of the text and the rail, where each passage's bar is drawn. */
+  gap: number;
 }
 
 /**
@@ -89,13 +94,10 @@ export function railLayout(width: number, zoom: number): RailLayout {
   const textRight = width - room;
   const { gap, entriesWidth, entriesMinimumWidth, markersWidth } = railSizes;
   if (room >= entriesMinimumWidth + 2 * gap) {
-    return { mode: "entries", left: textRight + gap, width: Math.min(entriesWidth, room - 2 * gap) };
+    return { mode: "entries", left: textRight + gap, width: Math.min(entriesWidth, room - 2 * gap), gap };
   }
-  return {
-    mode: "markers",
-    left: Math.max(0, textRight + Math.min(gap, Math.max(0, (room - markersWidth) / 2))),
-    width: markersWidth,
-  };
+  const markersGap = Math.min(gap, Math.max(0, (room - markersWidth) / 2));
+  return { mode: "markers", left: Math.max(0, textRight + markersGap), width: markersWidth, gap: markersGap };
 }
 
 /**
