@@ -26,6 +26,7 @@ mod bindings;
 mod commands;
 mod content;
 mod exit_deadline;
+mod external_launch;
 mod instance;
 mod launch;
 mod log;
@@ -50,6 +51,10 @@ pub const INTERFACE_NAME: &str = "Peer Spec Desktop";
 
 /// Opens the workbench named by the command line and runs the application until it exits.
 ///
+/// A process started only to open or reveal a path outside the application job
+/// ([`external_launch`]) performs that and exits instead. The application process first places
+/// itself in the core's application job, so every process it starts ends with it.
+///
 /// # Panics
 ///
 /// Panics when Tauri cannot start its runtime, event loop or main window; there is no interface
@@ -57,7 +62,20 @@ pub const INTERFACE_NAME: &str = "Peer Spec Desktop";
 pub fn run() {
     use tauri::Manager as _;
 
-    let launched = state::LaunchedWorkbench::open(std::env::args_os().skip(1));
+    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(action) = external_launch::requested_action(&arguments) {
+        std::process::exit(external_launch::serve(&action));
+    }
+    // Before any child process starts: a child created earlier would not be in the job.
+    if let Err(error) = peer_spec_core::contain_application_processes() {
+        log::warning(
+            "desktop.process",
+            format_args!(
+                "{error}. Git or agent processes may outlive Peer Spec if it is ended abruptly; end any left in Task Manager."
+            ),
+        );
+    }
+    let launched = state::LaunchedWorkbench::open(arguments);
     let runtime = web_engine::runtime(launched.opened_data_directory().as_deref());
     let mut context = tauri::generate_context!();
     content::permit_isolation_frame(&mut context);

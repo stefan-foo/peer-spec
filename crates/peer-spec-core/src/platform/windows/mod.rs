@@ -47,8 +47,8 @@ pub(crate) use metadata::file_index;
 pub(crate) use metadata::{link_count, modified_time, name_case, path_stat};
 pub(crate) use paths::{canonicalize, reported_path, user_folders};
 pub(crate) use process::{
-    ProcessTree, exit_signal, git_install_locations, operating_system_release,
-    unblock_child_exit_signal,
+    ProcessTree, contain_application_processes, exit_signal, git_install_locations,
+    launch_outside_application_job, operating_system_release, unblock_child_exit_signal,
 };
 pub(crate) use programs::{
     NATIVE_TARGET_TRIPLE, codex_fallback, codex_locations, codex_relocation, native_program_refusal,
