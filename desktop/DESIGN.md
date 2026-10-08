@@ -701,8 +701,9 @@ Each is a deliberate departure, with its reason:
       project has a location) and **Waiting for you**. Home has no composer, destination pop-ups
       or skill suggestions: a specification-wide discussion exists only inside a selected
       specification, so its start field belongs to that specification's discussions view. The strip
-      lists up to five open discussions that need the person across the catalog, attention first
-      (the core's `waiting_discussions` order): kind icon, title, the attention badge (Question,
+      lists up to five open discussions across the catalog from the first page of the core's inbox
+      (`discussion_inbox`): those that need input or are ready for review, then unread ones, in the
+      core's order. Each row has a kind icon, title, the attention badge (Question,
       Review, Failed, Paused) or the unread dot, the specification's name as secondary text and the
       relative time. **Show all N** expands the strip in place (**Show fewer** collapses it). With
       nothing waiting the strip is not drawn at all. Choosing a row opens the discussion in its
@@ -711,8 +712,9 @@ Each is a deliberate departure, with its reason:
       Space opens. Below 560 px of content the specification name is dropped before the title.
     - _Sidebar._ A **Home** row sits above the Projects header, selected while Home is shown, and
       carries a count badge ("99+" beyond 99; tooltip "Waiting for you"). Choosing it clears the
-      selection. The count and the strip come from one read of the core that follows the change
-      feed and never polls.
+      selection. The badge is the inbox's Waiting for you count (needs input plus ready for review);
+      it and the strip come from one read of the core that follows the change feed
+      (`DiscussionGroupChanged`, catalog changes) and never polls.
     - _Start._ A window reopens the specification it last showed when the catalog still lists it
       and its folder is available, and shows Home otherwise, with no message. The id is a
       presentation preference of the window, kept by the host beside the window geometry

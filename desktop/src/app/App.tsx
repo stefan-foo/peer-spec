@@ -17,7 +17,7 @@ import { ReaderControlsProvider, type ReaderDocument } from "../features/reader/
 import { ReaderPlaceholder } from "../features/reader/ReaderPlaceholder";
 import { SettingsDialog } from "../features/settings/SettingsDialog";
 import { type HostState, loadHostState } from "../ipc/appInfo";
-import type { WaitingDiscussion } from "../ipc/discussions";
+import type { DiscussionInboxRow } from "../generated/bindings";
 import { currentPlatform } from "../theme/platform";
 import type { AppearanceModel } from "../theme/useAppearance";
 import { SidebarTitleBar, WindowToolbar } from "./WindowToolbar";
@@ -177,7 +177,7 @@ function Workbench({
   // A discussion chosen in Home's "Waiting for you" opens where it lives: a specification
   // discussion in its specification's Discussions pane, a block discussion at its passage.
   const openWaiting = useCallback(
-    ({ discussion }: WaitingDiscussion) => {
+    ({ discussion }: DiscussionInboxRow) => {
       onSelectionChange({ kind: "specification", id: discussion.specification_id });
       if (discussion.scope === "Inline") {
         openDiscussionAtPassageIn(discussion.specification_id, discussion.id);
@@ -292,7 +292,7 @@ function ContentArea({
   /** Nothing is selected (not merely still loading), so Home takes the reader's place. */
   showsHome: boolean;
   onOpenDocument: (specificationId: string, path: string) => void;
-  onOpenWaiting: (item: WaitingDiscussion) => void;
+  onOpenWaiting: (item: DiscussionInboxRow) => void;
 }) {
   const { panelOpen } = useDiscussions();
   return (
