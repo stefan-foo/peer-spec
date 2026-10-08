@@ -56,9 +56,8 @@ use std::path::PathBuf;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{
     HELD_DIRECTORY_RENAME, NATIVE_TARGET_TRIPLE, SOURCE_REPLACEMENT, codex_fallback,
-    codex_locations, codex_relocation, exchange, filesystem_kind, is_cloud_synced,
-    is_sharing_violation, name_case, native_program_refusal, object_identity, rename_no_replace,
-    rename_replace,
+    codex_locations, codex_relocation, exchange, filesystem_kind, is_sharing_violation, name_case,
+    native_program_refusal, object_identity, rename_no_replace, rename_replace,
 };
 #[cfg(unix)]
 pub(crate) use unix::{
@@ -75,13 +74,13 @@ pub(crate) use windows::{
     HELD_DIRECTORY_RENAME, NATIVE_TARGET_TRIPLE, ProcessTree, SOURCE_REPLACEMENT, access_mode,
     canonicalize, codex_fallback, codex_locations, codex_relocation, create_child_directory,
     create_directory_with, create_file, create_new_child_file, exchange, exit_signal,
-    filesystem_kind, git_install_locations, grants_group_or_other, inherit_access, is_cloud_synced,
-    is_executable, is_sharing_violation, link_count, modified_time, name_case,
-    native_program_refusal, object_identity, open_child, open_child_metadata, open_directory,
-    open_directory_following, open_guarded, open_refusal, operating_system_release, path_stat,
-    read_directory, remove_child, rename_no_replace, rename_replace, reported_path,
-    set_access_mode, set_file_access_mode, set_modified_time, sync_directory, sync_directory_path,
-    unblock_child_exit_signal, user_folders,
+    filesystem_kind, git_install_locations, grants_group_or_other, inherit_access, is_executable,
+    is_sharing_violation, link_count, modified_time, name_case, native_program_refusal,
+    object_identity, open_child, open_child_metadata, open_directory, open_directory_following,
+    open_guarded, open_refusal, operating_system_release, path_stat, read_directory, remove_child,
+    rename_no_replace, rename_replace, reported_path, set_access_mode, set_file_access_mode,
+    set_modified_time, sync_directory, sync_directory_path, unblock_child_exit_signal,
+    user_folders,
 };
 
 /// Symbolic links, for tests that build link fixtures. Since the enforcement probe (T1.24)
@@ -202,16 +201,6 @@ pub(crate) enum OpenRefusal {
         expect(dead_code, reason = "only Windows has short-name aliases")
     )]
     ShortNameAlias,
-    /// The entry is a cloud placeholder whose data is not on this device ([`Residency`]); the
-    /// open stopped before requesting data access, so nothing was downloaded (SPEC-008 D26).
-    #[cfg_attr(
-        not(windows),
-        expect(
-            dead_code,
-            reason = "only the Windows module detects placeholders so far; macOS is T1.12's Mac session"
-        )
-    )]
-    OnlineOnly,
 }
 
 impl std::fmt::Display for OpenRefusal {
@@ -221,48 +210,11 @@ impl std::fmt::Display for OpenRefusal {
             Self::NotFound => "The entry does not exist.",
             Self::NotADirectory => "The entry is not a directory.",
             Self::ShortNameAlias => "The file name is a short-name (8.3) alias; use its long name.",
-            Self::OnlineOnly => {
-                "The file is online only, so Peer Spec did not read or download it. Make it available on this device (in OneDrive: Always keep on this device) to read it."
-            }
         })
     }
 }
 
 impl std::error::Error for OpenRefusal {}
-
-/// Whether `error` is an [`OpenRefusal::OnlineOnly`] refusal.
-pub(crate) fn is_online_only(error: &std::io::Error) -> bool {
-    error
-        .get_ref()
-        .and_then(|inner| inner.downcast_ref::<OpenRefusal>())
-        == Some(&OpenRefusal::OnlineOnly)
-}
-
-/// Whether an entry's data is stored on this device, judged from metadata only (directory
-/// enumeration or attributes of a handle without data access), never by reading.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Residency {
-    /// The data is local; reading it downloads nothing.
-    Local,
-    /// A cloud placeholder whose data is not local: reading it would make the sync engine
-    /// download it (Windows `RECALL_ON_DATA_ACCESS`, `RECALL_ON_OPEN` or `OFFLINE`).
-    #[cfg_attr(
-        not(windows),
-        expect(
-            dead_code,
-            reason = "only the Windows module detects placeholders so far; macOS is T1.12's Mac session"
-        )
-    )]
-    OnlineOnly,
-}
-
-/// One entry of a directory listing, as enumeration reports it, without opening the entry.
-#[derive(Clone, Debug)]
-pub(crate) struct ListedEntry {
-    /// The stored name; it may not be Unicode.
-    pub name: std::ffi::OsString,
-    pub residency: Residency,
-}
 
 /// A primitive this operating system's module cannot provide yet. It travels inside an
 /// `std::io::Error` of kind `Unsupported`; [`unavailable_reason`] recovers it so the domain can

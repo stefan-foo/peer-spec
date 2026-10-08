@@ -30,8 +30,7 @@
 
 .PARAMETER DataDirectory
     Absolute data directory for the app. Default: a new directory under
-    %LOCALAPPDATA%\peerspec-idle-check, removed afterwards. A directory you pass is kept. The core
-    refuses data directories under OneDrive.
+    %LOCALAPPDATA%\peerspec-idle-check, removed afterwards. A directory you pass is kept.
 
 .PARAMETER IdleSeconds
     How long the app is left alone after launch. Default 120. Startup is part of the period.

@@ -1265,13 +1265,6 @@ export type ProjectRow = {
 	catalog_generation: number,
 	/**  Whether agents and network Git may run for this project's specifications (D39). */
 	trust: ProjectTrust,
-	/**
-	 *  Whether the project folder lies in a cloud-synchronized location (OneDrive and similar,
-	 *  SPEC-008 D26, DR-24): Peer Spec's own reads skip online-only files there, while Git and
-	 *  agent commands are not blocked and may download them. Interfaces show a warning. `None`
-	 *  when the check failed; the failure is logged. Additive; not carried by the FFI yet.
-	 */
-	cloud_synced: boolean | null,
 };
 
 /**  How projects are ordered in the catalog. */
@@ -1970,11 +1963,6 @@ export type SpecificationRow = {
 	modified_at: number | null,
 	/**  Latest committed comment, correction, agent reply or resolution event, in UTC. */
 	last_activity_at: string | null,
-	/**
-	 *  As [`ProjectRow::cloud_synced`], for this specification's folder. A specification inside a
-	 *  project carries its project's value.
-	 */
-	cloud_synced: boolean | null,
 };
 
 /**  How specifications are ordered inside a project and among standalone specifications. */
@@ -2019,36 +2007,32 @@ export type StoreRefusal =
 ({ InUse: {
 	path: string,
 	holder: DataDirectoryHolder | null,
-} }) & { CloudProviderRoot?: never; CreatedByNewerVersion?: never; NeedsFreshStart?: never; NetworkFilesystem?: never; NotADataDirectory?: never; NotWritable?: never; SqliteMismatch?: never } | 
+} }) & { CreatedByNewerVersion?: never; NeedsFreshStart?: never; NetworkFilesystem?: never; NotADataDirectory?: never; NotWritable?: never; SqliteMismatch?: never } | 
 /**  The directory cannot be created, locked or written. No other directory is tried. */
 ({ NotWritable: {
 	path: string,
 	reason: string,
-} }) & { CloudProviderRoot?: never; CreatedByNewerVersion?: never; InUse?: never; NeedsFreshStart?: never; NetworkFilesystem?: never; NotADataDirectory?: never; SqliteMismatch?: never } | 
+} }) & { CreatedByNewerVersion?: never; InUse?: never; NeedsFreshStart?: never; NetworkFilesystem?: never; NotADataDirectory?: never; SqliteMismatch?: never } | 
 /**  The directory is on a filesystem that is not local to this computer. */
 ({ NetworkFilesystem: {
 	path: string,
-} }) & { CloudProviderRoot?: never; CreatedByNewerVersion?: never; InUse?: never; NeedsFreshStart?: never; NotADataDirectory?: never; NotWritable?: never; SqliteMismatch?: never } | 
-/**  The directory is inside a known cloud-provider synchronization root. */
-({ CloudProviderRoot: {
-	path: string,
-} }) & { CreatedByNewerVersion?: never; InUse?: never; NeedsFreshStart?: never; NetworkFilesystem?: never; NotADataDirectory?: never; NotWritable?: never; SqliteMismatch?: never } | 
+} }) & { CreatedByNewerVersion?: never; InUse?: never; NeedsFreshStart?: never; NotADataDirectory?: never; NotWritable?: never; SqliteMismatch?: never } | 
 /**  The directory holds a store from before the baseline; Start fresh archives it beside itself. */
 ({ NeedsFreshStart: {
 	path: string,
-} }) & { CloudProviderRoot?: never; CreatedByNewerVersion?: never; InUse?: never; NetworkFilesystem?: never; NotADataDirectory?: never; NotWritable?: never; SqliteMismatch?: never } | 
+} }) & { CreatedByNewerVersion?: never; InUse?: never; NetworkFilesystem?: never; NotADataDirectory?: never; NotWritable?: never; SqliteMismatch?: never } | 
 /**  The directory holds other files and no Peer Spec data; its files are never archived or changed. */
 ({ NotADataDirectory: {
 	path: string,
-} }) & { CloudProviderRoot?: never; CreatedByNewerVersion?: never; InUse?: never; NeedsFreshStart?: never; NetworkFilesystem?: never; NotWritable?: never; SqliteMismatch?: never } | 
+} }) & { CreatedByNewerVersion?: never; InUse?: never; NeedsFreshStart?: never; NetworkFilesystem?: never; NotWritable?: never; SqliteMismatch?: never } | 
 /**  The directory holds a store or object layout written by a newer core version. */
 ({ CreatedByNewerVersion: {
 	path: string,
-} }) & { CloudProviderRoot?: never; InUse?: never; NeedsFreshStart?: never; NetworkFilesystem?: never; NotADataDirectory?: never; NotWritable?: never; SqliteMismatch?: never } | 
+} }) & { InUse?: never; NeedsFreshStart?: never; NetworkFilesystem?: never; NotADataDirectory?: never; NotWritable?: never; SqliteMismatch?: never } | 
 /**  The linked SQLite library differs from the reviewed source or required options. */
 ({ SqliteMismatch: {
 	difference: string,
-} }) & { CloudProviderRoot?: never; CreatedByNewerVersion?: never; InUse?: never; NeedsFreshStart?: never; NetworkFilesystem?: never; NotADataDirectory?: never; NotWritable?: never };
+} }) & { CreatedByNewerVersion?: never; InUse?: never; NeedsFreshStart?: never; NetworkFilesystem?: never; NotADataDirectory?: never; NotWritable?: never };
 
 /**
  *  What a committed submission did besides posting. Run, job and steering identities equal the

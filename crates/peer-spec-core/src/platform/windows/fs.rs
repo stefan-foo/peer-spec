@@ -12,10 +12,9 @@ use crate::platform::windows::nt::{
     refuses_reparse_tag, require_followable, sharing_backoff, status_error, wide_path,
     zeroed_status_block,
 };
-use crate::platform::windows::placeholders::{require_local, residency};
 use crate::platform::{
-    AccessMode, FileCreation, HeldDirectoryRename, ListedEntry, OpenGuard, OpenRefusal,
-    SourceReplacement, Unavailable,
+    AccessMode, FileCreation, HeldDirectoryRename, OpenGuard, OpenRefusal, SourceReplacement,
+    Unavailable,
 };
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
@@ -79,30 +78,28 @@ pub(crate) fn open_directory_following(path: &Path) -> io::Result<File> {
 /// Opens one named child of a held directory, read-only, relative to the parent's handle and
 /// without traversing a reparse point. `directory` also refuses a non-directory entry; a refused
 /// reparse point is [`OpenRefusal::Link`] either way, as a link is on Unix.
-///
-/// Data access is requested only for an entry whose data is on this device (design §4.3): the
-/// entry is first opened for attributes only, a link or a placeholder whose data is not local is
-/// refused there ([`OpenRefusal::OnlineOnly`]), and only then is that same file object reopened for
-/// reading. The reading handle's attributes are checked again; see `placeholders` for the race
-/// that remains.
 pub(crate) fn open_child(parent: &File, name: &OsStr, directory: bool) -> io::Result<File> {
-    let entry = open_child_metadata(parent, name)?;
-    require_local(&entry)?;
-    // An empty name relative to the checked handle reopens the same file object, so the data
-    // handle names exactly the entry whose attributes were just read.
-    let data = open_relative(
-        &entry,
-        &Request {
-            access: FILE_GENERIC_READ,
-            disposition: FILE_OPEN,
-            options: if directory { FILE_DIRECTORY_FILE } else { 0 },
-            attributes: 0,
-            security: std::ptr::null(),
-            name: OsStr::new(""),
-        },
-    )?;
-    require_local(&data)?;
-    Ok(data)
+    require_component(name)?;
+    let request = |options| Request {
+        access: FILE_GENERIC_READ,
+        disposition: FILE_OPEN,
+        options,
+        attributes: 0,
+        security: std::ptr::null(),
+        name,
+    };
+    match open_relative(
+        parent,
+        &request(if directory { FILE_DIRECTORY_FILE } else { 0 }),
+    ) {
+        Ok(file) => require_followable(file),
+        Err(error) if directory && error.raw_os_error() == Some(ERROR_DIRECTORY as i32) => {
+            // A link to a file is not a directory, but it is reported as the link it is.
+            require_followable(open_relative(parent, &request(0))?)?;
+            Err(error)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Opens one named child of a held directory for its metadata only, relative to the parent's
@@ -305,11 +302,9 @@ pub(crate) fn read_directory(directory: &File) -> io::Result<DirectoryEntries> {
     })
 }
 impl DirectoryEntries {
-    /// The next entry, including `.` and `..`, or `None` at the end of the directory. Its
-    /// residency comes from the attributes the enumeration reports, so a placeholder is classified
-    /// without being opened. Names keep any unpaired UTF-16 surrogate; converting them to `String`
-    /// fails.
-    pub(crate) fn next_entry(&mut self) -> io::Result<Option<ListedEntry>> {
+    /// The next entry name, including `.` and `..`, or `None` at the end of the directory.
+    /// Names keep any unpaired UTF-16 surrogate; converting them to `String` fails.
+    pub(crate) fn next_name(&mut self) -> io::Result<Option<OsString>> {
         loop {
             if let Some(offset) = self.next {
                 let base = self.buffer.as_ptr().cast::<u8>();
@@ -317,20 +312,16 @@ impl DirectoryEntries {
                 // NextEntryOffset chain: `offset` is 0 or a sum of those offsets, so it points at
                 // a FILE_FULL_DIR_INFO followed by its FileNameLength bytes of name inside the
                 // filled part of the buffer. Fields are read unaligned.
-                let (next, attributes, name) = unsafe {
+                let (next, name) = unsafe {
                     let entry = base.add(offset).cast::<FILE_FULL_DIR_INFO>();
                     let next = std::ptr::addr_of!((*entry).NextEntryOffset).read_unaligned();
-                    let attributes = std::ptr::addr_of!((*entry).FileAttributes).read_unaligned();
                     let length = std::ptr::addr_of!((*entry).FileNameLength).read_unaligned();
                     let name = std::ptr::addr_of!((*entry).FileName).cast::<u16>();
                     let units = std::slice::from_raw_parts(name, length as usize / 2);
-                    (next, attributes, OsString::from_wide(units))
+                    (next, OsString::from_wide(units))
                 };
                 self.next = (next != 0).then(|| offset + next as usize);
-                return Ok(Some(ListedEntry {
-                    name,
-                    residency: residency(attributes),
-                }));
+                return Ok(Some(name));
             }
             if self.finished {
                 return Ok(None);
@@ -656,7 +647,6 @@ fn is_unsupported_class(error: &io::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::Residency;
     use std::io::Write;
 
     struct Scratch(std::path::PathBuf);
@@ -685,9 +675,8 @@ mod tests {
         drop(file);
         let mut names = Vec::new();
         let mut entries = read_directory(&folder).expect("enumerate");
-        while let Some(entry) = entries.next_entry().expect("next entry") {
-            assert_eq!(entry.residency, Residency::Local);
-            names.push(entry.name.into_string().unwrap());
+        while let Some(name) = entries.next_name().expect("next name") {
+            names.push(name.into_string().unwrap());
         }
         names.sort();
         assert_eq!(names, [".", "..", "a.md"]);
@@ -817,53 +806,34 @@ mod tests {
         assert!(read == content, "the compressed file read different bytes");
     }
 
-    /// SCN-155 and SCN-219 at the platform boundary, with `FILE_ATTRIBUTE_OFFLINE` standing in for
-    /// a sync engine's placeholder: enumeration classifies the entry without opening it, and an
-    /// open refuses it before requesting data access, also when it became a placeholder after
-    /// being listed as local.
+    /// A file whose attributes mark its data as not local (`FILE_ATTRIBUTE_OFFLINE`, standing in
+    /// for a sync engine's placeholder) is opened and read like any other file: Windows fetches
+    /// such data on read, as for any editor (SPEC-008 design §4.3 amendment 2026-10-08).
     #[test]
-    fn placeholders_are_listed_online_only_and_refused_before_data_access() {
+    fn files_marked_offline_are_read_like_any_file() {
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_OFFLINE, SetFileAttributesW,
+        };
         let scratch = scratch();
-        std::fs::write(scratch.0.join("local.md"), b"local").unwrap();
-        std::fs::write(scratch.0.join("remote.md"), b"remote").unwrap();
+        let path = scratch.0.join("remote.md");
+        std::fs::write(&path, b"remote").unwrap();
+        let wide = wide_path(path.as_os_str());
+        // SAFETY: `wide` is a NUL-terminated path that lives for the duration of the call.
+        let changed = unsafe {
+            SetFileAttributesW(
+                wide.as_ptr(),
+                FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_ARCHIVE,
+            )
+        };
+        assert_ne!(changed, 0, "{}", io::Error::last_os_error());
         let root = open_directory(&scratch.0).unwrap();
-        assert!(crate::platform::fixtures::make_online_only(
-            &scratch.0.join("remote.md")
-        ));
-        let mut listed = Vec::new();
-        let mut entries = read_directory(&root).unwrap();
-        while let Some(entry) = entries.next_entry().unwrap() {
-            listed.push((entry.name.into_string().unwrap(), entry.residency));
-        }
-        listed.sort_by(|a, b| a.0.cmp(&b.0));
-        assert_eq!(
-            listed,
-            [
-                (".".to_owned(), Residency::Local),
-                ("..".to_owned(), Residency::Local),
-                ("local.md".to_owned(), Residency::Local),
-                ("remote.md".to_owned(), Residency::OnlineOnly),
-            ]
-        );
-        let refused = open_child(&root, OsStr::new("remote.md"), false).unwrap_err();
-        assert_eq!(open_refusal(&refused), Some(OpenRefusal::OnlineOnly));
-        assert!(crate::platform::is_online_only(&refused));
-        // Attributes stay readable, and a local sibling reads through the reopened handle.
-        assert!(open_child_metadata(&root, OsStr::new("remote.md")).is_ok());
         let mut read = Vec::new();
         std::io::Read::read_to_end(
-            &mut open_child(&root, OsStr::new("local.md"), false).unwrap(),
+            &mut open_child(&root, OsStr::new("remote.md"), false).unwrap(),
             &mut read,
         )
         .unwrap();
-        assert_eq!(read, b"local");
-        // A local directory is opened as one, and a file still is not a directory.
-        std::fs::create_dir(scratch.0.join("folder")).unwrap();
-        assert!(open_child(&root, OsStr::new("folder"), true).is_ok());
-        assert_eq!(
-            open_refusal(&open_child(&root, OsStr::new("local.md"), true).unwrap_err()),
-            Some(OpenRefusal::NotADirectory)
-        );
+        assert_eq!(read, b"remote");
     }
 
     #[test]
