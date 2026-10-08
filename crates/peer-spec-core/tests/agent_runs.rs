@@ -12,8 +12,7 @@ use std::time::{Duration, Instant};
 struct Fixture {
     /// The specification (and, for repository acceptance, its repository) under test.
     root: PathBuf,
-    /// The data directory. It lives in the temporary folder, because a data directory inside a
-    /// cloud-synchronized folder (such as a repository under OneDrive) is refused.
+    /// The data directory, in the temporary folder.
     state: PathBuf,
     /// Absent only while `restart` releases the data directory.
     app: Option<Workbench>,

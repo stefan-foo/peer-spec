@@ -424,3 +424,23 @@ improvement 65. Core and FFI are unchanged. The Swift app needs an equivalent of
   src/app/ViewMenu.test.ts src/app/appCommands.test.ts`; on Swift, a native check at the default
   window size that the full title and every tab label show without truncation, a narrow window
   collapses the last tabs into More, and Control+Tab moves between files.
+
+## 26. 2026-10-08: Cloud restrictions removed (D43)
+
+Written on Windows; nothing built or run on macOS. Supersedes §22.
+
+- **Core:** cloud-synced folders are ordinary folders on every OS. `StoreRefusal::CloudProviderRoot`
+  is removed from the core and from the UniFFI enum in `crates/peer-spec-ffi/src/lib.rs`, so a data
+  directory in iCloud Drive, `~/Library/CloudStorage` or `~/Library/Mobile Documents` is accepted.
+  `platform::is_cloud_synced`, `OpenRefusal::OnlineOnly`, `platform::Residency` and
+  `ListedEntry` are gone; `unix::fs::DirectoryEntries::next_name` is public again. The §22
+  macOS work (`IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES`, `SF_DATALESS`, macOS P6) is dropped:
+  a dataless file is materialized by macOS when the core reads it.
+- **Swift adoption:** remove the `.cloudProviderRoot` cases from
+  `macOS/PeerSpecApp/Features/Projects/StoreRefusalView.swift` (title, explanation, path and the
+  retry and Start fresh switches); the regenerated bindings no longer have the case, so the app
+  does not compile until it is removed. `ProjectRow.cloud_synced` and
+  `SpecificationRow.cloud_synced` no longer exist; do not add the §22 warning glyph.
+- **Verify:** `./scripts/test-core.sh -p peer-spec-core data_directory files:: reader:: catalog`,
+  then `build-app.sh` and `scripts/test-native-storage.sh`. Open a specification in an iCloud
+  Drive folder with an evicted file (`brctl evict`): it is listed and opens after download.

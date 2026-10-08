@@ -202,9 +202,6 @@ pub enum StoreRefusal {
     NetworkFilesystem {
         path: String,
     },
-    CloudProviderRoot {
-        path: String,
-    },
     /// Offer Start fresh, which archives the directory beside itself.
     NeedsFreshStart {
         path: String,
@@ -233,7 +230,6 @@ impl From<core::StoreRefusal> for StoreRefusal {
             },
             core::StoreRefusal::NotWritable { path, reason } => Self::NotWritable { path, reason },
             core::StoreRefusal::NetworkFilesystem { path } => Self::NetworkFilesystem { path },
-            core::StoreRefusal::CloudProviderRoot { path } => Self::CloudProviderRoot { path },
             core::StoreRefusal::NeedsFreshStart { path } => Self::NeedsFreshStart { path },
             core::StoreRefusal::NotADataDirectory { path } => Self::NotADataDirectory { path },
             core::StoreRefusal::CreatedByNewerVersion { path } => {

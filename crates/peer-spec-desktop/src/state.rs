@@ -46,7 +46,7 @@ impl LaunchedWorkbench {
 
     /// The data directory of the open workbench; `None` while the open is refused. Per-directory
     /// state the host writes (the web engine profile, window state) lives only in a directory the
-    /// core opened, never in one it refused (a cloud-synchronized or archived directory).
+    /// core opened, never in one it refused (an in-use or archived directory).
     pub(crate) fn opened_data_directory(&self) -> Option<PathBuf> {
         self.workbench()
             .ok()

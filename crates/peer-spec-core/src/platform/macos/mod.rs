@@ -14,4 +14,4 @@ pub(crate) use identity::object_identity;
 pub(crate) use programs::{
     NATIVE_TARGET_TRIPLE, codex_fallback, codex_locations, codex_relocation, native_program_refusal,
 };
-pub(crate) use volume::{filesystem_kind, is_cloud_synced, name_case};
+pub(crate) use volume::{filesystem_kind, name_case};

@@ -2,7 +2,6 @@
 """Increment-0 proof harness for SPEC-008 (task T0.4).
 
     python scripts/proof.py p7 [--git PATH] [--out DIR]
-    python scripts/proof.py p6 [--timeout SECONDS] [--dry-run] [--out DIR]
 
 Each proof runs on the current host and writes `proof-<id>-<target>.md` into
 `.specs/SPEC-008-tauri-desktop/evidence/` (layout in that folder's README). Exit status 0 means
@@ -1471,136 +1470,9 @@ def proof_p2(codex: Path | None, out: Path, modes: list[str], handshake_only: bo
     return 0 if report.passed else 1
 
 
-# P6: cloud placeholders are never hydrated by Peer Spec's own reads (design §4.3, REQ-048.5, D26) ----
-
-FILE_ATTRIBUTE_OFFLINE = 0x1000
-FILE_ATTRIBUTE_RECALL_ON_OPEN = 0x40000
-FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS = 0x400000
-NOT_LOCAL = FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE
-P6_TEST = "files::inventory_tests::p6_core_reads_of_a_onedrive_folder"
-
-
-def file_attributes(path: Path) -> int:
-    """Attributes from the directory entry only (`GetFileAttributesW`), so nothing is downloaded."""
-    import ctypes
-
-    value = ctypes.windll.kernel32.GetFileAttributesW(str(path))
-    if value == 0xFFFFFFFF:
-        raise OSError(ctypes.GetLastError(), f"GetFileAttributesW failed for {path}")
-    return value
-
-
-def make_online_only(path: Path, timeout: float) -> tuple[bool, int]:
-    """Asks OneDrive to free the file's space (`attrib +U -P`, as "Free up space" does) and waits until its
-    attributes show that the data is no longer local. OneDrive frees space only after the file is uploaded,
-    so the request is repeated until then."""
-    import time
-
-    deadline = time.monotonic() + timeout
-    while True:
-        subprocess.run(["attrib", "+U", "-P", str(path)], capture_output=True, check=False)
-        attributes = file_attributes(path)
-        if attributes & NOT_LOCAL:
-            return True, attributes
-        if time.monotonic() > deadline:
-            return False, attributes
-        time.sleep(2)
-
-
-def run_p6_phase(folder: Path, phase: str) -> tuple[bool, list[str], str]:
-    """Runs the core side of P6 (an ignored core test) in one phase; returns its `P6 …` lines."""
-    env = {**os.environ, "PEER_SPEC_P6_DIR": str(folder), "PEER_SPEC_P6_PHASE": phase}
-    command = ["pwsh", "-NoProfile", "-File", str(REPO_ROOT / "scripts" / "test-core.ps1"), "-p", "peer-spec-core", "--lib",
-               P6_TEST, "--", "--ignored", "--exact", "--nocapture", "--test-threads=1"]
-    result = subprocess.run(command, cwd=REPO_ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    output = result.stdout + result.stderr
-    lines = [line.strip() for line in output.splitlines() if line.strip().startswith("P6 ")]
-    ran = "1 passed" in output or "1 failed" in output
-    return result.returncode == 0 and ran, lines, " ".join(command)
-
-
-def proof_p6(out: Path, timeout: float, dry_run: bool) -> int:
-    if sys.platform != "win32":
-        print("P6 on macOS runs in the Mac session (SF_DATALESS, T1.12); this harness covers Windows OneDrive", file=sys.stderr)
-        return 2
-    root_text = os.environ.get("OneDrive") or os.environ.get("OneDriveConsumer") or os.environ.get("OneDriveCommercial")
-    if not root_text or not Path(root_text).is_dir():
-        print("OneDrive is not configured on this host (%OneDrive% is unset)", file=sys.stderr)
-        return 2
-    folder = Path(root_text) / f"peer-spec-proof-p6-{os.getpid()}"
-    steps = [
-        f"Create the disposable folder `{folder}` in the user's OneDrive with `README.md` (referencing `image.png`), `present.md`, `online.md` and `image.png`.",
-        "Make `online.md` and `image.png` online only with `attrib +U -P` (OneDrive's \"Free up space\") and wait until their attributes show "
-        "`RECALL_ON_DATA_ACCESS`, `RECALL_ON_OPEN` or `OFFLINE`; attributes are read with `GetFileAttributesW` (directory metadata, no download).",
-        f"Run the core's inventory, read and render (`{P6_TEST}`, phase `inventory`) through `scripts/test-core.ps1`.",
-        "Make `present.md`, local during the inventory, online only the same way (SCN-219), then run the core's read (phase `read`).",
-        "Compare every placeholder's attributes after the core runs with those before: a hydrated file would lose its recall attributes.",
-        "Delete the folder (deleting a placeholder downloads nothing).",
-    ]
-    if dry_run:
-        print("P6 dry run: nothing was created or changed. The proof would:")
-        for number, step in enumerate(steps, 1):
-            print(f"  {number}. {step}")
-        return 0
-    report = Report("P6", "Cloud placeholders are not hydrated by Peer Spec's reads",
-                    {"OneDrive root": f"`{root_text}`", "Windows": platform.version()})
-    report.steps = steps
-    folder.mkdir()
-    try:
-        (folder / "README.md").write_text("# P6\n\n![Diagram](image.png)\n\nSee [present](present.md).\n", encoding="utf-8")
-        (folder / "present.md").write_text("# Present\n", encoding="utf-8")
-        (folder / "online.md").write_text("# Online only\n" + "x" * 4096 + "\n", encoding="utf-8")
-        # A minimal PNG signature and header; the content is never decoded.
-        (folder / "image.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 4096)
-        before: dict[str, int] = {}
-        for name in ("online.md", "image.png"):
-            dehydrated, attributes = make_online_only(folder / name, timeout)
-            report.check(f"`{name}` made online only", "recall or offline attribute set", f"attributes 0x{attributes:08X}", dehydrated)
-            before[name] = attributes
-        if not all(ok for *_, ok in report.rows):
-            report.decision = "Could not run: OneDrive did not free the files' space in time (upload pending or Files On-Demand off). Rerun with a longer `--timeout`."
-            path = report.write(out)
-            print(f"BROKEN: {path}", file=sys.stderr)
-            return 2
-        ok, lines, command = run_p6_phase(folder, "inventory")
-        report.invocations.append(f"`PEER_SPEC_P6_PHASE=inventory {command}`")
-        report.check("Core inventory, read and render (SCN-155, SCN-220)",
-                     "placeholders listed online only with guidance, never read; image unavailable with guidance",
-                     "; ".join(lines).replace("|", "/") or "no output", ok)
-        dehydrated, attributes = make_online_only(folder / "present.md", timeout)
-        report.check("`present.md` made online only after the inventory", "recall or offline attribute set", f"attributes 0x{attributes:08X}", dehydrated)
-        before["present.md"] = attributes
-        ok, lines, command = run_p6_phase(folder, "read")
-        report.invocations.append(f"`PEER_SPEC_P6_PHASE=read {command}`")
-        report.check("Core read after dehydration (SCN-219)", "refused as online only; nothing downloaded",
-                     "; ".join(lines).replace("|", "/") or "no output", ok and dehydrated)
-        for name, attributes in before.items():
-            after = file_attributes(folder / name)
-            report.check(f"`{name}` stays online only", f"recall and offline attributes unchanged (0x{attributes:08X})", f"0x{after:08X}",
-                         after & NOT_LOCAL == attributes & NOT_LOCAL != 0)
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
-    report.notes = [
-        "Attributes only show that a file is still not local after the core ran: OneDrive clears `RECALL_ON_DATA_ACCESS` when it hydrates a file. "
-        "The race D26 accepts (a dehydration after the core's check on the reading handle and before its read) is not provoked here.",
-        "Git and agent commands are not covered: they may hydrate files in cloud folders, which the project's cloud-folder warning states (D26).",
-    ]
-    report.decision = (
-        "Passed: Peer Spec's own reads refuse online-only files without hydrating them (REQ-048.5 as narrowed by D26)." if report.passed else
-        "Failed: a row above shows a hydration or a read that was not refused; REQ-048.5 does not hold on this host and the decision returns to the user (D26)."
-    )
-    path = report.write(out)
-    print(f"{'passed' if report.passed else 'FAILED'}: {path}")
-    return 0 if report.passed else 1
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="proof", required=True)
-    p6 = commands.add_parser("p6", help="Cloud placeholders (T1.12); changes the user's OneDrive: creates, dehydrates and deletes a disposable folder")
-    p6.add_argument("--timeout", type=float, default=300, help="seconds to wait for OneDrive to free a file's space")
-    p6.add_argument("--dry-run", action="store_true", help="print the steps without touching OneDrive")
-    p6.add_argument("--out", type=Path, default=EVIDENCE)
     p7 = commands.add_parser("p7", help="Git neutralisation (T0.8)")
     p7.add_argument("--git", default=shutil.which("git") or "git")
     p7.add_argument("--out", type=Path, default=EVIDENCE)
@@ -1612,8 +1484,6 @@ def main() -> int:
     p2.add_argument("--handshake-only", action="store_true", help="start the app-server with the policy but run no sandboxed command")
     p2.add_argument("--out", type=Path, default=EVIDENCE)
     args = parser.parse_args()
-    if args.proof == "p6":
-        return proof_p6(args.out, args.timeout, args.dry_run)
     if args.proof == "p2":
         return proof_p2(args.codex, args.out, args.mode or ["elevated", "unelevated"], args.handshake_only)
     if args.proof == "p7":
