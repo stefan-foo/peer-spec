@@ -57,8 +57,7 @@ struct StoreRefusalView: View {
     private var canRetry: Bool {
         switch refusal {
         case .inUse, .notWritable: true
-        case .networkFilesystem, .cloudProviderRoot, .needsFreshStart, .notADataDirectory, .createdByNewerVersion,
-             .sqliteMismatch: false
+        case .networkFilesystem, .needsFreshStart, .notADataDirectory, .createdByNewerVersion, .sqliteMismatch: false
         }
     }
 
@@ -66,7 +65,7 @@ struct StoreRefusalView: View {
         switch refusal {
         case .inUse: "lock"
         case .needsFreshStart, .createdByNewerVersion: "externaldrive.badge.exclamationmark"
-        case .notWritable, .networkFilesystem, .cloudProviderRoot, .notADataDirectory, .sqliteMismatch:
+        case .notWritable, .networkFilesystem, .notADataDirectory, .sqliteMismatch:
             "exclamationmark.triangle"
         }
     }
@@ -76,7 +75,6 @@ struct StoreRefusalView: View {
         case .inUse: "Data folder in use"
         case .notWritable: "Data folder not writable"
         case .networkFilesystem: "Data folder on a network share"
-        case .cloudProviderRoot: "Data folder in a cloud-synced location"
         case .needsFreshStart: "Earlier data cannot be opened"
         case .notADataDirectory: "Folder is not a data folder"
         case .createdByNewerVersion: "Data created by a newer version"
@@ -92,8 +90,6 @@ struct StoreRefusalView: View {
             "Peer Spec cannot write to this data folder and does not fall back to another one. Fix the folder's permissions, then retry."
         case .networkFilesystem:
             "This data folder is on a network share, where Peer Spec cannot rely on file locking. Use a folder on a local disk."
-        case .cloudProviderRoot:
-            "This data folder is inside an iCloud Drive or other cloud-storage folder, which can sync or evict its files while Peer Spec uses them. Use a folder outside it."
         case .needsFreshStart:
             "This data folder was created by an earlier version of Peer Spec and cannot be opened by this one. Start fresh keeps it as an archive beside the current folder and creates a new data folder."
         case .notADataDirectory:
@@ -110,7 +106,7 @@ struct StoreRefusalView: View {
         switch refusal {
         case let .notWritable(path, reason):
             "\(path)\n\(reason)"
-        case let .inUse(path, _), let .networkFilesystem(path), let .cloudProviderRoot(path),
+        case let .inUse(path, _), let .networkFilesystem(path),
              let .needsFreshStart(path), let .notADataDirectory(path), let .createdByNewerVersion(path):
             path
         case let .sqliteMismatch(difference):
