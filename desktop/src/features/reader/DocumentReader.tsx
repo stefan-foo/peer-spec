@@ -21,6 +21,7 @@ import {
   discussionMarkers,
   displayTitle,
   linesLabel,
+  waitsForPerson,
 } from "../discussions/discussionModel";
 import { DiscussionRail, type RailEntry } from "../discussions/DiscussionRail";
 import { InlineDiscussionCard } from "../discussions/InlineDiscussionCard";
@@ -246,7 +247,7 @@ export function DocumentReader({
           {
             id,
             label: summary?.title ?? "Draft discussion",
-            needsYou: summary?.group === "NeedsInput" || summary?.group === "ReadyForReview",
+            needsYou: waitsForPerson(summary?.group ?? null),
           },
         ];
       }),

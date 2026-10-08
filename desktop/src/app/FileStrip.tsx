@@ -13,6 +13,9 @@ const discussionsShortcut = commandShortcutLabel("toggle_discussions");
 /** A specification with more documents than this gets a filter field in the switcher menu. */
 const filterThreshold = 8;
 
+/** No document has outstanding changes; one array, so the strip's memoised sets keep their identity. */
+const noAffectedPaths: readonly string[] = [];
+
 /** The trailing Discussions tab: the specification's other view (desktop/DESIGN.md, improvement 67). */
 export interface DiscussionsTab {
   /** The Discussions view is shown; no document tab is selected then. */
@@ -173,7 +176,13 @@ function DocumentSwitcher({
  * The Discussions tab shows the specification's Discussions view, with a pill counting the
  * discussions that need the person. While Discussions is shown it is the selected tab.
  */
-export function FileStrip({ documents, shownPath, onOpen, discussions, affectedPaths = [] }: FileStripProps) {
+export function FileStrip({
+  documents,
+  shownPath,
+  onOpen,
+  discussions,
+  affectedPaths = noAffectedPaths,
+}: FileStripProps) {
   const quick = useMemo(() => quickDocuments(documents), [documents]);
   const changed = useMemo(() => new Set(affectedPaths), [affectedPaths]);
   const quickPaths = new Set(quick.map((tab) => tab.path));
@@ -289,5 +298,10 @@ export function SpecificationFileStrip({
   ...props
 }: FileStripProps & { specificationId: string }) {
   const review = useSpecificationReview(specificationId);
-  return <FileStrip {...props} affectedPaths={review.readFailure === null ? review.affectedPaths : []} />;
+  return (
+    <FileStrip
+      {...props}
+      affectedPaths={review.readFailure === null ? review.affectedPaths : noAffectedPaths}
+    />
+  );
 }
