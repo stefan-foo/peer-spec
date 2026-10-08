@@ -88,7 +88,8 @@ impl ProposalFixture {
         let run = AgentRun {
             run_id: run_id.clone(),
             conversation_id: receipt.conversation_id.clone(),
-            specification_id: spec.id.clone(),
+            specification_id: Some(spec.id.clone()),
+            project_id: None,
             captured_message_version: 1,
             context_id: uuid::Uuid::new_v4().to_string(),
             status: AgentRunStatus::Completed,

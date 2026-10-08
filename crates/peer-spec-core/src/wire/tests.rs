@@ -95,7 +95,8 @@ fn shutdown_preparation_has_a_pinned_shape_with_explicit_nulls() {
             running_turns: vec![ShutdownRun {
                 run_id: "r".into(),
                 conversation_id: "c".into(),
-                specification_id: "s".into(),
+                specification_id: Some("s".into()),
+                project_id: None,
                 status: AgentRunStatus::Running,
                 editing_worker: true,
                 stop_requested: false,
@@ -126,7 +127,7 @@ fn shutdown_preparation_has_a_pinned_shape_with_explicit_nulls() {
         },
         json!({
             "running_turns": [{"run_id": "r", "conversation_id": "c", "specification_id": "s",
-                "status": "Running", "editing_worker": true, "stop_requested": false}],
+                "project_id": null, "status": "Running", "editing_worker": true, "stop_requested": false}],
             "editing_queues": [{"specification_id": "s", "running_job_ids": ["j1"],
                 "queued_job_ids": [], "paused": false}],
             "git_checkouts": ["/repo"],

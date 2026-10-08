@@ -1,6 +1,8 @@
 //! Click-time file citation resolution; native clients own navigation and editor launching.
 use crate::{Workbench, WorkbenchError, run};
-use peer_spec_core::{Lane, references::ReferenceTarget as CoreTarget};
+use peer_spec_core::{
+    Lane, conversations::DiscussionOwner, references::ReferenceTarget as CoreTarget,
+};
 
 /// A current, checked text location for internal reveal or an explicit external editor launch.
 #[derive(uniffi::Enum)]
@@ -29,7 +31,11 @@ impl Workbench {
         let inner = self.inner.clone();
         run(Lane::Interactive, move |cancellation| {
             Ok(
-                match inner.resolve_reference(&specification_id, &reference, &cancellation)? {
+                match inner.resolve_reference(
+                    &DiscussionOwner::specification(specification_id),
+                    &reference,
+                    &cancellation,
+                )? {
                     CoreTarget::Specification {
                         specification_id,
                         relative_path,

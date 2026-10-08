@@ -335,6 +335,7 @@ pub(super) fn commit(
         }
         if saved.conversation_id != run.conversation_id
             || saved.specification_id != run.specification_id
+            || saved.project_id != run.project_id
             || saved.capture != run.capture
         {
             return Err(WorkbenchError::Conflict(

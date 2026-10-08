@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use peer_spec_core::conversations::DiscussionOwner;
 use peer_spec_core::references::ReferenceTarget;
 use peer_spec_core::{Lane, WorkbenchError, WorkbenchFailure};
 use tauri::State;
@@ -11,7 +12,8 @@ use tauri::State;
 use super::{failure, submit, workbench};
 use crate::state::LaunchedWorkbench;
 
-/// Resolves `reference` against the discussion's specification and acts on it: a launcher is
+/// Resolves `reference` against the discussion's `owner` (its specification, or a project
+/// discussion's repository root) and acts on it: a launcher is
 /// revealed in the file manager and a repository text file is opened with the system default
 /// application. A specification document is returned unopened, for the interface to show in the
 /// reader. Runs only on a user's click; the resolved target is returned in every case.
@@ -21,12 +23,12 @@ use crate::state::LaunchedWorkbench;
 #[tauri::command(rename_all = "snake_case")]
 pub async fn open_reference(
     launched: State<'_, LaunchedWorkbench>,
-    specification_id: String,
+    owner: DiscussionOwner,
     reference: String,
 ) -> Result<ReferenceTarget, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     let target = submit(Lane::Interactive, move |cancellation| {
-        workbench.resolve_reference(&specification_id, &reference, &cancellation)
+        workbench.resolve_reference(&owner, &reference, &cancellation)
     })
     .await?;
     perform_target(target, false).await

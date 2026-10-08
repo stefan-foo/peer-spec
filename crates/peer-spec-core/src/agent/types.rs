@@ -239,12 +239,18 @@ impl AgentCaptureState {
     }
 }
 /// Native snapshot retains its originating identities through navigation and provider loss.
+///
+/// Exactly one of `specification_id` and `project_id` names the run's owner, the owner of its
+/// discussion when it was admitted ([`Self::owner`]; SPEC-014 DD-01). Snapshots written before
+/// project discussions have only a specification and read unchanged.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentRun {
     pub run_id: String,
     pub conversation_id: String,
-    pub specification_id: String,
+    pub specification_id: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
     pub captured_message_version: i64,
     pub context_id: String,
     pub status: AgentRunStatus,
@@ -256,6 +262,25 @@ pub struct AgentRun {
     pub error: Option<String>,
     pub question_request: Option<AgentQuestionRequest>,
     pub capture: AgentCaptureState,
+}
+
+impl AgentRun {
+    /// The specification or project the run belongs to. A snapshot naming neither or both is a
+    /// damaged record (`RecoveryRequired`); no build writes one.
+    pub fn owner(&self) -> Result<crate::conversations::DiscussionOwner, crate::WorkbenchError> {
+        crate::conversations::DiscussionOwner::from_columns(
+            self.specification_id.as_deref(),
+            self.project_id.as_deref(),
+        )
+    }
+
+    /// The run's specification, for specification-only paths (editing queues, workers, edit
+    /// publication); a project run is refused with `Conflict`, never defaulted.
+    pub(crate) fn require_specification(&self) -> Result<&str, crate::WorkbenchError> {
+        self.specification_id
+            .as_deref()
+            .ok_or_else(crate::conversations::specification_required)
+    }
 }
 
 /// Durable steering acknowledgement; queued or sending never implies model delivery.

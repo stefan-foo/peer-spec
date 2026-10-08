@@ -1,7 +1,10 @@
 //! Global refinement settings and isolated draft rewrites. Rewrites run as cancellable core
 //! operations on the external lane, so they never occupy interactive or mutation workers.
 use crate::{Workbench, WorkbenchError, run};
-use peer_spec_core::{Lane, agent::refinement as core, preferences::InlineChatDefaults};
+use peer_spec_core::{
+    Lane, agent::refinement as core, conversations::DiscussionOwner,
+    preferences::InlineChatDefaults,
+};
 
 /// Global instructions and optional model setup, independent of every discussion's model selection.
 #[derive(uniffi::Record)]
@@ -21,7 +24,12 @@ impl Workbench {
         let inner = self.inner.clone();
         Ok(self
             .run_operation(Lane::External, operation_id, move |signal| {
-                inner.discover_refinement_skills(specification_id.as_deref(), &signal)
+                inner.discover_refinement_skills(
+                    specification_id
+                        .map(DiscussionOwner::specification)
+                        .as_ref(),
+                    &signal,
+                )
             })
             .await?
             .into())

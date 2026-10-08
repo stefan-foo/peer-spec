@@ -305,9 +305,12 @@ impl Workbench {
                 "The draft changed after this text was prepared. Submit its current text.".into(),
             ));
         }
-        let Some(conversation_id) =
-            crate::conversations::required_draft(&transaction, &request.draft_id)?.conversation_id
-        else {
+        let draft = crate::conversations::required_draft(&transaction, &request.draft_id)?;
+        // Agent mode in a project discussion is refused when kept, not only when delivered.
+        if draft.project_id.is_some() && request.mode.intent() == AgentActionIntent::RequestEdit {
+            return Err(super::capture::project_agent_mode_unavailable());
+        }
+        let Some(conversation_id) = draft.conversation_id else {
             // A first message has no discussion, so no turn to wait for.
             return Ok(None);
         };
@@ -469,15 +472,15 @@ impl Workbench {
         expected_version: i64,
     ) -> Result<FollowUpDelivery, WorkbenchError> {
         valid_id(follow_up_id)?;
-        let (follow_up, specification_id, target) = {
+        let (follow_up, owner, target) = {
             let reads = self.core.reads()?;
             let follow_up = load_one(&reads, follow_up_id)?;
             require_version(&follow_up, expected_version)?;
-            let conversation =
-                crate::conversations::required_conversation(&reads, &follow_up.conversation_id)?;
+            let owner =
+                crate::conversations::required_conversation(&reads, &follow_up.conversation_id)?
+                    .owner()?;
             let target = super::personal_run_ids(&reads, &follow_up.conversation_id)?.0;
-            let specification_id = super::turn_specification(&conversation)?.to_owned();
-            (follow_up, specification_id, target)
+            (follow_up, owner, target)
         };
         let submission_id = uuid::Uuid::new_v4().to_string();
         let _in_flight = self.agents.begin_submission(&submission_id);
@@ -485,7 +488,7 @@ impl Workbench {
             .as_deref()
             .map(|target| PreparedSteering::prepare(&self.core, target))
             .transpose()?;
-        let turn = self.prepare_follow_up_turn(&specification_id, &follow_up);
+        let turn = self.prepare_follow_up_turn(&owner, &follow_up);
         let state = self.writer()?;
         persistence::recover_published(&state)?;
         let transaction = rusqlite::Transaction::new_unchecked(
@@ -539,7 +542,7 @@ impl Workbench {
         for _ in 0..DELIVERY_ATTEMPTS {
             // Decided under the writer, so a follow-up queued meanwhile is either seen here or
             // finds this worker settled and no turn.
-            let (first, specification_id) = {
+            let (first, owner) = {
                 let state = self.writer()?;
                 // A closing workbench delivers and holds nothing; the next open holds what waits.
                 if self.agents.is_closing() {
@@ -564,9 +567,9 @@ impl Workbench {
                     phase.settled();
                     return Ok(());
                 }
-                (first, run.specification_id)
+                (first, run.owner()?)
             };
-            let turn = self.prepare_follow_up_turn(&specification_id, &first);
+            let turn = self.prepare_follow_up_turn(&owner, &first);
             let state = self.writer()?;
             if self.agents.is_closing() {
                 phase.settled();
@@ -625,12 +628,12 @@ impl Workbench {
     /// The turn of a follow-up, prepared without the writer as `submit_and_act` prepares one.
     fn prepare_follow_up_turn(
         &self,
-        specification_id: &str,
+        owner: &crate::conversations::DiscussionOwner,
         follow_up: &FollowUp,
     ) -> TurnPreparation {
         TurnPreparation::prepare(
             &self.core,
-            capture::AdmissionContext::prepare_for_specification(&self.core, specification_id),
+            capture::AdmissionContext::prepare_for_owner(&self.core, owner),
             follow_up.choice.clone(),
         )
     }

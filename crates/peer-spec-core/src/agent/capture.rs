@@ -3,6 +3,7 @@ use super::{
     AgentAction, AgentActionIntent, AgentCaptureState, AgentConfiguration,
     repository::RepositoryContext, review_comments,
 };
+use crate::conversations::DiscussionOwner;
 use crate::platform::{self, AccessMode, FileCreation};
 use crate::{Cancellation, WorkbenchError, WriterSection, files};
 use rusqlite::{OptionalExtension, params};
@@ -40,9 +41,15 @@ struct CapturedMessage {
     body: String,
 }
 /// Retains exact specification/discussion input and the live repository locator; repository bytes are not captured.
+///
+/// A project discussion's run (SPEC-014 §4.3) has no specification: `specification_id` is `None`,
+/// `project` freezes the project, and `sources` stays empty.
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Manifest {
-    specification_id: String,
+    #[serde(default)]
+    specification_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project: Option<ProjectCapture>,
     conversation_id: String,
     message_version: i64,
     sources: Vec<Source>,
@@ -93,6 +100,18 @@ pub(super) struct Manifest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     skill_inputs: Vec<serde_json::Value>,
 }
+/// The project a project discussion's run belongs to, frozen at admission (SPEC-014 §4.3). The
+/// capture copies no source; the agent reads the live repository read-only.
+#[derive(Clone, Serialize, Deserialize)]
+struct ProjectCapture {
+    project_id: String,
+    project_identity: String,
+    /// The project's label at admission, named in the run's scope context.
+    label: String,
+    /// Configured specification roots at admission (project-relative), in configuration order.
+    roots: Vec<String>,
+}
+
 /// Selected historical source stays separate from the fresh source used as a replacement base.
 #[derive(Clone, Serialize, Deserialize)]
 struct CapturedRefinement {
@@ -156,7 +175,10 @@ impl FrozenInput {
             eligible_paths: refinement.summary.affected_paths.clone(),
         });
         self.manifest.intervening_source_operations =
-            crate::review::reconciliation_source_receipts(&state.store, &run.specification_id)?;
+            crate::review::reconciliation_source_receipts(
+                &state.store,
+                run.require_specification()?,
+            )?;
         self.manifest.selected_refinement_proposal_id = Some(proposal_id.into());
         self.manifest.selected_refinement = None;
         self.refinement = Some(refinement);
@@ -428,50 +450,81 @@ fn capture_messages(
 }
 
 /// File-system inputs of a new capture, prepared before the admission transaction (REQ-050.1):
-/// the specification's repository walk and the prompt templates. The admission transaction
-/// requires the same specification, folder and project locator before it uses them.
+/// the owner's repository walk and the prompt templates. The admission transaction requires the
+/// same owner, folder and locator before it uses them.
 pub(super) struct AdmissionContext {
-    specification_id: String,
-    path: String,
-    project: super::repository::ProjectLocator,
+    owner: PreparedOwner,
     repository: RepositoryContext,
     templates: super::prompts::AgentPromptTemplates,
 }
 
+/// The owner locator an [`AdmissionContext`] was prepared from.
+#[derive(PartialEq, Eq)]
+enum PreparedOwner {
+    Specification {
+        specification_id: String,
+        path: String,
+        project: super::repository::ProjectLocator,
+    },
+    /// A project discussion's run starts in the repository root (SPEC-014 DD-04).
+    Project {
+        project_id: String,
+        path: String,
+        identity: String,
+    },
+}
+
 impl AdmissionContext {
-    /// Reads the conversation's specification through the read pool and the published catalog,
-    /// then walks the repository and loads templates with no lock or connection held.
+    /// Reads the conversation's owner through the read pool and the published catalog, then walks
+    /// the repository and loads templates with no lock or connection held.
     pub(super) fn prepare(
         core: &crate::CoreState,
         conversation_id: &str,
     ) -> Result<Self, WorkbenchError> {
-        let specification_id = {
+        let owner = {
             let reads = core.reads()?;
-            let conversation =
-                crate::conversations::required_conversation(&reads, conversation_id)?;
-            super::turn_specification(&conversation)?.to_owned()
+            crate::conversations::required_conversation(&reads, conversation_id)?.owner()?
         };
-        Self::prepare_for_specification(core, &specification_id)
+        Self::prepare_for_owner(core, &owner)
     }
 
-    /// [`Self::prepare`] for a discussion that its submission creates, by specification.
-    pub(super) fn prepare_for_specification(
+    /// [`Self::prepare`] for a discussion that its submission creates, by owner.
+    pub(super) fn prepare_for_owner(
         core: &crate::CoreState,
-        specification_id: &str,
+        owner: &DiscussionOwner,
     ) -> Result<Self, WorkbenchError> {
-        let specification_id = specification_id.to_owned();
-        let project = {
-            let reads = core.reads()?;
-            RepositoryContext::registered_project(&reads, &specification_id)?
-        };
-        let path = crate::specification(&core.catalog(), &specification_id)?.path;
-        Ok(Self {
-            repository: RepositoryContext::resolve(project.clone(), Path::new(&path))?,
-            templates: super::prompts::load(core.directory())?,
-            specification_id,
-            path,
-            project,
-        })
+        let templates = super::prompts::load(core.directory())?;
+        match owner {
+            DiscussionOwner::Specification { specification_id } => {
+                let project = {
+                    let reads = core.reads()?;
+                    RepositoryContext::registered_project(&reads, specification_id)?
+                };
+                let path = crate::specification(&core.catalog(), specification_id)?.path;
+                Ok(Self {
+                    repository: RepositoryContext::resolve(project.clone(), Path::new(&path))?,
+                    templates,
+                    owner: PreparedOwner::Specification {
+                        specification_id: specification_id.clone(),
+                        path,
+                        project,
+                    },
+                })
+            }
+            DiscussionOwner::Project { project_id } => {
+                let (path, identity) =
+                    super::repository::project_locator(&*core.reads()?, project_id)?;
+                Ok(Self {
+                    repository: RepositoryContext::resolve_project(Path::new(&path), &identity)?,
+                    templates,
+                    owner: PreparedOwner::Project {
+                        project_id: project_id.clone(),
+                        path,
+                        identity,
+                    },
+                })
+            }
+        }
     }
 
     /// The provider working directory of the prepared repository context.
@@ -479,20 +532,39 @@ impl AdmissionContext {
         &self.repository.working_directory
     }
 
-    /// Requires that the specification and its project locator did not change since preparation.
+    /// Requires that the owner and its locator did not change since preparation.
     fn require_current(
         &self,
-        connection: &rusqlite::Connection,
-        spec: &crate::SpecificationRow,
+        state: &WriterSection<'_>,
+        owner: &DiscussionOwner,
     ) -> Result<(), WorkbenchError> {
-        if self.specification_id != spec.id
-            || self.path != spec.path
-            || RepositoryContext::registered_project(connection, &spec.id)? != self.project
-        {
-            return Err(WorkbenchError::Conflict(
-                "The specification location changed while the request was prepared. Submit again."
-                    .into(),
-            ));
+        let connection = &state.store.connection;
+        let (current, changed) = match owner {
+            DiscussionOwner::Specification { specification_id } => {
+                let spec = crate::specification(&state.catalog(), specification_id)?;
+                (
+                    PreparedOwner::Specification {
+                        project: RepositoryContext::registered_project(connection, &spec.id)?,
+                        specification_id: spec.id,
+                        path: spec.path,
+                    },
+                    "The specification location changed while the request was prepared. Submit again.",
+                )
+            }
+            DiscussionOwner::Project { project_id } => {
+                let (path, identity) = super::repository::project_locator(connection, project_id)?;
+                (
+                    PreparedOwner::Project {
+                        project_id: project_id.clone(),
+                        path,
+                        identity,
+                    },
+                    "The project location changed while the request was prepared. Submit again.",
+                )
+            }
+        };
+        if current != self.owner {
+            return Err(WorkbenchError::Conflict(changed.into()));
         }
         Ok(())
     }
@@ -520,9 +592,33 @@ pub(super) fn freeze(
     )
 }
 
+/// The typed refusal of Agent mode in a project discussion (SPEC-014 §4.2): there it creates
+/// specifications, which arrives with creation proposals (T6).
+pub(crate) fn project_agent_mode_unavailable() -> WorkbenchError {
+    WorkbenchError::InvalidInput(
+        "Agent mode in project discussions creates specifications; it is not available yet.".into(),
+    )
+}
+
+/// What `freeze_prepared` reads about the discussion's owner: the specification's editing state,
+/// or a project discussion's frozen project (no editing lookup, never automatic, SPEC-014 §4.2).
+struct OwnerInput {
+    specification_id: Option<String>,
+    project: Option<ProjectCapture>,
+    source_path: String,
+    source_identity: String,
+    automatically_apply_edits: bool,
+    single_worker: bool,
+    conflict_policy: super::scheduling::ConflictPolicy,
+    editing_generation: i64,
+}
+
 /// Caller holds the admission transaction. This inspects bounded rows and locators, never source
 /// inventory; the repository walk and templates come from `admission`, prepared without the
 /// writer and revalidated here. A preparation error surfaces where the walk used to run.
+///
+/// A project discussion's run requires an opened project, takes only Ask turns (Agent mode and
+/// worker requests are refused with `InvalidInput`) and is never applied automatically.
 pub(super) fn freeze_prepared(
     state: &WriterSection<'_>,
     conversation_id: &str,
@@ -534,7 +630,7 @@ pub(super) fn freeze_prepared(
 ) -> Result<FrozenInput, WorkbenchError> {
     let conversation =
         crate::conversations::required_conversation(&state.store.connection, conversation_id)?;
-    let specification_id = super::turn_specification(&conversation)?;
+    let owner = conversation.owner()?;
     if conversation.message_version != message_version {
         return Err(WorkbenchError::Conflict("The discussion changed before Ask captured it. Review the latest messages and submit again.".into()));
     }
@@ -543,29 +639,17 @@ pub(super) fn freeze_prepared(
             "Submit a message before asking the agent.".into(),
         ));
     }
-    let preferences = crate::conversations::preferences::for_conversation(
-        &state.store.connection,
-        conversation_id,
-    )?;
-    let automatically_apply_edits = action_request.0 == AgentActionIntent::RequestEdit
-        && match preferences.automatically_apply_edits {
-            Some(approval) => approval,
-            None => crate::preferences::agent_edit_preferences(&state.store)?.automatically_apply,
-        };
+    let owner_input = match &owner {
+        DiscussionOwner::Specification { specification_id } => {
+            specification_input(state, conversation_id, specification_id, action_request.0)?
+        }
+        DiscussionOwner::Project { project_id } => {
+            project_input(state, project_id, action_request.0)?
+        }
+    };
     let refinement = refinement_proposal_id
         .map(|id| crate::review::capture_refinement(&state.store, conversation_id, id))
         .transpose()?;
-    let project_opened: Option<bool> = state.store.connection.query_row(
-        "SELECT p.opened FROM specifications s LEFT JOIN projects p ON p.id=s.project_id WHERE s.id=?1",
-        [specification_id], |row| row.get(0),
-    )?;
-    if project_opened == Some(false) {
-        return Err(WorkbenchError::Conflict(
-            "Reopen this project before starting a new Codex turn.".into(),
-        ));
-    }
-    let spec = crate::specification(&state.catalog(), specification_id)?;
-    let expected = state.store.spec_identity(&spec.id)?;
     let messages = capture_messages(&state.store.connection, conversation_id)?;
     let (intent, trigger_id) = action_request;
     let trigger = messages
@@ -583,7 +667,7 @@ pub(super) fn freeze_prepared(
     };
     let inline_evidence=state.store.connection.query_row("SELECT a.original_evidence FROM conversation_anchors c JOIN discussion_anchors a ON a.draft_id=c.draft_id WHERE c.conversation_id=?1",[conversation_id],|r|r.get::<_,String>(0)).optional()?;
     let admission = admission?;
-    admission.require_current(&state.store.connection, &spec)?;
+    admission.require_current(state, &owner)?;
     let AdmissionContext {
         repository,
         templates,
@@ -607,12 +691,9 @@ pub(super) fn freeze_prepared(
         .map(|saved| serde_json::from_str::<Vec<(String, i64)>>(&saved))
         .transpose()?
         .is_some_and(|receipts| receipts.contains(&(trigger.id.clone(), trigger.version)));
-    let single_worker: bool = state.store.connection.query_row(
-        "SELECT effective_mode='SingleWorker' FROM editing_specs WHERE specification_id=?1",
-        [&spec.id],
-        |r| r.get(0),
-    )?;
-    let request = if already_sent && !(single_worker && intent == AgentActionIntent::RequestEdit) {
+    let request = if already_sent
+        && !(owner_input.single_worker && intent == AgentActionIntent::RequestEdit)
+    {
         "Continue this discussion from the last reply. Complete any remaining part of the selected request without repeating the previous answer."
     } else {
         &trigger.body
@@ -623,13 +704,28 @@ pub(super) fn freeze_prepared(
         &repository.root.to_string_lossy(),
         &repository.working_directory.to_string_lossy(),
     )?;
-    let (prior_proposals, prior_proposals_omitted) =
-        crate::review::capture_proposal_summaries(&state.store, conversation_id)?;
-    let review_comments = if conversation.scope == crate::conversations::DiscussionScope::Global {
-        Some(review_comments::freeze(&state.store.connection, &spec.id)?)
-    } else {
-        None
-    };
+    // Proposals, review comments and delegated editing jobs exist only in a specification.
+    let ((prior_proposals, prior_proposals_omitted), review_comments, delegated_jobs) =
+        match &owner_input.specification_id {
+            Some(specification_id) => (
+                crate::review::capture_proposal_summaries(&state.store, conversation_id)?,
+                (conversation.scope == crate::conversations::DiscussionScope::Global)
+                    .then(|| review_comments::freeze(&state.store.connection, specification_id))
+                    .transpose()?,
+                super::scheduling::origin_job_receipts(&state.store, conversation_id)?,
+            ),
+            None => ((Vec::new(), 0), None, Vec::new()),
+        };
+    let OwnerInput {
+        specification_id,
+        project,
+        source_path,
+        source_identity,
+        automatically_apply_edits,
+        conflict_policy,
+        editing_generation,
+        ..
+    } = owner_input;
     Ok(FrozenInput {
         submitted_at: Some(state.store.connection.query_row(
             "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')",
@@ -637,12 +733,13 @@ pub(super) fn freeze_prepared(
             |row| row.get(0),
         )?),
         configuration: configuration.clone(),
-        source_path: spec.path,
-        source_identity: expected,
+        source_path,
+        source_identity,
         refinement,
         review_comments,
         manifest: Manifest {
-            specification_id: spec.id,
+            specification_id,
+            project,
             conversation_id: conversation_id.into(),
             message_version,
             sources: Vec::new(),
@@ -656,19 +753,13 @@ pub(super) fn freeze_prepared(
             selected_refinement: None,
             action,
             automatically_apply_edits,
-            conflict_policy: super::scheduling::options(&state.store, Some(specification_id))?
-                .0
-                .conflict_policy,
+            conflict_policy,
             worker_options: None,
             reconciliation: None,
             compact_worker_context: false,
-            editing_generation: state.store.connection.query_row(
-                "SELECT generation FROM editing_specs WHERE specification_id=?1",
-                [specification_id],
-                |r| r.get(0),
-            )?,
+            editing_generation,
             worker_checkpoint: Vec::new(),
-            delegated_jobs: super::scheduling::origin_job_receipts(&state.store, conversation_id)?,
+            delegated_jobs,
             submitted_instruction: None,
             intervening_source_operations: Vec::new(),
             queued_session_context: false,
@@ -678,6 +769,111 @@ pub(super) fn freeze_prepared(
             skill_inputs: Vec::new(),
         },
     })
+}
+
+/// The specification part of an admission: its approval preference, opened project, folder
+/// identity and editing state.
+fn specification_input(
+    state: &WriterSection<'_>,
+    conversation_id: &str,
+    specification_id: &str,
+    intent: AgentActionIntent,
+) -> Result<OwnerInput, WorkbenchError> {
+    let preferences = crate::conversations::preferences::for_conversation(
+        &state.store.connection,
+        conversation_id,
+    )?;
+    let automatically_apply_edits = intent == AgentActionIntent::RequestEdit
+        && match preferences.automatically_apply_edits {
+            Some(approval) => approval,
+            None => crate::preferences::agent_edit_preferences(&state.store)?.automatically_apply,
+        };
+    let project_opened: Option<bool> = state.store.connection.query_row(
+        "SELECT p.opened FROM specifications s LEFT JOIN projects p ON p.id=s.project_id WHERE s.id=?1",
+        [specification_id], |row| row.get(0),
+    )?;
+    if project_opened == Some(false) {
+        return Err(reopen_project());
+    }
+    let spec = crate::specification(&state.catalog(), specification_id)?;
+    let source_identity = state.store.spec_identity(&spec.id)?;
+    let single_worker: bool = state.store.connection.query_row(
+        "SELECT effective_mode='SingleWorker' FROM editing_specs WHERE specification_id=?1",
+        [&spec.id],
+        |r| r.get(0),
+    )?;
+    Ok(OwnerInput {
+        conflict_policy: super::scheduling::options(&state.store, Some(specification_id))?
+            .0
+            .conflict_policy,
+        editing_generation: state.store.connection.query_row(
+            "SELECT generation FROM editing_specs WHERE specification_id=?1",
+            [specification_id],
+            |r| r.get(0),
+        )?,
+        specification_id: Some(spec.id),
+        project: None,
+        source_path: spec.path,
+        source_identity,
+        automatically_apply_edits,
+        single_worker,
+    })
+}
+
+/// The project part of an admission (SPEC-014 §4.2): an opened project; Ask turns only; never
+/// applied automatically (DD-09); no editing lookup. The admission checked trust before it
+/// acquired the run's lease, as it does for a specification.
+fn project_input(
+    state: &WriterSection<'_>,
+    project_id: &str,
+    intent: AgentActionIntent,
+) -> Result<OwnerInput, WorkbenchError> {
+    match intent {
+        AgentActionIntent::Answer => {}
+        AgentActionIntent::RequestEdit => return Err(project_agent_mode_unavailable()),
+        AgentActionIntent::PrepareWorkerRequest => {
+            return Err(WorkbenchError::InvalidInput(
+                "Worker requests belong to a specification's editing queue.".into(),
+            ));
+        }
+    }
+    let connection = &state.store.connection;
+    let (path, identity, label, roots, opened) = connection.query_row(
+        "SELECT path,identity,label,roots,opened FROM projects WHERE id=?1",
+        [project_id],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, bool>(4)?,
+            ))
+        },
+    )?;
+    if !opened {
+        return Err(reopen_project());
+    }
+    Ok(OwnerInput {
+        specification_id: None,
+        project: Some(ProjectCapture {
+            project_id: project_id.to_owned(),
+            project_identity: identity.clone(),
+            label,
+            roots: serde_json::from_str(&roots)?,
+        }),
+        source_path: path,
+        source_identity: identity,
+        automatically_apply_edits: false,
+        single_worker: false,
+        conflict_policy: super::scheduling::ConflictPolicy::default(),
+        editing_generation: 0,
+    })
+}
+
+/// The refusal of a new turn in a removed (closed) project.
+fn reopen_project() -> WorkbenchError {
+    WorkbenchError::Conflict("Reopen this project before starting a new Codex turn.".into())
 }
 
 /// Copies only application-owned input paths and exact verified source, outside all SQLite/state borrows.
@@ -696,8 +892,15 @@ pub(super) fn build(
     })?;
     repository.verify()?;
     let root = files::open_root(Path::new(&input.source_path), Some(&input.source_identity))?;
+    // A project discussion's run copies no source (SPEC-014 §4.3): the agent reads the live
+    // repository, and the project's folder identity was verified above.
+    let copies_source = input.manifest.project.is_none();
     // A capture is described as the complete specification, so a skipped entry fails it.
-    let inventory = files::inventory_with_cancellation(&root, cancellation)?.into_complete()?;
+    let inventory = if copies_source {
+        files::inventory_with_cancellation(&root, cancellation)?.into_complete()?
+    } else {
+        Vec::new()
+    };
     let total_bytes = inventory
         .iter()
         .try_fold(0_u64, |total, entry| {
@@ -759,7 +962,12 @@ pub(super) fn build(
     // A second complete observation rejects a mixed capture rather than attributing a partial base.
     files::open_root(Path::new(&input.source_path), Some(&input.source_identity))?;
     let mut verified_sources = Vec::new();
-    for entry in files::inventory_with_cancellation(&root, cancellation)?.into_complete()? {
+    let verified_inventory = if copies_source {
+        files::inventory_with_cancellation(&root, cancellation)?.into_complete()?
+    } else {
+        Vec::new()
+    };
+    for entry in verified_inventory {
         checkpoint()?;
         let bytes = files::read_verified_file_with_cancellation(
             &root,
@@ -922,6 +1130,16 @@ impl Capture {
             "peerspec_action".into(),
             serde_json::json!({"kind":"application","value":action}),
         );
+        // A project discussion has no specification and no captured source (SPEC-014 §4.5).
+        if let Some(project) = &manifest.project {
+            context.insert(
+                "peerspec_project".into(),
+                serde_json::json!({"kind":"application","value":format!(
+                    "This discussion belongs to the project {}; no specification exists yet. The repository is read-only; source paths are repository-relative.",
+                    project.label
+                )}),
+            );
+        }
         if let Some(lookup) = &manifest.review_comments {
             context.insert(
                 "peerspec_review_comments".into(),
