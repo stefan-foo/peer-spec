@@ -1,6 +1,7 @@
 //! Immutable discussion proposals and exact-byte acceptance. Provider output supplies suggestions;
 //! this module owns the review decision, retained evidence, and durable source reservation.
 mod blocks;
+pub(crate) mod creation;
 mod persistence;
 pub mod presentation;
 mod preview;
@@ -12,6 +13,9 @@ use crate::spec_path::SpecPath;
 use crate::{
     Cancellation, CoreState, DocumentKind, Workbench, WorkbenchError, agent::AgentRun, files,
     storage::Store,
+};
+pub use creation::{
+    CreationProposalDetail, CreationProposalFile, CreationProposalStatus, CreationProposalSummary,
 };
 pub use presentation::{
     DecisionAvailability, DecisionBlocker, InlinePassage, InlinePlacement, InlineUnplacedReason,

@@ -25,7 +25,7 @@ pub(in crate::agent) fn turn(
     capture: &Capture,
     stop: &StopCheckpoint,
     commands: &mpsc::Receiver<Command>,
-) -> Result<output::CompletedOutput, WorkbenchError> {
+) -> Result<output::FinalOutput, WorkbenchError> {
     let policy = {
         let guard = state
             .writer()
@@ -137,7 +137,7 @@ pub(in crate::agent) fn turn(
         "turn/start",
         json!({"threadId":thread_id,"model":configuration.model.model_id,"effort":configuration.reasoning_effort,
             "input":input,"additionalContext":additional_context,
-            "clientUserMessageId":run.run_id,"outputSchema":if capture.is_reconciliation()?{output::reconciliation_schema()}else{output::schema()}}),
+            "clientUserMessageId":run.run_id,"outputSchema":if capture.is_reconciliation()?{output::reconciliation_schema()}else{capture.output_schema()?}}),
     )?;
     drive_turn(
         state, run, capture, stop, commands, transport, thread_id, start_id,

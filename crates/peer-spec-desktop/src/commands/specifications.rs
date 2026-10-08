@@ -8,6 +8,35 @@ use tauri::State;
 use super::{submit, workbench};
 use crate::state::LaunchedWorkbench;
 
+/// Creates the reviewed manifest and atomically registers its specification and discussion move.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn create_specification_from_proposal(
+    launched: State<'_, LaunchedWorkbench>,
+    proposal_id: String,
+    folder: String,
+    plan_id: String,
+) -> Result<SpecificationRow, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |cancellation| {
+        cancellation.check()?;
+        workbench.create_specification_from_proposal(&proposal_id, &folder, &plan_id)
+    })
+    .await
+}
+
+/// Retained first source history for a proposed specification, or explicit absence.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn specification_origin(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+) -> Result<Option<peer_spec_core::SpecificationOrigin>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.specification_origin(&specification_id)
+    })
+    .await
+}
+
 /// Plans a new specification folder `folder` under the project's location `root`: the exact
 /// destination and the parent folders to create. Writes nothing; `create_specification` needs the
 /// returned plan.

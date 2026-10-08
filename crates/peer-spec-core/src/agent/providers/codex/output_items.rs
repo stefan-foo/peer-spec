@@ -2,7 +2,9 @@
 //! preview and the one completed final answer, which decodes into the neutral
 //! [`CompletedOutput`].
 use crate::WorkbenchError;
-use crate::agent::output::{ANSWER_LIMIT, CompletedOutput, FINAL_LIMIT, preview};
+#[cfg(test)]
+use crate::agent::output::CompletedOutput;
+use crate::agent::output::{ANSWER_LIMIT, FINAL_LIMIT, preview};
 use crate::agent::unavailable;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -141,12 +143,23 @@ impl OutputStream {
         }
     }
     /// Call only for the matching successfully completed turn, after request/turn validation.
-    pub fn finish(&self) -> Result<CompletedOutput, WorkbenchError> {
+    pub fn finish_for(
+        &self,
+        creation: bool,
+    ) -> Result<crate::agent::output::FinalOutput, WorkbenchError> {
         let id=self.final_id.as_ref().ok_or_else(||unavailable("The provider completed without an explicit final_answer item. Unknown-phase content remains provisional."))?;
         let item = self
             .items
             .get(id)
             .ok_or_else(|| unavailable("The final provider item is unavailable."))?;
-        CompletedOutput::parse(&item.text)
+        crate::agent::output::FinalOutput::parse(&item.text, creation)
+    }
+
+    #[cfg(test)]
+    pub fn finish(&self) -> Result<CompletedOutput, WorkbenchError> {
+        match self.finish_for(false)? {
+            crate::agent::output::FinalOutput::Edits(output) => Ok(output),
+            crate::agent::output::FinalOutput::Creation(_) => unreachable!(),
+        }
     }
 }

@@ -89,6 +89,22 @@ A block discussion shows a marker on its block in the reader. Selecting the mark
 Agent runs (run status, Stop, steering delivery, questions, Continue conversation, retry or retire an agent action, the run's containment details and Agent Status) are in [Agent runs in the desktop app](agent-and-proposals.md#agent-runs-in-the-desktop-app). Not in the desktop app yet: the Discussions list's file filter, Ctrl+Tab into Discussions, the Agent-mode edit-approval choice, refining a suggestion, deleting an unposted draft (clear its text instead), tab wrapping and queue badges on the tabs, clickable file citations in messages. Document shows the native per-file discussion rail beside the text (see **Discussion rail (desktop)**); the Discussions view stays the full list. Validate with `npm test` in `desktop/` (`submitFlow.test.ts`, `SkillInput.test.ts`, `mentionProjection.test.ts`, `skillToken.test.ts`, `composerAdvice.test.ts`, `skillPopupLayout.test.ts`, `composerHeight.test.ts`, `imeGuard.test.ts`, `blockPlacement.test.ts`, `hostScrolling.test.ts`, `hostViewport.test.ts`, `discussionModel.test.ts`, `transcriptMarkup.test.ts`, `entityCache.test.ts`, `windowRoute.test.ts`), `cargo test -p peer-spec-desktop` (capability tests, the composer wire test and the bindings check) and `cargo test -p peer-spec-core renderer_protocol wire`; neither the Discussions view, the card, the composer nor the detached window has been checked on screen.
 
 
+## Creating a specification moves its discussion
+
+Creating a specification from a project discussion's reviewed proposal moves that **same
+discussion** into the new specification. Its ID, messages, runs, provider thread and immutable
+capture/proposal evidence stay intact; saved and unsaved reply drafts move with it. The new
+specification's activity time comes from the discussion's latest recorded message. Later Ask
+and Agent turns use the specification's current source capture and working directory. There is
+no general move action and no second move back into a project. While creation is in progress,
+new turns, revisions, Reject and discussion deletion are refused until it settles.
+
+The core commits registration, Created decision and ownership changes together and then emits
+catalog, creation-proposal, conversation and both owners' group notices. The desktop host exposes
+these operations; T8 adds navigation and review controls. Focused validation on Windows:
+`pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- creation recovery journal review::creation
+conversations`; on Mac, `./scripts/test-core.sh` with those same arguments.
+
 ## Durable Agent Status (SPEC-014 T3)
 
 The title bar has one **Agent Status** item replacing the bell and Activity button. **Needs you** uses Home's row component and the core's NeedsInput / ReadyForReview groups; **Working** uses the core's Working rows and count; **Replies** lists unread agent replies. Choosing a row uses the same path as Home, opening a project discussion on its project page, a specification discussion in its specification and a block discussion at its passage. A reply never opens a discussion or takes focus by itself.

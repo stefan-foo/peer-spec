@@ -12,10 +12,252 @@ pub(super) const ANSWER_LIMIT: usize = 256 * 1024;
 const PROPOSAL_LIMIT: usize = 4 * 1024 * 1024;
 pub(super) const FINAL_LIMIT: usize = 6 * 1024 * 1024;
 
+/// The admitted owner and action select the terminal contract; transports carry either form.
+#[derive(Debug)]
+pub(crate) enum FinalOutput {
+    Edits(CompletedOutput),
+    Creation(CreationOutput),
+}
+
+impl FinalOutput {
+    pub(crate) fn parse(text: &str, creation: bool) -> Result<Self, WorkbenchError> {
+        if creation {
+            CreationOutput::parse(text).map(Self::Creation)
+        } else {
+            CompletedOutput::parse(text).map(Self::Edits)
+        }
+    }
+    pub(crate) fn commit(&self, core: &CoreState, run: &AgentRun) -> Result<(), WorkbenchError> {
+        match self {
+            Self::Edits(output) => commit(core, run, output),
+            Self::Creation(output) => commit_creation(core, run, output),
+        }
+    }
+}
+
+/// Project RequestEdit results have an explicitly nullable creation, never edit authority.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CreationOutput {
+    answer: String,
+    #[serde(deserialize_with = "required_option")]
+    creation: Option<CreationSuggestion>,
+}
+
+/// Destination and relative files supplied by the provider; all authority is revalidated locally.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreationSuggestion {
+    rationale: String,
+    #[serde(deserialize_with = "required_option")]
+    predecessor_id: Option<String>,
+    title: String,
+    root: String,
+    folder: String,
+    files: Vec<CreationReplacement>,
+}
+
+/// Exactly one inline or staged source representation is required per new file.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreationReplacement {
+    relative_path: String,
+    #[serde(
+        default,
+        deserialize_with = "present_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    source: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    staged_file: Option<super::text_edits::StagedFile>,
+}
+
+/// Strict provider-neutral creation schema (SPEC-014 §6.1).
+pub(super) fn creation_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["answer","creation"],"properties":{
+    "answer":{"type":"string"},"creation":{"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,
+    "required":["rationale","predecessor_id","title","root","folder","files"],"properties":{
+    "rationale":{"type":"string"},"predecessor_id":{"type":["string","null"]},"title":{"type":"string"},"root":{"type":"string"},"folder":{"type":"string"},
+    "files":{"type":"array","items":{"anyOf":[
+      {"type":"object","additionalProperties":false,"required":["relative_path","staged_file"],"properties":{
+        "relative_path":{"type":"string"},"staged_file":{"type":"object","additionalProperties":false,"required":["relative_path","digest"],"properties":{"relative_path":{"type":"string"},"digest":{"type":"string"}}}}},
+      {"type":"object","additionalProperties":false,"required":["relative_path","source"],"properties":{"relative_path":{"type":"string"},"source":{"type":"string"}}}
+    ]}}}}]}}})
+}
+
+pub(super) fn schema_for(
+    owner: &crate::conversations::DiscussionOwner,
+    intent: super::AgentActionIntent,
+) -> Value {
+    if matches!(owner, crate::conversations::DiscussionOwner::Project { .. })
+        && intent == super::AgentActionIntent::RequestEdit
+    {
+        creation_schema()
+    } else {
+        schema()
+    }
+}
+
+impl CreationOutput {
+    pub(super) fn parse(text: &str) -> Result<Self, WorkbenchError> {
+        if text.len() > FINAL_LIMIT {
+            return Err(WorkbenchError::Limit(
+                "Creation result exceeds its 6 MiB encoded limit.".into(),
+            ));
+        }
+        let output: Self = serde_json::from_str(text).map_err(|error| {
+            WorkbenchError::InvalidInput(format!(
+                "Creation contract check: {error}. No answer or creation was published."
+            ))
+        })?;
+        if output.answer.trim().is_empty() || output.answer.len() > ANSWER_LIMIT {
+            return Err(WorkbenchError::InvalidInput(
+                "Creation answer check: use text within 256 KiB.".into(),
+            ));
+        }
+        if output.creation.as_ref().is_some_and(|p| {
+            p.files
+                .iter()
+                .any(|f| f.source.is_some() == f.staged_file.is_some())
+        }) {
+            return Err(WorkbenchError::InvalidInput("Creation check 6 (representation): choose exactly one source or staged_file per file.".into()));
+        }
+        Ok(output)
+    }
+
+    fn receipt_digest(&self) -> String {
+        let mut encoder = crate::digest::DigestEncoder::new("agent-creation-result");
+        encoder.text(&self.answer);
+        match &self.creation {
+            None => {
+                encoder.optional_text(None);
+            }
+            Some(p) => {
+                encoder
+                    .text(&p.rationale)
+                    .optional_text(p.predecessor_id.as_deref())
+                    .text(&p.title)
+                    .text(&p.root)
+                    .text(&p.folder)
+                    .list(&p.files, |encoder, file| {
+                        encoder
+                            .text(&file.relative_path)
+                            .optional_text(file.source.as_deref());
+                        match &file.staged_file {
+                            Some(staged) => staged.encode(encoder),
+                            None => {
+                                encoder.optional_text(None);
+                            }
+                        }
+                    });
+            }
+        }
+        encoder.finish()
+    }
+}
+
+/// Creation publication is atomic with the answer and receipt. Exact replays reconcile before
+/// preparation errors are observed; this path never invokes canonical creation or auto-approval.
+fn commit_creation(
+    core: &CoreState,
+    run: &AgentRun,
+    output: &CreationOutput,
+) -> Result<(), WorkbenchError> {
+    let digest = output.receipt_digest();
+    let prepared = output.creation.as_ref().map(|p| {
+        let sources = p.files.iter().map(|file| {
+            let source = match (&file.source, &file.staged_file) {
+                (Some(source), None) => source.clone(),
+                (None, Some(staged)) => super::text_edits::read_staged(core.directory(), &run.run_id, staged)
+                    .map_err(|error| error.with_diagnostic("Creation check 6 (staged file)."))?,
+                _ => return Err(WorkbenchError::InvalidInput("Creation check 6 (representation): choose exactly one source or staged_file.".into())),
+            };
+            Ok((file.relative_path.clone(), source))
+        }).collect::<Result<Vec<_>,WorkbenchError>>()?;
+        crate::review::creation::prepare_publication(core, run, p.predecessor_id.clone(), &p.rationale, &p.title, &p.root, &p.folder, sources)
+    }).transpose();
+    let state = core.writer()?;
+    let tx = state.store.connection.unchecked_transaction()?;
+    let prior: Option<String> = tx
+        .query_row(
+            "SELECT digest FROM agent_result_receipts WHERE run_id=?1",
+            [&run.run_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(prior) = prior {
+        return if prior == digest {
+            Ok(())
+        } else {
+            Err(WorkbenchError::Conflict(
+                "This run already retains a different completed result.".into(),
+            ))
+        };
+    }
+    if persistence::cancellation_requested(&tx, &run.run_id)? {
+        return Err(WorkbenchError::Conflict(
+            "The run was stopped before its terminal result committed.".into(),
+        ));
+    }
+    let saved = persistence::load(&tx, &run.run_id)?
+        .ok_or_else(|| unavailable("The creation result has no admitted provider run."))?;
+    if !saved.status.is_active()
+        || saved.status == AgentRunStatus::WaitingForAnswers
+        || saved.question_request.is_some()
+        || saved.conversation_id != run.conversation_id
+        || saved.specification_id != run.specification_id
+        || saved.project_id != run.project_id
+        || saved.capture != run.capture
+    {
+        return Err(WorkbenchError::Conflict(
+            "The creation result differs from its admitted live origin.".into(),
+        ));
+    }
+    let identity = super::capture::identity(&state, &saved)?;
+    if saved.project_id.is_none()
+        || identity.action.intent != super::AgentActionIntent::RequestEdit
+        || identity.automatically_apply_edits
+    {
+        return Err(WorkbenchError::Conflict("Only a project RequestEdit capture without automatic approval can publish creation evidence.".into()));
+    }
+    crate::conversations::deletion::require_live(&tx, &run.conversation_id)?;
+    let mut completed = saved;
+    completed.status = AgentRunStatus::Completed;
+    completed.provisional_text = output.answer.clone();
+    completed.error = None;
+    persistence::save(&tx, &completed)?;
+    let id = prepared?
+        .map(|prepared| crate::review::creation::publish_prepared(&tx, prepared))
+        .transpose()?;
+    crate::conversations::append_agent_message(
+        &tx,
+        &run.conversation_id,
+        &run.run_id,
+        &output.answer,
+        &run.requested_model.author(),
+    )?;
+    tx.execute(
+        "INSERT INTO agent_result_receipts(run_id,digest,creation_proposal_id) VALUES(?1,?2,?3)",
+        params![run.run_id, digest, id],
+    )?;
+    tx.commit()?;
+    if let Some(id) = id {
+        crate::review::creation::publish(
+            &state,
+            &crate::review::creation::load(&state.store.connection, &id)?,
+        )?;
+    }
+    persistence::publish_run(&state, &run.run_id)
+}
+
 /// A final result has a required answer and an explicitly nullable suggestion.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct CompletedOutput {
+pub(crate) struct CompletedOutput {
     answer: String,
     #[serde(deserialize_with = "required_option")]
     proposal: Option<Suggestion>,
