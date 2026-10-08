@@ -14,7 +14,7 @@ import { useAppearance } from "../../theme/useAppearance";
 import { type ReaderDocument, ReaderControlsProvider } from "../reader/ReaderControls";
 import { DiscussionsProvider } from "./DiscussionsContext";
 import { DiscussionThread, type PageThreadChrome } from "./DiscussionThread";
-import { useSpecificationRegistered } from "./useSpecificationRegistered";
+import { useOwnerRegistered } from "./useOwnerRegistered";
 
 import "./discussions.css";
 
@@ -22,9 +22,9 @@ import "./discussions.css";
  * The detached discussion window (`conversations-review.md` §1, "Open in window"): one discussion
  * on a page of its own, opened by the host on the same packaged interface as the main window. It
  * has its own change feed and cache, shows the pane's thread over the whole window, and closes
- * itself when the discussion is deleted or, for a specification's discussion, its project is
- * closed. A project discussion's window shows its thread the same way. It starts nothing in the
- * main window: documents, Show in document and Reattach stay there.
+ * itself when the discussion is deleted or its owner goes (the project of a specification's
+ * discussion, or the project itself for a project discussion, is closed); its drafts stay saved.
+ * It starts nothing in the main window: documents, Show in document and Reattach stay there.
  */
 export function DiscussionWindow({ conversationId }: { conversationId: string }) {
   const appearance = useAppearance();
@@ -123,12 +123,7 @@ function DiscussionWindowContent({ conversationId }: { conversationId: string })
         </div>
       )}
       {owner.kind === "loading" && <LoadingStatus>Loading discussion…</LoadingStatus>}
-      {owner.kind === "read" && "Specification" in owner.owner && (
-        <SpecificationRegistration
-          specificationId={owner.owner.Specification.specification_id}
-          onClose={close}
-        />
-      )}
+      {owner.kind === "read" && <OwnerRegistration owner={owner.owner} onClose={close} />}
       {owner.kind === "read" && (
         <DiscussionPage
           conversationId={conversationId}
@@ -141,15 +136,9 @@ function DiscussionWindowContent({ conversationId }: { conversationId: string })
   );
 }
 
-/** Closes the window once the catalog no longer holds the discussion's specification (its project was closed). */
-function SpecificationRegistration({
-  specificationId,
-  onClose,
-}: {
-  specificationId: string;
-  onClose: () => void;
-}) {
-  const registration = useSpecificationRegistered(specificationId);
+/** Closes the window once the catalog no longer holds the discussion's owner (its project was closed). */
+function OwnerRegistration({ owner, onClose }: { owner: DiscussionOwner; onClose: () => void }) {
+  const registration = useOwnerRegistered(owner);
   const registered = registration.registered;
   useEffect(() => {
     if (registered === false) onClose();

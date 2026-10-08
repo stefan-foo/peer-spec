@@ -42,12 +42,14 @@ function entries(): HTMLElement[] {
 }
 
 describe("ViewMenu", () => {
-  it("is a View button that lists the zoom value, the zoom steps, Open and Reveal", () => {
+  it("is a View button that lists Read and Source, the zoom value, the zoom steps, Open and Reveal", () => {
     const view = mountMenu();
     const button = query(view.container, 'button[aria-label="View"]');
     expect(button.title).toBe("View");
     click(button);
     expect(entries().map((entry) => entry.querySelector(".ps-menu-label")?.textContent)).toEqual([
+      "Read",
+      "Source",
       "Zoom",
       "Zoom out",
       "Zoom in",
@@ -55,19 +57,45 @@ describe("ViewMenu", () => {
       "Open in editor",
       expect.stringMatching(/^Reveal in /),
     ]);
-    expect(entries()[0]?.textContent).toContain("100%");
-    expect(entries()[2]?.querySelector(".ps-menu-shortcut")?.textContent).toMatch(/=$/);
+    expect(entries()[2]?.textContent).toContain("100%");
+    expect(entries()[4]?.querySelector(".ps-menu-shortcut")?.textContent).toMatch(/=$/);
+    view.unmount();
+  });
+
+  it("keeps Read | Source reachable: the shortcuts are listed, the current mode is checked and a choice switches it", () => {
+    const view = mountMenu();
+    click(query(view.container, 'button[aria-label="View"]'));
+    expect(entries()[0]?.querySelector(".ps-menu-shortcut")?.textContent).toMatch(/1$/);
+    expect(entries()[1]?.querySelector(".ps-menu-shortcut")?.textContent).toMatch(/2$/);
+    expect(entries().map((entry) => entry.getAttribute("aria-checked"))).toEqual([
+      "true",
+      "false",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
+    click(entries()[1] as HTMLElement);
+    expect(entries()).toHaveLength(0);
+    click(query(view.container, 'button[aria-label="View"]'));
+    expect(
+      entries()
+        .map((entry) => entry.getAttribute("aria-checked"))
+        .slice(0, 2),
+    ).toEqual(["false", "true"]);
     view.unmount();
   });
 
   it("steps the zoom without closing the menu, and Actual size returns to 100%", () => {
     const view = mountMenu();
     click(query(view.container, 'button[aria-label="View"]'));
-    click(entries()[2] as HTMLElement);
-    expect(entries()[0]?.textContent).toContain("120%");
-    expect(entries()).toHaveLength(6);
-    click(entries()[3] as HTMLElement);
-    expect(entries()[0]?.textContent).toContain("100%");
+    click(entries()[4] as HTMLElement);
+    expect(entries()[2]?.textContent).toContain("120%");
+    expect(entries()).toHaveLength(8);
+    click(entries()[5] as HTMLElement);
+    expect(entries()[2]?.textContent).toContain("100%");
     view.unmount();
   });
 
@@ -75,7 +103,7 @@ describe("ViewMenu", () => {
     open.mockClear();
     const view = mountMenu();
     click(query(view.container, 'button[aria-label="View"]'));
-    click(entries()[4] as HTMLElement);
+    click(entries()[6] as HTMLElement);
     await act(async () => {
       await Promise.resolve();
     });
