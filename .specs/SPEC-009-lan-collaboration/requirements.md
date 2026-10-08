@@ -13,6 +13,9 @@ The Windows delivery that SPEC-003 planned (REQ-024 criteria 1–3 and 5) belong
 | ID | Decision |
 |---|---|
 | D1 | SPEC-002 and SPEC-003 merge into this specification, SPEC-009. It is delivered after SPEC-008. |
+| D3 | (2026-10-08) **Priority:** SPEC-009 comes after the current SPEC-014 core work and before SPEC-010 (Claude Code provider). The Tauri app on Windows is the primary app; evidence is gathered Windows first, then macOS (native and Tauri) and Linux. |
+| D4 | (2026-10-08) **Project discussions and creation proposals (SPEC-014) are shared** in a session like specification discussions; without them a session has little to share. Private discussions with agents stay possible and are never shared unless the person publishes them (REQ-044). Supersedes SPEC-014 REQ-079.7's local-only default once SPEC-009 covers them. |
+| D5 | (2026-10-08) The user authorized a bounded, dependency-free start of P0: the control protocol codec in the core (typed messages, framing, strict decoding, digests, golden vectors), not frozen until the wire contract is approved. Core quality bar: no bugs, safe, fast. Transport, identity and discovery dependencies wait for the user's answer on TLS. |
 | D2 | LAN collaboration works in both desktop apps: the native macOS app (SwiftUI/AppKit) and the SPEC-008 Tauri app on each SPEC-008 D2 target (Windows, Linux, macOS). Either app can host or join, and one session can mix them (REQ-074). This replaces the earlier macOS-only scope. The [design](design.md) proposes the resulting transport and identity boundary; that proposal is not part of the decision. |
 
 ## Scope in the roadmap
