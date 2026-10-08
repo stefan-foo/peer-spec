@@ -22,7 +22,13 @@ use windows_sys::Win32::Foundation::UNICODE_STRING;
 
 /// Refuses a successful open through an 8.3 alias. Case-only spellings stay valid; the kernel's
 /// own Unicode comparison avoids confusing them with aliases. A literal `~` is not an alias.
+///
+/// A generated 8.3 alias always contains `~` (its `BASENAME~N` tail), so a requested name without
+/// one cannot be an alias and the handle query is skipped.
 pub(in crate::platform::windows) fn require_long_name(file: &File, name: &OsStr) -> io::Result<()> {
+    if !name.encode_wide().any(|unit| unit == u16::from(b'~')) {
+        return Ok(());
+    }
     let normalized = normalized_name(file)?;
     let stored = Path::new(&normalized).file_name().ok_or_else(|| {
         io::Error::new(
