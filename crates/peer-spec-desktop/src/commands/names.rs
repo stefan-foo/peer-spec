@@ -49,6 +49,8 @@ pub const COMMANDS: &[&str] = &[
     "set_project_roots",
     "preview_creation",
     "create_specification",
+    "create_specification_from_proposal",
+    "specification_origin",
     "list_creation_proposals",
     "read_creation_proposal",
     "preview_creation_proposal",
