@@ -83,7 +83,8 @@ pub(crate) struct CoreState {
     catalog: CatalogView,
     objects: Arc<storage::ObjectStore>,
     operations: OperationRegistry,
-    changes: ChangeFeed,
+    changes: Arc<ChangeFeed>,
+    pub(crate) collaboration: Arc<crate::collaboration::lifecycle::CollaborationRuntime>,
     queue_wakeups: QueueWakeups,
     watch: Arc<ProjectWatchSet>,
     recovery: RecoveryRegistry,
@@ -185,6 +186,10 @@ impl CoreState {
     ) -> Result<Self, WorkbenchError> {
         let directory = store.directory.clone();
         let objects = store.objects().clone();
+        let changes = Arc::new(ChangeFeed::new());
+        let collaboration = Arc::new(crate::collaboration::lifecycle::CollaborationRuntime::new(
+            &store.connection, Arc::clone(&changes),
+        ));
         Ok(Self {
             log,
             reads: ReadPool::open(&directory)?,
@@ -202,7 +207,8 @@ impl CoreState {
             })),
             objects,
             operations: OperationRegistry::new(),
-            changes: ChangeFeed::new(),
+            changes,
+            collaboration,
             queue_wakeups: QueueWakeups::default(),
             watch: Arc::new(ProjectWatchSet::new()),
             recovery,
@@ -286,6 +292,7 @@ impl CoreState {
     /// [`WorkbenchError::Closed`]. Idempotent. The caller stops every worker that writes storage
     /// first; a worker still running afterwards receives `Closed` from its next writer section.
     pub(crate) fn close(&self) {
+        self.collaboration.close();
         let state = crate::execution::recover_lock(&self.writer).take();
         self.watch.stop_file_events();
         self.reads.close();

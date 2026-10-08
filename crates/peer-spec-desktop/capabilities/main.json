@@ -6,6 +6,8 @@
   "local": true,
   "permissions": [
     "allow-app-info",
+    "allow-collaboration-state",
+    "allow-set-collaboration-enabled",
     "allow-catalog-view",
     "allow-presentation-preferences",
     "allow-save-presentation-preferences",

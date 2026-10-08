@@ -28,6 +28,7 @@ export type NoticeEffect =
 /** Keys of the entities this window caches. */
 export const entityKeys = {
   catalog: "catalog",
+  collaboration: "collaboration",
   documents: (specificationId: string) => `documents:${specificationId}`,
   document: (specificationId: string, relativePath: string) => `document:${specificationId}:${relativePath}`,
   conversation: (conversationId: string) => `conversation:${conversationId}`,
@@ -51,6 +52,9 @@ export const entityKeys = {
 export function noticeEffect(kind: ChangeKind): NoticeEffect {
   if (kind === "Resync") {
     return { kind: "resync" };
+  }
+  if (kind === "CollaborationChanged") {
+    return { kind: "entity", key: entityKeys.collaboration, version: null };
   }
   if ("CatalogChanged" in kind) {
     return { kind: "entity", key: entityKeys.catalog, version: kind.CatalogChanged.generation };
