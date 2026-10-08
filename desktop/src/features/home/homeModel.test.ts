@@ -2,85 +2,175 @@
 import { createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { type Mounted, fire, mount, queryOf } from "../../components/mountForTest";
-import type { CatalogPresentation, ProjectRow, SpecificationRow } from "../../generated/bindings";
-import { chosenSpecification, specificationChoices } from "./homeModel";
-import { SpecificationChip } from "./SpecificationChip";
+import { type Mounted, click, mount, pressKey, query } from "../../components/mountForTest";
+import type { CatalogPresentation, DiscussionSummary } from "../../generated/bindings";
+import type { WaitingDiscussion } from "../../ipc/discussions";
+import { countLabel, waitingRow, waitingStrip } from "./homeModel";
+import { restorableSpecification } from "./startSelection";
+import { WaitingStrip } from "./WaitingStrip";
 
-const specification = (id: string, title: string, available = true): SpecificationRow => ({
-  id,
-  project_id: "p",
-  title,
-  path: `/repo/.specs/${id}`,
-  relative_path: `.specs/${id}`,
-  available,
-  modified_at: null,
-  last_activity_at: null,
-  cloud_synced: null,
+const waiting = (id: string, overrides: Partial<DiscussionSummary> = {}): WaitingDiscussion => ({
+  discussion: {
+    id,
+    specification_id: "s",
+    scope: "Global",
+    title: `Discussion ${id}`,
+    ordinal: 1,
+    message_version: 1,
+    resolution_version: 0,
+    read_message_version: 0,
+    resolved: false,
+    latest_message_ordinal: 1,
+    is_unread: true,
+    last_activity_at: null,
+    preview: null,
+    attention: null,
+    ...overrides,
+  },
+  specification_title: "Updater",
 });
 
-const project = (specifications: SpecificationRow[]): ProjectRow => ({
-  id: "p",
-  label: "Peer Spec",
-  path: "/repo",
-  roots: [".specs"],
-  specifications,
-  warnings: [],
-  catalog_generation: 1,
-  trust: "Trusted",
-  cloud_synced: null,
+const items = (count: number): WaitingDiscussion[] =>
+  Array.from({ length: count }, (_, index) => waiting(`c${String(index)}`));
+
+describe("Home's waiting strip", () => {
+  it("is absent when nothing waits, so Home stays calm", () => {
+    expect(waitingStrip([], 0, false)).toBeNull();
+    expect(waitingStrip([], 0, true)).toBeNull();
+  });
+
+  it("shows five rows and offers all of them while more wait", () => {
+    const strip = waitingStrip(items(5), 12, false);
+    expect(strip?.rows).toHaveLength(5);
+    expect(strip).toMatchObject({ showAll: true, showFewer: false });
+    // Exactly five wait: nothing more to show.
+    expect(waitingStrip(items(5), 5, false)).toMatchObject({ showAll: false, showFewer: false });
+  });
+
+  it("expands in place to every discussion read, and can collapse again", () => {
+    const strip = waitingStrip(items(12), 12, true);
+    expect(strip?.rows).toHaveLength(12);
+    expect(strip).toMatchObject({ showAll: false, showFewer: true });
+    // A list read for the collapsed strip does not show more than five when collapsed.
+    expect(waitingStrip(items(12), 12, false)?.rows).toHaveLength(5);
+  });
+
+  it("words a row by what it needs, and an unread one by its dot alone", () => {
+    const now = new Date("2026-10-08T12:00:00Z");
+    const question = waitingRow(
+      waiting("q", { attention: "Question", last_activity_at: "2026-10-08T11:56:00.000Z" }),
+      now,
+    );
+    expect(question).toMatchObject({ badge: { label: "Question" }, unread: true, icon: "discussions" });
+    expect(question.time?.text).toBe("4m");
+    expect(question.spoken).toContain("The agent is waiting for your answer");
+    const unread = waitingRow(waiting("u", { scope: "Inline", title: " " }), now);
+    expect(unread).toMatchObject({
+      badge: null,
+      unread: true,
+      icon: "inlineDiscussion",
+      title: "Untitled discussion",
+    });
+    expect(unread.spoken).toContain("Unread messages");
+  });
+
+  it("caps the sidebar count", () => {
+    expect([countLabel(3), countLabel(99), countLabel(100)]).toEqual(["3", "99", "99+"]);
+  });
 });
 
-const presentation: CatalogPresentation = {
-  catalog_generation: 1,
-  projects: [project([specification("a", "Updater"), specification("b", "Gone", false)])],
-  standalone_specs: [{ ...specification("c", "Notes"), project_id: null }],
-  archived: [],
-};
+describe("the specification a window reopens on", () => {
+  const specification = (id: string, available = true) => ({
+    id,
+    project_id: "p",
+    title: id,
+    path: `/repo/.specs/${id}`,
+    relative_path: `.specs/${id}`,
+    available,
+    modified_at: null,
+    last_activity_at: null,
+    cloud_synced: null,
+  });
+  const presentation: CatalogPresentation = {
+    catalog_generation: 1,
+    projects: [
+      {
+        id: "p",
+        label: "Peer Spec",
+        path: "/repo",
+        roots: [".specs"],
+        specifications: [specification("a"), specification("gone", false)],
+        warnings: [],
+        catalog_generation: 1,
+        trust: "Trusted",
+        cloud_synced: null,
+      },
+    ],
+    standalone_specs: [{ ...specification("c"), project_id: null }],
+    archived: [specification("old")],
+  };
 
-describe("Home's specification choice", () => {
-  const choices = specificationChoices(presentation);
-
-  it("lists the open projects' specifications in catalog order, then standalone ones", () => {
-    expect(choices).toEqual([
-      { id: "a", label: "Updater — Peer Spec", disabled: false },
-      { id: "b", label: "Gone — Peer Spec", disabled: true },
-      { id: "c", label: "Notes", disabled: false },
-    ]);
-    expect(specificationChoices(null)).toEqual([]);
+  it("reopens a listed, available specification", () => {
+    expect(restorableSpecification("a", presentation)).toBe("a");
+    expect(restorableSpecification("c", presentation)).toBe("c");
   });
 
-  it("defaults to the most recently viewed specification and keeps the person's choice", () => {
-    expect(chosenSpecification(choices, null, "c")).toBe("c");
-    expect(chosenSpecification(choices, "a", "c")).toBe("a");
-    // An unavailable or vanished specification is never chosen; without one the chip asks.
-    expect(chosenSpecification(choices, "b", null)).toBeNull();
-    expect(chosenSpecification(choices, "gone", "b")).toBeNull();
-    expect(chosenSpecification(choices, null, null)).toBeNull();
+  it("shows Home when nothing is saved or the specification is gone, archived or unavailable", () => {
+    expect(restorableSpecification(null, presentation)).toBeNull();
+    expect(restorableSpecification("removed", presentation)).toBeNull();
+    expect(restorableSpecification("old", presentation)).toBeNull();
+    expect(restorableSpecification("gone", presentation)).toBeNull();
   });
+});
 
+describe("WaitingStrip", () => {
   let mounted: Mounted | null = null;
   afterEach(() => {
     mounted?.unmount();
     mounted = null;
   });
 
-  it("asks for a specification until one is chosen, and reports the choice", () => {
-    const picked: string[] = [];
+  const strip = (count: number) => {
+    const opened: string[] = [];
+    let toggles = 0;
+    const model = waitingStrip(items(count), count, false);
+    if (model === null) throw new Error("expected a strip");
     mounted = mount(
-      createElement(SpecificationChip, {
-        choices,
-        value: null,
-        loading: false,
-        onChange: (id: string) => picked.push(id),
+      createElement(WaitingStrip, {
+        strip: model,
+        count,
+        expanded: false,
+        onToggleExpanded: () => {
+          toggles += 1;
+        },
+        onOpen: (item: WaitingDiscussion) => opened.push(item.discussion.id),
       }),
     );
-    const select = queryOf(mounted.container, "select", HTMLSelectElement);
-    expect(select.getAttribute("aria-label")).toBe("Specification");
-    expect(select.selectedOptions[0]?.textContent).toBe("Choose a specification");
-    expect([...select.options].find((option) => option.value === "b")?.disabled).toBe(true);
-    select.value = "c";
-    fire(select, "change");
-    expect(picked).toEqual(["c"]);
+    return { opened, toggles: () => toggles };
+  };
+
+  it("is one tab stop whose arrow keys move between rows, and a click opens the discussion", () => {
+    const { opened } = strip(3);
+    const rows = [...document.querySelectorAll<HTMLButtonElement>(".home-waiting-row")];
+    expect(rows.map((row) => row.tabIndex)).toEqual([0, -1, -1]);
+    rows[0]?.focus();
+    pressKey(rows[0] ?? document.body, "ArrowDown");
+    expect(document.activeElement).toBe(rows[1]);
+    expect(rows.map((row) => row.tabIndex)).toEqual([-1, 0, -1]);
+    click(rows[1] ?? document.body);
+    expect(opened).toEqual(["c1"]);
+  });
+
+  it("offers no Show all when everything that waits is drawn", () => {
+    strip(5);
+    expect(document.body.textContent).not.toContain("Show all");
+  });
+
+  it("names all that wait in Show all and asks to expand when it is pressed", () => {
+    const { toggles } = strip(7);
+    expect(document.querySelectorAll(".home-waiting-row")).toHaveLength(5);
+    expect(query(document.body, ".home-waiting-heading .ps-button").textContent).toBe("Show all 7");
+    click(query(document.body, ".home-waiting-heading .ps-button"));
+    expect(toggles()).toBe(1);
   });
 });

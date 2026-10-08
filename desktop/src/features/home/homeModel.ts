@@ -1,55 +1,93 @@
-import type { CatalogPresentation } from "../../generated/bindings";
+import type { IconName } from "../../components";
+import type { DiscussionSummary } from "../../generated/bindings";
+import type { WaitingDiscussion } from "../../ipc/discussions";
+import {
+  type AttentionBadge,
+  activityTime,
+  attentionBadge,
+  displayTitle,
+  rowIcon,
+} from "../discussions/discussionModel";
 
 /**
- * Presentation of Home (SPEC-008, `discussions-direction.md` item 1). Which specifications exist,
- * their order and whether they are available are the core's (`catalog_view`); this file only
- * words them for the specification chip and decides which one the chip shows.
+ * Presentation of Home (SPEC-014 D6, option C, without the start composer): the short "Waiting
+ * for you" strip and the sidebar's count. Which discussions wait, and in what order, is the
+ * core's (`waiting_discussions`); this file only words and cuts them for the page.
  */
 
-/** One entry of the specification chip. */
-export interface SpecificationChoice {
+/** The sidebar badge's text: the count, or "99+" beyond what a badge has room for. */
+export function countLabel(count: number): string {
+  return count > 99 ? "99+" : String(count);
+}
+
+/** Rows the strip shows before "Show all". */
+export const waitingCollapsedCount = 5;
+
+/** Rows the expanded strip asks the core for; a larger list belongs to the Discussions pane. */
+export const waitingExpandedLimit = 200;
+
+/** What the strip draws: the rows and which of its two controls are offered. */
+export interface WaitingStrip {
+  rows: WaitingDiscussion[];
+  /** "Show all N": more discussions wait than the collapsed strip shows. */
+  showAll: boolean;
+  /** "Show fewer": the strip is expanded beyond its collapsed size. */
+  showFewer: boolean;
+}
+
+/**
+ * The strip for the core's waiting discussions in its order (attention first): at most
+ * {@link waitingCollapsedCount} rows while collapsed, all that were read when expanded. With
+ * nothing waiting there is no strip at all (`null`), so Home stays calm.
+ */
+export function waitingStrip(
+  items: ReadonlyArray<WaitingDiscussion>,
+  count: number,
+  expanded: boolean,
+): WaitingStrip | null {
+  if (count === 0 || items.length === 0) return null;
+  const rows = expanded ? [...items] : items.slice(0, waitingCollapsedCount);
+  return {
+    rows,
+    showAll: !expanded && count > rows.length,
+    showFewer: expanded && rows.length > waitingCollapsedCount,
+  };
+}
+
+/** One row of the strip as it is drawn and spoken. */
+export interface WaitingRow {
   id: string;
-  /** The specification's title, and its project's name when it belongs to one. */
-  label: string;
-  /** The folder is not at its recorded location, so nothing can be discussed in it now. */
-  disabled: boolean;
+  specificationId: string;
+  scope: DiscussionSummary["scope"];
+  icon: IconName;
+  title: string;
+  /** What the discussion needs, when the core says so; unread alone shows only the dot. */
+  badge: AttentionBadge | null;
+  unread: boolean;
+  specificationTitle: string;
+  /** Relative time of the last activity; `null` when the core reported none. */
+  time: { text: string; full: string } | null;
+  /** The row's spoken name. */
+  spoken: string;
 }
 
-/**
- * The specifications of the open projects, then the opened standalone ones, in the catalog's
- * order (the sidebar's), as the chip lists them.
- */
-export function specificationChoices(presentation: CatalogPresentation | null): SpecificationChoice[] {
-  if (presentation === null) return [];
-  return [
-    ...presentation.projects.flatMap((project) =>
-      project.specifications.map((specification) => ({
-        id: specification.id,
-        label: `${specification.title} — ${project.label}`,
-        disabled: !specification.available,
-      })),
-    ),
-    ...presentation.standalone_specs.map((specification) => ({
-      id: specification.id,
-      label: specification.title,
-      disabled: !specification.available,
-    })),
-  ];
-}
-
-/**
- * The specification the chip shows: the person's choice on Home, else the specification viewed
- * most recently in this window, as long as it is still listed and available. `null` when neither
- * is: the chip then asks for a choice and nothing can be sent, rather than guessing one.
- */
-export function chosenSpecification(
-  choices: ReadonlyArray<SpecificationChoice>,
-  chosen: string | null,
-  lastViewed: string | null,
-): string | null {
-  const usable = (id: string | null): id is string =>
-    id !== null && choices.some((choice) => choice.id === id && !choice.disabled);
-  if (usable(chosen)) return chosen;
-  if (usable(lastViewed)) return lastViewed;
-  return null;
+/** Words one waiting discussion for its row. */
+export function waitingRow(item: WaitingDiscussion, now: Date): WaitingRow {
+  const { discussion } = item;
+  const title = displayTitle(discussion.title);
+  const badge = discussion.attention === null ? null : attentionBadge(discussion.attention);
+  const time = activityTime(discussion.last_activity_at, now);
+  const status = badge?.description ?? (discussion.is_unread ? "Unread messages" : null);
+  return {
+    id: discussion.id,
+    specificationId: discussion.specification_id,
+    scope: discussion.scope,
+    icon: rowIcon(discussion.scope, undefined),
+    title,
+    badge,
+    unread: discussion.is_unread,
+    specificationTitle: item.specification_title,
+    time,
+    spoken: [title, item.specification_title, status, time?.full].filter((part) => part !== null).join(", "),
+  };
 }
