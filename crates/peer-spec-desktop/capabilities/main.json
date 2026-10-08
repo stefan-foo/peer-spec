@@ -141,6 +141,7 @@
     "allow-revise-queued-edit",
     "allow-preview-proposal",
     "allow-list-proposals",
+    "allow-outstanding-proposals",
     "allow-latest-proposal",
     "allow-proposal-presentation",
     "allow-accept-reviewed-proposal",

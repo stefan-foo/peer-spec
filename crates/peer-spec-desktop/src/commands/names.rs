@@ -141,6 +141,7 @@ pub const COMMANDS: &[&str] = &[
     "revise_queued_edit",
     "preview_proposal",
     "list_proposals",
+    "outstanding_proposals",
     "latest_proposal",
     "proposal_presentation",
     "accept_reviewed_proposal",

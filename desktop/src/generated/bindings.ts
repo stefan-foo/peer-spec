@@ -1294,6 +1294,16 @@ export type OutlineEntry = {
 	end_utf8: number,
 };
 
+/**
+ *  Current proposal versions and remaining affected files of one specification, from one database
+ *  snapshot. Includes resolved discussions and blocked decisions; excludes superseded versions.
+ *  File paths come from retained replacements, so discovery never reads canonical source.
+ */
+export type OutstandingProposals = {
+	proposals: ProposalSummary[],
+	affected_paths: string[],
+};
+
 /**  Saved presentation choices; absence of the file selects the initial platform defaults. */
 export type PresentationPreferences = {
 	appearance: string,
