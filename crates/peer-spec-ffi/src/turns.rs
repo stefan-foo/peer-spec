@@ -205,11 +205,14 @@ pub struct ShutdownPreparation {
     pub requires_agent_stop: bool,
     pub is_idle: bool,
 }
-impl From<core::ShutdownPreparation> for ShutdownPreparation {
-    fn from(v: core::ShutdownPreparation) -> Self {
+impl TryFrom<core::ShutdownPreparation> for ShutdownPreparation {
+    type Error = WorkbenchError;
+    /// Refuses a project composer among the unsaved drafts
+    /// ([`crate::conversations::owning_specification`]); the native app never creates one.
+    fn try_from(v: core::ShutdownPreparation) -> Result<Self, Self::Error> {
         let requires_agent_stop = v.requires_agent_stop();
         let is_idle = v.is_idle();
-        Self {
+        Ok(Self {
             running_turns: v
                 .running_turns
                 .into_iter()
@@ -244,12 +247,16 @@ impl From<core::ShutdownPreparation> for ShutdownPreparation {
             unsaved_drafts: v
                 .unsaved_drafts
                 .into_iter()
-                .map(|d| ShutdownDraft {
-                    draft_id: d.draft_id,
-                    specification_id: d.specification_id,
-                    conversation_id: d.conversation_id,
+                .map(|d| {
+                    Ok(ShutdownDraft {
+                        draft_id: d.draft_id,
+                        specification_id: crate::conversations::owning_specification(
+                            d.specification_id,
+                        )?,
+                        conversation_id: d.conversation_id,
+                    })
                 })
-                .collect(),
+                .collect::<Result<_, WorkbenchError>>()?,
             operations: v
                 .operations
                 .into_iter()
@@ -262,7 +269,7 @@ impl From<core::ShutdownPreparation> for ShutdownPreparation {
             refinements_in_flight: v.refinements_in_flight,
             requires_agent_stop,
             is_idle,
-        }
+        })
     }
 }
 
@@ -297,9 +304,9 @@ impl Workbench {
     /// Lists what quitting would stop or interrupt, without changing anything.
     pub async fn prepare_shutdown(&self) -> Result<ShutdownPreparation, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(run(Lane::Control, move |_| inner.prepare_shutdown())
+        run(Lane::Control, move |_| inner.prepare_shutdown())
             .await?
-            .into())
+            .try_into()
     }
     /// Stops agents and dispatchers, joins them within a bound and releases the data directory
     /// at once, even while this object is still referenced. Pending `wait_for_changes` calls

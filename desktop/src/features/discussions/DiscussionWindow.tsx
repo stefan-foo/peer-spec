@@ -75,8 +75,14 @@ function DiscussionWindowContent({ conversationId }: { conversationId: string })
     let current = true;
     conversationSnapshot(conversationId).then(
       (snapshot) => {
-        if (current)
-          setSpecification({ kind: "read", specificationId: snapshot.conversation.specification_id });
+        if (!current) return;
+        const specificationId = snapshot.conversation.specification_id;
+        // Project discussions do not open in a window yet (SPEC-014 gate G2).
+        setSpecification(
+          specificationId === null
+            ? { kind: "failed", message: "Project discussions do not open in a window yet." }
+            : { kind: "read", specificationId },
+        );
       },
       (error: unknown) => {
         if (!current) return;

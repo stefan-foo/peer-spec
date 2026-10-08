@@ -11,7 +11,7 @@ use peer_spec_core::agent::{
     FollowUpRequest, SubmitReceipt, SubmitRequest,
 };
 use peer_spec_core::anchors::{AnchorKind, Utf16Range};
-use peer_spec_core::conversations::{ComposerPreferences, Draft};
+use peer_spec_core::conversations::{ComposerPreferences, DiscussionOwner, Draft};
 use peer_spec_core::discussions::DiscussionAnchor;
 use peer_spec_core::skill_mentions::{self, LocatedSkillMention};
 use peer_spec_core::{DocumentSelection, Lane, WorkbenchFailure};
@@ -20,17 +20,17 @@ use tauri::State;
 use super::{run_operation, submit, workbench};
 use crate::state::LaunchedWorkbench;
 
-/// Opens an empty specification-wide composer without creating durable data. Repeating a
-/// `draft_id` (a UUID) returns the same live composer.
+/// Opens an empty composer of a new specification-wide or project discussion of `owner` without
+/// creating durable data. Repeating a `draft_id` (a UUID) returns the same live composer.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn start_chat_draft(
     launched: State<'_, LaunchedWorkbench>,
-    specification_id: String,
+    owner: DiscussionOwner,
     draft_id: String,
 ) -> Result<Draft, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
-        workbench.start_chat_draft(&specification_id, &draft_id)
+        workbench.start_chat_draft(&owner, &draft_id)
     })
     .await
 }
@@ -86,17 +86,17 @@ pub async fn read_draft(
     submit(Lane::Interactive, move |_| workbench.read_draft(&draft_id)).await
 }
 
-/// At most 50 saved composers of a specification after `after_id` (empty for the first page):
-/// unposted ones first, then discussions' by latest message.
+/// At most 50 saved composers of a specification or project after `after_id` (empty for the
+/// first page): unposted ones first, then discussions' by latest message.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn list_drafts(
     launched: State<'_, LaunchedWorkbench>,
-    specification_id: String,
+    owner: DiscussionOwner,
     after_id: String,
 ) -> Result<Vec<Draft>, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     submit(Lane::Interactive, move |_| {
-        workbench.list_drafts(&specification_id, &after_id)
+        workbench.list_drafts(&owner, &after_id)
     })
     .await
 }

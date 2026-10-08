@@ -74,10 +74,11 @@ pub(crate) fn save_transient_draft(
             ));
         }
         transaction.execute(
-            "INSERT INTO drafts(id,specification_id,revision,scope,composer_preferences) VALUES(?1,?2,?3,?4,?5)",
+            "INSERT INTO drafts(id,specification_id,project_id,revision,scope,composer_preferences) VALUES(?1,?2,?3,?4,?5,?6)",
             params![
                 transient.draft.id,
                 transient.draft.specification_id,
+                transient.draft.project_id,
                 revision,
                 transient.draft.scope.as_str(),
                 serde_json::to_string(&transient.draft.composer_preferences)?
@@ -129,10 +130,11 @@ pub(crate) fn save_transient_draft(
     if durable.is_none() {
         deletion::require_draft_identity(&transaction, &transient.draft.id)?;
         transaction.execute(
-            "INSERT INTO drafts(id,specification_id,conversation_id,revision,scope) VALUES(?1,?2,?3,?4,?5)",
+            "INSERT INTO drafts(id,specification_id,project_id,conversation_id,revision,scope) VALUES(?1,?2,?3,?4,?5,?6)",
             params![
                 transient.draft.id,
                 transient.draft.specification_id,
+                transient.draft.project_id,
                 transient.draft.conversation_id,
                 revision,
                 transient.draft.scope.as_str()
@@ -200,10 +202,11 @@ pub(crate) fn append_to_reply(
     let revision = super::next_version(expected_revision)?;
     if durable.is_none() {
         transaction.execute(
-            "INSERT INTO drafts(id,specification_id,conversation_id,revision,scope) VALUES(?1,?2,?3,?4,?5)",
+            "INSERT INTO drafts(id,specification_id,project_id,conversation_id,revision,scope) VALUES(?1,?2,?3,?4,?5,?6)",
             params![
                 draft_id,
                 current.specification_id,
+                current.project_id,
                 conversation_id,
                 revision,
                 current.scope.as_str()

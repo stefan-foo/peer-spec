@@ -256,7 +256,10 @@ fn stored_messages_render_clickable_citations_without_loading_targets() {
     let f = Fixture::new();
     let draft = f
         .app
-        .start_chat_draft(&f.spec, &uuid::Uuid::new_v4().to_string())
+        .start_chat_draft(
+            &peer_spec_core::conversations::DiscussionOwner::specification(&f.spec),
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     let body = "payload-contract.md:723,\u{a0}tasks.md:87. `tasks.md:93` [code](src/app.rs#L2) [web](https://example.com) [space](/tmp/space%20name.md#L2) ../other.md:3\n\n```\ntasks.md:5\n```\n\n<img src=x onerror=evil()>";
     let draft = f

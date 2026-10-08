@@ -1050,7 +1050,10 @@ fn checkout_reservation_refuses_agent_admission_and_is_released_after_git_fails(
         .clone();
     let draft = f
         .app()
-        .start_chat_draft(&spec.id, &uuid::Uuid::new_v4().to_string())
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(&spec.id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     let draft = f
         .app()

@@ -29,7 +29,7 @@ use peer_spec_core::conversations::{
     Draft, Message, MessagePage, ReadTarget, ResolutionTarget,
 };
 use peer_spec_core::conversations::{
-    DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
+    DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage, DiscussionOwner,
 };
 use peer_spec_core::discussions::DiscussionAnchor;
 use peer_spec_core::preferences::{
@@ -101,6 +101,7 @@ fn types() -> Types {
         .register::<ReferenceTarget>()
         .register::<CreationPlan>()
         .register::<ProjectSpecificationSelection>()
+        .register::<DiscussionOwner>()
         .register::<DiscussionScope>()
         .register::<DiscussionFilter>()
         .register::<DiscussionSort>()

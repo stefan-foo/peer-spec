@@ -476,7 +476,8 @@ impl Workbench {
             let conversation =
                 crate::conversations::required_conversation(&reads, &follow_up.conversation_id)?;
             let target = super::personal_run_ids(&reads, &follow_up.conversation_id)?.0;
-            (follow_up, conversation.specification_id, target)
+            let specification_id = super::turn_specification(&conversation)?.to_owned();
+            (follow_up, specification_id, target)
         };
         let submission_id = uuid::Uuid::new_v4().to_string();
         let _in_flight = self.agents.begin_submission(&submission_id);
@@ -771,12 +772,15 @@ pub(crate) fn publish_follow_ups(
             version,
         },
     ))?;
-    let specification_id: String = state.store.connection.query_row(
+    let specification_id: Option<String> = state.store.connection.query_row(
         "SELECT specification_id FROM conversations WHERE id=?1",
         [conversation_id],
         |row| row.get(0),
     )?;
-    crate::conversations::publish_groups(state, &specification_id, Some(conversation_id))?;
+    // Project discussions join the group notices with SPEC-014 T4c.
+    if let Some(specification_id) = specification_id {
+        crate::conversations::publish_groups(state, &specification_id, Some(conversation_id))?;
+    }
     Ok(())
 }
 
