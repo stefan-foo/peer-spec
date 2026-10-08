@@ -138,3 +138,10 @@
     color: HighlightText;
   }
 }
+.file-strip-change-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--color-warning);
+}
