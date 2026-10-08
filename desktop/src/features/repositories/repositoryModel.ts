@@ -96,6 +96,29 @@ export function worktreeName(tree: RepositoryWorktree): string {
   return headName(tree.branch, tree.head, "Detached at ", "Bare repository");
 }
 
+/**
+ * Where a worktree is, for its row: the path as Git lists it, except that a worktree inside the
+ * main worktree's folder (`.claude/worktrees/<name>`) is shown from the main folder's name, so its
+ * row does not start with the parts of the path every row shares. The full path is the tooltip.
+ */
+export function worktreeLocation(snapshot: RepositorySnapshot, tree: RepositoryWorktree): string {
+  const main = snapshot.worktrees[0]?.path;
+  if (main === undefined || main === tree.path) {
+    return tree.path;
+  }
+  const separator = tree.path.includes("\\") ? "\\" : "/";
+  const prefix = main.endsWith(separator) ? main : `${main}${separator}`;
+  if (!tree.path.startsWith(prefix)) {
+    return tree.path;
+  }
+  const name =
+    main
+      .split(/[\\/]/)
+      .filter((part) => part !== "")
+      .at(-1) ?? main;
+  return `${name}${separator}${tree.path.slice(prefix.length)}`;
+}
+
 /** The local branch the checkout is on, which new branches start from; `undefined` when detached. */
 export function currentLocalBranch(snapshot: RepositorySnapshot): RepositoryBranch | undefined {
   return snapshot.branches.find((branch) => !branch.remote && branch.name === snapshot.branch);

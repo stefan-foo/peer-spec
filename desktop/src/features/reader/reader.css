@@ -54,6 +54,7 @@
 }
 
 .content-surface-reading-area {
+  position: relative;
   display: flex;
   flex: 1 1 auto;
   min-height: 0;
@@ -64,11 +65,20 @@
   min-width: 0;
 }
 
-/* The track takes wheel input only to forward it to the scroller (ReaderOverview). */
+/*
+ * The overview track (ReaderOverview) lies in the strip the scroller keeps free at its end, left
+ * of the scroll bar (its `right` is the bar's measured width), as the native overview is beside its
+ * scroller. It takes wheel input only to forward it to the scroller.
+ */
+.content-surface-reading-area[data-overview] > .content-surface-scroller {
+  padding-inline-end: 14px;
+}
+
 .reader-overview {
-  position: relative;
-  flex: 0 0 14px;
-  background: var(--color-content);
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 14px;
 }
 
 .reader-overview-mark {

@@ -53,10 +53,10 @@ One window: a full-height sidebar and the content column under one unified title
   Segoe Fluent Icons glyphs, red close hover). macOS uses a transparent title bar with the native
   traffic lights, and the toolbar leaves 76 px for them (not verified yet). Linux keeps the desktop
   environment's title bar above the toolbar.
-- **Narrow windows**: the toolbar drops whole groups by container width instead of an overflow menu
-  hiding arbitrary items: panels below 640 px, presentation below 540. The document switcher ends a
-  long file name in an ellipsis as it narrows (improvement 66); the specification title keeps its
-  words up to 15rem and truncates last.
+- **Narrow windows**: the toolbar drops whole parts by container width instead of an overflow menu
+  hiding arbitrary items: the app name below 860 px, the title below 780, presentation below 660
+  (improvement 73). The document switcher ends a long file name in an ellipsis as it narrows
+  (improvement 66); the specification title shrinks first, to 5rem.
 - **Window minimum** 900 x 600, as in the native app (`PeerSpecApp.swift`). The sidebar never gives
   way to discussions: the Discussions view takes the content column's place, not a column beside
   the reader, and is one column below 760 px of content (improvement 67; the earlier sidebar
@@ -908,6 +908,62 @@ Each is a deliberate departure, with its reason:
     Focused validation, from `desktop/`:
     `npx vitest run src/features/reader src/features/discussions`; on screen:
     `node scripts/e2e/run.mjs discussions` (rail at 1200 x 800 and 1500 x 1000, click to open).
+72. **The discussion rail as cards beside their passages, and the overview left of the scroll bar**
+    (2026-10-08, user: the rail was inferior to the native one, and "the discussion mark is right of
+    the scroll bar instead of left"; refines items 69 and 71). Compared with Swift's row (title, then
+    "Line 12 · Open", accent 14 % when open, 6 px unread dot, radius 7) the first rail was a one-line
+    chip that dropped the location and state. An entry is now a two-line card of 44 px on the list
+    colour with a hairline and the control shadow (radius 8): glyph and title in callout medium, a
+    caption with the line and state, the unread dot, hover and open fills, the whole title as the
+    tooltip. In the narrow margin the markers keep their hover detail, the only place it is still
+    needed. _Improvement over Swift:_ a 2 px bar in the 6 px gap beside the text spans each
+    discussion's passage (from the same extents), accent while its card is open and tinted while it
+    needs the person, so a card that stacked below another still points at its block (the first
+    rail only aligned the top). The overview track (14 px) is no longer a column after the scroller,
+    right of its scroll bar: the scroller keeps a 14 px strip at its end and the track lies in it,
+    positioned by the bar's measured width (none for an overlay bar), so it sits between the text and
+    the scroll bar as the native overview sits beside its scroller. Because the strip is in the
+    scroller, the frame, the rail and the card layer are 14 px narrower, which moves no text (the
+    column is centred and its trailing padding is 24 to 64 px). Seen on screen in the discussions
+    scenario (`05a-1500-rail*.png`, `01b-1200-rail*.png`, dark and light).
+73. **Title bar: tabs that read as navigation, quiet app name, whole parts that leave**
+    (2026-10-08, user: "the current navbar doesn't look ideal"; refines item 66). The title,
+    the tabs and the tools ran together as one line of similar grey text. Now: the app name is
+    secondary text (it names the window; the specification is what the bar is about); the title is
+    callout semibold in primary text and may shrink first (flex-shrink 8, to 5 rem); hairlines
+    separate app name, title and tabs; the document tabs are as tall as the bar with 7 px padding,
+    primary text for the shown one and an accent underline on the bar's lower edge (a rounded hover
+    fill inside the tab), so navigation (underlined tabs) differs from view controls (the Read | Source
+    track, the View and agent buttons). Narrow content columns drop whole parts in a fixed order
+    instead of overlapping: app name below 860 px (only while a title takes its place), title below
+    780, Read | Source below 660 (was 540: at 590 px the tabs and the control overlapped); while
+    the agent status is a pill the three leave at 1000, 880 and 820; the tabs, View menu and agent
+    status stay. The tabs keep whole labels (they shorten only below 720 px: a label shrunk by a
+    fraction of a pixel already lost four letters to its ellipsis). At the default 1200 px window the column is 890 px and everything
+    is drawn. Not done: an icon before the title (it cost 20 px of the 890), moving Read | Source into
+    the View menu when narrow (it is unavailable below 660 px, as before below 540; a View entry is
+    the follow-up), and the app name on Home below 860 px stays. Selectors and accessible names the
+    scenarios use are unchanged; the toolbar scenario now also checks 1200, 1000 and 900 px, dark and
+    light, for overflow and overlap (`08-toolbar-*.png`).
+74. **Rounder corners where a discussion is started** (2026-10-08, user: "round some edges in the
+    dialogue for creating discussions"). The specification-wide start field was a 4 px square-ish box
+    with a 1 px line on the content colour; it is now a field as the composer and search fields
+    (radius 8, field fill, 0.5 px field border). In the inline card the messages sat in an inset with
+    square corners between the rounded card and the rounded composer; the inset clips to radius 8.
+    Seen in `00a-new-block-discussion.png`, `00b-new-discussion.png`, `01b-1200-rail-card.png`.
+75. **The worktree list keeps its rows apart, shows locations that tell them apart and drops the
+    hand-drawn glyph** (2026-10-08, user screenshot: a broken glyph, a path cut from its start, rows
+    running into each other). Cause of the overlap: selectable lists are flex columns with their
+    own scrolling and rows could shrink below their content, so with many worktrees (this repository
+    has ~35) rows overlapped; rows (and group headings and dividers) are now `flex: none` in
+    `SelectableList.css`, and the list scrolls. The linked-worktree mark (two small arrows drawn
+    in code) read as a "◁" at 13 px and was the only hand-drawn glyph (see Icons: nothing is
+    hand-drawn); every worktree, the sidebar footer and the project badge now use the Phosphor
+    branch glyph, and the wording ("Linked worktree", "Current") says which is which. A worktree
+    inside the main worktree's folder (`.claude/worktrees/<name>`) shows its location from the main
+    folder's name (`peer-spec\.claude\worktrees\agent-…`) instead of a path cut at the start;
+    the full path is the tooltip. Rows use a tighter inset. Seen in the repository scenario (16
+    linked worktrees: `.build/e2e/repository/01-worktrees.png`, scrolled `02-…`).
 
 <!-- Items 72 to 78 are reserved for concurrent work; keep 79 numbered as is. -->
 

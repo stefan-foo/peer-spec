@@ -1,7 +1,7 @@
 /*
- * The document navigation in the title bar (FileStrip.tsx): compact 22 px text tabs, the shown
- * one raised on a quiet fill: quick tabs for the conventional documents, the document switcher
- * pop-up and, after a hairline, Discussions. The switcher is the part that gives way when the room
+ * The document navigation in the title bar (FileStrip.tsx): text tabs as tall as the bar, the
+ * shown one in primary text with an accent underline (DESIGN.md, improvement 73): quick tabs for
+ * the conventional documents, the document switcher pop-up and, after a hairline, Discussions. The switcher is the part that gives way when the room
  * is short, ending its file name in an ellipsis. Colors are the toolbar's, so light and dark follow
  * the theme tokens.
  */
@@ -18,17 +18,20 @@
   display: inline-flex;
   flex: 0 1 auto;
   min-width: 0;
+  height: 100%;
 }
 
 .file-strip-tab {
+  position: relative;
   box-sizing: border-box;
   display: inline-flex;
   flex: 0 0 auto;
   gap: var(--space-1);
   align-items: center;
-  height: var(--size-control-height);
+  isolation: isolate;
+  height: 100%;
   margin: 0;
-  padding: 0 var(--space-2-5);
+  padding: 0 calc(var(--space-2-5) + 1px);
   font: inherit;
   font-size: var(--font-size-callout);
   line-height: var(--line-height-tight);
@@ -38,10 +41,30 @@
   user-select: none;
   background: transparent;
   border: 0;
-  border-radius: var(--radius-small);
-  transition:
-    background-color var(--motion-duration-short) var(--motion-easing-standard),
-    color var(--motion-duration-short) var(--motion-easing-standard);
+  border-radius: 0;
+  transition: color var(--motion-duration-short) var(--motion-easing-standard);
+}
+
+/* The hover and open fill is a rounded pill inside the full-height tab, as the other toolbar items'. */
+.file-strip-tab::before {
+  position: absolute;
+  inset: 7px 1px;
+  z-index: -1;
+  content: "";
+  border-radius: var(--radius-medium);
+  transition: background-color var(--motion-duration-short) var(--motion-easing-standard);
+}
+
+/* The shown tab: primary text and an accent underline on the bar's lower edge. */
+.file-strip-tab[aria-selected="true"]::after {
+  position: absolute;
+  right: var(--space-3);
+  bottom: 0;
+  left: var(--space-3);
+  height: 2px;
+  content: "";
+  background: var(--color-accent);
+  border-radius: 2px 2px 0 0;
 }
 
 /* The pop-up tab shrinks with the room, ending a long path in an ellipsis. */
@@ -64,21 +87,23 @@
 
 .file-strip-tab:hover {
   color: var(--color-text);
+}
+
+.file-strip-tab:hover::before {
   background: var(--color-borderless-hover);
 }
 
 .file-strip-tab[aria-selected="true"] {
   color: var(--color-text);
-  background: var(--color-borderless-pressed);
 }
 
-.file-strip-tab[aria-expanded="true"] {
+.file-strip-tab[aria-expanded="true"]::before {
   background: var(--color-borderless-pressed);
 }
 
 .file-strip-tab:focus-visible {
   outline: var(--size-focus-ring) solid var(--color-focus-ring);
-  outline-offset: -1px;
+  outline-offset: -2px;
 }
 
 .file-strip-label {
@@ -92,7 +117,7 @@
  */
 .file-strip-row {
   display: flex;
-  flex: 1 1 0;
+  flex: 1 1 auto;
   gap: var(--space-2);
   align-items: center;
   min-width: 0;
@@ -103,6 +128,7 @@
   flex: 0 0 auto;
   width: 1px;
   height: 14px;
+  margin: 0 var(--space-1);
   background: var(--color-separator);
 }
 
@@ -123,13 +149,8 @@
 }
 
 @media (forced-colors: active) {
-  .file-strip-tab[aria-selected="true"] {
-    color: HighlightText;
+  .file-strip-tab[aria-selected="true"]::after {
     background: Highlight;
-  }
-
-  .file-strip-tab[aria-selected="true"] .ps-icon {
-    color: HighlightText;
   }
 }
 .file-strip-change-dot {
@@ -140,24 +161,28 @@
   background: var(--color-warning);
 }
 
-/* When the title bar leaves too little room (a long title, the agent status pill), the quick tabs
-   shorten their labels instead of overlapping the Discussions tab; the switcher never shrinks, so
-   every document stays one click away. Whole labels whenever they fit. */
+/* The tabs keep their whole labels: the title bar drops the title, the app name and the
+   presentation first (WindowToolbar.css). Only in a content column too narrow even for that do the
+   quick tabs shorten their labels, instead of overlapping the Discussions tab; the switcher never
+   shrinks, so every document stays one click away. (A label that shrinks by a fraction of a pixel
+   would already lose letters to the ellipsis, so the shrinking is not enabled before it is needed.) */
 .file-strip {
   overflow: hidden;
 }
 
-.file-strip > .file-strip-tab {
-  flex-shrink: 1;
-  min-width: 0;
-}
-
-.file-strip > .file-strip-tab > .file-strip-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .file-strip > .file-strip-menu {
   flex: none;
+}
+
+@container content (width < 720px) {
+  .file-strip > .file-strip-tab {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+
+  .file-strip > .file-strip-tab > .file-strip-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
