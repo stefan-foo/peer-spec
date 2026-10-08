@@ -1,4 +1,5 @@
 import type { ReferenceTarget } from "../generated/bindings";
+import { specificationOwner } from "./composer";
 import { call } from "./host";
 
 /**
@@ -8,7 +9,7 @@ import { call } from "./host";
  * unopened, for the reader to show.
  */
 export function openReference(specificationId: string, reference: string): Promise<ReferenceTarget> {
-  return call("open_reference", { specification_id: specificationId, reference });
+  return call("open_reference", { owner: specificationOwner(specificationId), reference });
 }
 
 /** Explicitly opens or reveals the shown inventory document through the core's T1.26 policy. */

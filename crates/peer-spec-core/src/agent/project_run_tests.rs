@@ -1,0 +1,490 @@
+//! SPEC-014 T4b: Ask turns in project discussions run from the repository root (SCN-265 core
+//! part), with the test-only fake provider. The capture holds no source, no editing job is
+//! created, Agent mode is refused with its typed error, and stop, questions, steering of an ended
+//! turn and follow-ups work as in a specification discussion. Project skill discovery (SCN-272
+//! core part) runs at the repository root with the scripted `fake-codex`.
+use super::*;
+use crate::conversations::DiscussionOwner;
+use std::path::PathBuf;
+
+/// A project folder below a Git repository root, with a disposable data directory. The project
+/// holds no specification yet.
+struct ProjectRepository {
+    base: PathBuf,
+    app: Option<Workbench>,
+    project_id: String,
+}
+
+impl ProjectRepository {
+    fn new(trust: crate::ProjectTrust) -> Self {
+        let base = crate::test_support::non_repository_temp_dir()
+            .join(format!("peer-project-run-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(base.join("repo/.git")).unwrap();
+        std::fs::create_dir_all(base.join("repo/product")).unwrap();
+        std::fs::write(base.join("repo/product/notes.md"), "# Notes\n").unwrap();
+        let app = Workbench::new(base.join("state").to_str().unwrap()).unwrap();
+        let project_id = app
+            .add_project(
+                base.join("repo/product").to_str().unwrap(),
+                "Product",
+                trust,
+            )
+            .unwrap()
+            .project_id;
+        Self {
+            base,
+            app: Some(app),
+            project_id,
+        }
+    }
+
+    fn app(&self) -> &Workbench {
+        self.app.as_ref().unwrap()
+    }
+
+    fn owner(&self) -> DiscussionOwner {
+        DiscussionOwner::project(&self.project_id)
+    }
+
+    fn repository_root(&self) -> PathBuf {
+        crate::platform::canonicalize(&self.base.join("repo")).unwrap()
+    }
+
+    /// Settings whose default model is the fake provider's.
+    fn configure_fake(&self) {
+        self.app()
+            .configure_agent(AgentConfiguration {
+                executable_path: crate::test_support::absolute("/missing/peer-spec-project-codex"),
+                model: ModelRef {
+                    provider: ProviderKind::Fake,
+                    model_id: providers::fake::MODEL.into(),
+                },
+                reasoning_effort: "standard".into(),
+                mcp_servers_enabled: true,
+                plugins_enabled: true,
+                skills_enabled: true,
+                debug_diagnostics: false,
+            })
+            .unwrap();
+    }
+
+    /// A saved project draft with `body`.
+    fn draft(&self, body: &str) -> crate::conversations::Draft {
+        let draft = self
+            .app()
+            .start_chat_draft(&self.owner(), &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        self.app()
+            .save_draft(&draft.id, draft.revision, "", body)
+            .unwrap()
+    }
+}
+
+impl Drop for ProjectRepository {
+    fn drop(&mut self) {
+        if let Some(app) = self.app.take() {
+            let _ = app.stop_all_agents();
+            let _ = app.wait_for_agents_to_stop(Duration::from_secs(10));
+        }
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+
+fn submit(
+    draft: &crate::conversations::Draft,
+    mode: SubmitMode,
+    target_run: Option<&str>,
+) -> SubmitRequest {
+    SubmitRequest {
+        draft_id: draft.id.clone(),
+        draft_revision: draft.revision,
+        submission_id: uuid::Uuid::new_v4().to_string(),
+        content_digest: "fixture-digest".into(),
+        mode,
+        target_run: target_run.map(str::to_owned),
+        choice: None,
+        refinement_id: None,
+    }
+}
+
+/// Polls the run snapshot until `ready`, as an interface does after a `RunChanged` notice.
+fn await_run(app: &Workbench, run_id: &str, ready: impl Fn(&AgentRun) -> bool) -> AgentRun {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let run = app.agent_run(run_id).unwrap();
+        if ready(&run) {
+            return run;
+        }
+        assert!(Instant::now() < deadline, "run state not reached: {run:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn started_run(action: &SubmitAction) -> String {
+    match action {
+        SubmitAction::TurnStarted { run_id } | SubmitAction::StartedNewTurn { run_id, .. } => {
+            run_id.clone()
+        }
+        other => panic!("expected a started turn, got {other:?}"),
+    }
+}
+
+/// Answers the fake provider's question of `run`.
+fn answer(app: &Workbench, run: &AgentRun) {
+    let request = run.question_request.clone().unwrap();
+    let draft = app
+        .read_agent_question_draft(&run.run_id, &request.request_id)
+        .unwrap();
+    let draft = app
+        .save_agent_question_draft(
+            &run.run_id,
+            &request.request_id,
+            draft.revision,
+            vec![AgentAnswer {
+                question_id: providers::fake::QUESTION.into(),
+                answers: vec!["README".into()],
+            }],
+        )
+        .unwrap();
+    app.answer_agent_questions(&run.run_id, &request.request_id, draft.revision)
+        .unwrap();
+}
+
+#[test]
+fn a_project_ask_runs_from_the_repository_root_with_no_captured_source() {
+    let fixture = ProjectRepository::new(crate::ProjectTrust::Trusted);
+    fixture.configure_fake();
+    let app = fixture.app();
+
+    // Agent mode creates specifications and is refused until creation proposals exist (T6).
+    let agent = fixture.draft("Draft a specification for exports");
+    let refused = app
+        .submit_and_act(submit(&agent, SubmitMode::Agent, None))
+        .unwrap_err();
+    assert!(
+        matches!(&refused, WorkbenchError::InvalidInput(message) if message.contains("Agent mode in project discussions")),
+        "{refused:?}"
+    );
+    assert_eq!(app.read_draft(&agent.id).unwrap().conversation_id, None);
+
+    let draft = fixture.draft("What should we specify first?");
+    let receipt = app
+        .submit_and_act(submit(&draft, SubmitMode::Ask, None))
+        .unwrap();
+    let conversation_id = receipt.conversation_id.clone();
+    let first = started_run(&receipt.action);
+    let waiting = await_run(app, &first, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    assert_eq!(waiting.owner().unwrap(), fixture.owner());
+    assert_eq!(waiting.specification_id, None);
+
+    // The provider's working directory is the Git root above the project folder, the capture
+    // freezes the project and copies no source, and the reservation names the project.
+    let (manifest, reserved_project): (String, Option<String>) = {
+        let state = app.writer().unwrap();
+        (
+            state
+                .store
+                .connection
+                .query_row(
+                    "SELECT manifest FROM agent_captures WHERE run_id=?1",
+                    [&first],
+                    |row| row.get(0),
+                )
+                .unwrap(),
+            state
+                .store
+                .connection
+                .query_row(
+                    "SELECT project_id FROM agent_reservations WHERE run_id=?1",
+                    [&first],
+                    |row| row.get(0),
+                )
+                .unwrap(),
+        )
+    };
+    let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    let root = fixture.repository_root();
+    assert_eq!(
+        PathBuf::from(
+            manifest["repository"]["working_directory"]
+                .as_str()
+                .unwrap()
+        ),
+        root
+    );
+    assert_eq!(
+        PathBuf::from(manifest["repository"]["root"].as_str().unwrap()),
+        root
+    );
+    assert_eq!(manifest["sources"], serde_json::json!([]));
+    assert_eq!(manifest["specification_id"], serde_json::Value::Null);
+    assert_eq!(
+        manifest["project"]["project_id"],
+        fixture.project_id.as_str()
+    );
+    assert_eq!(
+        manifest["project"]["roots"],
+        serde_json::json!([".specs", "specs"])
+    );
+    assert_eq!(manifest["automatically_apply_edits"], false);
+    assert_eq!(
+        reserved_project.as_deref(),
+        Some(fixture.project_id.as_str())
+    );
+    let run_directory = fixture.base.join("state/agent-runs").join(&first);
+    assert!(!run_directory.join("capture/specification").exists());
+
+    // A follow-up waits for the running turn; Agent mode is refused for it too.
+    let reply = app
+        .start_reply_draft(&conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let reply = app
+        .save_draft(
+            &reply.id,
+            reply.revision,
+            &reply.title,
+            "And the export format?",
+        )
+        .unwrap();
+    let follow_up = |mode| FollowUpRequest {
+        draft_id: reply.id.clone(),
+        draft_revision: reply.revision,
+        submission_id: uuid::Uuid::new_v4().to_string(),
+        content_digest: "follow-up-digest".into(),
+        mode,
+        choice: None,
+    };
+    assert!(matches!(
+        app.queue_follow_up(follow_up(FollowUpMode::Agent)),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        app.queue_follow_up(follow_up(FollowUpMode::Ask)).unwrap(),
+        FollowUpReceipt::Queued { .. }
+    ));
+
+    // The question is answered; the run completes with the agent's reply in the discussion and
+    // the waiting follow-up starts the next turn.
+    answer(app, &waiting);
+    let completed = await_run(app, &first, |run| !run.status.is_active());
+    assert_eq!(
+        completed.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        completed.error
+    );
+    let messages = app.list_messages(&conversation_id, 0).unwrap();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.body == "Fake answer for README")
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let second = loop {
+        let runs = app.list_agent_runs(&conversation_id).unwrap();
+        if runs.len() == 2 {
+            break runs[0].run_id.clone();
+        }
+        assert!(Instant::now() < deadline, "the follow-up was not delivered");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(
+        app.list_follow_ups(&conversation_id)
+            .unwrap()
+            .follow_ups
+            .is_empty()
+    );
+
+    // Stop ends the turn as Stopped.
+    await_run(app, &second, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    app.stop_agent(&second).unwrap();
+    let stopped = await_run(app, &second, |run| !run.status.is_active());
+    assert_eq!(stopped.status, AgentRunStatus::Stopped);
+
+    // Steering the ended turn starts a new Ask turn in the same discussion.
+    let steer = app
+        .start_reply_draft(&conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let steer = app
+        .save_draft(&steer.id, steer.revision, &steer.title, "Focus on CSV")
+        .unwrap();
+    let steered = app
+        .submit_and_act(submit(
+            &steer,
+            SubmitMode::Steer {
+                allow_new_turn: true,
+            },
+            Some(&second),
+        ))
+        .unwrap();
+    let third = started_run(&steered.action);
+    let third_run = await_run(app, &third, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    assert_eq!(third_run.owner().unwrap(), fixture.owner());
+    app.stop_agent(&third).unwrap();
+    await_run(app, &third, |run| !run.status.is_active());
+
+    // No editing job exists for a project run (REQ-080.9).
+    let jobs: i64 = app
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .query_row("SELECT COUNT(*) FROM editing_jobs", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(jobs, 0);
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+}
+
+/// Startup recovery marks an unowned project run Interrupted, as it does a specification's.
+#[test]
+fn startup_recovery_interrupts_an_unowned_project_run() {
+    let fixture = ProjectRepository::new(crate::ProjectTrust::Trusted);
+    let app = fixture.app();
+    let draft = fixture.draft("A project question");
+    let conversation_id = app
+        .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap()
+        .conversation_id;
+    let run = AgentRun {
+        run_id: uuid::Uuid::new_v4().to_string(),
+        conversation_id: conversation_id.clone(),
+        specification_id: None,
+        project_id: Some(fixture.project_id.clone()),
+        captured_message_version: 1,
+        context_id: uuid::Uuid::new_v4().to_string(),
+        status: AgentRunStatus::Running,
+        requested_model: ModelRef::codex("fixture"),
+        requested_reasoning_effort: "low".into(),
+        effective_model: None,
+        effective_reasoning_effort: None,
+        provisional_text: String::new(),
+        error: None,
+        question_request: None,
+        capture: AgentCaptureState::Pending,
+    };
+    {
+        let state = app.writer().unwrap();
+        state
+            .store
+            .connection
+            .execute(
+                "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
+                rusqlite::params![
+                    run.run_id,
+                    conversation_id,
+                    serde_json::to_string(&run).unwrap()
+                ],
+            )
+            .unwrap();
+        state
+            .store
+            .connection
+            .execute(
+                "INSERT INTO agent_reservations(run_id,conversation_id,project_id,owner_id) VALUES(?1,?2,?3,'gone')",
+                rusqlite::params![run.run_id, conversation_id, fixture.project_id],
+            )
+            .unwrap();
+        let recovery = persistence::recover(&state.store).unwrap();
+        assert_eq!(recovery.interrupted, [run.run_id.clone()]);
+        assert!(recovery.failures.is_empty());
+    }
+    let recovered = app.agent_run(&run.run_id).unwrap();
+    assert_eq!(recovered.status, AgentRunStatus::Interrupted);
+    assert_eq!(
+        recovered.project_id.as_deref(),
+        Some(fixture.project_id.as_str())
+    );
+}
+
+/// SCN-272 core part: a project discussion discovers skills at the repository root (Codex reports
+/// that repository's skills and the personal ones), and a `$` mention of one validates at send.
+#[test]
+fn project_skills_are_discovered_at_the_repository_root_and_mentions_validate() {
+    let fixture = ProjectRepository::new(crate::ProjectTrust::Trusted);
+    let app = fixture.app();
+    let root = fixture.repository_root();
+    let skill = |directory: &str, name: &str| {
+        let folder = root.join(directory);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: A test skill\n---\nBody.\n"),
+        )
+        .unwrap();
+        crate::files::path_string(&folder.join("SKILL.md")).unwrap()
+    };
+    let project_skill = skill(".agents/skills/exports", "exports");
+    // A personal skill inside the permitted read roots (the repository root is one of them).
+    let personal_skill = skill("personal/review", "review");
+    let response = serde_json::json!({"data": [{
+        "cwd": root,
+        "skills": [
+            {"name": "exports", "description": "A test skill", "path": project_skill,
+                "scope": "repo", "enabled": true},
+            {"name": "review", "description": "A test skill", "path": personal_skill,
+                "scope": "user", "enabled": true}
+        ],
+        "errors": []
+    }]});
+    let executable = crate::test_support::fake_provider::install(
+        &fixture.base,
+        "skills-provider",
+        &serde_json::json!({
+            "rules": [{"method": "initialize", "steps": [{"respond": {}}]}],
+            "default": [{"respond": response}]
+        }),
+    );
+    persistence::save_configuration(
+        &app.writer().unwrap().store,
+        &AgentConfiguration {
+            executable_path: executable.to_string_lossy().into_owned(),
+            model: ModelRef::codex("unused"),
+            reasoning_effort: "low".into(),
+            mcp_servers_enabled: false,
+            plugins_enabled: false,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        },
+    )
+    .unwrap();
+
+    let catalog = app
+        .discover_skills(&fixture.owner(), &Cancellation::new())
+        .unwrap();
+    let listed: Vec<_> = catalog
+        .skills
+        .iter()
+        .map(|skill| (skill.name.as_str(), skill.origin.as_str(), skill.is_project))
+        .collect();
+    assert_eq!(
+        listed,
+        [("exports", "Product", true), ("review", "Personal", false)],
+        "{:?}",
+        catalog.diagnostics
+    );
+    // Refinement settings with the project selected list the same catalog.
+    assert_eq!(
+        app.discover_refinement_skills(Some(&fixture.owner()), &Cancellation::new())
+            .unwrap()
+            .skills
+            .len(),
+        2
+    );
+    let body = format!("Use {} for this.", catalog.skills[0].mention);
+    app.validate_skill_mentions(&fixture.owner(), &body, &Cancellation::new())
+        .unwrap();
+    std::fs::write(root.join(".agents/skills/exports/SKILL.md"), "changed").unwrap();
+    assert!(
+        app.validate_skill_mentions(&fixture.owner(), &body, &Cancellation::new())
+            .is_err()
+    );
+}

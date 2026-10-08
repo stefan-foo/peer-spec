@@ -60,7 +60,10 @@ pub(super) fn execute(
     let state = state
         .writer()
         .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-    scheduling::settle_mode_transition(&state.store, &run.specification_id)?;
+    // A project discussion's run belongs to no editing queue.
+    if let Some(specification_id) = &run.specification_id {
+        scheduling::settle_mode_transition(&state.store, specification_id)?;
+    }
     persistence::publish_run(&state, &run.run_id)
 }
 

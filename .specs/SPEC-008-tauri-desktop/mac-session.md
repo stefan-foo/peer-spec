@@ -658,3 +658,29 @@ native build ran, so the Swift compile and the checks below are open.
   by the desktop app that holds a project discussion and check that specification and block
   discussions list, open and delete as before, and that quitting with a live specification draft
   still asks.
+
+## 33. 2026-10-08: Ask turns in project discussions (SPEC-014 T4b)
+
+Written on Windows; focused core, host and FFI tests and the interface checks passed. No native
+build ran, so the Swift compile and the checks below are open.
+
+- **Core:** a project discussion's Ask turn runs from the repository root (Git root above the
+  project folder, else the folder), requires a trusted, opened project and captures no source;
+  Agent mode there is refused with `InvalidInput`. `AgentRun` has `specification_id: Option` and
+  `project_id: Option` (`serde(default)`, older snapshots read unchanged); `ShutdownRun` likewise.
+  `discover_skills`, `validate_skill_mentions`, `discover_refinement_skills` and
+  `resolve_reference` take a `DiscussionOwner`. No schema change (still 15).
+- **FFI (DD-16):** `AgentRun.specification_id` and `ShutdownRun.specification_id` are now
+  `Option<String>` (`String?` in Swift); no `project_id` field was added to either record. The
+  exported functions keep their specification signatures and wrap
+  `DiscussionOwner::Specification` (`discover_skills`, `validate_skill_mentions`,
+  `discover_refinement_skills` maps an optional specification, `resolve_reference`).
+- **Swift edits:** none made. Expected to compile unchanged: `ConversationWorkspace.swift:109`
+  compares `run.specificationId == session.saved.specificationId` (an optional against a
+  non-optional `String`, which Swift promotes), and the test drivers'
+  `AgentRun(... specificationId: "fixture" ...)` initializers pass a `String` where `String?` is
+  expected. `PeerSpecLifecycle.swift` only counts `runningTurns`.
+- **Verify:** `CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh` compiles with no Swift
+  change; `./scripts/test-core.sh -p peer-spec-core project_run_tests repository references`;
+  `cargo check -p peer-spec-ffi --target aarch64-apple-darwin`; in the app, an Ask turn, a cited
+  file in an answer and the `$` skill list still work in a specification discussion.

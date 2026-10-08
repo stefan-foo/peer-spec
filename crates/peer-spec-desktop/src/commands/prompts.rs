@@ -8,6 +8,7 @@
 use peer_spec_core::agent::prompts::{AgentPromptSettings, AgentPromptTemplates};
 use peer_spec_core::agent::refinement::PromptRefinementSettings;
 use peer_spec_core::agent::skills::SkillCatalog;
+use peer_spec_core::conversations::DiscussionOwner;
 use peer_spec_core::{Lane, WorkbenchFailure};
 use tauri::State;
 
@@ -83,20 +84,20 @@ pub async fn save_prompt_refinement_settings(
 }
 
 /// The skills the refiner's instructions can mention: the personal ones, plus the project's of
-/// `specification_id` when given. Starts the provider's metadata discovery only, never a model
-/// turn. Cancellable under `operation_id`.
+/// the discussion `owner` when given. Starts the provider's metadata discovery only, never a
+/// model turn. Cancellable under `operation_id`.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn discover_refinement_skills(
     launched: State<'_, LaunchedWorkbench>,
     operation_id: String,
-    specification_id: Option<String>,
+    owner: Option<DiscussionOwner>,
 ) -> Result<SkillCatalog, WorkbenchFailure> {
     run_operation(
         workbench(&launched)?,
         Lane::External,
         operation_id,
         move |workbench, cancellation| {
-            workbench.discover_refinement_skills(specification_id.as_deref(), &cancellation)
+            workbench.discover_refinement_skills(owner.as_ref(), &cancellation)
         },
     )
     .await

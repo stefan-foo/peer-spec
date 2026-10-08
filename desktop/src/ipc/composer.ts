@@ -16,7 +16,7 @@ import type {
 import { call, describeFailure } from "./host";
 
 /** The owner of a specification's discussions and drafts (`DiscussionOwner`). */
-function specificationOwner(specificationId: string): DiscussionOwner {
+export function specificationOwner(specificationId: string): DiscussionOwner {
   return { Specification: { specification_id: specificationId } };
 }
 
@@ -131,7 +131,7 @@ export function discoverAgent(operationId: string): Promise<AgentSetup> {
 
 /** `discover_skills`: the skills selectable in a specification's discussions. Cancellable under `operationId`. */
 export function discoverSkills(operationId: string, specificationId: string): Promise<SkillCatalog> {
-  return call("discover_skills", { operation_id: operationId, specification_id: specificationId });
+  return call("discover_skills", { operation_id: operationId, owner: specificationOwner(specificationId) });
 }
 
 /** `validate_skill_mentions`: refuses a body whose pinned skill selections changed. */
@@ -142,7 +142,7 @@ export function validateSkillMentions(
 ): Promise<null> {
   return call("validate_skill_mentions", {
     operation_id: operationId,
-    specification_id: specificationId,
+    owner: specificationOwner(specificationId),
     body,
   });
 }

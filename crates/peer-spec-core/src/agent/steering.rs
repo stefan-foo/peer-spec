@@ -5,6 +5,7 @@
 //! a `Command::Steering` wake-up on the run's channel, so the worker claims it promptly instead of
 //! polling the database (C-06).
 use super::{AgentRun, AgentRunStatus, AgentSteering, AgentSteeringStatus, persistence};
+use crate::conversations::DiscussionOwner;
 use crate::{CoreState, Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -63,42 +64,28 @@ pub(super) fn register(
 }
 
 /// The steering template and, when it needs paths, the run's repository context, prepared
-/// without the writer. Admission requires the run's specification to be the prepared one.
+/// without the writer. Admission requires the run's owner to be the prepared one.
 pub(super) struct PreparedSteering {
     templates: super::prompts::AgentPromptTemplates,
-    repository: Option<(String, super::repository::RepositoryContext)>,
+    repository: Option<(DiscussionOwner, super::repository::RepositoryContext)>,
 }
 
 impl PreparedSteering {
-    /// Loads the template file and, when it names repository paths, walks the run's repository.
+    /// Loads the template file and, when it names repository paths, walks the run's repository
+    /// (a specification's, or a project discussion's repository root).
     pub(super) fn prepare(core: &CoreState, run_id: &str) -> Result<Self, WorkbenchError> {
         let templates = super::prompts::load(core.directory())?;
         let repository = if templates.steer.contains("{{repository_path}}")
             || templates.steer.contains("{{specification_path}}")
         {
-            let located = {
-                let reads = core.reads()?;
-                match persistence::load(&reads, run_id)? {
-                    Some(run) => Some((
-                        run.specification_id.clone(),
-                        super::repository::RepositoryContext::registered_project(
-                            &reads,
-                            &run.specification_id,
-                        )?,
-                    )),
-                    None => None,
-                }
-            };
-            match located {
-                Some((specification_id, project)) => {
-                    let spec = crate::specification(&core.catalog(), &specification_id)?;
-                    Some((
-                        specification_id,
-                        super::repository::RepositoryContext::resolve(
-                            project,
-                            std::path::Path::new(&spec.path),
-                        )?,
-                    ))
+            let owner = persistence::load(&*core.reads()?, run_id)?
+                .map(|run| run.owner())
+                .transpose()?;
+            match owner {
+                Some(owner) => {
+                    let repository =
+                        super::repository::RepositoryContext::resolve_owner(core, &owner)?;
+                    Some((owner, repository))
                 }
                 None => None,
             }
@@ -241,11 +228,7 @@ pub(super) fn admit(
             || templates.steer.contains("{{specification_path}}")
         {
             let repository = match prepared_repository {
-                Some((specification_id, repository))
-                    if specification_id == &run.specification_id =>
-                {
-                    repository
-                }
+                Some((owner, repository)) if *owner == run.owner()? => repository,
                 _ => {
                     return Err(WorkbenchError::Conflict(
                         "The turn changed while steering was prepared. Try again.".into(),
