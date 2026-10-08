@@ -735,3 +735,224 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/*
+ * The discussion rail (desktop/DESIGN.md improvement 69): the shown document's block discussions in
+ * the margin beside the text, in the scroll content like the inline card, so they scroll with their
+ * blocks. Only the header and the entries take pointer input; the margin around them stays the
+ * document's. The card's layer comes after the rail and covers it.
+ */
+.discussion-rail {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.discussion-rail-column {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+/* The toggle stays at the top of the view; entries scrolling past go under it. */
+.discussion-rail-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  padding-top: var(--space-1);
+  pointer-events: none;
+  background: var(--color-content);
+}
+
+.discussion-rail-header > * {
+  pointer-events: auto;
+}
+
+.discussion-rail-count {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-inline-start: 8px;
+  overflow: hidden;
+  font-size: var(--font-size-mini);
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discussion-rail-entries {
+  animation: discussion-rail-in 0.18s ease-in-out;
+}
+
+@keyframes discussion-rail-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* An entry: the glyph, the title cut to one line and the unread dot (Swift's rail row: radius 7,
+ * selected accent 14 %, a 6 px accent dot). */
+.discussion-rail-entry {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 0 8px;
+  font: inherit;
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-body);
+  color: var(--color-text);
+  text-align: start;
+  cursor: default;
+  pointer-events: auto;
+  background: color-mix(in srgb, var(--color-text) 4%, transparent);
+  border: 0;
+  border-radius: 7px;
+}
+
+.discussion-rail[data-mode="markers"] .discussion-rail-entry {
+  justify-content: center;
+  padding: 0;
+}
+
+.discussion-rail-entry:hover {
+  background: color-mix(in srgb, var(--color-text) 9%, transparent);
+}
+
+.discussion-rail-entry:active {
+  background: color-mix(in srgb, var(--color-text) 13%, transparent);
+}
+
+.discussion-rail-entry[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+}
+
+.discussion-rail-entry[aria-pressed="true"]:hover {
+  background: color-mix(in srgb, var(--color-accent) 20%, transparent);
+}
+
+.discussion-rail-entry:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+.discussion-rail-glyph {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--color-text-secondary);
+}
+
+.discussion-rail-entry[data-tone="accent"] .discussion-rail-glyph {
+  color: var(--color-accent);
+}
+
+.discussion-rail-entry[data-tone="warning"] .discussion-rail-glyph {
+  color: var(--color-warning);
+}
+
+.discussion-rail-entry[data-tone="error"] .discussion-rail-glyph {
+  color: var(--color-error);
+}
+
+.discussion-rail-entry[data-resolved] .discussion-rail-title {
+  color: var(--color-text-secondary);
+}
+
+.discussion-rail-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: calc(1px + var(--clip-bleed)) 0;
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discussion-rail-unread {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  background: var(--color-accent);
+  border-radius: 50%;
+}
+
+.discussion-rail[data-mode="markers"] .discussion-rail-unread {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  box-shadow: 0 0 0 1px var(--color-content);
+}
+
+/* The whole title and where it is, beside the entry while it is hovered or focused. */
+.discussion-rail-detail {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 6px);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 280px;
+  padding: 5px 9px;
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-body);
+  color: var(--color-text);
+  white-space: normal;
+  pointer-events: none;
+  visibility: hidden;
+  background: var(--color-popover);
+  border-radius: var(--radius-medium);
+  box-shadow: var(--shadow-menu);
+  opacity: 0;
+  transition:
+    opacity 0.12s ease-out,
+    visibility 0s linear 0.12s;
+}
+
+.discussion-rail-detail-line {
+  font-size: var(--font-size-mini);
+  color: var(--color-text-secondary);
+}
+
+.discussion-rail-entry:hover .discussion-rail-detail,
+.discussion-rail-entry:focus-visible .discussion-rail-detail {
+  visibility: visible;
+  opacity: 1;
+  transition:
+    opacity 0.12s ease-out 0.35s,
+    visibility 0s linear 0.35s;
+}
+
+.discussion-rail-entry:focus-visible .discussion-rail-detail {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .discussion-rail-entries {
+    animation: none;
+  }
+
+  .discussion-rail-detail,
+  .discussion-rail-entry:hover .discussion-rail-detail {
+    transition: visibility 0s linear 0.35s;
+  }
+}
+
+@media (forced-colors: active) {
+  .discussion-rail-entry {
+    border: 1px solid ButtonText;
+  }
+
+  .discussion-rail-unread {
+    background: CanvasText;
+  }
+}
