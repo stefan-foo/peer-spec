@@ -14,6 +14,7 @@
 //!
 //! Dependency direction: uses `tls` configurations, `identity` pins and the `protocol` codec.
 use super::identity::KeyPin;
+use super::lifecycle::{CollaborationConnectionScope, CollaborationRegistration};
 use super::protocol::ControlMessage;
 use super::protocol::frame::{self, Frame, FrameDecoder, FrameError, FrameKind, FrameLimits};
 use super::protocol::hello::{Hello, Incompatible, Negotiated, negotiate};
@@ -120,7 +121,26 @@ pub fn connect(
 ) -> Result<SecureConnection<ClientConnection>, TransportError> {
     let connection =
         ClientConnection::new(config, tls::server_name()).map_err(TransportError::Tls)?;
-    SecureConnection::establish(connection, socket, deadline)
+    SecureConnection::establish(connection, socket, deadline, None)
+}
+
+/// Connects within an explicitly registered guest scope.
+pub(crate) fn connect_registered(
+    socket: TcpStream,
+    config: Arc<ClientConfig>,
+    deadline: Instant,
+    scope: Arc<CollaborationConnectionScope>,
+) -> Result<SecureConnection<ClientConnection>, TransportError> {
+    let connection =
+        ClientConnection::new(config, tls::server_name()).map_err(TransportError::Tls)?;
+    let mut secure = SecureConnection::establish(
+        connection,
+        socket,
+        deadline,
+        Some(Arc::clone(&scope.registration)),
+    )?;
+    secure.ownership = Some(scope);
+    Ok(secure)
 }
 
 /// Accepts the host side of a connection over an accepted socket.
@@ -130,7 +150,18 @@ pub fn accept(
     deadline: Instant,
 ) -> Result<SecureConnection<ServerConnection>, TransportError> {
     let connection = ServerConnection::new(config).map_err(TransportError::Tls)?;
-    SecureConnection::establish(connection, socket, deadline)
+    SecureConnection::establish(connection, socket, deadline, None)
+}
+
+/// Accepts within an explicitly registered host session.
+pub(crate) fn accept_registered(
+    socket: TcpStream,
+    config: Arc<ServerConfig>,
+    deadline: Instant,
+    registration: Arc<CollaborationRegistration>,
+) -> Result<SecureConnection<ServerConnection>, TransportError> {
+    let connection = ServerConnection::new(config).map_err(TransportError::Tls)?;
+    SecureConnection::establish(connection, socket, deadline, Some(registration))
 }
 
 /// An established TLS connection with a proven peer key.
@@ -138,6 +169,8 @@ pub struct SecureConnection<C> {
     connection: C,
     socket: TcpStream,
     peer: KeyPin,
+    registration: Option<Arc<CollaborationRegistration>>,
+    ownership: Option<Arc<CollaborationConnectionScope>>,
 }
 
 impl<C> fmt::Debug for SecureConnection<C> {
@@ -172,10 +205,19 @@ where
         connection: C,
         socket: TcpStream,
         deadline: Instant,
+        registration: Option<Arc<CollaborationRegistration>>,
     ) -> Result<Self, TransportError> {
-        let mut pending = PendingConnection { connection, socket };
+        let mut pending = PendingConnection {
+            connection,
+            socket,
+            registration,
+        };
         pending.handshake(deadline)?;
-        let PendingConnection { connection, socket } = pending;
+        let PendingConnection {
+            connection,
+            socket,
+            registration,
+        } = pending;
         if connection.alpn_protocol() != Some(ALPN) {
             return Err(TransportError::NoApplicationProtocol);
         }
@@ -188,6 +230,8 @@ where
             connection,
             socket,
             peer,
+            registration,
+            ownership: None,
         })
     }
 
@@ -246,6 +290,7 @@ where
 
     /// Writes `bytes` as application data and flushes them before `deadline`.
     pub fn write_all(&mut self, mut bytes: &[u8], deadline: Instant) -> Result<(), TransportError> {
+        check_registration(self.registration.as_deref())?;
         while !bytes.is_empty() {
             let written = self
                 .connection
@@ -256,15 +301,26 @@ where
                 return Err(TransportError::Io(io::ErrorKind::WriteZero.into()));
             }
             bytes = &bytes[written..];
-            flush(&mut self.connection, &mut self.socket, deadline)?;
+            flush(
+                &mut self.connection,
+                &mut self.socket,
+                deadline,
+                self.registration.as_deref(),
+            )?;
         }
-        flush(&mut self.connection, &mut self.socket, deadline)
+        flush(
+            &mut self.connection,
+            &mut self.socket,
+            deadline,
+            self.registration.as_deref(),
+        )
     }
 
     /// Reads application data into `buffer` before `deadline`; `Ok(0)` after the peer's
     /// `close_notify`.
     pub fn read(&mut self, buffer: &mut [u8], deadline: Instant) -> Result<usize, TransportError> {
         loop {
+            check_registration(self.registration.as_deref())?;
             match self.connection.reader().read(buffer) {
                 Ok(read) => return Ok(read),
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
@@ -273,14 +329,24 @@ where
                 }
                 Err(error) => return Err(TransportError::Io(error)),
             }
-            receive(&mut self.connection, &mut self.socket, deadline)?;
+            receive(
+                &mut self.connection,
+                &mut self.socket,
+                deadline,
+                self.registration.as_deref(),
+            )?;
         }
     }
 
     /// Sends `close_notify` before `deadline`.
     pub fn close(mut self, deadline: Instant) -> Result<(), TransportError> {
         self.connection.send_close_notify();
-        flush(&mut self.connection, &mut self.socket, deadline)
+        flush(
+            &mut self.connection,
+            &mut self.socket,
+            deadline,
+            self.registration.as_deref(),
+        )
     }
 }
 
@@ -392,6 +458,7 @@ where
     /// Receives the next frame before `deadline`. [`TransportError::TimedOut`] leaves the
     /// connection usable; every other error is final.
     pub fn receive(&mut self, deadline: Instant) -> Result<OwnedFrame, TransportError> {
+        check_registration(self.secure.registration.as_deref())?;
         let mut chunk = [0; READ_CHUNK];
         loop {
             match self.decoder.next_frame() {
@@ -430,6 +497,7 @@ where
 struct PendingConnection<C> {
     connection: C,
     socket: TcpStream,
+    registration: Option<Arc<CollaborationRegistration>>,
 }
 
 impl<C, S> PendingConnection<C>
@@ -440,12 +508,27 @@ where
     fn handshake(&mut self, deadline: Instant) -> Result<(), TransportError> {
         while self.connection.is_handshaking() {
             if self.connection.wants_write() {
-                flush(&mut self.connection, &mut self.socket, deadline)?;
+                flush(
+                    &mut self.connection,
+                    &mut self.socket,
+                    deadline,
+                    self.registration.as_deref(),
+                )?;
                 continue;
             }
-            receive(&mut self.connection, &mut self.socket, deadline)?;
+            receive(
+                &mut self.connection,
+                &mut self.socket,
+                deadline,
+                self.registration.as_deref(),
+            )?;
         }
-        flush(&mut self.connection, &mut self.socket, deadline)
+        flush(
+            &mut self.connection,
+            &mut self.socket,
+            deadline,
+            self.registration.as_deref(),
+        )
     }
 }
 
@@ -455,12 +538,14 @@ fn receive<C, S>(
     connection: &mut C,
     socket: &mut TcpStream,
     deadline: Instant,
+    registration: Option<&CollaborationRegistration>,
 ) -> Result<(), TransportError>
 where
     C: DerefMut<Target = ConnectionCommon<S>>,
     S: SideData,
 {
     let read = loop {
+        check_registration(registration)?;
         limit_socket(socket, deadline)?;
         match connection.read_tls(socket) {
             Ok(read) => break read,
@@ -474,10 +559,10 @@ where
     if let Err(error) = connection.process_new_packets() {
         // The alert tells the peer why; the original failure is what the caller needs, so a
         // failure to deliver the alert is not reported over it.
-        let _alert_delivery = flush(connection, socket, deadline);
+        let _alert_delivery = flush(connection, socket, deadline, registration);
         return Err(TransportError::from_tls(error));
     }
-    flush(connection, socket, deadline)
+    flush(connection, socket, deadline, registration)
 }
 
 /// Writes every pending TLS record before `deadline`.
@@ -485,12 +570,14 @@ fn flush<C, S>(
     connection: &mut C,
     socket: &mut TcpStream,
     deadline: Instant,
+    registration: Option<&CollaborationRegistration>,
 ) -> Result<(), TransportError>
 where
     C: DerefMut<Target = ConnectionCommon<S>>,
     S: SideData,
 {
     while connection.wants_write() {
+        check_registration(registration)?;
         limit_socket(socket, deadline)?;
         let written = match connection.write_tls(socket) {
             Ok(written) => written,
@@ -502,6 +589,17 @@ where
         }
     }
     socket.flush().map_err(TransportError::from_io)
+}
+
+fn check_registration(
+    registration: Option<&CollaborationRegistration>,
+) -> Result<(), TransportError> {
+    if let Some(registration) = registration {
+        registration
+            .with_active(|| ())
+            .map_err(|_| TransportError::Closed)?;
+    }
+    Ok(())
 }
 
 /// Whether a socket call ended at its timeout (`WouldBlock` on Unix, `TimedOut` on Windows).

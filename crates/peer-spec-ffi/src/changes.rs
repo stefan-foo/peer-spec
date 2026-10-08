@@ -126,7 +126,7 @@ impl From<core::ChangeKind> for ChangeKind {
         match kind {
             // Native capability controls follow in the dated mac-session record. Keep the
             // existing Swift enum compilable; its resync refreshes adopted snapshots.
-            core::ChangeKind::CollaborationChanged => Self::Resync,
+            core::ChangeKind::CollaborationChanged { .. } => Self::Resync,
             core::ChangeKind::CatalogChanged { generation } => Self::CatalogChanged { generation },
             core::ChangeKind::DocumentChanged {
                 specification_id,

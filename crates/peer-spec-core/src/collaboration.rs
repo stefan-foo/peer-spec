@@ -1,7 +1,8 @@
 //! LAN collaboration (SPEC-009): sessions shared between Peer Spec installations on one network.
 //!
-//! What exists is the P0 foundation, with nothing in the crate calling it yet and no storage,
-//! interface binding or content runtime:
+//! The P0 protocol foundation and P1 optional-capability lifecycle. Session/discovery entry
+//! points require an enabled Workbench and register ownership before startup; the Tauri
+//! Settings commands persist only the capability choice, never start a content runtime:
 //! - [`protocol`]: the version-1 control-protocol codec (SPEC-009 D5);
 //! - [`discovery`]: DNS-SD advertisement and browsing of `_peerspec._tcp` (protocol §2.3, D7);
 //! - [`identity`]: the installation's device key, self-signed certificate and key pins, kept in
@@ -16,6 +17,8 @@
 //! - [`group`]: connection-group attach messages and tokens (protocol §3);
 //! - [`host`]: a hosted session's listeners, admission, groups, revocation and Stop sharing;
 //! - [`guest`]: joining a session by invitation or discovery up to an open connection group.
+//! - [`lifecycle`]: installation-local capability, ownership, generation fences and teardown;
+//! - [`persistence`]: schema 17 and transaction-scoped trust adapters.
 //!
 //! Dependency direction: `protocol` depends on the crate's `digest-v2` encoder only; `discovery`
 //! on `mdns-sd`; the other modules on `protocol`, `platform` (credential store), `rustls`, `ring`
@@ -29,9 +32,12 @@ pub mod host;
 pub mod identity;
 pub mod invitation;
 pub mod lifecycle;
-pub mod persistence;
 pub mod pairing;
+pub mod persistence;
 pub mod protocol;
 pub mod tls;
 pub mod transport;
 pub mod trust;
+
+#[cfg(test)]
+mod test_fixture;

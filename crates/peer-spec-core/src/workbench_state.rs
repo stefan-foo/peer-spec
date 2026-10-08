@@ -188,7 +188,8 @@ impl CoreState {
         let objects = store.objects().clone();
         let changes = Arc::new(ChangeFeed::new());
         let collaboration = Arc::new(crate::collaboration::lifecycle::CollaborationRuntime::new(
-            &store.connection, Arc::clone(&changes),
+            &store.connection,
+            Arc::clone(&changes),
         ));
         Ok(Self {
             log,
