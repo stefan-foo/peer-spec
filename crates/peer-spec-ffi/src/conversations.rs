@@ -398,11 +398,7 @@ impl Workbench {
         let inner = self.inner.clone();
         let result = run(Lane::Mutation, move |_| {
             let targets = targets.into_iter().map(Into::into).collect::<Vec<_>>();
-            inner.resolve_discussions(
-                &specification_id,
-                core::DiscussionScope::from(scope).into(),
-                &targets,
-            )
+            inner.resolve_discussions(&specification_id, Some(scope.into()), &targets)
         })
         .await?;
         Ok(result.into_iter().map(Into::into).collect())

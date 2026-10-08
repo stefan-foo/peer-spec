@@ -1,3 +1,5 @@
+import { memo } from "react";
+
 import { Icon } from "../../components";
 import type { DiscussionAnchor, DiscussionSummary } from "../../generated/bindings";
 import { QueueBadge } from "../editing/QueueBadge";
@@ -20,7 +22,7 @@ import {
  * attention badge, the queue position and the unread dot. Every value is the core's; `anchor` is
  * the inline discussion's current attachment, absent for a global one or while it is read.
  */
-export function PostedDiscussionRow({
+export const PostedDiscussionRow = memo(function PostedDiscussionRow({
   summary,
   anchor,
   queuePosition,
@@ -40,7 +42,7 @@ export function PostedDiscussionRow({
       : "normal";
   const time = activityTime(summary.last_activity_at, now);
   const badge = summary.attention === null ? null : attentionBadge(summary.attention);
-  const location = rowLocation(summary.scope, anchor);
+  const location = rowLocation(anchor, attachment);
   const kind = summary.scope === "Global" ? "Specification discussion" : "Inline discussion";
   return (
     <div className="discussion-row" data-scope={summary.scope}>
@@ -79,4 +81,4 @@ export function PostedDiscussionRow({
       {summary.is_unread && <span className="discussion-unread-dot" aria-hidden="true" />}
     </div>
   );
-}
+});

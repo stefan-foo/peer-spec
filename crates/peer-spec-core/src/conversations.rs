@@ -110,44 +110,6 @@ impl DiscussionScope {
         }
     }
 }
-/// The discussions of a specification that a listing or Resolve all covers: one scope, or both
-/// together (the single list of the desktop interface). Each discussion keeps its own
-/// [`DiscussionScope`]; this only selects.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub enum DiscussionListScope {
-    Global,
-    Inline,
-    /// Global and inline discussions together, in one order.
-    All,
-}
-impl DiscussionListScope {
-    /// Whether a discussion of `scope` belongs to this selection.
-    pub fn includes(self, scope: DiscussionScope) -> bool {
-        match self {
-            Self::Global => scope == DiscussionScope::Global,
-            Self::Inline => scope == DiscussionScope::Inline,
-            Self::All => true,
-        }
-    }
-
-    /// The stored scope to match, or `None` for every scope.
-    pub(crate) fn stored(self) -> Option<&'static str> {
-        match self {
-            Self::Global => Some(DiscussionScope::Global.as_str()),
-            Self::Inline => Some(DiscussionScope::Inline.as_str()),
-            Self::All => None,
-        }
-    }
-}
-impl From<DiscussionScope> for DiscussionListScope {
-    fn from(scope: DiscussionScope) -> Self {
-        match scope {
-            DiscussionScope::Global => Self::Global,
-            DiscussionScope::Inline => Self::Inline,
-        }
-    }
-}
 impl rusqlite::types::FromSql for DiscussionScope {
     fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
         match value.as_str()? {
@@ -907,12 +869,13 @@ impl Workbench {
     }
 
     /// Resolves an observed set in one specification and scope (or both scopes), with no partial
-    /// commits. Changed, deleted, duplicate or out-of-scope targets refuse the whole operation.
-    /// Unposted drafts, source, proposals and provider lifecycles remain independent.
+    /// commits. `None` selects both scopes. Changed, deleted, duplicate or out-of-scope targets
+    /// refuse the whole operation. Unposted drafts, source, proposals and provider lifecycles
+    /// remain independent.
     pub fn resolve_discussions(
         &self,
         specification_id: &str,
-        scope: DiscussionListScope,
+        scope: Option<DiscussionScope>,
         targets: &[ResolutionTarget],
     ) -> Result<Vec<Conversation>, WorkbenchError> {
         let state = self.writer()?;
@@ -926,7 +889,7 @@ impl Workbench {
             }
             let conversation = required_conversation(&transaction, &target.conversation_id)?;
             if conversation.specification_id != specification_id
-                || !scope.includes(conversation.scope)
+                || scope.is_some_and(|scope| scope != conversation.scope)
             {
                 return Err(conflict(
                     "A discussion does not belong to the selected specification and scope.",
